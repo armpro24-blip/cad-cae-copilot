@@ -114,7 +114,7 @@ where = ["."]
 include = ["app*", "aieng_workbench_mcp*"]
 
 [tool.setuptools.package-data]
-app = ["data/skill_templates/*"]
+app = ["data/skill_templates/*", "data/AGENTS.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

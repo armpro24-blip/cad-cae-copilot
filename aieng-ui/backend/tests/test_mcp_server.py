@@ -216,6 +216,35 @@ def test_category_tool_is_blocked_until_required_guide_is_read(monkeypatch) -> N
         _rt._REGISTRY.pop("cad.guarded_probe", None)
 
 
+@pytest.mark.parametrize(("tool", "args"), [
+    ("aieng_guide", {"topic": "cad"}),
+    ("aieng_guide", {"topic": "cae"}),
+    ("aieng_guide", {"topic": "full"}),
+    ("aieng_agent_readme", {"detail": "full"}),
+    ("aieng_agent_readme", {}),
+])
+@pytest.mark.parametrize("elicit", [False, True])
+def test_unavailable_guide_does_not_unlock_tools(monkeypatch, tmp_path, tool, args, elicit) -> None:
+    import asyncio
+    from app import agent_guides, mcp_server as ms
+
+    monkeypatch.setattr(agent_guides, "canonical_agents_path", lambda: tmp_path / "absent.md")
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    monkeypatch.setattr(ms, "_elicit_approval_mode", lambda: elicit)
+    monkeypatch.setenv("AIENG_MCP_REQUIRE_GUIDES", "1")
+    agent_guides.clear_guide_cache()
+    try:
+        mcp = ms._build_mcp_server()
+        result = json.loads(_tool_text(asyncio.run(mcp.call_tool(tool, args))))
+        assert result["code"] == "guide_unavailable"
+        for gated in ("cad_get_source", "cae_prepare_solver_run"):
+            blocked = json.loads(_tool_text(asyncio.run(mcp.call_tool(gated, {"project_id": "unused"}))))
+            assert blocked["code"] == "guide_required"
+            assert blocked["read_topics"] == []
+    finally:
+        agent_guides.clear_guide_cache()
+
+
 def test_full_guide_unlocks_all_guarded_categories(monkeypatch) -> None:
     import asyncio
 
@@ -233,8 +262,7 @@ def test_full_guide_unlocks_all_guarded_categories(monkeypatch) -> None:
         monkeypatch.setattr(ms, "_BACKEND_URL", "")
         mcp = ms._build_mcp_server()
         # A part on a topic that has no parts is ignored, even a value int()
-        # cannot parse: the gate records the topic as read before the handler
-        # runs, so the handler must not fail and leave a contract unserved.
+        # cannot parse: a successful topic read must still unlock its category.
         served = json.loads(_tool_text(asyncio.run(
             mcp.call_tool(_mcp_name("aieng.guide"), {"topic": "cad", "part": "²"})
         )))

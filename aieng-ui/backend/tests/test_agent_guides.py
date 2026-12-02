@@ -5,6 +5,63 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.parametrize(("installed", "resource_exists"), [(False, False), (True, True), (True, False)])
+def test_canonical_guide_resolution_ignores_pointer_and_ambient_guides(
+    monkeypatch, tmp_path, installed, resource_exists,
+) -> None:
+    from app import agent_guides
+
+    backend = tmp_path / "aieng-ui" / "backend"
+    if installed:
+        backend = tmp_path / "venv" / "Lib" / "site-packages"
+    module = backend / "app" / "agent_guides.py"
+    module.parent.mkdir(parents=True)
+    root = module.parents[3] / "AGENTS.md"
+    root.write_text("canonical checkout", encoding="utf-8")
+    (backend / "AGENTS.md").write_text("pointer only", encoding="utf-8")
+    expected = root
+    if installed:
+        expected = module.parent / "data" / "AGENTS.md"
+        if resource_exists:
+            expected.parent.mkdir()
+            expected.write_text("canonical installed", encoding="utf-8")
+    monkeypatch.setattr(agent_guides, "__file__", str(module))
+    assert agent_guides.canonical_agents_path() == expected
+
+
+def test_removing_cached_guide_does_not_serve_stale_success(monkeypatch, tmp_path) -> None:
+    from app import agent_guides
+
+    path = tmp_path / "AGENTS.md"
+    path.write_text("## CAD contract\nCAD rules\n", encoding="utf-8")
+    monkeypatch.setattr(agent_guides, "canonical_agents_path", lambda: path)
+    agent_guides.clear_guide_cache()
+    try:
+        assert "CAD rules" in agent_guides.guide_result("cad")["content"]
+        path.unlink()
+        assert agent_guides.guide_result("cad")["code"] == "guide_unavailable"
+    finally:
+        agent_guides.clear_guide_cache()
+
+
+@pytest.mark.parametrize("api", ["full", "cad", "cae", "quickstart"])
+def test_absent_guide_is_an_error_not_successful_content(monkeypatch, tmp_path, api) -> None:
+    from app import agent_guides
+
+    monkeypatch.setattr(agent_guides, "canonical_agents_path", lambda: tmp_path / "absent.md")
+    agent_guides.clear_guide_cache()
+    try:
+        if api == "quickstart":
+            result = agent_guides.quickstart_result()
+        else:
+            result = agent_guides.guide_result(api)
+        assert result["status"] == "error"
+        assert result["code"] == "guide_unavailable"
+        assert "content" not in result
+    finally:
+        agent_guides.clear_guide_cache()
+
+
 def test_the_cae_guide_states_the_rules_for_the_tools_it_gates() -> None:
     """The guide gate is per CATEGORY, so a tool's contract must be in ITS category.
 

@@ -203,11 +203,14 @@ _topic_extract_cache: dict[str, str] = {}
 
 
 def canonical_agents_path() -> Path:
-    parents = Path(__file__).resolve().parents
-    backend_root = parents[1]
-    workspace_root = parents[3]
-    candidates = (workspace_root / "AGENTS.md", backend_root / "AGENTS.md")
-    return next((path for path in candidates if path.exists()), candidates[0])
+    """Resolve the packaged canonical guide, or the root guide in a checkout."""
+    module = Path(__file__).resolve()
+    workspace_root = module.parents[3]
+    if module == workspace_root / "aieng-ui" / "backend" / "app" / "agent_guides.py":
+        return workspace_root / "AGENTS.md"
+    # Installed packages and extracted sdists must not pick up an unrelated
+    # AGENTS.md from a venv ancestor when their packaged resource is absent.
+    return module.parent / "data" / "AGENTS.md"
 
 
 def clear_guide_cache() -> None:
@@ -225,19 +228,23 @@ def clear_guide_cache() -> None:
 def read_full_guide() -> tuple[str, Path]:
     global _guide_content_cache, _guide_content_mtime
     path = canonical_agents_path()
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        mtime = 0.0
-    if _guide_content_cache is None or mtime != _guide_content_mtime:
-        try:
-            content = path.read_text(encoding="utf-8")
-            _guide_content_cache = content, path
-        except (FileNotFoundError, OSError):
-            _guide_content_cache = "AGENTS.md not found.", path
+    mtime = path.stat().st_mtime
+    if _guide_content_cache is None or path != _guide_content_cache[1] or mtime != _guide_content_mtime:
+        content = path.read_text(encoding="utf-8")
+        if not content.strip():
+            raise OSError(f"Canonical guide is empty: {path}")
+        _guide_content_cache = content, path
         _guide_content_mtime = mtime
         _topic_extract_cache.clear()
     return _guide_content_cache
+
+
+def _guide_unavailable(error: Exception) -> dict[str, Any]:
+    return {
+        "status": "error",
+        "code": "guide_unavailable",
+        "message": f"Canonical guide unavailable; reinstall a complete workbench package. {error}",
+    }
 
 
 def available_topics() -> list[str]:
@@ -252,8 +259,15 @@ QUICKSTART_CONTRACT_TOPICS = ("cad", "cae")
 
 def quickstart_result() -> dict[str, Any]:
     """The onboarding page: quickstart followed by the CAD and CAE contracts."""
-    _, path = read_full_guide()
-    contracts = "\n\n".join(guide_result(topic)["content"] for topic in QUICKSTART_CONTRACT_TOPICS)
+    try:
+        _, path = read_full_guide()
+    except (OSError, UnicodeError) as exc:
+        return _guide_unavailable(exc)
+    contract_results = [guide_result(topic) for topic in QUICKSTART_CONTRACT_TOPICS]
+    for result in contract_results:
+        if result.get("status") == "error":
+            return result
+    contracts = "\n\n".join(result["content"] for result in contract_results)
     surface = _version_surface()
     return {
         "content": QUICKSTART + "\n" + contracts,
@@ -335,7 +349,10 @@ def parse_part(value: Any) -> int | None:
 
 def full_result(part: int = 1) -> dict[str, Any]:
     """Return one part of the complete AGENTS.md (part 1 holds both contracts)."""
-    content, path = read_full_guide()
+    try:
+        content, path = read_full_guide()
+    except (OSError, UnicodeError) as exc:
+        return _guide_unavailable(exc)
     parts = split_full_guide(content)
     if not 1 <= part <= len(parts):
         return {
@@ -371,10 +388,15 @@ def guide_result(topic: str, part: int = 1) -> dict[str, Any]:
             "message": f"Unknown guide topic: {topic}",
             "available_topics": available_topics(),
         }
-    content, path = read_full_guide()
+    try:
+        content, path = read_full_guide()
+    except (OSError, UnicodeError) as exc:
+        return _guide_unavailable(exc)
     extracted = _topic_extract_cache.get(normalized)
     if extracted is None:
         extracted = _extract_sections(content, sections)
+        if extracted == "Requested guide sections were not found in AGENTS.md.":
+            return _guide_unavailable(ValueError(f"Missing sections for topic {normalized!r}"))
         _topic_extract_cache[normalized] = extracted
     result = {
         "content": extracted,
