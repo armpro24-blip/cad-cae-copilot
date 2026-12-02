@@ -4,10 +4,11 @@ This backend exposes its runtime tool registry as an **MCP server** so external
 agents can drive the workbench using their own harness — no need to reimplement
 the LLM tool-calling loop or context management.
 
-> **New to the workbench?** After connecting, call `aieng.agent_readme` to receive
-> the full [AGENTS.md](AGENTS.md) guide in-band, or read it directly in this directory.
-> It covers tool taxonomy, workflow patterns, pointer syntax (`@face:`, `@feature:`, …),
-> and approval-gated operations.
+> **New to the workbench?** Call `aieng.agent_readme` for the quickstart, then
+> `aieng.guide` with `{"topic":"cad"}` or `{"topic":"cae"}` before using that
+> tool family. For the full [canonical guide](../../AGENTS.md), request
+> `aieng.agent_readme` with `{"detail":"full"}` and follow its pagination.
+> Use the actual tool names your client shows (often `aieng_agent_readme` and `aieng_guide`).
 >
 > **Just want to use it?** You do not need any of that. See
 > [`docs/prompt-guide.md`](../../docs/prompt-guide.md) for the plain sentences to
@@ -238,6 +239,15 @@ For Docker/full viewer mode, prefer MCP-over-HTTP if your client supports it:
 ```
 
 ### Local wheel install
+
+Packages built from this revision bundle the root guide; users do not need to
+copy it into their project. Previously built wheels and tagged installs do not
+change when these instructions change. To verify the installation, connect from
+outside the checkout and request the quickstart and both topics above. Each
+should return nonempty guide content, not a missing-file message. If the server
+returns `guide_unavailable`, check which server/environment the client launched,
+install a build containing the guide there, restart it, and retry. Leave the
+guide requirement enabled. This check needs neither a CAD model nor CalculiX.
 
 The same wheels CI builds, installed into a clean venv from a local checkout —
 useful for verifying the packaged form before tagging a release:

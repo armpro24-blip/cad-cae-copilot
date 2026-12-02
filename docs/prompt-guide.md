@@ -4,8 +4,10 @@ You do not learn a tool vocabulary. You describe what you want in a normal
 sentence to a connected agent (Claude Code, Codex, Cursor, …) and it picks the
 tools. This page lists sentences that work, in the order a real job runs.
 
-Setup is separate: see [`MCP_SETUP.md`](../aieng-ui/backend/MCP_SETUP.md). Once
-your agent lists `aieng.*` / `cad.*` / `cae.*` tools, everything below applies.
+Setup is separate: see [`MCP_SETUP.md`](../aieng-ui/backend/MCP_SETUP.md).
+Before the first job, ask: “请先确认工作台已连接，并能读到 CAD 和 CAE 使用指南。”
+The agent can check this without creating a part. If it sees the tools but cannot
+read the guides, fix the installation before using the examples below.
 
 Chinese works as well as English — say it however you normally would.
 

@@ -67,11 +67,15 @@ Steps:
    aieng_agent_context { project_id }
    Some docs group tools with dotted family names such as aieng.agent_readme;
    use the names shown by your client when making the actual call.
+   Also call aieng_guide with {"topic":"cad"} and {"topic":"cae"}. Confirm both
+   return the requested guide content. If tools are visible but a guide is
+   missing or returns guide_unavailable, report the installation as incomplete;
+   do not disable the guide requirement or start modeling to test it.
 9. Report the result as:
    - backend health
    - MCP endpoint health
    - visible tool count or tool names
-   - onboarding call result
+   - quickstart and CAD/CAE guide check results
    - approval mode / approval surface
    - data volume persistence path
    - any blocker with one concrete next action
