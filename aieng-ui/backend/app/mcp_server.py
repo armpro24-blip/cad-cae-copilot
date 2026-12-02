@@ -149,13 +149,6 @@ _COMPACT_BY_DEFAULT_TOOLS = frozenset({
 })
 
 
-def _requested_part(args: dict[str, Any]) -> int | None:
-    """The full-guide part the call asks for; None for an invalid value (never unlocks)."""
-    from . import agent_guides
-
-    return agent_guides.parse_part(args.get("part"))
-
-
 def _guide_required_result(tool_name: str, topic: str, read_topics: set[str]) -> dict[str, Any]:
     return {
         "status": "error",
@@ -869,32 +862,11 @@ def _build_mcp_server(name: str = "aieng-workbench", *, compact_surface: bool | 
 
         def _make_handler(name_: str, requires_approval: bool = False, *, is_mutation: bool = False):
             def _preflight(args: dict[str, Any]) -> tuple[Any | None, dict[str, Any]]:
-                """Guide-guard + readme tracking + inspection-only block.
+                """Guide-guard + inspection-only block.
 
                 Returns ``(early_result_or_None, args)``; a non-None early result
                 must be returned to the client immediately (no execution).
                 """
-                if name_ == "aieng.guide":
-                    topic = str(args.get("topic") or "").strip().lower()
-                    if topic == "full":
-                        # Only part 1 carries the contracts, so only it unlocks.
-                        if _requested_part(args) == 1:
-                            from . import agent_guides
-
-                            read_guide_topics.update(agent_guides.TOPIC_SECTIONS)
-                    elif topic:
-                        read_guide_topics.add(topic)
-                elif name_ == "aieng.agent_readme":
-                    from . import agent_guides
-
-                    if str(args.get("detail") or "").lower() == "full":
-                        if _requested_part(args) == 1:
-                            read_guide_topics.update(agent_guides.TOPIC_SECTIONS)
-                    else:
-                        # The quickstart carries the cad and cae contracts in
-                        # full, so reading it is reading them.
-                        read_guide_topics.update(agent_guides.QUICKSTART_CONTRACT_TOPICS)
-
                 if name_ in _COMPACT_BY_DEFAULT_TOOLS and "response_detail" not in args:
                     args = {**args, "response_detail": "compact"}
 
@@ -931,12 +903,30 @@ def _build_mcp_server(name: str = "aieng-workbench", *, compact_surface: bool | 
                     args = updated
                 return None, args
 
+            def _finish(value: Any) -> Any:
+                # Record only successfully served guides, never attempted reads.
+                if (
+                    name_ in {"aieng.guide", "aieng.agent_readme"}
+                    and isinstance(value, dict)
+                    and value.get("status") != "error"
+                    and value.get("content")
+                ):
+                    from . import agent_guides
+
+                    if value.get("mode") == "full" and value.get("part") == 1:
+                        read_guide_topics.update(agent_guides.TOPIC_SECTIONS)
+                    elif value.get("mode") == "quickstart":
+                        read_guide_topics.update(agent_guides.QUICKSTART_CONTRACT_TOPICS)
+                    elif value.get("mode") == "topic" and value.get("topic") in agent_guides.TOPIC_SECTIONS:
+                        read_guide_topics.add(value["topic"])
+                return _finalize_result(value)
+
             def _execute(args: dict[str, Any]) -> Any:
                 # Prefer forwarding to the running backend so the UI sees live
                 # activity; fall back to in-process execution if it's down.
                 if _BACKEND_URL:
                     try:
-                        return _finalize_result(_forward_to_backend(name_, args))
+                        return _finish(_forward_to_backend(name_, args))
                     except urllib.error.URLError as exc:
                         logger.warning(
                             "backend forward failed for %s (%s); running in-process",
@@ -951,7 +941,7 @@ def _build_mcp_server(name: str = "aieng-workbench", *, compact_surface: bool | 
                 except Exception as exc:  # pragma: no cover - propagated to client
                     logger.exception("tool %s raised", name_)
                     return _coerce_result({"status": "error", "code": "tool_exception", "message": f"{type(exc).__name__}: {exc}"})
-                return _finalize_result(result)
+                return _finish(result)
 
             def _execute_serialized(args: dict[str, Any]) -> Any:
                 """Run the tool, serializing mutations that touch the same project.

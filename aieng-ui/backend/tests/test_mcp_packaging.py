@@ -5,7 +5,9 @@ import pytest
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
+import zipfile
 from pathlib import Path
 
 
@@ -116,39 +118,33 @@ def test_packaged_mcp_smoke_stubbed_cad(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("python") is None, reason="python executable not found")
 def test_installed_mcp_wheel_smoke(tmp_path: Path) -> None:
-    """Build both wheels, install into a clean venv, and run the packaged smoke."""
-    subprocess.run(
-        [sys.executable, "-m", "pip", "install", "--quiet", "build"],
-        check=True,
+    """Prove checkout and sdist wheels work outside a checkout, without shared installs."""
+    # All builds, pip caches and runtime writes stay in this test's scratch tree.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")}
+    for key in ("PYTHONPATH", "PYTHONHOME"):
+        env.pop(key, None)
+    env.update(
+        PIP_CONFIG_FILE=os.devnull,
+        PIP_INDEX_URL="https://pypi.org/simple",
+        PIP_CACHE_DIR=str(tmp_path / "pip-cache"),
+        PIP_NO_INPUT="1",
+        PIP_DISABLE_PIP_VERSION_CHECK="1",
+        AIENG_PLATFORM_DATA=str(tmp_path / "data"),
+        AIENG_BACKEND_URL="",
     )
+    outside = tmp_path / "outside"
+    outside.mkdir()
 
-    # Build aieng-format wheel first (MCP dependency).
-    subprocess.run(
-        [sys.executable, "-m", "build", AIENG_ROOT.as_posix()],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    aieng_wheels = sorted((AIENG_ROOT / "dist").glob("*.whl"))
-    assert aieng_wheels, "aieng-format wheel not produced"
-    aieng_wheel = aieng_wheels[-1]
-
-    # Build aieng-workbench-mcp wheel.
-    subprocess.run(
-        [sys.executable, "-m", "build", BACKEND_ROOT.as_posix()],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    mcp_wheels = sorted((BACKEND_ROOT / "dist").glob("*.whl"))
-    assert mcp_wheels, "aieng-workbench-mcp wheel not produced"
-    mcp_wheel = mcp_wheels[-1]
+    def run(*args: str | Path) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(
+            [str(arg) for arg in args], cwd=outside, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, f"{args!r}\n{result.stdout}\n{result.stderr}"
+        return result
 
     venv_dir = tmp_path / "venv"
-    subprocess.run([sys.executable, "-m", "venv", venv_dir.as_posix()], check=True)
-
+    run(sys.executable, "-I", "-m", "venv", venv_dir)
     if sys.platform == "win32":
         python_bin = venv_dir / "Scripts" / "python.exe"
         smoke_cli = venv_dir / "Scripts" / "aieng-workbench-mcp-smoke.exe"
@@ -156,10 +152,41 @@ def test_installed_mcp_wheel_smoke(tmp_path: Path) -> None:
         python_bin = venv_dir / "bin" / "python"
         smoke_cli = venv_dir / "bin" / "aieng-workbench-mcp-smoke"
 
-    subprocess.run(
-        [python_bin.as_posix(), "-m", "pip", "install", "--quiet", aieng_wheel.as_posix(), mcp_wheel.as_posix()],
-        check=True,
-    )
+    # Check before the first pip invocation: never install through the caller's
+    # interpreter, a reused venv or an environment exposing system site-packages.
+    run(python_bin, "-I", "-c", """
+import site, sys
+from pathlib import Path
+assert Path(sys.prefix).resolve() == Path(sys.argv[1]).resolve()
+assert sys.prefix != sys.base_prefix
+assert site.ENABLE_USER_SITE is False
+assert 'include-system-site-packages = false' in (Path(sys.prefix) / 'pyvenv.cfg').read_text().lower()
+""", venv_dir)
+    run(python_bin, "-I", "-m", "pip", "install", "--quiet", "build")
+
+    source = tmp_path / "source"
+    backend = source / "aieng-ui" / "backend"
+    core = source / "aieng"
+    ignore = shutil.ignore_patterns("__pycache__", "*.egg-info", "dist", "build", ".pytest_cache", ".venv")
+    shutil.copytree(BACKEND_ROOT, backend, ignore=ignore)
+    shutil.copytree(AIENG_ROOT, core, ignore=ignore)
+    canonical = BACKEND_ROOT.parents[1] / "AGENTS.md"
+    shutil.copyfile(canonical, source / "AGENTS.md")
+    expected = outside / "expected-guide.md"
+    shutil.copyfile(canonical, expected)
+
+    core_dist = tmp_path / "core-dist"
+    direct_dist = tmp_path / "direct-dist"
+    sdist_dist = tmp_path / "sdist-dist"
+    run(python_bin, "-I", "-m", "build", "--wheel", "--outdir", core_dist, core)
+    run(python_bin, "-I", "-m", "build", "--wheel", "--outdir", direct_dist, backend)
+    # Default build builds an sdist, then its wheel, not a second checkout wheel.
+    run(python_bin, "-I", "-m", "build", "--outdir", sdist_dist, backend)
+    aieng_wheel, = core_dist.glob("*.whl")
+    direct_wheel, = direct_dist.glob("*.whl")
+    sdist_wheel, = sdist_dist.glob("*.whl")
+
+    run(python_bin, "-I", "-m", "pip", "install", "--quiet", aieng_wheel, direct_wheel)
 
     # A free resolve proves only whichever major pip happened to pick, so the
     # OTHER supported major would be untested — the same coverage-boundary hole
@@ -171,24 +198,13 @@ def test_installed_mcp_wheel_smoke(tmp_path: Path) -> None:
     if wanted_major:
         spec = {"1": "mcp>=1.25.0,<2", "2": "mcp>=2,<3"}.get(wanted_major)
         assert spec, f"AIENG_SMOKE_MCP_MAJOR must be 1 or 2, got {wanted_major!r}"
-        subprocess.run(
-            [python_bin.as_posix(), "-m", "pip", "install", "--quiet", spec],
-            check=True,
-        )
+        run(python_bin, "-I", "-m", "pip", "install", "--quiet", spec)
 
-    version_check = subprocess.run(
-        [python_bin.as_posix(), "-c", "import aieng_workbench_mcp; print(aieng_workbench_mcp.__version__)"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    version_check = run(python_bin, "-I", "-c", "import aieng_workbench_mcp; print(aieng_workbench_mcp.__version__)")
     assert version_check.stdout.strip().startswith("0.1.0a")
 
-    sdk_major = subprocess.run(
-        [python_bin.as_posix(), "-c",
-         "from importlib.metadata import version; print(version('mcp').split('.')[0])"],
-        capture_output=True, text=True, check=True,
-    ).stdout.strip()
+    sdk_major = run(python_bin, "-I", "-c",
+                    "from importlib.metadata import version; print(version('mcp').split('.')[0])").stdout.strip()
     if wanted_major:
         assert sdk_major == wanted_major, (
             f"asked for mcp {wanted_major}.x but the venv resolved {sdk_major}.x — "
@@ -197,12 +213,56 @@ def test_installed_mcp_wheel_smoke(tmp_path: Path) -> None:
     assert sdk_major in {"1", "2"}, f"unexpected mcp major resolved: {sdk_major!r}"
     print(f"[packaging smoke] external install resolved mcp major {sdk_major}")
 
+    probe = """
+import asyncio, hashlib, json, sys
+from pathlib import Path
+from app import agent_guides
+from app.mcp_server import _build_mcp_server
+root = Path(sys.prefix).resolve()
+assert Path(agent_guides.__file__).resolve().is_relative_to(root)
+resource = Path(agent_guides.__file__).parent / 'data' / 'AGENTS.md'
+expected = Path(sys.argv[1])
+mcp = _build_mcp_server()
+async def call(tool, **args):
+    raw = await mcp.call_tool(tool, args)
+    blocks = getattr(raw, 'content', raw)
+    return json.loads(blocks[0].text)
+async def check():
+    for tool, args in [('aieng_agent_readme', {'detail': 'full'}),
+                       ('aieng_guide', {'topic': 'full'})]:
+        first = await call(tool, **args)
+        assert '## CAD contract' in first['content'], first
+        assert '## CAE contract' in first['content'], first
+        parts = [first['content']]
+        for n in range(2, first['parts_total'] + 1):
+            parts.append((await call(tool, **args, part=n))['content'])
+        assert ''.join(parts) == expected.read_text(encoding='utf-8')
+        assert Path(first['path']).resolve() == resource.resolve()
+    for topic in ('cad', 'cae'):
+        result = await call('aieng_guide', topic=topic)
+        assert result['content'] == agent_guides._extract_sections(
+            expected.read_text(encoding='utf-8'), agent_guides.TOPIC_SECTIONS[topic])
+        assert Path(result['path']).resolve() == resource.resolve()
+    quickstart = await call('aieng_agent_readme')
+    assert '## CAD contract' in quickstart['content']
+    assert '## CAE contract' in quickstart['content']
+asyncio.run(check())
+assert resource.read_bytes() == expected.read_bytes()
+print('installed-guide-ok sha256=' + hashlib.sha256(resource.read_bytes()).hexdigest())
+"""
+    for wheel in (direct_wheel, sdist_wheel):
+        if wheel == sdist_wheel:
+            run(python_bin, "-I", "-m", "pip", "install", "--quiet", "--force-reinstall", "--no-deps", wheel)
+        print(run(python_bin, "-I", "-c", probe, expected).stdout.strip())
+        with zipfile.ZipFile(wheel) as archive:
+            assert archive.read("app/data/AGENTS.md") == canonical.read_bytes()
+    sdist, = sdist_dist.glob("*.tar.gz")
+    with tarfile.open(sdist) as archive:
+        members = [m for m in archive.getmembers() if m.name.endswith("/app/data/AGENTS.md")]
+        assert len(members) == 1
+        assert archive.extractfile(members[0]).read() == canonical.read_bytes()
+
     assert smoke_cli.exists()
-    smoke_result = subprocess.run(
-        [smoke_cli.as_posix()],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    smoke_result = run(smoke_cli)
     assert '"status": "ok"' in smoke_result.stdout
     assert '"approval_block_code": "approval_blocked"' in smoke_result.stdout
