@@ -34,10 +34,10 @@ caller's code never runs in the backend/MCP process itself.
 |------|---------------|--------------------|----------------------------------|------------|---------|
 | **Docker all-in-one (Linux)** | child subprocess of the backend | yes (parent kills) | **yes — enforced** via `setrlimit` (RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE) | child shares the container filesystem and the mounted `/data` volume | child shares the container network unless the operator restricts it |
 | **Headless MCP / local backend (Linux/macOS)** | child subprocess | yes | **yes — enforced** (POSIX `resource`) | child shares the host user's filesystem | child shares the host network |
-| **Headless MCP / local backend (Windows)** | child subprocess | yes | **no — caps are a no-op** (no `resource` module); wall-clock timeout is the only guard | child shares the host user's filesystem | child shares the host network |
+| **Headless MCP / local backend (Windows)** | child subprocess assigned to a Job Object | yes (job cleanup includes contained descendants) | **memory only** — Job Object aggregate commit limit; no CPU-time or file-size cap | child shares the host user's filesystem | child shares the host network |
 
-The recommended adoption path is the **Docker image on Linux**, where the OS
-resource caps are enforced.
+The recommended adoption path is the **Docker image on Linux**, where all three
+OS resource caps are enforced.
 
 ## Enforced limits
 
@@ -49,7 +49,8 @@ payload). The parent process enforces it:
 - Streaming path: the heartbeat loop kills the child once `elapsed > timeout`
   and yields a structured `{"kind": "error", "error": "build123d execution
   timed out after Ns"}`.
-- Blocking path: `subprocess.run(..., timeout=...)` raises `TimeoutExpired`,
+- Blocking path: `subprocess.run(..., timeout=...)` on POSIX, or the Windows
+  Job Object wrapper, raises `TimeoutExpired`,
   which is converted to a clean `RuntimeError("build123d execution timed out
   after Ns")` so callers see one consistent failure mode (previously the raw
   `TimeoutExpired` could propagate).
@@ -72,7 +73,7 @@ import) and calls `resource.setrlimit` inside the child:
 - The soft limit is clamped to the inherited hard limit so the child can never
   *raise* its own ceiling.
 - On platforms without the `resource` module (Windows) the preamble is a silent
-  no-op; the wall-clock timeout remains the guard.
+  no-op; Windows memory is limited by the Job Object below.
 - The CPU default is set above the wall-clock timeout so the wall clock — which
   also catches sleeps and blocking I/O — normally fires first; the CPU cap is a
   hard backstop for pure-CPU spins that ignore the wall clock.
@@ -81,6 +82,34 @@ Resolution: `_resource_limits_from_env` / `_build_resource_limit_preamble` in
 `app/cad_generation.py`. Tested by `test_resource_limits_from_env_*`,
 `test_resource_limit_preamble_*`, and (POSIX-gated)
 `test_cpu_resource_limit_enforced`.
+
+### 3. Windows memory cap and process-tree cleanup
+
+The blocking and streaming build123d runners, SDF and Manifold runners, and
+exact B-Rep checker use `app/process_limits.py` to assign their child to a
+Windows Job Object. It limits aggregate **commit charge**, not resident memory,
+to `AIENG_CAD_MAX_MEMORY_MB` (default 4096 MB; `0` disables the memory limit).
+An allocation over the limit is denied; the child may recover or fail.
+
+A failed child is reported with memory-cap evidence only when Windows sends a
+job memory-limit notification. The report retains exit code, stdout and stderr
+and explicitly does not establish why the child exited. Peak commit alone is
+not evidence of a denied allocation. Notifications may be dropped, so absence
+of a notification is not proof that no allocation was denied. A successful child
+remains successful even if it recovered from a denied allocation.
+
+Closing the job kills contained processes, including descendants, on completion,
+timeout or generator close. This cleanup remains enabled when the memory cap is
+disabled. The OS also closes the job when its owning process exits.
+
+**Startup race:** assignment happens after process creation. Descendants spawned
+before assignment may escape the job. Suspended creation followed by assignment
+and thread resumption would be needed to remove that gap. This is not a security
+sandbox, and CPU-time and file-size limits remain POSIX-only.
+
+Windows tests in `tests/test_process_limits.py` exercise actual allocation
+denial, recovered denial, ordinary near-cap exits, and descendant cleanup.
+`tests/test_cad_process_limits.py` covers CAD callers and streaming responses.
 
 ## Assumptions that are NOT yet enforced (honest gaps)
 

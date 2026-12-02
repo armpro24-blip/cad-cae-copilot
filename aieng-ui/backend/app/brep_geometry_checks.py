@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .process_limits import MemoryCapExceeded, run_limited
+
 
 _BREP_RUNNER_TEMPLATE = r'''"""Isolated OCP runner for exact B-Rep validation targets."""
 import json
@@ -488,6 +490,7 @@ def run_brep_checks(
         return {"results": {}}
 
     timeout = max(1, min(int(timeout), 600))
+    from .cad_generation import _resource_limits_from_env  # lazy: avoid circular import
 
     with tempfile.TemporaryDirectory() as tmpdir:
         runner_path = Path(tmpdir) / "brep_runner.py"
@@ -501,8 +504,10 @@ def run_brep_checks(
             json.dumps(topology_map or {}),
         ]
         try:
-            proc = subprocess.run(
+            proc = run_limited(
                 cmd,
+                memory_mb=_resource_limits_from_env(timeout).max_memory_mb,
+                label="B-Rep checks",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -511,6 +516,14 @@ def run_brep_checks(
                 env=dict(os.environ),
                 stdin=subprocess.DEVNULL,
             )
+        except MemoryCapExceeded as exc:
+            return {
+                "error": str(exc),
+                "results": {str(t.get("id") or f"target_{i:03d}"): {
+                    "status": "unknown", "detail": str(exc),
+                    "measured": None, "expected": None,
+                } for i, t in enumerate(brep_targets)},
+            }
         except subprocess.TimeoutExpired:
             return {
                 "error": f"B-Rep checks timed out after {timeout}s",

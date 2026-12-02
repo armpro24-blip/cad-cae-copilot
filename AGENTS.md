@@ -2911,7 +2911,7 @@ cheap derived fact at read time; it is self-healing when the logic improves.
 | `AIENG_MCP_REQUIRE_GUIDES` | Require the relevant `aieng.guide` topic before CAD, CAE, or package-lifecycle tools (default `1`; set `0` to disable) |
 | `AIENG_AGENTIC_PERMISSION_TOOL` | Set to `1` only for an agentic session driver that uses the backend approval broker |
 | `AIENG_AGENTIC_APPROVAL_TIMEOUT_SECONDS` | Maximum seconds to wait for a workbench approval decision (default `900`) |
-| `AIENG_CAD_MAX_MEMORY_MB` | POSIX-only address-space (`RLIMIT_AS`) cap for the CAD execution subprocess (default `4096`; `0` disables). No-op on Windows. See `aieng-ui/backend/docs/cad_execution_boundary.md` |
+| `AIENG_CAD_MAX_MEMORY_MB` | CAD memory cap (default `4096` MB; `0` disables): POSIX address space (`RLIMIT_AS`), Windows Job Object aggregate commit. See `aieng-ui/backend/docs/cad_execution_boundary.md` |
 | `AIENG_CAD_MAX_CPU_SECONDS` | POSIX-only CPU-time (`RLIMIT_CPU`) cap for the CAD execution subprocess (default = build timeout + 30s; `0` disables). Hard backstop behind the wall-clock timeout |
 | `AIENG_CAD_MAX_FILE_MB` | POSIX-only single-file write-size (`RLIMIT_FSIZE`) cap for the CAD execution subprocess (default `512`; `0` disables) |
 

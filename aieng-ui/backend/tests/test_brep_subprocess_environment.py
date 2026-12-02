@@ -35,7 +35,7 @@ def test_brep_launch_copies_environment_and_isolates_stdin(
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"pair": result}), "")
 
-    monkeypatch.setattr(brep.subprocess, "run", fake_run)
+    monkeypatch.setattr(brep, "run_limited", fake_run)
     report = brep.run_brep_checks(
         step, [{"id": "pair", "kind": "no_interference", "part_a": 0, "part_b": 1}],
         timeout=17,

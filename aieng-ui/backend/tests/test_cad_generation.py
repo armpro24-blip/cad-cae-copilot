@@ -539,7 +539,7 @@ def test_execute_build123d_code_success(tmp_path: Path) -> None:
         out_glb.write_bytes(fake_glb)
         return result_mock
 
-    with patch("app.cad_generation.subprocess.run", side_effect=_fake_run):
+    with patch("app.cad_generation.run_limited", side_effect=_fake_run):
         step_bytes, stl_bytes, glb_bytes, topo, _mesh_meta = _execute_build123d_code("result = Box(10, 10, 10)")
 
     assert step_bytes == fake_step
@@ -555,7 +555,7 @@ def test_execute_build123d_code_failure() -> None:
     fail_mock.returncode = 1
     fail_mock.stderr = "NameError: name 'result' is not defined"
 
-    with patch("app.cad_generation.subprocess.run", return_value=fail_mock):
+    with patch("app.cad_generation.run_limited", return_value=fail_mock):
         with pytest.raises(RuntimeError, match="build123d execution failed"):
             _execute_build123d_code("Box(10, 10, 10)  # missing result =")
 
@@ -640,7 +640,7 @@ def test_resource_limit_preamble_injected_into_runner(monkeypatch) -> None:
         return result_mock
 
     monkeypatch.setenv("AIENG_CAD_MAX_MEMORY_MB", "777")
-    with patch("app.cad_generation.subprocess.run", side_effect=_fake_run):
+    with patch("app.cad_generation.run_limited", side_effect=_fake_run):
         _execute_build123d_code("result = Box(10, 10, 10)", timeout=60)
 
     runner = captured["runner"]
@@ -657,7 +657,7 @@ def test_execute_build123d_code_timeout() -> None:
     def _raise_timeout(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 60))
 
-    with patch("app.cad_generation.subprocess.run", side_effect=_raise_timeout):
+    with patch("app.cad_generation.run_limited", side_effect=_raise_timeout):
         with pytest.raises(RuntimeError, match="timed out"):
             _execute_build123d_code("result = Box(10, 10, 10)", timeout=3)
 
