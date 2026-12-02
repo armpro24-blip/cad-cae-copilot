@@ -51,6 +51,7 @@ def build_agent_context(
     package_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     package_exists = bool(package_path and package_path.exists())
     warnings: list[str] = []
+    diagnostics: list[dict[str, Any]] = []
     package_error: str | None = None
 
     owns_reader = package_reader is None and package_exists and package_path is not None
@@ -59,6 +60,10 @@ def build_agent_context(
         try:
             reader = PackageReadCache(package_path)
         except Exception as exc:  # pragma: no cover - exercised by corrupt packages
+            diagnostics.append({
+                "code": "package_unreadable" if isinstance(exc, (zipfile.BadZipFile, OSError)) else "package_inspection_failed",
+                "component": "package", "error_type": type(exc).__name__,
+            })
             package_error = f"{type(exc).__name__}: {exc}"
             warnings.append(f"Could not inspect package zip members: {package_error}")
             reader = None
@@ -93,7 +98,7 @@ def build_agent_context(
             default={"ok": False, "document": None, "metrics_count": 0, "load_case_count": 0},
         )
         comparison = _safe_call(
-            lambda: target_comparison_module.compare_package_targets(settings, project_id),
+            lambda: target_comparison_module.compare_package_targets(settings, project_id, diagnostics=diagnostics),
             warnings,
             "target_comparison",
             default=None,
@@ -104,6 +109,7 @@ def build_agent_context(
             package_path if package_exists else None,
             warnings,
             package_reader=reader,
+            diagnostics=diagnostics,
         )
         loops = _safe_call(
             lambda: copilot_loop.list_loops(settings, project_id),
@@ -145,6 +151,9 @@ def build_agent_context(
                 _available_actions(cad, computed_metrics, comparison)
             ),
             "warnings": _dedupe_keep_order(warnings),
+            "diagnostics": _context_diagnostics(
+                diagnostics, package_exists, reader, comparison, cae_summaries, package_error,
+            ),
             "claim_advancement": "none",
             "claim_boundary": CLAIM_BOUNDARY,
         }
@@ -201,6 +210,7 @@ def _build_cae_summaries(
     warnings: list[str],
     *,
     package_reader: PackageReadCache | None = None,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if package_path is None:
         return {
@@ -210,7 +220,7 @@ def _build_cae_summaries(
             "result": None,
         }
     summaries = {
-        "artifact_detection": _detect_cae_artifacts(settings, package_path),
+        "artifact_detection": _detect_cae_artifacts(settings, package_path, diagnostics=diagnostics),
         "preprocessing": _generate_cae_preprocessing_summary(settings, package_path),
         "simulation_run": _generate_cae_simulation_run_summary(settings, package_path),
         "result": _generate_cae_result_summary(settings, package_path),
@@ -220,6 +230,61 @@ def _build_cae_summaries(
     if summaries["artifact_detection"] is None:
         warnings.append("CAE artifact detector unavailable or no artifact-detection summary could be generated.")
     return summaries
+
+
+def _context_diagnostics(
+    diagnostics: list[dict[str, Any]],
+    package_exists: bool,
+    reader: PackageReadCache | None,
+    comparison: Any,
+    summaries: dict[str, Any],
+    package_error: str | None,
+) -> list[dict[str, Any]]:
+    """Explain observed failures without inferring load failures from missing data."""
+    facts = list(diagnostics)
+    if not package_exists:
+        facts.append({"code": "package_missing", "component": "package"})
+    elif reader is not None and package_error is None:
+        detection = summaries.get("artifact_detection") or {}
+        if (
+            detection.get("mode") == "cad_only"
+            and isinstance(comparison, dict)
+            and comparison.get("source") == "aieng.core.compare_design_targets_for_package"
+            and not any(member in reader.namelist() for member in (
+                "task/design_targets.yaml", "task/design_targets.yml", "targets/design_targets.json",
+            ))
+            and any(str(warning).startswith("task/design_targets.yaml not found in package:")
+                    for warning in comparison.get("warnings") or [])
+        ):
+            facts.append({"code": "cad_only_no_targets", "component": "target_comparator"})
+    actions = {
+        "core_source_missing": (
+            "Ask the runtime operator to verify AIENG_ROOT and its src directory in this runtime, "
+            "then retry aieng.agent_context. Adding CAE artifacts will not restore this capability."
+        ),
+        "capability_load_failed": (
+            "Ask the runtime operator to inspect the named component's imports and dependencies "
+            "in this runtime, then retry aieng.agent_context; this is not evidence of missing targets."
+        ),
+        "package_unreadable": (
+            "Restore or reimport a readable .aieng ZIP package, then retry aieng.agent_context. "
+            "Do not infer absent CAE evidence from this failed inspection."
+        ),
+        "package_inspection_failed": (
+            "Ask the runtime operator to inspect the package-reader failure before using this context; "
+            "the cause is not established by this response."
+        ),
+        "detector_failed": (
+            "Ask the runtime operator to inspect the detector failure, then retry aieng.agent_context. "
+            "The detector loaded, but artifact detection did not complete."
+        ),
+        "package_missing": "Select or import a readable .aieng package before requesting package evidence.",
+        "cad_only_no_targets": (
+            "Continue CAD work; add task/design_targets.yaml only if acceptance-target comparison is needed. "
+            "No targets is an expected CAD-only state, not a missing comparator or solver validation."
+        ),
+    }
+    return [dict(fact, next_action=actions[fact["code"]]) for fact in facts]
 
 
 def _read_package_member(
