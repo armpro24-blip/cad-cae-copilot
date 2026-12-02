@@ -180,7 +180,9 @@ These two concepts are strictly separated throughout the package format.
 
 **Claims** (`ai/claim_map.json`):
 - Engineering assertions derived from evidence.
-- Only `aieng_update_claim` (in `aieng_freecad_mcp`) may advance a claim.
+- In the retained FreeCAD integration (`legacy/aieng-freecad-mcp/`), only
+  `aieng_update_claim` may advance a claim; this is not a requirement to install
+  a separate adapter repository for the active workbench.
 - Claim advancement requires explicit invocation and evidence backing.
 - Surrogate/mock results do not advance claims.
 
@@ -201,7 +203,7 @@ Schema definitions live in `aieng/src/aieng/schemas/`.
 | Component | Operation |
 |-----------|-----------|
 | `aieng` CLI | Creates and enriches package (ZIP I/O, member generation) |
-| `aieng_freecad_mcp` | Reads package for context; writes evidence and tool trace |
+| `legacy/aieng-freecad-mcp/` (legacy adapter) | Reads package for context; writes evidence and tool trace |
 | `aieng-ui` backend | Reads package for project summary; passes path to provider adapter |
 | `aieng-ui` runtime | Writes post-processing artifacts back into the package (e.g. `results/computed_metrics.json`) so the package remains the evidence source of truth |
 | `aieng-ui` frontend | Displays summary fields; renders viewer asset |

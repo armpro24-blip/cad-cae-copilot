@@ -1,5 +1,14 @@
 # Repository Boundaries
 
+> **Historical boundary snapshot — not current setup instructions.**
+> The tables and coupling paths below describe the former multi-repository
+> FreeCAD integration. Current component ownership is documented in
+> [Active Paths](architecture/active_paths.md): `aieng/` and `aieng-ui/` are
+> directories in the single `cad-cae-copilot` checkout, and the old adapter is
+> retained at `legacy/aieng-freecad-mcp/`. Do not clone or synchronize separate
+> repositories to recreate these historical paths. Use
+> [AGENTS.md](../AGENTS.md) for current agent entry points.
+
 ---
 
 ## Ownership Table

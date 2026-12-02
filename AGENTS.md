@@ -13,7 +13,8 @@ parts that fit an MCP client's output budget (`part`, `parts_total`, `next_call`
 ## STOP — read this first
 
 **Do NOT browse `aieng/src/` to understand what this system can do.**
-That is a legacy library with a `FakeBackend` stub that produces no real geometry.
+That is the core semantic/package library, not the active CAD runtime. Its
+`FakeBackend` stub produces no real geometry.
 
 **The workbench is driven primarily through the `aieng-workbench` MCP server tools.**
 If you see `aieng.*` / `cad.*` / `cae.*` tools in your tool list, use them — they
@@ -256,6 +257,9 @@ Rules:
 ---
 
 ## Workspace layout
+
+`cad-cae-copilot` is the single source checkout. The paths below are directories
+within it, not separate repositories to clone, fork, or synchronize.
 
 | Path | Status | Purpose |
 |------|--------|---------|

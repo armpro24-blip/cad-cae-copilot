@@ -57,11 +57,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/armpro24-blip/aieng"
-Repository = "https://github.com/armpro24-blip/aieng"
-Issues = "https://github.com/armpro24-blip/aieng/issues"
-Documentation = "https://github.com/armpro24-blip/aieng#readme"
-"Workspace docs" = "https://github.com/armpro24-blip/aieng/tree/main/docs"
+Homepage = "https://github.com/armpro24-blip/cad-cae-copilot"
+Repository = "https://github.com/armpro24-blip/cad-cae-copilot"
+Issues = "https://github.com/armpro24-blip/cad-cae-copilot/issues"
+Documentation = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng#readme"
+"Workspace docs" = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng/docs"
 
 [project.scripts]
 aieng = "aieng.cli:main"

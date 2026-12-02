@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
-[![AIENG Demo Health](https://github.com/armpro24-blip/aieng-ui/actions/workflows/demo-health.yml/badge.svg)](https://github.com/armpro24-blip/aieng-ui/actions/workflows/demo-health.yml)
+[![CI](https://github.com/armpro24-blip/cad-cae-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/armpro24-blip/cad-cae-copilot/actions/workflows/ci.yml)
 
 Web workbench and FastAPI service for the `.aieng` engineering platform.
 
@@ -14,7 +14,7 @@ Web workbench and FastAPI service for the `.aieng` engineering platform.
 
 `aieng-ui` provides:
 
-`aieng-ui` is the reference runtime/workbench; package semantics are delegated to the `aieng` core repo, which remains the semantic source of truth.
+`aieng-ui` is the reference runtime/workbench; package semantics are delegated to the monorepo's `aieng/` core package, which remains the semantic source of truth.
 
 - **FastAPI service layer** — project/file management, preview generation, semantic package inspection, CAE artifact detection (`GET /api/projects/{project_id}/cae-artifacts`)
 - **React SPA** — STEP upload, Three.js viewer (GLB/STL), semantic summary panel, honest CAE lifecycle panel (setup / simulation runs / results) with one-click refresh and external metrics import, CAE Review Report Assistant, Closed-loop Copilot Stepper, artifact inspector (read-only JSON/text evidence review), chat/orchestration panel, audit log, settings drawer, in-viewer result-field coloring (legend + field picker)
@@ -192,13 +192,11 @@ rerun. Stale-artifact warnings remain visible.
 
 Use this path for the v0.28 public-facing Copilot MVP demo. The demo is deterministic and works without FreeCAD, Gmsh, or CalculiX.
 
-1. Clone the three sibling repos into one workspace.
+1. Clone the canonical monorepo once. All components are included; no sibling clones are needed.
 
    ```bash
-   mkdir aieng-workspace
-   cd aieng-workspace
-   git clone https://github.com/armpro24-blip/aieng-ui.git
-   git clone https://github.com/armpro24-blip/aieng.git
+   git clone https://github.com/armpro24-blip/cad-cae-copilot.git
+   cd cad-cae-copilot
    ```
 
 2. Install backend dependencies.
@@ -208,8 +206,7 @@ Use this path for the v0.28 public-facing Copilot MVP demo. The demo is determin
    python -m venv .venv
    source .venv/bin/activate
    python -m pip install --upgrade pip
-   pip install -e ".[dev]"
-   pip install -e ../../aieng
+   python -m pip install -e ../../aieng -e ".[dev]"
    ```
 
    On Windows PowerShell:
@@ -219,8 +216,7 @@ Use this path for the v0.28 public-facing Copilot MVP demo. The demo is determin
    py -3.11 -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install --upgrade pip
-   pip install -e ".[dev]"
-   pip install -e ..\..\aieng
+   python -m pip install -e ..\..\aieng -e ".[dev]"
    ```
 
 3. Install frontend dependencies.
@@ -230,7 +226,7 @@ Use this path for the v0.28 public-facing Copilot MVP demo. The demo is determin
    npm ci
    ```
 
-4. Run the quick demo health gate from the `aieng-ui` repo root.
+4. Run the quick demo health gate from the monorepo's `aieng-ui/` directory.
 
    ```bash
    cd ..
@@ -244,7 +240,7 @@ Use this path for the v0.28 public-facing Copilot MVP demo. The demo is determin
    .\scripts\check_demo_health.ps1
    ```
 
-5. Start the backend and frontend in two terminals.
+5. Start the backend and frontend in two terminals, each initially at the monorepo root.
 
    ```bash
    # terminal 1
@@ -257,7 +253,7 @@ Use this path for the v0.28 public-facing Copilot MVP demo. The demo is determin
    npm run dev
    ```
 
-   On Windows PowerShell, prefer the guarded launcher from the `aieng-ui` repo root:
+   On Windows PowerShell, prefer the guarded launcher from the monorepo's `aieng-ui/` directory:
 
    ```powershell
    .\scripts\backend.ps1
@@ -327,7 +323,7 @@ python -m pytest tests/test_api.py::test_run_solver_real_ccx_skipped_if_unavaila
 python -m pytest tests/test_api.py::test_cae_generate_mesh_real_freecad_integration -v
 ```
 
-CI is defined in [`.github/workflows/demo-health.yml`](.github/workflows/demo-health.yml). It runs a smoke-check gate on push and pull request, plus full backend tests and frontend build. Real CalculiX and legacy FreeCAD-adapter checks are optional local gates and are expected to skip cleanly when binaries are unavailable.
+CI is defined in [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml). On push and pull request it runs the backend suite (including smoke checks), frontend tests/build, and other monorepo checks. Real CalculiX verification has a separate [`workflow`](../.github/workflows/real-ccx-verification.yml); local real-CalculiX and legacy FreeCAD-adapter checks skip when their required binaries or opt-ins are unavailable.
 
 Focused reliability gates used during local-agent/backend work:
 
@@ -358,7 +354,7 @@ Assembly-aware topopt benchmark/demo:
 ```bash
 cd backend
 python -m pytest -q tests/test_assembly_topopt_demo.py
-python -m pytest -q ../aieng/tests/test_assembly_topopt.py
+python -m pytest -q ../../aieng/tests/test_assembly_topopt.py
 ```
 
 The canonical package seed lives in `tests/fixtures/assembly_topopt_demo/`. The
@@ -378,8 +374,9 @@ overwritten. This remains a proxy model: `contact_physics_modeled:false` and
 `bolt_preload_modeled:false` are required outputs, not optional claims.
 
 For a current capability/status table and artifact/path inventory, see
-`../aieng/docs/backend_capability_matrix.md` and
-`../aieng/docs/backend_artifact_reference.md`.
+[`../aieng/docs/backend_capability_matrix.md`](../aieng/docs/backend_capability_matrix.md) and
+[`../aieng/docs/backend_artifact_reference.md`](../aieng/docs/backend_artifact_reference.md)
+(paths relative to this README).
 
 If you have CalculiX installed, you can run a real-environment smoke test: [`docs/quickstart-real-ccx.md`](docs/quickstart-real-ccx.md).
 For historical notes on the older FreeCAD/Gmsh real-binary path, see [`docs/walkthrough-real-cae-pipeline.md`](docs/walkthrough-real-cae-pipeline.md).
@@ -395,9 +392,9 @@ Repo-level docs:
 - [Real CAE pipeline walkthrough](docs/walkthrough-real-cae-pipeline.md) — historical real-binary path: STEP → mesh → ccx → FRD → evidence index; evidence vs. claim discipline; manual validation checklist
 - [Vertical CAE MVP milestone](docs/milestone-vertical-cae-mvp.md) — current MVP positioning, real capabilities, boundaries, and check commands
 
-Workspace-level docs (covers all three repos):
+Monorepo-level docs:
 
-- [System architecture](../docs/system_architecture.md) — three-repo overview and data flow
+- [System architecture](../docs/system_architecture.md) — component overview and data flow
 - [Repo boundaries](../docs/repo_boundaries.md) — ownership, coupling points, what must not cross
 - [Runtime and agents](../docs/runtime_and_agents.md) — run lifecycle, REST API, event model
 - [Docs index](../docs/README.md) — which workspace docs are current and which are historical

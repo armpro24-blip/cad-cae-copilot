@@ -1,9 +1,13 @@
 # Final release review — v0.1.0-alpha.1
 
+> Historical standalone-repository release record, not current setup guidance.
+> Current source and setup: [monorepo README](../../../README.md) and
+> [package contributing guide](../../CONTRIBUTING.md).
+
 ## Branch
 
 - Name: `release/v0.1.0-alpha.1`
-- Pushed to: `github` (`https://github.com/armpro24-blip/aieng`) and `origin` (`https://git-fkb.ostfalia.de/id664823/aieng`)
+- Historical push destinations: `github` (retired armpro24-blip/aieng repository) and `origin` (historical Ostfalia aieng repository). These are provenance labels, not active remotes.
 - Not tagged. Not merged. Not published.
 
 ## Commit

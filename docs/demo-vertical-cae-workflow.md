@@ -21,10 +21,12 @@ This demo shows how an AI agent (Claude Code, Codex, or any MCP client) can safe
 
 - Python 3.10+
 - `aieng-ui` backend dependencies installed
-- `aieng` and `aieng_freecad_mcp` sibling repos present (for imports)
+- A single `cad-cae-copilot` checkout containing `aieng/` and `aieng-ui/`;
+  no separate sibling repositories are required.
 
 ```bash
 cd aieng-ui/backend
+pip install -e ../../aieng
 pip install -e ".[dev]"
 ```
 
@@ -208,5 +210,5 @@ Read `solver_run.json` for execution metadata, `computed_metrics.json` for scala
 
 - **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end`
 - **Agent workflow pattern**: [`aieng-agent-workflow.md`](aieng-agent-workflow.md)
-- **MCP tool reference**: `aieng_freecad_mcp/docs/mcp_runtime_tools.md`
+- **Current MCP setup**: [`aieng-ui/backend/MCP_SETUP.md`](../aieng-ui/backend/MCP_SETUP.md)
 - **Runtime docs**: [`runtime_and_agents.md`](runtime_and_agents.md)

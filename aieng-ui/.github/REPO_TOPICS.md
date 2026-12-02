@@ -1,11 +1,13 @@
-# GitHub Repo Topics (for discoverability)
+# Historical GitHub Repo Topics (for discoverability)
 
 GitHub repository **topics** are surfaced in search, in the repo card, and in
 GitHub's "Explore" page. They are configured in the repo's **Settings → About →
-Topics** field (not in any tracked file). This file documents the topics this
-repo intentionally claims.
+Topics** field (not in any tracked file). This file preserves suggestions for
+the former standalone repository `armpro24-blip/aieng-ui`; it is not an
+instruction to maintain that retired repository. Current development lives in
+`armpro24-blip/cad-cae-copilot`, with the workbench at `aieng-ui/`.
 
-## Suggested topics for `armpro24-blip/aieng-ui`
+## Historical topic suggestions
 
 ```
 cad, cae, fea, engineering, fastapi, react, three-js, workbench, ai, llm,
@@ -15,16 +17,16 @@ design-automation, web-app
 
 20 topics — the GitHub maximum.
 
-## Suggested GitHub repository description
+## Historical repository description
 
 ```
 Local web workbench and FastAPI runtime for the .aieng engineering platform — approval-gated CAE adapter, artifact write-back, evidence review API, and MCP-compatible tool surface for LLM agents driving CAD/CAE workflows.
 ```
 
-## Suggested website field
+## Current component documentation
 
 ```
-https://github.com/armpro24-blip/aieng-ui#readme
+https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng-ui#readme
 ```
 
 ## Why these topics
@@ -39,5 +41,5 @@ https://github.com/armpro24-blip/aieng-ui#readme
 
 ## Updating these topics
 
-When the project pivots, update this file *and* the GitHub repo settings
-together.
+These are retained component-level suggestions, not canonical monorepo metadata.
+Do not sync them to the retired standalone repository.

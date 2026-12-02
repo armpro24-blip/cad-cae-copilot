@@ -89,13 +89,17 @@ fixture.
 
 ---
 
-## Where each repo fits
+## Where each monorepo component fits
 
-| Repo | Role in this demo |
+| Component | Role in this demo |
 |------|-------------------|
 | [`aieng`](../../aieng/README.md) | `.aieng` package format; CAE artifact detection; pre/post/run summaries; FRD scalar extractor; canonical `schema_version` constants. |
 | [`aieng-ui`](../README.md) | Runtime tool registry; approval gate; external CalculiX adapter; artifact write-back; audit/event timeline. |
-| [`aieng_freecad_mcp`](../../aieng_freecad_mcp/README.md) | Agent-facing MCP bridge — thin HTTP wrappers around `aieng-ui` so external agents (Claude Code, Codex, MCP clients) drive the same runtime tools. |
+| [`aieng-ui/backend`](../backend/MCP_SETUP.md) | Active agent-facing MCP server; external agents drive the same runtime tools. |
+
+The former FreeCAD MCP bridge is retained at
+[`legacy/aieng-freecad-mcp/`](../../legacy/aieng-freecad-mcp/LEGACY_NOTICE.md)
+for compatibility/reference, not as a required sibling repository.
 
 ---
 
@@ -104,6 +108,7 @@ fixture.
 - [Vertical CAE demo walkthrough](../../docs/demo-vertical-cae-workflow.md) — line-by-line test breakdown, agent prompt, inspecting the produced `.aieng` package.
 - [AIENG agent workflow pattern](../../docs/aieng-agent-workflow.md) — reusable pattern for evidence → action → write-back loops.
 - [Runtime architecture](runtime_architecture.md) — orchestration layer, tool adapters, FreeCAD bridge.
-- [MCP runtime tools](../../aieng_freecad_mcp/docs/mcp_runtime_tools.md) — every MCP tool, contract, and limitation.
+- [MCP setup](../backend/MCP_SETUP.md) — active workbench MCP server and configuration.
+- [Legacy MCP runtime tools](../../legacy/aieng-freecad-mcp/docs/mcp_runtime_tools.md) — historical adapter tool contracts and limitations.
 - [Repo boundaries](../../docs/repo_boundaries.md) — ownership, designed coupling points, what must not cross.
 - [Mesh integration test](../backend/tests/INTEGRATION_MESH.md) — how to run real FreeCAD/Gmsh mesh generation, inspect ZIP artifacts.

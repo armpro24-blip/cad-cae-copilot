@@ -3,9 +3,10 @@
 GitHub repository **topics** are surfaced in search, in the repo card, and in
 GitHub's "Explore" page. They are configured in the repo's **Settings → About →
 Topics** field (not in any tracked file). This file documents the topics this
-repo intentionally claims so a maintainer can keep the settings in sync.
+package can contribute to the monorepo's discovery metadata. These are not
+instructions to update the retired standalone repository.
 
-## Suggested topics for `armpro24-blip/aieng`
+## Package topic suggestions for `armpro24-blip/cad-cae-copilot`
 
 Paste this comma-separated list into the GitHub topics input
 (GitHub stores them lowercase, hyphenated, no spaces):
@@ -22,7 +23,7 @@ input.
 
 ## Suggested GitHub repository description
 
-Replace the existing description (Settings → About → Description) with:
+Package-specific description for reference when maintaining monorepo metadata:
 
 ```
 AI-readable engineering context package format for CAD/CAE agents. Converts STEP / CalculiX / FreeCAD artifacts into structured, auditable, evidence-tracked packages so LLM agents can reason over engineering state honestly.
@@ -34,7 +35,7 @@ If the repo has a documentation site, put it here. Otherwise leave blank or
 point at the workspace docs:
 
 ```
-https://github.com/armpro24-blip/aieng/tree/main/docs
+https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng/docs
 ```
 
 ## Why these topics
@@ -51,6 +52,6 @@ https://github.com/armpro24-blip/aieng/tree/main/docs
 
 ## Updating these topics
 
-When the project pivots or adds capabilities, update this file *and* the
-GitHub repo settings together. The settings are the source of truth; this
-file is a maintenance record.
+When the package pivots or adds capabilities, update this reference. The
+monorepo maintainer decides which suggestions belong in its shared GitHub
+settings; do not maintain settings on the retired standalone repository.

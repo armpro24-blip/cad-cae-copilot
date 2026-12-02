@@ -4,6 +4,10 @@
 **Moved from:** `aieng-freecad-mcp/` (root) → `legacy/aieng-freecad-mcp/`  
 **Date:** 2026-06-01
 
+**Historical origin:** former standalone repository `armpro24-blip/aieng-freecad-mcp`.
+That name is provenance, not a clone or install source. The retained code is
+this monorepo's `legacy/aieng-freecad-mcp/` directory.
+
 ---
 
 ## What this is
@@ -27,5 +31,9 @@ runtime** in this workspace.
   (`aieng-ui/backend`) already covers the use case via its provider registry.
 - If you genuinely need to revive this adapter, fork or copy it to an active path
   and explicitly state the migration reason and target integration point.
-- The original README and docs inside this directory remain unmodified (except
-  for this notice) to preserve historical context.
+- The README and docs retain historical behavior and release context. Links,
+  metadata, and checkout instructions may be corrected to the monorepo layout;
+  old standalone CI descriptions are historical, not active workflows.
+- For current setup and MCP wiring use the
+  [workbench README](../../aieng-ui/README.md) and
+  [MCP setup guide](../../aieng-ui/backend/MCP_SETUP.md).

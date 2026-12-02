@@ -1,7 +1,9 @@
 > **LEGACY** — This directory is the old FreeCAD MCP adapter, preserved for
 > compatibility/reference only. It is NOT the current default CAD/CAE execution
-> runtime. The default runtime is `aieng-ui/backend`. See `LEGACY_NOTICE.md`
-> for details.
+> runtime. For current setup use the [workbench](../../aieng-ui/README.md)
+> and its [MCP server](../../aieng-ui/backend/MCP_SETUP.md). The sections below
+> describe the retained legacy adapter, not a required standalone installation.
+> See [LEGACY_NOTICE.md](LEGACY_NOTICE.md) for provenance and scope.
 
 # aieng-freecad-mcp
 
@@ -14,7 +16,7 @@ Composable FreeCAD MCP execution interface with optional `.aieng` semantic/evide
 
 **Keywords:** MCP · Model Context Protocol · FreeCAD · CAD · CAE · LLM agents · Claude · agent tools · CalculiX · STEP · engineering · design automation
 
-> This repo is **one MCP adapter implementation**, not the semantic model. For outward-facing positioning of `.aieng` and demonstration guidance, see [`../aieng/docs/public-positioning.md`](../aieng/docs/public-positioning.md).
+> This directory is **one legacy MCP adapter implementation**, not the semantic model. For outward-facing positioning of `.aieng` and demonstration guidance, see [`../../aieng/docs/public-positioning.md`](../../aieng/docs/public-positioning.md).
 
 ## What This Is / Is Not
 
@@ -30,16 +32,16 @@ Core boundary:
 - Claim updates are explicit and evidence-backed.
 - Arbitrary Python/shell execution is not a normal public tool path.
 
-## Role in the vertical CAE MVP
+## Historical role in the vertical CAE MVP
 
 `aieng_freecad_mcp` is the **agent-facing MCP bridge**. It exposes two surfaces:
 
 1. **Standalone FreeCAD execution** (pre-runtime, legacy) — direct CAD tool calls that may run FreeCAD in-process or via `FreeCADCmd`. See the composable demo paths below.
 2. **Runtime bridge** — thin HTTP wrappers around the `aieng-ui` workbench REST API. The MCP tool layer never imports FreeCAD or parses `.aieng` packages in this mode; it only forwards calls.
 
-For the vertical CAE MVP only the runtime bridge is on the critical path. Solver execution, the approval gate, FRD extraction, schema-version validation, and artifact write-back all live in `aieng-ui` — the MCP layer is intentionally thin so the agent surface stays decoupled from execution. AIENG is not a solver and not a CAD kernel; this repo is not, either.
+In that MVP, only the runtime bridge was on the critical path. The active MCP server now lives in `aieng-ui/backend`; this legacy adapter is not required for normal onboarding. Solver execution, the approval gate, FRD extraction, schema-version validation, and artifact write-back all live in `aieng-ui` — the legacy MCP layer is intentionally thin so the agent surface stays decoupled from execution. AIENG is not a solver and not a CAD kernel; this adapter is not, either.
 
-For the reproducible end-to-end demo see [`../aieng-ui/docs/quickstart-vertical-cae-demo.md`](../aieng-ui/docs/quickstart-vertical-cae-demo.md). For the full runtime bridge tool reference see [`docs/mcp_runtime_tools.md`](docs/mcp_runtime_tools.md).
+For the reproducible end-to-end demo see [`../../aieng-ui/docs/quickstart-vertical-cae-demo.md`](../../aieng-ui/docs/quickstart-vertical-cae-demo.md). For the historical runtime bridge tool reference see [`docs/mcp_runtime_tools.md`](docs/mcp_runtime_tools.md).
 
 ## Standalone vs `.aieng`-Enhanced
 
@@ -73,10 +75,14 @@ Non-negotiable behavior:
 - CAE does not require prior CAD mutation.
 - Claim updates are explicit only.
 
-## Quickstart
+## Legacy compatibility checks (not current onboarding)
+
+Only for explicit legacy-adapter work, using a separate Python 3.11+ environment.
+Start at this monorepo's root; no old repository clone is needed.
 
 ```bash
-# install
+# install the retained local adapter
+cd legacy/aieng-freecad-mcp
 pip install -e ".[dev]"
 
 # tests
@@ -105,10 +111,11 @@ package logic — all execution, approval gating, and audit logging remain in
 the `aieng-ui` backend.
 
 ```bash
-# Start aieng-ui backend first
-cd path/to/aieng-ui && uvicorn app.main:app --port 8000
+# Terminal 1, from the monorepo root, with the backend environment active
+cd aieng-ui/backend
+uvicorn app.main:app --port 8000
 
-# Start MCP server with runtime bridge enabled
+# Terminal 2, with the separate legacy adapter environment active
 AIENG_RUNTIME_BASE_URL=http://localhost:8000 freecad-mcp
 ```
 
@@ -137,7 +144,7 @@ Runtime bridge MCP tools:
 See [`docs/mcp_runtime_tools.md`](docs/mcp_runtime_tools.md) for full reference,
 Claude Code configuration, and limitations.
 
-See [`../docs/demo-vertical-cae-workflow.md`](../docs/demo-vertical-cae-workflow.md) for a reproducible walkthrough of the full agent-run CAE lifecycle (preflight → approval-gated solver → FRD extraction → summary refresh) with a ready-to-use agent prompt.
+See [`../../docs/demo-vertical-cae-workflow.md`](../../docs/demo-vertical-cae-workflow.md) for a reproducible walkthrough of the full agent-run CAE lifecycle (preflight → approval-gated solver → FRD extraction → summary refresh) with a ready-to-use agent prompt.
 
 ---
 
@@ -329,12 +336,12 @@ Without these, mock/surrogate paths still work for demos and tests. Real validat
 
 ## Workspace Docs
 
-Cross-repo context:
+Monorepo context:
 
-- [`../docs/system_architecture.md`](../docs/system_architecture.md) — three-repo overview
-- [`../docs/repo_boundaries.md`](../docs/repo_boundaries.md) — ownership and coupling points
-- [`../docs/package_contract.md`](../docs/package_contract.md) — `.aieng` ZIP format
-- [`../docs/roadmap.md`](../docs/roadmap.md) — phases 1–5
+- [`../../docs/system_architecture.md`](../../docs/system_architecture.md) — component overview
+- [`../../docs/repo_boundaries.md`](../../docs/repo_boundaries.md) — ownership and coupling points
+- [`../../docs/package_contract.md`](../../docs/package_contract.md) — `.aieng` ZIP format
+- [`../../docs/roadmap.md`](../../docs/roadmap.md) — phases 1–5
 
 ## Docs
 

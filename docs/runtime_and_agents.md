@@ -1,11 +1,12 @@
 # Runtime and Agent Integration
 
-The local orchestration runtime is the primary integration point for the UI,
-external CLI scripts, and MCP/agent clients. (MCP was "future" when this
-was written; it is now the PRIMARY interface — see [`../AGENTS.md`](../AGENTS.md).
-What follows describes the REST/runtime layer underneath it, which is still
-accurate.) This document explains how
-it works and how external agents connect to it.
+The active agent entry point is the `aieng-workbench` MCP server in this
+checkout's `aieng-ui/backend/`; see [AGENTS.md](../AGENTS.md) and
+[MCP setup](../aieng-ui/backend/MCP_SETUP.md).
+
+This document describes the REST/runtime model and includes the older FreeCAD
+integration. References to `aieng_freecad_mcp` below mean the retained adapter at
+`legacy/aieng-freecad-mcp/`, not a separate repository to clone or install.
 
 ---
 
@@ -244,6 +245,10 @@ any `{"artifacts": [...]}` key in the handler's return dict.
 ## Agent Integration
 
 ### Claude Code / Codex via MCP (Phase 3 — implemented)
+
+> **Legacy integration only.** The configuration and commands in this subsection
+> describe the former FreeCAD MCP bridge, not current workbench setup. Use the
+> MCP setup link above for the active server.
 
 The `aieng_freecad_mcp` MCP server now exposes runtime bridge tools that
 delegate to the aieng-ui REST API.  No new business logic lives in the MCP

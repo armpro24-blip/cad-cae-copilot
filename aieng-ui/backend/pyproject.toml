@@ -102,8 +102,8 @@ Homepage = "https://github.com/armpro24-blip/cad-cae-copilot"
 Repository = "https://github.com/armpro24-blip/cad-cae-copilot"
 Issues = "https://github.com/armpro24-blip/cad-cae-copilot/issues"
 Documentation = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng-ui/backend"
-"Sister project (aieng)" = "https://github.com/armpro24-blip/aieng"
-"Sister project (MCP bridge)" = "https://github.com/armpro24-blip/aieng-freecad-mcp"
+"Core package" = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng"
+"Legacy FreeCAD adapter" = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/legacy/aieng-freecad-mcp"
 
 [build-system]
 requires = ["setuptools>=68"]

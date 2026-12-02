@@ -1,9 +1,9 @@
 blank_issues_enabled: false
 
 contact_links:
-  - name: Discussion / Question
-    url: https://github.com/your-org/aieng/discussions
-    about: Ask questions or discuss ideas in Discussions
-  - name: Architecture Questions
-    url: https://github.com/your-org/aieng/discussions/categories/architecture
-    about: Discuss project design and gate implementation
+  - name: Questions / Issues
+    url: https://github.com/armpro24-blip/cad-cae-copilot/issues
+    about: Ask questions or report issues in the monorepo
+  - name: Architecture documentation
+    url: https://github.com/armpro24-blip/cad-cae-copilot/blob/main/aieng/docs/architecture.md
+    about: Read the package architecture before opening a monorepo issue

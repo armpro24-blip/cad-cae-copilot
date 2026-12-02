@@ -2,7 +2,7 @@
 
 Agent behavior skills for the `.aieng` ecosystem. These are SKILL.md-based behavior contracts that tell an AI agent how to use the `.aieng` CLI and packages correctly. They are not execution code, not backends, and not part of the `aieng` runtime package.
 
-## Repository structure
+## Directory structure
 
 ```text
 skills/
@@ -23,11 +23,14 @@ skills/
       output-format.md
 ```
 
-## Related repositories
+## Related components in this checkout
 
-- `aieng/` — `.aieng` package format, schemas, CLI, orchestrator.
-- `aieng_freecad_mcp/` — FreeCAD backend adapter and MCP server.
+- `aieng/` — `.aieng` package format, schemas, and CLI.
+- `aieng-ui/backend/` — active workbench runtime and MCP server.
+- `legacy/aieng-freecad-mcp/` — retained FreeCAD adapter, not the default runtime.
 
-Skills reference both but belong to neither. They version independently from both.
+These are directories in `cad-cae-copilot`, not separate clone or sync targets.
+Skills live here as agent-facing contracts, separate from runtime Python code;
+each skill carries its own version.
 
 See `skills/README.md` for full per-skill handoff notes.

@@ -20,8 +20,10 @@ Phase 36 re-runs the calibrated A/B benchmark with a **third condition**
 that exposes those generation surfaces to the agent, and measures
 whether closed-loop execution improves target compliance.
 
-See [issue #54](https://github.com/armpro24-blip/aieng/issues/54)
-(Phase 36 section) for the roadmap context.
+Historical issue #54 (Phase 36 section) belonged to the retired
+armpro24-blip/aieng repository; no monorepo issue equivalence is established
+here. For local context, see the [Phase 30 roadmap](../docs/roadmap.md#phase-30--automated-llm-engineering-usefulness-benchmark--complete-2026-05-17)
+and [CAD parameter mutation contract](../docs/cad_parameter_mutation_contract.md).
 
 ## Goal
 

@@ -20,6 +20,7 @@ the way the directory it describes did.
 
 | Doc | What it covers |
 |---|---|
+| [architecture/active_paths.md](architecture/active_paths.md) | Current component ownership within the single checkout |
 | [prompt-guide.md](prompt-guide.md) | **User entry point** — the sentences that drive the workbench |
 | [one-prompt-agent-setup.md](one-prompt-agent-setup.md) | Copy-paste prompt to bring an MCP-capable agent up |
 | [mcp-first-vscode-workflow.md](mcp-first-vscode-workflow.md) | The recommended editor-first path |
@@ -35,13 +36,11 @@ the way the directory it describes did.
 | [cad_execution_boundary.md](cad_execution_boundary.md) | What runs locally, and the execution sandbox |
 | [adapter_capability_preflight_contract.md](adapter_capability_preflight_contract.md) | How local tool availability is reported before a run |
 | [runtime_and_agents.md](runtime_and_agents.md) | Runtime lifecycle, REST API, event model, approval gates |
-| [system_architecture.md](system_architecture.md) | The three sibling repositories and their responsibilities |
-| [repo_boundaries.md](repo_boundaries.md) | Who owns what across the repositories |
 | [phase1_authoring_pipeline.md](phase1_authoring_pipeline.md) | The `.aieng` authoring pipeline |
 | [project-timeline.md](project-timeline.md) | The workbench's read-only project timeline panel |
 | [review-handoff-workflow.md](review-handoff-workflow.md) | Local-first review handoff |
 | [workbench_ui_comfort_benchmark.md](workbench_ui_comfort_benchmark.md) | The product UX benchmark the UI is held to |
-| [roadmap.md](roadmap.md) | The live workspace-level roadmap |
+| [roadmap.md](roadmap.md) | Workspace phase history; former repository paths are historical |
 | [peer-research-and-feedback-efficiency-2026-11-05.md](peer-research-and-feedback-efficiency-2026-11-05.md) | Peer research (CADSmith, CalculiX-feedback CAD agents, Anthropic tool guidance) and the follow-up: compact responses keep the 4-view image and drop the feature graph, unindented MCP JSON, acceptance verdict on extraction — measured −28 % tool-result text, images now reach the agent |
 | [agent-adaptation-ab-2026-11-05.md](agent-adaptation-ab-2026-11-05.md) | Measured (headless Claude Code A/B): the gated cad/cae reads cut from ~26k to ~3.5k tokens with no loss in task success; fixed writing tools labelled read-only, which current agents ran in parallel and which corrupted a package |
 | [naive-baseline-comparison-2026-09-07.md](naive-baseline-comparison-2026-09-07.md) | Measured: the workbench vs. plain build123d + gmsh + ccx on the same task — same numbers, 3.3x slower, and the injected stale-deck failure caught only by the workbench |
@@ -53,6 +52,8 @@ point in time; where they disagree with `AGENTS.md`, `AGENTS.md` is right.
 
 | Doc | Why it is historical |
 |---|---|
+| [system_architecture.md](system_architecture.md) | Former multi-repository FreeCAD architecture; current ownership is in [Active Paths](architecture/active_paths.md) |
+| [repo_boundaries.md](repo_boundaries.md) | Former repository coupling and FreeCAD bridge; components now share one checkout |
 | [project-direction-review-2026-09-06.md](project-direction-review-2026-09-06.md) | The owner's direction review — a dated assessment, not a contract |
 | [freecad-action-agent-mvp.md](freecad-action-agent-mvp.md) | The FreeCAD action agent and its Pilot Console; both removed in the MCP-first cutover |
 | [copilot_direction_curated_plan.md](copilot_direction_curated_plan.md) | 2026-05-19 execution plan, written around the old UI |

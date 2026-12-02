@@ -1,9 +1,11 @@
 # System Roadmap
 
-This document tracks the workspace-level system roadmap across all three
-repos. Per-repo roadmaps (`aieng/docs/roadmap.md`,
-`aieng_freecad_mcp/docs/roadmap.md`) contain more detail at the component
-level.
+This document preserves the workspace's phase history. The former repository
+names and paths in those records are historical, not instructions to clone or
+synchronize other repositories. Current development uses the single
+`cad-cae-copilot` checkout; see [Active Paths](architecture/active_paths.md).
+Component history is retained in `aieng/docs/roadmap.md` and
+`legacy/aieng-freecad-mcp/docs/roadmap.md`.
 
 ---
 
