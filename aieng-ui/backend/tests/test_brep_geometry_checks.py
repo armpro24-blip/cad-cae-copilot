@@ -220,7 +220,7 @@ def test_missing_ocp_returns_graceful_error(tmp_path: Path, monkeypatch: pytest.
             stdout = ""
         return _FakeProc()
 
-    monkeypatch.setattr("app.brep_geometry_checks.subprocess.run", _fake_run)
+    monkeypatch.setattr("app.brep_geometry_checks.run_limited", _fake_run)
     report = run_brep_checks(
         step_path,
         [{"id": "t1", "kind": "no_interference", "part_a": 0, "part_b": 1}],

@@ -36,6 +36,7 @@ from fastapi import HTTPException
 from filelock import FileLock
 
 from .config import ensure_aieng_on_path
+from .process_limits import contain, memory_cap_message, run_limited
 
 ensure_aieng_on_path()
 from aieng.converters.critique_engine import (
@@ -5238,8 +5239,10 @@ def _execute_build123d_code(
         out_glb = tmp / "result.glb"
 
         try:
-            proc = subprocess.run(
+            proc = run_limited(
                 [sys.executable, str(runner_path), str(out_step), str(out_topo), str(out_stl), str(out_glb)],
+                memory_mb=_resource_limits_from_env(timeout).max_memory_mb,
+                label="build123d execution",
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -5931,15 +5934,18 @@ def _execute_build123d_code_streaming(
             env=_runner_subprocess_env(),
             stdin=subprocess.DEVNULL,
         )
+        memory_mb = _resource_limits_from_env(timeout).max_memory_mb
+        job = contain(proc, memory_mb)
         start = time.monotonic()
         timed_out = False
         # Emit an initial heartbeat immediately so the UI's building stage gets a
         # progress event even when the build finishes in under heartbeat_interval_s.
-        yield {"kind": "heartbeat", "elapsed_s": 0}
         try:
+            yield {"kind": "heartbeat", "elapsed_s": 0}
             while proc.poll() is None:
                 elapsed = time.monotonic() - start
                 if elapsed > timeout:
+                    job.close()
                     proc.kill()
                     timed_out = True
                     break
@@ -5951,6 +5957,15 @@ def _execute_build123d_code_streaming(
                 yield {
                     "kind": "error",
                     "error": f"build123d execution timed out after {timeout}s",
+                }
+                return
+            if proc.returncode != 0 and job.cap_hit():
+                yield {
+                    "kind": "error",
+                    "error": memory_cap_message(
+                        "build123d execution", memory_mb, returncode=proc.returncode,
+                        stdout=stdout, stderr=stderr,
+                    ),
                 }
                 return
             if proc.returncode != 0:
@@ -5996,6 +6011,7 @@ def _execute_build123d_code_streaming(
                 "mesh_meta": mesh_meta,
             }
         finally:
+            job.close()
             if proc.poll() is None:
                 try:
                     proc.kill()
@@ -6741,8 +6757,9 @@ def _execute_sdf_code(
         runner_path.write_text(runner, encoding="utf-8")
         out_stl, out_glb, out_topo = tmp / "result.stl", tmp / "result.glb", tmp / "topology.json"
         try:
-            proc = subprocess.run(
+            proc = run_limited(
                 [sys.executable, str(runner_path), str(out_stl), str(out_glb), str(out_topo), str(samples)],
+                memory_mb=_resource_limits_from_env(timeout).max_memory_mb, label="SDF execution",
                 capture_output=True, text=True, timeout=timeout,
                 env=_runner_subprocess_env(), stdin=subprocess.DEVNULL,
             )
@@ -6926,8 +6943,9 @@ def _execute_manifold_code(
         runner_path.write_text(runner, encoding="utf-8")
         out_stl, out_glb, out_topo = tmp / "result.stl", tmp / "result.glb", tmp / "topology.json"
         try:
-            proc = subprocess.run(
+            proc = run_limited(
                 [sys.executable, str(runner_path), str(out_stl), str(out_glb), str(out_topo)],
+                memory_mb=_resource_limits_from_env(timeout).max_memory_mb, label="Manifold execution",
                 capture_output=True, text=True, timeout=timeout,
                 env=_runner_subprocess_env(), stdin=subprocess.DEVNULL,
             )
