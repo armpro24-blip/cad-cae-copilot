@@ -154,6 +154,8 @@ The alpha image is published to GHCR from `main` after the Docker smoke passes
 (`latest` + an immutable `sha-<commit>` tag). Alpha-scoped, not
 production-certified.
 
+**New installation?** Use the [monorepo install pin](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin) for self-contained CAD/CAE guides. The release tag below predates the guide packaging fix.
+
 **Releases:** the current pre-release is
 [`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4).
 Distribution is the Git tag plus the GHCR image — **PyPI publication is not

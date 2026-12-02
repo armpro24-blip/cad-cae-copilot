@@ -139,6 +139,8 @@ alpha 镜像会在 Docker smoke 通过后从 `main` 发布到 GHCR
 (`latest` + 不可变的 `sha-<commit>` 标签)。这是 alpha 范围能力,
 不是生产认证。
 
+**首次安装？** 推荐使用[主仓库安装版本](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)，其中已内置 CAD/CAE 指南。下方保留的预发布标签早于该打包修复。
+
 **发布版本:** 当前预发布为
 [`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4)。
 分发渠道是 Git tag 加 GHCR 镜像 —— **不计划发布到 PyPI**,所以下面的 Git 形式

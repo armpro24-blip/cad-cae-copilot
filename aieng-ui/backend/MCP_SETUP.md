@@ -121,6 +121,22 @@ PyPI publication is not planned, so the per-client snippets below use the Git
 that is the supported form, not a placeholder. If dependency resolution for native CAD wheels fails on your
 platform, use the Docker tier.
 
+### Monorepo install pin
+
+For new installations that need the bundled agent guide, use commit
+`eab26301b480c3a8345eec27e0ed7d8ea3dd0f74` for **both** packages. This is a fixed revision
+after the release tag below, not a new release. From a fresh Python 3.11
+virtual environment:
+
+```bash
+python -m pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@eab26301b480c3a8345eec27e0ed7d8ea3dd0f74#subdirectory=aieng" "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@eab26301b480c3a8345eec27e0ed7d8ea3dd0f74#subdirectory=aieng-ui/backend"
+```
+
+This installs the MCP server, guide and Python CAD extras. CalculiX is a separate executable.
+For the client snippets below, substitute this SHA for the tag in **both** Git
+URLs; keep the requested extras. Check the quickstart and both guide topics
+after connecting. No sibling repository is required.
+
 ### Claude Code snippets
 
 Headless no-clone install (from the published release tag):
