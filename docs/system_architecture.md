@@ -1,5 +1,13 @@
 # System Architecture
 
+> **Historical architecture snapshot — not current setup instructions.**
+> The diagrams and component claims below describe the former multi-repository,
+> FreeCAD-based system. Today, `cad-cae-copilot` is the single source checkout;
+> `aieng/`, `aieng-ui/`, and `aieng-agent-skills/` are directories within it.
+> The old adapter is retained at `legacy/aieng-freecad-mcp/`, not cloned alongside
+> the checkout. Use [Active Paths](architecture/active_paths.md) for current
+> ownership and [AGENTS.md](../AGENTS.md) for the active build123d/OCP runtime.
+
 Three sibling repositories form the aieng engineering workbench platform.
 Each has a single, narrow responsibility.
 

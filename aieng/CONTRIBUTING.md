@@ -6,7 +6,11 @@ Thank you for your interest in contributing. This document covers local setup, t
 
 ## Local setup
 
+Use the [CAD/CAE Copilot monorepo](https://github.com/armpro24-blip/cad-cae-copilot),
+not the retired standalone `aieng` repository. From the monorepo root:
+
 ```bash
+cd aieng
 conda create -n aieng311 python=3.11
 conda activate aieng311
 pip install -e .

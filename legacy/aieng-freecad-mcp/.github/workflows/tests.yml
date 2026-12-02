@@ -1,3 +1,7 @@
+# Historical standalone adapter workflow, retained for provenance only.
+# This nested file is not discovered by monorepo GitHub Actions. Active CI is
+# ../../../../.github/workflows/ci.yml (backend/core, not this legacy test suite).
+# For explicit local legacy checks, see ../../README.md; no old clone is needed.
 name: Tests
 
 on:

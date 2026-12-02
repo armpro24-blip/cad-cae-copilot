@@ -7,9 +7,11 @@ without it, on bounded, repeatable scenarios.
 For a concise open-source user-facing result summary, see
 [`OPEN_SOURCE_REPORT.md`](OPEN_SOURCE_REPORT.md).
 
-Phase 30 of the LLM-assisted CAD/CAE design roadmap — design context lives in
-[issue #54](https://github.com/armpro24-blip/aieng/issues/54); this slice
-tracked in [issue #55](https://github.com/armpro24-blip/aieng/issues/55).
+Phase 30 of the LLM-assisted CAD/CAE design roadmap. Historical issues #54
+(design context) and #55 (this slice) belonged to the retired armpro24-blip/aieng
+repository; no monorepo issue equivalence is established here. See the local
+[Phase 30 roadmap](../../docs/roadmap.md#phase-30--automated-llm-engineering-usefulness-benchmark--complete-2026-05-17)
+and [closed-loop benchmark design](../../issues/phase_36_closed_loop_benchmark.md).
 
 ## Relationship to `ai_usefulness/`
 

@@ -128,12 +128,16 @@ This avoids early lock-in while still delivering a real, auditable, end-to-end h
 
 ## Phase 17 execution plan (issue-mapped)
 
-The current gap analysis is now tracked as concrete issues and should be executed in this order.
+The original gap analysis used historical issues in the retired
+armpro24-blip/aieng repository. These numbers are provenance, not monorepo
+issue mappings. Local design and closure context lives in the
+[interoperability checklist](rigorous_interop_acceptance_checklist.md) and
+[issue standardization record](issue_standardization_record.md).
 
-1. CAD writeback bridge (highest impact): [#4](https://github.com/armpro24-blip/aieng/issues/4)
-2. Solver numeric semantic extraction: [#28](https://github.com/armpro24-blip/aieng/issues/28)
-3. Mesh artifact command chain and structured mesh evidence: [#29](https://github.com/armpro24-blip/aieng/issues/29)
-4. Global evidence-only import policy alignment: [#30](https://github.com/armpro24-blip/aieng/issues/30)
+1. CAD writeback bridge (highest impact): historical issue #4
+2. Solver numeric semantic extraction: historical issue #28
+3. Mesh artifact command chain and structured mesh evidence: historical issue #29
+4. Global evidence-only import policy alignment: historical issue #30
 
 Recommended delivery slices:
 

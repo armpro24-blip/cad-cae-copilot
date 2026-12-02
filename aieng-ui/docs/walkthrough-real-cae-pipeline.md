@@ -16,12 +16,19 @@ For CalculiX install options, see
 
 | Requirement | Notes |
 |-------------|-------|
-| Python 3.10+ with `aieng-ui` backend deps | `pip install -e ".[dev]"` from `backend/` |
-| `aieng` repo present at `../aieng/` | semantic package engine |
-| `aieng_freecad_mcp` repo present at `../aieng_freecad_mcp/` | FreeCAD bridge |
+| Python 3.11+ with local core and backend installed | See [workbench setup](../README.md#fresh-clone-copilot-mvp-demo-path) |
+| Monorepo `aieng/` | semantic package engine; no separate clone |
+| Monorepo `legacy/aieng-freecad-mcp/` | optional historical FreeCAD bridge; not needed by the standard build123d workflow |
 | **FreeCADCmd** on PATH or at `FREECAD_CMD` | or a standard Windows install path |
 | **CalculiX (`ccx`)** on PATH | Windows binaries, WSL, or conda-forge — see `quickstart-real-ccx.md` |
 | Env var `AIENG_TEST_REAL_FREECAD=1` | opt-in gate for tests that invoke real FreeCAD |
+
+For this historical FreeCAD-specific path only, install the retained adapter
+from the monorepo root in the backend's Python environment:
+
+```bash
+python -m pip install -e ./legacy/aieng-freecad-mcp
+```
 
 ---
 

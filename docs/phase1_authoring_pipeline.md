@@ -1,5 +1,11 @@
 # Phase 1 Authoring Pipeline
 
+> **Scope:** This is the core-library Phase 1 pipeline, not the default
+> workbench CAD workflow. Its FreeCAD implementation is retained at
+> `legacy/aieng-freecad-mcp/` in this checkout; no separate adapter repository
+> is required. For active build123d/OCP authoring, follow
+> [AGENTS.md](../AGENTS.md).
+
 This document describes the Phase 1 `.aieng` authoring pipeline: the end-to-end system that turns natural-language intent into a versioned, auditable engineering data package.
 
 Phase 1 is **not** a text-to-CAD demo. It is a primitive-first, backend-agnostic, evidence-first authoring system. The output is a `.aieng` zip archive containing not only geometry but also the intent, assumptions, construction history, raw execution traces, and evidence entries required for downstream AI and human audit.
@@ -84,7 +90,7 @@ It is a declarative, backend-agnostic JSON document that any compliant `BackendA
 FreeCAD is the **reference backend** for Phase 1, but it is **not an architecture boundary**.
 
 - `aieng` core defines the `BackendAdapter` protocol and discovers backends via entry points.
-- `aieng_freecad_mcp` provides the FreeCAD implementation.
+- `legacy/aieng-freecad-mcp/` retains the FreeCAD implementation.
 - Future backends (CadQuery, Onshape REST, SolidWorks COM, NX Open, Abaqus/Ansys/OpenFOAM) can be added without touching `aieng` core.
 - MCP is one possible transport among many. The protocol is synchronous and transport-agnostic.
 
@@ -202,7 +208,7 @@ Resolution order:
 2. **Entry points** — `importlib.metadata` group `aieng.backends`
 3. **Dotted path fallback** — `module.path:ClassName` or `module.path.ClassName`
 
-Example entry point registration (from `aieng_freecad_mcp/pyproject.toml`):
+Example entry point registration (from `legacy/aieng-freecad-mcp/pyproject.toml`):
 ```toml
 [project.entry-points."aieng.backends"]
 freecad = "freecad_mcp.aieng_bridge.modeling_executor:FreeCADModelingBackend"
@@ -253,7 +259,7 @@ Pipeline:
 
 ### FreeCAD Reference Backend
 
-**Path:** `aieng_freecad_mcp/src/freecad_mcp/aieng_bridge/modeling_executor.py`
+**Path:** `legacy/aieng-freecad-mcp/src/freecad_mcp/aieng_bridge/modeling_executor.py`
 
 The first real CAD backend. It compiles an entire modeling plan into a **single bounded FreeCAD Python script** and executes it via one `FreeCADCmd` subprocess.
 

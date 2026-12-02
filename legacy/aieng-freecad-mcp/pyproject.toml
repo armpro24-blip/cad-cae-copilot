@@ -56,11 +56,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/armpro24-blip/aieng-freecad-mcp"
-Repository = "https://github.com/armpro24-blip/aieng-freecad-mcp"
-Issues = "https://github.com/armpro24-blip/aieng-freecad-mcp/issues"
-Documentation = "https://github.com/armpro24-blip/aieng-freecad-mcp/blob/main/docs/mcp_runtime_tools.md"
-"Sister project (aieng)" = "https://github.com/armpro24-blip/aieng"
+Homepage = "https://github.com/armpro24-blip/cad-cae-copilot"
+Repository = "https://github.com/armpro24-blip/cad-cae-copilot"
+Issues = "https://github.com/armpro24-blip/cad-cae-copilot/issues"
+Documentation = "https://github.com/armpro24-blip/cad-cae-copilot/blob/main/legacy/aieng-freecad-mcp/LEGACY_NOTICE.md"
+"Core package" = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng"
 
 [project.optional-dependencies]
 dev = [

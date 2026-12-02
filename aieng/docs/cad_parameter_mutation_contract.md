@@ -3,8 +3,10 @@
 This document defines the contract that a CAD adapter (e.g.
 `aieng_freecad_mcp`) must satisfy when it implements the
 `cad.edit_parameter` runtime tool defined by
-[Phase 32 of the LLM-assisted CAD/CAE design roadmap](../issues/phase_36_closed_loop_benchmark.md)
-([issue #54](https://github.com/armpro24-blip/aieng/issues/54)).
+Phase 32 of the LLM-assisted CAD/CAE design roadmap (historical issue #54 in
+the retired armpro24-blip/aieng repository; no monorepo issue equivalence is
+established here). See the local [closed-loop benchmark design](../issues/phase_36_closed_loop_benchmark.md)
+for the Phase 32–35 context.
 
 `cad.edit_parameter` is the **only** Phase 32 generation surface: a single
 named-parameter edit on a single CAD feature, with explicit approval.
@@ -17,8 +19,9 @@ The contract has three audiences:
 - The `.aieng` evidence layer, which validates the writeback structure and
   marks downstream evidence as stale.
 
-The implementation of the adapter lives outside this repository (in
-`aieng_freecad_mcp`). The contract — the schema and rules — lives here so
+The legacy `aieng_freecad_mcp` adapter lives outside this core library, under
+[`legacy/aieng-freecad-mcp/`](../../legacy/aieng-freecad-mcp/) in the monorepo.
+The contract — the schema and rules — lives here so
 all participants agree.
 
 ## Core positioning
@@ -48,7 +51,7 @@ Downstream evidence (mesh, solver, field summaries) is marked stale via stale_ar
 ## Schema
 
 The writeback artifact is constrained by
-[`schemas/parameter_edit.schema.json`](../schemas/parameter_edit.schema.json).
+[`src/aieng/schemas/parameter_edit.schema.json`](../src/aieng/schemas/parameter_edit.schema.json).
 The schema enforces the following structural invariants as const guards:
 
 - `claim_policy.approval_gated` is `true` (the adapter cannot opt out).

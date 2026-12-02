@@ -56,7 +56,7 @@ jobs:
       - name: Install backend (with dev extras)
         # Installs the full backend incl. build123d/OCP so the CAD-generation
         # tests can run; pytest + httpx come from the [dev] extra.
-        # The backend depends on the sibling `aieng-format` core (the aieng/
+        # The backend depends on the in-repository `aieng-format` core (the aieng/
         # package), which is not published to PyPI — install it editable from
         # the repo first so the dependency resolves locally instead of failing.
         run: |

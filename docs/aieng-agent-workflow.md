@@ -9,7 +9,7 @@ A reusable, evidence-backed workflow for AI agents operating the AIENG engineeri
 | AIENG is | AIENG is not |
 |----------|--------------|
 | An **evidence/grounding layer** — every claim is backed by artifacts inside a versioned `.aieng` package | A **solver** — solvers run externally; AIENG only ingests their outputs |
-| A **semantic package engine** — STEP import, topology, features, enrichment, validation, claim maps | A **CAD kernel** — geometry execution is delegated to FreeCAD or future adapters |
+| A **semantic package engine** — STEP import, topology, features, enrichment, validation, claim maps | A **CAD kernel** — the active runtime delegates geometry execution to build123d/OCP |
 | A **runtime orchestrator** — safe, approval-gated, auditable tool execution with artifact write-back | **Only a UI** — the web app is one client; agents, CLI scripts, and MCP clients use the same runtime |
 | An **honest broker** — limitations are explicit, convergence is never claimed without evidence, downstream evidence is marked stale after setup changes | An **autonomous designer** — all edits are explicit, reviewable, and logged |
 
@@ -34,11 +34,14 @@ The runtime is the **authoritative execution layer** for both the web UI and ext
 - **Artifact write-back**: changed artifacts are written into the `.aieng` package atomically; loose files are not the source of truth.
 - **Stale evidence tracking**: after setup patches, downstream summaries are marked stale until explicitly refreshed.
 
-### 3. MCP Adapter (`aieng_freecad_mcp`)
+### 3. MCP Server (`aieng-ui/backend`)
 
-- MCP is a **protocol adapter**, not the orchestration layer.
-- Exposes runtime tools as MCP tools (`aieng_start_runtime_run`, `aieng_run_solver`, etc.) that delegate 1:1 to the `aieng-ui` REST API.
-- No business logic is reimplemented in the MCP layer; it is a thin HTTP wrapper.
+- The active `aieng-workbench` MCP server lives in this checkout's backend.
+- Start with `aieng.agent_readme`, `aieng.list_projects`, and `aieng.agent_context`;
+  see [AGENTS.md](../AGENTS.md) for current tool and approval contracts.
+- The former `aieng_freecad_mcp` bridge is retained under
+  `legacy/aieng-freecad-mcp/`; it is not a separate repository dependency or the
+  default agent entry point.
 
 ### 4. Future Skill (agent teaching layer)
 
@@ -157,5 +160,5 @@ Honesty checklist before answering:
 
 - **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end` — full 4-step vertical flow with mocked ccx, FRD extraction, and honest limitations enforcement.
 - **Runtime docs**: [`runtime_and_agents.md`](runtime_and_agents.md) — REST API, event model, approval gates.
-- **System architecture**: [`system_architecture.md`](system_architecture.md) — three-repo responsibility map.
-- **Repo boundaries**: [`repo_boundaries.md`](repo_boundaries.md) — what each repo owns and does not own.
+- **Current component ownership**: [`architecture/active_paths.md`](architecture/active_paths.md).
+- **Historical architecture and boundaries**: [`system_architecture.md`](system_architecture.md), [`repo_boundaries.md`](repo_boundaries.md).

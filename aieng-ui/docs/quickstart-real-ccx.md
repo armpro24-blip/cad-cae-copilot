@@ -24,8 +24,9 @@ For the mocked benchmark used in CI, see
 
 ## Prerequisites
 
-- Python 3.10+ with `aieng-ui` backend dependencies installed
-- `aieng` and `aieng_freecad_mcp` sibling repos present
+- Python 3.11+ with the local monorepo core (`aieng/`) and backend
+  (`aieng-ui/backend/`) installed; follow the [workbench setup](../README.md#fresh-clone-copilot-mvp-demo-path).
+- The legacy FreeCAD adapter is not required for this solver smoke test.
 - **CalculiX (`ccx`) executable available on PATH**
 
 ---
