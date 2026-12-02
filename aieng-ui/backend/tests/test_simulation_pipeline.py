@@ -272,13 +272,13 @@ def _append_to_package(pkg_path: Path, member: str, content: str) -> None:
 def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None:
     """Tool execution is not solver success; retain the cause and run evidence."""
     settings = _make_settings(tmp_path)
-    create_app(settings)
+    client = TestClient(create_app(settings))
     project_id, pkg_path = _make_project(settings, f"pipeline-{outcome}")
     run_id = "run_001"
     run_prefix = f"simulation/runs/{run_id}"
     _append_to_package(pkg_path, f"{run_prefix}/solver_input.inp", "*HEADING\n")
 
-    from app import runtime as _rt
+    from app import agent_activity, runtime as _rt
 
     real_invoke = _rt.invoke_tool
     fake = _fake_invoke_tool(real_invoke)
@@ -313,7 +313,18 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         patch("app.aieng_bridge.refresh_cae_result_summary"),
         patch("app.aieng_bridge.refresh_preprocessing_summary"),
     ):
-        result = _rt.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "run_id": run_id})
+        response = client.post("/api/agent/invoke-tool", json={
+            "tool": "cae.run_simulation_pipeline",
+            "input": {"project_id": project_id, "run_id": run_id},
+        })
+
+    assert response.status_code == 200
+    result = response.json()
+    events = agent_activity.recent(project_id)
+    completed = next(e for e in events if e["type"] == "tool_completed")
+    failures = [e for e in events if e["type"] == "tool_failed"]
+    assert completed["status"] == result["status"]
+    assert completed["message"] == result["message"]
 
     solver_result, = solver_results
     assert result["run_id"] == run_id
@@ -325,12 +336,17 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         assert solver_result["status"] == "completed"
         assert "extracted_metrics" not in solver_result
         assert result["metrics"] == {}  # A completed solve need not yield metrics.
+        assert not failures
         return
 
     assert solver_result["ok"] is (outcome != "unavailable")
     assert solver_result["status"] == ("error" if outcome == "unavailable" else "failed")
     assert result["ok"] is False
-    assert result["status"] == solver_result["status"]
+    assert result["status"] == "error"
+    failed, = failures
+    assert failed["code"] == result["code"]
+    assert failed["message"] == result["message"]
+    assert failed["diagnostic"]["message"] == result["message"]
     assert "completed" not in result["message"].lower()
     assert "metrics" not in result
     assert result["phase_results"]["run_solver"] == solver_result

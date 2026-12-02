@@ -4176,7 +4176,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             and solver_result.get("status") == "completed"
         )
         result: dict[str, Any] = {
-            "status": "ok" if ok else ("failed" if solver_result.get("status") == "failed" else "error"),
+            "status": "ok" if ok else "error",
             "tool": "cae.run_simulation_pipeline",
             "ok": ok,
             "project_id": project_id,

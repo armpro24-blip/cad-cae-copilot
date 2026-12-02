@@ -15,7 +15,7 @@ Before changing behavior, write three lines in the issue or PR:
 
 Use the repository's existing tests before adding another. For example, a solver launch failure must make the pipeline report failure and retain the solver reason. Check that cheaply by feeding a failed solver outcome through the pipeline. A second beam solve would not exercise that branch.
 
-From the repository root, run a focused test with `conda run -n aieng311 python -m pytest PATH_TO_TEST -q`. For full numerical verification, use `conda run -n aieng311 python scripts/run_real_ccx_verification_gate.py`. Do not export a solver override for the whole suite. See [core contributor notes](aieng/CONTRIBUTING.md) for setup.
+From the repository root, run a focused test with `conda run -n aieng311 python -m pytest PATH_TO_TEST -q`. For full numerical verification, use `conda run -n aieng311 python scripts/run_real_ccx_verification_gate.py` if `ccx` is on PATH. With CalculiX in a separate Windows conda environment, append `--ccx-cmd "conda run -n calculix-env ccx"` to that gate command. This keeps the solver selection local to the gate. See [core contributor notes](aieng/CONTRIBUTING.md) for setup.
 
 In the PR, give the command, outcome (including skips), and what remains untested. Stop when the acceptance check and affected regressions pass; do not lower a tolerance to make them pass. If a necessary check fails, report it and keep the change unverified.
 
