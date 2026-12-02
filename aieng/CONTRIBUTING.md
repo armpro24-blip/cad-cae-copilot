@@ -66,6 +66,11 @@ Smoke/full require build123d/OCP, gmsh and a runnable CalculiX (`ccx` on PATH or
 `AIENG_CCX_CMD`, e.g. `conda run -n calculix-env ccx`). Never use `--allow-skips`
 as acceptance evidence. These checks do not run a model benchmark or require an LLM.
 
+The full gate also needs the independent solver, scikit-fem. From the repository
+root, install the pinned test extra in your verification environment with
+`conda run -n aieng311 python -m pip install -e "./aieng-ui/backend[verification]"`.
+The single `mcp-diagnostic` smoke test does not require this extra.
+
 CI selects smoke only for its explicit diagnostic-path allowlist, optionally
 mixed with README/contribution/index docs. Other docs (including `AGENTS.md`),
 solver/mesh code, dependencies, gate/workflow edits, mixed or unknown paths,
