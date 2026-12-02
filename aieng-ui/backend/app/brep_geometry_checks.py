@@ -8,6 +8,7 @@ assuming build123d is importable in the backend interpreter.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -506,6 +507,8 @@ def run_brep_checks(
                 stderr=subprocess.PIPE,
                 text=True,
                 timeout=timeout,
+                # Native CAD libraries can alter Windows' inherited environment.
+                env=dict(os.environ),
                 stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired:
