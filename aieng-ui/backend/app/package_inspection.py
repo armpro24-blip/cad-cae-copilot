@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from .config import Settings, ensure_aieng_on_path
+from .core_diagnostics import record_core_source_mismatch
 
 PackageArchiveLike = Any
 
@@ -634,6 +635,7 @@ def _detect_cae_artifacts(
             injected = True
         from aieng.cae_artifact_detector import detect_cae_artifacts
 
+        record_core_source_mismatch(aieng_src, "aieng.cae_artifact_detector", "cae_artifact_detector", diagnostics)
         failure_code = "detector_failed"
         return detect_cae_artifacts(package_path)
     except Exception as exc:

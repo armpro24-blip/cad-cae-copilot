@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from .computed_metrics import build_target_mapping, get_computed_metrics
 from .config import Settings
+from .core_diagnostics import record_core_source_mismatch
 from .copilot_loop import _resolve_package
 from .design_targets import get_design_targets
 
@@ -40,6 +41,7 @@ def _import_core_comparator(
             injected = True
         from aieng.cae_result_summary import compare_design_targets_for_package
 
+        record_core_source_mismatch(aieng_src, "aieng.cae_result_summary", "target_comparator", diagnostics)
         return compare_design_targets_for_package
     except Exception as exc:
         if diagnostics is not None:

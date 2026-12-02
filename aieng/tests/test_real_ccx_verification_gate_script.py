@@ -160,3 +160,133 @@ def test_mcp_diagnostic_is_registered_and_triggered() -> None:
     }
     for event in ('pull_request', 'push'):
         assert required_paths <= set(workflow['on'][event]['paths'])
+
+
+def test_ci_route_only_accepts_known_diagnostics_and_benign_docs() -> None:
+    import yaml
+
+    diagnostic = 'aieng-ui/backend/app/agent_context.py'
+    for path in gate.DIAGNOSTIC_PATHS:
+        assert gate.suite_for_paths([path]) == 'mcp-diagnostic'
+    assert gate.suite_for_paths([diagnostic, 'README.md']) == 'mcp-diagnostic'
+    for paths in ([], ['README.md'], [diagnostic, 'AGENTS.md'],
+                  [diagnostic, 'docs/unknown.md'], [diagnostic, 'unknown\n$(command).py']):
+        assert gate.suite_for_paths(paths) == 'all'
+    workflow = yaml.load(_WORKFLOW.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+    for event in ('pull_request', 'push'):
+        paths = set(workflow['on'][event]['paths'])
+        assert gate.DIAGNOSTIC_PATHS <= paths
+        for path in paths - gate.DIAGNOSTIC_PATHS:
+            assert gate.suite_for_paths([diagnostic, path]) == 'all'
+
+
+@pytest.fixture
+def ci_history(tmp_path: Path, monkeypatch):
+    import json
+    import subprocess
+
+    root = tmp_path / 'repo'
+    root.mkdir()
+    diagnostic = root / 'aieng-ui/backend/app/agent_context.py'
+    solver = root / 'aieng/src/aieng/simulation/deck_generator.py'
+    for path in (diagnostic, solver):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('original\n', encoding='utf-8')
+
+    def git(*args):
+        return subprocess.check_output(
+            ['git', '-c', 'user.name=CI test', '-c', 'user.email=ci@example.invalid',
+             '-c', 'commit.gpgsign=false', '-c', f'core.hooksPath={root / "no-hooks"}', *args],
+            cwd=root, text=True, stderr=subprocess.PIPE,
+        ).strip()
+
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'initial')
+
+    def route(event_name, event):
+        event_path = tmp_path / 'event.json'
+        event_path.write_text(json.dumps(event), encoding='utf-8')
+        monkeypatch.setenv('GITHUB_EVENT_NAME', event_name)
+        monkeypatch.setenv('GITHUB_EVENT_PATH', str(event_path))
+        return gate.ci_suite(root)
+
+    return root, diagnostic, solver, git, route
+
+
+def test_ci_route_uses_pr_merge_base_but_push_before_head(ci_history) -> None:
+    root, diagnostic, solver, git, route = ci_history
+    common = git('rev-parse', 'HEAD')
+    diagnostic.write_text('diagnostic change\n', encoding='utf-8')
+    git('commit', '-qam', 'diagnostic')
+    head = git('rev-parse', 'HEAD')
+    git('checkout', '--detach', common)
+    solver.write_text('base branch advanced\n', encoding='utf-8')
+    git('commit', '-qam', 'base branch solver change')
+    base = git('rev-parse', 'HEAD')
+    assert route('pull_request', {'pull_request': {'base': {'sha': base}, 'head': {'sha': head}}}) == 'mcp-diagnostic'
+    assert route('push', {'before': common, 'after': head}) == 'mcp-diagnostic'
+    assert route('push', {'before': base, 'after': head}) == 'all'
+    assert route('push', {'before': head, 'after': head}) == 'all'
+
+
+@pytest.mark.parametrize('operation', ['delete-solver', 'rename-solver-to-diagnostic', 'rename-diagnostic-to-unknown'])
+def test_ci_route_includes_deleted_and_both_renamed_paths(ci_history, operation) -> None:
+    root, diagnostic, solver, git, route = ci_history
+    before = git('rev-parse', 'HEAD')
+    if operation == 'delete-solver':
+        solver.unlink()
+        diagnostic.write_text('diagnostic change\n', encoding='utf-8')
+    elif operation == 'rename-solver-to-diagnostic':
+        git('mv', str(solver), str(diagnostic.with_name('package_inspection.py')))
+    else:
+        git('mv', str(diagnostic), str(root / 'unknown name;$(not-a-command).py'))
+    git('add', '-A')
+    git('commit', '-qm', operation)
+    assert route('push', {'before': before, 'after': git('rev-parse', 'HEAD')}) == 'all'
+
+
+def test_ci_route_falls_back_on_missing_or_untrusted_metadata(ci_history, monkeypatch) -> None:
+    root, _, _, git, route = ci_history
+    head = git('rev-parse', 'HEAD')
+    for event_name, event in (
+        ('workflow_dispatch', {}), ('pull_request', {}),
+        ('push', {'before': '0' * 40, 'after': head}),
+        ('push', {'before': '--not-a-sha', 'after': head}),
+        ('push', {'before': '1' * 40, 'after': head}),
+    ):
+        assert route(event_name, event) == 'all'
+    monkeypatch.delenv('GITHUB_EVENT_PATH')
+    assert gate.ci_suite(root) == 'all'
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(root / 'missing-event.json'))
+    assert gate.ci_suite(root) == 'all'
+    malformed = root / 'malformed.json'
+    malformed.write_text('{', encoding='utf-8')
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(malformed))
+    assert gate.ci_suite(root) == 'all'
+    assert route('push', {'before': head, 'after': head}) == 'all'
+    for output in (b'aieng-ui/backend/app/agent_context.py',
+                   b'aieng-ui/backend/app/agent_context.py\0unknown\n$(command).py\0'):
+        monkeypatch.setattr(gate.subprocess, 'check_output', lambda *args, **kwargs: output)
+        assert route('push', {'before': head, 'after': head}) == 'all'
+
+
+def test_ci_selection_is_metadata_only_and_workflow_limits_extras(monkeypatch, capsys) -> None:
+    import yaml
+
+    monkeypatch.setattr(gate, 'ci_suite', lambda root: 'mcp-diagnostic')
+    monkeypatch.setattr(gate, 'command_executable_exists', lambda command: pytest.fail('must not launch solver'))
+    assert gate.main(['--print-ci-suite']) == 0
+    assert capsys.readouterr().out == 'mcp-diagnostic\n'
+    workflow = yaml.load(_WORKFLOW.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+    steps = workflow['jobs']['real-ccx']['steps']
+    assert {step['uses'] for step in steps if 'uses' in step} == {'actions/checkout@v4', 'actions/setup-python@v5'}
+    assert steps[0]['with']['fetch-depth'] == '0'
+    scope = next(step for step in steps if step.get('id') == 'scope')
+    assert '--print-ci-suite' in scope['run']
+    solve = next(step for step in steps if step.get('name') == 'Run real-ccx verification gate')
+    assert '--suite "${VERIFICATION_SUITE:-all}"' in solve['run']
+    assert solve['env']['VERIFICATION_SUITE'] == '${{ steps.scope.outputs.suite }}'
+    assert '--allow-skips' not in solve['run']
+    extras = steps[-1]
+    assert extras['if'] == "${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}"

@@ -69,7 +69,13 @@ def test_normal_mcp_response_exposes_actionable_diagnostics(tmp_path: Path, case
         assert codes == {"package_missing"}
         assert "Project has no readable .aieng package." in body["warnings"]
     elif case in {"alternate_targets", "targets_without_metrics"}:
-        assert diagnostics == []
+        if case == "alternate_targets":
+            assert codes == {"target_artifact_path_unsupported"}
+            assert diagnostics[0]["component"] == "target_comparator"
+            assert diagnostics[0]["artifact_paths"] == ["task/design_targets.yml"]
+            assert "task/design_targets.yaml" in diagnostics[0]["next_action"]
+        else:
+            assert diagnostics == []
         assert body["design_targets"]["count"] == 1
         assert body["warnings"] == []
         if case == "targets_without_metrics":
@@ -135,7 +141,7 @@ def _read_normal_tool_response(case: str) -> dict:
         async with _connected_client(server) as client:
             await client.call_tool("aieng_agent_readme", {})
             result = await client.call_tool("aieng_agent_context", {"project_id": project["id"]})
-            assert not result.isError, result
+            assert not result.model_dump(by_alias=True)["isError"], result
             return json.loads("".join(getattr(block, "text", "") for block in result.content))
 
     response = asyncio.run(asyncio.wait_for(read(), timeout=60))

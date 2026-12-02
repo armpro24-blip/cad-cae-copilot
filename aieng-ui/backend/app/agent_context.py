@@ -247,16 +247,22 @@ def _context_diagnostics(
     elif reader is not None and package_error is None:
         detection = summaries.get("artifact_detection") or {}
         if (
-            detection.get("mode") == "cad_only"
-            and isinstance(comparison, dict)
+            isinstance(comparison, dict)
             and comparison.get("source") == "aieng.core.compare_design_targets_for_package"
-            and not any(member in reader.namelist() for member in (
-                "task/design_targets.yaml", "task/design_targets.yml", "targets/design_targets.json",
-            ))
+            and "task/design_targets.yaml" not in reader.namelist()
             and any(str(warning).startswith("task/design_targets.yaml not found in package:")
                     for warning in comparison.get("warnings") or [])
         ):
-            facts.append({"code": "cad_only_no_targets", "component": "target_comparator"})
+            alternate_paths = [member for member in (
+                "task/design_targets.yml", "targets/design_targets.json",
+            ) if member in reader.namelist()]
+            if alternate_paths:
+                facts.append({
+                    "code": "target_artifact_path_unsupported", "component": "target_comparator",
+                    "artifact_paths": alternate_paths,
+                })
+            elif detection.get("mode") == "cad_only":
+                facts.append({"code": "cad_only_no_targets", "component": "target_comparator"})
     actions = {
         "core_source_missing": (
             "Ask the runtime operator to verify AIENG_ROOT and its src directory in this runtime, "
@@ -265,6 +271,17 @@ def _context_diagnostics(
         "capability_load_failed": (
             "Ask the runtime operator to inspect the named component's imports and dependencies "
             "in this runtime, then retry aieng.agent_context; this is not evidence of missing targets."
+        ),
+        "core_source_mismatch": (
+            "This component loaded outside the configured AIENG_ROOT/src. Ask the runtime operator "
+            "to verify the intended core modules and startup import configuration, align the "
+            "configured source with the active core, and restart the runtime. Changing sys.path "
+            "does not replace already imported modules."
+        ),
+        "target_artifact_path_unsupported": (
+            "Targets exist under the reported alternate artifact_paths, but this comparator requires "
+            "task/design_targets.yaml. Explicitly author or import the intended targets at that path "
+            "and retry aieng.agent_context. Do not treat this as absent targets or a failed capability load."
         ),
         "package_unreadable": (
             "Restore or reimport a readable .aieng ZIP package, then retry aieng.agent_context. "

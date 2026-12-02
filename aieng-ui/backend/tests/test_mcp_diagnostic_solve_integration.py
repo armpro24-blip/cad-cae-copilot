@@ -12,7 +12,6 @@ import json
 import os
 import sys
 import zipfile
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -84,19 +83,18 @@ async def _exercise(root: Path) -> None:
         root / "mcp_stderr.log"
     ).open("w", encoding="utf-8") as stderr:
         async with stdio_client(server, errlog=stderr) as (read, write):
-            async with ClientSession(
-                read, write, elicitation_callback=elicit,
-                read_timeout_seconds=timedelta(seconds=360),
-            ) as client:
+            # The outer wait_for bounds the run; SDK timeout units differ by major.
+            async with ClientSession(read, write, elicitation_callback=elicit) as client:
                 await client.initialize()
 
                 async def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     result = await client.call_tool(name, arguments)
                     text = "".join(getattr(block, "text", "") for block in result.content)
+                    is_error = result.model_dump(by_alias=True)["isError"]
                     transcript.write(json.dumps({"tool": name, "input": arguments, "text": text,
-                                                 "isError": result.isError}) + "\n")
+                                                 "isError": is_error}) + "\n")
                     transcript.flush()
-                    assert not result.isError, text
+                    assert not is_error, text
                     body = json.loads(text)
                     print(json.dumps({"tool": name, "response": body}), flush=True)
                     return body
