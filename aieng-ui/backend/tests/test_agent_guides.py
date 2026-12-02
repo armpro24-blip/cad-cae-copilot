@@ -58,6 +58,7 @@ def test_absent_guide_is_an_error_not_successful_content(monkeypatch, tmp_path, 
         assert result["status"] == "error"
         assert result["code"] == "guide_unavailable"
         assert "content" not in result
+        assert tmp_path.name not in result["message"]
     finally:
         agent_guides.clear_guide_cache()
 

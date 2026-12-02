@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -240,10 +241,11 @@ def read_full_guide() -> tuple[str, Path]:
 
 
 def _guide_unavailable(error: Exception) -> dict[str, Any]:
+    logging.getLogger(__name__).debug("Canonical guide unavailable: %s", error)
     return {
         "status": "error",
         "code": "guide_unavailable",
-        "message": f"Canonical guide unavailable; reinstall a complete workbench package. {error}",
+        "message": "Canonical guide unavailable; reinstall a complete workbench package.",
     }
 
 
