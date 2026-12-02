@@ -4169,9 +4169,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         )
         phase_results["run_solver"] = solver_result
 
-        ok = bool(solver_result.get("ok")) and bool(solver_result.get("solver_execution_performed"))
+        # run_solver.ok means the tool ran; status carries solve/extraction success.
+        ok = (
+            bool(solver_result.get("ok"))
+            and bool(solver_result.get("solver_execution_performed"))
+            and solver_result.get("status") == "completed"
+        )
         result: dict[str, Any] = {
-            "status": "ok" if ok else (solver_result.get("status") or "error"),
+            "status": "ok" if ok else "error",
             "tool": "cae.run_simulation_pipeline",
             "ok": ok,
             "project_id": project_id,
@@ -4182,10 +4187,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "message": (
                 "Simulation pipeline completed."
                 if ok
-                else solver_result.get("message") or "Solver stage did not complete successfully."
+                else (
+                    solver_result.get("message")
+                    or "; ".join(solver_result.get("errors") or solver_result.get("diagnosis") or [])
+                    or "Solver stage did not complete successfully."
+                )
             ),
         }
         if not ok:
+            result["code"] = solver_result.get("code") or "solver_failed"
             result["phase_results"] = phase_results
             return result
         # What the agent needs to judge the run, in the call that produced it;

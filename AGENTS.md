@@ -272,6 +272,8 @@ within it, not separate repositories to clone, fork, or synchronize.
 
 ### Development path rules
 
+- When developing the workbench, follow the [risk-based testing workflow](CONTRIBUTING.md).
+
 - **Default do not develop in `archive/` or `legacy/`**. These areas are
   preserved for reference and compatibility only.
 - **CAD/CAE execution work** starts from `aieng-ui/backend`. That is where

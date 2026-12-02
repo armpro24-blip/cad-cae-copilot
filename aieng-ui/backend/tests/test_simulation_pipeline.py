@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -263,6 +264,117 @@ def _append_to_package(pkg_path: Path, member: str, content: str) -> None:
             dst.writestr(item, src.read(item.filename))
         dst.writestr(member, content)
     shutil.move(str(tmp), str(pkg_path))
+
+
+@pytest.mark.parametrize(
+    "outcome", ["completed", "nonzero", "launch_error", "timeout", "extraction_error", "unavailable"],
+)
+def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None:
+    """Tool execution is not solver success; retain the cause and run evidence."""
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id, pkg_path = _make_project(settings, f"pipeline-{outcome}")
+    run_id = "run_001"
+    run_prefix = f"simulation/runs/{run_id}"
+    _append_to_package(pkg_path, f"{run_prefix}/solver_input.inp", "*HEADING\n")
+
+    from app import agent_activity, runtime as _rt
+
+    real_invoke = _rt.invoke_tool
+    fake = _fake_invoke_tool(real_invoke)
+    solver_results: list[dict[str, Any]] = []
+
+    def _invoke(tool: str, inp: dict[str, Any]) -> dict[str, Any]:
+        if tool == "cae.run_solver":
+            result = real_invoke(tool, inp)
+            solver_results.append(result)
+            return result
+        return fake(tool, inp)
+
+    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        assert isinstance(kwargs["env"], dict)
+        if outcome == "launch_error":
+            raise FileNotFoundError("ccx not found")
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        if outcome == "extraction_error":
+            (Path(kwargs["cwd"]) / "solver_input.frd").write_text("invalid FRD", encoding="utf-8")
+        return subprocess.CompletedProcess(
+            cmd, 1 if outcome == "nonzero" else 0,
+            stdout="*ERROR: SINGULAR MATRIX\n" if outcome == "nonzero" else "", stderr="",
+        )
+
+    with (
+        patch("app.runtime.invoke_tool", side_effect=_invoke),
+        patch("app.runtime_tool_registry.resolve_ccx_command", return_value=([] if outcome == "unavailable" else ["ccx"], {})),
+        patch("subprocess.run", side_effect=_run) as run,
+        patch("app.aieng_bridge.extract_frd_solver_results", side_effect=ValueError("invalid FRD")),
+        patch("app.aieng_bridge.refresh_cae_result_summary"),
+        patch("app.aieng_bridge.refresh_preprocessing_summary"),
+    ):
+        response = client.post("/api/agent/invoke-tool", json={
+            "tool": "cae.run_simulation_pipeline",
+            "input": {"project_id": project_id, "run_id": run_id},
+        })
+
+    assert response.status_code == 200
+    result = response.json()
+    events = agent_activity.recent(project_id)
+    completed = next(e for e in events if e["type"] == "tool_completed")
+    failures = [e for e in events if e["type"] == "tool_failed"]
+    assert completed["status"] == result["status"]
+    assert completed["message"] == result["message"]
+
+    solver_result, = solver_results
+    assert result["run_id"] == run_id
+    assert result["solver_execution_performed"] is (outcome != "unavailable")
+    assert run.call_count == (0 if outcome == "unavailable" else 1)
+    if outcome == "completed":
+        assert result["ok"] is True
+        assert result["status"] == "ok"
+        assert solver_result["status"] == "completed"
+        assert "extracted_metrics" not in solver_result
+        assert result["metrics"] == {}  # A completed solve need not yield metrics.
+        assert not failures
+        return
+
+    assert solver_result["ok"] is (outcome != "unavailable")
+    assert solver_result["status"] == ("error" if outcome == "unavailable" else "failed")
+    assert result["ok"] is False
+    assert result["status"] == "error"
+    failed, = failures
+    assert failed["code"] == result["code"]
+    assert failed["message"] == result["message"]
+    assert failed["diagnostic"]["message"] == result["message"]
+    assert "completed" not in result["message"].lower()
+    assert "metrics" not in result
+    assert result["phase_results"]["run_solver"] == solver_result
+    assert solver_result["receipt"]["status"] == "error"
+    if outcome == "unavailable":
+        assert result["code"] == "solver_not_found"
+        assert "AIENG_CCX_CMD" in result["message"]
+        return
+
+    cause = {
+        "nonzero": "singular",
+        "launch_error": "ccx not found",
+        "timeout": "timed out",
+        "extraction_error": "invalid frd",
+    }[outcome]
+    assert cause in result["message"].lower()
+    if outcome == "launch_error":
+        assert result["code"] == "solver_subprocess_error"
+    assert any(a["path"] == f"{run_prefix}/solver_log.txt" for a in solver_result["changed_artifacts"])
+    with zipfile.ZipFile(pkg_path) as zf:
+        record = json.loads(zf.read(f"{run_prefix}/solver_run.json"))
+        log = zf.read(f"{run_prefix}/solver_log.txt").decode("utf-8")
+    assert record["state"] == ("completed" if outcome == "extraction_error" else "failed")
+    assert record["return_code"] == solver_result["return_code"]
+    if outcome != "extraction_error":  # Run metadata is written before extraction.
+        assert record["errors"] == solver_result["errors"]
+    assert record["diagnosis"] == solver_result["diagnosis"]
+    assert str(solver_result["return_code"]) in log
 
 
 def test_pipeline_without_a_run_id_writes_a_new_run_and_overwrites_nothing(tmp_path: Path) -> None:
