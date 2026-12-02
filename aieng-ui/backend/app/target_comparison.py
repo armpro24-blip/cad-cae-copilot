@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from .computed_metrics import build_target_mapping, get_computed_metrics
 from .config import Settings
+from .core_diagnostics import record_core_source_mismatch
 from .copilot_loop import _resolve_package
 from .design_targets import get_design_targets
 
@@ -24,9 +25,13 @@ CLAIM_BOUNDARY = (
 )
 
 
-def _import_core_comparator(settings: Settings) -> Any | None:
+def _import_core_comparator(
+    settings: Settings, *, diagnostics: list[dict[str, Any]] | None = None,
+) -> Any | None:
     aieng_src = settings.aieng_root / "src"
     if not aieng_src.exists():
+        if diagnostics is not None:
+            diagnostics.append({"code": "core_source_missing", "component": "target_comparator"})
         return None
     injected = False
     candidate = str(aieng_src)
@@ -36,8 +41,12 @@ def _import_core_comparator(settings: Settings) -> Any | None:
             injected = True
         from aieng.cae_result_summary import compare_design_targets_for_package
 
+        record_core_source_mismatch(aieng_src, "aieng.cae_result_summary", "target_comparator", diagnostics)
         return compare_design_targets_for_package
-    except Exception:
+    except Exception as exc:
+        if diagnostics is not None:
+            diagnostics.append({"code": "capability_load_failed", "component": "target_comparator",
+                                "error_type": type(exc).__name__})
         return None
     finally:
         if injected:
@@ -47,7 +56,9 @@ def _import_core_comparator(settings: Settings) -> Any | None:
                 pass
 
 
-def compare_package_targets(settings: Settings, project_id: str) -> dict[str, Any]:
+def compare_package_targets(
+    settings: Settings, project_id: str, *, diagnostics: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Compare design targets for a project package without mutating it."""
     try:
         package_path = _resolve_package(settings, project_id)
@@ -62,7 +73,7 @@ def compare_package_targets(settings: Settings, project_id: str) -> dict[str, An
             )
         raise
 
-    comparator = _import_core_comparator(settings)
+    comparator = _import_core_comparator(settings, diagnostics=diagnostics)
     if comparator is None:
         raise HTTPException(status_code=503, detail="aieng target comparator unavailable")
 

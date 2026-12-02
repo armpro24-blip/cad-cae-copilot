@@ -7,6 +7,7 @@ on:
       # A dependency bump can move the numbers as easily as a code change
       # (numpy/scipy/OCP resolution), so any manifest re-runs the gate.
       - "**/pyproject.toml"
+      - "aieng-ui/backend/uv.lock"
       - ".github/workflows/real-ccx-verification.yml"
       - "scripts/run_real_ccx_verification_gate.py"
       - "aieng/src/aieng/nafems_verification.py"
@@ -20,8 +21,22 @@ on:
       - "aieng-ui/backend/app/aieng_bridge.py"
       - "aieng-ui/backend/app/runtime_registry/cae.py"
       - "aieng-ui/backend/app/simulation_runner.py"
+      - "aieng-ui/backend/app/project_io.py"
+      - "aieng-ui/backend/app/cae_setup_intent.py"
       - "aieng/src/aieng/cae_setup_view.py"
       - "aieng-ui/backend/tests/test_cae_solve_integration.py"
+      - "aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py"
+      - "aieng-ui/backend/tests/test_agent_context_diagnostics.py"
+      - "aieng-ui/backend/tests/test_agent_context_diagnostic_gaps.py"
+      - "aieng-ui/backend/app/agent_context.py"
+      - "aieng-ui/backend/app/core_diagnostics.py"
+      - "aieng-ui/backend/app/package_inspection.py"
+      - "aieng-ui/backend/app/target_comparison.py"
+      - "aieng-ui/backend/app/mcp_server.py"
+      - "aieng-ui/backend/app/mcp_sdk_compat.py"
+      - "aieng-ui/backend/app/runtime_tool_registry.py"
+      - "aieng/src/aieng/cae_artifact_detector.py"
+      - "aieng/src/aieng/cae_result_summary.py"
       - "aieng-ui/backend/tests/test_acceptance_edit_resolve_compare.py"
       - "aieng-ui/backend/tests/test_product_path_benchmarks.py"
       - "aieng-ui/backend/tests/test_face_binding_exact.py"
@@ -41,6 +56,7 @@ on:
     branches: [main]
     paths:
       - "**/pyproject.toml"
+      - "aieng-ui/backend/uv.lock"
       - ".github/workflows/real-ccx-verification.yml"
       - "scripts/run_real_ccx_verification_gate.py"
       - "aieng/src/aieng/nafems_verification.py"
@@ -54,8 +70,22 @@ on:
       - "aieng-ui/backend/app/aieng_bridge.py"
       - "aieng-ui/backend/app/runtime_registry/cae.py"
       - "aieng-ui/backend/app/simulation_runner.py"
+      - "aieng-ui/backend/app/project_io.py"
+      - "aieng-ui/backend/app/cae_setup_intent.py"
       - "aieng/src/aieng/cae_setup_view.py"
       - "aieng-ui/backend/tests/test_cae_solve_integration.py"
+      - "aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py"
+      - "aieng-ui/backend/tests/test_agent_context_diagnostics.py"
+      - "aieng-ui/backend/tests/test_agent_context_diagnostic_gaps.py"
+      - "aieng-ui/backend/app/agent_context.py"
+      - "aieng-ui/backend/app/core_diagnostics.py"
+      - "aieng-ui/backend/app/package_inspection.py"
+      - "aieng-ui/backend/app/target_comparison.py"
+      - "aieng-ui/backend/app/mcp_server.py"
+      - "aieng-ui/backend/app/mcp_sdk_compat.py"
+      - "aieng-ui/backend/app/runtime_tool_registry.py"
+      - "aieng/src/aieng/cae_artifact_detector.py"
+      - "aieng/src/aieng/cae_result_summary.py"
       - "aieng-ui/backend/tests/test_acceptance_edit_resolve_compare.py"
       - "aieng-ui/backend/tests/test_product_path_benchmarks.py"
       - "aieng-ui/backend/tests/test_face_binding_exact.py"
@@ -92,6 +122,9 @@ jobs:
       AIENG_CCX_CMD: ccx
     steps:
       - uses: actions/checkout@v4
+        with:
+          # PR routing needs base/head ancestry; push routing needs before/head.
+          fetch-depth: 0
 
       - name: Install system solver/runtime libraries
         run: |
@@ -116,23 +149,37 @@ jobs:
             aieng/pyproject.toml
             aieng-ui/backend/pyproject.toml
 
+      - name: Select verification scope
+        id: scope
+        run: |
+          suite="$(python scripts/run_real_ccx_verification_gate.py --print-ci-suite)"
+          echo "suite=$suite" >> "$GITHUB_OUTPUT"
+
       - name: Install Python verification stack
+        env:
+          VERIFICATION_SUITE: ${{ steps.scope.outputs.suite }}
         run: |
           python -m pip install --upgrade pip
           pip install -e ./aieng[dev]
-          pip install -e ./aieng-ui/backend[dev,cad,verification]
+          if [ "$VERIFICATION_SUITE" = mcp-diagnostic ]; then
+            pip install -e ./aieng-ui/backend[dev,cad]
+          else
+            pip install -e ./aieng-ui/backend[dev,cad,verification]
+          fi
           pip install gmsh
 
       - name: Check CalculiX is on PATH
         run: command -v ccx
 
       - name: Run real-ccx verification gate
-        run: python scripts/run_real_ccx_verification_gate.py
+        env:
+          VERIFICATION_SUITE: ${{ steps.scope.outputs.suite }}
+        run: python scripts/run_real_ccx_verification_gate.py --suite "${VERIFICATION_SUITE:-all}"
 
       # The ordinary CI lanes have no CAD/mesh stack, so this test skips itself
       # there — a guard that never runs in CI is the defect it exists to catch.
       # `!cancelled()` so it reports independently of the numerics gate.
       - name: CAD-stack tool tests (conformance ratchet + load-case requirements)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
         run: |
           pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py -q -rs

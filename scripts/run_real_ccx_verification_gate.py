@@ -9,7 +9,9 @@ solver cannot produce a false green run.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -49,6 +51,10 @@ TARGETS: dict[str, PytestTarget] = {
         label="Backend CAD->CAE real-ccx solve loop",
         args=("aieng-ui/backend/tests/test_cae_solve_integration.py", "-q"),
     ),
+    "mcp-diagnostic": PytestTarget(
+        label="MCP CAD-only diagnostic -> real-ccx static solve",
+        args=("aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py", "-q"),
+    ),
     # The whole promised task, through the tool surface: build, set up, solve,
     # edit, re-solve, compare, export. It belongs in the gate rather than the
     # ordinary lanes because a skip here must not read as a pass — an
@@ -77,6 +83,69 @@ TARGETS: dict[str, PytestTarget] = {
               "-o", "junit_family=xunit1"),
     ),
 }
+
+
+# Only diagnostic triggers added by this PR may take the cheap route. Everything
+# else (including future full-gate triggers) fails safe without a second registry.
+DIAGNOSTIC_PATHS = frozenset({
+    "aieng-ui/backend/app/agent_context.py",
+    "aieng-ui/backend/app/core_diagnostics.py",
+    "aieng-ui/backend/app/package_inspection.py",
+    "aieng-ui/backend/app/target_comparison.py",
+    "aieng-ui/backend/tests/test_agent_context_diagnostics.py",
+    "aieng-ui/backend/tests/test_agent_context_diagnostic_gaps.py",
+    "aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py",
+    "aieng/src/aieng/cae_artifact_detector.py",
+    "aieng/src/aieng/cae_result_summary.py",
+})
+BENIGN_DOC_PATHS = frozenset({
+    "README.md", "README.zh.md", "docs/README.md", "aieng/CONTRIBUTING.md",
+})
+
+
+def suite_for_paths(paths: list[str]) -> str:
+    """Use smoke only for known diagnostics, optionally with known benign docs."""
+    changed = set(paths)
+    if changed & DIAGNOSTIC_PATHS and changed <= DIAGNOSTIC_PATHS | BENIGN_DOC_PATHS:
+        return "mcp-diagnostic"
+    return "all"
+
+
+def ci_suite(root: Path) -> str:
+    """Read GitHub's local event/diff metadata; uncertainty always selects all."""
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    if event_name not in {"pull_request", "push"}:
+        return "all"
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        if event_name == "pull_request":
+            base = event["pull_request"]["base"]["sha"]
+            head = event["pull_request"]["head"]["sha"]
+        else:
+            base, head = event["before"], event["after"]
+        if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", sha)
+                   and set(sha) != {"0"} for sha in (base, head)):
+            return "all"
+
+        def git(*args: str) -> bytes:
+            return subprocess.check_output(
+                ["git", *args], cwd=root, stdin=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, timeout=30,
+            )
+
+        if event_name == "pull_request":
+            base = git("merge-base", base, head).decode("ascii").strip()
+            if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", base):
+                return "all"
+        # No rename detection: both the old and new names must be safe. -z
+        # preserves spaces/newlines and avoids Git's filename quoting rules.
+        diff = git("diff", "--no-ext-diff", "--name-only", "--no-renames", "-z", base, head, "--")
+        if not diff.endswith(b"\0"):
+            return "all"
+        return suite_for_paths([os.fsdecode(path) for path in diff[:-1].split(b"\0")])
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        print("CI diff unavailable; selecting the full real-ccx gate.", file=sys.stderr)
+        return "all"
 
 
 def repo_root() -> Path:
@@ -192,6 +261,10 @@ def run_target(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--print-ci-suite", action="store_true",
+        help="Print a fail-safe suite selection from local GitHub event/Git metadata, without running tests.",
+    )
+    parser.add_argument(
         "--suite",
         choices=("all", *TARGETS),
         default="all",
@@ -210,6 +283,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = repo_root()
+    if args.print_ci_suite:
+        print(ci_suite(root))
+        return 0
     ccx_value = args.ccx_cmd or os.environ.get("AIENG_CCX_CMD") or "ccx"
     ccx_command = split_ccx_command(ccx_value)
     if not command_executable_exists(ccx_command) and not args.allow_skips:

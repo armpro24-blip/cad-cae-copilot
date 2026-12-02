@@ -50,6 +50,39 @@ Tests use only stdlib + `pyyaml` + `jsonschema`. No network access, no external 
 
 ---
 
+### Workspace diagnostic checks
+
+From the **workspace root**, with the core/backend installed from this checkout
+(or their source directories on `PYTHONPATH`):
+
+```bash
+# Fast diagnostics through the normal MCP response; no CAD build or solve.
+conda run -n aieng311 python -m pytest aieng-ui/backend/tests/test_agent_context_diagnostics.py -q
+
+# Real smoke: the single CAD-only diagnostic -> static solve, failing on skips.
+conda run -n aieng311 python scripts/run_real_ccx_verification_gate.py --suite mcp-diagnostic
+
+# Full fallback: every registered suite, including smoke.
+conda run -n aieng311 python scripts/run_real_ccx_verification_gate.py
+```
+
+Smoke/full require build123d/OCP, gmsh and a runnable CalculiX (`ccx` on PATH or
+`AIENG_CCX_CMD`, e.g. `conda run -n calculix-env ccx`). Never use `--allow-skips`
+as acceptance evidence. These checks do not run a model benchmark or require an LLM.
+
+The full gate also needs the independent solver, scikit-fem. From the repository
+root, install the pinned test extra in your verification environment with
+`conda run -n aieng311 python -m pip install -e "./aieng-ui/backend[verification]"`.
+The single `mcp-diagnostic` smoke test does not require this extra.
+
+CI selects smoke only for its explicit diagnostic-path allowlist, optionally
+mixed with README/contribution/index docs. Other docs (including `AGENTS.md`),
+solver/mesh code, dependencies, gate/workflow edits, mixed or unknown paths,
+manual runs and unavailable/empty diffs select full. PRs use the base/head
+merge-base; pushes compare before/head. Renames check both names. Full CI also
+runs the CAD conformance/load-case extras; smoke omits them and scikit-fem.
+Ordinary test lanes are unchanged.
+
 ## Project layout
 
 ```
