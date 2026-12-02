@@ -111,7 +111,8 @@ def test_real_ccx_workflow_is_not_manual_only() -> None:
 @pytest.mark.parametrize('tests,skipped,returncode,expected', [
     (9, 0, 0, 0), (9, 1, 0, 1), (0, 0, 0, 1), (9, 0, 1, 1),
 ])
-def test_target_checks_execution_not_only_pytest_exit(monkeypatch, tests, skipped, returncode, expected):
+@pytest.mark.parametrize('target_name', ['cross-validation', 'mcp-diagnostic'])
+def test_target_checks_execution_not_only_pytest_exit(monkeypatch, tests, skipped, returncode, expected, target_name):
     from types import SimpleNamespace
 
     env = {'PYTHONPATH': 'test-only'}
@@ -124,7 +125,7 @@ def test_target_checks_execution_not_only_pytest_exit(monkeypatch, tests, skippe
         return SimpleNamespace(returncode=returncode)
 
     monkeypatch.setattr(gate.subprocess, 'run', run)
-    assert gate.run_target(gate.TARGETS['cross-validation'], env=env, allow_skips=False) == expected
+    assert gate.run_target(gate.TARGETS[target_name], env=env, allow_skips=False) == expected
 
 
 def test_cross_validation_is_installed_triggered_and_required():
@@ -135,3 +136,27 @@ def test_cross_validation_is_installed_triggered_and_required():
     assert '[dev,cad,verification]' in workflow
     for path in ('test_skfem_cross_validation.py', 'skfem_reference.py'):
         assert workflow.count(f'"aieng-ui/backend/tests/{path}"') == 2
+
+
+def test_mcp_diagnostic_is_registered_and_triggered() -> None:
+    import yaml
+
+    test_path = 'aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py'
+    target = gate.TARGETS['mcp-diagnostic']
+    assert target.args == (test_path, '-q')
+    assert target in gate.selected_targets('all')
+    # BaseLoader preserves GitHub's "on" key instead of parsing it as a bool.
+    workflow = yaml.load(_WORKFLOW.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+    required_paths = {
+        test_path,
+        'aieng-ui/backend/app/agent_context.py',
+        'aieng-ui/backend/app/package_inspection.py',
+        'aieng-ui/backend/app/target_comparison.py',
+        'aieng-ui/backend/app/mcp_server.py',
+        'aieng-ui/backend/app/mcp_sdk_compat.py',
+        'aieng-ui/backend/app/runtime_tool_registry.py',
+        'aieng/src/aieng/cae_artifact_detector.py',
+        'aieng/src/aieng/cae_result_summary.py',
+    }
+    for event in ('pull_request', 'push'):
+        assert required_paths <= set(workflow['on'][event]['paths'])

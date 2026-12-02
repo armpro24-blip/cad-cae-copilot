@@ -49,6 +49,10 @@ TARGETS: dict[str, PytestTarget] = {
         label="Backend CAD->CAE real-ccx solve loop",
         args=("aieng-ui/backend/tests/test_cae_solve_integration.py", "-q"),
     ),
+    "mcp-diagnostic": PytestTarget(
+        label="MCP CAD-only diagnostic -> real-ccx static solve",
+        args=("aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py", "-q"),
+    ),
     # The whole promised task, through the tool surface: build, set up, solve,
     # edit, re-solve, compare, export. It belongs in the gate rather than the
     # ordinary lanes because a skip here must not read as a pass — an
