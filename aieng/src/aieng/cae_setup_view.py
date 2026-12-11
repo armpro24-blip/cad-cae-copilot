@@ -41,6 +41,7 @@ SOLVER_SETTINGS_PATH = "simulation/solver_settings.json"
 TOPOLOGY_MAP_PATH = "geometry/topology_map.json"
 
 SYNTHESIZED_FROM = "simulation/cae_imports/parsed_*.json"
+DEFAULT_POISSON_RATIO = 0.33
 
 
 def _read_text(zf: zipfile.ZipFile, member: str) -> str | None:
@@ -245,7 +246,7 @@ def synthesize_setup_from_parsed(zf: zipfile.ZipFile) -> dict[str, Any] | None:
                 assumed.append(f"{name}.{field}")
         materials[name] = {
             "youngs_modulus_mpa": modulus_mpa if modulus_mpa is not None else 69000.0,
-            "poisson_ratio": poisson if poisson is not None else 0.33,
+            "poisson_ratio": poisson if poisson is not None else DEFAULT_POISSON_RATIO,
             "density_kg_m3": density if density is not None else 2700.0,
         }
         if material_name is None:

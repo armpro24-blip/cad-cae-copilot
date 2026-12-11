@@ -133,6 +133,7 @@ def solver_free_package(tmp_path, monkeypatch):
             for name, value in members.items():
                 zf.writestr(name, json.dumps(value))
             zf.writestr(sr.SOURCE_SOLVER_DECK_PATH, source)
+            zf.writestr(sr.CANONICAL_MESH_INP_PATH, mesh)
         return pkg
 
     def fake_mesh(step, work, size):
@@ -267,6 +268,8 @@ def test_material_defaults_reach_convergence_user_on_success_and_failure(
                  69000, 0.35, ["youngs_modulus_mpa"], id="flat-ratio-only"),
     pytest.param({"elastic": {"poisson_ratio": 0.35}, "density": 1.04e-9},
                  69000, 0.35, ["youngs_modulus_mpa"], id="nested-ratio-only"),
+    pytest.param({"youngs_modulus_pa": 2.2e9, "poisson_ratio": 0.0,
+                  "density_kg_m3": 1040}, 2200, 0.0, [], id="flat-si-zero"),
 ])
 def test_normalization_preserves_material_declarations_through_convergence(
     monkeypatch, solver_free_package, properties, expected_modulus, expected_poisson, assumed_fields,
@@ -275,10 +278,17 @@ def test_normalization_preserves_material_declarations_through_convergence(
     import app.simulation_runner as sr
     from app.mesh_convergence_runner import run_mesh_convergence
 
+    from app.runtime_registry.cae import _material_display
+
+    display_name, modulus_gpa, ratio = _material_display({"name": "ABS", **properties})
+    assert display_name == "ABS"
+    assert modulus_gpa == (None if "youngs_modulus_mpa" in assumed_fields else expected_modulus / 1000)
+    assert ratio == (None if "poisson_ratio" in assumed_fields else expected_poisson)
     make_package, captured = solver_free_package
     pkg = make_package({"name": "ABS", **properties})
-    # Exercise the package normalization API, not just its coercion helper.
-    sr.normalize_cae_bindings(pkg)
+    # Exercise the direct-generation caller that invokes normalization.
+    source = sr.ensure_source_deck_from_mesh(pkg)
+    assert source["reason"] == "imported_deck"
     with zipfile.ZipFile(pkg) as zf:
         material = json.loads(zf.read(sr._PARSED_MATERIALS_PATH))["materials"][0]
     assert material["name"] == "ABS"
@@ -318,6 +328,58 @@ def test_normalization_preserves_material_declarations_through_convergence(
         cards = _material_cards(deck)
         assert cards["*ELASTIC"] == pytest.approx((expected_modulus, expected_poisson))
         assert cards["*DENSITY"] == pytest.approx((1.04e-9,), abs=1e-18)
+
+    from app.aieng_bridge import generate_solver_input
+    before_direct = pkg.read_bytes()
+    if "youngs_modulus_mpa" in assumed_fields:
+        # Direct export has no declared stiffness; static synthesis can disclose its own.
+        with pytest.raises(ValueError, match=r"ABS.*youngs_modulus"):
+            generate_solver_input(pkg, aieng_root=Path(__file__).resolve().parents[3] / "aieng")
+        assert pkg.read_bytes() == before_direct
+    else:
+        result = generate_solver_input(
+            pkg, aieng_root=Path(__file__).resolve().parents[3] / "aieng", run_id="direct")
+        assert result["status"] == "ok"
+        assert any("ABS.poisson_ratio" in w for w in result["warnings"]) is bool(assumptions)
+        with zipfile.ZipFile(pkg) as zf:
+            direct = zf.read(result["out_path"]).decode()
+            assert json.loads(zf.read(sr._PARSED_MATERIALS_PATH))["materials"][0] == material
+        assert "*MATERIAL, NAME=ABS" in direct
+        assert _material_cards(direct) == _material_cards(captured[0])
     with zipfile.ZipFile(pkg) as zf:
         persisted = json.loads(zf.read("analysis/mesh_convergence_report.json"))
         assert persisted["solves"] == report["solves"]
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["flat", "nested"])
+@pytest.mark.parametrize("ratio", [None, 0.35, 0.0])
+def test_setup_static_writer_preserves_material_missingness(tmp_path, monkeypatch, nested, ratio) -> None:
+    from app import runtime
+    from app.app_factory import create_app
+    from app.config import Settings
+
+    monkeypatch.setattr(runtime, "_REGISTRY", {})
+    create_app(Settings(platform_root=tmp_path / "platform", workspace_root=tmp_path,
+                        data_root=tmp_path / "data",
+                        aieng_root=Path(__file__).resolve().parents[3] / "aieng",
+                        sample_step=tmp_path / "unused.step"))
+    pkg = tmp_path / "authored.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"format_version": "0.1.0", "model_id": "authored"}))
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            {"id": "face_fix", "type": "face", "surface_type": "plane", "area": 1,
+             "normal": [-1, 0, 0], "centroid": [0, 0, 0]}]}))
+    properties = {"youngs_modulus": 2200} if nested else {"youngs_modulus_mpa": 2200}
+    if ratio is not None:
+        properties["poisson_ratio"] = ratio
+    material = {"name": "ABS", **({"elastic": properties} if nested else properties)}
+    result = runtime.invoke_tool("cae.setup_static", {
+        "package_path": str(pkg), "material": material, "fix": "@face:face_fix"})
+    assert result["status"] == "ok", result
+    recorded = result["resolved"]["material"]
+    assert recorded["name"] == "ABS"
+    assert recorded["elastic"]["youngs_modulus"] == 2200
+    assert recorded["elastic"].get("poisson_ratio") == ratio
+    assert ("poisson_ratio" in recorded["elastic"]) is (ratio is not None)
+    with zipfile.ZipFile(pkg) as zf:
+        assert json.loads(zf.read("simulation/cae_imports/parsed_materials.json"))["materials"] == [recorded]
