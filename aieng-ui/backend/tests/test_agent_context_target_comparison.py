@@ -14,7 +14,9 @@ green while the feature is dead in production.
 """
 from __future__ import annotations
 
-from app.agent_context import _target_comparison_block
+import pytest
+
+from app.agent_context import _available_actions, _target_comparison_block
 
 _ITEMS = [
     {"target_id": "motor_thrust__max_displacement", "target_type": "max_displacement",
@@ -84,3 +86,25 @@ def test_non_dict_response_reports_unavailable_with_a_warning() -> None:
     block = _target_comparison_block(None)
     assert block["available"] is False
     assert block["warnings"] == ["Target comparison unavailable."]
+
+
+@pytest.mark.parametrize("shape", ["comparison", "comparisons", "flat"])
+@pytest.mark.parametrize("status", ["pass", "fail", "unknown"])
+def test_actions_follow_existing_comparison_normalization(shape, status) -> None:
+    items = [{"target_id": "t", "status": status}]
+    comparison = {"items": items, "summary": {"total": 1, status: 1}}
+    response = comparison if shape == "flat" else {shape: comparison}
+
+    actions = _available_actions({}, {"document": {"global_metrics": {"m": 1}}}, response)
+
+    assert _target_comparison_block(response)["available"] is True
+    assert "compare_targets" not in {action["id"] for action in actions}
+
+
+@pytest.mark.parametrize("response", [None, {}, {"comparison": {"items": []}},
+                                     {"comparisons": {"items": []}}, {"items": []}])
+def test_actions_keep_comparison_step_when_no_comparison_exists(response) -> None:
+    actions = _available_actions({}, {"document": {}}, response)
+
+    assert "compare_targets" in {action["id"] for action in actions}
+    assert "import_computed_metrics" in {action["id"] for action in actions}

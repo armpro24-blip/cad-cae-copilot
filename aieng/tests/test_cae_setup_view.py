@@ -14,6 +14,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from aieng.cae_setup_view import load_cae_setup_from_package, synthesize_setup_from_parsed
 
 _MAPPING = {"mappings": [
@@ -133,3 +135,57 @@ def test_nothing_to_synthesize_from_returns_none(tmp_path: Path) -> None:
 
 def test_a_missing_package_is_not_a_crash(tmp_path: Path) -> None:
     assert load_cae_setup_from_package(tmp_path / "absent.aieng") == {}
+
+
+@pytest.mark.parametrize("material, expected", [
+    pytest.param({"elastic": {"youngs_modulus": 2200, "poisson_ratio": 0.35},
+                  "density": 1.04e-9}, (2200, 0.35, 1040), id="nested-abs"),
+    pytest.param({"elastic": {"youngs_modulus": "210000", "poisson_ratio": "0.28"},
+                  "density": "7.85e-9"}, (210000, 0.28, 7850), id="nested-steel-text"),
+    pytest.param({"youngs_modulus_mpa": 3000, "youngs_modulus_pa": 4e9,
+                  "poisson_ratio": 0.4, "density_kg_m3": 1200,
+                  "elastic": {"youngs_modulus": 5000, "poisson_ratio": 0.2},
+                  "density": 8e-9}, (3000, 0.4, 1200), id="flat-mpa-precedence"),
+    pytest.param({"youngs_modulus_pa": 4e9, "poisson_ratio": 0.4, "density_kg_m3": 1200,
+                  "elastic": {"youngs_modulus": 5000, "poisson_ratio": 0.2},
+                  "density": 8e-9}, (4000, 0.4, 1200), id="flat-pa-precedence"),
+    pytest.param({"youngs_modulus_mpa": 3000,
+                  "elastic": {"youngs_modulus": 5000, "poisson_ratio": 0.2},
+                  "density": 8e-9}, (3000, 0.2, 8000), id="per-property-fallback"),
+    pytest.param({"youngs_modulus_mpa": "nan", "youngs_modulus_pa": "inf",
+                  "poisson_ratio": True, "density_kg_m3": [],
+                  "elastic": {"youngs_modulus": 2200, "poisson_ratio": 0.35},
+                  "density": 1.04e-9}, (2200, 0.35, 1040), id="invalid-flat-falls-back"),
+])
+def test_material_formats_preserve_declared_properties(tmp_path, material, expected) -> None:
+    material = {"name": "M", **material}
+    pkg = _write(tmp_path / "material.aieng", _parsed_members(materials=[material]))
+    setup = load_cae_setup_from_package(pkg)
+    assert setup["materials"]["M"] == pytest.approx(dict(zip(
+        ("youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"), expected)))
+    assert "assumed_properties" not in setup
+
+
+@pytest.mark.parametrize("elastic, density, expected, assumed", [
+    pytest.param({"youngs_modulus": 2200}, 1.04e-9, (2200, 0.33, 1040),
+                 ["poisson_ratio"], id="missing-nested-poisson"),
+    pytest.param({"poisson_ratio": 0.35}, 1.04e-9, (69000, 0.35, 1040),
+                 ["youngs_modulus_mpa"], id="missing-nested-modulus"),
+    pytest.param({"youngs_modulus": "nan", "poisson_ratio": "inf"}, "nan",
+                 (69000, 0.33, 2700),
+                 ["youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"], id="nonfinite"),
+    pytest.param({"youngs_modulus": True, "poisson_ratio": []}, False,
+                 (69000, 0.33, 2700),
+                 ["youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"], id="wrong-types"),
+    pytest.param([2200, 0.35], None, (69000, 0.33, 2700),
+                 ["youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"], id="not-an-elastic-object"),
+    pytest.param({"youngs_modulus": 2200, "poisson_ratio": 0.35}, 1e308,
+                 (2200, 0.35, 2700), ["density_kg_m3"], id="density-conversion-overflow"),
+])
+def test_unusable_nested_properties_are_disclosed(tmp_path, elastic, density, expected, assumed) -> None:
+    pkg = _write(tmp_path / "invalid.aieng", _parsed_members(materials=[
+        {"name": "M", "elastic": elastic, "density": density}]))
+    setup = load_cae_setup_from_package(pkg)
+    assert setup["materials"]["M"] == pytest.approx(dict(zip(
+        ("youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"), expected)))
+    assert setup["assumed_properties"] == [f"M.{field}" for field in assumed]

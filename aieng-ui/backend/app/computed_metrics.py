@@ -15,6 +15,7 @@ import math
 import re
 import tempfile
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ import yaml
 from fastapi import HTTPException
 
 from .config import Settings
+from .package_inspection import PackageReadCache
 from .copilot_loop import _resolve_package
 from .project_io import write_artifact_to_package
 
@@ -254,9 +256,11 @@ def _load_case_count(doc: dict[str, Any] | None) -> int:
     return len([lc for lc in doc.get("load_cases") or [] if isinstance(lc, dict)])
 
 
-def _read_design_targets(pkg: Path) -> list[dict[str, Any]]:
+def _read_design_targets(
+    pkg: Path, *, package_reader: PackageReadCache | None = None,
+) -> list[dict[str, Any]]:
     try:
-        with zipfile.ZipFile(pkg, "r") as zf:
+        with nullcontext(package_reader) if package_reader is not None else zipfile.ZipFile(pkg, "r") as zf:
             for path in ("task/design_targets.yaml", "task/design_targets.yml", "targets/design_targets.json"):
                 if path in zf.namelist():
                     raw = zf.read(path).decode("utf-8", errors="replace")
@@ -325,15 +329,18 @@ def _response(project_id: str, doc: dict[str, Any] | None, warnings: list[str], 
     }
 
 
-def get_computed_metrics(settings: Settings, project_id: str) -> dict[str, Any]:
+def get_computed_metrics(
+    settings: Settings, project_id: str, *, package_reader: PackageReadCache | None = None,
+) -> dict[str, Any]:
+    """Read metrics, optionally borrowing this package's reader for this operation."""
     try:
         pkg = _resolve_package(settings, project_id)
     except HTTPException as exc:
         if exc.status_code == 404:
             return _response(project_id, None, ["Project has no .aieng package."], [], artifact_path=None)
         raise
-    design_targets = _read_design_targets(pkg)
-    with zipfile.ZipFile(pkg, "r") as zf:
+    design_targets = _read_design_targets(pkg, package_reader=package_reader)
+    with nullcontext(package_reader) if package_reader is not None else zipfile.ZipFile(pkg, "r") as zf:
         if _COMPUTED_METRICS_PATH not in zf.namelist():
             return _response(project_id, None, ["No computed metrics artifact found in package."], [], artifact_path=None, target_mapping=build_target_mapping(None, design_targets))
         try:
