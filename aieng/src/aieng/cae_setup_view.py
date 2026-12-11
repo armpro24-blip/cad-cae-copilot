@@ -7,7 +7,8 @@ Two authoring paths write the same physics in different shapes:
   (``target_feature``) and materials are a dict keyed by name in MPa;
 - ``cae.setup_static`` / ``cae.apply_setup_patch`` — the documented, key-free
   agent path — write ``simulation/cae_imports/parsed_*.json``, where loads/BCs
-  target an **NSET name** (``target``) and materials are a list in Pa.
+  target an **NSET name** (``target``) and materials are a list with flat SI
+  fields or canonical nested elastic constants in MPa (density in t/mm³).
 
 Every consumer that reads only the first shape is dead on the path the docs tell
 agents to use. That has now been found twice: the static solver behind
@@ -218,8 +219,21 @@ def synthesize_setup_from_parsed(zf: zipfile.ZipFile) -> dict[str, Any] | None:
         if modulus_mpa is None:
             pa = _as_float(entry.get("youngs_modulus_pa"))
             modulus_mpa = pa / 1e6 if pa is not None else None
+        # Preserve flat-field precedence; the canonical writer uses nested MPa
+        # elastic constants and density in t/mm³, not SI kg/m³.
+        elastic = entry.get("elastic")
+        if not isinstance(elastic, dict):
+            elastic = {}
+        if modulus_mpa is None:
+            modulus_mpa = _as_float(elastic.get("youngs_modulus"))
         poisson = _as_float(entry.get("poisson_ratio"))
+        if poisson is None:
+            poisson = _as_float(elastic.get("poisson_ratio"))
         density = _as_float(entry.get("density_kg_m3"))
+        if density is None:
+            canonical_density = _as_float(entry.get("density"))
+            if canonical_density is not None:
+                density = _as_float(canonical_density * 1e12)
         # Fall back to generic-aluminium numbers only when the artifacts really
         # carry nothing, and SAY which values were assumed. A synthesized setup
         # feeds the static solver; a caller must be able to tell a declared

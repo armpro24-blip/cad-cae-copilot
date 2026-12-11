@@ -291,3 +291,159 @@ def test_acceptance_verdict_is_absent_without_criteria_or_on_error(monkeypatch, 
 
     monkeypatch.setattr(target_comparison, "compare_package_targets", _compare)
     assert target_comparison.acceptance_verdict(None, "p1") is None
+
+
+@pytest.fixture
+def fixed_comparator_clock(monkeypatch) -> None:
+    """Keep generated timestamps deterministic for full-response equality."""
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+    import aieng.cae_result_summary as core
+
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    monkeypatch.setattr(core, "datetime", clock)
+
+
+@pytest.mark.usefixtures("fixed_comparator_clock")
+@pytest.mark.parametrize("provided", ["both", "targets", "metrics"])
+def test_comparison_reuses_supplied_responses_and_keeps_standalone_path(tmp_path, monkeypatch, provided) -> None:
+    from copy import deepcopy
+    from unittest.mock import Mock
+    from app import target_comparison
+
+    targets = [{"target_id": "mass", "label": "Mass", "metric": "mass", "operator": "<=", "value": 2}]
+    metrics = {"global_metrics": {"mass": {"value": 1.24, "unit": "kg"}}}
+    client, project_id, pkg = _client_project(tmp_path, targets=targets, metrics=metrics)
+    settings = client.app.state.settings
+    expected = target_comparison.compare_package_targets(settings, project_id)
+    targets_response = target_comparison.get_design_targets(settings, project_id)
+    metrics_response = target_comparison.get_computed_metrics(settings, project_id)
+    before_inputs = deepcopy((targets_response, metrics_response))
+    before_package = pkg.read_bytes()
+    target_reader = Mock(wraps=target_comparison.get_design_targets)
+    metric_reader = Mock(wraps=target_comparison.get_computed_metrics)
+    monkeypatch.setattr(target_comparison, "get_design_targets", target_reader)
+    monkeypatch.setattr(target_comparison, "get_computed_metrics", metric_reader)
+    kwargs = {}
+    if provided in {"both", "targets"}:
+        kwargs["targets_response"] = targets_response
+    if provided in {"both", "metrics"}:
+        kwargs["metrics_response"] = metrics_response
+
+    actual = target_comparison.compare_package_targets(settings, project_id, **kwargs)
+
+    assert actual == expected
+    assert actual["items"][0]["status"] == "pass"
+    assert target_reader.call_count == (0 if "targets_response" in kwargs else 1)
+    assert metric_reader.call_count == (0 if "metrics_response" in kwargs else 1)
+    assert (targets_response, metrics_response) == before_inputs
+    assert pkg.read_bytes() == before_package
+
+
+@pytest.mark.parametrize("metrics_response", [{}, {"document": None}, {"ok": False, "document": None, "errors": ["invalid"]}])
+def test_explicit_missing_or_error_response_is_not_reread(tmp_path, monkeypatch, metrics_response) -> None:
+    from app import target_comparison
+
+    targets = [{"target_id": "mass", "label": "Mass", "metric": "mass", "operator": "<=", "value": 2}]
+    client, project_id, _pkg = _client_project(
+        tmp_path, targets=targets, metrics={"global_metrics": {"mass": {"value": 1.24}}},
+    )
+
+    def unexpected_read(*args):
+        pytest.fail("Explicitly supplied responses must not be reread")
+
+    monkeypatch.setattr(target_comparison, "get_design_targets", unexpected_read)
+    monkeypatch.setattr(target_comparison, "get_computed_metrics", unexpected_read)
+    body = target_comparison.compare_package_targets(
+        client.app.state.settings, project_id,
+        targets_response={"targets": targets}, metrics_response=metrics_response,
+    )
+    assert body["items"][0]["status"] == "unknown"
+    assert body["items"][0]["reason_code"] == "missing_metric"
+
+    empty = target_comparison.compare_package_targets(
+        client.app.state.settings, project_id, targets_response={}, metrics_response=metrics_response,
+    )
+    assert empty["items"][0]["status"] == "not_evaluated"
+
+
+@pytest.mark.usefixtures("fixed_comparator_clock")
+@pytest.mark.parametrize("case,saved_opens", [
+    ("global", 3), ("ambiguous", 3), ("missing_metrics", 3), ("invalid_metrics", 3),
+    ("empty_targets", 3), ("no_targets", 0), ("alternate_targets", 0),
+    ("targets_error", 2), ("metrics_error", 1),
+])
+def test_context_reuse_preserves_response_and_reduces_archive_reads(tmp_path, monkeypatch, case, saved_opens) -> None:
+    from app import computed_metrics, design_targets, target_comparison
+    from app.agent_context import build_agent_context
+
+    targets = [{"target_id": "stress", "label": "Stress", "metric": "max_von_mises_stress", "operator": "<=", "value": 200}]
+    metrics = _metrics()
+    if case == "global":
+        targets += [{"target_id": "mass", "label": "Mass", "metric": "mass", "operator": "<=", "value": 2}]
+        metrics = {"global_metrics": {"max_von_mises_stress": {"value": 187.4}, "mass": {"value": 1.24}},
+                   "metrics_source": {"tool": "controlled", "run_id": "run_001", "source_files": ["result.frd"]}}
+    elif case == "ambiguous":
+        metrics["load_cases"].append({"load_case_id": "lc2", "metrics": {"max_von_mises_stress": {"value": 120}}})
+    elif case == "missing_metrics":
+        metrics = None
+    elif case == "invalid_metrics":
+        metrics = {"global_metrics": {"max_von_mises_stress": {"value": "bad"}}}
+    elif case == "empty_targets":
+        targets = []
+    elif case in {"no_targets", "alternate_targets"}:
+        targets = None
+    client, project_id, pkg = _client_project(tmp_path, targets=targets, metrics=metrics)
+    if case == "alternate_targets":
+        with zipfile.ZipFile(pkg, "a") as archive:
+            archive.writestr("task/design_targets.yml", yaml.safe_dump({"targets": [
+                {"target_id": "mass", "metric": "mass", "operator": "<=", "value": 2},
+            ]}))
+    if case in {"targets_error", "metrics_error"}:
+        def failed_initial_read(*args):
+            raise OSError("controlled initial read failure")
+        module, name = (design_targets, "get_design_targets") if case == "targets_error" else (computed_metrics, "get_computed_metrics")
+        # Comparison's imported getter alias still works, preserving its retry path.
+        monkeypatch.setattr(module, name, failed_initial_read)
+
+    before_package = pkg.read_bytes()
+    original_init = zipfile.ZipFile.__init__
+    original_compare = target_comparison.compare_package_targets
+    opens = []
+
+    def counted_init(self, file, *args, **kwargs):
+        if str(file) == str(pkg):
+            opens.append(file)
+        return original_init(self, file, *args, **kwargs)
+
+    def standalone_comparison(settings, pid, **kwargs):
+        return original_compare(settings, pid, diagnostics=kwargs.get("diagnostics"))
+
+    monkeypatch.setattr(zipfile.ZipFile, "__init__", counted_init)
+    with monkeypatch.context() as baseline_patch:
+        baseline_patch.setattr(target_comparison, "compare_package_targets", standalone_comparison)
+        baseline = build_agent_context(client.app.state.settings, project_id)
+    baseline_opens = len(opens)
+    opens.clear()
+    reused = build_agent_context(client.app.state.settings, project_id)
+    reused_opens = len(opens)
+    baseline.pop("generated_at")
+    reused.pop("generated_at")
+
+    assert reused == baseline
+    assert baseline_opens - reused_opens == saved_opens
+    assert pkg.read_bytes() == before_package
+    items = reused["target_comparison"]["items"]
+    assert ("compare_targets" in {a["id"] for a in reused["available_actions"]}) is (not bool(items))
+    if case == "global":
+        assert {item["status"] for item in items} == {"pass"}
+        assert reused["computed_metrics"]["global_metrics"]["mass"]["value"] == 1.24
+    elif case == "ambiguous":
+        assert items[0]["reason_code"] == "ambiguous"
+    elif case == "missing_metrics":
+        assert items[0]["reason_code"] == "missing_metric"
+    elif case in {"targets_error", "metrics_error"}:
+        assert items[0]["status"] == "pass"
+        assert any("controlled initial read failure" in warning for warning in reused["warnings"])
+    print(f"{case}: archive opens {baseline_opens} -> {reused_opens}")

@@ -612,7 +612,9 @@ def _render_cae_review_markdown(sections: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _detect_cae_artifacts(settings: Settings, package_path: Path) -> dict[str, Any] | None:
+def _detect_cae_artifacts(
+    settings: Settings, package_path: Path, *, diagnostics: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     """Import aieng cae_artifact_detector and scan the package.
 
     Uses temporary sys.path injection so the backend does not need
@@ -620,8 +622,11 @@ def _detect_cae_artifacts(settings: Settings, package_path: Path) -> dict[str, A
     """
     aieng_src = settings.aieng_root / "src"
     if not aieng_src.exists():
+        if diagnostics is not None:
+            diagnostics.append({"code": "core_source_missing", "component": "cae_artifact_detector"})
         return None
     injected = False
+    failure_code = "capability_load_failed"
     try:
         candidate = str(aieng_src)
         if candidate not in sys.path:
@@ -629,8 +634,14 @@ def _detect_cae_artifacts(settings: Settings, package_path: Path) -> dict[str, A
             injected = True
         from aieng.cae_artifact_detector import detect_cae_artifacts
 
+        failure_code = "detector_failed"
         return detect_cae_artifacts(package_path)
-    except Exception:
+    except Exception as exc:
+        if diagnostics is not None:
+            if failure_code == "detector_failed" and isinstance(exc, (zipfile.BadZipFile, OSError)):
+                failure_code = "package_unreadable"
+            diagnostics.append({"code": failure_code, "component": "cae_artifact_detector",
+                                "error_type": type(exc).__name__})
         return None
     finally:
         if injected:
