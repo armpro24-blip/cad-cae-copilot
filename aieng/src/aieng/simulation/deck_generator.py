@@ -268,7 +268,8 @@ def generate_solver_input_package(
             )
         for field in ("youngs_modulus", "poisson_ratio"):
             try:
-                valid = math.isfinite(float(elastic[field]))
+                elastic[field] = float(elastic[field])
+                valid = math.isfinite(elastic[field])
             except (TypeError, ValueError, OverflowError):
                 valid = False
             if not valid:

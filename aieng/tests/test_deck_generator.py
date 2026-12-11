@@ -701,7 +701,8 @@ def test_provenance_records_only_the_sets_this_deck_applied(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("source", ["parsed", "mixed", "flat_si", "partial_setup", "setup"])
 @pytest.mark.parametrize("ratio", [None, 0.35, 0.0])
-def test_elastic_ratio_is_declared_or_disclosed(tmp_path: Path, source, ratio) -> None:
+@pytest.mark.parametrize("numeric_as_text", [False, True])
+def test_elastic_ratio_is_declared_or_disclosed(tmp_path: Path, source, ratio, numeric_as_text) -> None:
     props = {"youngs_modulus_mpa": 210000.0}
     elastic = {"youngs_modulus": 210000.0}
     if ratio is not None:
@@ -719,6 +720,11 @@ def test_elastic_ratio_is_declared_or_disclosed(tmp_path: Path, source, ratio) -
         material = {"name": "STEEL", "youngs_modulus_pa": 210e9, "density_kg_m3": 7850}
         if ratio is not None:
             material["poisson_ratio"] = ratio
+    if numeric_as_text:
+        for values in (props, material, material.get("elastic", {})):
+            for key, value in list(values.items()):
+                if isinstance(value, (int, float)):
+                    values[key] = f"{value:.20f}"
     pkg = _write_package(
         tmp_path / "ratio.aieng", setup=setup,
         cae_mapping=_CAE_MAPPING_WITH_FEATURES,
@@ -731,7 +737,9 @@ def test_elastic_ratio_is_declared_or_disclosed(tmp_path: Path, source, ratio) -
     deck = _read_deck(pkg, "run_001")
     assert "*MATERIAL, NAME=STEEL" in deck
     lines = deck.splitlines()
-    values = tuple(float(v.strip()) for v in lines[lines.index("*ELASTIC") + 1].split(","))
+    fields = [v.strip() for v in lines[lines.index("*ELASTIC") + 1].split(",")]
+    assert all(len(value) <= 20 for value in fields), fields
+    values = tuple(float(v) for v in fields)
     assert values == pytest.approx((210000, 0.33 if ratio is None else ratio))
     if source == "flat_si":
         assert float(lines[lines.index("*DENSITY") + 1]) == pytest.approx(7.85e-9, abs=1e-18)
