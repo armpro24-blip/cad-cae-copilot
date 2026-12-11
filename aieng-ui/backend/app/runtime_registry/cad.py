@@ -337,7 +337,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.validate_subpart"),
         description=(
             "Read-only: execute a build123d fragment in an isolated subprocess (no package "
-            "write, no project mutation) and report whether it builds into a usable solid — "
+            "write, no project mutation). Returns stdout up to 12,000 characters, with "
+            "stdout_truncated and stdout_chars (full length) when truncated. If execution "
+            "leaves no result variable, mode=inspect skips export and makes no validity "
+            "claim; use import_step and print to inspect existing geometry. Errors remain "
+            "errors. With result, reports whether it builds into a usable solid — "
             "build success or the exact error, a non-empty-solid check, solid/face counts, "
             "per-part + total volume/area, and the union bounding box. Use it to verify a "
             "sub-structure (a sketch->solid, a boolean, one sub-assembly) BEFORE committing it "

@@ -1202,9 +1202,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "code": {
                 "type": "string",
                 "description": (
-                    "A build123d fragment to validate in isolation. Same contract as "
-                    "cad.execute_build123d: assign the final shape to `result`, no export "
-                    "calls; the high-level helpers (lofted_stack, capsule, ...) are available."
+                    "A build123d fragment to run in isolation. Assign the final shape to "
+                    "`result` to validate it; leave no result variable to inspect instead "
+                    "(e.g. import_step and print face information). No export calls. "
+                    "High-level helpers are available. Returns stdout up to 12,000 characters "
+                    "on success or failure, with stdout_truncated and stdout_chars (full "
+                    "length) when truncated; this is not a subprocess memory bound."
                 ),
             },
             "timeout": {
@@ -1221,7 +1224,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "additionalProperties": False,
         "description": (
             "Read-only: execute a build123d fragment in an isolated subprocess (no "
-            "package write, no project mutation) and report whether it builds into a "
+            "package write, no project mutation) and return stdout. If execution leaves "
+            "no result variable, mode=inspect skips export and makes no validity claim. "
+            "Errors remain errors. With result, report whether it builds into a "
             "usable solid — build success or the exact error, a non-empty-solid check, "
             "solid/face counts, per-part + total volume/area, and the union bounding "
             "box. Use it to verify a sub-structure (a sketch->solid, a boolean, one "

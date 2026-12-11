@@ -2069,6 +2069,177 @@ def test_validate_subpart_surfaces_design_rule_violation() -> None:
     assert out["valid"] is False
 
 
+@pytest.fixture
+def fragment_runner_without_cad(monkeypatch):
+    """Keep the real child/output/cleanup paths; substitute geometry only."""
+    from app import cad_generation as cad
+
+    # PIRA: fixture topology stands in for CAD exports, not real geometry evidence.
+    monkeypatch.setattr(cad, "_RUNNER_TEMPLATE", '''\
+import json, sys
+from pathlib import Path
+__AIENG_GENERATED_CODE__
+if not isinstance(result, dict):
+    raise TypeError("result is not a shape")
+Path(sys.argv[2]).write_text(json.dumps(result), encoding="utf-8")
+Path(sys.argv[1]).write_bytes(b"fixture STEP")
+''')
+    run = cad.run_limited
+    directories = []
+
+    def traced_run(cmd, **kwargs):
+        directories.append(Path(cmd[1]).parent)
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(cad, "run_limited", traced_run)
+    return directories
+
+
+@pytest.mark.parametrize("code,stdout,mode", [
+    ("print('faces')", "faces\n", "inspect"),
+    ("# result = old\nprint('faces')", "faces\n", "inspect"),
+    ("print('result = old')", "result = old\n", "inspect"),
+    ("result: object\nprint('annotation only')", "annotation only\n", "inspect"),
+    ("if False:\n    result = {}\nprint('not assigned')", "not assigned\n", "inspect"),
+    ("def f():\n    result = {}\nprint('local only')", "local only\n", "inspect"),
+    ("result = {}\ndel result\nprint('deleted')", "deleted\n", "inspect"),
+    ("result: object = {'entities': []}\nprint('empty')", "empty\n", "shape"),
+    ("other = result = {'entities': []}", None, "shape"),
+    ("result, = [{'entities': []}]", None, "shape"),
+    ("globals()['result'] = {'entities': []}", None, "shape"),
+])
+def test_validate_subpart_uses_actual_result_namespace(
+    tmp_path, fragment_runner_without_cad, code, stdout, mode,
+) -> None:
+    from app.cad_generation import validate_subpart
+
+    project = tmp_path / "project"
+    project.mkdir()
+    protected = {"model.aieng": b"package fixture", "metadata.json": b"{}"}
+    for name, content in protected.items():
+        (project / name).write_bytes(content)
+    out = validate_subpart(None, {"project_id": str(project), "code": code})
+
+    assert out["status"] == "ok"
+    assert out["executed"] is True
+    assert out.get("stdout") == stdout
+    if mode == "inspect":
+        assert out["mode"] == "inspect"
+        assert "valid" not in out and "checks" not in out and "parts" not in out
+    else:
+        assert "mode" not in out
+        assert out["valid"] is False  # An actual empty result is not inspection.
+        assert out["solid_count"] == 0
+    assert {p.name: p.read_bytes() for p in project.iterdir()} == protected
+    assert fragment_runner_without_cad
+    assert all(not directory.exists() for directory in fragment_runner_without_cad)
+
+
+@pytest.mark.parametrize("code", [
+    "print('before error', flush=True)\nundefined_name",
+    "print('before error', flush=True)\nresult = undefined_name",
+    "print('before error', flush=True)\nresult: object = None",
+    "result = (",  # A syntax error must never become successful inspection.
+])
+def test_validate_subpart_inspection_does_not_hide_errors(fragment_runner_without_cad, code) -> None:
+    from app.cad_generation import validate_subpart
+
+    out = validate_subpart(None, {"code": code})
+    assert out["status"] == "invalid"
+    assert out["code"] == "build_failed"
+    assert out["valid"] is False and out["executed"] is False
+    assert "mode" not in out
+    if "before error" in code:
+        assert out["stdout"] == "before error\n"
+    assert all(not directory.exists() for directory in fragment_runner_without_cad)
+
+
+def test_validate_subpart_preserves_solid_checks_and_executor_tuple(fragment_runner_without_cad) -> None:
+    from app.cad_generation import _execute_build123d_code, validate_subpart
+
+    topo = {"entities": [
+        {"type": "solid", "id": "b1", "name": "fixture", "volume": 24, "area": 52,
+         "bounding_box": [0, 0, 0, 2, 3, 4]},
+        {"type": "face", "id": "f1"},
+    ]}
+    code = f"print('built')\nresult: object = {topo!r}"
+    before = _execute_build123d_code(code)
+    printed = []
+    assert _execute_build123d_code(code, stdout_sink=printed) == before
+    assert before == (b"fixture STEP", b"", b"", topo, None)
+    assert printed == ["built\n"]
+    out = validate_subpart(None, {"code": code})
+    assert out["valid"] is True and out["executed"] is True
+    assert out["solid_count"] == out["face_count"] == 1
+    assert out["total_volume_mm3"] == 24 and out["total_area_mm2"] == 52
+    assert out["bounding_box"] == [0, 0, 0, 2, 3, 4]
+    assert out["named_parts"] == ["fixture"] and out["stdout"] == "built\n"
+    assert {c["name"]: c["status"] for c in out["checks"]} == {
+        "builds": "pass", "non_empty_solid": "pass", "body_count": "pass", "brep_validity": "unknown",
+    }
+    assert all(not directory.exists() for directory in fragment_runner_without_cad)
+
+
+@pytest.mark.parametrize("outcome", ["inspect", "solid", "error", "design_rule", "memory", "timeout"])
+@pytest.mark.parametrize("length", [12_000, 12_001])
+def test_validate_subpart_bounds_stdout_on_all_outcomes(monkeypatch, outcome, length) -> None:
+    from app import cad_generation as cad
+    from app.process_limits import MemoryCapExceeded
+
+    stdout = "\N{GREEK SMALL LETTER LAMDA}" * length
+    directories = []
+
+    def fake_run(cmd, **kwargs):
+        directories.append(Path(cmd[1]).parent)
+        if outcome == "memory":
+            raise MemoryCapExceeded("cap observed; cause unknown", stdout=stdout.encode("utf-8"))
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=stdout.encode("utf-8"))
+        if outcome == "error":
+            return subprocess.CompletedProcess(cmd, 1, stdout, "fixture failure")
+        if outcome == "design_rule":
+            return subprocess.CompletedProcess(cmd, 1, stdout, "__AIENG_DESIGN_RULE_VIOLATION__ too thin")
+        topo = {"_aieng_inspect": True} if outcome == "inspect" else {
+            "entities": [{"type": "solid", "volume": 1}],
+        }
+        Path(cmd[3]).write_text(json.dumps(topo), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(cad, "run_limited", fake_run)
+    out = cad.validate_subpart(None, {"code": "print('fixture')"})
+    assert out["stdout"] == stdout[:12_000]
+    if length > 12_000:
+        assert out["stdout_truncated"] is True and out["stdout_chars"] == length
+    else:
+        assert "stdout_truncated" not in out and "stdout_chars" not in out
+    if outcome in {"inspect", "solid"}:
+        assert out["status"] == "ok"
+    else:
+        assert out["status"] == "invalid" and out["valid"] is False
+        assert "mode" not in out
+        expected = "design_rule_violation" if outcome == "design_rule" else "build_failed"
+        assert out["code"] == expected
+        if outcome == "memory":
+            assert "cap observed; cause unknown" in out["checks"][0]["detail"]
+        elif outcome == "timeout":
+            assert "timed out" in out["checks"][0]["detail"]
+    assert all(not directory.exists() for directory in directories)
+
+
+def test_validate_subpart_real_timeout_retains_bounded_stdout(fragment_runner_without_cad) -> None:
+    from app.cad_generation import validate_subpart
+
+    out = validate_subpart(None, {
+        "code": "print('x' * 50_000, flush=True)\nimport time\ntime.sleep(10)",
+        "timeout": 1,
+    })
+    assert out["status"] == "invalid" and out["code"] == "build_failed"
+    assert "mode" not in out and "timed out" in out["checks"][0]["detail"]
+    assert out["stdout"] == "x" * 12_000
+    assert out["stdout_truncated"] is True and out["stdout_chars"] == 50_001
+    assert all(not directory.exists() for directory in fragment_runner_without_cad)
+
+
 def test_validate_subpart_requires_code() -> None:
     from app.cad_generation import validate_subpart
 
