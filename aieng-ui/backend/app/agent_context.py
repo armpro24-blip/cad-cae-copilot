@@ -86,13 +86,13 @@ def build_agent_context(
 
         cad = cad_observation.observe_cad_state(settings, project_id, package_reader=reader)
         design_targets = _safe_call(
-            lambda: design_targets_module.get_design_targets(settings, project_id),
+            lambda: design_targets_module.get_design_targets(settings, project_id, package_reader=reader),
             warnings,
             "design_targets",
             default=None,
         )
         computed_metrics = _safe_call(
-            lambda: computed_metrics_module.get_computed_metrics(settings, project_id),
+            lambda: computed_metrics_module.get_computed_metrics(settings, project_id, package_reader=reader),
             warnings,
             "computed_metrics",
             default=None,

@@ -401,7 +401,7 @@ def test_context_reuse_preserves_response_and_reduces_archive_reads(tmp_path, mo
                 {"target_id": "mass", "metric": "mass", "operator": "<=", "value": 2},
             ]}))
     if case in {"targets_error", "metrics_error"}:
-        def failed_initial_read(*args):
+        def failed_initial_read(*args, **kwargs):
             raise OSError("controlled initial read failure")
         module, name = (design_targets, "get_design_targets") if case == "targets_error" else (computed_metrics, "get_computed_metrics")
         # Comparison's imported getter alias still works, preserving its retry path.
@@ -447,3 +447,90 @@ def test_context_reuse_preserves_response_and_reduces_archive_reads(tmp_path, mo
         assert items[0]["status"] == "pass"
         assert any("controlled initial read failure" in warning for warning in reused["warnings"])
     print(f"{case}: archive opens {baseline_opens} -> {reused_opens}")
+
+
+@pytest.mark.usefixtures("fixed_comparator_clock")
+@pytest.mark.parametrize("case", [
+    "normal", "alternate_yaml", "alternate_json", "invalid_targets", "no_targets_array",
+    "empty_targets", "missing_targets", "invalid_metrics", "malformed_metrics",
+    "missing_metrics", "corrupt_package", "missing_package",
+])
+def test_context_shared_inspection_matches_standalone_reads(tmp_path, monkeypatch, case) -> None:
+    from app import computed_metrics, design_targets
+    from app.agent_context import build_agent_context
+    from app.package_inspection import PackageReadCache
+
+    client, project_id, pkg = _client_project(tmp_path)
+    settings = client.app.state.settings
+    target = {"target_id": "mass", "metric": "mass", "operator": "<=", "value": 2}
+    target_path = {"alternate_yaml": "task/design_targets.yml",
+                   "alternate_json": "targets/design_targets.json"}.get(case, "task/design_targets.yaml")
+    target_text = yaml.safe_dump({"targets": [] if case == "empty_targets" else [target]})
+    if case == "invalid_targets":
+        target_text = "targets: ["
+    elif case == "no_targets_array":
+        target_text = "other: []"
+    metrics = {"global_metrics": {"mass": {"value": "bad" if case == "invalid_metrics" else 1.24}}}
+    with zipfile.ZipFile(pkg, "a") as archive:
+        if case != "missing_targets":
+            archive.writestr(target_path, target_text)
+        if case == "no_targets_array":
+            # The metrics reader falls through; the targets reader intentionally does not.
+            archive.writestr("task/design_targets.yml", yaml.safe_dump({"targets": [target]}))
+        if case != "missing_metrics":
+            archive.writestr("results/computed_metrics.json", b"{bad" if case == "malformed_metrics" else json.dumps(metrics))
+    if case == "corrupt_package":
+        pkg.write_bytes(b"not a ZIP")
+    elif case == "missing_package":
+        pkg.unlink()
+    before_package = pkg.read_bytes() if pkg.exists() else None
+    metadata = pkg.parent / "metadata.json"
+    before_metadata = metadata.read_bytes()
+    opens = []
+    original_init = zipfile.ZipFile.__init__
+
+    def counted_init(self, *args, **kwargs):
+        opens.append(args[0])
+        return original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "__init__", counted_init)
+    target_reader = design_targets.get_design_targets
+    metric_reader = computed_metrics.get_computed_metrics
+    with monkeypatch.context() as baseline:
+        baseline.setattr(design_targets, "get_design_targets", lambda s, p, **kwargs: target_reader(s, p))
+        baseline.setattr(computed_metrics, "get_computed_metrics", lambda s, p, **kwargs: metric_reader(s, p))
+        expected = build_agent_context(settings, project_id)
+    baseline_opens = len(opens)
+    opens.clear()
+    actual = build_agent_context(settings, project_id)
+    assert baseline_opens - len(opens) == (0 if case in {"corrupt_package", "missing_package"} else 3)
+    expected.pop("generated_at")
+    actual.pop("generated_at")
+    assert actual == expected
+    if case not in {"corrupt_package", "missing_package"}:
+        expected_targets = target_reader(settings, project_id)
+        expected_metrics = metric_reader(settings, project_id)
+        with PackageReadCache(pkg) as reader:
+            assert target_reader(settings, project_id, package_reader=reader) == expected_targets
+            assert metric_reader(settings, project_id, package_reader=reader) == expected_metrics
+            assert reader.read("manifest.json")  # Borrowed readers remain usable.
+    assert (pkg.read_bytes() if pkg.exists() else None) == before_package
+    assert metadata.read_bytes() == before_metadata
+
+
+def test_inspection_reader_does_not_reuse_previous_request(tmp_path) -> None:
+    from app.computed_metrics import get_computed_metrics
+    from app.design_targets import get_design_targets
+    from app.package_inspection import PackageReadCache
+
+    targets = [{"target_id": "limit", "metric": "mass", "operator": "<=", "value": 2}]
+    client, project_id, pkg = _client_project(tmp_path, targets=targets, metrics={"global_metrics": {"mass": 1}})
+    settings = client.app.state.settings
+    with PackageReadCache(pkg) as reader:
+        assert get_design_targets(settings, project_id, package_reader=reader)["targets"][0]["metric"] == "mass"
+        assert get_computed_metrics(settings, project_id, package_reader=reader)["target_mapping"][0]["status"] == "mapped"
+    targets[0]["metric"] = "volume"
+    _make_package(pkg, targets=targets, metrics={"global_metrics": {"mass": 1}})
+    with PackageReadCache(pkg) as reader:
+        assert get_design_targets(settings, project_id, package_reader=reader)["targets"][0]["metric"] == "volume"
+        assert get_computed_metrics(settings, project_id, package_reader=reader)["target_mapping"][0]["status"] == "missing_metric"
