@@ -250,3 +250,74 @@ def test_material_defaults_reach_convergence_user_on_success_and_failure(
         assert row["warnings"] == solve["warnings"]
         assert row["assumed_properties"] == assumptions
         assert row["synthesized_from"] == "simulation/cae_imports/parsed_*.json"
+
+
+@pytest.mark.parametrize("properties, expected_modulus, expected_poisson, assumed_fields", [
+    pytest.param({"elastic": {"youngs_modulus": 2200}, "density": 1.04e-9},
+                 2200, 0.33, ["poisson_ratio"], id="nested-missing-ratio"),
+    pytest.param({"youngs_modulus_pa": 2.2e9, "density_kg_m3": 1040},
+                 2200, 0.33, ["poisson_ratio"], id="flat-si-missing-ratio"),
+    pytest.param({"elastic": {"youngs_modulus": 2200, "poisson_ratio": 0.0},
+                  "density": 1.04e-9}, 2200, 0.0, [], id="nested-explicit-zero"),
+    pytest.param({"youngs_modulus_pa": 2.2e9, "poisson_ratio": 0.35,
+                  "density_kg_m3": 1040}, 2200, 0.35, [], id="flat-si-explicit"),
+    pytest.param({"elastic": {"youngs_modulus": 2200}, "poisson_ratio": 0.35,
+                  "density": 1.04e-9}, 2200, 0.35, [], id="mixed-explicit"),
+    pytest.param({"poisson_ratio": 0.35, "density_kg_m3": 1040},
+                 69000, 0.35, ["youngs_modulus_mpa"], id="flat-ratio-only"),
+    pytest.param({"elastic": {"poisson_ratio": 0.35}, "density": 1.04e-9},
+                 69000, 0.35, ["youngs_modulus_mpa"], id="nested-ratio-only"),
+])
+def test_normalization_preserves_material_declarations_through_convergence(
+    monkeypatch, solver_free_package, properties, expected_modulus, expected_poisson, assumed_fields,
+) -> None:
+    import app.project_io as project_io
+    import app.simulation_runner as sr
+    from app.mesh_convergence_runner import run_mesh_convergence
+
+    make_package, captured = solver_free_package
+    pkg = make_package({"name": "ABS", **properties})
+    # Exercise the package normalization API, not just its coercion helper.
+    sr.normalize_cae_bindings(pkg)
+    with zipfile.ZipFile(pkg) as zf:
+        material = json.loads(zf.read(sr._PARSED_MATERIALS_PATH))["materials"][0]
+    assert material["name"] == "ABS"
+    elastic = material.get("elastic", {})
+    if "poisson_ratio" in assumed_fields:
+        assert "poisson_ratio" not in elastic
+    else:
+        assert elastic["poisson_ratio"] == expected_poisson
+    if "youngs_modulus_mpa" in assumed_fields:
+        assert "youngs_modulus" not in elastic
+    else:
+        assert elastic["youngs_modulus"] == expected_modulus
+    normalized = pkg.read_bytes()
+    sr.normalize_cae_bindings(pkg)
+    assert pkg.read_bytes() == normalized
+
+    solve = sr.solve_package_static(pkg, mesh_size_mm=0.8)
+    assert solve["solver_executed"] is True
+    assert pkg.read_bytes() == normalized
+    assumptions = [f"ABS.{field}" for field in assumed_fields]
+    assert solve.get("assumed_properties", []) == assumptions
+    for field in assumptions:
+        assert any(field in warning for warning in solve["warnings"])
+    if not assumptions:
+        assert not any("assumed" in warning for warning in solve["warnings"])
+    monkeypatch.setattr(project_io, "get_project", lambda *args: {"aieng_file": str(pkg)})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda *args: pkg)
+    report = run_mesh_convergence(None, "synthetic", mesh_sizes=[0.8, 0.4])
+    assert report["solved_count"] == 2
+    for row in report["solves"]:
+        assert row["warnings"] == solve["warnings"]
+        assert row["assumed_properties"] == assumptions
+        assert row["synthesized_from"] == solve["synthesized_from"]
+    assert len(captured) == 3
+    for deck in captured:
+        assert "*MATERIAL, NAME=ABS" in deck
+        cards = _material_cards(deck)
+        assert cards["*ELASTIC"] == pytest.approx((expected_modulus, expected_poisson))
+        assert cards["*DENSITY"] == pytest.approx((1.04e-9,), abs=1e-18)
+    with zipfile.ZipFile(pkg) as zf:
+        persisted = json.loads(zf.read("analysis/mesh_convergence_report.json"))
+        assert persisted["solves"] == report["solves"]

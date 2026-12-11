@@ -1507,12 +1507,13 @@ def _canonical_material(m: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"name": m.get("name") or "AIENG_MATERIAL"}
 
     el = m.get("elastic") if isinstance(m.get("elastic"), dict) else None
+    nu = el.get("poisson_ratio") if el else None
+    if nu is None:
+        nu = m.get("poisson_ratio")
     if el and el.get("youngs_modulus") is not None:
         E = float(el["youngs_modulus"])
-        nu = el.get("poisson_ratio", 0.3)
     else:
         E = None
-        nu = m.get("poisson_ratio", 0.3)
         if m.get("youngs_modulus_pa") is not None:
             E = float(m["youngs_modulus_pa"]) / 1e6          # Pa -> MPa
         elif m.get("youngs_modulus_mpa") is not None:
@@ -1525,7 +1526,11 @@ def _canonical_material(m: dict[str, Any]) -> dict[str, Any]:
         # Round to 8 significant figures: a unit conversion (e.g. 2700*1e-12) can
         # yield an 18-digit float repr that overflows CalculiX's fixed-width field
         # reader. 8 s.f. is well within engineering precision.
-        out["elastic"] = {"youngs_modulus": float(f"{E:.8g}"), "poisson_ratio": nu}
+        out["elastic"] = {"youngs_modulus": float(f"{E:.8g}")}
+    # Keep missing properties missing so synthesis can disclose its defaults.
+    # A declared ratio is independent of whether a modulus was supplied.
+    if nu is not None:
+        out.setdefault("elastic", {})["poisson_ratio"] = nu
 
     if m.get("density") is not None:
         out["density"] = m["density"]
