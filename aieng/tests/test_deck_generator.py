@@ -697,3 +697,88 @@ def test_provenance_records_only_the_sets_this_deck_applied(tmp_path: Path) -> N
         provenance = json.loads(zf.read("simulation/runs/run_001/deck_provenance.json"))
     assert set(provenance["setup_nsets"]) == {"N_FIX", "N_LOAD"}
     assert "feat_retired" not in provenance["setup_bindings"]
+
+
+@pytest.mark.parametrize("source", ["parsed", "mixed", "flat_si", "partial_setup", "setup"])
+@pytest.mark.parametrize("ratio", [None, 0.35, 0.0])
+@pytest.mark.parametrize("numeric_as_text", [False, True])
+def test_elastic_ratio_is_declared_or_disclosed(tmp_path: Path, source, ratio, numeric_as_text) -> None:
+    props = {"youngs_modulus_mpa": 210000.0}
+    elastic = {"youngs_modulus": 210000.0}
+    if ratio is not None:
+        props["poisson_ratio"] = elastic["poisson_ratio"] = ratio
+    setup = {**_SETUP_WITH_FEATURE_REFS}
+    setup.pop("materials")
+    if source == "setup":
+        setup["materials"] = {"STEEL": props}
+    elif source in ("parsed", "mixed", "flat_si"):
+        setup = None
+    material = {"name": "STEEL", "elastic": elastic}
+    if source == "mixed" and ratio is not None:
+        material["poisson_ratio"] = elastic.pop("poisson_ratio")
+    elif source == "flat_si":
+        material = {"name": "STEEL", "youngs_modulus_pa": 210e9, "density_kg_m3": 7850}
+        if ratio is not None:
+            material["poisson_ratio"] = ratio
+    if numeric_as_text:
+        for values in (props, material, material.get("elastic", {})):
+            for key, value in list(values.items()):
+                if isinstance(value, (int, float)):
+                    values[key] = f"{value:.20f}"
+    pkg = _write_package(
+        tmp_path / "ratio.aieng", setup=setup,
+        cae_mapping=_CAE_MAPPING_WITH_FEATURES,
+        parsed_materials={"materials": [material]},
+        parsed_bcs={"boundary_conditions": [{"target": "N_FIX", "type": "fixed"}]},
+        parsed_loads={"loads": [{"target": "N_LOAD", "dof": 3, "value": -1}]},
+    )
+    result = generate_solver_input_package(pkg)
+    assert result["ok"] is True
+    deck = _read_deck(pkg, "run_001")
+    assert "*MATERIAL, NAME=STEEL" in deck
+    lines = deck.splitlines()
+    fields = [v.strip() for v in lines[lines.index("*ELASTIC") + 1].split(",")]
+    assert all(len(value) <= 20 for value in fields), fields
+    values = tuple(float(v) for v in fields)
+    assert values == pytest.approx((210000, 0.33 if ratio is None else ratio))
+    if source == "flat_si":
+        assert float(lines[lines.index("*DENSITY") + 1]) == pytest.approx(7.85e-9, abs=1e-18)
+    material_warnings = [w for w in result["warnings"] if "STEEL.poisson_ratio" in w]
+    assert bool(material_warnings) is (ratio is None)
+    if ratio is None:
+        assert "assumed" in material_warnings[0].lower()
+        assert "0.33" in material_warnings[0]
+    with zipfile.ZipFile(pkg) as zf:
+        assert json.loads(zf.read("simulation/cae_imports/parsed_materials.json"))["materials"] == [material]
+
+
+@pytest.mark.parametrize("source", ["parsed", "setup", "flat_si"])
+@pytest.mark.parametrize("elastic", [None, {}, {"poisson_ratio": 0.35},
+    {"youngs_modulus": "", "poisson_ratio": 0.35},
+    {"youngs_modulus": 210000, "poisson_ratio": ""},
+    {"youngs_modulus": 210000, "poisson_ratio": float("nan")},
+])
+def test_incomplete_elastic_refuses_before_writing(tmp_path: Path, elastic, source) -> None:
+    material = {"name": "STEEL"}
+    if elastic is not None:
+        material["elastic"] = elastic
+    setup = None
+    if source == "flat_si":
+        material = {"name": "STEEL", **(elastic or {})}
+        if "youngs_modulus" in material:
+            material["youngs_modulus_pa"] = material.pop("youngs_modulus")
+    if source == "setup":
+        props = dict(elastic or {})
+        if "youngs_modulus" in props:
+            props["youngs_modulus_mpa"] = props.pop("youngs_modulus")
+        setup = {**_SETUP_WITH_FEATURE_REFS, "materials": {"STEEL": props}}
+    pkg = _write_package(
+        tmp_path / "missing-modulus.aieng", setup=setup,
+        parsed_materials={"materials": [material]},
+        parsed_bcs={"boundary_conditions": [{"target": "N_FIX", "type": "fixed"}]},
+        parsed_loads={"loads": [{"target": "N_LOAD", "dof": 3, "value": -1}]},
+    )
+    original = pkg.read_bytes()
+    with pytest.raises(MissingSetupError, match=r"STEEL.*(elastic\.(youngs_modulus|poisson_ratio)|youngs_modulus_pa)"):
+        generate_solver_input_package(pkg)
+    assert pkg.read_bytes() == original

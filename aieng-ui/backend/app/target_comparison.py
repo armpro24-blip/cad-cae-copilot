@@ -58,8 +58,14 @@ def _import_core_comparator(
 
 def compare_package_targets(
     settings: Settings, project_id: str, *, diagnostics: list[dict[str, Any]] | None = None,
+    targets_response: dict[str, Any] | None = None,
+    metrics_response: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare design targets for a project package without mutating it."""
+    """Compare targets read-only, optionally reusing responses loaded by this caller.
+
+    None means load the response; supplied empty/missing/error responses are
+    reused as-is. Inputs must belong to this project and the current operation.
+    """
     try:
         package_path = _resolve_package(settings, project_id)
     except HTTPException as exc:
@@ -95,7 +101,10 @@ def compare_package_targets(
         comparisons = {"present": False, "summary": _empty_summary(), "items": []}
         warnings.append("Core comparator returned an unexpected payload.")
 
-    enriched = _enrich_with_mapping(settings, project_id, comparisons, warnings)
+    enriched = _enrich_with_mapping(
+        settings, project_id, comparisons, warnings,
+        targets_response=targets_response, metrics_response=metrics_response,
+    )
     return _response(
         project_id=project_id,
         package_path=package_path,
@@ -151,10 +160,17 @@ def _enrich_with_mapping(
     project_id: str,
     comparisons: dict[str, Any],
     warnings: list[str],
+    *,
+    targets_response: dict[str, Any] | None = None,
+    metrics_response: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     try:
-        targets = get_design_targets(settings, project_id).get("targets") or []
-        metrics_doc = get_computed_metrics(settings, project_id).get("document")
+        if targets_response is None:
+            targets_response = get_design_targets(settings, project_id)
+        if metrics_response is None:
+            metrics_response = get_computed_metrics(settings, project_id)
+        targets = targets_response.get("targets") or []
+        metrics_doc = metrics_response.get("document")
         design_targets = [t for t in targets if isinstance(t, dict)]
         mapping = build_target_mapping(metrics_doc, design_targets)
     except Exception as exc:

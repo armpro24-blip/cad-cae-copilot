@@ -86,19 +86,22 @@ def build_agent_context(
 
         cad = cad_observation.observe_cad_state(settings, project_id, package_reader=reader)
         design_targets = _safe_call(
-            lambda: design_targets_module.get_design_targets(settings, project_id),
+            lambda: design_targets_module.get_design_targets(settings, project_id, package_reader=reader),
             warnings,
             "design_targets",
-            default={"ok": False, "targets": [], "document": None, "warnings": []},
+            default=None,
         )
         computed_metrics = _safe_call(
-            lambda: computed_metrics_module.get_computed_metrics(settings, project_id),
+            lambda: computed_metrics_module.get_computed_metrics(settings, project_id, package_reader=reader),
             warnings,
             "computed_metrics",
-            default={"ok": False, "document": None, "metrics_count": 0, "load_case_count": 0},
+            default=None,
         )
         comparison = _safe_call(
-            lambda: target_comparison_module.compare_package_targets(settings, project_id, diagnostics=diagnostics),
+            lambda: target_comparison_module.compare_package_targets(
+                settings, project_id, diagnostics=diagnostics,
+                targets_response=design_targets, metrics_response=computed_metrics,
+            ),
             warnings,
             "target_comparison",
             default=None,
@@ -642,7 +645,7 @@ def _available_actions(
             "rationale": "No computed metrics are available for target comparison.",
             "requires_approval": False,
         })
-    if not isinstance(comparison, dict) or not (comparison.get("comparisons") or {}).get("items"):
+    if not _target_comparison_block(comparison)["available"]:
         actions.append({
             "id": "compare_targets",
             "label": "Compare design targets once metrics are available.",

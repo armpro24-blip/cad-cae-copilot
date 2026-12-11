@@ -36,7 +36,7 @@ from fastapi import HTTPException
 from filelock import FileLock
 
 from .config import ensure_aieng_on_path
-from .process_limits import contain, memory_cap_message, run_limited
+from .process_limits import MemoryCapExceeded, contain, memory_cap_message, run_limited
 
 ensure_aieng_on_path()
 from aieng.converters.critique_engine import (
@@ -1736,7 +1736,8 @@ def _check_code_contract(code: str) -> str | None:
     if not re.search(r"\bresult\s*=", code):
         return (
             "Code contract violation: the script must assign the final model to a "
-            "variable named `result` (e.g. `result = Box(100, 50, 10)`)."
+            "variable named `result` (e.g. `result = Box(100, 50, 10)`). "
+            "For print-only inspection without a result, use cad.validate_subpart."
         )
     if _EXPORT_CALL_RE.search(code):
         return (
@@ -5216,6 +5217,8 @@ def _build_build123d_runner_script(code: str, timeout: int) -> str:
 def _execute_build123d_code(
     code: str,
     timeout: int = 60,
+    *,
+    stdout_sink: list[str] | None = None,
 ) -> tuple[bytes, bytes, bytes, dict[str, Any], Any]:
     """Execute build123d code in a subprocess (blocking).
 
@@ -5226,6 +5229,9 @@ def _execute_build123d_code(
     ``_execute_build123d_code_streaming`` runs a near-identical subprocess but
     yields periodic heartbeats so the SSE client sees progress during a long
     build123d invocation.
+
+    An optional ``stdout_sink`` receives captured stdout on completion, failure
+    or timeout without changing the tuple API.
     """
     runner_script = _build_build123d_runner_script(code, timeout)
 
@@ -5249,13 +5255,20 @@ def _execute_build123d_code(
                 env=_runner_subprocess_env(),
                 stdin=subprocess.DEVNULL,
             )
-        except subprocess.TimeoutExpired as exc:
+        except (subprocess.TimeoutExpired, MemoryCapExceeded) as exc:
+            if stdout_sink is not None:
+                output = exc.stdout or ""
+                stdout_sink.append(output.decode("utf-8", "replace") if isinstance(output, bytes) else output)
+            if isinstance(exc, MemoryCapExceeded):
+                raise
             # Match the streaming path's failure mode: surface a clean RuntimeError
             # instead of letting a raw TimeoutExpired propagate to callers.
             raise RuntimeError(
                 f"build123d execution timed out after {timeout}s"
             ) from exc
 
+        if stdout_sink is not None:
+            stdout_sink.append(proc.stdout or "")
         if proc.returncode != 0:
             drv = _extract_design_rule_violation(proc.stderr)
             if drv is not None:
@@ -5286,8 +5299,21 @@ def _execute_build123d_code(
         return step_bytes, stl_bytes, glb_bytes, topo, mesh_meta
 
 
+# PIRA: response-only cap; subprocess output is still fully captured in memory.
+_PRINTED_OUTPUT_MAX_CHARS = 12_000
+
+
+def _printed_output(printed: list[str]) -> dict[str, Any]:
+    text = "".join(printed)
+    if not text:
+        return {}
+    if len(text) <= _PRINTED_OUTPUT_MAX_CHARS:
+        return {"stdout": text}
+    return {"stdout": text[:_PRINTED_OUTPUT_MAX_CHARS], "stdout_truncated": True, "stdout_chars": len(text)}
+
+
 def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
-    """Read-only: build a build123d fragment in isolation and report its validity.
+    """Run an isolated fragment, returning stdout and optional solid validation.
 
     Runs the fragment through the same sandboxed subprocess as
     ``cad.execute_build123d`` but in a throwaway temp dir — **no project is
@@ -5299,13 +5325,16 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     Honesty boundary: ``valid`` means the fragment executed and produced at least
     one solid with positive volume. It is NOT a manifold / watertight / self-
     intersection guarantee (full BRep validity via BRepCheck is a follow-up).
+    If execution leaves no ``result`` variable, return ``mode: inspect`` without
+    a validity claim or geometry export. Errors never count as inspections.
+    Returned stdout is capped at 12,000 characters, not subprocess capture memory.
     """
     code = str(inp.get("code") or "").strip()
     if not code:
         return {
             "status": "error",
             "code": "missing_code",
-            "message": "code is required (a build123d fragment that assigns `result`).",
+            "message": "code is required (a build123d fragment to inspect or validate).",
         }
     timeout = inp.get("timeout", 60)
     try:
@@ -5314,8 +5343,20 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         timeout = 60
     timeout = max(1, min(timeout, 600))
 
+    # Test the executed namespace, not assignment-looking text: comments,
+    # annotations and conditional/dynamic bindings must follow Python semantics.
+    inspection_exit = (
+        '\nif "result" not in globals():\n'
+        '    import pathlib as _aieng_inspect_pathlib, sys as _aieng_inspect_sys\n'
+        '    _aieng_inspect_pathlib.Path(_aieng_inspect_sys.argv[2]).write_text('
+        '\'{"_aieng_inspect": true}\', encoding="utf-8")\n'
+        '    raise SystemExit(0)\n'
+    )
+    printed: list[str] = []
     try:
-        _step, _stl, _glb, topo, _mesh_meta = _execute_build123d_code(code, timeout=timeout)
+        _step, _stl, _glb, topo, _mesh_meta = _execute_build123d_code(
+            code + inspection_exit, timeout=timeout, stdout_sink=printed,
+        )
     except DesignRuleViolation as exc:
         return {
             "status": "invalid",
@@ -5325,6 +5366,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             "checks": [{"name": "design_rules", "status": "fail", "detail": str(exc)}],
             "message": f"A require()/assert design rule failed: {exc}",
             "honesty": "Read-only build-sanity check on an isolated fragment. No project was modified.",
+            **_printed_output(printed),
         }
     except RuntimeError as exc:
         return {
@@ -5335,6 +5377,16 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             "checks": [{"name": "builds", "status": "fail", "detail": str(exc)[-1500:]}],
             "message": "The fragment did not build. Fix the error before committing it.",
             "honesty": "Read-only build-sanity check on an isolated fragment. No project was modified.",
+            **_printed_output(printed),
+        }
+
+    if isinstance(topo, dict) and topo.get("_aieng_inspect") is True:
+        return {
+            "status": "ok",
+            "mode": "inspect",
+            "executed": True,
+            **_printed_output(printed),
+            "honesty": "Executed without a result variable; no solid validation or geometry export. No project was modified.",
         }
 
     ents = topo.get("entities", []) if isinstance(topo, dict) else []
@@ -5406,6 +5458,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             for e in solids
         ],
         "checks": checks,
+        **_printed_output(printed),
         "honesty": (
             "Read-only build-sanity check on an isolated fragment. No project was modified. "
             "'valid' means it builds into a non-empty solid, NOT that it is manifold/watertight "

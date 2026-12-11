@@ -11,6 +11,7 @@ import json
 import re
 import tempfile
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import yaml
 from fastapi import HTTPException
 
 from .config import Settings
+from .package_inspection import PackageReadCache
 from .copilot_loop import _resolve_package
 from .project_io import get_project, project_dir, write_artifact_to_package
 
@@ -158,11 +160,14 @@ def validate_design_targets_document(doc: Any) -> list[dict[str, Any]]:
     return errors
 
 
-def get_design_targets(settings: Settings, project_id: str) -> dict[str, Any]:
+def get_design_targets(
+    settings: Settings, project_id: str, *, package_reader: PackageReadCache | None = None,
+) -> dict[str, Any]:
     """Read design targets from the project's .aieng package.
 
     Returns a structured response with the targets document, or an empty
-    targets list with a warning if the artifact is missing.
+    targets list with a warning if the artifact is missing. A supplied reader
+    must belong to this package and operation; it remains open for its caller.
     """
     try:
         pkg = _resolve_package(settings, project_id)
@@ -178,7 +183,7 @@ def get_design_targets(settings: Settings, project_id: str) -> dict[str, Any]:
             }
         raise
 
-    with zipfile.ZipFile(pkg, "r") as zf:
+    with nullcontext(package_reader) if package_reader is not None else zipfile.ZipFile(pkg, "r") as zf:
         names = set(zf.namelist())
         # Try the primary path, then fallback paths used by existing code.
         for path in ("task/design_targets.yaml", "task/design_targets.yml", "targets/design_targets.json"):

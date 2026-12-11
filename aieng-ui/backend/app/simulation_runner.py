@@ -1507,12 +1507,13 @@ def _canonical_material(m: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"name": m.get("name") or "AIENG_MATERIAL"}
 
     el = m.get("elastic") if isinstance(m.get("elastic"), dict) else None
+    nu = el.get("poisson_ratio") if el else None
+    if nu is None:
+        nu = m.get("poisson_ratio")
     if el and el.get("youngs_modulus") is not None:
         E = float(el["youngs_modulus"])
-        nu = el.get("poisson_ratio", 0.3)
     else:
         E = None
-        nu = m.get("poisson_ratio", 0.3)
         if m.get("youngs_modulus_pa") is not None:
             E = float(m["youngs_modulus_pa"]) / 1e6          # Pa -> MPa
         elif m.get("youngs_modulus_mpa") is not None:
@@ -1525,7 +1526,11 @@ def _canonical_material(m: dict[str, Any]) -> dict[str, Any]:
         # Round to 8 significant figures: a unit conversion (e.g. 2700*1e-12) can
         # yield an 18-digit float repr that overflows CalculiX's fixed-width field
         # reader. 8 s.f. is well within engineering precision.
-        out["elastic"] = {"youngs_modulus": float(f"{E:.8g}"), "poisson_ratio": nu}
+        out["elastic"] = {"youngs_modulus": float(f"{E:.8g}")}
+    # Keep missing properties missing so synthesis can disclose its defaults.
+    # A declared ratio is independent of whether a modulus was supplied.
+    if nu is not None:
+        out.setdefault("elastic", {})["poisson_ratio"] = nu
 
     if m.get("density") is not None:
         out["density"] = m["density"]
@@ -3253,6 +3258,15 @@ def _solve_package_static_normalized(
                 "materials/loads/boundary conditions with cae.apply_setup_patch"
             ),
         }
+    setup_provenance = {
+        key: setup[key] for key in ("synthesized_from", "assumed_properties") if key in setup
+    }
+    assumed_properties = setup.get("assumed_properties") or []
+    setup_warnings = [
+        "Material properties assumed from generic-aluminium defaults: "
+        + ", ".join(assumed_properties)
+        + ". Supply these properties explicitly to avoid assumed material data."
+    ] if assumed_properties else []
     cae_raw = _read_member(package_path, "simulation/cae_mapping.json")
     cae_mapping: dict[str, Any] = json.loads(cae_raw) if cae_raw else {"mappings": []}
     topo_raw = _read_member(package_path, "geometry/topology_map.json")
@@ -3280,10 +3294,11 @@ def _solve_package_static_normalized(
                     topo_val = {"valid": True}
                 else:
                     return {
+                        **setup_provenance,
                         "solver_executed": False,
                         "status": "stale_topology_references",
                         "metrics": {},
-                        "warnings": [],
+                        "warnings": setup_warnings,
                         "error": (
                             "CAE face references do not match current topology "
                             "and automatic rebind failed or was ambiguous."
@@ -3292,10 +3307,11 @@ def _solve_package_static_normalized(
                     }
             else:
                 return {
+                    **setup_provenance,
                     "solver_executed": False,
                     "status": "stale_topology_references",
                     "metrics": {},
-                    "warnings": [],
+                    "warnings": setup_warnings,
                     "error": (
                         "CAE face references are stale and baseline topology/mapping "
                         "was not provided for rebind."
@@ -3303,8 +3319,9 @@ def _solve_package_static_normalized(
                 }
         else:
             return {
+                **setup_provenance,
                 "solver_executed": False, "status": "stale_topology_references", "metrics": {},
-                "warnings": [], "error": "CAE face references do not match current topology",
+                "warnings": setup_warnings, "error": "CAE face references do not match current topology",
             }
 
     size = float(mesh_size_mm or (setup.get("mesh") or {}).get("target_size_mm") or 2.5)
@@ -3313,7 +3330,8 @@ def _solve_package_static_normalized(
         step_path = _extract_step(package_path, work)
         if not step_path:
             return {
-                "solver_executed": False, "status": "no_step", "metrics": {}, "warnings": [],
+                **setup_provenance,
+                "solver_executed": False, "status": "no_step", "metrics": {}, "warnings": setup_warnings,
                 "error": "no STEP geometry in package",
             }
         try:
@@ -3332,8 +3350,9 @@ def _solve_package_static_normalized(
             unresolved = _unresolved_bc_load_faces(setup, cae_mapping, nsets)
             if unresolved:
                 return {
+                    **setup_provenance,
                     "solver_executed": False, "status": "unresolved_face_mapping", "metrics": {},
-                    "warnings": [], "error": "load/BC face(s) matched zero mesh nodes",
+                    "warnings": setup_warnings, "error": "load/BC face(s) matched zero mesh nodes",
                 }
             mesh_text = mesh_inp.read_text(errors="replace")
             (
@@ -3352,19 +3371,22 @@ def _solve_package_static_normalized(
             )
         except InvertedElementsError as exc:
             return {
+                **setup_provenance,
                 "solver_executed": False, "status": "inverted_elements", "metrics": {},
-                "warnings": [], "error": str(exc),
+                "warnings": setup_warnings, "error": str(exc),
             }
         except Exception as exc:  # noqa: BLE001
             return {
-                "solver_executed": False, "status": "solve_error", "metrics": {}, "warnings": [],
+                **setup_provenance,
+                "solver_executed": False, "status": "solve_error", "metrics": {}, "warnings": setup_warnings,
                 "error": f"{type(exc).__name__}: {exc}",
             }
         if returncode != 0 or not frd_path:
             # Say WHY: the log was discarded, so an undefined-set deck error and
             # a mesh CalculiX rejects read identically to the caller.
             return {
-                "solver_executed": False, "status": "solver_error", "metrics": {}, "warnings": [],
+                **setup_provenance,
+                "solver_executed": False, "status": "solver_error", "metrics": {}, "warnings": setup_warnings,
                 "error": f"CalculiX returned code {returncode} or produced no FRD",
                 "failure_kind": (
                     "solver_reported_error" if _solver_log_error_line(solver_log)
@@ -3379,6 +3401,7 @@ def _solve_package_static_normalized(
     from aieng.converters.sizing_sweep import extract_static_metrics
 
     return {
+        **setup_provenance,
         "solver_executed": True,
         "status": "success",
         "metrics": extract_static_metrics(extracted),
@@ -3389,7 +3412,7 @@ def _solve_package_static_normalized(
         # batch caller cannot tell a trustworthy stress from an under-predicted one.
         "mesh_accuracy": mesh_accuracy,
         "solver_retry": solver_retry,
-        "warnings": deck_warnings + (extracted.get("warnings") or []),
+        "warnings": setup_warnings + deck_warnings + (extracted.get("warnings") or []),
         "node_count": len(nodes),
         "element_count": element_count,
     }

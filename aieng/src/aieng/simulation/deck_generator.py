@@ -48,6 +48,7 @@ honestly express.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import tempfile
 import zipfile
@@ -58,6 +59,7 @@ from typing import Any
 import yaml
 
 from aieng import FORMAT_VERSION
+from aieng.cae_setup_view import DEFAULT_POISSON_RATIO
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 
 SOLVER_INPUT_PATH_TEMPLATE = "simulation/runs/{run_id}/solver_input.inp"
@@ -140,7 +142,7 @@ def generate_solver_input_package(
         Dict with ``ok``, ``out_path``, ``missing_items``, ``warnings``.
 
     Raises:
-        MissingSetupError: If required artifacts are missing.
+        MissingSetupError: If required setup is missing or elastic constants are invalid.
         FileNotFoundError: If the package does not exist.
         ValueError: If the package is not a valid `.aieng` archive.
         FileExistsError: If the output deck already exists and overwrite=False.
@@ -245,6 +247,36 @@ def generate_solver_input_package(
     materials = _resolve_materials(setup, parsed_materials)
     if not materials:
         missing.append("materials")
+    for material in materials:
+        name = material.get("name", "unnamed")
+        elastic = material.get("elastic")
+        if elastic is None and analysis_type == "thermal":
+            continue  # A conductivity-only material needs no structural constants.
+        if not isinstance(elastic, dict) or elastic.get("youngs_modulus") is None:
+            raise MissingSetupError(
+                f"Material {name!r} is missing elastic.youngs_modulus. "
+                "Supply the modulus in MPa before generating solver input."
+            )
+        if elastic.get("poisson_ratio") is None:
+            elastic["poisson_ratio"] = material.get("poisson_ratio")
+        if elastic.get("poisson_ratio") is None:
+            elastic["poisson_ratio"] = DEFAULT_POISSON_RATIO
+            warnings.append(
+                f"Material property {name}.poisson_ratio assumed as "
+                f"{DEFAULT_POISSON_RATIO} from generic-aluminium defaults. "
+                "Supply poisson_ratio explicitly to avoid assumed material data."
+            )
+        for field in ("youngs_modulus", "poisson_ratio"):
+            try:
+                elastic[field] = float(elastic[field])
+                valid = math.isfinite(elastic[field])
+            except (TypeError, ValueError, OverflowError):
+                valid = False
+            if not valid:
+                raise MissingSetupError(
+                    f"Material {name!r} has invalid elastic.{field}. "
+                    "Supply a finite numeric value before generating solver input."
+                )
 
     bcs = _resolve_boundary_conditions(setup, parsed_bcs, cae_mapping, warnings)
     if not bcs:
@@ -362,7 +394,7 @@ def _resolve_materials(
                 entry: dict[str, Any] = {"name": name}
                 e = props.get("youngs_modulus_mpa")
                 nu = props.get("poisson_ratio")
-                if e is not None and nu is not None:
+                if e is not None or nu is not None:
                     entry["elastic"] = {"youngs_modulus": e, "poisson_ratio": nu}
                 rho = props.get("density_kg_m3")
                 if rho is not None:
@@ -387,7 +419,32 @@ def _resolve_materials(
     if isinstance(parsed_materials, dict):
         mats = parsed_materials.get("materials")
         if isinstance(mats, list):
-            return [m for m in mats if isinstance(m, dict)]
+            result = []
+            for material in mats:
+                if not isinstance(material, dict):
+                    continue
+                entry = dict(material)
+                elastic = entry.get("elastic")
+                if elastic is None or isinstance(elastic, dict):
+                    elastic = dict(elastic or {})
+                    if elastic.get("youngs_modulus") is None:
+                        modulus = entry.get("youngs_modulus_mpa")
+                        if modulus is None and entry.get("youngs_modulus_pa") is not None:
+                            try:
+                                modulus = float(entry["youngs_modulus_pa"]) / 1e6
+                            except (TypeError, ValueError, OverflowError) as exc:
+                                raise MissingSetupError(
+                                    f"Material {entry.get('name')!r} has invalid youngs_modulus_pa. "
+                                    "Supply a finite numeric value in Pa."
+                                ) from exc
+                        if modulus is not None:
+                            elastic["youngs_modulus"] = modulus
+                    if elastic:
+                        entry["elastic"] = elastic
+                if entry.get("density") is None and entry.get("density_kg_m3") is not None:
+                    entry["density"] = _density_kg_m3_to_tonne_mm3(entry["density_kg_m3"])
+                result.append(entry)
+            return result
 
     return []
 
