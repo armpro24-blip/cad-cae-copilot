@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { registerAssetMaterial } from "./assetResources";
 
 // Field/solver color mapping: sample a colormap, paint a Y-normalized preview,
 // or map per-node solver values onto displayed mesh vertices via a spatial grid.
@@ -176,6 +177,7 @@ export function applyYNormalizedColors(object: THREE.Object3D, colormap?: string
     }
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     node.material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.65 });
+    registerAssetMaterial(object, node.material);
     applied = true;
   });
   return applied;
@@ -366,6 +368,7 @@ export function applyFieldColors(
     }
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     node.material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.65 });
+    registerAssetMaterial(object, node.material);
     applied = true;
   });
   if (bboxCheck.reason) warnings.push(bboxCheck.reason);

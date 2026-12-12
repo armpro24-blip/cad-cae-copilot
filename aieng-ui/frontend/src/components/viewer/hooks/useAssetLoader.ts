@@ -9,6 +9,7 @@ import { fieldLabel, resolveAssetFormat } from "../../../appUtils";
 import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
 import { fitCameraToObject } from "../../viewer/camera";
 import { applyFieldColors, applyYNormalizedColors } from "../../viewer/fieldColors";
+import { ownedAssetResources } from "../assetResources";
 
 /**
  * Load a GLB or STL preview asset into the scene, apply optional field
@@ -36,22 +37,6 @@ export function useAssetLoader(
   onObjectReadyRef.current = onObjectReady;
   setViewerStateRef.current = setViewerState;
 
-  const fieldDescriptorKey = fieldDescriptor
-    ? [
-        fieldDescriptor.project_id,
-        fieldDescriptor.field_name,
-        fieldDescriptor.format,
-        fieldDescriptor.basis ?? "",
-        fieldDescriptor.colormap ?? "",
-        fieldDescriptor.min_value,
-        fieldDescriptor.max_value,
-        fieldDescriptor.unit ?? "",
-        fieldDescriptor.source ?? "",
-        fieldDescriptor.values?.length ?? 0,
-        fieldDescriptor.node_coords?.length ?? 0,
-      ].join("|")
-    : "";
-
   useEffect(() => {
     const scene = sceneRef.current;
     const camera = cameraRef.current;
@@ -59,6 +44,7 @@ export function useAssetLoader(
     if (!scene || !camera || !controls) return;
 
     let object3d: THREE.Object3D | null = null;
+    let disposeObject: (() => void) | null = null;
     let isDisposed = false;
 
     const setSafeViewerState = (status: ViewerLoadState, detail: string) => {
@@ -70,8 +56,15 @@ export function useAssetLoader(
     const resolvedFormat = resolveAssetFormat(assetUrl, assetFormat);
 
     const attachObject = (nextObject: THREE.Object3D) => {
+      const resources = ownedAssetResources(nextObject);
+      if (isDisposed) {
+        resources.dispose();
+        return;
+      }
       if (object3d) scene.remove(object3d);
+      disposeObject?.();
       object3d = nextObject;
+      disposeObject = resources.dispose;
       objectRef.current = nextObject;
 
       // Apply field colourmap if provided.
@@ -101,6 +94,8 @@ export function useAssetLoader(
         }
       }
 
+      // Colour application can replace the original loader materials.
+      resources.capture();
       scene.add(nextObject);
 
       if (!fitCameraToObject(camera, controls, nextObject)) {
@@ -152,6 +147,10 @@ export function useAssetLoader(
         new STLLoader().load(
           absoluteUrl,
           (geometry: THREE.BufferGeometry) => {
+            if (isDisposed) {
+              geometry.dispose();
+              return;
+            }
             geometry.computeVertexNormals();
             const mesh = new THREE.Mesh(
               geometry,
@@ -177,8 +176,9 @@ export function useAssetLoader(
       if (object3d) {
         scene.remove(object3d);
       }
+      disposeObject?.();
       objectRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assetFormat, assetUrl, fieldDescriptorKey, sceneRef, cameraRef, controlsRef, objectRef]);
+  }, [assetFormat, assetUrl, fieldDescriptor, sceneRef, cameraRef, controlsRef, objectRef]);
 }
