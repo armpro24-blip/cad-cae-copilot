@@ -482,29 +482,12 @@ export function useWorkbenchApp() {
     void api.getFieldDescriptor(selectedId, selectedCaeField, selectedLoadCaseId)
       .then((desc) => {
         if (cancelled) return;
-        setFieldDescriptor((current) => {
-          if (
-            current &&
-            current.project_id === desc.project_id &&
-            current.field_name === desc.field_name &&
-            current.load_case_id === desc.load_case_id &&
-            current.format === desc.format &&
-            current.basis === desc.basis &&
-            current.colormap === desc.colormap &&
-            current.min_value === desc.min_value &&
-            current.max_value === desc.max_value &&
-            current.unit === desc.unit &&
-            current.source === desc.source &&
-            (current.values?.length ?? 0) === (desc.values?.length ?? 0)
-          ) {
-            return current;
-          }
-          return desc;
-        });
+        // A new result can change values/coordinates without changing its extrema or size.
+        setFieldDescriptor(desc);
       })
       .catch(() => { if (!cancelled) setFieldDescriptor(null); });
     return () => { cancelled = true; };
-  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts]);
+  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts, geometryVersion]);
 
   const copyPointerText = useCallback((text: string) => {
     if (!text.trim()) return;
