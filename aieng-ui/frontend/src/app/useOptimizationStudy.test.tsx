@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { useLayoutEffect } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -194,6 +195,25 @@ it.each(["success", "failure"])("resets on project switch and ignores a late old
   });
   expect(result.current).toEqual(fullModels);
   expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it.each(["project-b", null])("never commits old models after selecting %s", async (selectedId) => {
+  const fetchMock = mockFetch();
+  const committed: ReturnType<typeof useOptimizationStudy>[] = [];
+  const { result, rerender } = renderHook((args: Args) => {
+    const models = useOptimizationStudy(args);
+    useLayoutEffect(() => { committed.push(models); });
+    return models;
+  }, { initialProps: { selectedId: "project-a", geometryVersion: "v1" } as Args });
+  await waitFor(() => expect(result.current).toEqual(fullModels));
+  const pending = deferredResponse();
+  fetchMock.mockImplementationOnce(() => pending.promise);
+  committed.length = 0;
+
+  rerender({ selectedId, geometryVersion: "v1" });
+
+  expect(committed.length).toBeGreaterThan(0);
+  for (const models of committed) expect(models).toEqual(emptyModels);
 });
 
 it("aborts on unmount and skips projections even if the transport resolves afterward", async () => {

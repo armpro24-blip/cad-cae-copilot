@@ -28,12 +28,15 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
   const [study, setStudy] = useState<OptimizationStudy | null>(null);
   const [surrogate, setSurrogate] = useState<SurrogateProposals | null>(null);
   const [convergence, setConvergence] = useState<OptimizationConvergence | null>(null);
+  const [projectId, setProjectId] = useState(selectedId);
 
-  useEffect(() => {
+  // Reset before committing children, not in an effect after they see old models.
+  if (projectId !== selectedId) {
+    setProjectId(selectedId);
     setStudy(null);
     setSurrogate(null);
     setConvergence(null);
-  }, [selectedId]);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
