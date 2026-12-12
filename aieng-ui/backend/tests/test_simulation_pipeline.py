@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -267,7 +268,10 @@ def _append_to_package(pkg_path: Path, member: str, content: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "outcome", ["completed", "nonzero", "launch_error", "timeout", "extraction_error", "unavailable"],
+    "outcome", [
+        "completed", "nonzero", "launch_error", "timeout", "timeout_bytes", "timeout_text",
+        "timeout_large", "timeout_unknown", "nonzero_large", "extraction_error", "unavailable",
+    ],
 )
 def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None:
     """Tool execution is not solver success; retain the cause and run evidence."""
@@ -298,6 +302,18 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
             raise FileNotFoundError("ccx not found")
         if outcome == "timeout":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        if outcome == "timeout_unknown":
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=b"progress \xff\n" * 4000)
+        if outcome in {"timeout_bytes", "timeout_text"}:
+            stdout = b"solver stdout: \xff\n" if outcome == "timeout_bytes" else "solver stdout: \ufffd\n"
+            stderr = b"solver stderr: \xff\n" if outcome == "timeout_bytes" else "solver stderr: \ufffd\n"
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=stdout, stderr=stderr)
+        if outcome in {"timeout_large", "nonzero_large"}:
+            stdout = "*ERROR: custom cause " + "x" * 20000 + " cause end\n"
+            stderr = "y" * 20000 + "\nSINGULAR MATRIX\n" + "y" * 20000
+            if outcome == "timeout_large":
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=stdout.encode(), stderr=stderr.encode())
+            return subprocess.CompletedProcess(cmd, 3, stdout=stdout, stderr="")
         if outcome == "extraction_error":
             (Path(kwargs["cwd"]) / "solver_input.frd").write_text("invalid FRD", encoding="utf-8")
         return subprocess.CompletedProcess(
@@ -326,6 +342,7 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
     assert completed["status"] == result["status"]
     assert completed["message"] == result["message"]
 
+    assert solver_results, result
     solver_result, = solver_results
     assert result["run_id"] == run_id
     assert result["solver_execution_performed"] is (outcome != "unavailable")
@@ -360,9 +377,26 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         "nonzero": "singular",
         "launch_error": "ccx not found",
         "timeout": "timed out",
+        "timeout_bytes": "timed out",
+        "timeout_text": "timed out",
+        "timeout_large": "timed out",
+        "timeout_unknown": "timed out",
+        "nonzero_large": "custom cause",
         "extraction_error": "invalid frd",
     }[outcome]
     assert cause in result["message"].lower()
+    if outcome == "timeout_unknown":
+        diagnosis_text = " ".join(solver_result["diagnosis"]).lower()
+        assert "exited" not in diagnosis_text
+        assert "return code" not in diagnosis_text
+        assert "solver_log" not in diagnosis_text
+    if outcome in {"timeout_large", "nonzero_large"}:
+        assert len(json.dumps(solver_result["diagnosis"])) < 3000
+        assert len(result["message"]) < 4000
+        if outcome == "timeout_large":
+            assert "singular" in " ".join(solver_result["diagnosis"]).lower()
+        else:
+            assert "cause end" in " ".join(solver_result["diagnosis"])
     if outcome == "launch_error":
         assert result["code"] == "solver_subprocess_error"
     assert any(a["path"] == f"{run_prefix}/solver_log.txt" for a in solver_result["changed_artifacts"])
@@ -374,7 +408,61 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
     if outcome != "extraction_error":  # Run metadata is written before extraction.
         assert record["errors"] == solver_result["errors"]
     assert record["diagnosis"] == solver_result["diagnosis"]
+    assert record["log_file"] == f"{run_prefix}/solver_log.txt"
     assert str(solver_result["return_code"]) in log
+    if outcome in {"timeout_large", "nonzero_large"}:
+        assert "x" * 20000 + " cause end" in log  # Persisted evidence is not truncated.
+        if outcome == "timeout_large":
+            assert "y" * 20000 + "\nSINGULAR MATRIX\n" + "y" * 20000 in log.replace("\r\n", "\n")
+    if outcome in {"timeout_bytes", "timeout_text"}:
+        assert "solver stdout: \ufffd" in log.splitlines()
+        assert "solver stderr: \ufffd" in log.splitlines()
+
+
+@pytest.mark.parametrize("returncode", [0, 3, pytest.param(None, id="timeout")])
+def test_run_solver_records_undecodable_process_diagnostics(tmp_path, monkeypatch, returncode) -> None:
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings, "solver-diagnostics")
+    run_prefix = "simulation/runs/run_001"
+    _append_to_package(pkg_path, f"{run_prefix}/solver_input.inp", "*HEADING\n")
+
+    from app import runtime
+
+    real_run = subprocess.run
+
+    def run_utf8(*args, **kwargs):
+        return real_run(*args, encoding="utf-8", **kwargs)
+
+    code = (
+        "import os, sys; "
+        "os.write(1, b'solver stdout: \\xff\\n'); "
+        "os.write(2, b'solver stderr: \\xff\\n'); "
+        + ("import time; time.sleep(10)" if returncode is None else f"sys.exit({returncode})")
+    )
+    monkeypatch.setattr("app.runtime_tool_registry.resolve_ccx_command",
+                        lambda: ([sys.executable, "-c", code], {}))
+    monkeypatch.setattr(subprocess, "run", run_utf8)
+    result = runtime.invoke_tool("cae.run_solver", {
+        "project_id": project_id, "run_id": "run_001",
+        "input_deck_path": f"{run_prefix}/solver_input.inp",
+        "extract_results": False, "refresh_summary": False,
+        "timeout_seconds": 1,
+    })
+
+    assert result["status"] == ("completed" if returncode == 0 else "failed"), result
+    assert result["solver_execution_performed"] is True
+    expected_code = -1 if returncode is None else returncode
+    assert result["return_code"] == expected_code
+    if returncode is None:
+        assert any("timed out" in error for error in result["errors"])
+    with zipfile.ZipFile(pkg_path) as zf:
+        record = json.loads(zf.read(f"{run_prefix}/solver_run.json"))
+        log = zf.read(f"{run_prefix}/solver_log.txt").decode("utf-8")
+    assert record["state"] == result["status"]
+    assert record["return_code"] == expected_code
+    assert "solver stdout: \ufffd" in log.splitlines()
+    assert "solver stderr: \ufffd" in log.splitlines()
 
 
 def test_pipeline_without_a_run_id_writes_a_new_run_and_overwrites_nothing(tmp_path: Path) -> None:

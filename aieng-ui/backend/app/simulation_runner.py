@@ -3032,6 +3032,33 @@ def _build_core_solver_deck_from_mesh(
     return deck_text, bc_count, load_count, warnings
 
 
+_SOLVER_DIAGNOSTIC_CHARS = 2000
+
+
+def _solver_output_excerpt(text: str) -> str:
+    # PIRA: cap excerpts at 2000 characters; full timeout output is scanned below.
+    if len(text) <= _SOLVER_DIAGNOSTIC_CHARS:
+        return text
+    marker = "\n... [truncated] ...\n"
+    head = (_SOLVER_DIAGNOSTIC_CHARS - len(marker)) // 2
+    tail = _SOLVER_DIAGNOSTIC_CHARS - len(marker) - head
+    return text[:head] + marker + text[-tail:]
+
+
+def _solver_exception_message(exc: Exception) -> str:
+    message = str(exc)
+    if isinstance(exc, subprocess.TimeoutExpired):
+        # TimeoutExpired retains bytes even when subprocess.run uses text=True.
+        for label, output in (("STDOUT", exc.stdout), ("STDERR", exc.stderr)):
+            if output:
+                text = output.decode(errors="replace") if isinstance(output, bytes) else output
+                message += f"\n=== {label} ===\n{_solver_output_excerpt(text)}"
+                if len(text) > _SOLVER_DIAGNOSTIC_CHARS:
+                    # Scan before truncating so a cause in the middle survives.
+                    message += "\n" + "\n".join(_diagnose_solver_log(text))
+    return message
+
+
 def _run_calculix(
     inp_path: Path,
     work_dir: Path,
@@ -3047,6 +3074,7 @@ def _run_calculix(
         cwd=str(work_dir),
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=timeout,
         env=_subprocess_env(),
         # Never inherit the parent's stdin: under the MCP stdio server the
@@ -3104,7 +3132,7 @@ def _solver_log_error_line(log: str) -> str | None:
 # ── Solver failure diagnosis ──────────────────────────────────────────────────
 
 def _diagnose_solver_log(log: str) -> list[str]:
-    """Scan a CalculiX log for common failure patterns and return actionable messages."""
+    """Diagnose captured output without inferring exit status or log persistence."""
     diagnoses: list[str] = []
     up = log.upper()
 
@@ -3136,11 +3164,10 @@ def _diagnose_solver_log(log: str) -> list[str]:
         # Extract the first *ERROR line from the log as a fallback
         error_line = _solver_log_error_line(log)
         if error_line:
-            diagnoses.append(f"Solver reported: {error_line}")
+            diagnoses.append(f"Solver reported: {_solver_output_excerpt(error_line)}")
         if not diagnoses:
             diagnoses.append(
-                "Solver exited with a non-zero return code — "
-                "see simulation/solver_log.txt for the full output."
+                "No specific failure cause was recognized in the solver output."
             )
     return diagnoses
 
@@ -3379,7 +3406,7 @@ def _solve_package_static_normalized(
             return {
                 **setup_provenance,
                 "solver_executed": False, "status": "solve_error", "metrics": {}, "warnings": setup_warnings,
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": f"{type(exc).__name__}: {_solver_exception_message(exc)}",
             }
         if returncode != 0 or not frd_path:
             # Say WHY: the log was discarded, so an undefined-set deck error and
@@ -3767,4 +3794,4 @@ def run_simulation_stream(
     except _SimAbort as abort:
         yield _sse(abort.sse_event)
     except Exception as exc:
-        yield _sse({"step": "error", "message": str(exc)})
+        yield _sse({"step": "error", "message": _solver_exception_message(exc)})

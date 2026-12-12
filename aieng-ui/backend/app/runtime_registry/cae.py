@@ -2915,6 +2915,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     cwd=str(work_dir),
                     capture_output=True,
                     text=True,
+                    errors="replace",
                     timeout=timeout_seconds,
                     shell=False,
                     # Explicit env: gmsh corrupts the native Win32 environment
@@ -2933,8 +2934,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 stderr = proc.stderr or ""
             except _subprocess.TimeoutExpired as exc:
                 return_code = -1
-                stdout = exc.stdout.decode() if exc.stdout else ""
-                stderr = exc.stderr.decode() if exc.stderr else ""
+                stdout = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+                stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
                 errors.append(f"Solver timed out after {timeout_seconds} seconds.")
                 warnings.append("Solver execution was terminated due to timeout.")
             except Exception as exc:

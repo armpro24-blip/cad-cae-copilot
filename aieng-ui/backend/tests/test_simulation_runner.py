@@ -322,6 +322,35 @@ def test_run_calculix_passes_explicit_env_and_full_argv(tmp_path, monkeypatch) -
     assert env.get("PATH") == os.environ.get("PATH")
 
 
+@pytest.mark.parametrize("returncode", [0, 3])
+def test_run_calculix_keeps_undecodable_process_diagnostics(tmp_path, monkeypatch, returncode) -> None:
+    import subprocess
+    import sys
+
+    import app.simulation_runner as sr
+
+    real_run = subprocess.run
+
+    def run_utf8(*args, **kwargs):
+        # Exercise a UTF-8 parent even on Windows installations using an ANSI codec.
+        return real_run(*args, encoding="utf-8", **kwargs)
+
+    code = (
+        "import os, sys; "
+        "os.write(1, b'solver stdout: \\xff\\n'); "
+        "os.write(2, b'solver stderr: \\xff\\n'); "
+        f"sys.exit({returncode})"
+    )
+    monkeypatch.setattr(sr, "_find_ccx", lambda: [sys.executable, "-c", code])
+    monkeypatch.setattr(subprocess, "run", run_utf8)
+
+    rc, log, frd = sr._run_calculix(tmp_path / "job.inp", tmp_path, timeout=10)
+
+    assert rc == returncode
+    assert log == "solver stdout: \ufffd\n\nsolver stderr: \ufffd\n"
+    assert frd is None
+
+
 # ── _nodes_on_face ────────────────────────────────────────────────────────────
 
 def test_nodes_on_planar_face() -> None:
@@ -610,6 +639,78 @@ def _fake_calculix(inp_path, work_dir, timeout=180):
     frd = work_dir / f"{inp_path.stem}.frd"
     frd.write_bytes(b"fake frd content")
     return 0, "CalculiX completed\n", frd
+
+
+
+@pytest.mark.parametrize("entrypoint", ["static", "stream"])
+@pytest.mark.parametrize("outcome", ["timeout_bytes", "timeout_text", "timeout_empty", "timeout_large", "timeout_unknown", "launch_error"])
+def test_solver_failures_retain_diagnostics(tmp_path, monkeypatch, entrypoint, outcome) -> None:
+    import subprocess
+
+    import app.simulation_runner as sr
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings, "solver-timeout", "timeout.aieng")
+    _build_test_package(pkg_path)
+    monkeypatch.setattr(sr, "_gmsh_available", lambda: True)
+    monkeypatch.setattr(sr, "_find_ccx", lambda: ["fake-ccx"])
+    monkeypatch.setattr(sr, "_mesh_with_gmsh", _fake_mesh)
+    stdout = stderr = None
+    if outcome == "timeout_bytes":
+        stdout, stderr = b"solver stdout: \xff\n", b"solver stderr: \xfe\n"
+    elif outcome == "timeout_text":
+        stdout, stderr = "solver stdout: \u00e4\n", "solver stderr: \u00f6\n"
+    elif outcome == "timeout_large":
+        stdout = b"stdout start\n" + b"x\xff" * 10000 + b"\n*ERROR: custom middle cause\n" + b"x" * 20000 + b"\nstdout end"
+        stderr = b"stderr start\n" + b"y" * 20000 + b"\nSINGULAR MATRIX\n" + b"y" * 20000 + b"\nstderr end"
+    elif outcome == "timeout_unknown":
+        stdout, stderr = b"progress \xff\n" * 4000, "still running\n" * 4000
+    failure = (
+        FileNotFoundError("ccx not found") if outcome == "launch_error"
+        else subprocess.TimeoutExpired(["fake-ccx"], 7, output=stdout, stderr=stderr)
+    )
+    with patch.object(subprocess, "run", side_effect=failure) as run:
+        if entrypoint == "static":
+            result = sr.solve_package_static(pkg_path, timeout=7)
+            assert result["status"] == "solve_error"
+            assert result["solver_executed"] is False
+            assert result["metrics"] == {}
+            message = result["error"]
+            assert message.startswith(type(failure).__name__ + ": ")
+        else:
+            events = _parse_sse_events("".join(sr.run_simulation_stream(
+                settings, project_id, {"confirmed": True, "timeout_s": 7},
+            )))
+            assert events[-1]["step"] == "error"
+            assert not any(event["step"] == "done" for event in events)
+            message = events[-1]["message"]
+    run.assert_called_once()
+    assert str(failure) in message
+    if outcome == "timeout_unknown":
+        assert "timed out" in message
+        assert "exited" not in message.lower()
+        assert "return code" not in message.lower()
+        assert "solver_log" not in message
+        assert len(message) < 10000
+        assert "truncated" in message and "\ufffd" in message
+        return
+    if outcome == "timeout_large":
+        assert len(message) < 10000
+        for expected in ("timed out", "stdout start", "stdout end", "stderr start", "stderr end",
+                         "custom middle cause", "singular", "truncated"):
+            assert expected in message.lower()
+        assert "\ufffd" in message
+        return
+    for output in (stdout, stderr):
+        if output is not None:
+            expected = output.decode(errors="replace") if isinstance(output, bytes) else output
+            assert expected in message
+    if outcome in {"timeout_empty", "launch_error"}:
+        expected = str(failure)
+        if entrypoint == "static":
+            expected = type(failure).__name__ + ": " + expected
+        assert message == expected
 
 
 def test_run_simulation_full_mock(tmp_path: Path) -> None:

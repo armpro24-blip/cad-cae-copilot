@@ -92,9 +92,8 @@ def _action(
 
 def _package_digest(path: Path) -> str:
     """Return a SHA-256 hex digest of the file for mutation detection."""
-    h = hashlib.sha256()
-    h.update(path.read_bytes())
-    return h.hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _find_package_members(archive: zipfile.ZipFile, prefix: str) -> list[str]:

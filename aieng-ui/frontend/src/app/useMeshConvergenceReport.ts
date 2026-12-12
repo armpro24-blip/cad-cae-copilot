@@ -16,10 +16,13 @@ type UseMeshConvergenceReportArgs = {
  */
 export function useMeshConvergenceReport({ selectedId, geometryVersion = null }: UseMeshConvergenceReportArgs) {
   const [report, setReport] = useState<MeshConvergenceReport | null>(null);
+  const [projectId, setProjectId] = useState(selectedId);
 
-  useEffect(() => {
+  // Reset before committing children, not in an effect after they see the old report.
+  if (projectId !== selectedId) {
+    setProjectId(selectedId);
     setReport(null);
-  }, [selectedId]);
+  }
 
   useEffect(() => {
     const controller = new AbortController();

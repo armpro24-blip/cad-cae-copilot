@@ -115,13 +115,18 @@ def test_full_cae_loop_solves_with_real_ccx(tmp_path: Path) -> None:
         proc = subprocess.run(
             ccx_argv + ["job"], cwd=str(job_dir),
             capture_output=True, text=True, timeout=300,
+            # Match the backend: Gmsh can corrupt the native Windows environment.
+            env=sr._subprocess_env(),
         )
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"ccx could not be launched in this environment: {exc}")
     frd = job_dir / "job.frd"
     if proc.returncode != 0 or not frd.exists() or frd.stat().st_size == 0:
-        # An env/config problem (e.g. a bare-exe DLL crash), not a code regression.
-        pytest.skip(f"ccx did not solve cleanly here (rc={proc.returncode}); env config, not code")
+        stderr_lines = proc.stderr.strip().splitlines()
+        pytest.skip(
+            f"ccx did not solve cleanly here (rc={proc.returncode}); "
+            f"stderr: {stderr_lines[0] if stderr_lines else '(empty)'}"
+        )
 
     # 6. The payoff: real metrics extracted from the real FRD.
     metrics = extract_computed_metrics(frd)
