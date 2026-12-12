@@ -3132,7 +3132,7 @@ def _solver_log_error_line(log: str) -> str | None:
 # ── Solver failure diagnosis ──────────────────────────────────────────────────
 
 def _diagnose_solver_log(log: str) -> list[str]:
-    """Scan a CalculiX log for common failure patterns and return actionable messages."""
+    """Diagnose captured output without inferring exit status or log persistence."""
     diagnoses: list[str] = []
     up = log.upper()
 
@@ -3167,8 +3167,7 @@ def _diagnose_solver_log(log: str) -> list[str]:
             diagnoses.append(f"Solver reported: {_solver_output_excerpt(error_line)}")
         if not diagnoses:
             diagnoses.append(
-                "Solver exited with a non-zero return code — "
-                "see simulation/solver_log.txt for the full output."
+                "No specific failure cause was recognized in the solver output."
             )
     return diagnoses
 

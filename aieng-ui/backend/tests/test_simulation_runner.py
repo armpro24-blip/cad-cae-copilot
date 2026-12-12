@@ -643,7 +643,7 @@ def _fake_calculix(inp_path, work_dir, timeout=180):
 
 
 @pytest.mark.parametrize("entrypoint", ["static", "stream"])
-@pytest.mark.parametrize("outcome", ["timeout_bytes", "timeout_text", "timeout_empty", "timeout_large", "launch_error"])
+@pytest.mark.parametrize("outcome", ["timeout_bytes", "timeout_text", "timeout_empty", "timeout_large", "timeout_unknown", "launch_error"])
 def test_solver_failures_retain_diagnostics(tmp_path, monkeypatch, entrypoint, outcome) -> None:
     import subprocess
 
@@ -664,6 +664,8 @@ def test_solver_failures_retain_diagnostics(tmp_path, monkeypatch, entrypoint, o
     elif outcome == "timeout_large":
         stdout = b"stdout start\n" + b"x\xff" * 10000 + b"\n*ERROR: custom middle cause\n" + b"x" * 20000 + b"\nstdout end"
         stderr = b"stderr start\n" + b"y" * 20000 + b"\nSINGULAR MATRIX\n" + b"y" * 20000 + b"\nstderr end"
+    elif outcome == "timeout_unknown":
+        stdout, stderr = b"progress \xff\n" * 4000, "still running\n" * 4000
     failure = (
         FileNotFoundError("ccx not found") if outcome == "launch_error"
         else subprocess.TimeoutExpired(["fake-ccx"], 7, output=stdout, stderr=stderr)
@@ -685,6 +687,14 @@ def test_solver_failures_retain_diagnostics(tmp_path, monkeypatch, entrypoint, o
             message = events[-1]["message"]
     run.assert_called_once()
     assert str(failure) in message
+    if outcome == "timeout_unknown":
+        assert "timed out" in message
+        assert "exited" not in message.lower()
+        assert "return code" not in message.lower()
+        assert "solver_log" not in message
+        assert len(message) < 10000
+        assert "truncated" in message and "\ufffd" in message
+        return
     if outcome == "timeout_large":
         assert len(message) < 10000
         for expected in ("timed out", "stdout start", "stdout end", "stderr start", "stderr end",

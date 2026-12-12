@@ -270,7 +270,7 @@ def _append_to_package(pkg_path: Path, member: str, content: str) -> None:
 @pytest.mark.parametrize(
     "outcome", [
         "completed", "nonzero", "launch_error", "timeout", "timeout_bytes", "timeout_text",
-        "timeout_large", "nonzero_large", "extraction_error", "unavailable",
+        "timeout_large", "timeout_unknown", "nonzero_large", "extraction_error", "unavailable",
     ],
 )
 def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None:
@@ -302,6 +302,8 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
             raise FileNotFoundError("ccx not found")
         if outcome == "timeout":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        if outcome == "timeout_unknown":
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=b"progress \xff\n" * 4000)
         if outcome in {"timeout_bytes", "timeout_text"}:
             stdout = b"solver stdout: \xff\n" if outcome == "timeout_bytes" else "solver stdout: \ufffd\n"
             stderr = b"solver stderr: \xff\n" if outcome == "timeout_bytes" else "solver stderr: \ufffd\n"
@@ -378,10 +380,16 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         "timeout_bytes": "timed out",
         "timeout_text": "timed out",
         "timeout_large": "timed out",
+        "timeout_unknown": "timed out",
         "nonzero_large": "custom cause",
         "extraction_error": "invalid frd",
     }[outcome]
     assert cause in result["message"].lower()
+    if outcome == "timeout_unknown":
+        diagnosis_text = " ".join(solver_result["diagnosis"]).lower()
+        assert "exited" not in diagnosis_text
+        assert "return code" not in diagnosis_text
+        assert "solver_log" not in diagnosis_text
     if outcome in {"timeout_large", "nonzero_large"}:
         assert len(json.dumps(solver_result["diagnosis"])) < 3000
         assert len(result["message"]) < 4000
@@ -400,6 +408,7 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
     if outcome != "extraction_error":  # Run metadata is written before extraction.
         assert record["errors"] == solver_result["errors"]
     assert record["diagnosis"] == solver_result["diagnosis"]
+    assert record["log_file"] == f"{run_prefix}/solver_log.txt"
     assert str(solver_result["return_code"]) in log
     if outcome in {"timeout_large", "nonzero_large"}:
         assert "x" * 20000 + " cause end" in log  # Persisted evidence is not truncated.
