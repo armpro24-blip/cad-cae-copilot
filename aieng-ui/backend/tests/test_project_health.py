@@ -14,6 +14,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from app import project_health
 from app.main import (
     Settings,
     create_app,
@@ -23,6 +24,20 @@ from app.main import (
 )
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize("content", [b"", bytes(range(256)) * 1025], ids=["empty", "binary"])
+def test_package_digest_matches_sha256(tmp_path: Path, content: bytes) -> None:
+    package = tmp_path / "digest.aieng"
+    package.write_bytes(content)
+    before = project_health._package_digest(package)
+    assert before == hashlib.sha256(content).hexdigest()
+
+    changed = content[:-1] + b"changed"
+    package.write_bytes(changed)
+    after = project_health._package_digest(package)
+    assert after == hashlib.sha256(changed).hexdigest()
+    assert after != before
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -522,6 +537,47 @@ class TestProjectHealthActions:
         assert not any(
             "digest changed" in w for w in body["warnings"]
         ), "Mutation guard fired unexpectedly"
+
+    @pytest.mark.parametrize("mutate", [False, True])
+    def test_endpoint_checks_both_package_digests(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutate: bool
+    ) -> None:
+        settings = _make_settings(tmp_path)
+        client = TestClient(create_app(settings))
+        project = save_project(settings, default_project("digest-guard"))
+        project_id = project["id"]
+        pkg_path = project_dir(settings, project_id) / "test.aieng"
+        _make_minimal_package(pkg_path)
+        with zipfile.ZipFile(pkg_path, "a") as archive:
+            archive.comment = b"before"
+        project["aieng_file"] = "test.aieng"
+        save_project(settings, project)
+
+        before = hashlib.sha256(pkg_path.read_bytes()).hexdigest()
+        digests: list[str] = []
+        original_digest = project_health._package_digest
+        original_list_loops = project_health.list_loops
+
+        def record_digest(path: Path) -> str:
+            digest = original_digest(path)
+            digests.append(digest)
+            return digest
+
+        def list_loops_with_mutation(settings: Settings, project_id: str) -> dict[str, Any]:
+            if mutate:
+                # Same-length change at EOF, after ZIP inspection has finished.
+                with pkg_path.open("r+b") as stream:
+                    stream.seek(-1, 2)
+                    stream.write(b"!")
+            return original_list_loops(settings, project_id)
+
+        monkeypatch.setattr(project_health, "_package_digest", record_digest)
+        monkeypatch.setattr(project_health, "list_loops", list_loops_with_mutation)
+        body = _call_health_check(client, project_id)
+        after = hashlib.sha256(pkg_path.read_bytes()).hexdigest()
+        assert digests == [before, after]
+        assert (after != before) is mutate
+        assert any("digest changed" in warning for warning in body["warnings"]) is mutate
 
     def test_ready_project_has_no_actions(self, tmp_path: Path) -> None:
         """A fully ready project should have empty recommended_actions."""
