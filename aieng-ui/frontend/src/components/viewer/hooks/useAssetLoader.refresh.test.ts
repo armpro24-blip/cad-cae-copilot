@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
 import type { SolverFieldDescriptor } from "../../../types";
+import { ownedAssetResources } from "../assetResources";
 import { applyFieldColors, applyYNormalizedColors } from "../fieldColors";
 import { useAssetLoader } from "./useAssetLoader";
 
@@ -285,4 +286,103 @@ it("keeps real synthetic colour material allocations in the same asset lifetime"
   hook.unmount();
   expect(dispose).toHaveBeenCalledTimes(1);
   expectDisposals(payload, 1);
+});
+
+async function instancedPayload() {
+  // A self-contained GLB with one triangle and two translated instances.
+  const json = new TextEncoder().encode(JSON.stringify({
+    asset: { version: "2.0" },
+    extensionsUsed: ["EXT_mesh_gpu_instancing"],
+    extensionsRequired: ["EXT_mesh_gpu_instancing"],
+    buffers: [{ byteLength: 60 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 24 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 1, componentType: 5126, count: 2, type: "VEC3" },
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    nodes: [{ mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 1 } } } }],
+    scenes: [{ nodes: [0] }], scene: 0,
+  }));
+  const jsonLength = Math.ceil(json.length / 4) * 4;
+  const glb = new ArrayBuffer(28 + jsonLength + 60);
+  const header = new DataView(glb);
+  header.setUint32(0, 0x46546c67, true);
+  header.setUint32(4, 2, true);
+  header.setUint32(8, glb.byteLength, true);
+  header.setUint32(12, jsonLength, true);
+  header.setUint32(16, 0x4e4f534a, true);
+  new Uint8Array(glb).fill(0x20, 20, 20 + jsonLength);
+  new Uint8Array(glb).set(json, 20);
+  header.setUint32(20 + jsonLength, 60, true);
+  header.setUint32(24 + jsonLength, 0x004e4942, true);
+  new Float32Array(glb, 28 + jsonLength).set([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0]);
+  const { GLTFLoader } = await vi.importActual<typeof import("three/examples/jsm/loaders/GLTFLoader.js")>(
+    "three/examples/jsm/loaders/GLTFLoader.js",
+  );
+  const { scene } = await new GLTFLoader().parseAsync(glb, "");
+  const mesh = scene.children[0];
+  expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
+  const instances = mesh as THREE.InstancedMesh;
+  expect(instances.count).toBe(2);
+  const matrix = new THREE.Matrix4();
+  instances.getMatrixAt(1, matrix);
+  expect(matrix.elements[12]).toBe(2);
+  const dispose = vi.fn();
+  instances.addEventListener("dispose", dispose);
+  return { scene, mesh: instances, dispose };
+}
+
+it("disposes imported instanced meshes on replacement and unmount", async () => {
+  const old = await instancedPayload();
+  const current = await instancedPayload();
+  loaders.glb.mockImplementationOnce((_url, done) => done(old))
+    .mockImplementationOnce((_url, done) => done(current));
+  const hook = mount();
+  hook.rerender({ descriptor: descriptor({ values: [0, 75, 100] }) });
+  expect(old.dispose).toHaveBeenCalledTimes(1);
+  expect(current.dispose).not.toHaveBeenCalled();
+  hook.unmount();
+  expect(old.dispose).toHaveBeenCalledTimes(1);
+  expect(current.dispose).toHaveBeenCalledTimes(1);
+});
+
+it.each(["replacement", "unmount"])("disposes an imported late instanced payload after %s", async (reason) => {
+  const payload = await instancedPayload();
+  loaders.glb.mockImplementation(() => {});
+  const hook = mount();
+  const callback = loaders.glb.mock.calls[0][1];
+  if (reason === "unmount") hook.unmount();
+  else hook.rerender({ descriptor: descriptor(), url: "/new.glb" });
+  act(() => callback(payload));
+  expect(payload.dispose).toHaveBeenCalledTimes(1);
+  expect(hook.objectRef.current).toBeNull();
+});
+
+it("disposes only initially owned instanced meshes once, preserving later borrowed meshes and resources", async () => {
+  const payload = await instancedPayload();
+  const geometryDispose = vi.spyOn(payload.mesh.geometry, "dispose");
+  const materialDispose = vi.spyOn(payload.mesh.material as THREE.Material, "dispose");
+  const owner = ownedAssetResources(payload.scene);
+  const geometry = new THREE.BufferGeometry();
+  const material = new THREE.MeshBasicMaterial();
+  const borrowed = new THREE.InstancedMesh(geometry, material, 1);
+  const borrowedDispose = vi.fn();
+  borrowed.addEventListener("dispose", borrowedDispose);
+  const borrowedGeometry = vi.spyOn(geometry, "dispose");
+  const borrowedMaterial = vi.spyOn(material, "dispose");
+  payload.scene.add(borrowed);
+  payload.mesh.geometry = geometry;
+  payload.mesh.material = material;
+  owner.dispose();
+  owner.dispose();
+  expect(payload.dispose).toHaveBeenCalledTimes(1);
+  expect(geometryDispose).toHaveBeenCalledTimes(1);
+  expect(materialDispose).toHaveBeenCalledTimes(1);
+  expect(borrowedDispose).not.toHaveBeenCalled();
+  expect(borrowedGeometry).not.toHaveBeenCalled();
+  expect(borrowedMaterial).not.toHaveBeenCalled();
 });

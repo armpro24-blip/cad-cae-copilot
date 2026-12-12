@@ -12,6 +12,11 @@ export function ownedAssetResources(object: THREE.Object3D): { capture(): void; 
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
+  const instancedMeshes = new Set<THREE.InstancedMesh>();
+  // Instance buffers belong to the initially loaded mesh, not its shared geometry.
+  object.traverse((node) => {
+    if (node instanceof THREE.InstancedMesh) instancedMeshes.add(node);
+  });
   const ownMaterial = (material: THREE.Material) => {
     materials.add(material);
     for (const value of Object.values(material)) {
@@ -31,6 +36,7 @@ export function ownedAssetResources(object: THREE.Object3D): { capture(): void; 
     capture,
     dispose() {
       materialOwners.delete(object);
+      for (const mesh of instancedMeshes) mesh.dispose();
       // Texture source images can be shared outside this asset; do not close them.
       for (const texture of textures) texture.dispose();
       for (const material of materials) material.dispose();
@@ -38,6 +44,7 @@ export function ownedAssetResources(object: THREE.Object3D): { capture(): void; 
       textures.clear();
       materials.clear();
       geometries.clear();
+      instancedMeshes.clear();
     },
   };
 }
