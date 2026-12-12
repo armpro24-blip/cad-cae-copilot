@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -28,11 +29,14 @@ def _build_package(tmp_path: Path, members: dict[str, bytes]) -> Path:
 class TestGeneratePreprocessingSummary:
     def test_cad_only_package(self, tmp_path: Path) -> None:
         pkg = _build_package(tmp_path, {})
-        result = generate_preprocessing_summary(pkg)
+        with patch("aieng.cae_preprocessing_summary.zipfile.ZipFile", wraps=zipfile.ZipFile) as open_archive:
+            result = generate_preprocessing_summary(pkg)
+        open_archive.assert_called_once_with(pkg, "r")
         assert result["schema_version"] == CAE_PREPROCESSING_SUMMARY_SCHEMA
         assert result["summary_type"] == "cae_preprocessing"
         assert result["status"]["ready_for_solver"] is False
         assert result["status"]["has_cae_setup"] is False
+        assert result["status"]["warnings"] == []
         assert "materials" in result["status"]["missing_items"]
         assert result["llm_summary"]["one_line"].startswith("No CAE pre-processing")
 
@@ -59,6 +63,7 @@ class TestGeneratePreprocessingSummary:
         assert result["status"]["has_load_cases"] is True
         assert result["status"]["has_cae_mapping"] is True
         assert result["status"]["missing_items"] == []
+        assert result["status"]["warnings"] == []
         assert "ready for external solver" in result["llm_summary"]["one_line"]
 
     def test_partial_setup_package(self, tmp_path: Path) -> None:
@@ -90,22 +95,34 @@ class TestGeneratePreprocessingSummary:
         assert result["status"]["has_load_cases"] is True
         assert len(result["artifacts"]["load_cases"]) == 2
 
-    def test_malformed_json_adds_warning(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("metadata", [b"not json", b"null"], ids=["malformed", "null"])
+    def test_malformed_json_adds_warning(self, tmp_path: Path, metadata: bytes) -> None:
         members = {
-            "simulation/solver_settings.json": b"not json",
-            "simulation/mesh/mesh_metadata.json": b"{bad",
+            "simulation/solver_settings.json": metadata,
+            "simulation/mesh/mesh_metadata.json": metadata,
+            "simulation/cae_mapping.json": metadata,
         }
         pkg = _build_package(tmp_path, members)
         result = generate_preprocessing_summary(pkg)
         warnings = result["status"]["warnings"]
-        assert any("solver_settings.json is malformed" in w for w in warnings)
-        assert any("mesh_metadata.json is malformed" in w for w in warnings)
+        assert warnings == [
+            "simulation/mesh/mesh_metadata.json is malformed; ignored.",
+            "simulation/solver_settings.json is malformed; ignored.",
+            "simulation/cae_mapping.json is malformed; ignored.",
+        ]
         assert result["artifacts"]["solver_settings"] is None
         assert result["artifacts"]["mesh_metadata"] is None
+        assert result["artifacts"]["cae_mapping"] is None
 
     def test_file_not_found(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             generate_preprocessing_summary(tmp_path / "missing.aieng")
+
+    def test_invalid_archive(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "invalid.aieng"
+        pkg.write_bytes(b"not a ZIP archive")
+        with pytest.raises(zipfile.BadZipFile):
+            generate_preprocessing_summary(pkg)
 
 
 class TestGeneratePreprocessingMarkdown:
