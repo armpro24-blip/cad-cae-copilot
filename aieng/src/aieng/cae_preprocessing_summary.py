@@ -91,13 +91,12 @@ def generate_preprocessing_summary(package_path: str | Path) -> dict[str, Any]:
         load_cases = _read_load_cases(zf)
 
     warnings: list[str] = []
-    with zipfile.ZipFile(path, "r") as zf:
-        if "simulation/mesh/mesh_metadata.json" in zf.namelist() and mesh_metadata is None:
-            warnings.append("simulation/mesh/mesh_metadata.json is malformed; ignored.")
-        if "simulation/solver_settings.json" in zf.namelist() and solver_settings is None:
-            warnings.append("simulation/solver_settings.json is malformed; ignored.")
-        if "simulation/cae_mapping.json" in zf.namelist() and cae_mapping is None:
-            warnings.append("simulation/cae_mapping.json is malformed; ignored.")
+    if "simulation/mesh/mesh_metadata.json" in names and mesh_metadata is None:
+        warnings.append("simulation/mesh/mesh_metadata.json is malformed; ignored.")
+    if "simulation/solver_settings.json" in names and solver_settings is None:
+        warnings.append("simulation/solver_settings.json is malformed; ignored.")
+    if "simulation/cae_mapping.json" in names and cae_mapping is None:
+        warnings.append("simulation/cae_mapping.json is malformed; ignored.")
 
     missing_items: list[str] = []
     if not has_materials:

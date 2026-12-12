@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "../api";
 import { shapeOptimizationStudy, type OptimizationStudy } from "./optimizationStudy";
+import { shapeOptimizationConvergence, type OptimizationConvergence } from "./optimizationConvergence";
 import { shapeSurrogateProposals, type SurrogateProposals } from "./surrogatePredictions";
 
 type UseOptimizationStudyArgs = {
@@ -20,18 +21,18 @@ function reportFromSummary(summary: unknown, key: string): unknown {
 }
 
 /**
- * Loads the agent-guided design-study artifacts (candidate ranking, recommendation,
- * report) for the Optimization panel. Reads package artifacts directly; no dedicated
- * GET endpoint exists yet. Defensive: missing or malformed artifacts resolve to an
- * empty study — the panel then hides itself.
+ * Loads study, surrogate and convergence models from one design-study summary.
+ * Missing or malformed artifacts retain the panel's empty-model fallbacks.
  */
 export function useOptimizationStudy({ selectedId, geometryVersion = null }: UseOptimizationStudyArgs) {
   const [study, setStudy] = useState<OptimizationStudy | null>(null);
   const [surrogate, setSurrogate] = useState<SurrogateProposals | null>(null);
+  const [convergence, setConvergence] = useState<OptimizationConvergence | null>(null);
 
   useEffect(() => {
     setStudy(null);
     setSurrogate(null);
+    setConvergence(null);
   }, [selectedId]);
 
   useEffect(() => {
@@ -39,11 +40,16 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
     if (!selectedId) return;
 
     void (async () => {
+      let summary: unknown = null;
       try {
-        const summary = await api.getDesignStudySummary(selectedId, controller.signal).catch(() => null);
+        summary = await api.getDesignStudySummary(selectedId, controller.signal);
+      } catch {
+        // Keep the existing empty-model fallback for unavailable summaries.
+      }
 
-        if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return;
 
+      try {
         const ranking = reportFromSummary(summary, "ranking");
         const recommendation = reportFromSummary(summary, "recommendation");
         const report = reportFromSummary(summary, "report");
@@ -54,10 +60,15 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
         const shapedSurrogate = shapeSurrogateProposals(reportFromSummary(summary, "surrogate"));
         setSurrogate(shapedSurrogate.hasProposals ? shapedSurrogate : null);
       } catch {
-        if (!controller.signal.aborted) {
-          setStudy(null);
-          setSurrogate(null);
-        }
+        setStudy(null);
+        setSurrogate(null);
+      }
+
+      // Convergence must remain independent of study/surrogate projection failures.
+      try {
+        setConvergence(shapeOptimizationConvergence(reportFromSummary(summary, "convergence")));
+      } catch {
+        setConvergence(null);
       }
     })();
 
@@ -66,5 +77,5 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
     };
   }, [selectedId, geometryVersion]);
 
-  return { optimizationStudy: study, surrogateProposals: surrogate };
+  return { optimizationStudy: study, surrogateProposals: surrogate, optimizationConvergence: convergence };
 }

@@ -28,7 +28,6 @@ import { useApprovalState } from "./useApprovalState";
 import { useWorkbenchStages } from "./useWorkbenchStages";
 import { useOptimizationStudy } from "./useOptimizationStudy";
 import { useEditDiff } from "./useEditDiff";
-import { useOptimizationConvergence } from "./useOptimizationConvergence";
 import { useSizingSweepReport } from "./useSizingSweepReport";
 import { useMeshConvergenceReport } from "./useMeshConvergenceReport";
 import { useToleranceStackupReport } from "./useToleranceStackupReport";
@@ -133,9 +132,8 @@ export function useWorkbenchApp() {
   const geometryVersion = projects.find((item) => item.id === selectedId)?.updated_at ?? null;
   const [timelineRefreshKey, setTimelineRefreshKey] = useState(0);
 
-  const { optimizationStudy, surrogateProposals } = useOptimizationStudy({ selectedId, geometryVersion });
+  const { optimizationStudy, surrogateProposals, optimizationConvergence } = useOptimizationStudy({ selectedId, geometryVersion });
   const { editDiff } = useEditDiff({ selectedId, geometryVersion });
-  const { optimizationConvergence } = useOptimizationConvergence({ selectedId, geometryVersion });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
   const { toleranceStackupReport } = useToleranceStackupReport({ selectedId, geometryVersion });
