@@ -2468,8 +2468,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "cae.setup_static (or cae.apply_load_case) with the same engineering "
                     "words — no API key needed — or run ai_preprocessing.run_ai_preprocessing "
                     "(needs an Anthropic API key) to rebind loads/BCs to the new face IDs; "
-                    "then call cae.prepare_solver_run again."
+                    "then call cae.prepare_solver_run again. ai_preprocessing is an "
+                    "experimental tool: MCP clients list it only when "
+                    "AIENG_MCP_EXPERIMENTAL_TOOLS=1."
                 ),
+                "experimental_tool": True,
                 "resolves_blocked_reason_codes": resolves_codes,
             })
 
