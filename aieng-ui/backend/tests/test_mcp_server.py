@@ -31,6 +31,12 @@ def mcp_server():
     return _build_mcp_server()
 
 
+@pytest.fixture(scope="module")
+def mcp_server_with_experimental():
+    """The server with experimental tools listed (``--experimental-tools``)."""
+    return _build_mcp_server(experimental_tools=True)
+
+
 def _tool_dict(mcp) -> dict[str, Any]:
     return dict(mcp._tool_manager._tools)
 
@@ -85,8 +91,8 @@ def test_mcp_server_registers_runtime_tools(mcp_server) -> None:
     assert _mcp_name("postprocess.generate_computed_metrics") in tools
 
 
-def test_high_frequency_tools_carry_curated_schema(mcp_server) -> None:
-    tools = _tool_dict(mcp_server)
+def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental) -> None:
+    tools = _tool_dict(mcp_server_with_experimental)
     for name in TOOL_SCHEMAS.keys():
         external_name = _mcp_name(name)
         assert external_name in tools, f"curated-schema tool {name} not in MCP registry"
@@ -126,12 +132,6 @@ def test_cae_tools_advertise_guided_workflow(mcp_server) -> None:
     assert "linear_static" in patch.description.lower()
     params = patch.parameters or {}
     assert "project_id" in params.get("properties", {})
-
-
-@pytest.fixture(scope="module")
-def mcp_server_with_experimental():
-    """The server with experimental tools listed (``--experimental-tools``)."""
-    return _build_mcp_server(experimental_tools=True)
 
 
 def test_experimental_tools_are_hidden_by_default_and_say_how_to_list_them(
@@ -981,7 +981,8 @@ def test_mcp_hard_block_refuses_every_gated_registry_tool(monkeypatch) -> None:
         raise AssertionError("hard-blocked gated tool must not invoke runtime")
 
     monkeypatch.setattr(_rt, "invoke_tool", _should_not_invoke)
-    mcp = ms._build_mcp_server()
+    # Every gated tool, including the experimental ones an operator may list.
+    mcp = ms._build_mcp_server(experimental_tools=True)
     gated = [entry["name"] for entry in _rt.list_tools_for_mcp() if entry.get("requires_approval")]
     assert gated, "registry should expose approval-gated tools"
 
