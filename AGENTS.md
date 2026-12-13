@@ -370,12 +370,11 @@ single-part edit.
     [`critiqueFindings.ts`](aieng-ui/frontend/src/app/critiqueFindings.ts)) — the
     deterministic `cad.critique` findings grouped by severity; each finding's
     **Fix** button drafts `/modify <suggested_fix>` into the composer.
-  - **Simulation Readiness panel** ([`SimulationReadinessPanel.tsx`](aieng-ui/frontend/src/components/SimulationReadinessPanel.tsx),
-    `useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
+  - **Simulation readiness** (`useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
     shaped by [`simulationReadiness.ts`](aieng-ui/frontend/src/app/simulationReadiness.ts)) —
-    the six core CAE inputs as present / missing / defaultable / unknown; a missing
-    **required** input (material / loads / constraints) gets an **Add** that drafts
-    a `/simulate …`. Hidden for pure-CAD projects (`setup_source == not_found`).
+    the six core CAE inputs as present / missing / defaultable / unknown. It feeds
+    Mission Control's missing-required-input rows; the standalone panel was never
+    rendered after the MCP-first cutover and was deleted in the 2026-12 trim (#579).
   - **Sizing Sweep panel** ([`SizingSweepPanel.tsx`](aieng-ui/frontend/src/components/SizingSweepPanel.tsx),
     `useSizingSweepReport` → `GET /api/projects/{id}/sizing-sweep-report`,
     shaped by [`sizingSweepReport.ts`](aieng-ui/frontend/src/app/sizingSweepReport.ts)) —

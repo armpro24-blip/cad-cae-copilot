@@ -9,12 +9,10 @@ import type {
   CadStageState,
 } from "./appTypes";
 import type {
-  ChatResponse,
   LLMConfig,
   ProjectRecord,
   RuntimeConfigSnapshot,
-  RuntimeRun,
-} from "./types";
+  } from "./types";
 
 const _API_KEY_PATTERNS: RegExp[] = [
   /sk-[A-Za-z0-9_\-]{16,}/g,
@@ -34,15 +32,6 @@ export function redactSecrets(input: string): string {
     });
   }
   return out;
-}
-
-export function runtimeStatusLabel(status: RuntimeRun["status"]): string {
-  if (status === "completed") return "Completed";
-  if (status === "awaiting_approval") return "Awaiting approval";
-  if (status === "failed") return "Failed";
-  if (status === "rejected") return "Rejected";
-  if (status === "cancelled") return "Cancelled";
-  return status;
 }
 
 export function getProviderLabel(provider?: string | null) {
@@ -109,47 +98,6 @@ export function createChatId() {
 
 export function fieldLabel(field: string) {
   return resultFieldLabel(field);
-}
-
-export function runtimeRunToChatPlan(run: RuntimeRun): ChatResponse["plan"] {
-  return run.plan.map((step) => {
-    const tc = run.tool_calls.find((c) => c.name === step.name);
-    const tr = tc ? run.tool_results.find((r) => r.id === tc.id) : undefined;
-    const status =
-      tr?.status === "success"
-        ? "done"
-        : tr?.status === "needs_approval"
-          ? "needs_approval"
-          : tr?.status === "error"
-            ? "failed"
-            : "pending";
-    return {
-      tool: step.name,
-      description: step.description,
-      status,
-      inputs: typeof step.input === "object" && step.input !== null ? (step.input as Record<string, unknown>) : {},
-      output: tr?.output as Record<string, unknown> | null ?? null,
-    };
-  });
-}
-
-export function formatArtifactChanges(run: RuntimeRun): string | null {
-  const allArtifacts = run.tool_results.flatMap((tr) => tr.artifacts ?? []);
-  if (allArtifacts.length === 0) return null;
-  const paths = allArtifacts
-    .filter((a): a is Record<string, unknown> => typeof a === "object" && a !== null)
-    .map((a) => String(a.path ?? ""))
-    .filter(Boolean);
-  if (paths.length === 0) return null;
-  return "Changed files:\n" + paths.map((p) => `  - ${p}`).join("\n");
-}
-
-export function extractArtifactPaths(run: RuntimeRun): string[] {
-  const allArtifacts = run.tool_results.flatMap((tr) => tr.artifacts ?? []);
-  return allArtifacts
-    .filter((a): a is Record<string, unknown> => typeof a === "object" && a !== null)
-    .map((a) => String(a.path ?? ""))
-    .filter(Boolean);
 }
 
 export function isLowRiskArtifactPath(path: string): boolean {

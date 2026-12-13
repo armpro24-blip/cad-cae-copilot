@@ -12855,9 +12855,11 @@ def test_delete_project_removes_dir_and_chat(tmp_path: Path) -> None:
     client = TestClient(create_app(settings))
 
     assert client.get(f"/api/projects/{pid}").status_code == 200
-    # create a chat session so we can confirm chat rows are purged
-    sess = client.post(f"/api/projects/{pid}/chat-sessions", json={"title": "s"})
-    assert sess.status_code == 200
+    # agent runs write chat rows; confirm deleting the project purges them
+    from app import db
+    db_path = settings.data_root / "aieng.db"
+    db.create_chat_session(db_path, project_id=pid, title="s")
+    assert db.get_chat_sessions(db_path, pid)
 
     resp = client.delete(f"/api/projects/{pid}")
     assert resp.status_code == 200
@@ -12866,76 +12868,9 @@ def test_delete_project_removes_dir_and_chat(tmp_path: Path) -> None:
 
     assert not project_dir(settings, pid).exists()
     assert client.get(f"/api/projects/{pid}").status_code == 404
+    assert db.get_chat_sessions(db_path, pid) == []
     # deleting an unknown project 404s
     assert client.delete("/api/projects/nonexistent123456").status_code == 404
-
-
-def test_chat_session_context_summary_api_get_update_refresh(tmp_path: Path) -> None:
-    settings = _make_runtime_settings(tmp_path)
-    project = save_project(settings, default_project("summary-api"))
-    client = TestClient(create_app(settings))
-    project_id = project["id"]
-    session = client.post(f"/api/projects/{project_id}/chat-sessions", json={"title": "Summary"}).json()
-    session_id = session["id"]
-
-    empty = client.get(f"/api/projects/{project_id}/chat-sessions/{session_id}/context-summary")
-    assert empty.status_code == 200
-    assert empty.json()["context_summary"] is None
-
-    summary = {
-        "schema_version": 1,
-        "session_id": session_id,
-        "project_id": project_id,
-        "goal": "Summarize this session",
-        "current_state": "Manual summary.",
-        "important_decisions": [],
-        "completed_steps": [],
-        "pending_steps": [],
-        "user_constraints": [],
-        "relevant_files": [],
-        "risks": [],
-        "next_action": "Continue.",
-        "updated_at": "2026-06-02T00:00:00+00:00",
-    }
-    put_resp = client.put(
-        f"/api/projects/{project_id}/chat-sessions/{session_id}/context-summary",
-        json={"context_summary": summary},
-    )
-    assert put_resp.status_code == 200
-    assert put_resp.json()["context_summary"]["goal"] == "Summarize this session"
-
-    mismatch = client.put(
-        f"/api/projects/{project_id}/chat-sessions/{session_id}/context-summary",
-        json={"context_summary": {**summary, "session_id": "other"}},
-    )
-    assert mismatch.status_code == 400
-
-    client.post(
-        f"/api/projects/{project_id}/chat-messages",
-        json={
-            "session_id": session_id,
-            "role": "user",
-            "content": "Please remember api_key=secret-token and sk-abc123456789 while planning.",
-        },
-    )
-    refresh = client.post(f"/api/projects/{project_id}/chat-sessions/{session_id}/context-summary/refresh")
-    assert refresh.status_code == 200
-    refreshed = refresh.json()["context_summary"]
-    assert refreshed["goal"].startswith("Please remember")
-    assert "secret-token" not in str(refreshed)
-    assert "sk-abc123456789" not in str(refreshed)
-    sessions_after_refresh = client.get(f"/api/projects/{project_id}/chat-sessions")
-    assert sessions_after_refresh.status_code == 200
-    refreshed_session = next(item for item in sessions_after_refresh.json() if item["id"] == session_id)
-    assert refreshed_session["context_summary"]["goal"] == refreshed["goal"]
-    assert refreshed_session["context_summary_updated_at"] == refreshed["updated_at"]
-
-    clear = client.put(
-        f"/api/projects/{project_id}/chat-sessions/{session_id}/context-summary",
-        json={"context_summary": None},
-    )
-    assert clear.status_code == 200
-    assert clear.json()["context_summary"] is None
 
 
 def _make_shape_ir_package(settings, pid: str, members: dict) -> None:

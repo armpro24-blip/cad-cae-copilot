@@ -1,5 +1,7 @@
 # Chat Agent Transcript Experience Refactor Plan
 
+> **Historical:** describes the in-app chat removed in the MCP-first cutover; its routes were deleted in the 2026-12 trim (#579).
+
 Status: **Implementation complete; awaiting product review**
 Last updated: **2026-05-30**
 Owner: **AIENG workbench maintainers + handoff LLM agents**

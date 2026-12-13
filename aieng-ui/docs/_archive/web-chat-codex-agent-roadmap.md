@@ -1,5 +1,7 @@
 # Web Chat Toward Codex-Style Agent Roadmap
 
+> **Historical:** describes the in-app chat removed in the MCP-first cutover; its routes were deleted in the 2026-12 trim (#579).
+
 Status: **Historical implementation evidence**
 Last updated: **2026-06-02**
 Owner: **AIENG workbench maintainers + handoff LLM agents**
