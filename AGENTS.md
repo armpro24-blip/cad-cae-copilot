@@ -267,20 +267,15 @@ within it, not separate repositories to clone, fork, or synchronize.
 | `aieng-ui/frontend/` | **Active** | React workbench UI |
 | `aieng/` | Core library | Semantic package format library — `.aieng` package engine, Shape IR, schemas, validation, CLI, artifact/evidence model |
 | `aieng-agent-skills/` | Active | Agent skill definitions |
-| `archive/CAD-Agent-main/` | Archived | Historical/experimental auxiliary CAD-agent material |
 
 ### Development path rules
 
 - When developing the workbench, follow the [risk-based testing workflow](CONTRIBUTING.md).
 
-- **Default do not develop in `archive/`**. It is preserved for reference only.
 - **CAD/CAE execution work** starts from `aieng-ui/backend`. That is where
   build123d/OCP runs, MCP tools are registered, and the active runtime lives.
 - **Shape IR, schema, validation, `.aieng` package/evidence model** work starts
   from `aieng/`. This is the core semantic library; it is **not** legacy.
-- **If you genuinely need to migrate logic** from `archive/` into
-  an active path, explicitly state: (1) what you are migrating, (2) why it is
-  needed in an active path, and (3) the target active path.
 
 ---
 

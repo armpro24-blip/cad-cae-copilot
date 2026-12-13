@@ -92,7 +92,7 @@ For VS Code / Copilot-compatible MCP clients, use `.vscode/mcp.json`:
 ```
 
 For local stdio or other clients, see
-[`aieng-ui/backend/MCP_SETUP.md`](../aieng-ui/backend/MCP_SETUP.md).
+[`aieng-ui/backend/MCP_SETUP.md`](../../aieng-ui/backend/MCP_SETUP.md).
 
 After connecting, the agent should call:
 
@@ -143,7 +143,7 @@ Important safety boundaries:
 
 For Docker/full viewer mode, use managed approval. For pure headless clients,
 use client-managed approval or MCP elicitation as documented in
-[`MCP_SETUP.md`](../aieng-ui/backend/MCP_SETUP.md).
+[`MCP_SETUP.md`](../../aieng-ui/backend/MCP_SETUP.md).
 
 ## Setup checks
 

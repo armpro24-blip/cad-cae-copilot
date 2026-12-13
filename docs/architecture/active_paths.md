@@ -13,20 +13,15 @@ and guidance for contributors and AI agents.
 | `aieng/` | Core semantic library | `.aieng` package engine, Shape IR, schemas, validation, CLI, artifact/evidence model | Reuse or extend for IR, schema, validation, transformations, package semantics |
 | `aieng-ui/frontend` | Active UI | React workbench and review interface | New product UI work starts here |
 | `aieng-agent-skills/` | Active agent contracts | Agent-facing usage instructions | Update when workflow/tool contracts change |
-| `archive/CAD-Agent-main` | Archived reference | Historical/experimental auxiliary CAD-agent material | Do not add production features here |
 
 ---
 
 ## Rules for development
 
-- **Default do not develop in `archive/`**. It is preserved for reference only.
 - **CAD/CAE execution work** starts from `aieng-ui/backend`. That is where
   build123d/OCP runs, MCP tools are registered, and the active runtime lives.
 - **Shape IR, schema, validation, `.aieng` package/evidence model** work starts
   from `aieng/`. This is the core semantic library; it is **not** legacy.
-- **If you genuinely need to migrate logic** from `archive/` into
-  an active path, explicitly state: (1) what you are migrating, (2) why it is
-  needed in an active path, and (3) the target active path.
 
 ---
 
@@ -38,8 +33,9 @@ and guidance for contributors and AI agents.
 - The FreeCAD MCP adapter formerly at `legacy/aieng-freecad-mcp`, and the
   FreeCAD preview provider that used it, were removed in the 2026-12 trim
   (#579). Git history keeps them.
-- `archive/CAD-Agent-main` preserves a CadQuery-first agent skill experiment.
-  Nothing in it is on the active execution path.
+- Also removed in the 2026-12 trim (#579): `archive/CAD-Agent-main`, the VS Code
+  extension (`aieng-vscode-extension`, a second front end next to the web
+  workbench) and `.devcontainer`.
 
 ## Local development startup
 
