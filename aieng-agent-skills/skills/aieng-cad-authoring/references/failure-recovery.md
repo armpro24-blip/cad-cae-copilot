@@ -20,7 +20,7 @@ Two tiers. Handle them differently. Never silently retry across tiers.
 
 ## Forbidden
 
-- Silently switching `--backend freecad` to `--backend fake` and calling the result success. The two produce different deliverables; a `fake` STEP is a placeholder, not a fix.
+- Silently switching a real `--backend` to `--backend fake` and calling the result success. The two produce different deliverables; a `fake` STEP is a placeholder, not a fix.
 - Editing files inside an already-produced `.aieng` package.
 - Setting or implying `claims_advanced: true` anywhere.
 - More than one re-plan attempt, or more than two `init-from-plan` runs in a session, without explicit user direction.

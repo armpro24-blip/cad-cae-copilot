@@ -4,8 +4,8 @@ This document preserves the workspace's phase history. The former repository
 names and paths in those records are historical, not instructions to clone or
 synchronize other repositories. Current development uses the single
 `cad-cae-copilot` checkout; see [Active Paths](architecture/active_paths.md).
-Component history is retained in `aieng/docs/roadmap.md` and
-`legacy/aieng-freecad-mcp/docs/roadmap.md`.
+Component history is retained in `aieng/docs/roadmap.md`; the FreeCAD adapter's
+roadmap left with `legacy/` in the 2026-12 trim (#579) and remains in git history.
 
 ---
 

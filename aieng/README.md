@@ -100,7 +100,7 @@ The `.aieng` workspace consists of three repositories:
 | **`aieng-ui`** | Reference runtime/workbench. Owns HTTP APIs, project/ZIP I/O, tool execution, orchestration, and visualization; delegates package semantics to `aieng` core. |
 | **`aieng_freecad_mcp`** | MCP adapter. Thin HTTP wrappers exposing `aieng` capabilities to MCP clients (e.g. Claude Desktop, FreeCAD). |
 
-For system-wide architecture, see [`../docs/system_architecture.md`](../docs/system_architecture.md). For repo boundaries, see [`../docs/repo_boundaries.md`](../docs/repo_boundaries.md).
+For current component ownership, see [`../docs/architecture/active_paths.md`](../docs/architecture/active_paths.md).
 
 ## Features
 
@@ -286,8 +286,7 @@ and the per-run reports under
 
 Workspace-level docs (all three repos):
 
-- [`../docs/system_architecture.md`](../docs/system_architecture.md)
-- [`../docs/repo_boundaries.md`](../docs/repo_boundaries.md)
+- [`../docs/architecture/active_paths.md`](../docs/architecture/active_paths.md)
 - [`../docs/package_contract.md`](../docs/package_contract.md)
 - [`../docs/roadmap.md`](../docs/roadmap.md)
 

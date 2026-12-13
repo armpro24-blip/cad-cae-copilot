@@ -187,9 +187,9 @@ Approval and conversation are intentionally separate API concepts:
 | Review readiness diagnostics | ✅ `review_readiness` field in support packet; 5 checks (A–E); rollup `blocked > warning > ready`; `claim_advancement: "none"` |
 | Package semantics taxonomy | ✅ [`docs/package_semantics.md`](package_semantics.md) — canonical definitions for all concepts; six core principles; lifecycle flow diagram |
 
-**Optional FreeCAD adapter files:**
-- `backend/app/providers/freecad_preview.py` — minimal STEP preview provider through FreeCADCmd when `provider=freecad`.
-- Legacy `legacy/aieng-freecad-mcp` docs remain useful as integration notes, but they are not required for the default build123d runtime.
+The optional FreeCAD preview provider (`provider=freecad`) and the legacy
+`legacy/aieng-freecad-mcp` adapter were removed in the 2026-12 trim (#579); build123d/OCP is the only
+preview provider.
 
 ---
 

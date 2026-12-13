@@ -18,17 +18,14 @@ For CalculiX install options, see
 |-------------|-------|
 | Python 3.11+ with local core and backend installed | See [workbench setup](../README.md#fresh-clone-copilot-mvp-demo-path) |
 | Monorepo `aieng/` | semantic package engine; no separate clone |
-| Monorepo `legacy/aieng-freecad-mcp/` | optional historical FreeCAD bridge; not needed by the standard build123d workflow |
 | **FreeCADCmd** on PATH or at `FREECAD_CMD` | or a standard Windows install path |
 | **CalculiX (`ccx`)** on PATH | Windows binaries, WSL, or conda-forge — see `quickstart-real-ccx.md` |
 | Env var `AIENG_TEST_REAL_FREECAD=1` | opt-in gate for tests that invoke real FreeCAD |
 
-For this historical FreeCAD-specific path only, install the retained adapter
-from the monorepo root in the backend's Python environment:
-
-```bash
-python -m pip install -e ./legacy/aieng-freecad-mcp
-```
+This path also needed the FreeCAD adapter at `legacy/aieng-freecad-mcp/`, which was
+removed in the 2026-12 trim (#579). The walkthrough is kept for reference and cannot be run as
+written; the active real-solver path is `cae.run_simulation_pipeline` (see
+[AGENTS.md](../../AGENTS.md)).
 
 ---
 

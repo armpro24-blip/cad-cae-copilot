@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { shapeOptimizationStudy, type OptimizationStudy } from "./optimizationStudy";
 import { shapeOptimizationConvergence, type OptimizationConvergence } from "./optimizationConvergence";
-import { shapeSurrogateProposals, type SurrogateProposals } from "./surrogatePredictions";
 
 type UseOptimizationStudyArgs = {
   selectedId: string | null;
@@ -21,12 +20,11 @@ function reportFromSummary(summary: unknown, key: string): unknown {
 }
 
 /**
- * Loads study, surrogate and convergence models from one design-study summary.
+ * Loads study and convergence models from one design-study summary.
  * Missing or malformed artifacts retain the panel's empty-model fallbacks.
  */
 export function useOptimizationStudy({ selectedId, geometryVersion = null }: UseOptimizationStudyArgs) {
   const [study, setStudy] = useState<OptimizationStudy | null>(null);
-  const [surrogate, setSurrogate] = useState<SurrogateProposals | null>(null);
   const [convergence, setConvergence] = useState<OptimizationConvergence | null>(null);
   const [projectId, setProjectId] = useState(selectedId);
 
@@ -34,7 +32,6 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
   if (projectId !== selectedId) {
     setProjectId(selectedId);
     setStudy(null);
-    setSurrogate(null);
     setConvergence(null);
   }
 
@@ -59,15 +56,11 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
 
         const shaped = shapeOptimizationStudy(ranking, recommendation, report);
         setStudy(shaped.has_study ? shaped : null);
-
-        const shapedSurrogate = shapeSurrogateProposals(reportFromSummary(summary, "surrogate"));
-        setSurrogate(shapedSurrogate.hasProposals ? shapedSurrogate : null);
       } catch {
         setStudy(null);
-        setSurrogate(null);
       }
 
-      // Convergence must remain independent of study/surrogate projection failures.
+      // Convergence must remain independent of study projection failures.
       try {
         setConvergence(shapeOptimizationConvergence(reportFromSummary(summary, "convergence")));
       } catch {
@@ -80,5 +73,5 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
     };
   }, [selectedId, geometryVersion]);
 
-  return { optimizationStudy: study, surrogateProposals: surrogate, optimizationConvergence: convergence };
+  return { optimizationStudy: study, optimizationConvergence: convergence };
 }

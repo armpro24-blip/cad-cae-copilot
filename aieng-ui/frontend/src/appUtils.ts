@@ -47,7 +47,6 @@ export function runtimeStatusLabel(status: RuntimeRun["status"]): string {
 
 export function getProviderLabel(provider?: string | null) {
   if (provider === "build123d") return "build123d / OCP";
-  if (provider === "freecad") return "FreeCAD";
   return provider ?? "-";
 }
 
@@ -132,25 +131,6 @@ export function runtimeRunToChatPlan(run: RuntimeRun): ChatResponse["plan"] {
       output: tr?.output as Record<string, unknown> | null ?? null,
     };
   });
-}
-
-export function formatGeometryResult(output: Record<string, unknown>): string {
-  if (!output || output.status === "error") {
-    const code = output?.code ?? "error";
-    const msg = output?.message ?? "Geometry inspection failed.";
-    return `Geometry inspection failed [${code}]: ${msg}`;
-  }
-  const bb = output.bounding_box as Record<string, number> | undefined;
-  const dims = bb
-    ? `${bb.xlen?.toFixed(1)} x ${bb.ylen?.toFixed(1)} x ${bb.zlen?.toFixed(1)} mm`
-    : "-";
-  const vol = typeof output.total_volume_mm3 === "number"
-    ? `${(output.total_volume_mm3 / 1000).toFixed(2)} cm3`
-    : "-";
-  const faces = output.total_face_count ?? "-";
-  const solids = output.total_solid_count ?? "-";
-  const ver = output.freecad_version ? ` (FreeCAD ${output.freecad_version})` : "";
-  return `Geometry inspection complete${ver} - dimensions ${dims}, volume ${vol}, ${solids} solids, ${faces} faces`;
 }
 
 export function formatArtifactChanges(run: RuntimeRun): string | null {

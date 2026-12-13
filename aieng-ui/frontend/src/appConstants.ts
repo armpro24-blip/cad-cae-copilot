@@ -8,10 +8,6 @@ export const BASE_STAGES: StageItem[] = [
   { key: "semantic", label: "Semantic", detail: "Sync manifest, topology and summary", state: "idle" },
 ];
 
-export const CAD_PROVIDER_OPTIONS = [
-  { value: "build123d", label: "build123d / OCP" },
-  { value: "freecad", label: "FreeCAD (optional adapter)" },
-] as const;
 export const LLM_CONFIG_STORAGE_KEY = "aieng-ui.llm-config";
 export const LOCAL_AGENT_CONFIG_STORAGE_KEY = "aieng-ui.local-agent-config";
 export const CHAT_CONNECTION_ID_STORAGE_KEY = "aieng-ui.chat-connection-id";

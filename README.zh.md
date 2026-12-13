@@ -590,7 +590,6 @@ python aieng-ui/backend/scripts/value_demo_packet.py --format markdown
 | `aieng/` | 核心库 | `.aieng` 语义包格式引擎、模式、验证、CLI、Shape IR 和证据模型 |
 | `aieng-vscode-extension/` | 活跃 | VS Code 可视化前端,用于 `.aieng` 包和实时项目预览 |
 | `aieng-agent-skills/` | 活跃 | `SKILL.md` 合约,教导 Agent 如何使用生态系统 |
-| `legacy/aieng-freecad-mcp/` | 遗留 | 旧的 FreeCAD 执行适配器 —— 活跃路径不使用 |
 | `archive/CAD-Agent-main/` | 归档 | 历史和实验性辅助 CAD-Agent 材料 |
 
 ## 文档

@@ -131,7 +131,7 @@ Introduced a **cache system**, **async parallel processing**, and **incremental 
 ## Documentation Updates
 
 ### New files
-- `docs/new_features_summary.md` — Comprehensive summary of all 5 phases with API examples, MCP tool usage, and quick-start snippets.
+- `docs/_archive/new_features_summary.md` — Comprehensive summary of all 5 phases with API examples, MCP tool usage, and quick-start snippets.
 - `CHANGELOG_DEVELOPMENT.md` — This file.
 
 ### Modified files

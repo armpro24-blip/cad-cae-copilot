@@ -29,10 +29,7 @@ if ($existing) {
 }
 
 # Candidate Python interpreters. The default runtime is build123d/OCP, so prefer
-# a normal Python environment that can import build123d. FreeCAD remains an
-# optional adapter and is no longer the preferred backend interpreter.
-$FreeCADHome = Join-Path $WorkspaceRoot "FreeCAD_1.1.1-Windows-x86_64-py311"
-$FreeCADPython = Join-Path $FreeCADHome "bin\python.exe"
+# a normal Python environment that can import build123d.
 $CondaPython = "C:\Users\RL_Carla\anaconda3\envs\aieng311\python.exe"
 $EnvPython = $env:AIENG_PYTHON
 $PathPythonCmd = Get-Command python -ErrorAction SilentlyContinue
@@ -45,13 +42,11 @@ function Test-HasBuild123d($py) {
 }
 
 $PythonExe = $null
-$ExtraEnv = @{}
 
 $Candidates = @(
   @{ Label = "AIENG_PYTHON"; Path = $EnvPython },
   @{ Label = "conda env aieng311"; Path = $CondaPython },
-  @{ Label = "PATH python"; Path = $PathPython },
-  @{ Label = "FreeCAD embedded Python"; Path = $FreeCADPython }
+  @{ Label = "PATH python"; Path = $PathPython }
 )
 
 foreach ($candidate in $Candidates) {
@@ -65,14 +60,6 @@ foreach ($candidate in $Candidates) {
 
 if (-not $PythonExe) {
   throw "No Python with build123d found. Set AIENG_PYTHON or install build123d into the aieng311 environment."
-}
-
-if (Test-Path $FreeCADHome) {
-  $ExtraEnv["FREECAD_MCP_FREECAD_PATH"] = $FreeCADHome
-}
-
-foreach ($kv in $ExtraEnv.GetEnumerator()) {
-  Set-Item -Path "env:$($kv.Key)" -Value $kv.Value
 }
 
 Set-Location $BackendRoot

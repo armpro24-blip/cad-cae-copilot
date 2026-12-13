@@ -267,20 +267,18 @@ within it, not separate repositories to clone, fork, or synchronize.
 | `aieng-ui/frontend/` | **Active** | React workbench UI |
 | `aieng/` | Core library | Semantic package format library — `.aieng` package engine, Shape IR, schemas, validation, CLI, artifact/evidence model |
 | `aieng-agent-skills/` | Active | Agent skill definitions |
-| `legacy/aieng-freecad-mcp/` | Legacy | Old FreeCAD adapter — not the default runtime |
 | `archive/CAD-Agent-main/` | Archived | Historical/experimental auxiliary CAD-agent material |
 
 ### Development path rules
 
 - When developing the workbench, follow the [risk-based testing workflow](CONTRIBUTING.md).
 
-- **Default do not develop in `archive/` or `legacy/`**. These areas are
-  preserved for reference and compatibility only.
+- **Default do not develop in `archive/`**. It is preserved for reference only.
 - **CAD/CAE execution work** starts from `aieng-ui/backend`. That is where
   build123d/OCP runs, MCP tools are registered, and the active runtime lives.
 - **Shape IR, schema, validation, `.aieng` package/evidence model** work starts
   from `aieng/`. This is the core semantic library; it is **not** legacy.
-- **If you genuinely need to migrate logic** from `archive/` or `legacy/` into
+- **If you genuinely need to migrate logic** from `archive/` into
   an active path, explicitly state: (1) what you are migrating, (2) why it is
   needed in an active path, and (3) the target active path.
 
@@ -2464,31 +2462,8 @@ the full PR1–PR5 pipeline end-to-end using deterministic static/neutral metric
 - Unsafe-data test: only bad candidates → ranking says no viable candidate → acceptance blocked.
 - Missing-ranking test: acceptance without prior ranking → `needs_user_input`.
 
-**Design-history branching + governed promotion (v0).** `design_study_promotion`
-makes lineage first-class: `record_design_branch` records an explicit branch
-(parent + provenance) for an **accepted** candidate; `promote_design_branch`
-performs an **approval-gated** promotion (requires `approval=true` + an existing
-branch) that moves the governed `current_baseline` pointer and records
-who/why/what changed; `rollback_baseline_promotion` restores the previous
-baseline. All lineage lives in `analysis/design_history.json`. Governance only —
-it never overwrites baseline `.aieng` geometry (`baseline_geometry_overwritten:
-false`); acceptance stays advisory until an approved promotion, and **promotion
-is not certification**.
-
-**Surrogate-assisted proposal (v0, advisory).** `optimization_surrogate` fits a
-**deterministic** numpy-only Gaussian-process surrogate (RBF kernel, fixed
-hyperparameters — no scikit-optimize dependency) over **evaluated** candidate
-metrics and proposes new candidate patches by an upper-confidence-bound
-acquisition → `analysis/design_study_surrogate_proposals.json` + proposed
-`patches/design_candidates/surrogate_*.json` (valid, `applied:false`). Each
-prediction carries an explicit `uncertainty_std` and is marked **advisory /
-`is_solver_evidence:false`** — predictions guide search only and are never imported
-as solver/verification evidence. It degrades honestly (`needs_more_evidence` /
-`no_safe_variables`) on sparse/missing evidence, runs no solver, accepts nothing,
-and never mutates baseline geometry.
-
-Future work: optimizer/search loop, multi-objective Pareto ranking, richer candidate CAE evidence ingestion,
-physical baseline-geometry swap on promotion, and multi-branch merge.
+Design-history promotion and the Gaussian-process surrogate proposer were
+removed in the 2026-12 trim (#579): nothing outside their own tests called them.
 
 **Related docs:**
 - [`aieng/docs/demo_catalog.md`](aieng/docs/demo_catalog.md) — canonical demos and regression flows

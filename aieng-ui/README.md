@@ -394,8 +394,7 @@ Repo-level docs:
 
 Monorepo-level docs:
 
-- [System architecture](../docs/system_architecture.md) — component overview and data flow
-- [Repo boundaries](../docs/repo_boundaries.md) — ownership, coupling points, what must not cross
+- [Active paths](../docs/architecture/active_paths.md) — current component ownership within the single checkout
 - [Runtime and agents](../docs/runtime_and_agents.md) — run lifecycle, REST API, event model
 - [Docs index](../docs/README.md) — which workspace docs are current and which are historical
 - [Package contract](../docs/package_contract.md) — `.aieng` ZIP format and package states

@@ -655,7 +655,6 @@ Honesty boundaries — outputs are review material, not production sign-off:
 | `aieng/` | Core library | `.aieng` semantic package format engine, schemas, validation, CLI, Shape IR, and evidence model |
 | `aieng-vscode-extension/` | Active | VS Code visualization front-end for `.aieng` packages and live project previews |
 | `aieng-agent-skills/` | Active | `SKILL.md` contracts teaching agents how to use the ecosystem |
-| `legacy/aieng-freecad-mcp/` | Legacy | Old FreeCAD execution adapter — not used by the active path |
 | `archive/CAD-Agent-main/` | Archived | Historical and experimental auxiliary CAD-agent material |
 
 ## Documentation

@@ -40,28 +40,28 @@ the way the directory it describes did.
 | [project-timeline.md](project-timeline.md) | The workbench's read-only project timeline panel |
 | [review-handoff-workflow.md](review-handoff-workflow.md) | Local-first review handoff |
 | [workbench_ui_comfort_benchmark.md](workbench_ui_comfort_benchmark.md) | The product UX benchmark the UI is held to |
+| [next-direction.md](next-direction.md) | **Current direction (2026-12)**: narrow to a trustworthy CAD↔CAE loop and trim what is off it; tracked in #579 |
 | [roadmap.md](roadmap.md) | Workspace phase history; former repository paths are historical |
 | [peer-research-and-feedback-efficiency-2026-11-05.md](peer-research-and-feedback-efficiency-2026-11-05.md) | Peer research (CADSmith, CalculiX-feedback CAD agents, Anthropic tool guidance) and the follow-up: compact responses keep the 4-view image and drop the feature graph, unindented MCP JSON, acceptance verdict on extraction — measured −28 % tool-result text, images now reach the agent |
 | [agent-adaptation-ab-2026-11-05.md](agent-adaptation-ab-2026-11-05.md) | Measured (headless Claude Code A/B): the gated cad/cae reads cut from ~26k to ~3.5k tokens with no loss in task success; fixed writing tools labelled read-only, which current agents ran in parallel and which corrupted a package |
 | [naive-baseline-comparison-2026-09-07.md](naive-baseline-comparison-2026-09-07.md) | Measured: the workbench vs. plain build123d + gmsh + ccx on the same task — same numbers, 3.3x slower, and the injected stale-deck failure caught only by the workbench |
 
-## Historical — kept for context, do not build from
+## Historical — in `_archive/`, kept for context, do not build from
 
 Each carries a banner at the top saying so. They record what was intended at a
 point in time; where they disagree with `AGENTS.md`, `AGENTS.md` is right.
 
 | Doc | Why it is historical |
 |---|---|
-| [system_architecture.md](system_architecture.md) | Former multi-repository FreeCAD architecture; current ownership is in [Active Paths](architecture/active_paths.md) |
-| [repo_boundaries.md](repo_boundaries.md) | Former repository coupling and FreeCAD bridge; components now share one checkout |
-| [project-direction-review-2026-09-06.md](project-direction-review-2026-09-06.md) | The owner's direction review — a dated assessment, not a contract |
-| [freecad-action-agent-mvp.md](freecad-action-agent-mvp.md) | The FreeCAD action agent and its Pilot Console; both removed in the MCP-first cutover |
-| [copilot_direction_curated_plan.md](copilot_direction_curated_plan.md) | 2026-05-19 execution plan, written around the old UI |
-| [strategic_analysis_aieng_copilot_2026.md](strategic_analysis_aieng_copilot_2026.md) | 2026-05-19 strategy assessment |
-| [text-to-cad-learning-roadmap.md](text-to-cad-learning-roadmap.md) | A contributor learning path, last updated 2026-05-27 |
-| [phase-32-roadmap-recommendation.md](phase-32-roadmap-recommendation.md) | Superseded; the recommendation was acted on |
-| [new_features_summary.md](new_features_summary.md) | A dated capability snapshot (2026-06) |
-| [ui-ux-audit-workbench.md](ui-ux-audit-workbench.md) | A dated UI audit (2026-07-01) |
+| [system_architecture.md](_archive/system_architecture.md) | Former multi-repository FreeCAD architecture; current ownership is in [Active Paths](architecture/active_paths.md) |
+| [repo_boundaries.md](_archive/repo_boundaries.md) | Former repository coupling and FreeCAD bridge; components now share one checkout |
+| [freecad-action-agent-mvp.md](_archive/freecad-action-agent-mvp.md) | The FreeCAD action agent and its Pilot Console; both removed in the MCP-first cutover |
+| [copilot_direction_curated_plan.md](_archive/copilot_direction_curated_plan.md) | 2026-05-19 execution plan, written around the old UI |
+| [strategic_analysis_aieng_copilot_2026.md](_archive/strategic_analysis_aieng_copilot_2026.md) | 2026-05-19 strategy assessment |
+| [text-to-cad-learning-roadmap.md](_archive/text-to-cad-learning-roadmap.md) | A contributor learning path, last updated 2026-05-27 |
+| [phase-32-roadmap-recommendation.md](_archive/phase-32-roadmap-recommendation.md) | Superseded; the recommendation was acted on |
+| [new_features_summary.md](_archive/new_features_summary.md) | A dated capability snapshot (2026-06) |
+| [ui-ux-audit-workbench.md](_archive/ui-ux-audit-workbench.md) | A dated UI audit (2026-07-01) |
 
 ## Removed
 

@@ -97,9 +97,7 @@ fixture.
 | [`aieng-ui`](../README.md) | Runtime tool registry; approval gate; external CalculiX adapter; artifact write-back; audit/event timeline. |
 | [`aieng-ui/backend`](../backend/MCP_SETUP.md) | Active agent-facing MCP server; external agents drive the same runtime tools. |
 
-The former FreeCAD MCP bridge is retained at
-[`legacy/aieng-freecad-mcp/`](../../legacy/aieng-freecad-mcp/LEGACY_NOTICE.md)
-for compatibility/reference, not as a required sibling repository.
+The former FreeCAD MCP bridge (`legacy/aieng-freecad-mcp/`) was removed in the 2026-12 trim (#579).
 
 ---
 
@@ -109,6 +107,5 @@ for compatibility/reference, not as a required sibling repository.
 - [AIENG agent workflow pattern](../../docs/aieng-agent-workflow.md) — reusable pattern for evidence → action → write-back loops.
 - [Runtime architecture](runtime_architecture.md) — orchestration layer, tool adapters, FreeCAD bridge.
 - [MCP setup](../backend/MCP_SETUP.md) — active workbench MCP server and configuration.
-- [Legacy MCP runtime tools](../../legacy/aieng-freecad-mcp/docs/mcp_runtime_tools.md) — historical adapter tool contracts and limitations.
-- [Repo boundaries](../../docs/repo_boundaries.md) — ownership, designed coupling points, what must not cross.
+- [Active paths](../../docs/architecture/active_paths.md) — current component ownership within the single checkout.
 - [Mesh integration test](../backend/tests/INTEGRATION_MESH.md) — how to run real FreeCAD/Gmsh mesh generation, inspect ZIP artifacts.

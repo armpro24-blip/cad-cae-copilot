@@ -132,7 +132,7 @@ export function useWorkbenchApp() {
   const geometryVersion = projects.find((item) => item.id === selectedId)?.updated_at ?? null;
   const [timelineRefreshKey, setTimelineRefreshKey] = useState(0);
 
-  const { optimizationStudy, surrogateProposals, optimizationConvergence } = useOptimizationStudy({ selectedId, geometryVersion });
+  const { optimizationStudy, optimizationConvergence } = useOptimizationStudy({ selectedId, geometryVersion });
   const { editDiff } = useEditDiff({ selectedId, geometryVersion });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
@@ -570,7 +570,6 @@ export function useWorkbenchApp() {
     globalSettingsOpen,
     setGlobalSettingsOpen,
     optimizationStudy,
-    surrogateProposals,
     optimizationConvergence,
     editDiff,
     sizingSweepReport,

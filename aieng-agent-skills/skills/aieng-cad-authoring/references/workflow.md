@@ -64,7 +64,7 @@ Successful post-processing may generate:
 ### Disable post-processing
 
 ```bash
-aieng init-from-plan modeling_plan.json --out generated.aieng --backend freecad --no-postprocess
+aieng init-from-plan modeling_plan.json --out generated.aieng --backend <backend_id> --no-postprocess
 ```
 
 Use when only the base package is needed (CI smoke tests, fast iteration, debugging the backend layer).
@@ -72,7 +72,7 @@ Use when only the base package is needed (CI smoke tests, fast iteration, debugg
 ### Strict mode
 
 ```bash
-aieng init-from-plan modeling_plan.json --out generated.aieng --backend freecad --postprocess-strict
+aieng init-from-plan modeling_plan.json --out generated.aieng --backend <backend_id> --postprocess-strict
 ```
 
 Use when post-processing failure should be treated as a hard error rather than a non-fatal warning.

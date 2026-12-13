@@ -30,15 +30,3 @@ class TestDiscoverBackend:
     def test_invalid_module_raises_import_error(self) -> None:
         with pytest.raises(ImportError):
             discover_backend("aieng.nonexistent.module:FakeBackend")
-
-    def test_does_not_import_freecad_mcp(self) -> None:
-        """Ensure core discovery does not hard-import the FreeCAD adapter."""
-        import sys
-        freecad_mod = "aieng_freecad_mcp"
-        # The module may or may not be importable in this environment,
-        # but it must not appear in sys.modules as a side effect of discovery.
-        before = set(sys.modules.keys())
-        discover_backend("fake")
-        after = set(sys.modules.keys())
-        new_modules = after - before
-        assert not any(freecad_mod in m for m in new_modules)

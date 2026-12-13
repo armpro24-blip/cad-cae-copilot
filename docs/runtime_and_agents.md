@@ -5,8 +5,8 @@ checkout's `aieng-ui/backend/`; see [AGENTS.md](../AGENTS.md) and
 [MCP setup](../aieng-ui/backend/MCP_SETUP.md).
 
 This document describes the REST/runtime model and includes the older FreeCAD
-integration. References to `aieng_freecad_mcp` below mean the retained adapter at
-`legacy/aieng-freecad-mcp/`, not a separate repository to clone or install.
+integration. Its adapter, `aieng_freecad_mcp`, was removed in the 2026-12 trim
+(#579), so the FreeCAD sections below are historical.
 
 ---
 

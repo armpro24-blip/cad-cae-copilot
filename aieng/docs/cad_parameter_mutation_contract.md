@@ -19,8 +19,8 @@ The contract has three audiences:
 - The `.aieng` evidence layer, which validates the writeback structure and
   marks downstream evidence as stale.
 
-The legacy `aieng_freecad_mcp` adapter lives outside this core library, under
-[`legacy/aieng-freecad-mcp/`](../../legacy/aieng-freecad-mcp/) in the monorepo.
+The legacy `aieng_freecad_mcp` adapter lived outside this core library and was
+removed in the 2026-12 trim (#579).
 The contract — the schema and rules — lives here so
 all participants agree.
 

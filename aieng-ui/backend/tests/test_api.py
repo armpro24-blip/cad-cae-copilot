@@ -4295,8 +4295,6 @@ def test_import_aieng_file_uses_core_bridge_without_cad_provider(tmp_path: Path)
     write_json(settings.runtime_config_path, {
         "provider": "none",
         "aieng_root": str(settings.aieng_root),
-        "freecad_mcp_root": "",
-        "freecad_home": "",
         "topology_backend": "auto",
     })
     project = save_project(settings, default_project("bridge-import"))
@@ -4389,8 +4387,6 @@ def test_convert_asset_reports_unavailable_honestly_without_provider(monkeypatch
     write_json(settings.runtime_config_path, {
         "provider": "none",
         "aieng_root": str(settings.aieng_root),
-        "freecad_mcp_root": "",
-        "freecad_home": "",
         "topology_backend": "auto",
     })
     project = save_project(settings, default_project("no-preview-provider"))
@@ -4418,8 +4414,6 @@ def test_convert_asset_publishes_embedded_package_preview_without_provider(tmp_p
     write_json(settings.runtime_config_path, {
         "provider": "none",
         "aieng_root": str(settings.aieng_root),
-        "freecad_mcp_root": "",
-        "freecad_home": "",
         "topology_backend": "auto",
     })
     project = save_project(settings, default_project("package-preview"))
@@ -4537,6 +4531,19 @@ def test_aieng_convert_shape_ir_executes_and_publishes_glb(monkeypatch, tmp_path
         assert "geometry/preview.glb" in names
 
 
+def test_runtime_snapshot_names_a_saved_provider_that_no_longer_exists(tmp_path: Path) -> None:
+    """A config saved while FreeCAD was a provider must say so, not just stop previewing."""
+    from app.main import runtime_config_snapshot
+
+    settings = _make_patch_settings(tmp_path)
+    write_json(settings.runtime_config_path, {"provider": "freecad", "aieng_root": str(tmp_path)})
+    snapshot = runtime_config_snapshot(settings)
+
+    assert snapshot["probe"]["ready"] is False
+    assert "'freecad' is not available" in snapshot["probe"]["issues"][0]
+    assert "build123d" in snapshot["probe"]["issues"][0]
+
+
 def test_runtime_snapshot_probe_uses_frontend_compatible_fields(tmp_path: Path) -> None:
     from app.main import runtime_config_snapshot
 
@@ -4548,7 +4555,6 @@ def test_runtime_snapshot_probe_uses_frontend_compatible_fields(tmp_path: Path) 
     assert isinstance(snapshot["probe"]["ready"], bool)
     assert snapshot["probe"]["topology_backend_requested"] == "auto"
     assert snapshot["probe"]["topology_backend_resolved"] in {"mock", "occ"}
-    assert snapshot["probe"]["freecad_cmd_exists"] is False
     assert isinstance(snapshot["probe"]["build123d_available"], bool)
     assert isinstance(snapshot["probe"]["issues"], list)
 
@@ -11084,47 +11090,6 @@ def test_llm_test_endpoint_missing_config_returns_400(tmp_path: Path) -> None:
     assert resp.status_code == 400
 
 
-_REAL_FREECAD_STEP = _WORKSPACE_ROOT / "aieng_freecad_mcp" / "examples" / "parametric_bracket" / "freecad" / "source.step"
-
-
-def _resolve_freecad_cmd() -> Path | None:
-    """Find a usable FreeCADCmd executable for integration tests."""
-    # 1. Explicit env override
-    env_path = os.environ.get("FREECAD_CMD")
-    if env_path:
-        p = Path(env_path)
-        if p.exists():
-            return p
-    # 2. Common installation paths (Windows)
-    candidates = [
-        Path(r"C:\Program Files\FreeCAD 1.0\bin\FreeCADCmd.exe"),
-        Path(r"C:\Program Files\FreeCAD 0.21\bin\FreeCADCmd.exe"),
-        Path(r"C:\Program Files\FreeCAD\bin\FreeCADCmd.exe"),
-        Path.home() / "AppData" / "Local" / "Programs" / "FreeCAD" / "bin" / "FreeCADCmd.exe",
-    ]
-    for c in candidates:
-        if c.exists():
-            return c
-    # 3. PATH lookup
-    found = shutil.which("FreeCADCmd.exe") or shutil.which("FreeCADCmd")
-    if found:
-        return Path(found)
-    return None
-
-
-_FREECAD_CMD = _resolve_freecad_cmd()
-_REAL_FREECAD_AVAILABLE = (
-    os.environ.get("AIENG_TEST_REAL_FREECAD") == "1"
-    and _FREECAD_CMD is not None
-    and _FREECAD_CMD.exists()
-    and _REAL_FREECAD_STEP.exists()
-)
-
-
-@pytest.mark.skipif(
-    not _REAL_FREECAD_AVAILABLE,
-    reason="Set AIENG_TEST_REAL_FREECAD=1 and ensure FreeCADCmd is on PATH or FREECAD_CMD is set",
-)
 def _make_lifecycle_pkg(pkg_path: Path) -> str:
     """Create a .aieng package with CAE evidence artifacts for lifecycle tests.
 
@@ -11206,171 +11171,6 @@ def _setup_lifecycle_project(tmp_path: Path) -> tuple[TestClient, str, Path]:
     return client, project["id"], pkg_path
 
 
-_FULL_REAL_PIPELINE_AVAILABLE = (
-    _REAL_FREECAD_AVAILABLE and shutil.which("ccx") is not None
-)
-
-
-def _make_cube_step_via_freecad(
-    freecad_cmd: Path,
-    out_step: Path,
-    length: float = 10.0,
-    width: float = 1.0,
-    height: float = 1.0,
-) -> None:
-    """Generate a tiny cube STEP file using FreeCADCmd.
-
-    Used only by the doubly-gated real-pipeline test; never runs in CI.
-    """
-    import subprocess
-
-    out_step.parent.mkdir(parents=True, exist_ok=True)
-    macro_path = out_step.parent / "_make_cube_macro.py"
-    out_posix = out_step.as_posix()
-    macro_path.write_text(
-        f'''
-import FreeCAD, Part
-doc = FreeCAD.newDocument("cube")
-box = doc.addObject("Part::Box", "Box")
-box.Length = {length}
-box.Width = {width}
-box.Height = {height}
-doc.recompute()
-Part.export([box], "{out_posix}")
-print("CUBE_STEP_WRITTEN:" + "{out_posix}")
-''',
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        [str(freecad_cmd), str(macro_path)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    if not out_step.exists():
-        raise RuntimeError(
-            "FreeCADCmd cube generation produced no STEP file "
-            f"(exit {result.returncode}). stdout: {result.stdout!r} stderr: {result.stderr!r}"
-        )
-
-
-def _complete_solver_deck(mesh_inp_text: str) -> str:
-    """Turn a FreeCAD mesh-only .inp into a complete CalculiX static-step deck.
-
-    FreeCAD's ``FemMesh.write`` emits only ``*NODE`` and ``*ELEMENT`` blocks.
-    To drive ``ccx`` we need material, section, boundary, load, and output
-    requests. This helper:
-
-    - Reads every node coordinate.
-    - Picks the first volumetric element block (``C3D4/C3D8/C3D10/C3D20``)
-      and reuses its ``ELSET`` name for the ``*SOLID SECTION``.
-    - Builds a ``FIX`` nset from minimum-x nodes and a ``LOAD`` nset from
-      maximum-x nodes (within a 1e-3 relative tolerance).
-    - Appends ``*NSET``, ``*MATERIAL/*ELASTIC``, ``*SOLID SECTION``,
-      ``*STEP/*STATIC``, ``*BOUNDARY``, ``*CLOAD``, ``*NODE FILE``,
-      ``*EL FILE``, ``*END STEP``.
-
-    The tip load is distributed evenly across LOAD-nset nodes so total
-    applied force is independent of mesh density.
-    """
-    lines = mesh_inp_text.splitlines()
-    nodes: dict[int, tuple[float, float, float]] = {}
-    volumetric_elset: str | None = None
-
-    i = 0
-    while i < len(lines):
-        raw = lines[i]
-        stripped = raw.strip()
-        upper = stripped.upper()
-        is_node_header = (
-            upper.startswith("*NODE")
-            and not upper.startswith("*NODE FILE")
-            and not upper.startswith("*NODE PRINT")
-            and not upper.startswith("*NODE OUTPUT")
-        )
-        if is_node_header:
-            i += 1
-            while i < len(lines):
-                row = lines[i].strip()
-                if not row or row.startswith("*"):
-                    break
-                parts = [p.strip() for p in row.split(",")]
-                if len(parts) >= 4:
-                    try:
-                        node_id = int(parts[0])
-                        x = float(parts[1])
-                        y = float(parts[2])
-                        z = float(parts[3])
-                        nodes[node_id] = (x, y, z)
-                    except ValueError:
-                        pass
-                i += 1
-            continue
-        if upper.startswith("*ELEMENT") and volumetric_elset is None:
-            params: dict[str, str] = {}
-            for chunk in stripped.split(",")[1:]:
-                if "=" in chunk:
-                    k, v = chunk.split("=", 1)
-                    params[k.strip().upper()] = v.strip()
-            elem_type = params.get("TYPE", "").upper()
-            elset = params.get("ELSET", "")
-            if elem_type.startswith("C3D") and elset:
-                volumetric_elset = elset
-        i += 1
-
-    if not nodes:
-        raise ValueError("FreeCAD mesh .inp had no parseable *NODE entries")
-    if not volumetric_elset:
-        raise ValueError("FreeCAD mesh .inp had no volumetric (C3D*) *ELEMENT block")
-
-    xs = [coords[0] for coords in nodes.values()]
-    x_min, x_max = min(xs), max(xs)
-    tol = max((x_max - x_min) * 1e-3, 1e-6)
-    fix_ids = sorted(nid for nid, (x, _, _) in nodes.items() if abs(x - x_min) <= tol)
-    load_ids = sorted(nid for nid, (x, _, _) in nodes.items() if abs(x - x_max) <= tol)
-    if not fix_ids or not load_ids:
-        raise ValueError(
-            f"Degenerate NSETs from FreeCAD mesh: |FIX|={len(fix_ids)} |LOAD|={len(load_ids)}"
-        )
-
-    def _format_nset(name: str, ids: list[int]) -> str:
-        chunks = []
-        for k in range(0, len(ids), 16):
-            chunks.append(", ".join(str(i) for i in ids[k:k + 16]))
-        return f"*NSET, NSET={name}\n" + "\n".join(chunks)
-
-    per_node_load = -100.0 / len(load_ids)
-    addition = "\n".join([
-        "** --- AIENG real-pipeline smoke test deck completion ---",
-        _format_nset("FIX", fix_ids),
-        _format_nset("LOAD", load_ids),
-        "*MATERIAL, NAME=Steel",
-        "*ELASTIC",
-        "210000.0, 0.3",
-        f"*SOLID SECTION, ELSET={volumetric_elset}, MATERIAL=Steel",
-        "*STEP",
-        "*STATIC",
-        "*BOUNDARY",
-        "FIX, 1, 3, 0.0",
-        "*CLOAD",
-        f"LOAD, 2, {per_node_load:.6f}",
-        "*NODE FILE, NSET=LOAD",
-        "U",
-        "*EL FILE",
-        "S",
-        "*END STEP",
-        "",
-    ])
-    return mesh_inp_text.rstrip() + "\n" + addition
-
-
-@pytest.mark.skipif(
-    not _FULL_REAL_PIPELINE_AVAILABLE,
-    reason=(
-        "Requires AIENG_TEST_REAL_FREECAD=1, FreeCADCmd, AND ccx on host — "
-        "skipping full real pipeline."
-    ),
-)
 def _make_copilot_loop_fixture_package(pkg_path: Path) -> None:
     """Fixture with recommendations + executable parameter contract."""
     pkg_path.parent.mkdir(parents=True, exist_ok=True)
@@ -13990,8 +13790,8 @@ def test_design_study_summary_endpoint_returns_readonly_artifact_envelope(tmp_pa
     assert data["available_artifacts"] == ["convergence", "ranking", "recommendation"]
     assert data["artifacts"]["ranking"]["path"] == "analysis/design_study_candidate_ranking.json"
     assert data["artifacts"]["ranking"]["report"]["best_candidate_id"] == "c1"
-    assert data["artifacts"]["surrogate"]["available"] is False
-    assert data["artifacts"]["surrogate"]["reason"] == "not_found"
+    assert data["artifacts"]["report"]["available"] is False
+    assert data["artifacts"]["report"]["reason"] == "not_found"
     assert "does not mean a candidate was accepted" in data["honesty"]
 
 
