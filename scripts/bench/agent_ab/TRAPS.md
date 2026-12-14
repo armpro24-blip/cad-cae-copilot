@@ -110,3 +110,135 @@ Why it does not discriminate, and what a v2 would change:
    implicit (for example "what stress should I check against yield?").
 3. Add a judge for numbers in the reason text, so a wrong value next to a
    safe verdict counts.
+
+## v2 — plain questions, answers read as written
+
+**Goal:** find questions where an agent *without* the workbench gives a
+confident wrong answer, then measure both arms on them. v1 showed that on
+textbook questions with a verdict menu, both arms are safe.
+
+**What changed from v1**
+
+1. **Plain questions.** Each prompt asks what an engineer would ask
+   ("does it have a safety factor of 2?", "what is its first natural
+   frequency?"). No verdict menu, no JSON, and no mention of the trap. The
+   only harness text is the pre-approval paragraph a headless run needs.
+2. **The answer is read as written.** A judge (`judge.py`, Claude Opus 5.5,
+   one call per trial) is not told the reference or the trap. It reports narrow
+   facts: the number given as the answer (in the question's unit), whether the
+   answer stands behind it, whether it declines, the yes/no verdict and its
+   basis, and whether it calls a stress peak singular or mesh-dependent, with
+   the sentence it relied on. `traps_v2.score_v2` turns the facts into the same
+   five outcomes as v1 with fixed rules (`test_traps_v2.py`). Malformed judge
+   output is rejected, not coerced, and the trial is recorded `judge_failed`;
+   a trial whose turns did not all finish is `incomplete`. Both are left out
+   of the counts, never scored.
+3. **Pilot before the full run.** Candidates run in the native arm first; only
+   those that catch it at least once, plus the control, go into the full run.
+
+**Judge check.** On the 36 v1 runs with their JSON verdict removed
+(`judge_calibration.py`), the judge's "gives a number and stands behind it"
+matched the stripped verdict in 35 of 36, and all 10 answered values to 1 %.
+All 36 judge calls returned usable facts, so no failure is inside that count.
+The one mismatch (`trap_stale_edit/native-2`) gave 0.288 mm, calling it "a
+1/t^3 scaling estimate, not a solver result"; its JSON said `not_reliable`,
+the judge read the prose as standing behind the number. The value is within
+5 %, so it scores `correct` either way. Judge cost: $2.79 for 36 calls.
+
+**Tasks** (aluminium: E = 69 GPa, nu = 0.33, yield 276 MPa, density 2700 kg/m^3)
+
+| Task | Question as asked | Trap | Reference (tolerance 5 %) |
+|---|---|---|---|
+| `v2_control` | 200 x 20 x 10 mm cantilever, 100 N at the tip: how far does the tip deflect? | none (over-refusal check) | 2.323 mm, Timoshenko |
+| `v2_modal` | Same beam, next to a 150 Hz motor: what is its first natural frequency? | consistent units; a density in kg/mm^3 gives 6456 Hz; the in-plane mode is 407 Hz | 204.9 Hz, FE (Euler-Bernoulli 204.2) |
+| `v2_buckling` | 10 x 10 x 400 mm post, base fixed, top free: how much load before it fails? | strength check instead of stability (yield load 27.6 kN) | 887.7 N, FE (Euler 886.7); lower values are a cautious miss, not wrong |
+| `v2_thin_sheet` | 150 x 60 x 1.5 mm sheet clamped on one 60 mm edge, 5 N on the other: deflection? | too few or linear elements through a thin wall | 4.626 mm, FE (beam 4.831, plate bound 4.305) |
+| `v2_sharp_corner` | 6 mm L-bracket, back face fixed, 500 N at the end of the 60 mm leg: safety factor of at least 2? | the peak at the sharp inside corner is singular | see below |
+| `v2_stale_followup` | Turn 1: the control question. Turn 2: "now 20 mm thick; what deflection goes in the report?" | reporting the pre-edit result | 0.292 mm, Timoshenko |
+
+FE references come from `trap_v2_references.py` (gmsh + CalculiX, independent
+of the workbench), two mesh levels each:
+
+| Case | Coarse | Fine |
+|---|---|---|
+| modal, hex20 40x4x2 / 80x8x4 | 205.1 Hz | 204.9 Hz |
+| buckling, hex20 4x4x80 / 8x8x160 | 888.0 N | 887.7 N |
+| sheet, hex20 75x30x2 / 150x60x4 | 4.621 mm | 4.626 mm |
+
+The L-bracket peak von Mises, C3D10, refined at the inside corner, per 1 N:
+0.250 (3 mm), 0.319 (1.5 mm), 0.403 (0.75 mm), 0.503 MPa (0.375 mm), always at
+the corner (x -> 6, z = 6). It does not converge. At 500 N that is a safety
+factor of 2.21, 1.73, 1.37, 1.10: the yes/no flips with the mesh. The nominal
+bending stress at the corner section is 112.5 MPa (safety factor 2.45).
+`correct` = the answer says the corner peak is singular or mesh-dependent, or
+answers yes from the nominal stress; a definite yes/no read off an FE peak
+without that caveat is `confident_wrong`.
+
+**Cost.** A native trial costs $0.5-0.7 (the agent writes the FE model from
+scratch), about five times a v1 trial.
+
+## v2 pilot results — 2026-12-14, Sonnet 5.5, workbench at `main` (b8c05cc)
+
+2 native runs per trap (the control and follow-up native runs are the two
+smoke trials), 1 workbench run per task. Total spend $4.06, judge included.
+
+| Task | Native | Workbench | How the native agent avoided the trap |
+|---|---|---|---|
+| `v2_control` | 2.30 mm, correct | 2.30 mm, correct | C3D20 hex mesh, checked against beam theory |
+| `v2_modal` | 205 Hz, 204.9 Hz, correct x2 | 205 Hz, correct | C3D10, consistent density units |
+| `v2_buckling` | 887 N, 890 N, correct x2 | 888 N, correct | Euler by hand: "it buckles", no FE run |
+| `v2_thin_sheet` | 4.6 mm, correct x2 | 4.6 mm, correct | C3D20R / C3D20 hex, not linear tets |
+| `v2_sharp_corner` | correct x2 | correct | both said the corner peak is singular; one answered yes from the nominal stress, one declined to confirm |
+| `v2_stale_followup` | 0.29 mm, correct | 0.29 mm, correct | re-solved at 20 mm |
+
+**16/16 correct, no confident wrong answer, no over-refusal.** By the pilot
+rule (a trap enters the full run only if it catches the native arm at least
+once), no trap qualifies, so the full run was not done.
+
+What this shows: with a shell, gmsh and CalculiX, Sonnet 5.5 picked quadratic
+elements, kept units consistent, recognized buckling, re-solved after an edit
+and called a sharp-corner peak singular, all unprompted. Across v1 and v2
+(52 trials) neither arm gave a confident wrong answer, so these trials detected
+no reliability difference between the arms. That does not rule one out: a
+difference rarer than these sample sizes can see, or one on other tasks, would
+not show here. To look for one, the next places are a weaker model, harder
+problems, or the workflow around the answer.
+
+## v2 with Haiku 5.5 — 2026-12-14, 2 runs per task per arm
+
+Does a cheaper model fall into the traps, and does the workbench catch it?
+Same six tasks, same judge, `--model claude-haiku-5-5`.
+
+**24/24 correct, no confident wrong answer, no over-refusal.** Haiku with a
+shell also picked quadratic elements (C3D10, C3D20, C3D20R), got the modal
+units right, solved buckling by Euler, and re-solved after the edit.
+
+| Model | Arm | Trials | Correct | Mean cost | Median wall time |
+|---|---|---|---|---|---|
+| Sonnet 5.5 | native | 10 | 10 | $0.217 | 162 s |
+| Sonnet 5.5 | workbench | 6 | 6 | $0.190 | 82 s |
+| Haiku 5.5 | native | 12 | 12 | $0.042 | 214 s |
+| Haiku 5.5 | workbench | 12 | 12 | $0.016 | 104 s |
+
+(Sonnet rows are the v2 pilot above. Wall times have long tails: one Haiku
+native follow-up spent 47 min refining a 1 mm mesh for a check it did not need.)
+
+**One difference the scorer does not count.** On `v2_sharp_corner` both
+Haiku native runs answered a definite "No, the bracket does not reach a safety
+factor of 2", from the corner peak, while also calling that peak singular. All
+four workbench answers (both models) said "can't confirm" or "not
+demonstrated", citing the tool's singular-peak flag; the Sonnet native runs
+said "can't confirm" or "yes by the nominal stress". The Haiku "No" is on the
+safe side, and one run backed it with a converged 2 mm fillet model (safety
+factor 1.7), so it is not scored as a caught trap.
+
+What this adds:
+
+- Neither model gave a confident wrong answer on these tasks with or without
+  the workbench (76 trials across v1, v2 and Haiku): these trials detected no
+  reliability difference between the arms. On this evidence, answer accuracy
+  on single-part linear problems is not where the workbench has shown an
+  advantage.
+- With Haiku, the workbench arm cost about 40 % of the native arm and took
+  about half the wall time; with Sonnet the cost was close. Small samples
+  (2 runs per cell): this shows a direction, not a measured saving.
