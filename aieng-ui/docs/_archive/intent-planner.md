@@ -1,5 +1,7 @@
 # Natural Language Intent Planner (v0.35.1)
 
+> **Historical:** describes the intent planner and its observation loop (`/api/intent-planner/*`), removed in the 2026-12 trim (#579). Nothing called those routes after the MCP-first cutover; `cad_observation.observe_cad_state` survives and feeds `aieng.agent_context`. See git history.
+
 Status: **Implemented (heuristic v1)** · MVP · 2026-05-20 ·
 extended by [Agent Observation Loop (v0.35.2)](./agent-observation-loop.md).
 
@@ -30,7 +32,7 @@ spite of them.
 - Four `engineering_template.*` operations are now registered as
   runtime tools (preview / save_draft / adopt_targets / generate_cad_fixture),
   reusing the existing module functions in
-  [`engineering_templates.py`](../backend/app/engineering_templates.py).
+  [`engineering_templates.py`](../../backend/app/engineering_templates.py).
 - One frontend panel `IntentPlannerCard` mounted as the `pilot` tab in
   the control pane. Renders the plan, the constraints, the missing
   information, the assumptions, the evidence scope, the refusals, and
@@ -164,7 +166,7 @@ through the same runtime gate.
 ## Verification
 
 - Backend: 6 new tests in
-  [`tests/test_intent_planner.py`](../backend/tests/test_intent_planner.py)
+  `tests/test_intent_planner.py`
   cover the four required demos (complete cantilever / incomplete
   drone arm / premature solver / approval-required action cannot
   execute silently) plus two negative cases. Full suite remains
@@ -176,22 +178,22 @@ through the same runtime gate.
 
 ### New
 
-- [`backend/app/intent_planner.py`](../backend/app/intent_planner.py)
-- [`backend/tests/test_intent_planner.py`](../backend/tests/test_intent_planner.py)
-- [`frontend/src/components/panels/IntentPlannerCard.tsx`](../frontend/src/components/panels/IntentPlannerCard.tsx)
+- `backend/app/intent_planner.py`
+- `backend/tests/test_intent_planner.py`
+- `frontend/src/components/panels/IntentPlannerCard.tsx`
 - [`docs/intent-planner.md`](./intent-planner.md) (this file)
 
 ### Edited
 
-- [`backend/app/app_factory.py`](../backend/app/app_factory.py) — registers four
+- [`backend/app/app_factory.py`](../../backend/app/app_factory.py) — registers four
   `engineering_template.*` runtime tools; adds the two intent-planner endpoints.
-- [`frontend/src/types.ts`](../frontend/src/types.ts) — `IntentPlan`,
+- [`frontend/src/types.ts`](../../frontend/src/types.ts) — `IntentPlan`,
   `IntentAction`, `IntentActionMode`, `IntentActionExecuteResponse`.
-- [`frontend/src/api.ts`](../frontend/src/api.ts) — `planIntent`,
+- [`frontend/src/api.ts`](../../frontend/src/api.ts) — `planIntent`,
   `executeIntentAction`.
-- [`frontend/src/appConstants.ts`](../frontend/src/appConstants.ts),
-  [`frontend/src/appTypes.ts`](../frontend/src/appTypes.ts) — new `pilot`
+- [`frontend/src/appConstants.ts`](../../frontend/src/appConstants.ts),
+  [`frontend/src/appTypes.ts`](../../frontend/src/appTypes.ts) — new `pilot`
   control-pane tab.
-- [`frontend/src/App.tsx`](../frontend/src/App.tsx) — mounts the panel.
-- [`frontend/src/style.css`](../frontend/src/style.css) — pilot-panel
+- [`frontend/src/App.tsx`](../../frontend/src/App.tsx) — mounts the panel.
+- [`frontend/src/style.css`](../../frontend/src/style.css) — pilot-panel
   styles.

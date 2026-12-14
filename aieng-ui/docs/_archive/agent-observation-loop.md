@@ -1,8 +1,10 @@
 # Agent Observation Loop (v0.35.2)
 
+> **Historical:** describes the intent planner and its observation loop (`/api/intent-planner/*`), removed in the 2026-12 trim (#579). Nothing called those routes after the MCP-first cutover; `cad_observation.observe_cad_state` survives and feeds `aieng.agent_context`. See git history.
+
 Status: **Implemented (heuristic v1)** · MVP · 2026-05-20 ·
 extended by [CAD Observation v1 (v0.36)](./cad-observation.md) and the
-[AIENG-wrapped FreeCAD MCP Pilot (v0.37)](./freecad-mcp-wrapper.md),
+AIENG-wrapped FreeCAD MCP Pilot (v0.37),
 which contribute ingest / inspect / register actions to the loop without
 introducing new approval paths.
 
@@ -151,7 +153,7 @@ Recommendations are *advice*. They never start an action by themselves.
 
 ## Frontend integration
 
-[`IntentPlannerCard.tsx`](../frontend/src/components/panels/IntentPlannerCard.tsx)
+`IntentPlannerCard.tsx`
 now stores an `observation` per action under the existing `runStateById`
 map. After approve / reject, the panel calls `/api/intent-planner/observe`
 and updates the card in place. The observation block renders
@@ -204,7 +206,7 @@ constrains, and explains every step.
 ## Verification
 
 - Backend: 7 new tests in
-  [`tests/test_agent_observation.py`](../backend/tests/test_agent_observation.py)
+  `tests/test_agent_observation.py`
   cover the seven required cases from the v0.35.2 brief plus a payload
   validation test. Full backend suite green at **626 passed / 3 skipped**.
 - Frontend: `npm run build` passes. Manual flow:
@@ -221,22 +223,22 @@ constrains, and explains every step.
 
 ### New
 
-- [`backend/app/agent_observation.py`](../backend/app/agent_observation.py)
-- [`backend/tests/test_agent_observation.py`](../backend/tests/test_agent_observation.py)
+- `backend/app/agent_observation.py`
+- `backend/tests/test_agent_observation.py`
 - [`docs/agent-observation-loop.md`](./agent-observation-loop.md) (this file)
 
 ### Edited
 
-- [`backend/app/app_factory.py`](../backend/app/app_factory.py) — execute
+- [`backend/app/app_factory.py`](../../backend/app/app_factory.py) — execute
   endpoint now returns `observation`; new
   `POST /api/intent-planner/observe` endpoint.
-- [`frontend/src/types.ts`](../frontend/src/types.ts) — `IntentObservation`,
+- [`frontend/src/types.ts`](../../frontend/src/types.ts) — `IntentObservation`,
   `IntentObservationStatus`, `IntentObservationRecommendation`, etc.
-- [`frontend/src/api.ts`](../frontend/src/api.ts) — `observeIntentAction`
+- [`frontend/src/api.ts`](../../frontend/src/api.ts) — `observeIntentAction`
   client; updated `executeIntentAction` response type.
-- [`frontend/src/components/panels/IntentPlannerCard.tsx`](../frontend/src/components/panels/IntentPlannerCard.tsx)
+- `frontend/src/components/panels/IntentPlannerCard.tsx`
   — observation rendering, approve/reject refresh.
-- [`frontend/src/style.css`](../frontend/src/style.css) — observation
+- [`frontend/src/style.css`](../../frontend/src/style.css) — observation
   block styles.
 - [`docs/intent-planner.md`](./intent-planner.md) — cross-link.
-- [`docs/technical-roadmap.md`](./technical-roadmap.md) — v0.35.2 row.
+- [`docs/technical-roadmap.md`](../technical-roadmap.md) — v0.35.2 row.

@@ -1,10 +1,8 @@
 """CAD Observation v1 (v0.36).
 
-After an :mod:`intent_planner` action touches CAD-related package state
-(today: ``engineering_template.generate_cad_fixture``; tomorrow: any
-``cad.source.*`` action that writes geometry), the Pilot
-Console consumer needs to know what the CAD state actually *is* — not
-what the runtime *claimed* it wrote.
+An agent reading a project's context needs to know what the CAD state
+actually *is* — not what a runtime step *claimed* it wrote.
+:mod:`agent_context` attaches this observation to the agent context.
 
 This module is a pure, read-only observer over the existing
 ``.aieng`` package. It never executes CAD and never trusts a single
@@ -26,12 +24,6 @@ Honesty rules (enforced by ``observe_cad_state``):
     can plug in.
   * Mesh readiness, watertightness, solver readiness, and physical
     correctness are never claimed from metadata.
-
-The observation is intentionally consumed by
-:mod:`agent_observation` and attached to ``IntentObservation`` for
-CAD-related actions only. Use :func:`is_cad_related_action` to gate
-that integration; the helper is conservative — when in doubt, do not
-attach a CAD observation.
 """
 
 from __future__ import annotations
@@ -146,43 +138,6 @@ def _summarize_last_edit_diff(payload: Any) -> dict[str, Any] | None:
         "introduced_finding_count": introduced,
         "needs_attention": needs_attention,
     }
-
-
-# ── CAD-related action gate ──────────────────────────────────────────────────
-
-
-_CAD_RELATED_TOOL_NAMES = frozenset({
-    "engineering_template.generate_cad_fixture",
-})
-
-
-def is_cad_related_action(action: dict[str, Any] | None) -> bool:
-    """Return ``True`` when the IntentAction merits a CAD observation.
-
-    Accepts ``None`` defensively so callers can chain
-    ``cad_observation.is_cad_related_action(intent_planner.find_action(...))``.
-
-    Future ``cad.source.*`` tools are matched by prefix
-    so new families do not require a code change here.
-    """
-    if not isinstance(action, dict):
-        return False
-    tool_name = str(action.get("tool_name") or "")
-    if tool_name in _CAD_RELATED_TOOL_NAMES:
-        return True
-    if tool_name.startswith("cad.source."):
-        return True
-    # Allow callers to hint via the expected_artifacts field. Any
-    # artifact under geometry/ or anything explicitly tagged as CAD
-    # promotes the action to CAD-related.
-    expected = action.get("expected_artifacts")
-    if isinstance(expected, list):
-        for artifact in expected:
-            if not isinstance(artifact, str):
-                continue
-            if artifact.startswith("geometry/") or "cad" in artifact.lower():
-                return True
-    return False
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -784,6 +739,5 @@ __all__ = [
     "CadObservationStatus",
     "SCHEMA_VERSION",
     "cad_specific_recommendations",
-    "is_cad_related_action",
     "observe_cad_state",
 ]
