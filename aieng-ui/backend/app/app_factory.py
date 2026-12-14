@@ -19,7 +19,6 @@ from .routers.cad_live import register_cad_live_routes
 from .routers.catalog import register_catalog_routes
 from .routers.discovery import register_discovery_routes
 from .routers.evidence import register_evidence_routes
-from .routers.intent_planner import register_intent_planner_routes
 from .routers.project_analysis import register_project_analysis_routes
 from .routers.project_chat import register_project_chat_routes
 from .routers.project_workflows import register_project_workflow_routes
@@ -75,7 +74,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         autopilot_run_response=app_context.autopilot_run_response,
         publish_agent_event=app_context.publish_agent_event,
     )
-    register_intent_planner_routes(app, active_settings=active_settings)
 
     tool_handlers = register_runtime_tools(active_settings=active_settings, app_context=app_context)
     register_project_workflow_routes(

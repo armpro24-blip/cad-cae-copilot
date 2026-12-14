@@ -27,7 +27,6 @@ def test_app_factory_remains_a_lightweight_composition_layer() -> None:
         "register_cad_live_routes",
         "register_discovery_routes",
         "register_evidence_routes",
-        "register_intent_planner_routes",
         "register_project_analysis_routes",
         "register_project_chat_routes",
         "register_project_workflow_routes",

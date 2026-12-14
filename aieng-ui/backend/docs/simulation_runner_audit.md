@@ -73,7 +73,6 @@ Relevant existing coverage:
 
 - `tests/test_simulation_runner.py`
 - `tests/test_simulation_stream.py`
-- `tests/test_agent_observation.py`
 
 Added/updated for #365:
 

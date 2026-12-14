@@ -1,14 +1,12 @@
 """Tests for CAD Observation v1 (v0.36).
 
-Covers the five required cases:
+Covers:
 
   1. No CAD artifact → status=missing, evidence_level=none, no false claims.
   2. Metadata-only CAD fixture → status=metadata_only, evidence_level=metadata.
-  3. IntentObservation after generate_cad_fixture includes CADObservation
-     and recommends real CAD geometry / inspection.
-  4. Metadata-only observation does not claim meshability, watertightness,
+  3. Metadata-only observation does not claim meshability, watertightness,
      solver readiness, or physical correctness.
-  5. Future-compatible: a live_cad_snapshot artifact lifts the evidence
+  4. Future-compatible: a live_cad_snapshot artifact lifts the evidence
      level without requiring FreeCAD execution.
 """
 
@@ -19,11 +17,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi.testclient import TestClient
-
-from app.app_factory import create_app
 from app.cad_observation import (
-    is_cad_related_action,
     observe_cad_state,
 )
 from app.config import Settings
@@ -121,29 +115,6 @@ _DEFAULT_LIVE_SNAPSHOT = {
 }
 
 
-CANTILEVER_REQUEST = (
-    "I want to design a lightweight cantilever beam made of aluminum alloy, "
-    "length 200 mm, end load 1000 N, max stress below 180 MPa, max "
-    "displacement below 5 mm. Help me prepare the first modeling and simulation steps."
-)
-
-
-def _plan(client: TestClient, project_id: str, message: str = CANTILEVER_REQUEST) -> dict[str, Any]:
-    resp = client.post(
-        "/api/intent-planner/plan",
-        json={"message": message, "project_id": project_id},
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()
-
-
-def _find_action(plan: dict[str, Any], tool_name: str) -> dict[str, Any] | None:
-    for action in plan.get("actions") or []:
-        if action.get("tool_name") == tool_name:
-            return action
-    return None
-
-
 # ── 1: no CAD artifact ───────────────────────────────────────────────────────
 
 
@@ -173,54 +144,6 @@ def test_observation_when_no_cad_artifact_is_missing(tmp_path: Path) -> None:
 
 
 # ── 2: metadata-only CAD fixture ─────────────────────────────────────────────
-
-
-def test_intent_observation_after_generate_cad_fixture_includes_cad_observation(
-    tmp_path: Path,
-) -> None:
-    settings = _make_settings(tmp_path)
-    client = TestClient(create_app(settings))
-    project_id, pkg = _make_project(settings, "cad-obs-integration", "p.aieng")
-    _make_minimal_package(pkg)
-
-    plan = _plan(client, project_id)
-    fixture_action = _find_action(plan, "engineering_template.generate_cad_fixture")
-    assert fixture_action is not None
-    assert is_cad_related_action(fixture_action) is True
-
-    # Submit (approval-required).
-    submit = client.post(
-        f"/api/intent-planner/actions/{fixture_action['id']}/execute",
-        json={"plan": plan},
-    )
-    assert submit.status_code == 200, submit.text
-    run_id = submit.json()["run"]["run_id"]
-
-    # Approve and recompute observation.
-    approve = client.post(f"/api/runtime/runs/{run_id}/approve")
-    assert approve.status_code == 200, approve.text
-    observe = client.post(
-        "/api/intent-planner/observe",
-        json={"plan": plan, "action_id": fixture_action["id"], "run_id": run_id},
-    )
-    assert observe.status_code == 200, observe.text
-    intent_obs = observe.json()["observation"]
-
-    assert intent_obs["status"] == "approved_executed"
-    cad_obs = intent_obs.get("cad_observation")
-    assert isinstance(cad_obs, dict)
-    # The fixture is now on disk → metadata-only state.
-    assert cad_obs["status"] == "metadata_only"
-    assert cad_obs["geometry_evidence_level"] == "metadata"
-    assert "geometry/template_cad_fixture.json" in cad_obs["source_artifacts"]
-
-    # IntentObservation next_recommended_actions surfaces a CAD step.
-    refs = {r.get("reference") for r in intent_obs["next_recommended_actions"]}
-    assert (
-        "cad.export_step" in refs
-        or "cad.inspect_geometry" in refs
-        or "engineering_template.generate_cad_fixture" in refs
-    )
 
 
 # ── 4: metadata-only must not claim physical correctness ─────────────────────
@@ -256,9 +179,6 @@ def test_invalid_fixture_json_surfaces_as_invalid(tmp_path: Path) -> None:
     # And no false readiness claims.
     hints = obs["cae_readiness_hints"]
     assert hints["mesh_evidence"] is False
-
-
-# ── extra: is_cad_related_action gate ────────────────────────────────────────
 
 
 

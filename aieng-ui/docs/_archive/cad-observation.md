@@ -1,7 +1,9 @@
 # CAD Observation v1 (v0.36)
 
+> **Historical:** describes the intent planner and its observation loop (`/api/intent-planner/*`), removed in the 2026-12 trim (#579). Nothing called those routes after the MCP-first cutover; `cad_observation.observe_cad_state` survives and feeds `aieng.agent_context`. See git history.
+
 Status: **Implemented (read-only v1)** · MVP · 2026-05-20 ·
-extended by [AIENG-wrapped FreeCAD MCP Pilot (v0.37)](./freecad-mcp-wrapper.md),
+extended by AIENG-wrapped FreeCAD MCP Pilot (v0.37),
 which ingests FreeCAD/MCP snapshots and exported-geometry registrations
 that this observer reads.
 
@@ -152,7 +154,7 @@ a CAD-specific block under `cad_observation.next_recommended_actions`.
 
 ## Frontend integration
 
-[`IntentPlannerCard`](../frontend/src/components/panels/IntentPlannerCard.tsx)
+`IntentPlannerCard`
 now renders a `CadObservationBlock` whenever an
 `IntentObservation.cad_observation` is present. It surfaces status,
 evidence level, source artifacts, known parameters/geometry/material,
@@ -199,7 +201,7 @@ auto-execution — the user still picks each next step manually.
 ## Verification
 
 - Backend: 8 new tests in
-  [`tests/test_cad_observation.py`](../backend/tests/test_cad_observation.py)
+  [`tests/test_cad_observation.py`](../../backend/tests/test_cad_observation.py)
   cover the five required cases plus an exported-geometry path, an
   invalid-fixture path, and the `is_cad_related_action` gate. Full
   backend suite green at **634 passed / 3 skipped**.
@@ -215,26 +217,26 @@ auto-execution — the user still picks each next step manually.
 
 ### New
 
-- [`backend/app/cad_observation.py`](../backend/app/cad_observation.py)
-- [`backend/tests/test_cad_observation.py`](../backend/tests/test_cad_observation.py)
+- [`backend/app/cad_observation.py`](../../backend/app/cad_observation.py)
+- [`backend/tests/test_cad_observation.py`](../../backend/tests/test_cad_observation.py)
 - [`docs/cad-observation.md`](./cad-observation.md) (this file)
 
 ### Edited
 
-- [`backend/app/agent_observation.py`](../backend/app/agent_observation.py)
+- `backend/app/agent_observation.py`
   — accepts an optional `cad_observation` parameter, merges its
   warnings and recommendations into the IntentObservation.
-- [`backend/app/app_factory.py`](../backend/app/app_factory.py) — both
+- [`backend/app/app_factory.py`](../../backend/app/app_factory.py) — both
   `execute_intent_action` and `observe_intent_action` build a CAD
   observation for CAD-related actions and pass it into
   `build_observation`.
-- [`frontend/src/types.ts`](../frontend/src/types.ts) — `CadObservation`,
+- [`frontend/src/types.ts`](../../frontend/src/types.ts) — `CadObservation`,
   `CadObservationStatus`, `CadGeometryEvidenceLevel`, etc.; added
   `cad_observation` to `IntentObservation`.
-- [`frontend/src/components/panels/IntentPlannerCard.tsx`](../frontend/src/components/panels/IntentPlannerCard.tsx)
+- `frontend/src/components/panels/IntentPlannerCard.tsx`
   — `CadObservationBlock`.
-- [`frontend/src/style.css`](../frontend/src/style.css) — CAD
+- [`frontend/src/style.css`](../../frontend/src/style.css) — CAD
   observation styling.
 - [`docs/agent-observation-loop.md`](./agent-observation-loop.md) —
   cross-link.
-- [`docs/technical-roadmap.md`](./technical-roadmap.md) — new v0.36 row.
+- [`docs/technical-roadmap.md`](../technical-roadmap.md) — new v0.36 row.
