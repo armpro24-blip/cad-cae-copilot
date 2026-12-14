@@ -1,5 +1,7 @@
 # AIENG Demo Release Walkthrough (v0.26)
 
+> **Historical:** describes the Copilot Loop UI and its demo, removed in the 2026-12 trim (#579). The loop routes and modules are gone; see git history.
+
 A 5-minute walkthrough of the AIENG Decision Review Workbench. Targeted
 at a new reviewer or external observer who has not used the workbench
 before.

@@ -24,7 +24,7 @@ from fastapi import HTTPException
 
 from .config import Settings
 from .package_inspection import PackageReadCache
-from .copilot_loop import _resolve_package
+from .project_io import require_project_package as _resolve_package
 from .project_io import write_artifact_to_package
 
 _COMPUTED_METRICS_PATH = "results/computed_metrics.json"

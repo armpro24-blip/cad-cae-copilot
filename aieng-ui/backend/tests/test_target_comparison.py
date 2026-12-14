@@ -187,52 +187,6 @@ def test_project_health_surfaces_target_comparison_summary(tmp_path: Path) -> No
     assert any("stress: pass" in detail for detail in check["details"])
 
 
-def test_copilot_report_and_export_include_target_comparison_block() -> None:
-    from app import copilot_loop
-
-    comparison = {
-        "present": True,
-        "summary": {"total": 1, "pass": 1, "fail": 0, "unknown": 0, "not_evaluated": 0},
-        "items": [
-            {
-                "target_id": "stress",
-                "status": "pass",
-                "reason_code": "passed_threshold",
-                "actual": {"value": 187.4, "unit": "MPa"},
-                "expected": {"comparator": "<=", "threshold": 200},
-            }
-        ],
-    }
-    loop = {
-        "loop_id": "loop_001",
-        "project_id": "proj",
-        "package_path": "test.aieng",
-        "strictness": "default",
-        "status": "completed",
-        "steps": [],
-        "context": {"after": {"design_target_comparisons": comparison}},
-    }
-
-    report = copilot_loop._build_loop_report(loop)
-    assert "## Design target comparison" in report["markdown"]
-    assert "`stress`" in report["markdown"]
-
-    summary = copilot_loop._build_loop_summary(loop)
-    export = copilot_loop._build_review_markdown(
-        project_id="proj",
-        loops=[loop],
-        summaries=[summary],
-        include_reports=False,
-        include_diff=False,
-        include_highlights=True,
-        diff_payload=None,
-        report_texts=[None],
-        warnings_collected=[],
-    )
-    assert "### Design target comparison" in export
-    assert "`passed_threshold`" in export
-
-
 def test_acceptance_verdict_lists_only_what_did_not_pass(monkeypatch) -> None:
     """The verdict cae.extract_solver_results returns: summary + the failures only."""
     from app import target_comparison

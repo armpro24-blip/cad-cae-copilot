@@ -28,8 +28,8 @@ run_step() {
   fi
 }
 
-# Mandatory: smoke-check tests
-run_step "Backend smoke-check tests" "${BACKEND_ROOT}" python -m pytest -q -k "smoke_check"
+# Mandatory: the MCP tool surface and agent guides an agent depends on
+run_step "Backend MCP surface tests" "${BACKEND_ROOT}" python -m pytest -q tests/test_mcp_server.py tests/test_agent_guides.py
 
 # Optional: full backend tests
 if [[ "${1:-}" == "--full" ]]; then

@@ -1,5 +1,7 @@
 # Copilot Loop Demo Scenario — Bracket lightweighting decision review
 
+> **Historical:** describes the Copilot Loop UI and its demo, removed in the 2026-12 trim (#579). The loop routes and modules are gone; see git history.
+
 A 5-minute walkthrough of the AIENG Decision Review Workbench using a
 deterministic demo project. No real FreeCAD/Gmsh/CalculiX is required.
 

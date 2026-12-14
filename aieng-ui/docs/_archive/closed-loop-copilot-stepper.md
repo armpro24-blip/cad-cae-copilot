@@ -1,5 +1,7 @@
 # Closed-loop Copilot Stepper
 
+> **Historical:** describes the Copilot Loop UI and its demo, removed in the 2026-12 trim (#579). The loop routes and modules are gone; see git history.
+
 The Closed-loop Copilot Stepper turns existing AIENG capabilities into a
 reviewable CAD/CAE workflow inside the web workbench.
 
