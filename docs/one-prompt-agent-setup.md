@@ -25,7 +25,6 @@ clients, production certification, or automatic solver execution.
 
 Optional:
 
-- VS Code extension / VSIX installed for editor-native preview and approval.
 - A clean workspace where the agent can record the evidence packet.
 
 ## Copy-paste prompt
@@ -142,6 +141,5 @@ real client-side evidence.
 
 ## Related docs
 
-- [MCP-first VS Code workflow](mcp-first-vscode-workflow.md)
 - [MCP setup by client](../aieng-ui/backend/MCP_SETUP.md)
 - [MCP client compatibility matrix](../aieng-ui/backend/docs/mcp_client_compatibility.md)

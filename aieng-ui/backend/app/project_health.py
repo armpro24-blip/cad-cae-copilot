@@ -1,6 +1,6 @@
 """Read-only project health check for the AIENG Decision Review Workbench.
 
-Inspects a project's `.aieng` package, Copilot loops, and metadata without
+Inspects a project's `.aieng` package and metadata without
 mutating anything, running solvers, or advancing claims.
 """
 
@@ -13,8 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .config import Settings, read_json
-from .copilot_loop import _loop_path, _read_report_text, list_loops
+from .config import Settings
 from .package_inspection import (
     read_package_json,
     read_package_json_candidates,
@@ -25,19 +24,10 @@ from .package_inspection import (
 from .project_io import REVALIDATION_STATUS_PATH, get_project, project_dir
 
 
-# Prohibited certification language (same list used in demo smoke-check).
-_PROHIBITED_CERTIFICATION_PHRASES = (
-    "design is certified",
-    "claim accepted",
-    "certified safe",
-    "engineering claim approved",
-)
-
 _CLAIM_BOUNDARY_EXPORT_NOTE = (
-    "This decision review export is a reviewable record of one or two Copilot "
-    "loops. It does not certify either design, does not advance engineering "
-    "claims, and must be reviewed by a qualified engineer before being cited "
-    "in any acceptance decision."
+    "This health check is a read-only readiness record. It does not certify the "
+    "design, does not advance engineering claims, and must be reviewed by a "
+    "qualified engineer before being cited in any acceptance decision."
 )
 
 
@@ -111,39 +101,6 @@ def _has_cae_solver_run_artifacts(archive: zipfile.ZipFile) -> bool:
 def _has_frd_output(archive: zipfile.ZipFile) -> bool:
     members = archive.namelist()
     return any("result.frd" in m or ".frd" in m for m in members if "simulation/runs/" in m)
-
-
-def _read_any_report_text(settings: Settings, project_id: str, loop: dict[str, Any]) -> str | None:
-    """Best-effort read of a loop report text for claim-boundary scanning."""
-    try:
-        text, _ = _read_report_text(settings, project_id, loop)
-        return text
-    except Exception:
-        return None
-
-
-def _scan_report_for_claim_boundary(text: str | None) -> tuple[bool, list[str]]:
-    if not text:
-        return False, []
-    has_en = "does not certify" in text.lower()
-    has_zh = "does not certify" in text.lower()
-    missing: list[str] = []
-    if not has_en:
-        missing.append("English claim boundary missing")
-    if not has_zh:
-        missing.append("Chinese claim boundary missing")
-    return has_en and has_zh, missing
-
-
-def _scan_report_for_prohibited_language(text: str | None) -> list[str]:
-    found: list[str] = []
-    if not text:
-        return found
-    lower = text.lower()
-    for phrase in _PROHIBITED_CERTIFICATION_PHRASES:
-        if phrase in lower:
-            found.append(phrase)
-    return found
 
 
 def run_project_health_check(settings: Settings, project_id: str) -> dict[str, Any]:
@@ -326,7 +283,7 @@ def run_project_health_check(settings: Settings, project_id: str) -> dict[str, A
 
     # --- 6. Design targets --------------------------------------------------
     if design_targets is None:
-        _check(checks, check_id="design_targets", category="targets", label="Design targets present", status="warning", summary="No design targets found. Copilot Loop can still run, but target comparison will be limited.", next_action="Add task/design_targets.yaml to the package.")
+        _check(checks, check_id="design_targets", category="targets", label="Design targets present", status="warning", summary="No design targets found. Analysis can still run, but target comparison will be limited.", next_action="Add task/design_targets.yaml to the package.")
     else:
         targets_list: list[Any] = []
         if isinstance(design_targets, dict):
@@ -403,70 +360,6 @@ def run_project_health_check(settings: Settings, project_id: str) -> dict[str, A
             summary="Design targets and computed metrics are both required for target comparison.",
         )
 
-    # --- 7. Claims / safety -------------------------------------------------
-    # Scan loop reports for claim boundary and prohibited language.
-    try:
-        loops_result = list_loops(settings, project_id)
-        loops = loops_result.get("loops") or []
-    except Exception:
-        loops = []
-
-    report_texts: list[str] = []
-    for loop_summary in loops:
-        loop_id = loop_summary.get("loop_id")
-        if not loop_id:
-            continue
-        try:
-            loop_data = read_json(_loop_path(settings, project_id, loop_id), None)
-            if isinstance(loop_data, dict):
-                text = _read_any_report_text(settings, project_id, loop_data)
-                if text:
-                    report_texts.append(text)
-        except Exception:
-            continue
-
-    if report_texts:
-        all_boundaries_ok = True
-        all_boundary_missing: list[str] = []
-        all_prohibited: list[str] = []
-        for text in report_texts:
-            ok, missing = _scan_report_for_claim_boundary(text)
-            if not ok:
-                all_boundaries_ok = False
-                all_boundary_missing.extend(missing)
-            prohibited = _scan_report_for_prohibited_language(text)
-            all_prohibited.extend(prohibited)
-
-        if all_boundaries_ok:
-            _check(checks, check_id="claim_boundary", category="claims", label="Claim boundary present", status="passed", summary="Claim boundary found in all scanned loop reports.")
-        else:
-            _check(checks, check_id="claim_boundary", category="claims", label="Claim boundary present", status="warning", summary="Some loop reports are missing claim boundary text.", details=list(dict.fromkeys(all_boundary_missing)))
-
-        if all_prohibited:
-            _check(checks, check_id="prohibited_language", category="claims", label="No prohibited certification language", status="failed", summary=f"Found {len(all_prohibited)} prohibited phrase(s).", details=list(dict.fromkeys(all_prohibited)), next_action="Remove certification language from loop reports.")
-        else:
-            _check(checks, check_id="prohibited_language", category="claims", label="No prohibited certification language", status="passed", summary="No prohibited certification language detected.")
-    else:
-        _check(checks, check_id="claim_boundary", category="claims", label="Claim boundary present", status="skipped", summary="No loop reports available to scan.")
-        _check(checks, check_id="prohibited_language", category="claims", label="No prohibited certification language", status="skipped", summary="No loop reports available to scan.")
-
-    # --- 8. Loop readiness --------------------------------------------------
-    loop_count = len(loops)
-    if loop_count == 0:
-        _check(checks, check_id="loop_count", category="loops", label="Copilot loops", status="warning", summary="No Copilot loops yet.", next_action="Start first Copilot Loop.")
-    elif loop_count == 1:
-        _check(checks, check_id="loop_count", category="loops", label="Copilot loops", status="passed", summary="1 loop exists.", next_action="Run another loop to enable comparison.")
-    else:
-        _check(checks, check_id="loop_count", category="loops", label="Copilot loops", status="passed", summary=f"{loop_count} loops exist (comparison-ready).", next_action="Compare loops side-by-side.")
-
-    reports_for_loops = sum(1 for s in loops if s.get("report_path"))
-    if loop_count > 0 and reports_for_loops < loop_count:
-        _check(checks, check_id="loop_reports", category="loops", label="Loop reports generated", status="warning", summary=f"{reports_for_loops}/{loop_count} loop(s) have reports.", next_action="Advance loops to report generation.")
-    elif loop_count > 0:
-        _check(checks, check_id="loop_reports", category="loops", label="Loop reports generated", status="passed", summary=f"All {loop_count} loop(s) have reports.")
-    else:
-        _check(checks, check_id="loop_reports", category="loops", label="Loop reports generated", status="skipped", summary="No loops to check.")
-
     # --- 9. Demo metadata ---------------------------------------------------
     if project.get("demo") or project.get("demo_copilot_loop"):
         notice = project.get("demo_notice") or "Demo fixture data."
@@ -520,7 +413,7 @@ def _build_recommended_actions(checks: list[dict[str, Any]]) -> list[dict[str, A
                 "high",
                 "manual",
                 "Create or upload a valid .aieng package",
-                "The project has no readable .aieng package. Import a package before running Copilot Loop.",
+                "The project has no readable .aieng package. Import a package before running an analysis.",
                 ["package_file"] if check_map.get("package_file", {}).get("status") == "failed" else ["package_path"],
             )
         )
@@ -543,7 +436,7 @@ def _build_recommended_actions(checks: list[dict[str, Any]]) -> list[dict[str, A
                 "fix_manifest",
                 "high",
                 "manual",
-                "Fix package manifest before running Copilot Loop",
+                "Fix package manifest before running an analysis",
                 "manifest.json is missing or unreadable. Validate and re-export the package.",
                 ["manifest"],
             )
@@ -629,70 +522,6 @@ def _build_recommended_actions(checks: list[dict[str, Any]]) -> list[dict[str, A
                 )
             )
 
-    # 4. Loops / reports / export
-    loop_check = check_map.get("loop_count")
-    if loop_check and loop_check.get("status") == "warning":
-        actions.append(
-            _action(
-                "start_loop",
-                "medium",
-                "navigate",
-                "Start the first Copilot Loop after required package inputs are ready",
-                "No Copilot loops exist yet. Start a loop once the package has the required inputs.",
-                ["loop_count"],
-                target={"tab": "copilot_loop", "section": "copilot_stepper", "intent": "navigation"},
-            )
-        )
-    elif loop_check and "1 loop exists" in (loop_check.get("summary") or ""):
-        actions.append(
-            _action(
-                "run_another_loop",
-                "low",
-                "navigate",
-                "Run another Copilot Loop to enable comparison",
-                "Only one loop exists. Run another loop to enable side-by-side comparison.",
-                ["loop_count"],
-                target={"tab": "copilot_loop", "section": "copilot_stepper", "intent": "navigation"},
-            )
-        )
-
-    if check_map.get("loop_reports", {}).get("status") == "warning":
-        actions.append(
-            _action(
-                "generate_reports",
-                "medium",
-                "navigate",
-                "Generate loop reports before comparing or exporting review",
-                "Some loops are missing reports. Advance loops to report generation before exporting.",
-                ["loop_reports"],
-                target={"tab": "copilot_loop", "section": "loop_history", "intent": "navigation"},
-            )
-        )
-
-    if check_map.get("claim_boundary", {}).get("status") == "warning":
-        actions.append(
-            _action(
-                "regenerate_claim_boundary",
-                "high",
-                "manual",
-                "Regenerate reports with claim-boundary text before sharing",
-                "Some loop reports are missing the claim boundary. Regenerate reports before sharing.",
-                ["claim_boundary"],
-            )
-        )
-
-    if check_map.get("prohibited_language", {}).get("status") == "failed":
-        actions.append(
-            _action(
-                "remove_certification_language",
-                "high",
-                "manual",
-                "Remove prohibited certification language from reports",
-                "Prohibited certification phrases detected in loop reports. Remove them before sharing.",
-                ["prohibited_language"],
-            )
-        )
-
     # 5. Demo
     demo_check = check_map.get("demo_metadata")
     if demo_check and demo_check.get("status") == "passed" and "deterministic demo fixture" in (demo_check.get("summary") or ""):
@@ -724,7 +553,7 @@ def _build_recommended_actions(checks: list[dict[str, Any]]) -> list[dict[str, A
 
 def _build_overall_next_action(readiness: str, actions: list[dict[str, Any]]) -> str | None:
     if readiness == "ready":
-        return "This project appears ready for the current Copilot Loop review workflow."
+        return "This project appears ready for analysis."
     if not actions:
         return None
     # Return the label of the highest-priority action as the overall guidance

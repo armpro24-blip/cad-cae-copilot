@@ -97,7 +97,6 @@ def _patch_nonessential_context_readers(monkeypatch) -> None:
     monkeypatch.setattr("app.design_targets.get_design_targets", lambda *args, **kwargs: {"ok": True, "targets": [], "document": None, "warnings": []})
     monkeypatch.setattr("app.computed_metrics.get_computed_metrics", lambda *args, **kwargs: {"ok": True, "document": None, "metrics_count": 0, "load_case_count": 0})
     monkeypatch.setattr("app.target_comparison.compare_package_targets", lambda *args, **kwargs: None)
-    monkeypatch.setattr("app.copilot_loop.list_loops", lambda *args, **kwargs: {"loops": []})
     monkeypatch.setattr("app.brep_graph.load_or_build_digest", lambda *args, **kwargs: None)
 
 

@@ -1,7 +1,0 @@
-# Historical workflow: AIENG Demo Health (former armpro24-blip/aieng-ui).
-# Retained as a provenance pointer, not an executable standalone workflow.
-# The old smoke/full-validation jobs used separate core and FreeCAD checkouts
-# and a sibling symlink layout; those repository dependencies are retired.
-# Active monorepo tests/builds: ../../../.github/workflows/ci.yml
-# Real CalculiX verification: ../../../.github/workflows/real-ccx-verification.yml
-# GitHub Actions discovers workflows only in the repository-root .github/workflows/.

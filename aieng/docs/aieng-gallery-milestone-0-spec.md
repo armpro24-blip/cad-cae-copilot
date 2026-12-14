@@ -8,7 +8,7 @@
 
 > **Status:** Documentation only. The `aieng-gallery/` repository does not yet exist. This spec is detailed enough for a future implementation agent to scaffold the repo with minimal ambiguity.
 >
-> **Companion docs:** [`public-positioning.md`](public-positioning.md) (outward-facing narrative), [`core_position.md`](core_position.md) (inward-facing positioning), [`../../Agent.md`](../../Agent.md) (workspace boundaries), [`../../aieng_freecad_mcp/docs/product_boundary.md`](../../aieng_freecad_mcp/docs/product_boundary.md), [`../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md`](../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md).
+> **Companion docs:** [`public-positioning.md`](public-positioning.md) (outward-facing narrative), [`core_position.md`](core_position.md) (inward-facing positioning), [`../../AGENTS.md`](../../AGENTS.md) (workspace boundaries), [`../../aieng_freecad_mcp/docs/product_boundary.md`](../../aieng_freecad_mcp/docs/product_boundary.md), [`../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md`](../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md).
 
 ---
 
@@ -475,7 +475,7 @@ The following deliberately remain open and should be resolved in the next prompt
 
 - [`public-positioning.md`](public-positioning.md) — outward-facing narrative; this spec is its Milestone 0 expansion.
 - [`core_position.md`](core_position.md) — why `.aieng` exists.
-- [`../../Agent.md`](../../Agent.md) — workspace boundaries.
+- [`../../AGENTS.md`](../../AGENTS.md) — workspace boundaries.
 - [`../../aieng_freecad_mcp/docs/agentic-cad-cae-blueprint.md`](../../aieng_freecad_mcp/docs/agentic-cad-cae-blueprint.md) §14 — future Skill direction (Lane C target).
 - [`../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md`](../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md) — the discipline the gallery inherits.
 - [`../../aieng_freecad_mcp/docs/mvp-1-plan.md`](../../aieng_freecad_mcp/docs/mvp-1-plan.md) — the patch lifecycle Lane B reuses.

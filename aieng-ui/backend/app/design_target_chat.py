@@ -193,7 +193,7 @@ def add_target_from_chat(
     text: str,
 ) -> dict[str, Any]:
     """Parse a natural-language target, upsert it into design_targets.yaml, return summary."""
-    from .copilot_loop import _resolve_package
+    from .project_io import require_project_package as _resolve_package
 
     try:
         package_path = _resolve_package(settings, project_id)

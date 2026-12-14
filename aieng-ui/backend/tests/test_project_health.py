@@ -308,79 +308,6 @@ class TestProjectHealthActions:
         # The action is purely navigation guidance; nothing is auto-run.
         assert "read-only" in action["summary"].lower()
 
-    def test_no_loops_generates_start_loop_action(self, tmp_path: Path) -> None:
-        settings = _make_settings(tmp_path)
-        client = TestClient(create_app(settings))
-        project = save_project(settings, default_project("no-loops"))
-        project_id = project["id"]
-        pkg_path = project_dir(settings, project_id) / "test.aieng"
-        _make_minimal_package(pkg_path)
-        project["aieng_file"] = "test.aieng"
-        save_project(settings, project)
-
-        body = _call_health_check(client, project_id)
-        actions = body["recommended_actions"]
-        action = _find_action(actions, "start_loop")
-        assert action is not None
-        assert action["priority"] == "medium"
-        _assert_navigation_target(action, "copilot_stepper")
-
-    def test_one_loop_generates_run_another_loop_action(self, tmp_path: Path) -> None:
-        settings = _make_settings(tmp_path)
-        client = TestClient(create_app(settings))
-        project = save_project(settings, default_project("one-loop"))
-        project_id = project["id"]
-        pkg_path = project_dir(settings, project_id) / "test.aieng"
-        _make_minimal_package(pkg_path)
-        project["aieng_file"] = "test.aieng"
-        save_project(settings, project)
-
-        # Create exactly one loop
-        loops_dir = project_dir(settings, project_id) / "copilot_loops"
-        loops_dir.mkdir(parents=True, exist_ok=True)
-        loop = {
-            "loop_id": "loop_001",
-            "status": "completed",
-            "steps": [],
-            "context": {},
-        }
-        (loops_dir / "loop_001.json").write_text(json.dumps(loop))
-
-        body = _call_health_check(client, project_id)
-        actions = body["recommended_actions"]
-        action = _find_action(actions, "run_another_loop")
-        assert action is not None
-        assert action["priority"] == "low"
-        _assert_navigation_target(action, "copilot_stepper")
-
-    def test_missing_loop_reports_generates_action(self, tmp_path: Path) -> None:
-        settings = _make_settings(tmp_path)
-        client = TestClient(create_app(settings))
-        project = save_project(settings, default_project("no-reports"))
-        project_id = project["id"]
-        pkg_path = project_dir(settings, project_id) / "test.aieng"
-        _make_minimal_package(pkg_path)
-        project["aieng_file"] = "test.aieng"
-        save_project(settings, project)
-
-        # Create a loop without a report
-        loops_dir = project_dir(settings, project_id) / "copilot_loops"
-        loops_dir.mkdir(parents=True, exist_ok=True)
-        loop = {
-            "loop_id": "loop_001",
-            "status": "completed",
-            "steps": [],
-            "context": {},
-        }
-        (loops_dir / "loop_001.json").write_text(json.dumps(loop))
-
-        body = _call_health_check(client, project_id)
-        actions = body["recommended_actions"]
-        action = _find_action(actions, "generate_reports")
-        assert action is not None
-        assert action["priority"] == "medium"
-        _assert_navigation_target(action, "loop_history")
-
     def test_action_targets_are_navigation_hints_only(self, tmp_path: Path) -> None:
         settings = _make_settings(tmp_path)
         client = TestClient(create_app(settings))
@@ -402,35 +329,6 @@ class TestProjectHealthActions:
             assert "execute" not in action["target"]
             assert "mutation" not in action["target"]
             assert "solver" not in action["target"]
-
-    def test_missing_claim_boundary_generates_high_priority_action(self, tmp_path: Path) -> None:
-        settings = _make_settings(tmp_path)
-        client = TestClient(create_app(settings))
-        project = save_project(settings, default_project("no-boundary"))
-        project_id = project["id"]
-        pkg_path = project_dir(settings, project_id) / "test.aieng"
-        _make_minimal_package(pkg_path)
-        project["aieng_file"] = "test.aieng"
-        save_project(settings, project)
-
-        # Create a loop with a report that lacks claim boundary
-        loops_dir = project_dir(settings, project_id) / "copilot_loops"
-        loops_dir.mkdir(parents=True, exist_ok=True)
-        loop = {
-            "loop_id": "loop_001",
-            "status": "completed",
-            "steps": [],
-            "context": {"report": {"artifact_path": "reports/copilot_loop/loop_001.md"}},
-        }
-        (loops_dir / "loop_001.json").write_text(json.dumps(loop))
-        (loops_dir / "loop_001.md").write_text("# Loop Report\n\nNo claim boundary here.\n", encoding="utf-8")
-
-        body = _call_health_check(client, project_id)
-        actions = body["recommended_actions"]
-        action = _find_action(actions, "regenerate_claim_boundary")
-        assert action is not None
-        assert action["priority"] == "high"
-        _assert_safety_false(action)
 
     def test_demo_project_generates_educational_action(self, tmp_path: Path) -> None:
         settings = _make_settings(tmp_path)
@@ -459,21 +357,10 @@ class TestProjectHealthActions:
         project = save_project(settings, default_project("sort-test"))
         project_id = project["id"]
         pkg_path = project_dir(settings, project_id) / "test.aieng"
-        # Package with stale evidence (high), no computed metrics (medium), one loop (low)
+        # Package with stale evidence (high) and no computed metrics (medium)
         _make_minimal_package(pkg_path, stale=True, computed_metrics=False)
         project["aieng_file"] = "test.aieng"
         save_project(settings, project)
-
-        # Create one loop
-        loops_dir = project_dir(settings, project_id) / "copilot_loops"
-        loops_dir.mkdir(parents=True, exist_ok=True)
-        loop = {
-            "loop_id": "loop_001",
-            "status": "completed",
-            "steps": [],
-            "context": {},
-        }
-        (loops_dir / "loop_001.json").write_text(json.dumps(loop))
 
         body = _call_health_check(client, project_id)
         actions = body["recommended_actions"]
@@ -556,23 +443,23 @@ class TestProjectHealthActions:
         before = hashlib.sha256(pkg_path.read_bytes()).hexdigest()
         digests: list[str] = []
         original_digest = project_health._package_digest
-        original_list_loops = project_health.list_loops
+        original_build_actions = project_health._build_recommended_actions
 
         def record_digest(path: Path) -> str:
             digest = original_digest(path)
             digests.append(digest)
             return digest
 
-        def list_loops_with_mutation(settings: Settings, project_id: str) -> dict[str, Any]:
+        def build_actions_with_mutation(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if mutate:
                 # Same-length change at EOF, after ZIP inspection has finished.
                 with pkg_path.open("r+b") as stream:
                     stream.seek(-1, 2)
                     stream.write(b"!")
-            return original_list_loops(settings, project_id)
+            return original_build_actions(checks)
 
         monkeypatch.setattr(project_health, "_package_digest", record_digest)
-        monkeypatch.setattr(project_health, "list_loops", list_loops_with_mutation)
+        monkeypatch.setattr(project_health, "_build_recommended_actions", build_actions_with_mutation)
         body = _call_health_check(client, project_id)
         after = hashlib.sha256(pkg_path.read_bytes()).hexdigest()
         assert digests == [before, after]
@@ -590,30 +477,10 @@ class TestProjectHealthActions:
         project["aieng_file"] = "test.aieng"
         save_project(settings, project)
 
-        # Create two loops with reports that have claim boundary
-        loops_dir = project_dir(settings, project_id) / "copilot_loops"
-        loops_dir.mkdir(parents=True, exist_ok=True)
-        for i in range(2):
-            loop_id = f"loop_{i:03d}"
-            loop = {
-                "loop_id": loop_id,
-                "status": "completed",
-                "steps": [],
-                "context": {"report": {"artifact_path": f"reports/copilot_loop/{loop_id}.md"}},
-            }
-            (loops_dir / f"{loop_id}.json").write_text(json.dumps(loop))
-            report_text = (
-                "# Report\n\n"
-                "This decision review export is a reviewable record. "
-                "It does not certify either design, does not advance engineering claims.\n\n"
-                "This decision review export does not certify design safety, does not auto-advance engineering claims, and must be reviewed by a qualified engineer.\n"
-            )
-            (loops_dir / f"{loop_id}.md").write_text(report_text, encoding="utf-8")
-
         body = _call_health_check(client, project_id)
         assert body["readiness"] == "ready"
         assert body["recommended_actions"] == []
-        assert body["overall_next_action"] == "This project appears ready for the current Copilot Loop review workflow."
+        assert body["overall_next_action"] == "This project appears ready for analysis."
 
     def test_overall_next_action_from_highest_priority(self, tmp_path: Path) -> None:
         """When readiness is partial, overall_next_action should reflect the highest-priority action."""
@@ -631,38 +498,6 @@ class TestProjectHealthActions:
         actions = body["recommended_actions"]
         assert actions
         assert body["overall_next_action"] == actions[0]["label"]
-
-    def test_prohibited_language_generates_action(self, tmp_path: Path) -> None:
-        """If a loop report contains prohibited certification language, a high-priority
-        action is generated."""
-        settings = _make_settings(tmp_path)
-        client = TestClient(create_app(settings))
-        project = save_project(settings, default_project("bad-lang"))
-        project_id = project["id"]
-        pkg_path = project_dir(settings, project_id) / "test.aieng"
-        _make_minimal_package(pkg_path)
-        project["aieng_file"] = "test.aieng"
-        save_project(settings, project)
-
-        loops_dir = project_dir(settings, project_id) / "copilot_loops"
-        loops_dir.mkdir(parents=True, exist_ok=True)
-        loop = {
-            "loop_id": "loop_001",
-            "status": "completed",
-            "steps": [],
-            "context": {"report": {"artifact_path": "reports/copilot_loop/loop_001.md"}},
-        }
-        (loops_dir / "loop_001.json").write_text(json.dumps(loop))
-        (loops_dir / "loop_001.md").write_text(
-            "# Report\n\nThe design is certified and engineering claim approved.\n", encoding="utf-8"
-        )
-
-        body = _call_health_check(client, project_id)
-        actions = body["recommended_actions"]
-        action = _find_action(actions, "remove_certification_language")
-        assert action is not None
-        assert action["priority"] == "high"
-        _assert_safety_false(action)
 
     def test_no_cae_artifacts_without_computed_metrics_does_not_duplicate(self, tmp_path: Path) -> None:
         """When both cae_artifacts and computed_metrics are missing, only the computed_metrics

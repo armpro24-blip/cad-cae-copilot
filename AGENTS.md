@@ -267,20 +267,15 @@ within it, not separate repositories to clone, fork, or synchronize.
 | `aieng-ui/frontend/` | **Active** | React workbench UI |
 | `aieng/` | Core library | Semantic package format library — `.aieng` package engine, Shape IR, schemas, validation, CLI, artifact/evidence model |
 | `aieng-agent-skills/` | Active | Agent skill definitions |
-| `archive/CAD-Agent-main/` | Archived | Historical/experimental auxiliary CAD-agent material |
 
 ### Development path rules
 
 - When developing the workbench, follow the [risk-based testing workflow](CONTRIBUTING.md).
 
-- **Default do not develop in `archive/`**. It is preserved for reference only.
 - **CAD/CAE execution work** starts from `aieng-ui/backend`. That is where
   build123d/OCP runs, MCP tools are registered, and the active runtime lives.
 - **Shape IR, schema, validation, `.aieng` package/evidence model** work starts
   from `aieng/`. This is the core semantic library; it is **not** legacy.
-- **If you genuinely need to migrate logic** from `archive/` into
-  an active path, explicitly state: (1) what you are migrating, (2) why it is
-  needed in an active path, and (3) the target active path.
 
 ---
 
@@ -375,12 +370,11 @@ single-part edit.
     [`critiqueFindings.ts`](aieng-ui/frontend/src/app/critiqueFindings.ts)) — the
     deterministic `cad.critique` findings grouped by severity; each finding's
     **Fix** button drafts `/modify <suggested_fix>` into the composer.
-  - **Simulation Readiness panel** ([`SimulationReadinessPanel.tsx`](aieng-ui/frontend/src/components/SimulationReadinessPanel.tsx),
-    `useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
+  - **Simulation readiness** (`useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
     shaped by [`simulationReadiness.ts`](aieng-ui/frontend/src/app/simulationReadiness.ts)) —
-    the six core CAE inputs as present / missing / defaultable / unknown; a missing
-    **required** input (material / loads / constraints) gets an **Add** that drafts
-    a `/simulate …`. Hidden for pure-CAD projects (`setup_source == not_found`).
+    the six core CAE inputs as present / missing / defaultable / unknown. It feeds
+    Mission Control's missing-required-input rows; the standalone panel was never
+    rendered after the MCP-first cutover and was deleted in the 2026-12 trim (#579).
   - **Sizing Sweep panel** ([`SizingSweepPanel.tsx`](aieng-ui/frontend/src/components/SizingSweepPanel.tsx),
     `useSizingSweepReport` → `GET /api/projects/{id}/sizing-sweep-report`,
     shaped by [`sizingSweepReport.ts`](aieng-ui/frontend/src/app/sizingSweepReport.ts)) —
