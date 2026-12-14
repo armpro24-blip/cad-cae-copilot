@@ -36,7 +36,6 @@ class AppContext:
     run_session_status: Any
     publish_autopilot_state: Any
     sync_autopilot_session: Any
-    add_chat_message_and_publish: Any
     write_autopilot_audit: Any
     start_autopilot_worker: Any
     mark_autopilot_failed: Any
@@ -286,35 +285,6 @@ def build_app_context(*, active_settings: Any, db_path: Any) -> AppContext:
                 subsystem="app_factory.autopilot.session_sync",
                 context={"project_id": project_id, "run_id": run_id, "session_id": session_id},
             )
-
-    def _add_chat_message_and_publish(
-        *,
-        project_id: str,
-        role: str,
-        content: str,
-        session_id: str | None = None,
-        mode: str | None = None,
-        created_at: str | None = None,
-        extra: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        from . import db
-
-        row = db.add_chat_message(
-            db_path,
-            project_id=project_id,
-            session_id=session_id,
-            role=role,
-            content=content,
-            mode=mode,
-            created_at=created_at,
-            extra=extra,
-        )
-        _publish_chat_message_event(row)
-        if session_id:
-            session = db.get_chat_session(db_path, session_id)
-            if session:
-                _publish_chat_session_event(session)
-        return row
 
     def _write_autopilot_audit(project_id: str | None, event: str, payload: dict[str, Any]) -> None:
         if not project_id:
@@ -678,7 +648,6 @@ def build_app_context(*, active_settings: Any, db_path: Any) -> AppContext:
         run_session_status=_run_session_status,
         publish_autopilot_state=_publish_autopilot_state,
         sync_autopilot_session=_sync_autopilot_session,
-        add_chat_message_and_publish=_add_chat_message_and_publish,
         write_autopilot_audit=_write_autopilot_audit,
         start_autopilot_worker=_start_autopilot_worker,
         mark_autopilot_failed=_mark_autopilot_failed,

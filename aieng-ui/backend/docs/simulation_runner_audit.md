@@ -54,7 +54,9 @@ The remaining backend references are intentionally legacy/test coverage:
 
 Issue #365 also removed the stale recommendation from
 `engineering_action_plan.py`; simulation and mesh-refinement action candidates
-now describe MCP tool chains instead of the REST stream endpoint.
+now describe MCP tool chains instead of the REST stream endpoint. (The module,
+its `/engineering-action-plan` route and its tests were removed later, in the
+2026-12 trim, #579: nothing called the route after the in-app chat was removed.)
 
 ## Finding 3: result-shape divergence between REST and MCP - follow-up
 

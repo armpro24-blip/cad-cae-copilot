@@ -1688,7 +1688,8 @@ packages that have results, because the evidence index is written under
 `entries` with `kind`, the reader looked for `evidence_items` with
 `evidence_type`, and the schema requires a third spelling — so the field was
 structurally unable to be true. `/engineering-action-plan`'s own `has_results`
-checked one pre-canonical member that exists in **0 of 44**. The readers accept
+(an endpoint since removed, #579) checked one pre-canonical member that exists
+in **0 of 44**. The readers accept
 every spelling rather than renaming one, because renaming fixes new packages
 and silently redefines every existing one as having no results.
 

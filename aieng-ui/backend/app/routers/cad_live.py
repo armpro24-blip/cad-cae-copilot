@@ -1,16 +1,13 @@
-"""Live CAD generation, preview, activity-stream, and invoke-tool routes."""
+"""Live CAD preview, activity-stream, project health and invoke-tool routes."""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
 
 from ..legacy_app_symbols import sync_main_symbols
-from ..logging_utils import log_exception
 
-LOGGER = logging.getLogger("app.app_factory")
 
 
 def _sync_main_symbols() -> None:
@@ -24,48 +21,6 @@ def register_cad_live_routes(
     app_context: Any,
 ) -> None:
     _sync_main_symbols()
-    _resolve_api_key = app_context.resolve_api_key
-    def _publish_project_live_change(
-        *,
-        project_id: str | None,
-        source: str,
-        result: dict[str, Any] | None = None,
-    ) -> None:
-        """Notify browser clients that project metadata/artifacts may be stale."""
-        if not project_id:
-            return
-        try:
-            from .. import agent_activity
-
-            status = result.get("status", "ok") if isinstance(result, dict) else "ok"
-            preview_url = result.get("preview_url") if isinstance(result, dict) else None
-            preview_format = result.get("preview_format") if isinstance(result, dict) else None
-            agent_activity.publish({
-                "type": "project_changed",
-                "project_id": project_id,
-                "source": source,
-                "status": status,
-                "preview_url": preview_url,
-                "preview_format": preview_format,
-            })
-            if status == "ok" and preview_url:
-                agent_activity.publish({
-                    "type": "viewer_asset_changed",
-                    "project_id": project_id,
-                    "source": source,
-                    "preview_url": preview_url,
-                    "preview_format": preview_format,
-                })
-        except Exception:
-            # Live UI sync must never make a successful backend write fail.
-            log_exception(
-                LOGGER,
-                "Failed to publish project-changed activity update.",
-                subsystem="app_factory.project_changed.publish",
-                context={"project_id": project_id, "source": source, "status": status},
-            )
-            return
-
     def _agent_tool_failure_diagnostic(tool: str, result: dict[str, Any]) -> dict[str, Any]:
         """Normalize an invoke-tool failure for activity/timeline consumers."""
         raw_diagnostic = result.get("diagnostic")
@@ -101,70 +56,6 @@ def register_cad_live_routes(
             "remediation": diagnostic.get("remediation"),
             "diagnostic": diagnostic,
         }
-
-    @app.post("/api/projects/{project_id}/generate-cad")
-    def generate_cad_endpoint(
-        project_id: str,
-        payload: dict[str, Any] = Body(default=None),
-    ) -> dict[str, Any]:
-        """Text-to-CAD: generate a 3D part from a natural-language description.
-
-        Calls Claude to write build123d Python code, executes it in a
-        subprocess, extracts topology and feature semantics, and writes
-        geometry/generated.step, geometry/topology_map.json,
-        graph/feature_graph.json, and geometry/source.py into the package.
-
-        Body:
-          description (str, required): natural-language part description.
-          hints (dict, optional): {material?, dimensions_mm?, style?, symmetry?}
-          write_files (bool, optional): write artifacts to package (default true).
-          timeout (int, optional): subprocess timeout in seconds (default 60).
-        """
-        from .. import cad_generation
-
-        data = payload or {}
-        resolved_key = _resolve_api_key(data)
-        if resolved_key:
-            data = {**data, "api_key": resolved_key}
-        if isinstance(data.get("llm_config"), dict):
-            data = {**data, "llm_config": agent_engine.sanitize_llm_config(data.get("llm_config"))}
-        result = cad_generation.run_cad_generation(
-            active_settings, project_id, data
-        )
-        _publish_project_live_change(project_id=project_id, source="generate-cad", result=result)
-        return result
-
-    @app.post("/api/projects/{project_id}/generate-cad-stream")
-    def generate_cad_stream_endpoint(
-        project_id: str,
-        payload: dict[str, Any] = Body(default=None),
-    ):
-        """Text-to-CAD with streaming SSE progress events.
-
-        Yields server-sent events: planning → coding → building → retrying →
-        writing → done (with full result) | error.
-        Body same as /generate-cad.
-        """
-        from fastapi.responses import StreamingResponse
-        from .. import cad_generation
-
-        data = payload or {}
-        resolved_key = _resolve_api_key(data)
-        if resolved_key:
-            data = {**data, "api_key": resolved_key}
-        if isinstance(data.get("llm_config"), dict):
-            data = {**data, "llm_config": agent_engine.sanitize_llm_config(data.get("llm_config"))}
-
-        def generate():
-            yield from cad_generation.run_cad_generation_stream(
-                active_settings, project_id, data
-            )
-
-        return StreamingResponse(
-            generate(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
 
     @app.get("/api/projects/{project_id}/cad-preview")
     def get_cad_preview(project_id: str):
@@ -369,35 +260,6 @@ def register_cad_live_routes(
                     "preview_url": preview_url,
                     "preview_format": preview_format,
                 })
-        return result
-
-    @app.post("/api/projects/{project_id}/refine-cad")
-    def refine_cad_endpoint(
-        project_id: str,
-        payload: dict[str, Any] = Body(default=None),
-    ) -> dict[str, Any]:
-        """Iterative CAD refinement based on natural-language engineer feedback.
-
-        Reads geometry/source.py from the package, sends existing code + feedback
-        to Claude, re-executes, and updates all CAD artifacts.
-
-        Body:
-          feedback (str, required): what to change, e.g. "make it 20mm longer".
-          write_files (bool, optional): write back to package (default true).
-          timeout (int, optional): subprocess timeout in seconds (default 60).
-        """
-        from .. import cad_generation
-
-        data = payload or {}
-        resolved_key = _resolve_api_key(data)
-        if resolved_key:
-            data = {**data, "api_key": resolved_key}
-        if isinstance(data.get("llm_config"), dict):
-            data = {**data, "llm_config": agent_engine.sanitize_llm_config(data.get("llm_config"))}
-        result = cad_generation.refine_cad_generation(
-            active_settings, project_id, data
-        )
-        _publish_project_live_change(project_id=project_id, source="refine-cad", result=result)
         return result
 
     @app.get("/api/projects/{project_id}/health-check")

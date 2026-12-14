@@ -1,4 +1,4 @@
-"""Project creation, engineering workflow, simulation, and contextual-chat routes."""
+"""Project creation, engineering workflow, and simulation routes."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ def register_project_workflow_routes(
     tool_handlers: Any,
 ) -> None:
     _sync_main_symbols()
-    _add_chat_message_and_publish = app_context.add_chat_message_and_publish
     _delete_project_everywhere = app_context.delete_project_everywhere
     _load_project_feature_parameters = app_context.load_project_feature_parameters
     _load_project_simulation_setup = app_context.load_project_simulation_setup
@@ -142,26 +141,6 @@ def register_project_workflow_routes(
         from .. import agent_context
 
         return agent_context.build_agent_context(active_settings, project_id)
-
-    @app.post("/api/projects/{project_id}/engineering-action-plan")
-    def engineering_action_plan_endpoint(
-        project_id: str,
-        payload: dict[str, Any] = Body(default=None),
-    ) -> dict[str, Any]:
-        """Return a typed, read-only action candidate for a chat prompt.
-
-        This endpoint does not execute CAD/CAE tools and does not mutate the
-        package. It centralizes the first-pass intent/action decision so the
-        chat UI can avoid brittle frontend-only keyword ordering.
-        """
-        from .. import engineering_action_plan
-
-        p = payload or {}
-        return engineering_action_plan.build_engineering_action_plan(
-            settings=active_settings,
-            project_id=project_id,
-            message=str(p.get("message") or ""),
-        )
 
     @app.post("/api/projects/{project_id}/brep-graph/build")
     def build_brep_graph_endpoint(
@@ -1559,64 +1538,3 @@ def register_project_workflow_routes(
             raise HTTPException(status_code=404, detail=".aieng package not found")
 
         return simulation_runner.get_mesh_quality_diagnostics(package_path)
-
-    @app.post("/api/projects/{project_id}/chat-set-target")
-    def chat_set_target_endpoint(
-        project_id: str,
-        payload: dict[str, Any] = Body(default=None),
-    ) -> dict[str, Any]:
-        """Parse a natural-language message and upsert a design target into design_targets.yaml.
-
-        Body: { message: str }
-        Example: {"message": "set max stress to 250 MPa"}
-        """
-        from .. import design_target_chat
-
-        p = payload or {}
-        return design_target_chat.add_target_from_chat(
-            settings=active_settings,
-            project_id=project_id,
-            text=str(p.get("message") or ""),
-        )
-
-    @app.post("/api/projects/{project_id}/contextual-chat")
-    def contextual_chat_endpoint(
-        project_id: str,
-        payload: dict[str, Any] = Body(default=None),
-    ) -> dict[str, Any]:
-        """Context-aware engineering chat grounded in the current project state.
-
-        Injects geometry summary, simulation results, verdict, and design targets
-        into the system prompt so the LLM can answer engineering questions accurately.
-        Body: { message: str, history?: [{role, content}], api_key?: str }
-        """
-        from .. import contextual_chat, db
-
-        p = payload or {}
-        message = str(p.get("message") or "").strip()
-        session_id = str(p.get("session_id") or "").strip() or None
-        if session_id is None:
-            session_id = db.ensure_default_chat_session(db_path, project_id)["id"]
-        if message:
-            _add_chat_message_and_publish(
-                project_id=project_id,
-                session_id=session_id,
-                role="user",
-                content=message,
-            )
-        result = contextual_chat.chat_with_context(
-            settings=active_settings,
-            project_id=project_id,
-            message=message,
-            history=list(p.get("history") or []),
-            api_key=_resolve_api_key(p),
-        )
-        reply = result.get("reply", "")
-        if reply:
-            _add_chat_message_and_publish(
-                project_id=project_id,
-                session_id=session_id,
-                role="assistant",
-                content=reply,
-            )
-        return result

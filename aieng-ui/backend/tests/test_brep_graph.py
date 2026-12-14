@@ -15,7 +15,6 @@ from app.brep_graph import (
     build_brep_graph_from_topology,
 )
 from app.config import Settings
-from app.contextual_chat import build_context_block
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -312,14 +311,3 @@ def test_brep_graph_and_pick_face_build_on_demand_without_persisted_graph(tmp_pa
     )
     assert pick_resp.status_code == 200
     assert pick_resp.json()["pointer"] == "@face:face_001"
-
-
-def test_context_block_includes_transient_brep_digest(tmp_path: Path) -> None:
-    pkg = tmp_path / "model.aieng"
-    with zipfile.ZipFile(pkg, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("geometry/topology_map.json", json.dumps(_sample_topology()))
-
-    context = build_context_block(pkg)
-
-    assert "B-Rep Graph Digest" in context
-    assert "@face:face_001" in context
