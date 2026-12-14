@@ -2,7 +2,7 @@
 
 This doc is the **outward-facing** explanation of `.aieng`. It is written for GitHub visitors, contributors, and reviewers who land on the repo cold and need to understand the value in under a minute.
 
-The inward-facing architectural rationale lives in [`core_position.md`](core_position.md) and the workspace [`Agent.md`](../../Agent.md). The adapter-side architecture and trust boundary live in [`../../aieng_freecad_mcp/docs/product_boundary.md`](../../aieng_freecad_mcp/docs/product_boundary.md), [`evidence_and_claim_policy.md`](../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md), and [`agentic-cad-cae-blueprint.md`](../../aieng_freecad_mcp/docs/agentic-cad-cae-blueprint.md). Those documents remain authoritative. This file does not replace them.
+The inward-facing architectural rationale lives in [`core_position.md`](core_position.md) and the workspace [`AGENTS.md`](../../AGENTS.md). The adapter-side architecture and trust boundary live in [`../../aieng_freecad_mcp/docs/product_boundary.md`](../../aieng_freecad_mcp/docs/product_boundary.md), [`evidence_and_claim_policy.md`](../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md), and [`agentic-cad-cae-blueprint.md`](../../aieng_freecad_mcp/docs/agentic-cad-cae-blueprint.md). Those documents remain authoritative. This file does not replace them.
 
 ---
 
@@ -159,7 +159,7 @@ Use sparingly. Pair each headline with the qualifier in the same paragraph or sc
 ## See also
 
 - [`core_position.md`](core_position.md) — the inward-facing positioning doc.
-- [`../../Agent.md`](../../Agent.md) — workspace-level boundary rules.
+- [`../../AGENTS.md`](../../AGENTS.md) — workspace-level boundary rules.
 - [`../../aieng_freecad_mcp/docs/product_boundary.md`](../../aieng_freecad_mcp/docs/product_boundary.md) — adapter-side product boundary.
 - [`../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md`](../../aieng_freecad_mcp/docs/evidence_and_claim_policy.md) — evidence / trace / claim discipline.
 - [`../../aieng_freecad_mcp/docs/agentic-cad-cae-blueprint.md`](../../aieng_freecad_mcp/docs/agentic-cad-cae-blueprint.md) — long-term agent direction, including §14 cad-copilot Skill.

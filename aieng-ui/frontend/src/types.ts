@@ -611,8 +611,6 @@ export type ProjectRecord = {
 export type RuntimeConfig = {
   provider: string;
   aieng_root: string;
-  freecad_mcp_root: string;
-  freecad_home: string;
   topology_backend: "auto" | "mock" | "occ" | string;
 };
 
@@ -622,13 +620,6 @@ export type RuntimeProbe = {
   topology_backend_resolved: string;
   aieng_root: string;
   aieng_src_exists: boolean;
-  freecad_mcp_root: string;
-  freecad_mcp_src_exists: boolean;
-  freecad_home: string;
-  freecad_cmd: string;
-  freecad_python: string;
-  freecad_cmd_exists: boolean;
-  freecad_python_exists: boolean;
   build123d_available?: boolean;
   ocp_available?: boolean;
   ready: boolean;
@@ -1974,11 +1965,8 @@ export type ChatResponse = {
 };
 
 // ---------------------------------------------------------------------------
-// v0.14 / v0.15 / v0.16 FreeCAD adapter + inspection — read-only.
+// Structural adapter preflight — read-only.
 // ---------------------------------------------------------------------------
-
-export type FreeCadInspectStatus = "completed" | "skipped" | "partial" | "error";
-export type FreeCadPreflightStatus = "ready" | "partial" | "not_ready" | "unavailable";
 
 export type StructuralAdapterPreflightStatus = "ready" | "partial" | "not_ready" | "unavailable" | "unknown";
 
@@ -2247,115 +2235,3 @@ export type StructuralPreparePreviewResponse = {
   claim_boundary: string;
 };
 
-export type FreeCadAdapterCapability = {
-  id: string;
-  label: string;
-  category: string;
-  mutates_package: boolean;
-  mutates_external_model: boolean;
-  runs_external_process: boolean;
-  expensive: boolean;
-  requires_approval: boolean;
-  input_artifacts: string[];
-  output_artifacts: string[];
-  stale_artifacts_on_success: string[];
-  claim_advancement: "none";
-};
-
-export type FreeCadAdapterPreflightResponse = {
-  schema_version?: string;
-  adapter_id: string;
-  adapter_label: string;
-  preflight: {
-    ok: boolean;
-    status: FreeCadPreflightStatus;
-    missing_dependencies: string[];
-    warnings: string[];
-    errors: string[];
-    estimated_outputs: string[];
-    requires_approval: boolean;
-  };
-  capabilities: FreeCadAdapterCapability[];
-  environment?: Record<string, unknown>;
-  checked_paths?: Record<string, { path: string; present: boolean }>;
-  safety_note: string;
-  claim_boundary: string;
-};
-
-export type FreeCadInspectFeaturesResponse = {
-  schema_version?: string;
-  tool?: string;
-  status: FreeCadInspectStatus;
-  preflight_status: FreeCadPreflightStatus;
-  ok: boolean;
-  reason?: string | null;
-  bridge?: string | null;
-  feature_count?: number;
-  editable_parameter_count?: number;
-  evidence_written: string[];
-  changed_artifacts: string[];
-  missing_dependencies: string[];
-  warnings: string[];
-  errors: string[];
-  claim_advancement: "none";
-  requires_approval?: boolean;
-  safety_note?: string;
-  claim_boundary: string;
-  source_path?: string | null;
-  parsed_features?: Record<string, unknown> | null;
-  feature_graph?: Record<string, unknown> | null;
-};
-
-export type FreeCadInspectFeaturesRequest = {
-  source_path?: string;
-  write_evidence?: boolean;
-};
-
-export type FreeCadInspectionEvidenceStatus = "available" | "missing" | "invalid" | "partial";
-
-export type FreeCadInspectionEvidenceResponse = {
-  exists: boolean;
-  status: FreeCadInspectionEvidenceStatus;
-  feature_count?: number | null;
-  editable_parameter_count?: number | null;
-  bridge?: string | null;
-  source?: string | null;
-  generated_at?: string | null;
-  evidence_artifacts: string[];
-  warnings: string[];
-  errors: string[];
-  claim_advancement: "none";
-  claim_boundary: string;
-  feature_graph?: Record<string, unknown> | null;
-};
-
-export type FreeCadEditParameterRequest = {
-  feature_id: string;
-  parameter_name: string;
-  new_value: unknown;
-  approved: boolean;
-  input_fcstd?: string | null;
-};
-
-export type FreeCadEditParameterResponse = {
-  ok: boolean;
-  tool: "cad.edit_parameter";
-  status: "completed" | "partial" | "error" | "rejected";
-  code?: string;
-  message?: string;
-  package_path?: string;
-  feature_id?: string;
-  parameter_name?: string;
-  new_value?: unknown;
-  freecad_object_name?: string;
-  freecad_parameter_name?: string;
-  package_geometry_path?: string | null;
-  stale_artifacts?: string[];
-  revalidation_required?: boolean;
-  warnings?: string[];
-  errors?: string[];
-  artifacts?: Array<{ path: string; kind?: string; role?: string }>;
-  source?: string;
-  claim_advancement: "none";
-  claim_boundary?: string;
-};

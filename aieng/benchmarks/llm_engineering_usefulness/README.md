@@ -11,7 +11,7 @@ Phase 30 of the LLM-assisted CAD/CAE design roadmap. Historical issues #54
 (design context) and #55 (this slice) belonged to the retired armpro24-blip/aieng
 repository; no monorepo issue equivalence is established here. See the local
 [Phase 30 roadmap](../../docs/roadmap.md#phase-30--automated-llm-engineering-usefulness-benchmark--complete-2026-05-17)
-and [closed-loop benchmark design](../../issues/phase_36_closed_loop_benchmark.md).
+and closed-loop benchmark design (a local issue draft, removed in the 2026-12 trim; see git history).
 
 ## Relationship to `ai_usefulness/`
 

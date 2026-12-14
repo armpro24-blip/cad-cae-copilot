@@ -132,22 +132,11 @@ function PreviewAdapterSection({
       <div className="drawer-section-heading">
         <div>
           <h3>Preview Adapter</h3>
-          <p>build123d/OCP is the default. FreeCAD is optional.</p>
+          <p>Previews are built with build123d/OCP.</p>
         </div>
       </div>
 
       <div className="runtime-config-grid">
-        <label className="form-field">
-          <span>Provider</span>
-          <select
-            value={runtimeDraft?.provider ?? "build123d"}
-            disabled={runtimeBusy}
-            onChange={(event) => onDraftChange("provider", event.target.value)}
-          >
-            <option value="build123d">build123d / OCP</option>
-            <option value="freecad">FreeCAD</option>
-          </select>
-        </label>
         <label className="form-field">
           <span>Topology backend</span>
           <select
@@ -160,28 +149,6 @@ function PreviewAdapterSection({
             <option value="occ">occ</option>
           </select>
         </label>
-        {runtimeDraft?.provider === "freecad" ? (
-          <>
-            <label className="form-field runtime-config-span">
-              <span>FreeCAD Home</span>
-              <input
-                value={runtimeDraft?.freecad_home ?? ""}
-                disabled={runtimeBusy}
-                onChange={(event) => onDraftChange("freecad_home", event.target.value)}
-                placeholder="FreeCAD installation directory"
-              />
-            </label>
-            <label className="form-field runtime-config-span">
-              <span>FREECAD_MCP_ROOT</span>
-              <input
-                value={runtimeDraft?.freecad_mcp_root ?? ""}
-                disabled={runtimeBusy}
-                onChange={(event) => onDraftChange("freecad_mcp_root", event.target.value)}
-                placeholder="legacy/aieng-freecad-mcp repository directory"
-              />
-            </label>
-          </>
-        ) : null}
         <label className="form-field runtime-config-span">
           <span>AIENG_ROOT</span>
           <input
@@ -222,12 +189,8 @@ function PreviewAdapterSection({
           <strong>{runtime?.probe.topology_backend_resolved ?? "-"}</strong>
         </div>
         <div>
-          <span>{runtimeProvider === "freecad" ? "FreeCADCmd" : "build123d"}</span>
-          <strong>
-            {runtimeProvider === "freecad"
-              ? (runtime?.probe.freecad_cmd_exists ? "Found" : "Not found")
-              : (runtimeReady ? "Available" : "Not found")}
-          </strong>
+          <span>build123d</span>
+          <strong>{runtimeReady ? "Available" : "Not found"}</strong>
         </div>
       </div>
     </section>

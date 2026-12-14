@@ -31,6 +31,12 @@ def mcp_server():
     return _build_mcp_server()
 
 
+@pytest.fixture(scope="module")
+def mcp_server_with_experimental():
+    """The server with experimental tools listed (``--experimental-tools``)."""
+    return _build_mcp_server(experimental_tools=True)
+
+
 def _tool_dict(mcp) -> dict[str, Any]:
     return dict(mcp._tool_manager._tools)
 
@@ -85,8 +91,8 @@ def test_mcp_server_registers_runtime_tools(mcp_server) -> None:
     assert _mcp_name("postprocess.generate_computed_metrics") in tools
 
 
-def test_high_frequency_tools_carry_curated_schema(mcp_server) -> None:
-    tools = _tool_dict(mcp_server)
+def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental) -> None:
+    tools = _tool_dict(mcp_server_with_experimental)
     for name in TOOL_SCHEMAS.keys():
         external_name = _mcp_name(name)
         assert external_name in tools, f"curated-schema tool {name} not in MCP registry"
@@ -128,9 +134,50 @@ def test_cae_tools_advertise_guided_workflow(mcp_server) -> None:
     assert "project_id" in params.get("properties", {})
 
 
-def test_ai_preprocessing_tool_is_registered(mcp_server) -> None:
+def test_experimental_tools_are_hidden_by_default_and_say_how_to_list_them(
+    mcp_server, mcp_server_with_experimental
+) -> None:
+    """Each experimental tool is absent by default and present when enabled.
+
+    Checking presence when enabled also catches a misspelt entry in
+    EXPERIMENTAL_MCP_TOOLS, which would otherwise hide nothing and pass."""
+    from app import mcp_server as ms
+    from app.mcp_tool_surface import EXPERIMENTAL_MCP_TOOLS
+
+    default = set(_tool_dict(mcp_server))
+    enabled = set(_tool_dict(mcp_server_with_experimental))
+    hidden = {_mcp_name(t) for t in EXPERIMENTAL_MCP_TOOLS}
+    assert hidden <= enabled, f"not registered at all: {sorted(hidden - enabled)}"
+    assert not hidden & default, sorted(hidden & default)
+    assert enabled - hidden == default
+
+    assert "AIENG_MCP_EXPERIMENTAL_TOOLS=1" in ms._server_instructions(False)
+    assert "AIENG_MCP_EXPERIMENTAL_TOOLS" not in ms._server_instructions(True)
+
+
+def test_core_loop_and_kept_optimization_tools_stay_listed(mcp_server) -> None:
+    """Hiding the experimental families must not take the core loop with it."""
+    tools = set(_tool_dict(mcp_server))
+    kept = {
+        "aieng.create_project", "cad.execute_build123d", "cad.edit_parameter",
+        "cae.setup_static", "cae.run_simulation_pipeline", "cae.compare_runs",
+        "opt.sizing_sweep", "opt.doe_sizing_study", "opt.derive_problem_from_cae",
+        "opt.run_topology_optimization", "opt.writeback_to_shape_ir",
+        "cad.insert_fasteners",
+    }
+    missing = {_mcp_name(t) for t in kept} - tools
+    assert not missing, missing
+
+
+def test_experimental_tools_env_var_lists_them(monkeypatch) -> None:
+    monkeypatch.setenv("AIENG_MCP_EXPERIMENTAL_TOOLS", "1")
+    tools = _tool_dict(_build_mcp_server())
+    assert _mcp_name("opt.propose_candidates") in tools
+
+
+def test_ai_preprocessing_tool_is_registered(mcp_server_with_experimental) -> None:
     """ai_preprocessing.run_ai_preprocessing is registered with a curated schema."""
-    tools = _tool_dict(mcp_server)
+    tools = _tool_dict(mcp_server_with_experimental)
     name = _mcp_name("ai_preprocessing.run_ai_preprocessing")
     assert name in tools, "ai_preprocessing.run_ai_preprocessing not in MCP registry"
     tool = tools[name]
@@ -934,7 +981,8 @@ def test_mcp_hard_block_refuses_every_gated_registry_tool(monkeypatch) -> None:
         raise AssertionError("hard-blocked gated tool must not invoke runtime")
 
     monkeypatch.setattr(_rt, "invoke_tool", _should_not_invoke)
-    mcp = ms._build_mcp_server()
+    # Every gated tool, including the experimental ones an operator may list.
+    mcp = ms._build_mcp_server(experimental_tools=True)
     gated = [entry["name"] for entry in _rt.list_tools_for_mcp() if entry.get("requires_approval")]
     assert gated, "registry should expose approval-gated tools"
 
@@ -1022,7 +1070,8 @@ def test_compact_tool_surface_keeps_onboarding_and_cad_cae_tools() -> None:
         "cad_execute_build123d",
         "cad_critique",
         "cad_edit_parameter",
-        "ai_preprocessing_run_ai_preprocessing",
+        "aieng_create_project",
+        "cae_setup_static",
         "cae_apply_setup_patch",
         "cae_generate_mesh",
         "cae_mesh_diagnostics",

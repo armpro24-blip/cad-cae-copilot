@@ -531,7 +531,6 @@ def register_project_workflow_routes(
             "ranking": _artifact("analysis/design_study_candidate_ranking.json"),
             "recommendation": _artifact("analysis/optimization_recommendation.json"),
             "report": _artifact("diagnostics/optimization_report.json"),
-            "surrogate": _artifact("analysis/design_study_surrogate_proposals.json"),
             "convergence": _artifact("analysis/optimization_iterations.json"),
         }
         available = {key: value for key, value in artifacts.items() if value.get("available")}

@@ -232,12 +232,22 @@ Use `.vscode/mcp.json` style configuration:
 }
 ```
 
+### Experimental tools (hidden by default)
+
+The workbench registers 98 tools but lists 76: the design-study candidate loop,
+assembly IR, engineering templates and `ai_preprocessing` are experimental and
+hidden from the tool list (measured: ~148 KB → ~112 KB of tool definitions sent
+to the agent each session). They stay registered for REST callers, the UI and
+tools that call them internally. Pass `--experimental-tools` (or set
+`AIENG_MCP_EXPERIMENTAL_TOOLS=1`) to list them. The set is
+`EXPERIMENTAL_MCP_TOOLS` in `app/mcp_tool_surface.py`.
+
 ### Compact tool surface
 
-The workbench registers ~90 tools. Some MCP clients (notably Cursor and Codex)
+The workbench lists 76 tools by default. Some MCP clients (notably Cursor and Codex)
 advertise a limited active-tool budget and produce cleaner results with a
 smaller, curated surface. Pass `--compact-tool-surface` (or set
-`AIENG_MCP_COMPACT_SURFACE=1`) to expose only the ~30 high-frequency tools for
+`AIENG_MCP_COMPACT_SURFACE=1`) to expose only the ~36 high-frequency tools for
 onboarding, CAD authoring, CAE setup/solver, and materials lookup. The full
 surface remains the default for clients that can handle it (e.g. Claude Code).
 

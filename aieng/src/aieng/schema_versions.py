@@ -26,10 +26,7 @@ EVIDENCE_INDEX_SCHEMA = "0.1"
 # change.
 
 FRD_COMPUTED_METRICS_SCHEMA = "0.1"
-# Bump when: results/computed_metrics.json structure changes. Mirrored by
-# COMPUTED_METRICS_SCHEMA_VERSION in
-# aieng_freecad_mcp/src/freecad_mcp/computed_metrics_exporter.py — keep the
-# two literals in lockstep (tests/test_schema_versions.py asserts this).
+# Bump when: results/computed_metrics.json structure changes.
 
 FIELD_REGIONS_SCHEMA = "0.1"
 # Bump when: results/field_regions.json cluster shape, metric semantics, or

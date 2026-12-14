@@ -27,7 +27,6 @@ skills/
 
 - `aieng/` — `.aieng` package format, schemas, and CLI.
 - `aieng-ui/backend/` — active workbench runtime and MCP server.
-- `legacy/aieng-freecad-mcp/` — retained FreeCAD adapter, not the default runtime.
 
 These are directories in `cad-cae-copilot`, not separate clone or sync targets.
 Skills live here as agent-facing contracts, separate from runtime Python code;

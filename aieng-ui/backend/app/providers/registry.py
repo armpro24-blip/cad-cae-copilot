@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 from .build123d_preview import Build123dPreviewProvider
-from .freecad_preview import FreecadPreviewProvider
 from .protocols import CadExecutionProvider
 
 
@@ -27,6 +26,8 @@ class _UnavailableCadProvider:
     def probe_capabilities(self, *, whitelisted_tools: list[str]) -> dict[str, Any]:
         aieng_root = Path(str(self._config.get("aieng_root") or getattr(self._settings, "aieng_root", ""))).resolve()
         topology_requested = str(self._config.get("topology_backend") or "auto")
+        # A runtime config saved before the FreeCAD provider was removed still names it.
+        configured = str(self._config.get("provider") or "").strip()
         return {
             "provider": self.provider,
             "available": False,
@@ -35,16 +36,11 @@ class _UnavailableCadProvider:
             "topology_backend_resolved": "mock" if topology_requested == "auto" else topology_requested,
             "aieng_root": str(aieng_root),
             "aieng_src_exists": (aieng_root / "src").exists(),
-            "freecad_mcp_root": str(self._config.get("freecad_mcp_root") or ""),
-            "freecad_mcp_src_exists": False,
-            "freecad_home": str(self._config.get("freecad_home") or ""),
-            "freecad_cmd": "",
-            "freecad_python": "",
-            "freecad_cmd_exists": False,
-            "freecad_python_exists": False,
             "ready": False,
             "issues": [
-                "No CAD execution provider is connected.",
+                f"CAD provider {configured!r} is not available; reset the runtime settings to use build123d."
+                if configured
+                else "No CAD execution provider is connected.",
                 "STEP preview export is unavailable until an external CAD adapter is wired.",
             ],
             "bridge_error": self._unavailable("probe_capabilities")["message"],
@@ -102,6 +98,4 @@ def get_provider(settings: Any, config: dict[str, str]) -> CadExecutionProvider:
     provider_name = str(config.get("provider") or "").strip().lower()
     if provider_name in {"", "build123d"}:
         return Build123dPreviewProvider(settings, config)  # type: ignore[return-value]
-    if provider_name == "freecad":
-        return FreecadPreviewProvider(settings, config)  # type: ignore[return-value]
     return _UnavailableCadProvider(settings, config)  # type: ignore[return-value]

@@ -1,9 +1,0 @@
-blank_issues_enabled: false
-
-contact_links:
-  - name: Questions / Issues
-    url: https://github.com/armpro24-blip/cad-cae-copilot/issues
-    about: Ask questions or report issues in the monorepo
-  - name: Architecture documentation
-    url: https://github.com/armpro24-blip/cad-cae-copilot/blob/main/aieng/docs/architecture.md
-    about: Read the package architecture before opening a monorepo issue

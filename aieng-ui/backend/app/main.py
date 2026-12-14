@@ -157,8 +157,6 @@ def default_runtime_config(settings: Settings) -> dict[str, str]:
     return {
         "provider": "build123d",
         "aieng_root": str(settings.aieng_root),
-        "freecad_mcp_root": "",
-        "freecad_home": "",
         "topology_backend": "auto",
     }
 
@@ -178,8 +176,6 @@ def normalize_runtime_config(settings: Settings, payload: dict[str, Any] | None)
     normalized: dict[str, str] = {
         "provider": str(merged.get("provider") or defaults["provider"]).strip() or defaults["provider"],
         "topology_backend": topology_backend,
-        "freecad_mcp_root": str(merged.get("freecad_mcp_root") or "").strip(),
-        "freecad_home": str(merged.get("freecad_home") or "").strip(),
     }
     raw_aieng_root = str(merged.get("aieng_root") or "").strip()
     if not raw_aieng_root:

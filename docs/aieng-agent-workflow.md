@@ -39,9 +39,7 @@ The runtime is the **authoritative execution layer** for both the web UI and ext
 - The active `aieng-workbench` MCP server lives in this checkout's backend.
 - Start with `aieng.agent_readme`, `aieng.list_projects`, and `aieng.agent_context`;
   see [AGENTS.md](../AGENTS.md) for current tool and approval contracts.
-- The former `aieng_freecad_mcp` bridge is retained under
-  `legacy/aieng-freecad-mcp/`; it is not a separate repository dependency or the
-  default agent entry point.
+- The former `aieng_freecad_mcp` bridge was removed in the 2026-12 trim (#579).
 
 ### 4. Future Skill (agent teaching layer)
 
@@ -161,4 +159,4 @@ Honesty checklist before answering:
 - **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end` — full 4-step vertical flow with mocked ccx, FRD extraction, and honest limitations enforcement.
 - **Runtime docs**: [`runtime_and_agents.md`](runtime_and_agents.md) — REST API, event model, approval gates.
 - **Current component ownership**: [`architecture/active_paths.md`](architecture/active_paths.md).
-- **Historical architecture and boundaries**: [`system_architecture.md`](system_architecture.md), [`repo_boundaries.md`](repo_boundaries.md).
+- **Historical architecture and boundaries**: [`system_architecture.md`](_archive/system_architecture.md), [`repo_boundaries.md`](_archive/repo_boundaries.md).

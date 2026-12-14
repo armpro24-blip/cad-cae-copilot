@@ -6,7 +6,7 @@
 >
 > For the public Copilot MVP release checklist, screenshot/GIF checklist, and
 > fresh-clone path, start with
-> [v0.28-copilot-mvp-release-checklist.md](v0.28-copilot-mvp-release-checklist.md).
+> [v0.28-copilot-mvp-release-checklist.md](_archive/v0.28-copilot-mvp-release-checklist.md).
 
 ## What the release-ready demo path is
 

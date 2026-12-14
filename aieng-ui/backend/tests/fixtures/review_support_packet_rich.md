@@ -29,9 +29,9 @@ This packet supports engineering review.
 | Status | Count |
 |---|---|
 | passed | 10 |
-| warning | 4 |
+| warning | 3 |
 | failed | 0 |
-| unknown | 3 |
+| unknown | 0 |
 
 **Open items**
 
@@ -40,13 +40,11 @@ This packet supports engineering review.
 | evidence_index | warning | results/evidence_index.json missing. |
 | stale_evidence | warning | 1 artifact(s) marked stale. |
 | editable_parameters | warning | No editable parameters detected. |
-| loop_count | warning | No Copilot loops yet. |
 
 **Recommended actions**
 
 - Review stale evidence before trusting old results
 - Add or expose editable CAD parameters before CAD modification proposals
-- Start the first Copilot Loop after required package inputs are ready
 
 **Limitations**
 
@@ -158,10 +156,6 @@ _Artifact:_ `results/computed_metrics.json`
 
 This section is read-only. It distinguishes artifact presence, solver completion, parsed metrics, plausibility checks, design-target comparison, benchmark calibration, and human review support; it does not run a solver or advance claims.
 
-## Copilot Loop Summary
-
-No Copilot Loops have been started for this project.
-
 ## Evidence Lifecycle
 
 | Lifecycle state | Count |
@@ -221,7 +215,6 @@ This rollup is read-only and does not advance claims. Missing evidence remains u
 **Missing evidence sections**
 
 - Engineering Setup Draft
-- Copilot Loop Summary
 
 **Partial / capped sections**
 

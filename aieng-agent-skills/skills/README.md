@@ -4,7 +4,7 @@ Agent behavior skills for the `.aieng` ecosystem, housed in the `aieng-agent-ski
 
 ## What this directory is
 
-These skills are **not** part of the `aieng` runtime Python package or the retained adapter at `legacy/aieng-freecad-mcp/`. They are agent-facing behavior contracts: SKILL.md files plus reference notes that tell an agent how to use the existing CLI and packages correctly.
+These skills are **not** part of the `aieng` runtime Python package. They are agent-facing behavior contracts: SKILL.md files plus reference notes that tell an agent how to use the existing CLI and packages correctly.
 
 Skills in this directory:
 
@@ -45,7 +45,7 @@ Each skill carries its own `skill_version` inside `SKILL.md`. Skills declare the
 
 ## Out of scope for this directory
 
-- CAD/CAE execution logic (active runtime: `aieng-ui/backend/`; retained FreeCAD adapter: `legacy/aieng-freecad-mcp/`).
+- CAD/CAE execution logic (active runtime: `aieng-ui/backend/`).
 - `.aieng` schema and validation (lives in `aieng/`).
 - Engineering claim advancement. Skills must not advance claims.
 

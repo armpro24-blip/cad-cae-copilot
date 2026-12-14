@@ -424,7 +424,6 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "ranking": "analysis/design_study_candidate_ranking.json",
             "recommendation": "analysis/optimization_recommendation.json",
             "report": "diagnostics/optimization_report.json",
-            "surrogate": "analysis/design_study_surrogate_proposals.json",
             "convergence": "analysis/optimization_iterations.json",
         }
 
@@ -467,7 +466,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Read-only design-study artifact envelope for external agents. Reports "
             "the availability of ranking, recommendation, optimization report, "
-            "surrogate proposal, and convergence artifacts with per-artifact reasons. "
+            "and convergence artifacts with per-artifact reasons. "
             "Does NOT validate, execute, evaluate, rank, accept, run CAE, or modify "
             "the baseline; artifact presence does not mean a candidate was accepted."
         ),

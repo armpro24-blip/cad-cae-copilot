@@ -1,9 +1,7 @@
 """Contract tests for derived-summary schema_version constants.
 
 Asserts that every emitter inside :mod:`aieng` reads its
-``schema_version`` from :mod:`aieng.schema_versions`, and that the
-cross-repo ``computed_metrics.json`` exporter in ``aieng_freecad_mcp``
-ships the same value as :data:`FRD_COMPUTED_METRICS_SCHEMA`.
+``schema_version`` from :mod:`aieng.schema_versions`.
 """
 
 from __future__ import annotations
@@ -121,20 +119,3 @@ def test_distinct_contracts_in_same_module() -> None:
     assert hasattr(sv, "EVIDENCE_INDEX_SCHEMA")
     assert "CAE_RESULT_SUMMARY_SCHEMA" in sv.__dict__
     assert "EVIDENCE_INDEX_SCHEMA" in sv.__dict__
-
-
-def test_frd_metrics_schema_matches_freecad_exporter() -> None:
-    """Cross-repo contract: aieng's FRD_COMPUTED_METRICS_SCHEMA must match
-    aieng_freecad_mcp's COMPUTED_METRICS_SCHEMA_VERSION verbatim. If
-    aieng_freecad_mcp is not importable, skip with a clear message."""
-    exporter = pytest.importorskip(
-        "freecad_mcp.computed_metrics_exporter",
-        reason="aieng_freecad_mcp not installed; cross-repo lockstep "
-        "contract cannot be verified in this environment.",
-    )
-    assert exporter.COMPUTED_METRICS_SCHEMA_VERSION == FRD_COMPUTED_METRICS_SCHEMA, (
-        f"FRD_COMPUTED_METRICS_SCHEMA ({FRD_COMPUTED_METRICS_SCHEMA!r}) and "
-        f"freecad_mcp.computed_metrics_exporter.COMPUTED_METRICS_SCHEMA_VERSION "
-        f"({exporter.COMPUTED_METRICS_SCHEMA_VERSION!r}) have drifted. Bump "
-        "one to match the other and document the bump in CHANGELOG."
-    )

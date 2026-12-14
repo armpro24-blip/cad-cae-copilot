@@ -1,9 +1,8 @@
 # Phase 1 Authoring Pipeline
 
 > **Scope:** This is the core-library Phase 1 pipeline, not the default
-> workbench CAD workflow. Its FreeCAD implementation is retained at
-> `legacy/aieng-freecad-mcp/` in this checkout; no separate adapter repository
-> is required. For active build123d/OCP authoring, follow
+> workbench CAD workflow. Its FreeCAD implementation (`legacy/aieng-freecad-mcp/`)
+> was removed in the 2026-12 trim (#579), so the FreeCAD sections below are historical. For active build123d/OCP authoring, follow
 > [AGENTS.md](../AGENTS.md).
 
 This document describes the Phase 1 `.aieng` authoring pipeline: the end-to-end system that turns natural-language intent into a versioned, auditable engineering data package.
@@ -90,7 +89,6 @@ It is a declarative, backend-agnostic JSON document that any compliant `BackendA
 FreeCAD is the **reference backend** for Phase 1, but it is **not an architecture boundary**.
 
 - `aieng` core defines the `BackendAdapter` protocol and discovers backends via entry points.
-- `legacy/aieng-freecad-mcp/` retains the FreeCAD implementation.
 - Future backends (CadQuery, Onshape REST, SolidWorks COM, NX Open, Abaqus/Ansys/OpenFOAM) can be added without touching `aieng` core.
 - MCP is one possible transport among many. The protocol is synchronous and transport-agnostic.
 

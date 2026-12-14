@@ -18,7 +18,6 @@ build123d / OpenCASCADE 几何体,导出 STEP/STL/GLB,命名零件,
   <img src="docs/assets/images/hero.webp" width="100%" alt="使用 aieng 建模并检验的工业电机安装夹具全规格模型">
 </a>
 
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/armpro24-blip/cad-cae-copilot)
 ![CAD](https://img.shields.io/badge/CAD-build123d%20%2F%20OpenCASCADE-1f6feb)
 ![FEA](https://img.shields.io/badge/FEA-CalculiX-e36209)
 ![Agent](https://img.shields.io/badge/agent-MCP%20server-8957e5)
@@ -99,26 +98,11 @@ CI 会运行解析基准语料测试,以便语料/参考漂移和 scorecard 回�
 > Copilot、Cursor……),它自带模型访问权限。aieng 后端本身无需 API 密钥 ——
 > 你的 Agent 通过 MCP 连接它,并用自己的工具驱动工作台。
 
-第一次尝试,**Docker(选项 2)最稳妥** —— 它固定了 build123d / OpenCASCADE /
+第一次尝试,**Docker(选项 1)最稳妥** —— 它固定了 build123d / OpenCASCADE /
 CalculiX 整套依赖,你的机器上无需编译任何东西。本地开发安装更适合你打算
 改代码时使用。
 
-### 选项 1:GitHub Codespaces(最快,零安装)
-
-点击上方 **"Open in GitHub Codespaces"**。环境会自动配置;加载完成后运行
-`make dev`(若 `make` 不可用,改运行 `python3 scripts/dev.py`)。然后连接一个
-Agent,粘贴[电机安装夹具提示词](#从规格到经过验证的-cad),或更短的支架提示词:
-
-```text
-Create a 120 × 80 × 12 mm machined bearing support bracket with a centered
-Ø42 mm horizontal bearing bore, four Ø10 mm base mounting holes, and two
-mirrored gussets. Preserve the exact dimensions, expose editable parameters,
-verify the final geometry, and run the deterministic engineering critique.
-```
-
-在工作台中检查生成的模型、命名零件、验证结果和稳定的 `@face:*` 引用。
-
-### 选项 2:Docker 一体化(推荐的本地方案)
+### 选项 1:Docker 一体化(推荐的本地方案)
 
 将后端、构建好的查看器、MCP HTTP 服务器、build123d / OpenCASCADE 依赖
 和 CalculiX 打包到一个容器中。
@@ -183,7 +167,7 @@ docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data aieng/workbenc
 `http://localhost:8765/sse`。项目和 `.aieng` 包保存在 `aieng-data` 卷中。
 容器默认启用 `AIENG_MCP_MANAGED_APPROVAL=1`,受控 CAD/CAE 工具通过工作台 UI 呈现。
 
-### 选项 3:本地开发者安装
+### 选项 2:本地开发者安装
 
 适合你打算改代码时使用。前提条件:一个**恰好命名为 `aieng311`** 的 conda
 环境(Python ≥ 3.11)并安装了 **build123d** —— MCP 配置和运行脚本假设此名称。
@@ -426,24 +410,7 @@ aieng.insert_standard_part { part_type: "hex_bolt", preset_name: "M8", position:
 aieng.generate_bom { format: "markdown" }
 ```
 
-工作台 UI 和 [`aieng-vscode-extension`](aieng-vscode-extension) 为实时后端项目和
-`.aieng` 包提供可视化检查。
-
-## 在 VS Code 中可视化检查
-
-VS Code 扩展是体验 aieng 最直观的方式 —— 它是 `.aieng` 包格式、MCP 工具和
-CAD/CAE 后端的前端,将 AI-CAD 设计循环直接带入编辑器。它可以:
-
-- 以只读自定义编辑器打开本地 `.aieng` 包,
-- 连接到实时后端项目预览,
-- 可视化生成的 GLB/STL CAD 输出,
-- 并将稳定的 `@face:id` 指针复制回与 Agent 的聊天中。
-
-扩展是系统的一层,而非整个系统 —— 核心是让 Agent 和人类共享可复现 CAD/CAE
-项目状态的包格式和工程后端。设置和开发说明位于
-[`aieng-vscode-extension/README.md`](aieng-vscode-extension/README.md)。
-当前 editor-first 路径见
-[`docs/mcp-first-vscode-workflow.md`](docs/mcp-first-vscode-workflow.md)。
+工作台 UI 为实时后端项目和 `.aieng` 包提供可视化检查。
 
 ## 通过 MCP 从 AI Agent 驱动 aieng
 
@@ -460,7 +427,7 @@ CAD/CAE 后端的前端,将 AI-CAD 设计循环直接带入编辑器。它可以
 | OpenAI Codex | 在 `~/.codex/config.toml` 中添加 `[mcp_servers.*]`(见 MCP_SETUP) |
 
 **审批有三种方式**(`--approval-mode`):客户端自身的提示(`client`)、工作台
-查看器 / VS Code 扩展卡片(`managed`),或为无界面 Agent 提供的**无头 MCP
+查看器的审批卡片(`managed`),或为无界面 Agent 提供的**无头 MCP
 elicitation**(`elicit`)—— 当无界面可应答时安全地拒绝。运行
 `aieng-workbench-mcp --doctor` 可在开始前检查 MCP 配置、后端与工具集是否就绪。
 完整的"已测试 vs 已记录"客户端矩阵见
@@ -588,10 +555,7 @@ python aieng-ui/backend/scripts/value_demo_packet.py --format markdown
 |------|------|------|
 | **`aieng-ui/`** | **活跃** | FastAPI 后端、React 工作台和 MCP 服务器 —— 活跃的 CAD/CAE 引擎(build123d) |
 | `aieng/` | 核心库 | `.aieng` 语义包格式引擎、模式、验证、CLI、Shape IR 和证据模型 |
-| `aieng-vscode-extension/` | 活跃 | VS Code 可视化前端,用于 `.aieng` 包和实时项目预览 |
 | `aieng-agent-skills/` | 活跃 | `SKILL.md` 合约,教导 Agent 如何使用生态系统 |
-| `legacy/aieng-freecad-mcp/` | 遗留 | 旧的 FreeCAD 执行适配器 —— 活跃路径不使用 |
-| `archive/CAD-Agent-main/` | 归档 | 历史和实验性辅助 CAD-Agent 材料 |
 
 ## 文档
 
@@ -604,7 +568,6 @@ python aieng-ui/backend/scripts/value_demo_packet.py --format markdown
 | [docs/parametric-edit-governance.md](docs/parametric-edit-governance.md) | 可审查、可回退的 CAD 参数编辑工作流与诚实边界 |
 | [docs/cae-credibility-ladder.md](docs/cae-credibility-ladder.md) | CAE 证据分级 —— 从产物存在到基准标定与评审支持 |
 | [docs/canonical_engineering_scenarios.md](docs/canonical_engineering_scenarios.md) | 规范工程场景 —— 可复现包、验证命令、产物与诚实边界 |
-| [aieng-vscode-extension/README.md](aieng-vscode-extension/README.md) | VS Code 扩展使用和开发说明 |
 | [aieng/docs/showcase_gallery.md](aieng/docs/showcase_gallery.md) | 展示画廊 —— 演示要点、视觉指导和诚实边界 |
 | [aieng/docs/demo_catalog.md](aieng/docs/demo_catalog.md) | 后端演示目录 —— 运行命令、预期产物和成熟度级别 |
 | [aieng/docs/backend_capability_matrix.md](aieng/docs/backend_capability_matrix.md) | 能力状态快照 |

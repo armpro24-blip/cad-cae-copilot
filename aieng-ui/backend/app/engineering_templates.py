@@ -34,7 +34,7 @@ import yaml
 from fastapi import HTTPException
 
 from .config import Settings
-from .copilot_loop import _resolve_package
+from .project_io import require_project_package as _resolve_package
 from .design_targets import get_design_targets, save_design_targets, validate_design_targets_document
 from .project_io import (
     REVALIDATION_STATUS_PATH,

@@ -144,5 +144,5 @@ Say these boundaries out loud. They protect the team from overclaiming and the a
 | [Runtime architecture](runtime_architecture.md) | Orchestration layer, tool adapters, FreeCAD bridge paths, event timeline. |
 | [Vertical CAE demo walkthrough](../../docs/demo-vertical-cae-workflow.md) | Line-by-line test breakdown, agent prompt, inspecting the produced `.aieng` package. |
 | [AIENG agent workflow pattern](../../docs/aieng-agent-workflow.md) | Reusable evidence → action → write-back loop for agent authors. |
-| [Repo boundaries](../../docs/repo_boundaries.md) | Ownership, designed coupling points, what must not cross between repos. |
+| [Active paths](../../docs/architecture/active_paths.md) | Current component ownership within the single checkout. |
 | [README](../README.md) | Project overview, tool registry, evidence review API, test commands. |

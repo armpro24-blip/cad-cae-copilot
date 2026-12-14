@@ -18,7 +18,6 @@ which carries its own model access. The aieng backend itself needs no API key.
   <img src="docs/assets/images/hero.webp" width="100%" alt="A fully specified industrial motor mounting fixture modeled and inspected with aieng"/>
 </a>
 
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/armpro24-blip/cad-cae-copilot)
 ![CAD](https://img.shields.io/badge/CAD-build123d%20%2F%20OpenCASCADE-1f6feb)
 ![FEA](https://img.shields.io/badge/FEA-CalculiX-e36209)
 ![Agent](https://img.shields.io/badge/agent-MCP%20server-8957e5)
@@ -111,29 +110,11 @@ Three ways in — pick one and you're modeling in minutes.
 > backend itself needs no API key — your agent connects to it over MCP and
 > drives the workbench through its own harness.
 
-For a first try, **Docker (Option 2) is the most reliable** — it pins the
+For a first try, **Docker (Option 1) is the most reliable** — it pins the
 build123d / OpenCASCADE / CalculiX stack so nothing has to compile on your
 machine. The local dev install is best once you intend to hack on the code.
 
-### Option 1: GitHub Codespaces (fastest, zero install)
-
-Click **"Open in GitHub Codespaces"** above. The environment sets itself up;
-when it finishes loading, run `make dev` (or `python3 scripts/dev.py` if `make`
-is unavailable). Then connect an agent and paste the
-[motor mounting fixture prompt](#from-specification-to-verified-cad), or the
-shorter bracket prompt:
-
-```text
-Create a 120 × 80 × 12 mm machined bearing support bracket with a centered
-Ø42 mm horizontal bearing bore, four Ø10 mm base mounting holes, and two
-mirrored gussets. Preserve the exact dimensions, expose editable parameters,
-verify the final geometry, and run the deterministic engineering critique.
-```
-
-Inspect the generated model, named parts, verification results, and stable
-`@face:*` references in the workbench.
-
-### Option 2: Docker all-in-one (recommended local package)
+### Option 1: Docker all-in-one (recommended local package)
 
 Packages the backend, built viewer, MCP HTTP server, build123d / OpenCASCADE
 dependencies, and CalculiX into one container.
@@ -200,7 +181,7 @@ at `http://localhost:8765/sse`. Projects and `.aieng` packages persist in the
 `aieng-data` volume. The container enables `AIENG_MCP_MANAGED_APPROVAL=1` by
 default, so approval-gated CAD/CAE tools surface through the workbench UI.
 
-### Option 3: Local developer install
+### Option 2: Local developer install
 
 Best when you intend to modify the code. Prerequisite: a conda env named
 **exactly `aieng311`** (Python ≥ 3.11) with **build123d** — the MCP configs
@@ -478,27 +459,8 @@ aieng.insert_standard_part { part_type: "hex_bolt", preset_name: "M8", position:
 aieng.generate_bom { format: "markdown" }
 ```
 
-The workbench UI and the
-[`aieng-vscode-extension`](aieng-vscode-extension) provide visual inspection for
-live backend projects and `.aieng` packages.
-
-## Visual inspection in VS Code
-
-The VS Code extension is the most visual way to experience aieng — a front-end
-for the `.aieng` package format, MCP tools, and CAD/CAE backend that brings the
-AI-CAD design loop directly into your editor. It can:
-
-- open a local `.aieng` package as a read-only custom editor,
-- connect to a live backend project preview,
-- visualize generated GLB/STL CAD outputs,
-- and copy stable `@face:id` pointers back into your chat with an agent.
-
-The extension is one layer of the system, not the whole thing — the core is the
-package format and engineering backend that let agents and humans share
-reproducible CAD/CAE project state. Setup and development notes live in
-[`aieng-vscode-extension/README.md`](aieng-vscode-extension/README.md). For the
-current editor-first path, see
-[`docs/mcp-first-vscode-workflow.md`](docs/mcp-first-vscode-workflow.md).
+The workbench UI provides visual inspection for live backend projects and
+`.aieng` packages.
 
 ## Drive aieng from AI agents via MCP
 
@@ -516,7 +478,7 @@ clone, assuming the `aieng311` env exists:
 | OpenAI Codex | add `[mcp_servers.*]` to `~/.codex/config.toml` (see MCP_SETUP) |
 
 **Approval works three ways** (`--approval-mode`): your client's own prompt
-(`client`), the workbench viewer / VS Code extension card (`managed`), or
+(`client`), the workbench viewer's approval card (`managed`), or
 **headless MCP elicitation** (`elicit`) for agents with no UI — with a fail-safe
 deny when no surface can answer. Run `aieng-workbench-mcp --doctor` to check that
 your MCP config, backend, and tool set are wired before you start. Full matrix
@@ -653,10 +615,7 @@ Honesty boundaries — outputs are review material, not production sign-off:
 |------|--------|------------|
 | **`aieng-ui/`** | **Active** | FastAPI backend, React workbench, and MCP server — the active CAD/CAE engine (build123d) |
 | `aieng/` | Core library | `.aieng` semantic package format engine, schemas, validation, CLI, Shape IR, and evidence model |
-| `aieng-vscode-extension/` | Active | VS Code visualization front-end for `.aieng` packages and live project previews |
 | `aieng-agent-skills/` | Active | `SKILL.md` contracts teaching agents how to use the ecosystem |
-| `legacy/aieng-freecad-mcp/` | Legacy | Old FreeCAD execution adapter — not used by the active path |
-| `archive/CAD-Agent-main/` | Archived | Historical and experimental auxiliary CAD-agent material |
 
 ## Documentation
 
@@ -669,7 +628,6 @@ Honesty boundaries — outputs are review material, not production sign-off:
 | [docs/parametric-edit-governance.md](docs/parametric-edit-governance.md) | Reviewable, reversible CAD parameter edit workflow and honesty boundaries |
 | [docs/cae-credibility-ladder.md](docs/cae-credibility-ladder.md) | CAE evidence tiers from artifact presence to benchmark calibration and review support |
 | [docs/canonical_engineering_scenarios.md](docs/canonical_engineering_scenarios.md) | Canonical engineering scenarios - reproducible packs, verification commands, artifacts, and honesty boundaries |
-| [aieng-vscode-extension/README.md](aieng-vscode-extension/README.md) | VS Code extension usage and development notes |
 | [aieng/docs/showcase_gallery.md](aieng/docs/showcase_gallery.md) | Showcase gallery — demo talking points, visual guidance, and honesty boundaries |
 | [aieng/docs/demo_catalog.md](aieng/docs/demo_catalog.md) | Backend demo catalog — run commands, expected artifacts, and maturity levels |
 | [aieng/docs/backend_capability_matrix.md](aieng/docs/backend_capability_matrix.md) | Capability status snapshot |

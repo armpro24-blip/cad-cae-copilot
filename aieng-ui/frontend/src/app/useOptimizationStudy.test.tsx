@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { shapeOptimizationStudy } from "./optimizationStudy";
 import * as convergenceProjection from "./optimizationConvergence";
-import { shapeSurrogateProposals } from "./surrogatePredictions";
 import { useOptimizationStudy } from "./useOptimizationStudy";
 
 const ranking = {
@@ -15,26 +14,20 @@ const ranking = {
 };
 const recommendation = { headline: "Advisory only", caveats: ["Check buckling"] };
 const report = { summary: "One candidate", candidate_count: 1 };
-const surrogate = {
-  proposals: [{ surrogate_prediction: { predicted_score: 0.6, uncertainty_std: 0.1 } }],
-};
 const convergence = { iterations: [{ index: 1, incumbent_objective: 2, feasible: true }] };
 const artifacts = {
   ranking: { report: ranking },
   recommendation: { report: recommendation },
   report: { report },
-  surrogate: { report: surrogate },
   convergence: { report: convergence },
 };
 const summary = { artifacts };
 const emptyModels = {
   optimizationStudy: null,
-  surrogateProposals: null,
   optimizationConvergence: null,
 };
 const fullModels = {
   optimizationStudy: shapeOptimizationStudy(ranking, recommendation, report),
-  surrogateProposals: shapeSurrogateProposals(surrogate),
   optimizationConvergence: convergenceProjection.shapeOptimizationConvergence(convergence),
 };
 type Args = Parameters<typeof useOptimizationStudy>[0];
@@ -61,7 +54,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("loads the existing three projections with one request per project/version", async () => {
+it("loads both projections with one request per project/version", async () => {
   const fetchMock = mockFetch();
   const { result, rerender } = renderHook(useOptimizationStudy, {
     initialProps: { selectedId: null, geometryVersion: "v1" } as Args,
@@ -117,7 +110,7 @@ it.each(["network", "http", "json"])("clears all previous models on %s failure",
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
-it.each(["ranking", "recommendation", "report", "surrogate", "convergence"] as const)(
+it.each(["ranking", "recommendation", "report", "convergence"] as const)(
   "preserves unaffected projections when the %s artifact is malformed",
   async (key) => {
     const fetchMock = mockFetch();
@@ -130,7 +123,6 @@ it.each(["ranking", "recommendation", "report", "surrogate", "convergence"] as c
     const { result } = renderHook(() => useOptimizationStudy({ selectedId: "project-a" }));
     await waitFor(() => expect(result.current).toEqual({
       optimizationStudy: expectedStudy,
-      surrogateProposals: key === "surrogate" ? null : fullModels.surrogateProposals,
       optimizationConvergence: key === "convergence" ? null : fullModels.optimizationConvergence,
     }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
