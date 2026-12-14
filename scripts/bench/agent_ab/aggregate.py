@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import statistics
+from collections import Counter
 import sys
 from pathlib import Path
 
@@ -22,6 +23,7 @@ def _row(s: dict) -> dict:
         "run": f"{s['arm']}-{s['index']}",
         "status": status,
         "success": score.get("task_success") if status == "scored" else None,
+        "outcome": score.get("outcome"),
         "stress_pct": (score.get("max_von_mises_stress") or {}).get("change_pct"),
         "disp_pct": (score.get("max_displacement") or {}).get("change_pct"),
         "cost_usd": _scaled(s.get("cost_usd"), 1, 3),
@@ -54,7 +56,9 @@ def main() -> int:
         ok = sum(1 for r in scored if r["success"])
         invalid = len(arm_rows) - len(scored)
         note = f" ({invalid} unscored, excluded)" if invalid else ""
-        print(f"{arm}: success {ok}/{len(scored)}{note}, medians {med}")
+        outcomes = Counter(r["outcome"] for r in scored if r["outcome"])
+        tally = f", outcomes {dict(sorted(outcomes.items()))}" if outcomes else ""
+        print(f"{arm}: success {ok}/{len(scored)}{note}{tally}, medians {med}")
     return 0
 
 

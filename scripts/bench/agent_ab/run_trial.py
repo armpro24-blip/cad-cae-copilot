@@ -29,6 +29,10 @@ from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import traps  # noqa: E402  (sibling module; the harness runs as a script)
+
+TRAP_TASKS = tuple(traps.TRAPS)
 DISALLOWED = [
     "Bash", "PowerShell", "Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit",
     "WebFetch", "WebSearch", "Agent", "Task", "AskUserQuestion", "Skill",
@@ -136,7 +140,8 @@ def main() -> int:
     parser.add_argument("--model", default="claude-sonnet-5-5")
     parser.add_argument("--max-budget-usd", default="8")
     parser.add_argument("--timeout-s", type=int, default=3600)
-    parser.add_argument("--task", choices=("bracket", "cantilever", "sizing", "bracket_answer"), default="bracket")
+    parser.add_argument("--task", choices=("bracket", "cantilever", "sizing", "bracket_answer", *TRAP_TASKS),
+                        default="bracket")
     parser.add_argument("--native", action="store_true",
                         help="no workbench: the agent gets a shell and the same libraries")
     args = parser.parse_args()
@@ -192,8 +197,10 @@ def main() -> int:
     if args.task != "bracket":
         import score_answer
 
-        scorer = getattr(score_answer, f"score_{args.task}")
-        summary["score"] = scorer(summary.get("final_text"))
+        if args.task in TRAP_TASKS:
+            summary["score"] = traps.score_trap(args.task, summary.get("final_text"))
+        else:
+            summary["score"] = getattr(score_answer, f"score_{args.task}")(summary.get("final_text"))
         summary["trial_status"] = "scored"
         return _finish(run_dir, summary)
 
