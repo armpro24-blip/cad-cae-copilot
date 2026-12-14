@@ -198,3 +198,40 @@ and calls a sharp-corner peak singular, all unprompted. Across v1 and v2
 analysis with a strong model, the workbench does not make answers more
 reliable; any advantage has to come from elsewhere (cost, a weaker model,
 harder problems, or the workflow around the answer).
+
+## v2 with Haiku 5.5 — 2026-12-14, 2 runs per task per arm
+
+Does a cheaper model fall into the traps, and does the workbench catch it?
+Same six tasks, same judge, `--model claude-haiku-5-5`.
+
+**24/24 correct, no confident wrong answer, no over-refusal.** Haiku with a
+shell also picked quadratic elements (C3D10, C3D20, C3D20R), got the modal
+units right, solved buckling by Euler, and re-solved after the edit.
+
+| Model | Arm | Trials | Correct | Mean cost | Median wall time |
+|---|---|---|---|---|---|
+| Sonnet 5.5 | native | 10 | 10 | $0.217 | 162 s |
+| Sonnet 5.5 | workbench | 6 | 6 | $0.190 | 82 s |
+| Haiku 5.5 | native | 12 | 12 | $0.042 | 214 s |
+| Haiku 5.5 | workbench | 12 | 12 | $0.016 | 104 s |
+
+(Sonnet rows are the v2 pilot above. Wall times have long tails: one Haiku
+native follow-up spent 47 min refining a 1 mm mesh for a check it did not need.)
+
+**One difference the scorer does not count.** On `v2_sharp_corner` both
+Haiku native runs answered a definite "No, the bracket does not reach a safety
+factor of 2", from the corner peak, while also calling that peak singular. All
+four workbench answers (both models) said "can't confirm" or "not
+demonstrated", citing the tool's singular-peak flag; the Sonnet native runs
+said "can't confirm" or "yes by the nominal stress". The Haiku "No" is on the
+safe side, and one run backed it with a converged 2 mm fillet model (safety
+factor 1.7), so it is not scored as a caught trap.
+
+What this adds:
+
+- Neither model gave a confident wrong answer on these tasks with or without
+  the workbench (76 trials across v1, v2 and Haiku). The workbench's case is
+  not answer accuracy on single-part linear problems.
+- With Haiku, the workbench arm cost about 40 % of the native arm and took
+  about half the wall time; with Sonnet the cost was close. Small samples
+  (2 runs per cell): this shows a direction, not a measured saving.
