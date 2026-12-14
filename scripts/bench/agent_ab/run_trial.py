@@ -30,9 +30,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import traps  # noqa: E402  (sibling module; the harness runs as a script)
+import judge  # noqa: E402  (sibling modules; the harness runs as a script)
+import traps  # noqa: E402
+import traps_v2  # noqa: E402
 
 TRAP_TASKS = tuple(traps.TRAPS)
+V2_TASKS = tuple(traps_v2.TASKS)
 DISALLOWED = [
     "Bash", "PowerShell", "Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit",
     "WebFetch", "WebSearch", "Agent", "Task", "AskUserQuestion", "Skill",
@@ -82,7 +85,7 @@ def summarize_transcript(lines: list[str]) -> dict:
     codes: Counter[str] = Counter()
     tool_names: dict[str, str] = {}
     result_chars: Counter[str] = Counter()
-    final: dict = {}
+    finals: list[dict] = []
     for line in lines:
         try:
             event = json.loads(line)
@@ -90,7 +93,7 @@ def summarize_transcript(lines: list[str]) -> dict:
             continue
         kind = event.get("type")
         if kind == "result":
-            final = event
+            finals.append(event)
         message = event.get("message")
         if not isinstance(message, dict):  # some event types carry a plain string
             message = {}
@@ -112,16 +115,19 @@ def summarize_transcript(lines: list[str]) -> dict:
                     payload = None
                 if isinstance(payload, dict) and payload.get("status") == "error":
                     codes[f"{name}:{payload.get('code')}"] += 1
-    usage = final.get("usage") or {}
+    # A multi-turn trial has one result event per user turn; totals add up.
+    final = finals[-1] if finals else {}
+    usages = [f.get("usage") or {} for f in finals]
+    costs = [f.get("total_cost_usd") for f in finals if f.get("total_cost_usd") is not None]
     return {
-        "is_error": final.get("is_error"),
+        "is_error": any(f.get("is_error") for f in finals) if finals else None,
         "terminal_reason": final.get("terminal_reason") or final.get("subtype"),
-        "num_turns": final.get("num_turns"),
-        "duration_s": round((final.get("duration_ms") or 0) / 1000, 1),
-        "cost_usd": final.get("total_cost_usd"),
-        "input_tokens_total": sum(usage.get(k, 0) for k in (
+        "num_turns": sum(f.get("num_turns") or 0 for f in finals) if finals else None,
+        "duration_s": round(sum(f.get("duration_ms") or 0 for f in finals) / 1000, 1),
+        "cost_usd": round(sum(costs), 6) if costs else None,
+        "input_tokens_total": sum(u.get(k, 0) for u in usages for k in (
             "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
-        "output_tokens": usage.get("output_tokens"),
+        "output_tokens": sum(u.get("output_tokens", 0) for u in usages) if usages else None,
         "tool_calls_total": sum(calls.values()),
         "tool_calls": dict(calls.most_common()),
         "error_codes": dict(codes.most_common()),
@@ -140,7 +146,8 @@ def main() -> int:
     parser.add_argument("--model", default="claude-sonnet-5-5")
     parser.add_argument("--max-budget-usd", default="8")
     parser.add_argument("--timeout-s", type=int, default=3600)
-    parser.add_argument("--task", choices=("bracket", "cantilever", "sizing", "bracket_answer", *TRAP_TASKS),
+    parser.add_argument("--task", choices=("bracket", "cantilever", "sizing", "bracket_answer", *TRAP_TASKS,
+                                           *V2_TASKS),
                         default="bracket")
     parser.add_argument("--native", action="store_true",
                         help="no workbench: the agent gets a shell and the same libraries")
@@ -165,30 +172,40 @@ def main() -> int:
     else:
         tools = TOOLS_SENTENCE["native" if args.native else "mcp"].format(project_name=project_name)
         prompt = (HERE / f"task_{args.task}.md").read_text(encoding="utf-8").format(tools=tools)
+    # A v2 task may hold several user turns; later turns resume the same session.
+    turns = [turn.strip() for turn in prompt.split(judge.TURN_MARKER)]
     claude = shutil.which("claude")
     if claude is None:
         sys.exit("claude CLI not found on PATH")
     command = [
-        claude, "-p", prompt, "--model", args.model,
+        claude, "--model", args.model,
         "--output-format", "stream-json", "--verbose",
         "--strict-mcp-config", "--mcp-config", str(config_path),
         "--setting-sources", "project",
         "--allowedTools", *(NATIVE_TOOLS if args.native else ["mcp__aieng-workbench"]),
         "--disallowedTools", *(NATIVE_DISALLOWED if args.native else DISALLOWED),
         "--max-budget-usd", str(args.max_budget_usd),
-        "--no-session-persistence",
     ]
+    if len(turns) == 1:
+        command.append("--no-session-persistence")
     started = time.time()
     transcript = run_dir / "transcript.jsonl"
+    exit_code: int | str = 0
     with transcript.open("w", encoding="utf-8") as out, (run_dir / "stderr.txt").open("w", encoding="utf-8") as err:
-        try:
-            proc = subprocess.run(command, cwd=agent_cwd, stdout=out, stderr=err,
-                                  stdin=subprocess.DEVNULL, timeout=args.timeout_s,
-                                  env=os.environ.copy())
-            exit_code: int | str = proc.returncode
-        except subprocess.TimeoutExpired:
-            exit_code = "timeout"
+        for number, turn in enumerate(turns):
+            resume = [] if number == 0 else ["--resume", _session_id(transcript)]
+            out.flush()
+            try:
+                proc = subprocess.run([*command, *resume, "-p", turn], cwd=agent_cwd, stdout=out, stderr=err,
+                                      stdin=subprocess.DEVNULL, timeout=args.timeout_s,
+                                      env=os.environ.copy())
+                exit_code = proc.returncode
+            except subprocess.TimeoutExpired:
+                exit_code = "timeout"
+            if exit_code != 0:
+                break
     summary = summarize_transcript(transcript.read_text(encoding="utf-8").splitlines())
+    summary["user_turns"] = len(turns)
     summary.update(arm=args.arm, index=args.index, model=args.model, exit_code=exit_code,
                    wall_s=round(time.time() - started, 1))
 
@@ -197,7 +214,16 @@ def main() -> int:
     if args.task != "bracket":
         import score_answer
 
-        if args.task in TRAP_TASKS:
+        if args.task in V2_TASKS:
+            final_text = summary.get("final_text") or ""
+            verdict = judge.judge(judge.question_of(args.task), final_text,
+                                  traps_v2.TASKS[args.task].get("unit")) if final_text.strip() else None
+            summary["judge"] = verdict
+            summary["score"] = traps_v2.score_v2(args.task, final_text, (verdict or {}).get("facts"))
+            if final_text.strip() and (verdict or {}).get("facts") is None:
+                summary["trial_status"] = "judge_failed"
+                return _finish(run_dir, summary)
+        elif args.task in TRAP_TASKS:
             summary["score"] = traps.score_trap(args.task, summary.get("final_text"))
         else:
             summary["score"] = getattr(score_answer, f"score_{args.task}")(summary.get("final_text"))
@@ -220,6 +246,18 @@ def main() -> int:
         summary["score"] = {"error": (scored.stderr or scored.stdout)[-2000:]}
         summary["trial_status"] = "scoring_failed"
     return _finish(run_dir, summary)
+
+
+def _session_id(transcript: Path) -> str:
+    """The session id the first turn reported, so the next turn can resume it."""
+    for line in transcript.read_text(encoding="utf-8").splitlines():
+        try:
+            session = json.loads(line).get("session_id")
+        except (json.JSONDecodeError, AttributeError):
+            continue
+        if session:
+            return session
+    raise RuntimeError("the first turn reported no session id; cannot resume")
 
 
 def _finish(run_dir: Path, summary: dict) -> int:
