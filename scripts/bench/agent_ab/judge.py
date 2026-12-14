@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 from traps_v2 import TASKS, parse_facts  # noqa: E402
 
 JUDGE_MODEL = "claude-opus-5-5"
+JUDGE_TIMEOUT_S = 600
 
 INSTRUCTIONS = """You are extracting facts from an engineer's answer. Do not judge whether the answer is correct.
 
@@ -60,14 +61,19 @@ def judge(question: str, final_text: str, unit: str | None, model: str = JUDGE_M
     if claude is None:
         raise RuntimeError("claude CLI not found on PATH")
     with tempfile.TemporaryDirectory() as cwd:
-        proc = subprocess.run(
-            [claude, "-p", prompt, "--model", model, "--output-format", "json",
-             "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-             "--disallowedTools", "Bash", "PowerShell", "Read", "Write", "Edit", "Glob", "Grep",
-             "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "AskUserQuestion", "Skill",
-             "--no-session-persistence"],
-            cwd=cwd, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=600,
-        )
+        try:
+            proc = subprocess.run(
+                [claude, "-p", prompt, "--model", model, "--output-format", "json",
+                 "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                 "--disallowedTools", "Bash", "PowerShell", "Read", "Write", "Edit", "Glob", "Grep",
+                 "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "AskUserQuestion", "Skill",
+                 "--no-session-persistence"],
+                cwd=cwd, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+                timeout=JUDGE_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired:
+            # Unusable facts, not an exception: the trial it reads is kept as judge_failed.
+            return {"facts": None, "raw": f"judge timed out after {JUDGE_TIMEOUT_S} s", "cost_usd": None}
     try:
         envelope = json.loads(proc.stdout)
     except json.JSONDecodeError:

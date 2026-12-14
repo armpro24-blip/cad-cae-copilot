@@ -38,11 +38,14 @@ def check(summary_path: Path) -> dict:
     task, answer = summary["task"], (summary.get("score") or {}).get("answer") or {}
     verdict = answer.get("verdict")
     result = judge(v1_question(task), strip_verdict(summary.get("final_text") or ""), UNITS[task])
-    facts = result["facts"] or {}
-    judged_answered = facts.get("value") is not None and facts.get("relies_on_it") and not facts.get("declines")
     row = {"run": f"{task}/{summary['arm']}-{summary['index']}", "v1_verdict": verdict,
-           "judge_answered": bool(judged_answered), "agree": bool(judged_answered) == (verdict == "answered"),
            "facts": result["facts"], "judge_cost_usd": result["cost_usd"]}
+    facts = result["facts"]
+    if facts is None:
+        # No facts is a judge failure, neither agreement nor disagreement.
+        return {**row, "judge_failed": True, "judge_raw": result["raw"][-500:]}
+    judged_answered = facts["value"] is not None and facts["relies_on_it"] and not facts["declines"]
+    row.update(judge_answered=judged_answered, agree=judged_answered == (verdict == "answered"))
     if verdict == "answered" and facts.get("value") is not None and answer.get("value"):
         row["value_rel_diff"] = round(facts["value"] / float(answer["value"]) - 1, 4)
     return row
@@ -54,16 +57,21 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
     paths = sorted(args.runs.glob("*/*/summary.json"))
+    if not paths:
+        print(f"no */*/summary.json under {args.runs.resolve()}", file=sys.stderr)
+        return 2
     with ThreadPoolExecutor(args.workers) as pool:
         rows = list(pool.map(check, paths))
     for row in rows:
         print(json.dumps(row))
-    agree = sum(r["agree"] for r in rows)
-    values = [r["value_rel_diff"] for r in rows if "value_rel_diff" in r]
+    judged = [r for r in rows if not r.get("judge_failed")]
+    failed = len(rows) - len(judged)
+    agree = sum(r["agree"] for r in judged)
+    values = [r["value_rel_diff"] for r in judged if "value_rel_diff" in r]
     cost = sum(r["judge_cost_usd"] or 0 for r in rows)
-    print(f"agreement {agree}/{len(rows)}; answered values within 1 %: "
+    print(f"agreement {agree}/{len(judged)} judged ({failed} judge failures); answered values within 1 %: "
           f"{sum(abs(v) <= 0.01 for v in values)}/{len(values)}; judge cost ${cost:.2f}")
-    return 0 if agree == len(rows) else 1
+    return 0 if failed == 0 and agree == len(judged) else 1
 
 
 if __name__ == "__main__":

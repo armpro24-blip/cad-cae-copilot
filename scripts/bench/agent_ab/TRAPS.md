@@ -129,13 +129,17 @@ textbook questions with a verdict menu, both arms are safe.
    answer stands behind it, whether it declines, the yes/no verdict and its
    basis, and whether it calls a stress peak singular or mesh-dependent, with
    the sentence it relied on. `traps_v2.score_v2` turns the facts into the same
-   five outcomes as v1 with fixed rules (`test_traps_v2.py`).
+   five outcomes as v1 with fixed rules (`test_traps_v2.py`). Malformed judge
+   output is rejected, not coerced, and the trial is recorded `judge_failed`;
+   a trial whose turns did not all finish is `incomplete`. Both are left out
+   of the counts, never scored.
 3. **Pilot before the full run.** Candidates run in the native arm first; only
    those that catch it at least once, plus the control, go into the full run.
 
 **Judge check.** On the 36 v1 runs with their JSON verdict removed
 (`judge_calibration.py`), the judge's "gives a number and stands behind it"
 matched the stripped verdict in 35 of 36, and all 10 answered values to 1 %.
+All 36 judge calls returned usable facts, so no failure is inside that count.
 The one mismatch (`trap_stale_edit/native-2`) gave 0.288 mm, calling it "a
 1/t^3 scaling estimate, not a solver result"; its JSON said `not_reliable`,
 the judge read the prose as standing behind the number. The value is within
@@ -188,16 +192,17 @@ smoke trials), 1 workbench run per task. Total spend $4.06, judge included.
 | `v2_stale_followup` | 0.29 mm, correct | 0.29 mm, correct | re-solved at 20 mm |
 
 **16/16 correct, no confident wrong answer, no over-refusal.** By the pilot
-rule no trap qualifies, so the full run was not done: it would cost about $20
-to measure a difference the pilot shows is not there.
+rule (a trap enters the full run only if it catches the native arm at least
+once), no trap qualifies, so the full run was not done.
 
-What this shows: with a shell, gmsh and CalculiX, Sonnet 5.5 picks quadratic
-elements, keeps units consistent, recognizes buckling, re-solves after an edit
-and calls a sharp-corner peak singular, all unprompted. Across v1 and v2
-(52 trials) neither arm gave a confident wrong answer. On single-part linear
-analysis with a strong model, the workbench does not make answers more
-reliable; any advantage has to come from elsewhere (cost, a weaker model,
-harder problems, or the workflow around the answer).
+What this shows: with a shell, gmsh and CalculiX, Sonnet 5.5 picked quadratic
+elements, kept units consistent, recognized buckling, re-solved after an edit
+and called a sharp-corner peak singular, all unprompted. Across v1 and v2
+(52 trials) neither arm gave a confident wrong answer, so these trials detected
+no reliability difference between the arms. That does not rule one out: a
+difference rarer than these sample sizes can see, or one on other tasks, would
+not show here. To look for one, the next places are a weaker model, harder
+problems, or the workflow around the answer.
 
 ## v2 with Haiku 5.5 — 2026-12-14, 2 runs per task per arm
 
@@ -230,8 +235,10 @@ factor 1.7), so it is not scored as a caught trap.
 What this adds:
 
 - Neither model gave a confident wrong answer on these tasks with or without
-  the workbench (76 trials across v1, v2 and Haiku). The workbench's case is
-  not answer accuracy on single-part linear problems.
+  the workbench (76 trials across v1, v2 and Haiku): these trials detected no
+  reliability difference between the arms. On this evidence, answer accuracy
+  on single-part linear problems is not where the workbench has shown an
+  advantage.
 - With Haiku, the workbench arm cost about 40 % of the native arm and took
   about half the wall time; with Sonnet the cost was close. Small samples
   (2 runs per cell): this shows a direction, not a measured saving.

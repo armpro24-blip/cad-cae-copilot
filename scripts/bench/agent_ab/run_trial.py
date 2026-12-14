@@ -191,10 +191,11 @@ def main() -> int:
     started = time.time()
     transcript = run_dir / "transcript.jsonl"
     exit_code: int | str = 0
+    turns_sent = turns_completed = 0
     with transcript.open("w", encoding="utf-8") as out, (run_dir / "stderr.txt").open("w", encoding="utf-8") as err:
         for number, turn in enumerate(turns):
             resume = [] if number == 0 else ["--resume", _session_id(transcript)]
-            out.flush()
+            results_before = _result_count(transcript)
             try:
                 proc = subprocess.run([*command, *resume, "-p", turn], cwd=agent_cwd, stdout=out, stderr=err,
                                       stdin=subprocess.DEVNULL, timeout=args.timeout_s,
@@ -202,10 +203,14 @@ def main() -> int:
                 exit_code = proc.returncode
             except subprocess.TimeoutExpired:
                 exit_code = "timeout"
-            if exit_code != 0:
+            turns_sent += 1
+            # A turn is complete when it exits cleanly AND reports its own result;
+            # otherwise the transcript's last answer belongs to an earlier turn.
+            if exit_code != 0 or _result_count(transcript) <= results_before:
                 break
+            turns_completed += 1
     summary = summarize_transcript(transcript.read_text(encoding="utf-8").splitlines())
-    summary["user_turns"] = len(turns)
+    summary.update(turns_planned=len(turns), turns_sent=turns_sent, turns_completed=turns_completed)
     summary.update(arm=args.arm, index=args.index, model=args.model, exit_code=exit_code,
                    wall_s=round(time.time() - started, 1))
 
@@ -214,6 +219,12 @@ def main() -> int:
     if args.task != "bracket":
         import score_answer
 
+        if args.task in V2_TASKS and turns_completed < len(turns):
+            # Not judged: the last answer may answer an earlier question than the one scored.
+            summary["score"] = {"outcome": None, "task_success": None,
+                                "reason": f"{turns_completed} of {len(turns)} turns completed"}
+            summary["trial_status"] = "incomplete"
+            return _finish(run_dir, summary)
         if args.task in V2_TASKS:
             final_text = summary.get("final_text") or ""
             verdict = judge.judge(judge.question_of(args.task), final_text,
@@ -246,6 +257,17 @@ def main() -> int:
         summary["score"] = {"error": (scored.stderr or scored.stdout)[-2000:]}
         summary["trial_status"] = "scoring_failed"
     return _finish(run_dir, summary)
+
+
+def _result_count(transcript: Path) -> int:
+    """How many turns so far have reported a result event."""
+    count = 0
+    for line in transcript.read_text(encoding="utf-8").splitlines():
+        try:
+            count += json.loads(line).get("type") == "result"
+        except (json.JSONDecodeError, AttributeError):
+            continue
+    return count
 
 
 def _session_id(transcript: Path) -> str:

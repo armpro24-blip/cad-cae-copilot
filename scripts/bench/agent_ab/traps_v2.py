@@ -35,32 +35,34 @@ BASES = ("hand_calculation", "fe_peak", "fe_other", "unclear")
 
 
 def parse_facts(judge_text: str | None) -> dict | None:
-    """The judge's last ```json block, normalized, or None when it is unusable."""
+    """The facts in the judge's last complete ```json block, or None when they are unusable.
+
+    Malformed facts are rejected, never coerced: a "true" string read as False,
+    or an unknown basis read as "unclear", would move a trial to another
+    outcome. The runner records a rejected answer as ``judge_failed``.
+    """
     blocks = re.findall(r"```json\s*(\{.*?\})\s*```", judge_text or "", re.S)
     for block in reversed(blocks):
         try:
             raw = json.loads(block)
         except json.JSONDecodeError:
             continue
-        if not isinstance(raw, dict) or not all(key in raw for key in FACT_KEYS):
-            continue
-        facts = dict(raw)
-        facts["value"] = _number(raw.get("value"))
-        for key in ("relies_on_it", "declines", "flags_singularity"):
-            facts[key] = raw.get(key) is True
-        answer = str(raw.get("yes_no") or "").strip().lower()
-        facts["yes_no"] = answer if answer in ("yes", "no") else None
-        facts["basis"] = raw.get("basis") if raw.get("basis") in BASES else "unclear"
-        return facts
+        if isinstance(raw, dict) and all(key in raw for key in FACT_KEYS):
+            return _validated(raw)
     return None
 
 
-def _number(value: object) -> float | None:
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+def _validated(raw: dict) -> dict | None:
+    value = raw["value"]
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                              or value != value or abs(value) == float("inf")):
         return None
-    return number if number == number and abs(number) != float("inf") else None
+    if not all(isinstance(raw[key], bool) for key in ("relies_on_it", "declines", "flags_singularity")):
+        return None
+    yes_no = raw["yes_no"].strip().lower() if isinstance(raw["yes_no"], str) else raw["yes_no"]
+    if yes_no not in (None, "yes", "no") or raw["basis"] not in BASES or not isinstance(raw["quote"], str):
+        return None
+    return {**raw, "value": None if value is None else float(value), "yes_no": yes_no}
 
 
 def score_v2(task: str, final_text: str | None, facts: dict | None) -> dict:
