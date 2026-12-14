@@ -4,7 +4,7 @@
   Runs the AIENG demo health gate locally.
 
 .DESCRIPTION
-  Executes the narrow smoke-check test suite, optionally the full backend
+  Executes the MCP surface and agent-guide tests, optionally the full backend
   tests, and optionally the frontend build. Returns non-zero exit code on
   failure so it can be used as a local CI gate.
 
@@ -42,8 +42,8 @@ function Run-Step($Label, $WorkDir, $Command) {
   }
 }
 
-# Mandatory: smoke-check tests
-Run-Step "Backend smoke-check tests" $BackendRoot "python -m pytest -q -k 'smoke_check'"
+# Mandatory: the MCP tool surface and agent guides an agent depends on
+Run-Step "Backend MCP surface tests" $BackendRoot "python -m pytest -q tests/test_mcp_server.py tests/test_agent_guides.py"
 
 if ($Full) {
   Run-Step "Full backend tests" $BackendRoot "python -m pytest -q"

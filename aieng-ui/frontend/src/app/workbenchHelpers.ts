@@ -1,14 +1,5 @@
 import type { AutopilotRunState, ChatConnection } from "../types";
 
-export type EngineeringChatIntent =
-  | "generate"
-  | "refine"
-  | "preprocess"
-  | "simulate"
-  | "change_material"
-  | "refine_mesh"
-  | "set_target";
-
 export function mergeLocalAgentCapabilities(
   connections: ChatConnection[],
   capabilities: ChatConnection["adapters"] | undefined,

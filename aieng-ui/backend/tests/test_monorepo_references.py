@@ -49,7 +49,6 @@ def test_package_metadata_points_to_canonical_monorepo(manifest: str) -> None:
     "aieng-ui/README.md",
     "aieng-ui/docs/quickstart-real-ccx.md",
     "aieng-ui/docs/quickstart-vertical-cae-demo.md",
-    "aieng-ui/docs/v0.28-copilot-mvp-release-checklist.md",
     "aieng-ui/docs/walkthrough-real-cae-pipeline.md",
 ])
 def test_onboarding_relative_links_resolve_locally(document: str) -> None:

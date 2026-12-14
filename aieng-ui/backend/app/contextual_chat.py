@@ -361,7 +361,7 @@ def chat_with_context(
     """
     import anthropic
 
-    from .copilot_loop import _resolve_package
+    from .project_io import require_project_package as _resolve_package
 
     # Resolve package (graceful — no package is OK, context will say so)
     package_path: Path | None = None

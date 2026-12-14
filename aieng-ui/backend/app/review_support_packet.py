@@ -38,7 +38,7 @@ from .cae_calibration import assess_calibration
 from .cae_credibility import assess_cae_credibility
 from .computed_metrics import get_computed_metrics
 from .config import Settings
-from .copilot_loop import _resolve_package, list_loops
+from .project_io import require_project_package as _resolve_package
 from .design_targets import get_design_targets
 from .engineering_templates import (
     DRAFT_CAD_SCRIPT_PATH,
@@ -748,56 +748,6 @@ def _cae_credibility_evidence(settings: Settings, project_id: str, pkg: Path | N
     return evidence
 
 
-def _section_copilot_loop(settings: Settings, project_id: str) -> dict[str, Any]:
-    try:
-        loops_resp = list_loops(settings, project_id)
-    except Exception as exc:
-        return _section(
-            "copilot_loop",
-            "Copilot Loop Summary",
-            "error",
-            f"Could not list Copilot Loops: `{type(exc).__name__}`.",
-            errors=[str(exc)],
-        )
-    loops = loops_resp.get("loops") or []
-    if not loops:
-        return _section(
-            "copilot_loop",
-            "Copilot Loop Summary",
-            "missing",
-            "No Copilot Loops have been started for this project.",
-        )
-    latest = loops[0]
-    steps = latest.get("steps") or []
-    body = "**Latest loop**\n\n| Field | Value |\n|---|---|\n"
-    body += f"| Loop id | `{_md_escape(latest.get('loop_id'))}` |\n"
-    body += f"| Status | {_md_escape(latest.get('status'))} |\n"
-    body += f"| Created at | {_md_escape(latest.get('created_at'))} |\n"
-    body += f"| Updated at | {_md_escape(latest.get('updated_at'))} |\n"
-    if latest.get("selected_proposal_id"):
-        body += f"| Selected proposal | {_md_escape(latest.get('selected_proposal_id'))} |\n"
-    if steps:
-        body += "\n**Step statuses**\n\n| Step | Status |\n|---|---|\n"
-        for step in steps[:_MAX_TABLE_ROWS]:
-            body += f"| {_md_escape(step.get('id') or step.get('label'))} | {_md_escape(step.get('status'))} |\n"
-    metric_summary = latest.get("metric_summary")
-    target_summary = latest.get("target_summary")
-    if metric_summary or target_summary:
-        body += "\n**Embedded summaries**\n\n"
-        if metric_summary:
-            body += f"- Metric summary keys: `{', '.join(sorted((metric_summary or {}).keys()))}`\n"
-        if target_summary:
-            body += f"- Target summary keys: `{', '.join(sorted((target_summary or {}).keys()))}`\n"
-    if len(loops) > 1:
-        body += f"\n_Total loops on file: {len(loops)} (showing latest)._\n"
-    return _section(
-        "copilot_loop",
-        "Copilot Loop Summary",
-        "included",
-        body,
-        data={"loop_count": len(loops), "latest_loop_id": latest.get("loop_id")},
-    )
-
 
 def _section_stale_evidence(pkg: Path | None) -> dict[str, Any]:
     if pkg is None:
@@ -1067,7 +1017,6 @@ def _build_sections(settings: Settings, project_id: str, *, packet_id: str) -> l
     sections.append(_section_cad_approval_records(pkg))
     sections.append(_section_structural_solver(pkg))
     sections.append(_section_cae_credibility(settings, project_id, pkg))
-    sections.append(_section_copilot_loop(settings, project_id))
     sections.append(_section_evidence_lifecycle(settings, project_id, pkg))
     sections.append(_section_stale_evidence(pkg))
     sections.append(_section_audit_trail(pkg))

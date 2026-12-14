@@ -1,5 +1,7 @@
 # Full Copilot MVP demo walkthrough
 
+> **Historical:** describes the Copilot Loop UI and its demo, removed in the 2026-12 trim (#579). The loop routes and modules are gone; see git history.
+
 This walkthrough exercises the complete v0.34 evidence-grounded CAD/CAE
 Copilot loop, end to end. It produces no design certification: every step is
 either a read-only inspection, a deliberate import, an approval-gated
@@ -53,7 +55,7 @@ This demo intentionally **does not**:
 ## Prerequisites
 
 - Backend and frontend installed per the **Fresh-clone Copilot MVP demo path**
-  section of [`../README.md`](../README.md).
+  section of [`../README.md`](../../README.md).
 - Backend running at `http://127.0.0.1:8000`.
 - Frontend dev server (or built bundle) reachable in the browser.
 - Optional: `ccx` on `PATH` for real solver execution. Without it, the

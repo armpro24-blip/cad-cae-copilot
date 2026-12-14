@@ -1,5 +1,7 @@
 # v0.26 Closed-loop Copilot Demo Walkthrough
 
+> **Historical:** describes the Copilot Loop UI and its demo, removed in the 2026-12 trim (#579). The loop routes and modules are gone; see git history.
+
 This walkthrough is the issue #10 acceptance path for the first runnable
 closed-loop Copilot MVP demo. It connects existing workbench capabilities into
 one reviewable CAD/CAE decision flow:

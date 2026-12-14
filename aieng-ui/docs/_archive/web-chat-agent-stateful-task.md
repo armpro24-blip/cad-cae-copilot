@@ -1,5 +1,7 @@
 # aieng-ui Web Chat Agent 优化任务文档
 
+> **Historical:** describes the in-app chat removed in the MCP-first cutover; its routes were deleted in the 2026-12 trim (#579).
+
 状态：`Canonical Stateful Roadmap`  
 创建日期：2026-06-02  
 维护对象：`aieng-ui` Web Chat / Agent Autopilot / 前后端会话与上下文能力  

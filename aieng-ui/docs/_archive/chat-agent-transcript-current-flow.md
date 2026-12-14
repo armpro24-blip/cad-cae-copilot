@@ -1,5 +1,7 @@
 # Chat Agent Current Flow Notes
 
+> **Historical:** describes the in-app chat removed in the MCP-first cutover; its routes were deleted in the 2026-12 trim (#579).
+
 Last updated: 2026-06-02
 
 ## Mutation Paths
