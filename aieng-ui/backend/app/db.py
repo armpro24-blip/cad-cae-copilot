@@ -135,27 +135,6 @@ def create_chat_session(
         conn.close()
 
 
-def ensure_default_chat_session(db_path: Path, project_id: str) -> dict[str, Any]:
-    """Return the newest session for a project, creating one if needed."""
-    conn = _conn(db_path)
-    try:
-        row = conn.execute(
-            """
-            SELECT id, project_id, title, status, active_run_id, approval_mode,
-                   context_summary_json, context_summary_updated_at, created_at, updated_at
-            FROM chat_sessions
-            WHERE project_id = ?
-            ORDER BY updated_at DESC, created_at DESC
-            LIMIT 1
-            """,
-            (project_id,),
-        ).fetchone()
-        if row is not None:
-            return _session_row_to_dict(row)
-    finally:
-        conn.close()
-    return create_chat_session(db_path, project_id=project_id, title="Default session")
-
 
 def get_chat_session(db_path: Path, session_id: str) -> dict[str, Any] | None:
     conn = _conn(db_path)

@@ -10,8 +10,8 @@ from .protocols import CadExecutionProvider
 class _UnavailableCadProvider:
     """Stub provider returned when no CAD execution backend is configured.
 
-    The build123d text-to-CAD pipeline writes its own .aieng artifacts via
-    ``cad_generation.run_cad_generation`` and does not need a provider adapter.
+    The build123d path writes its own .aieng artifacts via
+    ``cad_generation.execute_build123d_code`` and does not need a provider adapter.
     Legacy paths that still attempt provider operations (e.g. ``aieng.convert``
     for an externally-supplied STEP) get a structured "unavailable" response
     rather than a crash.

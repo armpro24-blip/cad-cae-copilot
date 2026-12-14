@@ -712,10 +712,10 @@ tool-level error without confusing adapter/tool failures with user cancellation.
 
 ## CAD modelling without an API key (agent writes the code)
 
-The backend's built-in text-to-CAD flow (`/generate-cad-stream`) calls Claude
-with `ANTHROPIC_API_KEY` to write build123d code. **You don't need that when
-Claude Code is the agent** — Claude Code writes the build123d code itself using
-its own subscription, and the framework just executes it.
+Building a model needs no API key: the agent (Claude Code, Codex, …) writes the
+build123d code itself and the framework just executes it. Only `cad.refine`
+calls Claude from the backend, with `ANTHROPIC_API_KEY`, to rewrite an existing
+model from feedback.
 
 The enabling tool is **`cad.execute_build123d`** (requires an approved modeling plan):
 

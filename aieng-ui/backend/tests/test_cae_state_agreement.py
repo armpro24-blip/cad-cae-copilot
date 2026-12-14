@@ -5,7 +5,8 @@ Measured on the 44 packages in `aieng-ui/data/projects` before this change:
   8 packages carry results. On every one of them,
       agent_context.cae.results_available          = False
       agent_context.cae.artifact_detection.has_results = True
-  and the `/engineering-action-plan` endpoint's own `has_results` = False,
+  and the `/engineering-action-plan` endpoint's own `has_results` = False
+  (that endpoint was removed in the 2026-12 trim, #579),
   because it checked ONLY `simulation/results_summary.json` — a path that
   exists in 0 of the 44.
 
@@ -58,33 +59,6 @@ def _package_with_results(tmp_path: Path) -> Path:
         zf.writestr("simulation/runs/run_001/solver_run.json", json.dumps(
             {"state": "completed", "solved": True}))
     return package
-
-
-def test_the_two_has_results_definitions_do_not_drift_apart() -> None:
-    """One list, in two modules, that already disagreed once.
-
-    The REST endpoint checked a single legacy member while the library detector
-    checked five. Asserting set equality is what makes the comment in
-    `engineering_action_plan` true rather than aspirational.
-    """
-    from aieng.cae_artifact_detector import _RESULT_PATHS
-    from app.engineering_action_plan import _RESULT_MEMBERS
-
-    assert set(_RESULT_MEMBERS) == set(_RESULT_PATHS), (
-        "the endpoint and the library detector disagree about what a result "
-        "artifact is; they answer the same question and must use one list"
-    )
-
-
-def test_the_legacy_only_member_is_not_the_whole_definition() -> None:
-    """The specific regression: it used to be the only path checked."""
-    from app.engineering_action_plan import _RESULT_MEMBERS
-
-    assert "simulation/results_summary.json" in _RESULT_MEMBERS, "still read"
-    assert len(_RESULT_MEMBERS) > 1, (
-        "checking only the pre-canonical path made this False for every "
-        "package on disk, including all 8 that have results"
-    )
 
 
 class TestTheEntryPointsAgree:

@@ -1112,34 +1112,6 @@ def test_read_cad_source_after_build(tmp_path: Path) -> None:
     assert out["named_parts"] == ["fuselage"]
 
 
-# -- endpoint integration tests ------------------------------------------------
-
-def test_generate_cad_endpoint_missing_description(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=False)
-    project_id = _make_project(settings, "test-proj")
-
-    resp = client.post(f"/api/projects/{project_id}/generate-cad", json={})
-    assert resp.status_code == 400
-    assert "description" in resp.text
-
-
-def test_generate_cad_endpoint_no_build123d(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=False)
-    project_id = _make_project(settings, "no-b3d")
-
-    with patch("app.cad_generation.Build123dBackend.can_generate", return_value=False):
-        resp = client.post(
-            f"/api/projects/{project_id}/generate-cad",
-            json={"description": "simple bracket"},
-        )
-    assert resp.status_code == 503
-    assert "build123d" in resp.text
-
-
 _FAKE_STEP = b"ISO-10303-21;"
 _FAKE_STL = b"solid result\nendsolid result"
 _FAKE_GLB = b"glTF\x02\x00\x00\x00"  # minimal GLB magic
@@ -1149,194 +1121,89 @@ def _fake_execute_ok(code, timeout=60):
     return _FAKE_STEP, _FAKE_STL, _FAKE_GLB, _SAMPLE_TOPOLOGY, None
 
 
-def test_generate_cad_endpoint_dry_run(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=True)
-    project_id = _make_project(settings, "dry-run")
-
-    with (
-        patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
-        patch("app.cad_generation.call_claude_for_build123d_code", return_value=_SAMPLE_CODE),
-        patch("app.cad_generation._execute_build123d_code", side_effect=_fake_execute_ok),
-    ):
-        resp = client.post(
-            f"/api/projects/{project_id}/generate-cad",
-            json={
-                "description": "100x50x10mm plate with 4 corner bolt holes r=4mm",
-                "write_files": False,
-            },
-        )
-
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["backend"] == "build123d"
-    assert "result = bp.part" in data["generated_code"]
-    assert data["topology_summary"]["face_count"] == 6
-    assert data["written_artifacts"] == []
-    assert data["preview_format"] == "glb"
-
-
-def test_generate_cad_endpoint_writes_artifacts(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=True)
-    project_id = _make_project(settings, "write-test")
-
-    with (
-        patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
-        patch("app.cad_generation.call_claude_for_build123d_code", return_value=_SAMPLE_CODE),
-        patch("app.cad_generation._execute_build123d_code", side_effect=_fake_execute_ok),
-    ):
-        resp = client.post(
-            f"/api/projects/{project_id}/generate-cad",
-            json={
-                "description": "100x50x10mm plate with 4 corner bolt holes r=4mm",
-                "write_files": True,
-            },
-        )
-
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "geometry/generated.step" in data["written_artifacts"]
-    assert "geometry/preview.stl" in data["written_artifacts"]
-    assert "geometry/preview.glb" in data["written_artifacts"]
-    assert "geometry/topology_map.json" in data["written_artifacts"]
-    assert "graph/feature_graph.json" in data["written_artifacts"]
-    assert "geometry/source.py" in data["written_artifacts"]
-
-    from app.main import project_dir
+def _attach_package(settings: Settings, project_id: str, members: dict[str, bytes]) -> Path:
+    """Give a project a .aieng package: a library-built manifest plus these members."""
+    from app.cad_generation import _new_package_manifest
+    from app.main import project_dir, save_project
     from app.project_io import get_project
+
     project = get_project(settings, project_id)
-    pkg_path = project_dir(settings, project_id) / project["aieng_file"]
-    assert pkg_path.exists()
-
-    with zipfile.ZipFile(pkg_path, "r") as zf:
-        names = zf.namelist()
-        assert "geometry/generated.step" in names
-        assert "geometry/preview.stl" in names
-        assert "geometry/preview.glb" in names
-        assert "geometry/topology_map.json" in names
-        assert "geometry/source.py" in names
-
-        topo = json.loads(zf.read("geometry/topology_map.json"))
-        assert topo["format_version"] == "0.1"
-
-        fg = json.loads(zf.read("graph/feature_graph.json"))
-        assert len(fg["features"]) >= 1
+    pkg_path = project_dir(settings, project_id) / "test.aieng"
+    with zipfile.ZipFile(pkg_path, "w") as zf:
+        zf.writestr("manifest.json", _new_package_manifest(pkg_path))
+        for name, data in members.items():
+            zf.writestr(name, data)
+    project["aieng_file"] = "test.aieng"
+    save_project(settings, project)
+    return pkg_path
 
 
 # -- cad-preview endpoint ------------------------------------------------------
 
-def test_cad_preview_endpoint_returns_glb(tmp_path: Path) -> None:
+def test_cad_preview_endpoint_prefers_glb(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=True)
+    client = TestClient(create_app(settings), raise_server_exceptions=True)
     project_id = _make_project(settings, "preview-test")
-
-    # First generate to create the package with both preview.stl and preview.glb
-    with (
-        patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
-        patch("app.cad_generation.call_claude_for_build123d_code", return_value=_SAMPLE_CODE),
-        patch("app.cad_generation._execute_build123d_code", side_effect=_fake_execute_ok),
-    ):
-        client.post(
-            f"/api/projects/{project_id}/generate-cad",
-            json={"description": "simple plate", "write_files": True},
-        )
+    _attach_package(settings, project_id, {"geometry/preview.stl": _FAKE_STL, "geometry/preview.glb": _FAKE_GLB})
 
     resp = client.get(f"/api/projects/{project_id}/cad-preview")
     assert resp.status_code == 200
-    # GLB is preferred over STL when available
     assert resp.content == _FAKE_GLB
     assert resp.headers["content-type"] == "model/gltf-binary"
 
 
+def test_cad_preview_endpoint_falls_back_to_stl(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings), raise_server_exceptions=True)
+    project_id = _make_project(settings, "preview-stl")
+    _attach_package(settings, project_id, {"geometry/preview.stl": _FAKE_STL})
+
+    resp = client.get(f"/api/projects/{project_id}/cad-preview")
+    assert resp.status_code == 200
+    assert resp.content == _FAKE_STL
+    assert resp.headers["content-type"] == "model/stl"
+
+
 def test_cad_preview_endpoint_404_without_package(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=False)
+    client = TestClient(create_app(settings), raise_server_exceptions=False)
     project_id = _make_project(settings, "no-pkg-preview")
 
     resp = client.get(f"/api/projects/{project_id}/cad-preview")
     assert resp.status_code == 404
 
 
-# -- refine-cad endpoint -------------------------------------------------------
+# -- refine_cad_generation input checks (reached through MCP cad.refine) -------
 
-def test_refine_cad_endpoint_missing_feedback(tmp_path: Path) -> None:
+def test_refine_cad_generation_requires_feedback(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from app.cad_generation import refine_cad_generation
+
     settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=False)
     project_id = _make_project(settings, "refine-no-feedback")
+    with pytest.raises(HTTPException) as exc:
+        refine_cad_generation(settings, project_id, {})
+    assert exc.value.status_code == 400
+    assert "feedback" in exc.value.detail
 
-    resp = client.post(f"/api/projects/{project_id}/refine-cad", json={})
-    assert resp.status_code == 400
-    assert "feedback" in resp.text
 
+def test_refine_cad_generation_needs_existing_source(tmp_path: Path) -> None:
+    from fastapi import HTTPException
 
-def test_refine_cad_endpoint_no_source(tmp_path: Path) -> None:
+    from app.cad_generation import refine_cad_generation
+
     settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=False)
     project_id = _make_project(settings, "refine-no-source")
-
-    # Create empty package (no source.py)
-    from app.main import project_dir, save_project
-    from app.project_io import get_project
-    project = get_project(settings, project_id)
-    pkg_path = project_dir(settings, project_id) / "test.aieng"
-    with zipfile.ZipFile(pkg_path, "w") as zf:
-        zf.writestr("manifest.json", "{}")
-    project["aieng_file"] = "test.aieng"
-    save_project(settings, project)
-
-    with patch("app.cad_generation.Build123dBackend.can_generate", return_value=True):
-        resp = client.post(
-            f"/api/projects/{project_id}/refine-cad",
-            json={"feedback": "make it taller"},
-        )
-    assert resp.status_code == 404
-
-
-def test_refine_cad_endpoint_success(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    app = create_app(settings)
-    client = TestClient(app, raise_server_exceptions=True)
-    project_id = _make_project(settings, "refine-ok")
-
-    _REFINED_CODE = "with BuildPart() as bp:\n    Box(100, 50, 15)\nresult = bp.part\n"
-
-    # First generate
+    _attach_package(settings, project_id, {})       # a package, but no geometry/source.py
     with (
         patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
-        patch("app.cad_generation.call_claude_for_build123d_code", return_value=_SAMPLE_CODE),
-        patch("app.cad_generation._execute_build123d_code", side_effect=_fake_execute_ok),
+        pytest.raises(HTTPException) as exc,
     ):
-        client.post(
-            f"/api/projects/{project_id}/generate-cad",
-            json={"description": "plate", "write_files": True},
-        )
-
-    # Then refine
-    with (
-        patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
-        patch("app.cad_generation.call_claude_for_build123d_refinement", return_value=_REFINED_CODE),
-        patch("app.cad_generation._execute_build123d_code", side_effect=_fake_execute_ok),
-    ):
-        resp = client.post(
-            f"/api/projects/{project_id}/refine-cad",
-            json={"feedback": "make thickness 15mm", "write_files": True},
-        )
-
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["status"] == "ok"
-    assert data["mode"] == "refine"
-    assert data["refined_code"] == _REFINED_CODE
-    assert data["preview_format"] == "glb"
-    assert "geometry/preview.stl" in data["written_artifacts"]
-    assert "geometry/preview.glb" in data["written_artifacts"]
+        refine_cad_generation(settings, project_id, {"feedback": "make it taller"})
+    # 404 is also what an unresolvable package returns; the detail tells them apart.
+    assert exc.value.status_code == 404
+    assert "No CAD source code found" in exc.value.detail
 
 
 def test_get_named_part_bbox_found_and_not_found(tmp_path: Path) -> None:
