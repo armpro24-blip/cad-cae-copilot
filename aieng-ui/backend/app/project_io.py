@@ -106,6 +106,15 @@ def get_project(settings: Settings, project_id: str) -> dict[str, Any]:
     return normalize_project(read_json(path, {}))
 
 
+def require_project_package(settings: Settings, project_id: str) -> Path:
+    """Return the project's .aieng package path, or raise 404 if it has none."""
+    project = get_project(settings, project_id)
+    pkg = resolve_project_path(settings, project_id, project.get("aieng_file"))
+    if pkg is None or not pkg.exists():
+        raise HTTPException(status_code=404, detail="project has no .aieng package")
+    return pkg
+
+
 def resolve_project_path(settings: Settings, project_id: str, relpath: str | None) -> Path | None:
     if not relpath:
         return None

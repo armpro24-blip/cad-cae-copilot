@@ -1,7 +1,6 @@
-import type { ObjectRegistryResponse, SelectedGeometryContext } from "./appTypes";
-import type { AgentPlan, AgentRunResponse, ArtifactDiffResponse, ArtifactResponse, AutopilotRunState, BenchmarkRun, BenchmarkScenario, CadRecommendationsResponse, CaeArtifactDetection, CaePreprocessingSummary, CaeReviewReport, CaeSetupOverlayResponse, CaeSimulationRunSummary, CapabilityDescriptor, CapabilityPreview, ChatConnection, ComputedMetricsDocument, ComputedMetricsImportPayload, ComputedMetricsResponse, CopilotLoop, CopilotLoopDemoSeedResponse, CopilotLoopDemoSmokeCheckResponse, CopilotLoopExportRequest, CopilotLoopExportResponse, CopilotLoopList, CopilotLoopReport, CopilotLoopReportDiff, CreateParametricEditProposalRequest, CritiqueResponse, DesignTarget, DesignTargetsDocument, DesignTargetsResponse, EditableParametersResponse, EditDiffResponse, GeometryReportResponse, EngineeringTemplateAdoptTargetsResponse, MeshConvergenceReportResponse, MeshDiagnosticsResponse, MeshPreviewResponse, ParametricEditProposal, SimulationReadinessResponse, SizingSweepReportResponse, ToleranceStackupReportResponse, EngineeringTemplateCadFixtureResponse, EngineeringTemplateDetail, EngineeringTemplatePreviewResponse, EngineeringTemplateSaveDraftResponse, EngineeringTemplateSummary, IntentActionExecuteResponse, IntentObserveResponse, IntentPlan, LLMConfig, LocalAgentCapability, ProjectHealthCheckResponse, ProjectRecord, ProjectSummary, ReviewSupportPacketResponse, RuntimeConfig, RuntimeConfigSnapshot, RuntimeEvent, RuntimeRun, RuntimeRunSummary, RuntimeToolInfo, SolverFieldDescriptor, StructuralAdapterPreflightResponse, StructuralPreparePreviewResponse, StructuralSolverInputImportResponse, TargetComparisonResponse, ValueDemoCheckResponse, WorkflowDefinition, WorkflowStep } from "./types";
+import type { ArtifactResponse, AutopilotRunState, CaeSetupOverlayResponse, CreateParametricEditProposalRequest, CritiqueResponse, EditableParametersResponse, EditDiffResponse, GeometryReportResponse, MeshConvergenceReportResponse, MeshDiagnosticsResponse, MeshPreviewResponse, ParametricEditProposal, SimulationReadinessResponse, SizingSweepReportResponse, ToleranceStackupReportResponse, LLMConfig, ProjectRecord, ProjectSummary, ReviewSupportPacketResponse, RuntimeConfig, RuntimeConfigSnapshot, RuntimeRun, RuntimeRunSummary, SolverFieldDescriptor, ValueDemoCheckResponse, WorkflowStep } from "./types";
 
-import type { Material, MaterialComparison, MaterialProperties } from "./types/materials";
+import type { Material, MaterialComparison } from "./types/materials";
 import type { BOMData } from "./types/bom";
 import type { InsertResult, StandardPartCategory, StandardPartSpec } from "./types/standards";
 import type { AgentActivityEvent } from "./appUtils";
@@ -107,7 +106,6 @@ async function request<T>(path: string, init?: RequestInit & { timeoutMs?: numbe
 export const api = {
   base: API,
   runtime: () => request<RuntimeConfigSnapshot>("/api/runtime"),
-  getRuntimeConfig: () => request<RuntimeConfigSnapshot>("/api/runtime-config"),
   updateRuntimeConfig: (payload: RuntimeConfig) =>
     request<RuntimeConfigSnapshot>("/api/runtime-config", {
       method: "PUT",
@@ -147,46 +145,6 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ llm_config: config, api_key: apiKey, verify_connection: verifyConnection }),
     }),
-  listCapabilities: () => request<CapabilityDescriptor[]>("/api/capabilities"),
-  previewCapability: (operationName: string, inputs: Record<string, unknown> = {}, approved = false) =>
-    request<CapabilityPreview>("/api/capabilities/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operation_name: operationName, inputs, approved }),
-    }),
-  listWorkflows: () => request<WorkflowDefinition[]>("/api/runtime/workflows"),
-  planAgent: (payload: {
-    message: string;
-    project_id?: string | null;
-    llm_config?: LLMConfig;
-    api_key?: string;
-    patch_json?: Record<string, unknown> | null;
-    dry_run?: boolean;
-    selected_geometry?: SelectedGeometryContext | null;
-  }) =>
-    request<AgentPlan>("/api/agent/plan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  runAgent: (payload: {
-    message?: string;
-    project_id?: string | null;
-    llm_config?: LLMConfig;
-    api_key?: string;
-    patch_json?: Record<string, unknown> | null;
-    dry_run?: boolean;
-    selected_geometry?: SelectedGeometryContext | null;
-    plan?: AgentPlan;
-  }) =>
-    request<AgentRunResponse>("/api/agent/runs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  listAgentConnections: () => request<ChatConnection[]>("/api/agent/connections"),
-  listLocalAgentCapabilities: () =>
-    request<{ adapters: LocalAgentCapability[]; available: LocalAgentCapability[] }>("/api/local-agents/capabilities"),
   getAutopilotRun: (runId: string, signal?: AbortSignal) =>
     request<AutopilotRunState>(`/api/agent/autopilot/runs/${runId}`, { signal }),
   // Approach A: resolve a gated-tool approval for an agentic Claude session.
@@ -200,38 +158,6 @@ export const api = {
         timeoutMs: 60000,
       },
     ),
-  planIntent: (payload: { message: string; project_id?: string | null }) =>
-    request<IntentPlan>("/api/intent-planner/plan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  executeIntentAction: (actionId: string, plan: IntentPlan) =>
-    request<IntentActionExecuteResponse>(`/api/intent-planner/actions/${actionId}/execute`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan }),
-    }),
-  observeIntentAction: (payload: { plan: IntentPlan; action_id: string; run_id: string }) =>
-    request<IntentObserveResponse>(`/api/intent-planner/observe`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  listBenchmarkScenarios: () => request<BenchmarkScenario[]>("/api/benchmarks/scenarios"),
-  startBenchmarkRun: (payload: {
-    scenario_id: string;
-    condition?: string;
-    dry_run?: boolean;
-    llm_config: LLMConfig;
-    api_key?: string;
-  }) =>
-    request<BenchmarkRun>("/api/benchmarks/runs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  getBenchmarkRun: (runId: string) => request<BenchmarkRun>(`/api/benchmarks/runs/${runId}`),
   listProjects: (signal?: AbortSignal) => request<ProjectRecord[]>("/api/projects", { signal }),
   createProject: (name: string, signal?: AbortSignal) =>
     request<ProjectRecord>("/api/projects", {
@@ -240,15 +166,12 @@ export const api = {
       body: JSON.stringify({ name }),
       signal,
     }),
-  createSampleProject: () => request<ProjectRecord>("/api/projects/sample", { method: "POST" }),
   getProject: (projectId: string, signal?: AbortSignal) => request<ProjectSummary>(`/api/projects/${projectId}`, { signal }),
   deleteProject: (projectId: string) =>
     request<{ deleted: boolean; project_id: string; chat_rows_removed: number }>(
       `/api/projects/${projectId}`,
       { method: "DELETE" },
     ),
-  getObjectRegistry: (projectId: string, signal?: AbortSignal) =>
-    request<ObjectRegistryResponse>(`/api/projects/${projectId}/object-registry`, { signal }),
   getEditableParameters: (projectId: string, signal?: AbortSignal) =>
     request<EditableParametersResponse>(`/api/projects/${projectId}/editable-parameters`, { signal }),
   createParametricEditProposal: (projectId: string, payload: CreateParametricEditProposalRequest) =>
@@ -257,8 +180,6 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  getParametricEditProposal: (projectId: string, proposalId: string, signal?: AbortSignal) =>
-    request<ParametricEditProposal>(`/api/projects/${projectId}/parametric-edit-proposals/${proposalId}`, { signal }),
   applyParametricEditProposal: (projectId: string, proposalId: string, confirmScopeRisk?: boolean) =>
     request<Record<string, unknown>>(`/api/projects/${projectId}/parametric-edit-proposals/${proposalId}/apply`, {
       method: "POST",
@@ -299,93 +220,9 @@ export const api = {
       body: JSON.stringify(payload),
       timeoutMs: 120000,
     }),
-  getProjectHealthCheck: (projectId: string) =>
-    request<ProjectHealthCheckResponse>(`/api/projects/${projectId}/health-check`),
-  getStructuralAdapterPreflight: () =>
-    request<StructuralAdapterPreflightResponse>(`/api/adapters/structural/preflight`),
-  importStructuralSolverInput: (projectId: string, payload: { text: string; run_id?: string; overwrite?: boolean }) =>
-    request<StructuralSolverInputImportResponse>(`/api/projects/${projectId}/solver-input`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  getStructuralPreparePreview: (projectId: string, payload: { run_id?: string; load_case_id?: string; extract_results?: boolean; refresh_summary?: boolean } = {}) =>
-    request<StructuralPreparePreviewResponse>(`/api/projects/${projectId}/structural/prepare-preview`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  listEngineeringTemplates: () =>
-    request<{ schema_version: string; templates: EngineeringTemplateSummary[]; claim_advancement: "none"; claim_boundary: string }>(
-      `/api/engineering-templates`,
-    ),
-  getEngineeringTemplate: (templateId: string) =>
-    request<EngineeringTemplateDetail>(`/api/engineering-templates/${templateId}`),
-  previewEngineeringTemplate: (projectId: string, templateId: string, parameters: Record<string, unknown>) =>
-    request<EngineeringTemplatePreviewResponse>(
-      `/api/projects/${projectId}/engineering-templates/${templateId}/preview`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parameters }),
-      },
-    ),
-  saveEngineeringTemplateDraft: (projectId: string, templateId: string, parameters: Record<string, unknown>) =>
-    request<EngineeringTemplateSaveDraftResponse>(
-      `/api/projects/${projectId}/engineering-templates/${templateId}/save-draft`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parameters }),
-      },
-    ),
-  adoptEngineeringTemplateTargets: (projectId: string, templateId: string, suggestions?: unknown[]) =>
-    request<EngineeringTemplateAdoptTargetsResponse>(
-      `/api/projects/${projectId}/engineering-templates/${templateId}/adopt-targets`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(suggestions ? { suggestions } : {}),
-      },
-    ),
-  generateEngineeringTemplateCadFixture: (projectId: string, templateId: string, parameters?: Record<string, unknown>) =>
-    request<EngineeringTemplateCadFixtureResponse>(
-      `/api/projects/${projectId}/engineering-templates/${templateId}/generate-cad-fixture`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approved: true, ...(parameters ? { parameters } : {}) }),
-      },
-    ),
-  getReviewSupportPacketPreview: (projectId: string) =>
-    request<ReviewSupportPacketResponse>(`/api/projects/${projectId}/review-support-packet/preview`),
   exportReviewSupportPacket: (projectId: string, payload: { packet_id?: string; include_preview_markdown?: boolean } = {}) =>
     request<ReviewSupportPacketResponse>(`/api/projects/${projectId}/review-support-packet/export`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  getDesignTargets: (projectId: string) =>
-    request<DesignTargetsResponse>(`/api/projects/${projectId}/design-targets`),
-  saveDesignTargets: (projectId: string, payload: DesignTargetsDocument | DesignTarget[]) =>
-    request<DesignTargetsResponse>(`/api/projects/${projectId}/design-targets`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  getComputedMetrics: (projectId: string) =>
-    request<ComputedMetricsResponse>(`/api/projects/${projectId}/computed-metrics`),
-  getTargetComparison: (projectId: string) =>
-    request<TargetComparisonResponse>(`/api/projects/${projectId}/target-comparison`),
-  previewComputedMetrics: (projectId: string, payload: ComputedMetricsImportPayload) =>
-    request<ComputedMetricsResponse>(`/api/projects/${projectId}/computed-metrics/preview`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  saveComputedMetrics: (projectId: string, payload: ComputedMetricsImportPayload | ComputedMetricsDocument) =>
-    request<ComputedMetricsResponse>(`/api/projects/${projectId}/computed-metrics`, {
-      method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
@@ -419,7 +256,6 @@ export const api = {
       }),
     }),
   getRun: (runId: string) => request<RuntimeRun>(`/api/runtime/runs/${runId}`),
-  getRunEvents: (runId: string) => request<RuntimeEvent[]>(`/api/runtime/runs/${runId}/events`),
   getRecentActivity: (projectId?: string | null, limit = 50, sinceTs?: number | null) => {
     const params = new URLSearchParams();
     if (projectId) params.set("project_id", projectId);
@@ -431,103 +267,6 @@ export const api = {
     request<RuntimeRun>(`/api/runtime/runs/${runId}/approve`, { method: "POST" }),
   rejectRun: (runId: string) =>
     request<RuntimeRun>(`/api/runtime/runs/${runId}/reject`, { method: "POST" }),
-  listTools: () => request<RuntimeToolInfo[]>("/api/runtime/tools"),
-  getCaeArtifacts: (projectId: string) =>
-    request<CaeArtifactDetection>(`/api/projects/${projectId}/cae-artifacts`),
-  getCaePreprocessingSummary: (projectId: string) =>
-    request<CaePreprocessingSummary>(`/api/projects/${projectId}/cae-preprocessing-summary`),
-  getCaeSimulationRunSummary: (projectId: string) =>
-    request<CaeSimulationRunSummary>(`/api/projects/${projectId}/cae-simulation-run-summary`),
-  getCaeReviewReport: (projectId: string) =>
-    request<CaeReviewReport>(`/api/projects/${projectId}/cae-review-report`),
-  getCadRecommendations: (projectId: string, strictness: "lenient" | "default" | "strict" = "default") =>
-    request<CadRecommendationsResponse>(
-      `/api/projects/${projectId}/cad-recommendations?strictness=${strictness}`,
-    ),
-  startCopilotLoop: (projectId: string, payload: Record<string, unknown> = {}) =>
-    request<CopilotLoop>(`/api/projects/${projectId}/copilot-loop/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  listCopilotLoops: (projectId: string) =>
-    request<CopilotLoopList>(`/api/projects/${projectId}/copilot-loops`),
-  compareCopilotLoopReports: (projectId: string, leftLoopId: string, rightLoopId: string) =>
-    request<CopilotLoopReportDiff>(
-      `/api/projects/${projectId}/copilot-loops/compare-reports?left=${encodeURIComponent(leftLoopId)}&right=${encodeURIComponent(rightLoopId)}`,
-    ),
-  exportCopilotLoopReview: (projectId: string, payload: CopilotLoopExportRequest) =>
-    request<CopilotLoopExportResponse>(
-      `/api/projects/${projectId}/copilot-loops/export-review`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      },
-    ),
-  seedCopilotLoopDemo: (payload: { name?: string; reset?: boolean } = {}) =>
-    request<CopilotLoopDemoSeedResponse>(`/api/demo/copilot-loop/seed`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  resetCopilotLoopDemo: () =>
-    request<{ removed: Array<{ project_id: string; name?: string }>; notice: string }>(
-      `/api/demo/copilot-loop/reset`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
-    ),
-  runCopilotLoopDemoSmokeCheck: (payload: { reset?: boolean } = {}) =>
-    request<CopilotLoopDemoSmokeCheckResponse>(`/api/demo/copilot-loop/smoke-check`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  getCopilotLoop: (projectId: string, loopId: string) =>
-    request<CopilotLoop>(`/api/projects/${projectId}/copilot-loop/${loopId}`),
-  advanceCopilotLoop: (projectId: string, loopId: string) =>
-    request<CopilotLoop>(`/api/projects/${projectId}/copilot-loop/${loopId}/advance`, { method: "POST" }),
-  approveCopilotLoop: (projectId: string, loopId: string) =>
-    request<CopilotLoop>(`/api/projects/${projectId}/copilot-loop/${loopId}/approve`, { method: "POST" }),
-  rejectCopilotLoop: (projectId: string, loopId: string) =>
-    request<CopilotLoop>(`/api/projects/${projectId}/copilot-loop/${loopId}/reject`, { method: "POST" }),
-  getCopilotLoopReport: (projectId: string, loopId: string) =>
-    request<CopilotLoopReport>(`/api/projects/${projectId}/copilot-loop/${loopId}/report`),
-  generateCad: (projectId: string, body: Record<string, unknown>) =>
-    request<Record<string, unknown>>(`/api/projects/${projectId}/generate-cad`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  generateCadStream: async (projectId: string, body: Record<string, unknown>): Promise<Response> => {
-    const response = await fetch(`${API}/api/projects/${projectId}/generate-cad-stream`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(text || `HTTP ${response.status}`);
-    }
-    return response;
-  },
-  refineCad: (projectId: string, body: Record<string, unknown>) =>
-    request<Record<string, unknown>>(`/api/projects/${projectId}/refine-cad`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  aiPreprocessing: (projectId: string, body: Record<string, unknown>) =>
-    request<Record<string, unknown>>(`/api/projects/${projectId}/ai-preprocessing`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  engineeringActionPlan: (projectId: string, message: string) =>
-    request<Record<string, unknown>>(`/api/projects/${projectId}/engineering-action-plan`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
-    }),
   pickFace: (projectId: string, x: number, y: number, z: number) =>
     request<Record<string, unknown>>(`/api/projects/${projectId}/brep/pick-face`, {
       method: "POST",
@@ -543,47 +282,8 @@ export const api = {
       body: "{}",
       signal,
     }),
-  getSimulationTools: () =>
-    request<Record<string, unknown>>("/api/simulation/tools"),
-  chatSetTarget: (projectId: string, message: string) =>
-    request<{
-      ok: boolean;
-      target: {
-        target_id: string; label: string; metric: string;
-        operator: string; value: number; unit: string;
-      };
-      action: "added" | "updated";
-      total_targets: number;
-    }>(`/api/projects/${projectId}/chat-set-target`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
-    }),
-  contextualChat: (
-    projectId: string,
-    message: string,
-    history: Array<{ role: string; content: string }>,
-    apiKey?: string,
-    sessionId?: string | null,
-  ) =>
-    request<{ reply: string; context_used: boolean; project_id: string }>(
-      `/api/projects/${projectId}/contextual-chat`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, history, ...(apiKey ? { api_key: apiKey } : {}), ...(sessionId ? { session_id: sessionId } : {}) }),
-      },
-    ),
   getProjectArtifact: (projectId: string, path: string, signal?: AbortSignal) =>
     request<ArtifactResponse>(`/api/projects/${projectId}/artifact?path=${encodeURIComponent(path)}`, { signal }),
-  diffArtifactJson: (projectId: string, before: unknown, after: unknown) =>
-    request<ArtifactDiffResponse>(`/api/projects/${projectId}/artifact/diff`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ before, after }),
-    }),
-
-  // ── Material Library ───────────────────────────────────────────────────────
   listMaterials: (category?: string, query?: string) => {
     const params = new URLSearchParams();
     if (category) params.append("category", category);
@@ -591,8 +291,6 @@ export const api = {
     const qs = params.toString();
     return request<Material[]>(`/api/materials${qs ? `?${qs}` : ""}`);
   },
-  getMaterialDetails: (name: string) =>
-    request<MaterialProperties>(`/api/materials/${encodeURIComponent(name)}`),
   compareMaterials: (names: string[]) =>
     request<MaterialComparison>("/api/materials/compare", {
       method: "POST",

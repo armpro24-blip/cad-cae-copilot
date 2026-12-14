@@ -203,7 +203,7 @@ def _resolve_package_path(settings: Any, project_id: str | None) -> Path | None:
     if not project_id:
         return None
     # Imported lazily to avoid pulling FastAPI into a pure module.
-    from .copilot_loop import _resolve_package
+    from .project_io import require_project_package as _resolve_package
     from fastapi import HTTPException
 
     try:

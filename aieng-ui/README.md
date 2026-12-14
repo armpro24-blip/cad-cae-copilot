@@ -47,11 +47,6 @@ External agents (Claude Code, Codex, MCP clients) reach the workbench through th
 
 When `AIENG_BACKEND_URL` points MCP calls at the running FastAPI backend, external-agent mutations emit live UI events. The viewer refreshes on CAD preview changes without a manual browser reload; if the SSE stream drops, the UI shows `Polling` / `Reconnecting` and refreshes the active project periodically until the stream recovers.
 
-For the step-by-step evidence-grounded CAD/CAE Copilot loop, see
-[`docs/closed-loop-copilot-stepper.md`](docs/closed-loop-copilot-stepper.md).
-For the issue #10 v0.26 demo acceptance path, see
-[`docs/copilot-loop-v0.26-demo-walkthrough.md`](docs/copilot-loop-v0.26-demo-walkthrough.md).
-
 40 registered runtime tools (mutation / expensive operations are approval-gated).
 Honest status semantics: `skipped`, `partial`, `error`, and `completed` are never
 conflated. Key tools listed below; full registry available via `GET /api/runtime/tools`.
@@ -267,26 +262,9 @@ Use this path for the v0.28 public-facing Copilot MVP demo. The demo is determin
    .\scripts\backend.ps1 -Force
    ```
 
-6. Open the Vite URL, usually `http://localhost:5173`, then open **Copilot Loop** and run:
-
-   **Try the Copilot Loop demo -> Seed demo project -> Run demo health check -> Compare selected loops -> Load report diff -> Export review**
-
-The expected demo shows one rejected loop, one approved loop, loop comparison, structured "What Changed" highlights, report diff, and a decision-review export with claim-boundary text.
-
-The demo uses **deterministic fixture data**. It does **not** run FreeCAD/Gmsh/CalculiX, does **not** certify design safety, and does **not** advance engineering claims automatically. Imported metrics and real solver outputs are separate evidence categories; the UI and reports must not treat them as accepted engineering claims.
-
-For the release checklist, screenshot/GIF checklist, and known limitations, see [`docs/v0.28-copilot-mvp-release-checklist.md`](docs/v0.28-copilot-mvp-release-checklist.md). For the detailed walkthrough, see [`docs/demo-release-walkthrough.md`](docs/demo-release-walkthrough.md).
-
-### Run the full Copilot MVP demo
-
-The full end-to-end Copilot loop — health check → CAD/package inspection →
-design targets → computed metrics → target comparison → approval-gated CAD edit →
-stale-evidence tracking → structural preflight → approval-gated solver run →
-FRD extraction → Copilot Loop report → **Engineering Review Support Packet
-export** — is documented step-by-step in
-[`docs/full-copilot-demo-walkthrough.md`](docs/full-copilot-demo-walkthrough.md).
-Missing tools and missing evidence are reported honestly; the demo does not
-certify design safety or advance engineering claims.
+6. Open the Vite URL, usually `http://localhost:5173`, to watch the model, CAE setup
+   and results in the viewer while an MCP agent drives the workbench (see
+   [`backend/MCP_SETUP.md`](backend/MCP_SETUP.md)).
 
 ## Local validation and CI
 
