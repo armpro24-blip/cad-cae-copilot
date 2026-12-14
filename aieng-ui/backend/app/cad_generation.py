@@ -7458,8 +7458,18 @@ def execute_build123d_code(
             Never raises into the caller; exceptions in the callback are
             swallowed so a slow UI can't break the build.
 
-    Returns a dict with ``topology_summary``, ``feature_graph``, ``preview_url``,
-    ``written_artifacts`` and ``status``.
+    Returns:
+        On success, ``status: "ok"`` with the build summary: ``named_parts``,
+        ``parts_added``, ``topology_summary``, ``geometry_report``,
+        ``modeling_fidelity``, ``editable_parameters``, ``written_artifacts``,
+        ``preview_url`` and related fields. ``feature_graph`` is included only
+        when ``response_detail`` is ``"full"`` (the default); compact responses
+        omit it on both the fresh-build and the cache-hit path.
+
+        On failure, ``status: "error"`` with ``code`` and ``message`` and none
+        of the build fields (e.g. ``missing_code``, ``build123d_unavailable``,
+        ``append_without_base``, ``execution_failed``); ``design_rule_violation``
+        also carries ``design_rule``.
     """
     from .project_io import get_project, resolve_project_path
 

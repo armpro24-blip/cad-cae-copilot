@@ -1122,14 +1122,15 @@ def _fake_execute_ok(code, timeout=60):
 
 
 def _attach_package(settings: Settings, project_id: str, members: dict[str, bytes]) -> Path:
-    """Give a project a .aieng package with exactly these members."""
+    """Give a project a .aieng package: a library-built manifest plus these members."""
+    from app.cad_generation import _new_package_manifest
     from app.main import project_dir, save_project
     from app.project_io import get_project
 
     project = get_project(settings, project_id)
     pkg_path = project_dir(settings, project_id) / "test.aieng"
     with zipfile.ZipFile(pkg_path, "w") as zf:
-        zf.writestr("manifest.json", "{}")
+        zf.writestr("manifest.json", _new_package_manifest(pkg_path))
         for name, data in members.items():
             zf.writestr(name, data)
     project["aieng_file"] = "test.aieng"
@@ -1200,7 +1201,9 @@ def test_refine_cad_generation_needs_existing_source(tmp_path: Path) -> None:
         pytest.raises(HTTPException) as exc,
     ):
         refine_cad_generation(settings, project_id, {"feedback": "make it taller"})
+    # 404 is also what an unresolvable package returns; the detail tells them apart.
     assert exc.value.status_code == 404
+    assert "No CAD source code found" in exc.value.detail
 
 
 def test_get_named_part_bbox_found_and_not_found(tmp_path: Path) -> None:
