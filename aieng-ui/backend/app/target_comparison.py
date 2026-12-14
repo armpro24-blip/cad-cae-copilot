@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from .computed_metrics import build_target_mapping, get_computed_metrics
 from .config import Settings
 from .core_diagnostics import record_core_source_mismatch
-from .copilot_loop import _resolve_package
+from .project_io import require_project_package as _resolve_package
 from .design_targets import get_design_targets
 
 CLAIM_BOUNDARY = (

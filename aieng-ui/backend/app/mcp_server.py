@@ -500,6 +500,7 @@ def _apply_cli_runtime_options(
     data_dir: str | None = None,
     require_guides: bool | None = None,
     compact_surface: bool = False,
+    experimental_tools: bool = False,
 ) -> None:
     """Apply console-script options before ``create_app()`` reads env vars."""
     global _BACKEND_URL
@@ -520,6 +521,9 @@ def _apply_cli_runtime_options(
 
     if compact_surface:
         os.environ["AIENG_MCP_COMPACT_SURFACE"] = "1"
+
+    if experimental_tools:
+        os.environ["AIENG_MCP_EXPERIMENTAL_TOOLS"] = "1"
 
     if approval_mode == "inherit":
         return
@@ -805,7 +809,19 @@ def _register_permission_tool(mcp: FastMCP) -> None:
         tool_obj.fn_metadata = FuncMetadata(arg_model=_PassthroughArgModel)
 
 
-def _build_mcp_server(name: str = "aieng-workbench", *, compact_surface: bool | None = None) -> FastMCP:
+def _server_instructions(experimental_tools: bool) -> str:
+    """Server instructions; say how to list experimental tools when they are hidden."""
+    if experimental_tools:
+        return _SERVER_DESCRIPTION
+    return _SERVER_DESCRIPTION + "\n" + mcp_tool_surface.EXPERIMENTAL_TOOLS_HINT + "\n"
+
+
+def _build_mcp_server(
+    name: str = "aieng-workbench",
+    *,
+    compact_surface: bool | None = None,
+    experimental_tools: bool | None = None,
+) -> FastMCP:
     """Instantiate FastMCP and register runtime tools from the workbench.
 
     Side effect: triggers ``create_app()`` so the runtime tool registry is
@@ -816,9 +832,14 @@ def _build_mcp_server(name: str = "aieng-workbench", *, compact_surface: bool | 
             clients with a small active-tool budget (e.g. Cursor). If None,
             the value is read from ``AIENG_MCP_COMPACT_SURFACE``. The full
             surface is exposed when both are false.
+        experimental_tools: If True, also list the experimental tools in
+            ``mcp_tool_surface.EXPERIMENTAL_MCP_TOOLS``. If None, the value is
+            read from ``AIENG_MCP_EXPERIMENTAL_TOOLS``.
     """
     if compact_surface is None:
         compact_surface = mcp_tool_surface.compact_surface_enabled()
+    if experimental_tools is None:
+        experimental_tools = mcp_tool_surface.experimental_tools_enabled()
     # Import lazily so module-load doesn't pay for FastAPI when only the
     # registry shape is needed (e.g. in tests that don't need a server).
     from .app_factory import create_app
@@ -826,10 +847,12 @@ def _build_mcp_server(name: str = "aieng-workbench", *, compact_surface: bool | 
 
     create_app()  # populates runtime._REGISTRY
     tool_defs = _rt.list_tools_for_mcp()
+    if not experimental_tools:
+        tool_defs = [t for t in tool_defs if not mcp_tool_surface.is_experimental_mcp_tool(t["name"])]
     if compact_surface:
         tool_defs = [t for t in tool_defs if mcp_tool_surface.is_essential_mcp_tool(t["name"])]
 
-    mcp = FastMCP(name, instructions=_SERVER_DESCRIPTION)
+    mcp = FastMCP(name, instructions=_server_instructions(experimental_tools))
     _register_mcp_first_prompts_and_resources(mcp)
     read_guide_topics: set[str] = set()
 
@@ -1186,9 +1209,17 @@ def main(argv: list[str] | None = None) -> int:
         "--compact-tool-surface",
         action="store_true",
         help=(
-            "Expose only the curated subset of high-frequency tools (≈30) for MCP "
+            "Expose only the curated subset of high-frequency tools (≈36) for MCP "
             "clients with a small active-tool budget such as Cursor. The full tool "
             "surface remains the default."
+        ),
+    )
+    parser.add_argument(
+        "--experimental-tools",
+        action="store_true",
+        help=(
+            "Also list experimental tools (design-study candidate loop, assembly "
+            "IR, engineering templates, ai_preprocessing). Hidden by default."
         ),
     )
     args = parser.parse_args(argv)
@@ -1198,6 +1229,7 @@ def main(argv: list[str] | None = None) -> int:
         data_dir=args.data_dir,
         require_guides=args.require_guides,
         compact_surface=args.compact_tool_surface,
+        experimental_tools=args.experimental_tools,
     )
 
     # IMPORTANT: stdio is the wire — any stray print to stdout corrupts the

@@ -1,13 +1,15 @@
-"""Curated MCP tool surface for clients with a small active-tool budget.
+"""Which runtime tools the MCP server lists.
 
-Some MCP clients (e.g. Cursor) advertise a limited number of active tools and
-struggle when presented with the full ~90-tool workbench surface. The compact
-surface is an opt-in subset that keeps the tools an agent needs for common
-CAD → CAE workflows while staying comfortably under those limits.
+Two filters, applied in this order:
 
-The full surface remains the default; compact mode is enabled explicitly via
-``--compact-tool-surface`` or ``AIENG_MCP_COMPACT_SURFACE=1`` so Claude Code
-and other full-surface clients are unaffected.
+1. Experimental tools are hidden unless ``AIENG_MCP_EXPERIMENTAL_TOOLS=1``
+   (or ``--experimental-tools``). They stay registered, so REST routes, the UI
+   panels and other tools that call them internally keep working; an agent just
+   does not see them by default. Every tool listed costs context in every
+   session, and these families are off the core CAD -> CAE loop (#579).
+2. The compact surface (``--compact-tool-surface`` or
+   ``AIENG_MCP_COMPACT_SURFACE=1``) keeps only a curated subset, for clients
+   with a small active-tool budget such as Cursor.
 """
 
 from __future__ import annotations
@@ -23,12 +25,10 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "aieng.guide",
     "aieng.list_projects",
     "aieng.agent_context",
+    "aieng.create_project",
     "aieng.inspect_package",
     "aieng.value_demo_check",
     "aieng.convert",
-
-    # AI-driven FEA preprocessing
-    "ai_preprocessing.run_ai_preprocessing",
 
     # CAD authoring / inspection
     "cad.confirm_modeling_plan",
@@ -46,6 +46,7 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "cad.search_reference_image",
 
     # CAE setup / solve / results
+    "cae.setup_static",
     "cae.apply_setup_patch",
     "cae.generate_mesh",
     "cae.mesh_diagnostics",
@@ -63,6 +64,55 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "get_material_details",
     "compare_materials",
 })
+
+
+# Hidden from the tool list unless experimental tools are enabled. Each family
+# is off the core loop; opt.sizing_sweep / opt.doe_sizing_study and single-part
+# topology optimization stay listed.
+EXPERIMENTAL_MCP_TOOLS: frozenset[str] = frozenset({
+    # LLM-backed setup; needs an Anthropic API key. cae.setup_static covers it.
+    "ai_preprocessing.run_ai_preprocessing",
+    # Engineering templates
+    "engineering_template.preview",
+    "engineering_template.save_draft",
+    "engineering_template.adopt_targets",
+    "engineering_template.generate_cad_fixture",
+    # Assembly IR and assembly topology optimization
+    "cad.define_part",
+    "cad.define_interface",
+    "cad.define_mate",
+    "opt.run_assembly_topology_optimization",
+    # Design-study candidate loop (PR1-6)
+    "opt.propose_candidates",
+    "opt.run_candidates",
+    "opt.evaluate_candidates",
+    "opt.cae_evaluate_candidate",
+    "opt.rank_candidates",
+    "opt.accept_candidate",
+    "opt.propose_next",
+    "opt.check_convergence",
+    "opt.select_optimizer",
+    "opt.explain_recommendation",
+    "opt.write_report",
+    "opt.design_study_summary",
+    "opt.topology_to_sizing",
+})
+
+EXPERIMENTAL_TOOLS_HINT = (
+    "Experimental tools (design-study candidate loop, assembly IR, engineering "
+    "templates, ai_preprocessing) are not listed; set "
+    "AIENG_MCP_EXPERIMENTAL_TOOLS=1 to list them."
+)
+
+
+def experimental_tools_enabled() -> bool:
+    """Return True when experimental tools should be listed."""
+    return os.environ.get("AIENG_MCP_EXPERIMENTAL_TOOLS") == "1"
+
+
+def is_experimental_mcp_tool(tool_name: str) -> bool:
+    """Return True if ``tool_name`` is hidden unless experimental tools are on."""
+    return tool_name in EXPERIMENTAL_MCP_TOOLS
 
 
 def compact_surface_enabled() -> bool:

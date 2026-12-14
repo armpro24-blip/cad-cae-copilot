@@ -23,7 +23,6 @@ the way the directory it describes did.
 | [architecture/active_paths.md](architecture/active_paths.md) | Current component ownership within the single checkout |
 | [prompt-guide.md](prompt-guide.md) | **User entry point** — the sentences that drive the workbench |
 | [one-prompt-agent-setup.md](one-prompt-agent-setup.md) | Copy-paste prompt to bring an MCP-capable agent up |
-| [mcp-first-vscode-workflow.md](mcp-first-vscode-workflow.md) | The recommended editor-first path |
 | [aieng-agent-workflow.md](aieng-agent-workflow.md) | The reusable evidence-backed agent workflow |
 | [package_contract.md](package_contract.md) | What a `.aieng` package is and guarantees |
 | [aieng-package-handoff.md](aieng-package-handoff.md) | Handing a package to someone else |
@@ -62,6 +61,9 @@ point in time; where they disagree with `AGENTS.md`, `AGENTS.md` is right.
 | [phase-32-roadmap-recommendation.md](_archive/phase-32-roadmap-recommendation.md) | Superseded; the recommendation was acted on |
 | [new_features_summary.md](_archive/new_features_summary.md) | A dated capability snapshot (2026-06) |
 | [ui-ux-audit-workbench.md](_archive/ui-ux-audit-workbench.md) | A dated UI audit (2026-07-01) |
+| [mcp-first-vscode-workflow.md](_archive/mcp-first-vscode-workflow.md) | The VS Code extension path; the extension was removed in the 2026-12 trim (#579) |
+| [vscode_web_product_workflow_guard.md](_archive/vscode_web_product_workflow_guard.md) | Dogfood checklist for the removed VS Code extension (#425) |
+| [CHANGELOG_DEVELOPMENT.md](_archive/CHANGELOG_DEVELOPMENT.md) | Changelog of one 5-phase development cycle (2026-06) |
 
 ## Removed
 

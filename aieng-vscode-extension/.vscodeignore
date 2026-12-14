@@ -1,9 +1,0 @@
-node_modules/**
-.vscode/**
-src/**
-webview-src/**
-scripts/**
-out/test/**
-tsconfig.json
-package-lock.json
-**/*.map

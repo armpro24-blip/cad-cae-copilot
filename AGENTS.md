@@ -267,20 +267,15 @@ within it, not separate repositories to clone, fork, or synchronize.
 | `aieng-ui/frontend/` | **Active** | React workbench UI |
 | `aieng/` | Core library | Semantic package format library — `.aieng` package engine, Shape IR, schemas, validation, CLI, artifact/evidence model |
 | `aieng-agent-skills/` | Active | Agent skill definitions |
-| `archive/CAD-Agent-main/` | Archived | Historical/experimental auxiliary CAD-agent material |
 
 ### Development path rules
 
 - When developing the workbench, follow the [risk-based testing workflow](CONTRIBUTING.md).
 
-- **Default do not develop in `archive/`**. It is preserved for reference only.
 - **CAD/CAE execution work** starts from `aieng-ui/backend`. That is where
   build123d/OCP runs, MCP tools are registered, and the active runtime lives.
 - **Shape IR, schema, validation, `.aieng` package/evidence model** work starts
   from `aieng/`. This is the core semantic library; it is **not** legacy.
-- **If you genuinely need to migrate logic** from `archive/` into
-  an active path, explicitly state: (1) what you are migrating, (2) why it is
-  needed in an active path, and (3) the target active path.
 
 ---
 
@@ -375,12 +370,11 @@ single-part edit.
     [`critiqueFindings.ts`](aieng-ui/frontend/src/app/critiqueFindings.ts)) — the
     deterministic `cad.critique` findings grouped by severity; each finding's
     **Fix** button drafts `/modify <suggested_fix>` into the composer.
-  - **Simulation Readiness panel** ([`SimulationReadinessPanel.tsx`](aieng-ui/frontend/src/components/SimulationReadinessPanel.tsx),
-    `useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
+  - **Simulation readiness** (`useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
     shaped by [`simulationReadiness.ts`](aieng-ui/frontend/src/app/simulationReadiness.ts)) —
-    the six core CAE inputs as present / missing / defaultable / unknown; a missing
-    **required** input (material / loads / constraints) gets an **Add** that drafts
-    a `/simulate …`. Hidden for pure-CAD projects (`setup_source == not_found`).
+    the six core CAE inputs as present / missing / defaultable / unknown. It feeds
+    Mission Control's missing-required-input rows; the standalone panel was never
+    rendered after the MCP-first cutover and was deleted in the 2026-12 trim (#579).
   - **Sizing Sweep panel** ([`SizingSweepPanel.tsx`](aieng-ui/frontend/src/components/SizingSweepPanel.tsx),
     `useSizingSweepReport` → `GET /api/projects/{id}/sizing-sweep-report`,
     shaped by [`sizingSweepReport.ts`](aieng-ui/frontend/src/app/sizingSweepReport.ts)) —
@@ -1346,9 +1340,11 @@ either a tool call (`tool`, `input`, `reason`) or an environment/action item
 (`action`, `reason`). Present these as the next actionable steps. A tool entry can
 be invoked directly; the solver itself (`cae.run_solver`) remains approval-gated
 and is only recommended once every preflight item passes. If topology validation
-reports stale face references, the first recommendation will be to rebind via
-`ai_preprocessing.run_ai_preprocessing` (or `cae.apply_setup_patch`) before the
-solver is offered.
+reports stale face references that the recorded phrases do not recover, the
+first recommendation names `ai_preprocessing.run_ai_preprocessing` and says to
+re-run `cae.setup_static` with the same words first (no API key). That entry
+carries `experimental_tool: true`: MCP clients list the tool only with
+`AIENG_MCP_EXPERIMENTAL_TOOLS=1`.
 
 **It checks the same two revisions the guards downstream of it check.** It used
 to check neither, so after a parameter edit — called the documented way, with no
@@ -1530,7 +1526,8 @@ To recover:
    calling the solver with `rebind_faces=True` and a `baseline_package_path`.
    `opt.sizing_sweep` and `solve_candidate_geometry` already do this.
 3. Otherwise re-run `cae.setup_static` with the same words, or call
-   `ai_preprocessing.run_ai_preprocessing` (needs an Anthropic API key) with the
+   `ai_preprocessing.run_ai_preprocessing` (needs an Anthropic API key; an
+   experimental tool, listed only with `AIENG_MCP_EXPERIMENTAL_TOOLS=1`) with the
    same (or updated) task description.
 4. Or use `cae.apply_setup_patch` to manually update `simulation/cae_mapping.json`
    (`face_ids` and `topology_hash`) and `simulation/setup.yaml`.
@@ -1702,6 +1699,18 @@ expects as well as evidence it has — so it is carried through as
 ---
 
 ## Tool taxonomy
+
+**Experimental tools are not listed by default.** The design-study candidate
+loop (`opt.propose_candidates` … `opt.write_report`, `opt.design_study_summary`,
+`opt.topology_to_sizing`), assembly IR (`cad.define_part` / `define_interface` /
+`define_mate`, `opt.run_assembly_topology_optimization`), engineering templates
+and `ai_preprocessing.run_ai_preprocessing` stay registered — the REST routes,
+UI panels and tools that call them internally still work — but an MCP client
+lists them only with `AIENG_MCP_EXPERIMENTAL_TOOLS=1` (or `--experimental-tools`).
+Every listed tool costs context in every session, and these are off the core
+CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
+`aieng-ui/backend/app/mcp_tool_surface.py` (#579). `opt.sizing_sweep`,
+`opt.doe_sizing_study` and single-part topology optimization stay listed.
 
 ### Onboarding / discovery (read-only)
 
@@ -2363,6 +2372,9 @@ the member named.
 
 ### Design study v0 (optional, parameter studies)
 
+*Experimental: its `opt.*` candidate-loop tools are listed only with
+`AIENG_MCP_EXPERIMENTAL_TOOLS=1` (see Tool taxonomy).*
+
 A package MAY carry `analysis/design_study_problem.json` — a backend contract for an
 **agent-guided parameter design study**: design variables (with bounds / allowed values /
 `safe_to_modify` / `semantic_role`), plus constraints and an objective that are **recorded, not
@@ -2489,7 +2501,8 @@ contact physics. When present, the backend best-effort writes
 (auto on recompile, or via `POST /api/projects/{id}/assembly/process`). Schema:
 `aieng/src/aieng/schemas/assembly_ir.schema.json`. Single-part packages are unaffected.
 
-**Authoring the IR (no approval).** An agent builds the IR incrementally from a
+**Authoring the IR (no approval; experimental tools, listed only with
+`AIENG_MCP_EXPERIMENTAL_TOOLS=1`).** An agent builds the IR incrementally from a
 package's named CAD parts (these tools mutate only assembly metadata, no
 geometry, no approval):
 - `cad.define_part { project_id, geometry_ref, role }` — adds a part and links it
@@ -2883,6 +2896,7 @@ cheap derived fact at read time; it is self-healing when the logic improves.
 | `AIENG_MCP_APPROVAL_MODE` | Set to `elicit` (or run with `--approval-mode elicit`) for **headless approval**: gated mutations are approved via **MCP client elicitation** — the server asks the connecting CLI/IDE agent to prompt the human, so **no workbench viewer is required**. If the client does not support elicitation there is no surface, and the gated tool **fails safe** (`behavior: deny`, `code: approval_surface_unavailable`) — it never runs silently. Broker modes (`AIENG_MCP_MANAGED_APPROVAL` / agentic) take precedence when both are set |
 | `AIENG_MCP_MAX_CONCURRENT_TOOLS` | How many tool bodies may run at once (default `8`). Tool bodies run in worker threads so the server stays answerable during a long CAD or solver call; this caps how many heavy subprocesses a client can start in parallel. Mutations on the SAME project are serialized regardless |
 | `AIENG_MCP_BLOCK_APPROVAL_TOOLS` | Set to `1` for inspection-only mode: hard-block **all mutating tools** at the server level — not just approval-gated ones, but also the plan-boundary CAD authoring/edit tools (`cad.execute_build123d`/`edit_parameter`/`replace_part`/`remove_part`/`refine`/`set_reference_image`). Read-only inspection tools still run |
+| `AIENG_MCP_EXPERIMENTAL_TOOLS` | Set to `1` (or pass `--experimental-tools`) to list the experimental tools — design-study candidate loop, assembly IR, engineering templates, `ai_preprocessing`. Hidden by default; they stay registered for REST and internal callers |
 | `AIENG_MCP_REQUIRE_GUIDES` | Require the relevant `aieng.guide` topic before CAD, CAE, or package-lifecycle tools (default `1`; set `0` to disable) |
 | `AIENG_AGENTIC_PERMISSION_TOOL` | Set to `1` only for an agentic session driver that uses the backend approval broker |
 | `AIENG_AGENTIC_APPROVAL_TIMEOUT_SECONDS` | Maximum seconds to wait for a workbench approval decision (default `900`) |

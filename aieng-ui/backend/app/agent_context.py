@@ -13,7 +13,7 @@ from typing import Any, Callable
 from fastapi import HTTPException
 
 from . import action_selector
-from . import cad_observation, copilot_loop
+from . import cad_observation
 from . import computed_metrics as computed_metrics_module
 from . import design_targets as design_targets_module
 from . import target_comparison as target_comparison_module
@@ -114,12 +114,6 @@ def build_agent_context(
             package_reader=reader,
             diagnostics=diagnostics,
         )
-        loops = _safe_call(
-            lambda: copilot_loop.list_loops(settings, project_id),
-            warnings,
-            "copilot_loops",
-            default={"loops": []},
-        )
         raw_members = fallback.get("members", []) if isinstance(fallback, dict) else []
 
         context = {
@@ -145,10 +139,6 @@ def build_agent_context(
             "design_targets": _design_targets_block(design_targets),
             "computed_metrics": _computed_metrics_block(computed_metrics),
             "target_comparison": _target_comparison_block(comparison),
-            "loop_history": {
-                "count": len(loops.get("loops") or []) if isinstance(loops, dict) else 0,
-                "recent": (loops.get("loops") or [])[:5] if isinstance(loops, dict) else [],
-            },
             "agent_brief": {},
             "available_actions": action_selector.annotate_available_actions(
                 _available_actions(cad, computed_metrics, comparison)

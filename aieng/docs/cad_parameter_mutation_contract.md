@@ -5,7 +5,7 @@ This document defines the contract that a CAD adapter (e.g.
 `cad.edit_parameter` runtime tool defined by
 Phase 32 of the LLM-assisted CAD/CAE design roadmap (historical issue #54 in
 the retired armpro24-blip/aieng repository; no monorepo issue equivalence is
-established here). See the local [closed-loop benchmark design](../issues/phase_36_closed_loop_benchmark.md)
+established here). See the closed-loop benchmark design (a local issue draft, removed in the 2026-12 trim; see git history)
 for the Phase 32–35 context.
 
 `cad.edit_parameter` is the **only** Phase 32 generation surface: a single
