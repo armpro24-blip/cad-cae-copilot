@@ -1173,59 +1173,85 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "resolved": {"fix": fix_hit},
             }
 
+        # One force {at, force_n, direction}, or a list of them acting together
+        # in this one load case. Another load case is another setup and run.
         load_spec = inp.get("load")
-        load_hit: dict[str, Any] | None = None
-        load_selector: str | None = None
-        force_n = 0.0
-        direction: list[float] = [0.0, 0.0, -1.0]
-        if isinstance(load_spec, dict) and load_spec:
-            load_at = load_spec.get("at")
-            load_selector = load_at if isinstance(load_at, str) else None
-            load_hit = _intent.resolve_face_intent(topology, load_at)
-            if load_hit["status"] != "ok":
+        if isinstance(load_spec, dict):
+            load_specs = [load_spec] if load_spec else []
+        elif isinstance(load_spec, list) and load_spec and all(isinstance(x, dict) and x for x in load_spec):
+            load_specs = load_spec
+        elif load_spec in (None, []):
+            load_specs = []
+        else:
+            return {
+                "status": "error",
+                "code": "bad_load",
+                "message": "load must be an object {at, force_n, direction} or a list of them.",
+            }
+        parsed_loads: list[tuple[dict[str, Any], str | None, float, list[float]]] = []
+        for index, spec in enumerate(load_specs):
+            label = "load" if len(load_specs) == 1 else f"load[{index}]"
+            load_at = spec.get("at")
+            hit = _intent.resolve_face_intent(topology, load_at)
+            if hit["status"] != "ok":
                 return {
                     "status": "needs_user_input",
-                    "code": f"load_{load_hit['status']}",
-                    "message": f"Could not pin down where the load acts: {load_hit['reason']}",
-                    "candidates": load_hit.get("candidates") or [],
-                    "resolved": {"fix": fix_hit, "load": load_hit},
+                    "code": f"load_{hit['status']}",
+                    "message": f"Could not pin down where {label} acts: {hit['reason']}",
+                    "candidates": hit.get("candidates") or [],
+                    "resolved": {"fix": fix_hit, "load": hit},
                 }
             try:
-                force_n = float(load_spec.get("force_n"))
+                spec_force = float(spec.get("force_n"))
             except (TypeError, ValueError):
                 return {
                     "status": "error",
                     "code": "missing_force",
-                    "message": "load.force_n must be the TOTAL force in newtons (e.g. 500).",
+                    "message": f"{label}.force_n must be the TOTAL force in newtons (e.g. 500).",
                 }
-            if force_n == 0.0:
+            if spec_force == 0.0:
                 return {
                     "status": "error",
                     "code": "zero_force",
                     "message": (
-                        "load.force_n is 0 N — that would solve an unloaded model and "
+                        f"{label}.force_n is 0 N — that would solve an unloaded model and "
                         "report zero stress. Give the real total force."
                     ),
                 }
-            resolved_direction = _intent.normalize_direction(
-                load_spec.get("direction", [0, 0, -1])
-            )
-            if resolved_direction is None:
+            spec_direction = _intent.normalize_direction(spec.get("direction", [0, 0, -1]))
+            if spec_direction is None:
                 return {
                     "status": "error",
                     "code": "bad_direction",
                     "message": (
-                        "load.direction must be a vector like [0, 0, -1] or a word like "
+                        f"{label}.direction must be a vector like [0, 0, -1] or a word like "
                         "\"-Z\" / \"down\" / \"向下\"."
                     ),
                 }
-            direction = resolved_direction
-        elif load_spec not in (None, {}):
-            return {
-                "status": "error",
-                "code": "bad_load",
-                "message": "load must be an object: {at, force_n, direction}.",
-            }
+            parsed_loads.append((hit, load_at if isinstance(load_at, str) else None, spec_force, spec_direction))
+        # Forces on the same faces act as one traction there, so they are summed
+        # into their resultant: one group per face set, never two groups that a
+        # later selector rebind could not tell apart.
+        load_groups: list[dict[str, Any]] = []
+        for hit, selector, spec_force, spec_direction in parsed_loads:
+            key = tuple(sorted(hit["face_ids"]))
+            vector = [spec_force * c for c in spec_direction]
+            group = next((g for g in load_groups if g["key"] == key), None)
+            if group is None:
+                load_groups.append({"key": key, "hit": hit, "selector": selector, "vector": vector})
+            else:
+                group["vector"] = [a + b for a, b in zip(group["vector"], vector)]
+        for group in load_groups:
+            magnitude = sum(c * c for c in group["vector"]) ** 0.5
+            if magnitude < 1e-9:
+                return {
+                    "status": "error",
+                    "code": "zero_force",
+                    "message": ("The forces on {} cancel to 0 N; that would solve an unloaded model."
+                                .format(group["selector"] or ", ".join(group["key"]))),
+                }
+            group["force_n"] = magnitude
+            group["direction"] = [c / magnitude for c in group["vector"]]
 
         # ── Write the setup artifacts in the shapes the deck generator reads ──
         analysis_type = str(inp.get("analysis_type") or "static")
@@ -1272,26 +1298,27 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                  "boundary_conditions", boundary_conditions, authored_by="cae.setup_static")},
         ]
         loads: list[dict[str, Any]] = []
-        share_basis: str | None = None
+        share_bases: list[str] = []
         setup_warnings: list[str] = []
-        if load_hit is not None:
+        face_area = {
+            str(e.get("id")): float(e.get("area") or 0.0)
+            for e in (topology.get("entities") or [])
+            if isinstance(e, dict) and e.get("type") == "face"
+        }
+        for group in load_groups:
             # A force spread over several faces is one uniform traction, so each
             # face carries its AREA share. An equal share per face put the same
             # newtons on a 10 mm² face as on a 1000 mm² one.
-            face_area = {
-                str(e.get("id")): float(e.get("area") or 0.0)
-                for e in (topology.get("entities") or [])
-                if isinstance(e, dict) and e.get("type") == "face"
-            }
-            areas = [face_area.get(str(fid), 0.0) for fid in load_hit["face_ids"]]
+            force_n, direction, hit = group["force_n"], group["direction"], group["hit"]
+            areas = [face_area.get(str(fid), 0.0) for fid in hit["face_ids"]]
             total_area = sum(areas)
             if total_area > 0 and all(areas):
-                share_basis = "area"
+                basis = "area"
                 shares = [force_n * a / total_area for a in areas]
             else:
                 # Not every face records an area, so an area share cannot be
                 # formed. Say so: an equal share per face is a different load.
-                share_basis = "equal" if len(areas) > 1 else "single_face"
+                basis = "equal" if len(areas) > 1 else "single_face"
                 shares = [force_n / len(areas)] * len(areas)
                 if len(areas) > 1:
                     setup_warnings.append(
@@ -1302,21 +1329,24 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "face with its own force.".format(len(areas))
                     )
             if len(areas) == 1:
-                share_basis = "single_face"
-            loads = [
-                {"id": f"load_{i + 1:03d}", "type": "force", "target": f"@face:{fid}",
-                 "target_selector": load_selector,
+                basis = "single_face"
+            share_bases.append(basis)
+            entries = [
+                {"id": f"load_{len(loads) + i + 1:03d}", "type": "force", "target": f"@face:{fid}",
+                 "target_selector": group["selector"],
                  "target_signature": _intent.face_signature(topology, fid),
                  "value_n": share, "direction": direction}
-                for i, (fid, share) in enumerate(zip(load_hit["face_ids"], shares))
+                for i, (fid, share) in enumerate(zip(hit["face_ids"], shares))
             ]
-            if share_basis == "area":
+            if basis == "area":
                 # The share is derived from the faces' areas, so record what it
                 # was derived FROM: deck-time binding re-splits the total by the
                 # areas the faces have after an edit instead of keeping this split.
-                for entry in loads:
+                for entry in entries:
                     entry["load_share_basis"] = "area"
                     entry["total_force_n"] = force_n
+            loads.extend(entries)
+        if loads:
             patches.append({
                 "action_type": "create_file",
                 "path": "simulation/cae_imports/parsed_loads.json",
@@ -1360,15 +1390,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 for fid in fix_hit["face_ids"] if fid in faces_by_id
             ),
         ]
-        if load_hit is not None:
+        for group in load_groups:
             summary_lines.append(
-                "load: {:.6g} N along [{:.2f}, {:.2f}, {:.2f}] on ".format(force_n, *direction)
+                "load: {:.6g} N along [{:.2f}, {:.2f}, {:.2f}] on ".format(group["force_n"], *group["direction"])
                 + "; ".join(
                     _intent.describe_face(faces_by_id[fid], body_names)
-                    for fid in load_hit["face_ids"] if fid in faces_by_id
+                    for fid in group["hit"]["face_ids"] if fid in faces_by_id
                 )
             )
-        elif analysis_type in ("static", "buckling", "buckle"):
+        if not load_groups and analysis_type in ("static", "buckling", "buckle"):
             summary_lines.append(
                 "load: NONE — a static analysis needs one; nothing will move."
             )
@@ -1380,6 +1410,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except Exception:  # noqa: BLE001
             has_mesh = False
 
+        resolved_loads = [
+            {"face_pointers": [f"@face:{f}" for f in g["hit"]["face_ids"]],
+             "why": g["hit"]["reason"], "confidence": g["hit"]["confidence"],
+             "total_force_n": g["force_n"], "direction": g["direction"]}
+            for g in load_groups
+        ]
         return {
             "status": "ok",
             "tool": "cae.setup_static",
@@ -1387,15 +1423,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "summary": summary_lines,
             # How one force was divided over several faces: `area` (a uniform
             # traction), `equal` (areas unknown — see warnings) or `single_face`.
-            "load_share_basis": share_basis,
+            "load_share_basis": (share_bases[0] if len(share_bases) == 1 else share_bases or None),
             "warnings": setup_warnings,
             "resolved": {
                 "fix": {"face_pointers": [f"@face:{f}" for f in fix_hit["face_ids"]],
                         "why": fix_hit["reason"], "confidence": fix_hit["confidence"]},
-                "load": ({"face_pointers": [f"@face:{f}" for f in load_hit["face_ids"]],
-                          "why": load_hit["reason"], "confidence": load_hit["confidence"],
-                          "total_force_n": force_n, "direction": direction}
-                         if load_hit is not None else None),
+                # One load: an object, as before. Several: one entry per face set.
+                "load": (resolved_loads[0] if len(resolved_loads) == 1 else resolved_loads or None),
                 "material": material_record,
             },
             "written_artifacts": [p["path"] for p in patches],
@@ -3737,7 +3771,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "fast path that replaces hand-writing four JSON patches with cae.apply_setup_patch. "
             "Say where the part is held and where the load acts in the words an engineer "
             "already uses: fix: \"bottom\" / \"bolt holes\" / \"base_plate bottom\" / an @face: "
-            "pointer, and load: {at: \"rib_main top\", force_n: 500, direction: \"-Z\"}. "
+            "pointer, and load: {at: \"rib_main top\", force_n: 500, direction: \"-Z\"} — or a LIST of such "
+            "forces acting together (forces on the same faces are summed into their resultant). "
             "It looks the material up in the library (or takes explicit properties), resolves "
             "each phrase to real topology faces, writes solver settings + material + "
             "constraints + loads in the exact shapes the deck generator reads, and echoes back "
@@ -4356,7 +4391,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "[APPROVAL REQUIRED] STEP in, verdict out: analyse an existing part in ONE call. "
             "Give the absolute path of a .step file plus the same engineering words cae.setup_static "
-            "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction}). "
+            "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction} or a list "
+            "of them acting together). "
             "It creates a project (or uses project_id), imports the STEP, binds the setup, meshes with "
             "quadratic tets, solves with CalculiX and returns metrics, the mesh accuracy band, the "
             "stress-peak singularity check, the credibility of the result and what it bound. Ambiguous "

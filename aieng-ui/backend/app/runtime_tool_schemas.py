@@ -1924,9 +1924,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "items": {"type": "string"},
             },
             "load": {
-                "type": "object",
+                # One force, or a list acting together in this one load case.
+                "type": ["object", "array"],
                 "description": (
-                    "Where the load acts and how big it is. Omit for an unloaded analysis type."
+                    "Where the load acts and how big it is: {at, force_n, direction}, or a LIST of "
+                    "them acting together (e.g. axial + lateral on a column). Forces on the same "
+                    "faces are summed into their resultant. Another load case is another setup "
+                    "and run. Omit for an unloaded analysis type."
                 ),
                 "properties": {
                     "at": {
@@ -1949,6 +1953,31 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     },
                 },
                 "required": ["at", "force_n"],
+                "items": {
+                    "type": "object",
+                        "properties": {
+                            "at": {
+                                "type": ["string", "array"],
+                                "items": {"type": "string"},
+                                "description": "Same vocabulary as `fix`.",
+                            },
+                            "force_n": {
+                                "type": "number",
+                                "description": (
+                                    "TOTAL force in newtons across the named face(s) — not per node. "
+                                    "0 is refused: it would solve an unloaded model."
+                                ),
+                            },
+                            "direction": {
+                                "description": (
+                                    "Vector like [0, 0, -1], or a word: \"-Z\" / \"down\" / \"向下\". "
+                                    "Defaults to -Z."
+                                ),
+                            },
+                        },
+                    "required": ["at", "force_n"],
+                },
+                "minItems": 1,
             },
             "analysis_type": {
                 "type": "string",
@@ -2214,8 +2243,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                          "description": "Library material name (e.g. \"Al6061-T6\") or explicit properties, as in cae.setup_static."},
             "fix": {"type": ["string", "array"],
                     "description": "Where the part is held, as in cae.setup_static: \"bottom\", \"-X\", \"bolt holes\", an @face: pointer."},
-            "load": {"type": "object",
-                     "description": "Where the load acts and how big it is, as in cae.setup_static: {at, force_n, direction}."},
+            "load": {"type": ["object", "array"],
+                     "description": ("Where the load acts and how big it is, as in cae.setup_static: "
+                                     "{at, force_n, direction}, or a list of them acting together.")},
             "mesh_size_mm": {"type": "number", "description": "Target element size (mm); default as in cae.run_simulation_pipeline."},
             "name": {"type": "string", "description": "Project name for a new project (default: the STEP file name)."},
             "project_id": {"type": "string", "description": "Import into this existing project instead of creating one."},
