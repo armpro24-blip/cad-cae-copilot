@@ -4319,8 +4319,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             if stage == "import":
                 # Real B-Rep faces or nothing: a placeholder topology would bind the
                 # load to invented faces.
-                backend = (out.get("step_enrichment") or {}).get("topology_backend")
-                ok = out.get("status") != "error" and backend == "occ"
+                enrichment = out.get("step_enrichment") or {}
+                backend = enrichment.get("topology_backend")
+                # The map must really be written: the enrichment can name "occ" after
+                # both the OCC extraction and its fallback failed.
+                ok = (out.get("status") != "error" and backend == "occ"
+                      and "geometry/topology_map.json" in (enrichment.get("generated_resources") or []))
                 if out.get("status") != "error" and not ok:
                     # Usually the backend's geometry runtime, not the file: say where to look.
                     return {**out, "ok": False, "status": "error", "code": "no_real_topology",

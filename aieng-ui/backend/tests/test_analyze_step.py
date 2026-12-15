@@ -51,7 +51,8 @@ def test_stops_at_the_setup_refusal_and_keeps_the_project(runtime, monkeypatch, 
     refusal = {"status": "needs_user_input", "code": "fix_ambiguous", "candidates": ["@face:face_001"]}
     calls = _fake_chain(monkeypatch, runtime, {
         "aieng.create_project": {"id": "p1"},
-        "aieng.convert": {"status": "completed", "step_enrichment": {"topology_backend": "occ"}},
+        "aieng.convert": {"status": "completed", "step_enrichment": {
+            "topology_backend": "occ", "generated_resources": ["geometry/topology_map.json"]}},
         "cae.setup_static": refusal,
     })
     out = _handler(runtime)({"step_path": str(step), "material": "Al6061-T6", "fix": "left",
@@ -61,13 +62,17 @@ def test_stops_at_the_setup_refusal_and_keeps_the_project(runtime, monkeypatch, 
     assert out["project_id"] == "p1" and out["candidates"] == ["@face:face_001"]
 
 
-def test_refuses_a_placeholder_topology(runtime, monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("enrichment", [
+    {"topology_backend": "mock", "generated_resources": ["geometry/topology_map.json"], "warnings": ["OCP missing"]},
+    # "occ" named, but OCC and its fallback both failed: no topology map was written.
+    {"topology_backend": "occ", "generated_resources": ["graph/aag.json"], "warnings": ["extraction failed"]},
+])
+def test_refuses_an_import_without_real_topology(runtime, monkeypatch, tmp_path: Path, enrichment: dict) -> None:
     step = tmp_path / "part.step"
     step.write_text("ISO-10303-21;")
     calls = _fake_chain(monkeypatch, runtime, {
         "aieng.create_project": {"id": "p1"},
-        "aieng.convert": {"ok": True, "status": "completed",
-                          "step_enrichment": {"topology_backend": "mock", "warnings": ["OCP missing"]}},
+        "aieng.convert": {"ok": True, "status": "completed", "step_enrichment": enrichment},
     })
     out = _handler(runtime)({"step_path": str(step), "material": "Al6061-T6", "fix": "left",
                              "load": {"at": "right", "force_n": 1}}, {})
