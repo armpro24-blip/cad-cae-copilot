@@ -209,7 +209,9 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         element_size = ((_read("simulation/mesh/mesh_metadata.json") or {}).get("target_size_mm"))
         bcs = (_read("simulation/cae_imports/parsed_boundary_conditions.json") or {}).get(
             "boundary_conditions") or []
-        step = zf.read("geometry/generated.step") if "geometry/generated.step" in names else None
+        from ..simulation_runner import GEOMETRY_STEP_MEMBERS
+
+        step = next((zf.read(m) for m in GEOMETRY_STEP_MEMBERS if m in names), None)
     # A rigid restraint of every translation is singular at its edge; a roller
     # or symmetry plane (one DOF) is not.
     fully_fixed = {
@@ -4282,6 +4284,86 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Pass task_description only to derive the setup with AI preprocessing (needs an API key)."
         ),
         input_schema=_schema("cae.run_simulation_pipeline"),
+    )
+    def _tool_cae_analyze_step(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        """STEP in, verdict out: analyse an existing part in one call.
+
+        Composes the existing tools through the registry, so each step keeps its
+        own checks and refusals: aieng.create_project (unless project_id is
+        given) -> aieng.convert -> cae.setup_static -> cae.run_simulation_pipeline.
+        A step that does not succeed is returned as it is, with the project_id,
+        so the caller can continue with the step-by-step tools.
+        """
+        from pathlib import Path as _Path
+
+        from .. import runtime as _rt
+
+        step = _Path(str(inp.get("step_path") or ""))
+        if not step.is_absolute() or step.suffix.lower() not in (".step", ".stp") or not step.is_file():
+            return {"status": "error", "code": "bad_input",
+                    "message": "step_path must be the absolute path of an existing .step/.stp file."}
+        project_id = str(inp.get("project_id") or "").strip()
+        if not project_id:
+            project_id = _rt.invoke_tool("aieng.create_project", {"name": inp.get("name") or step.stem})["id"]
+        stages: list[tuple[str, str, dict[str, Any]]] = [
+            ("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)}),
+            ("setup", "cae.setup_static", {"project_id": project_id, **{
+                k: inp[k] for k in ("material", "fix", "load", "mesh_size_mm") if k in inp}}),
+            ("analysis", "cae.run_simulation_pipeline", {"project_id": project_id, **{
+                k: inp[k] for k in ("mesh_size_mm",) if k in inp}}),
+        ]
+        results: dict[str, Any] = {}
+        for stage, tool, tool_input in stages:
+            out = _rt.invoke_tool(tool, tool_input)
+            results[stage] = out
+            if stage == "import":
+                # Real B-Rep faces or nothing: a placeholder topology would bind the
+                # load to invented faces.
+                enrichment = out.get("step_enrichment") or {}
+                backend = enrichment.get("topology_backend")
+                # The map must really be written: the enrichment can name "occ" after
+                # both the OCC extraction and its fallback failed.
+                ok = (out.get("status") != "error" and backend == "occ"
+                      and "geometry/topology_map.json" in (enrichment.get("generated_resources") or []))
+                if out.get("status") != "error" and not ok:
+                    # Usually the backend's geometry runtime, not the file: say where to look.
+                    return {**out, "ok": False, "status": "error", "code": "no_real_topology",
+                            "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
+                            "message": (f"Importing {step} produced no real B-Rep topology "
+                                        f"(topology backend: {backend or 'none'}), so no face can be named. "
+                                        "The reason is in step_enrichment.warnings."),
+                            "next": ("If the warnings show the OCP / OpenCASCADE runtime missing or failing, "
+                                     "repair it in the backend environment and call cae.analyze_step again; "
+                                     "a STEP that reads elsewhere is not the problem.")}
+            else:
+                ok = out.get("status") == "ok"
+            if not ok:
+                return {**out, "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
+                        "next": f"Fix the {stage} input, or continue step by step from {tool}."}
+        setup = results["setup"]
+        return {
+            **results["analysis"],
+            "tool": "cae.analyze_step",
+            "project_id": project_id,
+            "setup": {k: setup.get(k) for k in ("summary", "resolved", "warnings", "load_share_basis")},
+        }
+
+    rt.register_tool(
+        "cae.analyze_step",
+        _tool_cae_analyze_step,
+        requires_approval=True,
+        read_only=False,
+        description=(
+            "[APPROVAL REQUIRED] STEP in, verdict out: analyse an existing part in ONE call. "
+            "Give the absolute path of a .step file plus the same engineering words cae.setup_static "
+            "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction}). "
+            "It creates a project (or uses project_id), imports the STEP, binds the setup, meshes with "
+            "quadratic tets, solves with CalculiX and returns metrics, the mesh accuracy band, the "
+            "stress-peak singularity check, the credibility of the result and what it bound. Ambiguous "
+            "words stop at the setup step with the candidate faces, like cae.setup_static; the project "
+            "stays, so cae.setup_static and cae.run_simulation_pipeline can continue from there."
+        ),
+        input_schema=_schema("cae.analyze_step"),
     )
     rt.register_tool(
         "cae.mesh_convergence",

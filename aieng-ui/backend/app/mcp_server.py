@@ -269,6 +269,10 @@ cae.run_simulation_pipeline → edit → cae.run_simulation_pipeline again; each
 pipeline call returns the bound setup, metrics, mesh accuracy and the change
 since the previous run.
 
+Already have a STEP file? cae.analyze_step analyses it in one call (import,
+setup in the same words, mesh, CalculiX, results) instead of a hand-written
+gmsh + CalculiX script.
+
 CAD responses are compact over MCP and include a 4-view thumbnail
 (front/side/top/iso, ~300 image tokens): look at it. Set `.label` and
 `.color = Color(r, g, b)` on parts so they are named and visible. For a real

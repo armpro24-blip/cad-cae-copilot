@@ -54,6 +54,7 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "cae.generate_solver_input",
     "cae.run_solver",
     "cae.run_simulation_pipeline",
+    "cae.analyze_step",
     "cae.extract_solver_results",
     "cae.extract_field_regions",
     "cae.mesh_convergence",

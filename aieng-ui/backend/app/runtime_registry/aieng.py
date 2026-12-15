@@ -483,6 +483,26 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 "message": str(exc),
             }
 
+        # A STEP import gets the same topology / feature-graph enrichment the REST
+        # upload gives it (platform_logic.import_aieng_file): without
+        # geometry/topology_map.json no face can be named, so cae.setup_static
+        # refused every MCP-imported STEP with `no_topology`.
+        step_enrichment: dict[str, Any] | None = None
+        if result.get("source_type") == "step":
+            try:
+                step_enrichment = aieng_bridge.enrich_imported_package(
+                    out_path, aieng_root=active_settings.aieng_root, topology_backend="auto"
+                )
+            except (RuntimeError, FileNotFoundError) as exc:
+                # Best-effort, as in the REST upload: the import stands, and the
+                # warning below says no face can be named from it.
+                step_enrichment = {"status": "error", "topology_backend": None, "warnings": [str(exc)]}
+            if step_enrichment.get("topology_backend") != "occ":
+                step_enrichment.setdefault("warnings", []).append(
+                    "No real B-Rep topology was extracted (placeholder or none): faces cannot be "
+                    "named for a CAE setup from this import."
+                )
+
         shape_ir_execution: dict[str, Any] | None = None
 
         class _ShapeIRRepresentationHandled(Exception):
@@ -660,6 +680,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "out_path": result.get("out_path"),
             "source_type": result.get("source_type"),
             "converter_id": result.get("converter_id"),
+            "step_enrichment": step_enrichment,
             "shape_ir_execution": shape_ir_execution,
             "shape_ir_verification": shape_ir_verification,
             "shape_ir_object_registry": shape_ir_object_registry,

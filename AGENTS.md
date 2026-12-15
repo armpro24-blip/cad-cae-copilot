@@ -158,6 +158,14 @@ What `aieng.guide {topic: "cae"}` serves: the rules for `cae.*`, `opt.*` and
 `code` and a message (often `recommended_next_calls`) — follow them, never
 work around them.
 
+**An existing part (a STEP file): one call.** `cae.analyze_step {step_path,
+material, fix, load, mesh_size_mm}` (approval) creates a project, imports the
+STEP, binds the setup in the same words as `cae.setup_static`, meshes, solves
+and returns the results, what it bound and the checks below. A refusal after
+the project exists (e.g. ambiguous words) comes back with the `project_id`;
+continue step by step from there. An unreadable `step_path` is refused before
+any project is created. Faster than writing your own gmsh + CalculiX script.
+
 **Analysing — set up once, then one call per analysis.**
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
    — ordinary words: `bottom`/`top`/`left`/`right`/`front`/`back`, `±X/±Y/±Z`,
@@ -1808,6 +1816,7 @@ is possible).
 | Tool | Purpose |
 |------|---------|
 | `cae.run_solver` | Execute CalculiX on the generated input deck |
+| `cae.analyze_step` | STEP in, verdict out: create a project, import a `.step`, `cae.setup_static` in engineering words, then `cae.run_simulation_pipeline` — one call. Each step keeps its own refusals; a refusal after the project is created returns with the `project_id` (an unreadable `step_path` is refused before). A STEP that yields no real B-Rep topology is refused (`no_real_topology`) rather than set up on placeholder faces |
 
 ### Post-processing (no approval)
 
@@ -1964,7 +1973,7 @@ and freeform/NURBS fitting remains future work.
 | Tool | Purpose |
 |------|---------|
 | `aieng.create_project` | **Create an empty project** and return its `project_id` — the first call when nothing exists yet. Every other tool takes that id. It was absent from AGENTS.md, README.md and the prompt guide: a cold-start agent trial found it only by reading the raw MCP tool list, and the documented flow began at `aieng.list_projects` while silently assuming a project already existed |
-| `aieng.convert` | Import STEP/FCStd/Shape IR into a `.aieng` package. Shape IR compiles by `representation`: `brep_build123d` (default) → build123d STEP/B-Rep; `nurbs_brep` → OCP NURBS B-Rep surfaces (per-patch `bspline` faces); `implicit_sdf` → fogleman/sdf mesh; `manifold_mesh` → manifold3d CSG mesh. B-Rep reps give analytic per-face topology; mesh reps give region-level faces. Publishes a viewer preview |
+| `aieng.convert` | Import STEP/FCStd/Shape IR into a `.aieng` package. Shape IR compiles by `representation`: `brep_build123d` (default) → build123d STEP/B-Rep; `nurbs_brep` → OCP NURBS B-Rep surfaces (per-patch `bspline` faces); `implicit_sdf` → fogleman/sdf mesh; `manifold_mesh` → manifold3d CSG mesh. B-Rep reps give analytic per-face topology; mesh reps give region-level faces. A STEP import also extracts its B-Rep topology (outward face normals) and feature graph, as the REST upload does, so `cae.setup_static` can name its faces; `step_enrichment` reports the backend and warns when no real topology came out. Publishes a viewer preview |
 | `aieng.apply_shape_ir_patch` | **[APPROVAL]** Apply a surgical patch to a project's Shape IR (set_parameter / move_control_point / add_node / remove_node / replace_node / connect / disconnect / change_representation_backend). Atomic + validated; on success recompiles through runtime routing and refreshes verification + object registry. `dry_run` previews without writing. `set_parameter` writes the node's own field when it has one (that is what the compilers read) and its `parameters` map otherwise; it refuses `id`/`name`/`type`/`label` — use `replace_node` — and refuses to change a numeric field's type. `move_control_point` moves a point in its own dimension, including an `extruded_region`'s 2D polygon vertices |
 | `aieng.generate_preview` | Regenerate GLB/STL web preview from current STEP — the fix when the viewer shows nothing. A project with no geometry yet is refused with `code: "no_geometry"` rather than a STEP-not-found error |
 | `aieng.refresh_semantics` | Re-run the schema + rule validation and report it, grouped by failing artifact. Does **not** re-extract semantics or clear stale flags — see below |

@@ -1,0 +1,112 @@
+"""cae.analyze_step: STEP in, verdict out (import -> setup -> mesh -> CalculiX -> results)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture()
+def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app import runtime as _runtime
+    from app.app_factory import create_app
+    from app.config import Settings
+
+    monkeypatch.chdir(tmp_path)        # GeometryCache resolves .aieng_cache from the CWD
+    workspace = tmp_path / "workspace"
+    create_app(Settings(platform_root=tmp_path / "platform", workspace_root=workspace,
+                        data_root=tmp_path / "data", aieng_root=_WORKSPACE_ROOT / "aieng",
+                        sample_step=workspace / "sample.step"))
+    return _runtime
+
+
+def _handler(runtime):
+    return runtime._REGISTRY["cae.analyze_step"]["handler"]
+
+
+@pytest.mark.parametrize("step_path", ["", "relative/part.step", "C:/does/not/exist.step"])
+def test_refuses_a_path_it_cannot_read(runtime, step_path: str) -> None:
+    out = runtime.invoke_tool("cae.analyze_step", {"step_path": step_path, "material": "Al6061-T6",
+                                                   "fix": "left", "load": {"at": "right", "force_n": 1}})
+    assert out["status"] == "error" and out["code"] == "bad_input"
+
+
+def _fake_chain(monkeypatch, runtime, results: dict[str, dict]) -> list[str]:
+    calls: list[str] = []
+
+    def fake_invoke(name, inp, ctx=None):
+        calls.append(name)
+        return results[name]
+
+    monkeypatch.setattr(runtime, "invoke_tool", fake_invoke)
+    return calls
+
+
+def test_stops_at_the_setup_refusal_and_keeps_the_project(runtime, monkeypatch, tmp_path: Path) -> None:
+    step = tmp_path / "part.step"
+    step.write_text("ISO-10303-21;")
+    refusal = {"status": "needs_user_input", "code": "fix_ambiguous", "candidates": ["@face:face_001"]}
+    calls = _fake_chain(monkeypatch, runtime, {
+        "aieng.create_project": {"id": "p1"},
+        "aieng.convert": {"status": "completed", "step_enrichment": {
+            "topology_backend": "occ", "generated_resources": ["geometry/topology_map.json"]}},
+        "cae.setup_static": refusal,
+    })
+    out = _handler(runtime)({"step_path": str(step), "material": "Al6061-T6", "fix": "left",
+                             "load": {"at": "right", "force_n": 1}}, {})
+    assert calls == ["aieng.create_project", "aieng.convert", "cae.setup_static"]   # never solves
+    assert out["status"] == "needs_user_input" and out["stopped_at"] == "setup"
+    assert out["project_id"] == "p1" and out["candidates"] == ["@face:face_001"]
+
+
+@pytest.mark.parametrize("enrichment", [
+    {"topology_backend": "mock", "generated_resources": ["geometry/topology_map.json"], "warnings": ["OCP missing"]},
+    # "occ" named, but OCC and its fallback both failed: no topology map was written.
+    {"topology_backend": "occ", "generated_resources": ["graph/aag.json"], "warnings": ["extraction failed"]},
+])
+def test_refuses_an_import_without_real_topology(runtime, monkeypatch, tmp_path: Path, enrichment: dict) -> None:
+    step = tmp_path / "part.step"
+    step.write_text("ISO-10303-21;")
+    calls = _fake_chain(monkeypatch, runtime, {
+        "aieng.create_project": {"id": "p1"},
+        "aieng.convert": {"ok": True, "status": "completed", "step_enrichment": enrichment},
+    })
+    out = _handler(runtime)({"step_path": str(step), "material": "Al6061-T6", "fix": "left",
+                             "load": {"at": "right", "force_n": 1}}, {})
+    assert calls == ["aieng.create_project", "aieng.convert"]   # no setup on invented faces
+    assert out["status"] == "error" and out["code"] == "no_real_topology" and out["stopped_at"] == "import"
+    assert out["ok"] is False                                   # not the import's own ok: true
+    assert str(step) in out["message"] and "step_enrichment.warnings" in out["message"]
+    assert "OCP" in out["next"]                                 # points at the runtime, not the file
+
+
+def _ccx_available() -> bool:
+    from app.simulation_runner import _find_ccx
+
+    try:
+        return bool(_find_ccx())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
+    """One call on an imported STEP: the end faces resolve and the tip deflection is right."""
+    pytest.importorskip("build123d")
+    pytest.importorskip("gmsh")
+    if not _ccx_available():
+        pytest.skip("CalculiX is not runnable here")
+    from build123d import Align, Box, export_step
+
+    step = tmp_path / "beam.step"
+    export_step(Box(200, 20, 10, align=(Align.MIN, Align.MIN, Align.MIN)), str(step))
+    out = runtime.invoke_tool("cae.analyze_step", {
+        "step_path": str(step), "material": "Al6061-T6", "fix": "left",
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"}, "mesh_size_mm": 3})
+    assert out["status"] == "ok", out
+    assert out["setup"]["resolved"]["fix"]["face_pointers"] != out["setup"]["resolved"]["load"]["face_pointers"]
+    # Timoshenko (bending + shear) for 200 x 20 x 10 mm, E = 69 GPa, 100 N: 2.3235 mm.
+    tip = out["metrics"]["load_case_001"]["max_displacement"]["value"]
+    assert tip == pytest.approx(2.3235, rel=0.05)

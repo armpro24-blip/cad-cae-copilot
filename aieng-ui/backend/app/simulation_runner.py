@@ -123,9 +123,16 @@ def _read_mesh_inp_member(package_path: Path) -> tuple[bytes | None, str | None]
     return None, None
 
 
+# Where a package keeps the geometry to mesh: the CAD path writes generated.step;
+# a STEP import (aieng.convert) writes normalized.step, which its topology map
+# was extracted from, beside the untouched source.step.
+GEOMETRY_STEP_MEMBERS = ("geometry/generated.step", "geometry/model.step", "geometry/part.step",
+                         "geometry/normalized.step", "geometry/source.step")
+
+
 def _extract_step(package_path: Path, work_dir: Path) -> Path | None:
     """Extract the geometry STEP file to work_dir. Returns path or None."""
-    for candidate in ("geometry/generated.step", "geometry/model.step", "geometry/part.step"):
+    for candidate in GEOMETRY_STEP_MEMBERS:
         raw = _read_member(package_path, candidate)
         if raw:
             out = work_dir / "model.step"
