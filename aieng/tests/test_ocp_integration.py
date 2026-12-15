@@ -182,6 +182,28 @@ def test_ocp_extraction_box_faces_have_normals(tmp_path):
         assert len(face["normal"]) == 3
 
 
+def test_ocp_extraction_box_normals_point_outward(tmp_path):
+    """Each face normal points away from the box: the two end faces must differ.
+
+    The plane's own axis direction ignores face orientation, so both faces of a
+    pair used to read the same normal and "the left face" could not be selected.
+    """
+    step_path = _make_box_step(tmp_path)
+    pkg = tmp_path / "box.aieng"
+    import_step_package(step_path, pkg)
+    extract_topology_package(pkg, backend="occ")
+    faces = [e for e in _read_topology_map(pkg)["entities"] if e["type"] == "face"]
+    centre = (5.0, 10.0, 15.0)                       # the 10 x 20 x 30 box starts at the origin
+    seen = set()
+    for face in faces:
+        bb = face["bounding_box"]
+        face_centre = [(bb[i] + bb[i + 3]) / 2 for i in range(3)]
+        outward = [face_centre[i] - centre[i] for i in range(3)]
+        assert sum(n * o for n, o in zip(face["normal"], outward)) > 0, face
+        seen.add(tuple(round(c) for c in face["normal"]))
+    assert seen == {(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)}
+
+
 def test_ocp_extraction_box_faces_have_area(tmp_path):
     step_path = _make_box_step(tmp_path)
     pkg = tmp_path / "box.aieng"

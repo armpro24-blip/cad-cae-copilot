@@ -246,6 +246,25 @@ def detect_occ_runtime() -> dict[str, Any]:
     }
 
 
+def _outward_normal(face: Any) -> list[float]:
+    """The face's outward unit normal at the middle of its UV range.
+
+    `Plane().Axis().Direction()` is the plane's own axis and ignores the face's
+    orientation, so the two end faces of a box both read +X and "the left face"
+    could not be found. BRepGProp_Face.Normal follows the face orientation, the
+    same normal build123d's `Face.normal_at` returns.
+    """
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.BRepTools import BRepTools
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    point, normal = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal((u0 + u1) / 2, (v0 + v1) / 2, point, normal)
+    n = normal.Normalized()
+    return [n.X(), n.Y(), n.Z()]
+
+
 def _extract_topology_ocp(normalized_step_bytes: bytes) -> dict[str, Any]:
     """Perform real STEP topology extraction using OCP (Phase 7B.2 spike).
 
@@ -474,8 +493,7 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
                 if surf_type == GeomAbs_Plane:
                     entity["surface_type"] = "plane"
                     try:
-                        d = adaptor.Plane().Axis().Direction()
-                        entity["normal"] = [d.X(), d.Y(), d.Z()]
+                        entity["normal"] = _outward_normal(face)
                     except Exception:
                         pass
                 elif surf_type == GeomAbs_Cylinder:
