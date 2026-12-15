@@ -44,6 +44,12 @@ def _env(name: str) -> str:
     return value
 
 
+def check_env() -> None:
+    """Fail before an agent run is paid for, not at grading time after it."""
+    for name in ("HCCX_REPO", "HCCX_PYTHON", "HCCX_CCX"):
+        _env(name)
+
+
 def task_prompt(kit: str) -> str:
     """The benchmark's own prompt for `kit` (e.g. 'single/011_...'), asking for an FEA self-check."""
     repo = Path(_env("HCCX_REPO"))

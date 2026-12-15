@@ -74,6 +74,8 @@ def _run_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str])
     monkeypatch.setattr(run_trial.subprocess, "run", fake_claude)
     monkeypatch.setattr(run_trial.shutil, "which", lambda name: "claude")
     monkeypatch.setattr(run_trial.hccx, "task_prompt", lambda kit: "prompt")
+    for name in ("HCCX_REPO", "HCCX_PYTHON", "HCCX_CCX"):
+        monkeypatch.setenv(name, name.lower())
     monkeypatch.setattr(sys, "argv", ["run_trial.py", "--checkout", str(tmp_path), "--arm", "native", "--index", "1",
                                       "--task", "hccx", "--out", str(tmp_path / "out"), "--native", *argv])
     run_trial.main()
@@ -98,3 +100,19 @@ def test_grading_timeout_still_writes_the_summary(tmp_path: Path, monkeypatch: p
     assert summary["trial_status"] == "scoring_failed"
     assert summary["score"]["grading_valid"] is False and "TimeoutExpired" in summary["score"]["error"]
     assert summary["cost_usd"] == pytest.approx(0.01)          # the agent's run is kept
+
+
+def test_missing_grader_env_stops_before_the_agent_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import run_trial
+
+    started: list[object] = []
+    monkeypatch.setattr(run_trial.subprocess, "run", lambda *a, **k: started.append(a))
+    monkeypatch.setenv("HCCX_REPO", "repo")
+    monkeypatch.setenv("HCCX_PYTHON", "python")
+    monkeypatch.delenv("HCCX_CCX", raising=False)
+    monkeypatch.setattr(sys, "argv", ["run_trial.py", "--checkout", str(tmp_path), "--arm", "native", "--index", "1",
+                                      "--task", "hccx", "--kit", "single/034", "--out", str(tmp_path / "out"),
+                                      "--native"])
+    with pytest.raises(SystemExit):
+        run_trial.main()
+    assert started == [] and not (tmp_path / "out").exists()     # no paid run, no orphaned trial
