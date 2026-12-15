@@ -158,6 +158,8 @@ def main() -> int:
     parser.add_argument("--native", action="store_true",
                         help="no workbench: the agent gets a shell and the same libraries")
     args = parser.parse_args()
+    if args.task == "hccx" and not args.kit:
+        parser.error("--task hccx needs --kit, e.g. --kit single/034_s3_nasa_5020b_bolted_joint")
 
     checkout = args.checkout.resolve()
     run_dir = (args.out / f"{args.arm}-{args.index}").resolve()
@@ -234,8 +236,13 @@ def main() -> int:
 
         if args.task == "hccx":
             summary["kit"] = args.kit
-            summary["score"] = hccx.grade(args.kit, agent_cwd, run_dir / "grade")
-            summary["trial_status"] = "scored"
+            try:
+                summary["score"] = hccx.grade(args.kit, agent_cwd, run_dir / "grade")
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                # The agent's run is kept; only the measurement failed.
+                summary["score"] = {"grading_valid": False, "error": f"{type(exc).__name__}: {exc}"}
+            valid = summary["score"].get("grading_valid", True)
+            summary["trial_status"] = "scored" if valid else "scoring_failed"
             return _finish(run_dir, summary)
         if args.task in V2_TASKS and turns_completed < len(turns):
             # Not judged: the last answer may answer an earlier question than the one scored.

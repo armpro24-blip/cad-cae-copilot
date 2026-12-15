@@ -1,6 +1,7 @@
 """Tests for the Hephaestus-CCX adapter's own logic (the benchmark's grader is not run here)."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -27,7 +28,8 @@ def test_parse_check_log(log: str, strict: bool, fraction: float) -> None:
 def test_no_build_py_is_scored_without_running_the_grader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HCCX_REPO", str(tmp_path / "repo-not-needed"))
     result = hccx.grade("single/any", tmp_path, tmp_path / "grade")
-    assert result == {"submitted": False, "strict_pass": False, "req_pass_fraction": 0.0, "task_success": False}
+    assert result == {"submitted": False, "grading_valid": True, "strict_pass": False, "req_pass_fraction": 0.0,
+                      "task_success": False}
     assert not (tmp_path / "grade").exists()
 
 
@@ -45,3 +47,54 @@ def test_prompt_deviation_requires_the_exact_no_fea_line(monkeypatch: pytest.Mon
     Rendered.stdout = "a prompt without the line\n"
     with pytest.raises(RuntimeError, match="no-FEA line"):
         hccx.task_prompt("single/x")
+
+
+@pytest.mark.parametrize("grade, valid, stage", [
+    ({"stages": {"build": {"rc": 1}}, "final_msg": "build.py failed"}, True, "build"),            # the submission
+    ({"stages": {"build": {"rc": 0}}, "final_msg": "build.py did not produce meta.json"}, True, "build"),
+    ({"stages": {"build": {"rc": 0}, "gmsh": {"rc": 3221226356}}, "final_msg": "gmsh meshing failed"},
+     False, "gmsh"),                                                                             # the grader
+    ({}, False, None),                                                                           # no grade.json
+])
+def test_missing_summary_is_classified(grade: dict, valid: bool, stage: str | None) -> None:
+    result = hccx.classify_missing_summary(grade)
+    assert result["grading_valid"] is valid and result["failed_stage"] == stage
+
+
+def _run_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> Path:
+    import subprocess
+
+    import run_trial
+
+    def fake_claude(command, stdout=None, **kwargs):  # noqa: ANN001
+        stdout.write('{"type": "result", "result": "done", "total_cost_usd": 0.01, "num_turns": 1}\n')
+        stdout.flush()
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(run_trial.subprocess, "run", fake_claude)
+    monkeypatch.setattr(run_trial.shutil, "which", lambda name: "claude")
+    monkeypatch.setattr(run_trial.hccx, "task_prompt", lambda kit: "prompt")
+    monkeypatch.setattr(sys, "argv", ["run_trial.py", "--checkout", str(tmp_path), "--arm", "native", "--index", "1",
+                                      "--task", "hccx", "--out", str(tmp_path / "out"), "--native", *argv])
+    run_trial.main()
+    return tmp_path / "out" / "native-1"
+
+
+def test_hccx_without_kit_stops_before_creating_the_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(SystemExit):
+        _run_trial(tmp_path, monkeypatch, [])
+    assert not (tmp_path / "out").exists()
+
+
+def test_grading_timeout_still_writes_the_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("grade_ccx.py", 1800)
+
+    monkeypatch.setattr(hccx, "grade", timeout)
+    run_dir = _run_trial(tmp_path, monkeypatch, ["--kit", "single/034"])
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["trial_status"] == "scoring_failed"
+    assert summary["score"]["grading_valid"] is False and "TimeoutExpired" in summary["score"]["error"]
+    assert summary["cost_usd"] == pytest.approx(0.01)          # the agent's run is kept

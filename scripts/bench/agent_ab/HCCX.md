@@ -14,7 +14,7 @@ CalculiX; `workbench` = the same shell plus the aieng MCP server
 ```bash
 export HCCX_REPO=... HCCX_PYTHON=<python with cadquery, build123d, gmsh> HCCX_CCX=<ccx launcher>
 python run_trial.py --checkout ../../.. --arm workbench --index 1 --task hccx \
-    --kit single/034_s3_nasa_5020b_bolted_joint --out runs/hccx --with-shell
+    --kit single/034_s3_nasa_5020b_bolted_joint --out runs/hccx --with-shell --max-budget-usd 2
 ```
 
 **Protocol deviation (both arms).** The official one-shot prompt says "Do NOT
@@ -56,9 +56,11 @@ native $0.15. No submission passed every requirement (strict pass 0 in both arms
   from the shell: the workbench arm made **no** workbench CAD or CAE call and
   followed the same path as the native arm, at about 1.6x the cost (it loads
   the server and its guide, then does not use them).
-- Scores are identical across arms in round 3, and equal to round 2 when no
-  one ran FEA: the failing requirements are mostly submitted engineering
-  metrics and code checks, which FEA does not supply.
+- Scores are identical across arms in round 3. Against round 2, where no one
+  ran FEA, the only change is one more requirement for the workbench arm on
+  038 (2/6 -> 3/6), the same size as the round-to-round noise on that kit;
+  most failing requirements are submitted engineering metrics and code
+  checks, which FEA does not supply.
 
 **Conclusion.** With a shell available, Sonnet 5.5 runs the CAD -> FEA loop
 itself and does not pick up the workbench; in this benchmark's format (a

@@ -20,6 +20,7 @@ Environment:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -64,7 +65,8 @@ def grade(kit: str, submission_dir: Path, work_dir: Path) -> dict:
     repo = Path(_env("HCCX_REPO"))
     build = submission_dir / "build.py"
     if not build.exists():
-        return {"submitted": False, "strict_pass": False, "req_pass_fraction": 0.0, "task_success": False}
+        return {"submitted": False, "grading_valid": True, "strict_pass": False, "req_pass_fraction": 0.0,
+                "task_success": False}
     # The whole kit, as the grader expects (check.py reads spec.json beside it),
     # with the reference build.py replaced by the submission.
     shutil.copytree(repo / "benchmark" / "kits" / kit, work_dir)
@@ -74,9 +76,37 @@ def grade(kit: str, submission_dir: Path, work_dir: Path) -> dict:
         [_env("HCCX_PYTHON"), "-I", str(repo / "scripts" / "ccx_eval" / "grade_ccx.py"), str(work_dir)],
         capture_output=True, text=True, env=env, timeout=1800,
     )
-    return {"submitted": True, "grader_rc": proc.returncode,
-            **parse_check_log((work_dir / "check.log").read_text(encoding="utf-8", errors="replace")
-                              if (work_dir / "check.log").exists() else "")}
+    check_log = work_dir / "check.log"
+    result = {"submitted": True, "grader_rc": proc.returncode,
+              **parse_check_log(check_log.read_text(encoding="utf-8", errors="replace")
+                                if check_log.exists() else "")}
+    if result["summary"] is None:
+        result.update(classify_missing_summary(_read_json(work_dir / "grade.json")))
+    return result
+
+
+def classify_missing_summary(grade: dict) -> dict:
+    """Why check.py gave no SUMMARY: the submission's fault or the grader's.
+
+    A build.py that fails, or produces no out.step / meta.json, is the
+    submission's failure and scores zero. A later stage (gmsh, BC wiring,
+    CalculiX, check.py) failing leaves no valid measurement: on Windows the
+    grader's own gmsh HXT mesher crashed on kit 011 for both arms. Those are
+    reported as invalid grading, not as a failed design.
+    """
+    stages = grade.get("stages") or {}
+    failed = next((name for name, stage in stages.items() if (stage or {}).get("rc") not in (0, None)), None)
+    message = str(grade.get("final_msg") or "")
+    if failed == "build" or "did not produce" in message:
+        return {"grading_valid": True, "failed_stage": "build", "grader_message": message}
+    return {"grading_valid": False, "failed_stage": failed, "grader_message": message or "no grade.json"}
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def parse_check_log(text: str) -> dict:
@@ -86,8 +116,10 @@ def parse_check_log(text: str) -> dict:
     """
     match = re.search(r"SUMMARY PASS=(\d+) FAIL=(\d+) SKIP=(\d+) TOTAL=(\d+)", text)
     if not match:
-        return {"strict_pass": False, "req_pass_fraction": 0.0, "task_success": False, "summary": None}
+        return {"grading_valid": True, "strict_pass": False, "req_pass_fraction": 0.0, "task_success": False,
+                "summary": None}
     passed, failed, skipped, total = map(int, match.groups())
     strict = total > 0 and passed == total
-    return {"strict_pass": strict, "req_pass_fraction": round(passed / total, 4) if total else 0.0,
+    return {"grading_valid": True, "strict_pass": strict,
+            "req_pass_fraction": round(passed / total, 4) if total else 0.0,
             "task_success": strict, "summary": {"pass": passed, "fail": failed, "skip": skipped, "total": total}}
