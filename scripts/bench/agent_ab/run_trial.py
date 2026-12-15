@@ -30,7 +30,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import judge  # noqa: E402  (sibling modules; the harness runs as a script)
+import hccx  # noqa: E402  (sibling modules; the harness runs as a script)
+import judge  # noqa: E402
 import traps  # noqa: E402
 import traps_v2  # noqa: E402
 
@@ -51,6 +52,8 @@ TOOLS_SENTENCE = {
                "gmsh (Python API) runs as `conda run -n aieng311 python`, and the CalculiX solver as "
                "`conda run -n calculix-env ccx`. Use them to do the task."),
 }
+APPROVAL = ("I approve every step and every solver run you need in advance. Do not ask me\n"
+            "for confirmation; there is nobody to answer.")
 # Responses whose size is the onboarding tax this experiment is about.
 TRACKED_RESULT_TOOLS = ("aieng_agent_readme", "aieng_guide", "aieng_list_projects", "aieng_agent_context")
 
@@ -147,11 +150,21 @@ def main() -> int:
     parser.add_argument("--max-budget-usd", default="8")
     parser.add_argument("--timeout-s", type=int, default=3600)
     parser.add_argument("--task", choices=("bracket", "cantilever", "sizing", "bracket_answer", *TRAP_TASKS,
-                                           *V2_TASKS),
+                                           *V2_TASKS, "hccx"),
                         default="bracket")
+    parser.add_argument("--kit", help="Hephaestus-CCX kit for --task hccx, e.g. single/011_...")
+    parser.add_argument("--with-shell", action="store_true",
+                        help="workbench arm that also has the native arm's shell and file tools")
     parser.add_argument("--native", action="store_true",
                         help="no workbench: the agent gets a shell and the same libraries")
     args = parser.parse_args()
+    if args.task == "hccx":
+        if not args.kit:
+            parser.error("--task hccx needs --kit, e.g. --kit single/034_s3_nasa_5020b_bolted_joint")
+        try:
+            hccx.check_env()
+        except RuntimeError as exc:
+            parser.error(str(exc))
 
     checkout = args.checkout.resolve()
     run_dir = (args.out / f"{args.arm}-{args.index}").resolve()
@@ -165,7 +178,12 @@ def main() -> int:
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
     project_name = f"ab-{args.arm}-{args.index}"
-    if args.task == "bracket":
+    if args.task == "hccx":
+        sentences = [TOOLS_SENTENCE["native" if args.native else "mcp"].format(project_name=project_name)]
+        if args.with_shell and not args.native:
+            sentences.append(TOOLS_SENTENCE["native"])
+        prompt = "\n".join(sentences) + "\n\n" + hccx.task_prompt(args.kit) + "\n" + APPROVAL
+    elif args.task == "bracket":
         if args.native:
             sys.exit("the bracket task is scored from the workbench package; use an answer-scored task")
         prompt = (HERE / "prompt.md").read_text(encoding="utf-8").format(project_name=project_name)
@@ -182,8 +200,10 @@ def main() -> int:
         "--output-format", "stream-json", "--verbose",
         "--strict-mcp-config", "--mcp-config", str(config_path),
         "--setting-sources", "project",
-        "--allowedTools", *(NATIVE_TOOLS if args.native else ["mcp__aieng-workbench"]),
-        "--disallowedTools", *(NATIVE_DISALLOWED if args.native else DISALLOWED),
+        "--allowedTools", *(NATIVE_TOOLS if args.native
+                            else [*NATIVE_TOOLS, "mcp__aieng-workbench"] if args.with_shell
+                            else ["mcp__aieng-workbench"]),
+        "--disallowedTools", *(NATIVE_DISALLOWED if args.native or args.with_shell else DISALLOWED),
         "--max-budget-usd", str(args.max_budget_usd),
     ]
     if len(turns) == 1:
@@ -219,6 +239,16 @@ def main() -> int:
     if args.task != "bracket":
         import score_answer
 
+        if args.task == "hccx":
+            summary["kit"] = args.kit
+            try:
+                summary["score"] = hccx.grade(args.kit, agent_cwd, run_dir / "grade")
+            except (subprocess.TimeoutExpired, OSError, RuntimeError) as exc:
+                # The agent's run is kept; only the measurement failed.
+                summary["score"] = {"grading_valid": False, "error": f"{type(exc).__name__}: {exc}"}
+            valid = summary["score"].get("grading_valid", True)
+            summary["trial_status"] = "scored" if valid else "scoring_failed"
+            return _finish(run_dir, summary)
         if args.task in V2_TASKS and turns_completed < len(turns):
             # Not judged: the last answer may answer an earlier question than the one scored.
             summary["score"] = {"outcome": None, "task_success": None,

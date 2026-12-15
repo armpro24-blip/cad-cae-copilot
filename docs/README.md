@@ -39,7 +39,8 @@ the way the directory it describes did.
 | [project-timeline.md](project-timeline.md) | The workbench's read-only project timeline panel |
 | [review-handoff-workflow.md](review-handoff-workflow.md) | Local-first review handoff |
 | [workbench_ui_comfort_benchmark.md](workbench_ui_comfort_benchmark.md) | The product UX benchmark the UI is held to |
-| [next-direction.md](next-direction.md) | **Current direction (2026-12)**: narrow to a trustworthy CAD↔CAE loop and trim what is off it; tracked in #579 |
+| [next-direction.md](next-direction.md) | **Current direction (2026-12)**: a traceable, reviewable CAD↔CAE record plus cheaper execution, revised after the trap benchmarks; trim what is off it; tracked in #579 |
+| [competitive-landscape.md](competitive-landscape.md) | Comparison with open-source and commercial agent CAD/CAE tools (2026-12-15): where we lead, what is missing, which path to take |
 | [roadmap.md](roadmap.md) | Workspace phase history; former repository paths are historical |
 | [peer-research-and-feedback-efficiency-2026-11-05.md](peer-research-and-feedback-efficiency-2026-11-05.md) | Peer research (CADSmith, CalculiX-feedback CAD agents, Anthropic tool guidance) and the follow-up: compact responses keep the 4-view image and drop the feature graph, unindented MCP JSON, acceptance verdict on extraction — measured −28 % tool-result text, images now reach the agent |
 | [agent-adaptation-ab-2026-11-05.md](agent-adaptation-ab-2026-11-05.md) | Measured (headless Claude Code A/B): the gated cad/cae reads cut from ~26k to ~3.5k tokens with no loss in task success; fixed writing tools labelled read-only, which current agents ran in parallel and which corrupted a package |
