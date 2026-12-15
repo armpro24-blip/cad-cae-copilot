@@ -4322,8 +4322,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 backend = (out.get("step_enrichment") or {}).get("topology_backend")
                 ok = out.get("status") != "error" and backend == "occ"
                 if out.get("status") != "error" and not ok:
-                    out = {**out, "status": "error", "code": "no_real_topology",
-                           "message": "The STEP import produced no real B-Rep topology, so no face can be named."}
+                    # Usually the backend's geometry runtime, not the file: say where to look.
+                    return {**out, "ok": False, "status": "error", "code": "no_real_topology",
+                            "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
+                            "message": (f"Importing {step} produced no real B-Rep topology "
+                                        f"(topology backend: {backend or 'none'}), so no face can be named. "
+                                        "The reason is in step_enrichment.warnings."),
+                            "next": ("If the warnings show the OCP / OpenCASCADE runtime missing or failing, "
+                                     "repair it in the backend environment and call cae.analyze_step again; "
+                                     "a STEP that reads elsewhere is not the problem.")}
             else:
                 ok = out.get("status") == "ok"
             if not ok:

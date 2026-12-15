@@ -161,9 +161,10 @@ work around them.
 **An existing part (a STEP file): one call.** `cae.analyze_step {step_path,
 material, fix, load, mesh_size_mm}` (approval) creates a project, imports the
 STEP, binds the setup in the same words as `cae.setup_static`, meshes, solves
-and returns the results, what it bound and the checks below. A refusal (e.g.
-ambiguous words) comes back with the `project_id`; continue step by step from
-there. Faster than writing your own gmsh + CalculiX script.
+and returns the results, what it bound and the checks below. A refusal after
+the project exists (e.g. ambiguous words) comes back with the `project_id`;
+continue step by step from there. An unreadable `step_path` is refused before
+any project is created. Faster than writing your own gmsh + CalculiX script.
 
 **Analysing — set up once, then one call per analysis.**
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
@@ -1815,7 +1816,7 @@ is possible).
 | Tool | Purpose |
 |------|---------|
 | `cae.run_solver` | Execute CalculiX on the generated input deck |
-| `cae.analyze_step` | STEP in, verdict out: create a project, import a `.step`, `cae.setup_static` in engineering words, then `cae.run_simulation_pipeline` — one call. Each step keeps its own refusals; a refusal returns with the `project_id`. A STEP that yields no real B-Rep topology is refused (`no_real_topology`) rather than set up on placeholder faces |
+| `cae.analyze_step` | STEP in, verdict out: create a project, import a `.step`, `cae.setup_static` in engineering words, then `cae.run_simulation_pipeline` — one call. Each step keeps its own refusals; a refusal after the project is created returns with the `project_id` (an unreadable `step_path` is refused before). A STEP that yields no real B-Rep topology is refused (`no_real_topology`) rather than set up on placeholder faces |
 
 ### Post-processing (no approval)
 

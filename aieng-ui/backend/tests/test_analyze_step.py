@@ -66,12 +66,16 @@ def test_refuses_a_placeholder_topology(runtime, monkeypatch, tmp_path: Path) ->
     step.write_text("ISO-10303-21;")
     calls = _fake_chain(monkeypatch, runtime, {
         "aieng.create_project": {"id": "p1"},
-        "aieng.convert": {"status": "completed", "step_enrichment": {"topology_backend": "mock"}},
+        "aieng.convert": {"ok": True, "status": "completed",
+                          "step_enrichment": {"topology_backend": "mock", "warnings": ["OCP missing"]}},
     })
     out = _handler(runtime)({"step_path": str(step), "material": "Al6061-T6", "fix": "left",
                              "load": {"at": "right", "force_n": 1}}, {})
     assert calls == ["aieng.create_project", "aieng.convert"]   # no setup on invented faces
     assert out["status"] == "error" and out["code"] == "no_real_topology" and out["stopped_at"] == "import"
+    assert out["ok"] is False                                   # not the import's own ok: true
+    assert str(step) in out["message"] and "step_enrichment.warnings" in out["message"]
+    assert "OCP" in out["next"]                                 # points at the runtime, not the file
 
 
 def _ccx_available() -> bool:
