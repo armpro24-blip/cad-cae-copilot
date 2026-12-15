@@ -86,18 +86,38 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
     return samples
 
 
+def nearest_restraint(point: Point, restraint_boxes: dict[str, list[list[float]]],
+                      within_mm: float) -> tuple[str, float] | None:
+    """The fully fixed restraint whose faces lie within `within_mm` of `point`.
+
+    Faces are given by bounding boxes [xmin, ymin, zmin, xmax, ymax, zmax]. A
+    box is at least as large as the face it bounds, so an inclined face can
+    read closer than it is; that errs towards "singular", i.e. towards not
+    quoting the peak.
+    """
+    best: tuple[str, float] | None = None
+    for restraint_id, boxes in restraint_boxes.items():
+        for box in boxes:
+            gap = math.sqrt(sum(max(box[i] - point[i], 0.0, point[i] - box[i + 3]) ** 2 for i in range(3)))
+            if gap <= within_mm and (best is None or gap < best[1]):
+                best = (restraint_id, gap)
+    return best
+
+
 def judge_stress_peak(
     peak: dict[str, Any],
     *,
     concave_samples: Iterable[Point] | None,
     element_size_mm: float | None,
     restraint_id: str | None,
+    restraint_distance_mm: float | None = None,
 ) -> dict[str, Any]:
     """Name what makes the peak at `peak` ({x, y, z}) singular, if anything.
 
     `concave_samples` None means the edges could not be examined, which is said
     rather than read as "no sharp edge". `restraint_id` is the fully fixed
-    boundary condition whose node set holds the peak node, if any.
+    boundary condition whose node set holds the peak node, or whose faces lie
+    within one element of it (`restraint_distance_mm` then says how far).
     """
     point = (float(peak["x"]), float(peak["y"]), float(peak["z"]))
     causes: list[str] = []
@@ -114,9 +134,11 @@ def judge_stress_peak(
             )
     if restraint_id:
         causes.append("restrained_face")
+        where = (f"{restraint_distance_mm:.2f} mm from (within one element of)"
+                 if restraint_distance_mm else "on")
         notes.append(
-            f"it sits on the fully fixed face of {restraint_id}, and a rigid restraint makes the "
-            "stress at the edge of that face singular"
+            f"it sits {where} the fully fixed face of {restraint_id}, and a rigid restraint makes "
+            "the stress at the edge of that face singular"
         )
     verdict: dict[str, Any] = {
         "location": {k: round(v, 4) for k, v in zip("xyz", point)},
@@ -125,6 +147,8 @@ def judge_stress_peak(
     }
     if distance is not None:
         verdict["distance_to_concave_edge_mm"] = round(distance, 3)
+    if restraint_id and restraint_distance_mm is not None:
+        verdict["distance_to_fixed_face_mm"] = round(restraint_distance_mm, 3)
     if causes:
         verdict["note"] = (
             "Do not quote this peak as a converged stress: " + "; ".join(notes)

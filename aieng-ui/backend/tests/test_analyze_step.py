@@ -110,3 +110,6 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     # Timoshenko (bending + shear) for 200 x 20 x 10 mm, E = 69 GPa, 100 N: 2.3235 mm.
     tip = out["metrics"]["load_case_001"]["max_displacement"]["value"]
     assert tip == pytest.approx(2.3235, rel=0.05)
+    # The peak von Mises sits at the clamp, within one element of the fully fixed face:
+    # a singularity, so it must not be offered as a converged stress.
+    assert out["stress_peak"]["singular"] is True and "restrained_face" in out["stress_peak"]["causes"]

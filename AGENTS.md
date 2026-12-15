@@ -223,8 +223,9 @@ analysis — a yield-based sizing sweep is not a fatigue answer.
 - `max_von_mises_stress` is the peak of nodal-averaged stress; a sharp
   concentration is higher. Read `stress_peak` (pipeline) or each cluster's
   `peak_singularity` (`cae.extract_field_regions`): `singular: true` means the
-  peak sits at a sharp concave edge or on a fully fixed face, where linear
-  elasticity has no finite stress and refinement raises it without limit —
+  peak sits within one element of a sharp concave edge or of a fully fixed
+  face, where linear elasticity has no finite stress and refinement raises it
+  without limit —
   quote the displacement or a stress away from it, never that peak.
   `singular: false` is not convergence. `max_temperature` is in the units of
   the applied temperatures.

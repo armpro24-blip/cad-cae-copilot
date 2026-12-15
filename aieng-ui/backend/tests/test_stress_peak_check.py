@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.stress_peak_check import concave_edge_samples, judge_stress_peak
+from app.stress_peak_check import concave_edge_samples, judge_stress_peak, nearest_restraint
 
 _EDGE = [(-30.0, y / 10.0, 12.0) for y in range(-25, 26)]  # the rib-end junction line
 
@@ -35,6 +35,25 @@ def test_a_peak_on_a_fully_fixed_face_is_singular() -> None:
                                 element_size_mm=3.0, restraint_id="bc_004")
     assert verdict["causes"] == ["restrained_face"]
     assert "bc_004" in verdict["note"]
+
+
+_CLAMP = {"bc_001": [[0.0, 0.0, 0.0, 0.0, 20.0, 10.0]]}   # the x = 0 end face of a 200 x 20 x 10 beam
+
+
+def test_a_peak_within_one_element_of_a_fixed_face_is_found() -> None:
+    # Measured on the STEP cantilever: the peak sat 2.49 mm from the clamp with a 3 mm mesh.
+    assert nearest_restraint((2.49, 3.46, 10.0), _CLAMP, 3.0) == ("bc_001", pytest.approx(2.49))
+    assert nearest_restraint((3.01, 3.46, 10.0), _CLAMP, 3.0) is None        # just beyond one element
+    two = {**_CLAMP, "bc_002": [[2.0, 0.0, 0.0, 2.0, 20.0, 10.0]]}
+    assert nearest_restraint((2.49, 3.46, 10.0), two, 3.0)[0] == "bc_002"    # the nearer one is named
+
+
+def test_a_peak_near_a_fixed_face_is_singular_and_says_how_near() -> None:
+    verdict = judge_stress_peak({"x": 2.49, "y": 3.46, "z": 10.0}, concave_samples=[],
+                                element_size_mm=3.0, restraint_id="bc_001", restraint_distance_mm=2.49)
+    assert verdict["singular"] is True and verdict["causes"] == ["restrained_face"]
+    assert verdict["distance_to_fixed_face_mm"] == pytest.approx(2.49)
+    assert "2.49 mm from (within one element of) the fully fixed face of bc_001" in verdict["note"]
 
 
 def test_unexamined_edges_are_unknown_not_clean() -> None:

@@ -196,7 +196,7 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     import tempfile
     import zipfile
 
-    from ..stress_peak_check import concave_edge_samples, judge_stress_peak
+    from ..stress_peak_check import concave_edge_samples, judge_stress_peak, nearest_restraint
 
     if not any(isinstance(c, dict) and c.get("peak_location") for c in clusters):
         return
@@ -212,12 +212,27 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         from ..simulation_runner import GEOMETRY_STEP_MEMBERS
 
         step = next((zf.read(m) for m in GEOMETRY_STEP_MEMBERS if m in names), None)
+        topology = _read("geometry/topology_map.json") or {}
+        mapping = _read("simulation/cae_mapping.json") or {}
     # A rigid restraint of every translation is singular at its edge; a roller
     # or symmetry plane (one DOF) is not.
     fully_fixed = {
         str(bc.get("id")) for bc in bcs if isinstance(bc, dict)
         and int(bc.get("dof_start") or 0) <= 1 and int(bc.get("dof_end") or 0) >= 3
     }
+    # Faces of each fully fixed restraint, so a peak one element away from the
+    # clamp is judged too, not only one on its node set.
+    face_boxes = {str(e.get("id")): e.get("bounding_box") for e in (topology.get("entities") or [])
+                  if isinstance(e, dict) and e.get("type") == "face" and e.get("bounding_box")}
+    entity_faces = {str(m.get("cae_entity")): [str(f) for f in (m.get("face_ids") or [])]
+                    for m in (mapping.get("mappings") or []) if isinstance(m, dict) and m.get("cae_entity")}
+    restraint_boxes: dict[str, list[list[float]]] = {}
+    for bc in bcs:
+        if not isinstance(bc, dict) or str(bc.get("id")) not in fully_fixed:
+            continue
+        target = str(bc.get("target") or bc.get("target_feature") or "")
+        ids = [target[len("@face:"):]] if target.startswith("@face:") else entity_faces.get(target, [])
+        restraint_boxes[str(bc.get("id"))] = [face_boxes[f] for f in ids if f in face_boxes]
     samples = None
     if step is not None and isinstance(element_size, (int, float)) and element_size > 0:
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,10 +247,16 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         if not peak:
             continue
         target = cluster.get("cae_target_ref")
+        size = float(element_size) if isinstance(element_size, (int, float)) and element_size > 0 else None
+        restraint, gap = (str(target), None) if target in fully_fixed else (None, None)
+        if restraint is None and size is not None:
+            near = nearest_restraint((float(peak["x"]), float(peak["y"]), float(peak["z"])),
+                                     restraint_boxes, size)
+            if near is not None:
+                restraint, gap = near
         cluster["peak_singularity"] = judge_stress_peak(
-            peak, concave_samples=samples,
-            element_size_mm=float(element_size) if isinstance(element_size, (int, float)) else None,
-            restraint_id=str(target) if target in fully_fixed else None,
+            peak, concave_samples=samples, element_size_mm=size,
+            restraint_id=restraint, restraint_distance_mm=gap,
         )
 
 
