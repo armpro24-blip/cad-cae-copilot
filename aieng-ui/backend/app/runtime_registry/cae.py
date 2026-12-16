@@ -207,7 +207,7 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
 
     from ..simulation_runner import GEOMETRY_STEP_MEMBERS, _package_geometry_revision
     from ..stress_peak_check import (concave_edge_samples, fully_fixed_restraints, judge_stress_peak,
-                                     nearest_restraint)
+                                     nearest_restraint, restraint_face_boxes)
 
     if not any(isinstance(c, dict) and c.get("peak_location") for c in clusters):
         return
@@ -243,18 +243,12 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     # away from the clamp is judged too, not only one on its node set.
     face_boxes = {str(e.get("id")): e.get("bounding_box") for e in (topology.get("entities") or [])
                   if isinstance(e, dict) and e.get("type") == "face" and e.get("bounding_box")}
-    restraint_boxes: dict[str, list[list[float]]] = {}
-    complete = True
-    for bc_id in sorted(fully_fixed) if geometry_ok else []:
-        faces = [str(f) for f in (bindings.get(bc_id) or [])]
-        boxes = [face_boxes[f] for f in faces if f in face_boxes]
-        if not faces or len(boxes) < len(faces):
-            # One face without geometry is a face the peak was never judged against.
-            complete = False
-            warnings.append(f"fixed-face check: face geometry missing for restraint {bc_id}, "
-                            "so a peak beside it is not judged against all of it")
-        restraint_boxes[bc_id] = boxes
-    restraints_examined = isinstance(run_dofs, dict) and geometry_ok and complete
+    restraint_boxes, incomplete = (restraint_face_boxes(fully_fixed, bindings, face_boxes)
+                                   if geometry_ok else ({}, []))
+    for bc_id in incomplete:
+        warnings.append(f"fixed-face check: face geometry missing for restraint {bc_id}, "
+                        "so a peak beside it is not judged against all of it")
+    restraints_examined = isinstance(run_dofs, dict) and geometry_ok and not incomplete
     samples = None
     if geometry_ok and step is not None:
         with tempfile.TemporaryDirectory() as tmp:

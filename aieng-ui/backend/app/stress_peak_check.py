@@ -111,6 +111,23 @@ def fully_fixed_restraints(restraint_dofs: dict[str, Any], bindings: dict[str, A
     return {bc_id for bc_id, key in key_of.items() if {1, 2, 3} <= covered[key]}
 
 
+def restraint_face_boxes(restraint_ids: Iterable[str], bindings: dict[str, Any],
+                         face_boxes: dict[str, Any]) -> tuple[dict[str, list[Any]], list[str]]:
+    """Each restraint's face bounding boxes, and the restraints missing any face's box.
+
+    A restraint with a face that has no box is listed as incomplete: a peak
+    beside that face was never measured against it.
+    """
+    boxes: dict[str, list[Any]] = {}
+    incomplete: list[str] = []
+    for bc_id in sorted(restraint_ids):
+        faces = [str(f) for f in (bindings.get(bc_id) or [])]
+        boxes[bc_id] = [face_boxes[f] for f in faces if f in face_boxes]
+        if not faces or len(boxes[bc_id]) < len(faces):
+            incomplete.append(bc_id)
+    return boxes, incomplete
+
+
 def nearest_restraint(point: Point, restraint_boxes: dict[str, list[list[float]]],
                       within_mm: float) -> tuple[str, float] | None:
     """The fully fixed restraint whose faces lie within `within_mm` of `point`.

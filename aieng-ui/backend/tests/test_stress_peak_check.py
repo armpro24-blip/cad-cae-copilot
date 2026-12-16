@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from app.stress_peak_check import (concave_edge_samples, fully_fixed_restraints, judge_stress_peak,
-                                  nearest_restraint)
+                                  nearest_restraint, restraint_face_boxes)
 
 _EDGE = [(-30.0, y / 10.0, 12.0) for y in range(-25, 26)]  # the rib-end junction line
 
@@ -100,6 +100,21 @@ def test_split_dofs_on_one_applied_node_set_are_a_clamp_without_face_bindings() 
     dofs = {"x": [1, 1], "y": [2, 2], "z": [3, 3]}
     assert fully_fixed_restraints(dofs, None, {"CLAMP": ["x", "y", "z"]}) == {"x", "y", "z"}
     assert fully_fixed_restraints(dofs, None, {"A": ["x", "y"], "B": ["z"]}) == set()
+
+
+def test_a_clamp_with_one_face_unmeasured_is_not_examined_but_its_node_set_still_counts() -> None:
+    # bc_001 holds f1 and f2; only f1 has geometry.
+    boxes, incomplete = restraint_face_boxes({"bc_001"}, {"bc_001": ["f1", "f2"]},
+                                             {"f1": [0.0, 0.0, 0.0, 0.0, 20.0, 10.0]})
+    assert boxes == {"bc_001": [[0.0, 0.0, 0.0, 0.0, 20.0, 10.0]]} and incomplete == ["bc_001"]
+    # A peak beside the unmeasured face (not on the node set): unknown, not clean.
+    away = judge_stress_peak({"x": 100.0, "y": 3.0, "z": 5.0}, concave_samples=[],
+                             element_size_mm=3.0, restraint_id=None, restraints_examined=False)
+    assert away["singular"] is False and "fixed faces of the run" in away["note"]
+    # A peak on the clamp's own node set is still attributed to it.
+    on = judge_stress_peak({"x": 0.0, "y": 3.0, "z": 5.0}, concave_samples=[], element_size_mm=3.0,
+                           restraint_id="bc_001", restraint_distance_mm=None, restraints_examined=False)
+    assert on["singular"] is True and on["causes"] == ["restrained_face"]
 
 
 def test_unexamined_edges_are_unknown_not_clean() -> None:
