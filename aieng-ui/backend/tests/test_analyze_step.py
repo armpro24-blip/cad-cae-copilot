@@ -115,24 +115,51 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     assert out["stress_peak"]["singular"] is True and "restrained_face" in out["stress_peak"]["causes"]
     assert out["stress_peak"]["distance_basis"] == "face_bounding_box"   # the clamp's faces were found
 
-    # After an edit the package's clamps are no longer that run's: judging the old
-    # peak against today's model would be a guess, so it is reported unexamined.
+    # The verdict is the producing run's, from its deck provenance, not today's setup.
     import json
     import zipfile
 
     package = next((tmp_path / "data" / "projects" / out["project_id"]).rglob("*.aieng"))
-    moved = package.with_suffix(".moved")
-    with zipfile.ZipFile(package) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
-        for info in src.infolist():
-            data = src.read(info.filename)
-            if info.filename == "state/revalidation_status.json":
-                status = json.loads(data)
-                status["current_geometry_revision"] = int(status.get("current_geometry_revision") or 0) + 1
-                data = json.dumps(status).encode()
-            dst.writestr(info, data)
-    moved.replace(package)
-    regions = runtime.invoke_tool("cae.extract_field_regions", {"project_id": out["project_id"], "field": "stress",
-                                                               "overwrite": True})
-    verdicts = [c["peak_singularity"] for c in regions["clusters"] if "peak_singularity" in c]
+
+    def rewrite(edit) -> list[dict]:
+        moved = package.with_suffix(".moved")
+        with zipfile.ZipFile(package) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                data = src.read(info.filename)
+                if info.filename.endswith(".json") or info.filename.endswith(".yaml"):
+                    data = edit(info.filename, data)
+                dst.writestr(info, data)
+        moved.replace(package)
+        regions = runtime.invoke_tool("cae.extract_field_regions", {
+            "project_id": out["project_id"], "field": "stress", "overwrite": True})
+        return [c["peak_singularity"] for c in regions["clusters"] if "peak_singularity" in c], regions
+
+    def json_edit(member, change):
+        def edit(name, data):
+            if name != member and not (member.startswith("*") and name.endswith(member[1:])):
+                return data
+            doc = json.loads(data)
+            change(doc)
+            return json.dumps(doc).encode()
+        return edit
+
+    # 1. The clamp becomes a roller in today's setup, same geometry: run_001 still had a clamp.
+    def to_roller(doc):
+        for bc in doc.get("boundary_conditions") or []:
+            bc["dof_end"] = 1
+    verdicts, _ = rewrite(json_edit("simulation/cae_imports/parsed_boundary_conditions.json", to_roller))
+    assert any("restrained_face" in v["causes"] and v.get("distance_basis") for v in verdicts)
+
+    # 2. After an edit the faces are no longer that run's: proximity is not examined,
+    #    while a peak on the run's own clamp node set is still attributed to it.
+    def bump(doc):
+        doc["current_geometry_revision"] = int(doc.get("current_geometry_revision") or 0) + 1
+    verdicts, regions = rewrite(json_edit("state/revalidation_status.json", bump))
     assert verdicts and all("distance_basis" not in v for v in verdicts)
-    assert any("not examined" in w for w in regions["warnings"])
+    assert any("proximity and sharp-edge checks not examined" in w for w in regions["warnings"])
+
+    # 3. A run that recorded no restraint DOFs: the fixed-face check is unknown, not clean.
+    verdicts, regions = rewrite(json_edit("*deck_provenance.json", lambda d: d.pop("restraint_dofs", None)))
+    assert all("restrained_face" not in v["causes"] for v in verdicts)
+    assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
+    assert any("records no restraint DOFs" in w for w in regions["warnings"])

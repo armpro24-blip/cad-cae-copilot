@@ -187,6 +187,7 @@ def generate_solver_input_package(
             )
             geometry_revision = _current_geometry_revision(zf)
             mesh_revision = _mesh_geometry_revision(zf)
+            element_size_mm = _mesh_element_size(zf)
             members = _read_existing_members(
                 zf, out_path_in_zip, DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=run_id)
             )
@@ -354,6 +355,14 @@ def generate_solver_input_package(
         # through the current mapping could attribute its results to a target
         # the run never had.
         "setup_nsets": _setup_nsets(applied_mapping),
+        # What a later judgement of this run's results needs and the package
+        # will not keep: each restraint's DOF range as solved, and the element
+        # size of the mesh it was solved on (a remesh replaces the metadata).
+        "restraint_dofs": {
+            str(bc.get("id")): [int(bc.get("dof_start") or 1), int(bc.get("dof_end") or 3)]
+            for bc in bcs
+        },
+        "element_size_mm": element_size_mm,
         "generated_at_utc": datetime.now(timezone.utc)
         .replace(microsecond=0)
         .isoformat()
@@ -1402,6 +1411,15 @@ def _mesh_geometry_revision(zf: zipfile.ZipFile) -> int | None:
     except Exception:  # noqa: BLE001 - no mesh metadata is not an error here
         return None
     return int(revision) if isinstance(revision, int) else None
+
+
+def _mesh_element_size(zf: zipfile.ZipFile) -> float | None:
+    """The target element size (mm) the package's mesh was built with, or None."""
+    try:
+        size = json.loads(zf.read(MESH_METADATA_PATH).decode("utf-8")).get("target_size_mm")
+    except Exception:  # noqa: BLE001 - no mesh metadata is not an error here
+        return None
+    return float(size) if isinstance(size, (int, float)) and size > 0 else None
 
 
 def _setup_bindings(cae_mapping: Any) -> dict[str, list[str]]:

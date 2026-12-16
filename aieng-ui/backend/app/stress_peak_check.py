@@ -140,8 +140,8 @@ def judge_stress_peak(
         where = ("on" if restraint_distance_mm is None else
                  f"{restraint_distance_mm:.2f} mm (to its bounding box) from")
         notes.append(
-            f"it sits {where} the fully fixed face of {restraint_id}, and a rigid restraint makes "
-            "the stress at the edge of that face singular"
+            f"it sits {where} the fully fixed face of {restraint_id}, where a rigid restraint can "
+            "make the stress singular (it may also be finite there; withhold it and investigate)"
         )
     verdict: dict[str, Any] = {
         "location": {k: round(v, 4) for k, v in zip("xyz", point)},
@@ -158,7 +158,7 @@ def judge_stress_peak(
     if causes:
         verdict["note"] = (
             "Do not quote this peak as a converged stress: " + "; ".join(notes)
-            + ". Refining the mesh raises it without limit. Quote the displacement, a stress "
+            + ". If it is singular, refining the mesh raises it without limit. Quote the displacement, a stress "
             "away from the singular point, or change the model (fillet, realistic support)."
         )
     elif concave_samples is None or not restraints_examined:
