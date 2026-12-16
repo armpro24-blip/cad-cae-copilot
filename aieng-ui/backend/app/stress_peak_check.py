@@ -1,8 +1,9 @@
 """Is a reported peak stress a singularity?
 
-Linear elasticity has no finite stress at a sharp re-entrant (concave) corner
-or at the edge of a fully fixed face: refining the mesh there raises the nodal
-peak without limit. A number read off such a node is not a result, however
+Linear elasticity has no finite stress at a sharp re-entrant (concave) corner,
+and often none at the edge of a fully fixed face: refining the mesh there raises
+the nodal peak without limit. Beside a clamp the stress can also be finite, so a
+peak there is withheld and flagged for investigation rather than called singular. A number read off such a node is not a result, however
 converged the displacement next to it is. Measured on the canonical bracket (a
 rib on a plate, bolt holes fixed): the peak von Mises sat 0.75 mm from the
 rib-to-plate junction and rose 11.1 -> 12.9 -> 14.8 -> 17.6 MPa over four mesh
@@ -86,21 +87,25 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
     return samples
 
 
-def fully_fixed_restraints(restraint_dofs: dict[str, Any],
-                           bindings: dict[str, Any] | None) -> set[str]:
-    """Restraints that, together with others on the same faces, fix x, y and z.
+def fully_fixed_restraints(restraint_dofs: dict[str, Any], bindings: dict[str, Any] | None,
+                           nsets: dict[str, Any] | None = None) -> set[str]:
+    """Restraints that, together with others on the same node set, fix x, y and z.
 
-    `restraint_dofs` is {id: [dof_start, dof_end]}; `bindings` is {id: [face ids]}.
-    Three restraints fixing DOF 1, 2 and 3 on one face set are one clamp. A
-    restraint with no recorded faces is judged by its own range alone.
+    `restraint_dofs` is {id: [dof_start, dof_end]}; `nsets` is the deck's
+    {NSET name: [ids]} and `bindings` its {id: [face ids]}. Three restraints
+    fixing DOF 1, 2 and 3 on one applied set are one clamp. Restraints are
+    grouped by the NSET the deck applied them to, else by their recorded faces,
+    else each is judged by its own range.
     """
+    nset_of = {str(i): name for name, ids in (nsets or {}).items() for i in (ids or [])}
     covered: dict[Any, set[int]] = {}
     key_of: dict[str, Any] = {}
     for bc_id, dofs in restraint_dofs.items():
         if not (isinstance(dofs, list) and len(dofs) == 2):
             continue
         faces = (bindings or {}).get(bc_id)
-        key = tuple(sorted(str(f) for f in faces)) if faces else ("__own__", bc_id)
+        key = (("nset", nset_of[bc_id]) if bc_id in nset_of
+               else tuple(sorted(str(f) for f in faces)) if faces else ("__own__", bc_id))
         key_of[bc_id] = key
         covered.setdefault(key, set()).update(range(int(dofs[0]), int(dofs[1]) + 1))
     return {bc_id for bc_id, key in key_of.items() if {1, 2, 3} <= covered[key]}

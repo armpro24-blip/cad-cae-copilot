@@ -227,7 +227,9 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     bindings = provenance.get("setup_bindings")
     # A rigid restraint of every translation is singular at its edge; a roller
     # or symmetry plane (one DOF) is not.
-    fully_fixed = fully_fixed_restraints(run_dofs or {}, bindings if isinstance(bindings, dict) else None)
+    nsets = provenance.get("setup_nsets")
+    fully_fixed = fully_fixed_restraints(run_dofs or {}, bindings if isinstance(bindings, dict) else None,
+                                         nsets if isinstance(nsets, dict) else None)
     geometry_ok = (size is not None and isinstance(bindings, dict)
                    and provenance.get("geometry_revision") is not None
                    and provenance.get("geometry_revision") == _package_geometry_revision(package_path))
@@ -242,14 +244,17 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     face_boxes = {str(e.get("id")): e.get("bounding_box") for e in (topology.get("entities") or [])
                   if isinstance(e, dict) and e.get("type") == "face" and e.get("bounding_box")}
     restraint_boxes: dict[str, list[list[float]]] = {}
+    complete = True
     for bc_id in sorted(fully_fixed) if geometry_ok else []:
-        boxes = [face_boxes[str(f)] for f in (bindings.get(bc_id) or []) if str(f) in face_boxes]
-        if not boxes:
-            warnings.append(f"fixed-face check: no face geometry found for restraint {bc_id}, "
-                            "so a peak beside it is not judged against it")
+        faces = [str(f) for f in (bindings.get(bc_id) or [])]
+        boxes = [face_boxes[f] for f in faces if f in face_boxes]
+        if not faces or len(boxes) < len(faces):
+            # One face without geometry is a face the peak was never judged against.
+            complete = False
+            warnings.append(f"fixed-face check: face geometry missing for restraint {bc_id}, "
+                            "so a peak beside it is not judged against all of it")
         restraint_boxes[bc_id] = boxes
-    restraints_examined = (isinstance(run_dofs, dict) and geometry_ok
-                           and all(restraint_boxes.get(b) for b in fully_fixed))
+    restraints_examined = isinstance(run_dofs, dict) and geometry_ok and complete
     samples = None
     if geometry_ok and step is not None:
         with tempfile.TemporaryDirectory() as tmp:

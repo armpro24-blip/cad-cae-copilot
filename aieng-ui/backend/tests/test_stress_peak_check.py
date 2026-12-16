@@ -96,6 +96,12 @@ def test_a_clamp_is_every_translation_fixed_on_one_face_set(dofs, bindings, fixe
     assert fully_fixed_restraints(dofs, bindings) == fixed
 
 
+def test_split_dofs_on_one_applied_node_set_are_a_clamp_without_face_bindings() -> None:
+    dofs = {"x": [1, 1], "y": [2, 2], "z": [3, 3]}
+    assert fully_fixed_restraints(dofs, None, {"CLAMP": ["x", "y", "z"]}) == {"x", "y", "z"}
+    assert fully_fixed_restraints(dofs, None, {"A": ["x", "y"], "B": ["z"]}) == set()
+
+
 def test_unexamined_edges_are_unknown_not_clean() -> None:
     verdict = judge_stress_peak({"x": 0.0, "y": 0.0, "z": 0.0}, concave_samples=None,
                                 element_size_mm=3.0, restraint_id=None)

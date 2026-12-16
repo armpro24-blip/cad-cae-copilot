@@ -150,7 +150,17 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     verdicts, _ = rewrite(json_edit("simulation/cae_imports/parsed_boundary_conditions.json", to_roller))
     assert any("restrained_face" in v["causes"] and v.get("distance_basis") for v in verdicts)
 
-    # 2. After an edit the faces are no longer that run's: proximity is not examined,
+    # 2. The clamp's face has no geometry to measure against: not examined, though a
+    #    peak on the clamp's own node set is still attributed to it.
+    def drop_boxes(doc):
+        for entity in doc.get("entities") or []:
+            entity.pop("bounding_box", None)
+    verdicts, regions = rewrite(json_edit("geometry/topology_map.json", drop_boxes))
+    assert all("distance_basis" not in v for v in verdicts)
+    assert any("face geometry missing" in w for w in regions["warnings"])
+    assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
+
+    # 3. After an edit the faces are no longer that run's: proximity is not examined,
     #    while a peak on the run's own clamp node set is still attributed to it.
     def bump(doc):
         doc["current_geometry_revision"] = int(doc.get("current_geometry_revision") or 0) + 1
@@ -158,7 +168,7 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     assert verdicts and all("distance_basis" not in v for v in verdicts)
     assert any("proximity and sharp-edge checks not examined" in w for w in regions["warnings"])
 
-    # 3. A run that recorded no restraint DOFs: the fixed-face check is unknown, not clean.
+    # 4. A run that recorded no restraint DOFs: the fixed-face check is unknown, not clean.
     verdicts, regions = rewrite(json_edit("*deck_provenance.json", lambda d: d.pop("restraint_dofs", None)))
     assert all("restrained_face" not in v["causes"] for v in verdicts)
     assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
