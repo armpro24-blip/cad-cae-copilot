@@ -226,8 +226,12 @@ analysis — a yield-based sizing sweep is not a fatigue answer.
   peak sits within one element of a sharp concave edge or of a fully fixed
   face, where linear elasticity has no finite stress and refinement raises it
   without limit (the distance to a fixed face is measured to its bounding box,
-  `distance_basis: "face_bounding_box"`, so an inclined or curved clamp can be
-  called singular from a little farther away) —
+  `distance_basis: "face_bounding_box"`; for an inclined or curved face the
+  box distance can be far below the true one, so a peak well away from the
+  face can be called singular although its stress is finite — the check errs
+  towards withholding it; a peak is judged against the clamps and edges of the
+  run that produced it, and reported unknown when that run's geometry is not
+  the current one) —
   quote the displacement or a stress away from it, never that peak.
   `singular: false` is not convergence. `max_temperature` is in the units of
   the applied temperatures.

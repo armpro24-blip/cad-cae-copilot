@@ -73,6 +73,15 @@ def test_a_node_set_match_with_unknown_faces_records_no_distance() -> None:
     assert "it sits on the fully fixed face of bc_001" in verdict["note"]
 
 
+def test_a_run_whose_clamps_are_unknown_is_not_called_clean() -> None:
+    # A result from an earlier geometry: today's clamp faces are not that run's.
+    verdict = judge_stress_peak({"x": 198.0, "y": 3.0, "z": 10.0}, concave_samples=[],
+                                element_size_mm=3.0, restraint_id=None, restraints_examined=False)
+    assert verdict["singular"] is False
+    assert "fixed faces of the run that produced it could not be examined" in verdict["note"]
+    assert "No sharp concave edge" not in verdict["note"]
+
+
 def test_unexamined_edges_are_unknown_not_clean() -> None:
     verdict = judge_stress_peak({"x": 0.0, "y": 0.0, "z": 0.0}, concave_samples=None,
                                 element_size_mm=3.0, restraint_id=None)

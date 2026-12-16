@@ -191,15 +191,27 @@ def _load_magnitude_and_direction(
 
 
 def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
-                             warnings: list[str]) -> None:
-    """Give each stress cluster a `peak_singularity` verdict (see `stress_peak_check`)."""
+                             warnings: list[str], source_member: str | None = None) -> None:
+    """Give each stress cluster a `peak_singularity` verdict (see `stress_peak_check`).
+
+    `source_member` is the package FRD the clusters came from. The clamp faces
+    and sharp edges are those of THAT run: its deck's recorded bindings, judged
+    on the current geometry only when the run was solved on it. Otherwise (an
+    earlier geometry, an external FRD, a run with no provenance) the checks are
+    reported as not examined rather than made against today's model.
+    """
     import tempfile
     import zipfile
 
+    import yaml
+    from aieng.simulation.deck_generator import _resolve_boundary_conditions
+
+    from ..simulation_runner import GEOMETRY_STEP_MEMBERS, _package_geometry_revision
     from ..stress_peak_check import concave_edge_samples, judge_stress_peak, nearest_restraint
 
     if not any(isinstance(c, dict) and c.get("peak_location") for c in clusters):
         return
+    run_dir = str(Path(source_member).parent.parent).replace("\\", "/") if source_member else None
     with zipfile.ZipFile(package_path) as zf:
         names = set(zf.namelist())
 
@@ -207,42 +219,41 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
             return json.loads(zf.read(member)) if member in names else None
 
         element_size = ((_read("simulation/mesh/mesh_metadata.json") or {}).get("target_size_mm"))
-        bcs = (_read("simulation/cae_imports/parsed_boundary_conditions.json") or {}).get(
-            "boundary_conditions") or []
-        from ..simulation_runner import GEOMETRY_STEP_MEMBERS
-
+        setup = yaml.safe_load(zf.read("simulation/setup.yaml")) if "simulation/setup.yaml" in names else None
+        parsed_bcs = _read("simulation/cae_imports/parsed_boundary_conditions.json")
+        mapping = _read("simulation/cae_mapping.json") or {}
+        provenance = _read(f"{run_dir}/deck_provenance.json") if run_dir else None
         step = next((zf.read(m) for m in GEOMETRY_STEP_MEMBERS if m in names), None)
         topology = _read("geometry/topology_map.json") or {}
-        mapping = _read("simulation/cae_mapping.json") or {}
+    # The restraints as the deck writer reads them (setup.yaml through the
+    # mapping, else the parsed file), with its DOF defaults.
+    bcs = _resolve_boundary_conditions(setup if isinstance(setup, dict) else None,
+                                       parsed_bcs, mapping, [])
     # A rigid restraint of every translation is singular at its edge; a roller
     # or symmetry plane (one DOF) is not.
     fully_fixed = {
-        str(bc.get("id")) for bc in bcs if isinstance(bc, dict)
-        and int(bc.get("dof_start") or 0) <= 1 and int(bc.get("dof_end") or 0) >= 3
+        str(bc.get("id")) for bc in bcs
+        if int(bc.get("dof_start") or 1) <= 1 and int(bc.get("dof_end") or 3) >= 3
     }
-    # Faces of each fully fixed restraint, so a peak one element away from the
-    # clamp is judged too, not only one on its node set.
+    same_geometry = (isinstance(provenance, dict) and provenance.get("geometry_revision") is not None
+                     and provenance.get("geometry_revision") == _package_geometry_revision(package_path))
+    bindings = (provenance or {}).get("setup_bindings") if same_geometry else None
+    if not same_geometry:
+        warnings.append("fixed-face and sharp-edge checks not examined: this result's run was not solved "
+                        "on the current geometry (or records no revision), and today's model is not its")
+    # Faces of each fully fixed restraint in THAT run, so a peak one element
+    # away from the clamp is judged too, not only one on its node set.
     face_boxes = {str(e.get("id")): e.get("bounding_box") for e in (topology.get("entities") or [])
                   if isinstance(e, dict) and e.get("type") == "face" and e.get("bounding_box")}
-    mappings = [m for m in (mapping.get("mappings") or []) if isinstance(m, dict)]
     restraint_boxes: dict[str, list[list[float]]] = {}
-    for bc in bcs:
-        if not isinstance(bc, dict) or str(bc.get("id")) not in fully_fixed:
-            continue
-        # Every name the deck writer (target_feature -> mapping) or setup_static
-        # (target = @face:) may have used for this restraint's faces.
-        names = {str(bc.get("id")), str(bc.get("target_feature") or ""), str(bc.get("target") or "")} - {""}
-        ids = [n[len("@face:"):] for n in names if n.startswith("@face:")]
-        ids += [str(f) for m in mappings
-                if str(m.get("cae_entity") or "") in names or mapping_target_id(m) in names
-                for f in (m.get("face_ids") or [])]
-        boxes = [face_boxes[f] for f in dict.fromkeys(ids) if f in face_boxes]
+    for bc_id in sorted(fully_fixed) if isinstance(bindings, dict) else []:
+        boxes = [face_boxes[str(f)] for f in (bindings.get(bc_id) or []) if str(f) in face_boxes]
         if not boxes:
-            warnings.append(f"fixed-face check: no face geometry found for restraint {bc.get('id')}, "
+            warnings.append(f"fixed-face check: no face geometry found for restraint {bc_id}, "
                             "so a peak beside it is not judged against it")
-        restraint_boxes[str(bc.get("id"))] = boxes
+        restraint_boxes[bc_id] = boxes
     samples = None
-    if step is not None and isinstance(element_size, (int, float)) and element_size > 0:
+    if same_geometry and step is not None and isinstance(element_size, (int, float)) and element_size > 0:
         with tempfile.TemporaryDirectory() as tmp:
             step_path = Path(tmp) / "model.step"
             step_path.write_bytes(step)
@@ -259,8 +270,8 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         point = (float(peak["x"]), float(peak["y"]), float(peak["z"]))
         restraint, gap = None, None
         if target in fully_fixed:
-            # The peak node is in this restraint's node set; measure it too when
-            # the faces are known, so the note does not say "on" by default.
+            # The peak node is in this restraint's node set (attributed from the
+            # run's own deck); measure it too when the faces are known.
             restraint = str(target)
             own = nearest_restraint(point, {restraint: restraint_boxes.get(restraint) or []}, float("inf"))
             gap = own[1] if own else None
@@ -271,6 +282,7 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         cluster["peak_singularity"] = judge_stress_peak(
             peak, concave_samples=samples, element_size_mm=size,
             restraint_id=restraint, restraint_distance_mm=gap,
+            restraints_examined=isinstance(bindings, dict),
         )
 
 
@@ -1950,7 +1962,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         clusters = result.get("clusters", [])
         if str(field).lower() in ("s", "stress"):
             try:
-                _attach_peak_singularity(_Path(package_path_str), clusters, warnings)
+                _attach_peak_singularity(_Path(package_path_str), clusters, warnings,
+                                         member if temp_frd_path is not None else None)
             except Exception as exc:  # noqa: BLE001 - the regions themselves were extracted
                 warnings.append(f"singularity check failed: {type(exc).__name__}: {exc}")
 

@@ -111,6 +111,7 @@ def judge_stress_peak(
     element_size_mm: float | None,
     restraint_id: str | None,
     restraint_distance_mm: float | None = None,
+    restraints_examined: bool = True,
 ) -> dict[str, Any]:
     """Name what makes the peak at `peak` ({x, y, z}) singular, if anything.
 
@@ -118,6 +119,8 @@ def judge_stress_peak(
     rather than read as "no sharp edge". `restraint_id` is the fully fixed
     boundary condition whose node set holds the peak node, or whose faces lie
     within one element of it (`restraint_distance_mm` then says how far).
+    `restraints_examined` False means the clamp faces of the run that produced
+    the peak were not known, so only a node-set match could be found.
     """
     point = (float(peak["x"]), float(peak["y"]), float(peak["z"]))
     causes: list[str] = []
@@ -158,9 +161,12 @@ def judge_stress_peak(
             + ". Refining the mesh raises it without limit. Quote the displacement, a stress "
             "away from the singular point, or change the model (fillet, realistic support)."
         )
-    elif concave_samples is None:
-        verdict["note"] = ("The sharp edges could not be examined, so whether this peak is a "
-                           "singularity is unknown; cae.mesh_convergence answers it.")
+    elif concave_samples is None or not restraints_examined:
+        unexamined = " and ".join(part for part, missing in (
+            ("the sharp edges", concave_samples is None),
+            ("the fixed faces of the run that produced it", not restraints_examined)) if missing)
+        verdict["note"] = (f"{unexamined[0].upper()}{unexamined[1:]} could not be examined, so whether "
+                           "this peak is a singularity is unknown; cae.mesh_convergence answers it.")
     else:
         verdict["note"] = ("No sharp concave edge or fixed face at this peak, so it can converge; "
                            "only cae.mesh_convergence establishes that it has.")

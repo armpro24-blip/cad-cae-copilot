@@ -114,3 +114,25 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     # a singularity, so it must not be offered as a converged stress.
     assert out["stress_peak"]["singular"] is True and "restrained_face" in out["stress_peak"]["causes"]
     assert out["stress_peak"]["distance_basis"] == "face_bounding_box"   # the clamp's faces were found
+
+    # After an edit the package's clamps are no longer that run's: judging the old
+    # peak against today's model would be a guess, so it is reported unexamined.
+    import json
+    import zipfile
+
+    package = next((tmp_path / "data" / "projects" / out["project_id"]).rglob("*.aieng"))
+    moved = package.with_suffix(".moved")
+    with zipfile.ZipFile(package) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == "state/revalidation_status.json":
+                status = json.loads(data)
+                status["current_geometry_revision"] = int(status.get("current_geometry_revision") or 0) + 1
+                data = json.dumps(status).encode()
+            dst.writestr(info, data)
+    moved.replace(package)
+    regions = runtime.invoke_tool("cae.extract_field_regions", {"project_id": out["project_id"], "field": "stress",
+                                                               "overwrite": True})
+    verdicts = [c["peak_singularity"] for c in regions["clusters"] if "peak_singularity" in c]
+    assert verdicts and all("distance_basis" not in v for v in verdicts)
+    assert any("not examined" in w for w in regions["warnings"])
