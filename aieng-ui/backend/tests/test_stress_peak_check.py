@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.stress_peak_check import concave_edge_samples, judge_stress_peak, nearest_restraint
+from app.stress_peak_check import (concave_edge_samples, fully_fixed_restraints, judge_stress_peak,
+                                  nearest_restraint)
 
 _EDGE = [(-30.0, y / 10.0, 12.0) for y in range(-25, 26)]  # the rib-end junction line
 
@@ -80,6 +81,19 @@ def test_a_run_whose_clamps_are_unknown_is_not_called_clean() -> None:
     assert verdict["singular"] is False
     assert "fixed faces of the run that produced it could not be examined" in verdict["note"]
     assert "No sharp concave edge" not in verdict["note"]
+
+
+@pytest.mark.parametrize(("dofs", "bindings", "fixed"), [
+    ({"bc_001": [1, 3]}, {"bc_001": ["f1"]}, {"bc_001"}),                      # one clamp
+    ({"bc_001": [1, 1]}, {"bc_001": ["f1"]}, set()),                           # a roller
+    ({"x": [1, 1], "y": [2, 2], "z": [3, 3]}, {"x": ["f1"], "y": ["f1"], "z": ["f1"]},
+     {"x", "y", "z"}),                                                         # split DOFs, same faces
+    ({"x": [1, 1], "y": [2, 2], "z": [3, 3]}, {"x": ["f1"], "y": ["f2"], "z": ["f1"]},
+     set()),                                                                   # split over different faces
+    ({"bc_001": [1, 3]}, None, {"bc_001"}),                                    # no bindings recorded
+])
+def test_a_clamp_is_every_translation_fixed_on_one_face_set(dofs, bindings, fixed) -> None:
+    assert fully_fixed_restraints(dofs, bindings) == fixed
 
 
 def test_unexamined_edges_are_unknown_not_clean() -> None:

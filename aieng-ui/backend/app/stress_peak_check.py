@@ -86,6 +86,26 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
     return samples
 
 
+def fully_fixed_restraints(restraint_dofs: dict[str, Any],
+                           bindings: dict[str, Any] | None) -> set[str]:
+    """Restraints that, together with others on the same faces, fix x, y and z.
+
+    `restraint_dofs` is {id: [dof_start, dof_end]}; `bindings` is {id: [face ids]}.
+    Three restraints fixing DOF 1, 2 and 3 on one face set are one clamp. A
+    restraint with no recorded faces is judged by its own range alone.
+    """
+    covered: dict[Any, set[int]] = {}
+    key_of: dict[str, Any] = {}
+    for bc_id, dofs in restraint_dofs.items():
+        if not (isinstance(dofs, list) and len(dofs) == 2):
+            continue
+        faces = (bindings or {}).get(bc_id)
+        key = tuple(sorted(str(f) for f in faces)) if faces else ("__own__", bc_id)
+        key_of[bc_id] = key
+        covered.setdefault(key, set()).update(range(int(dofs[0]), int(dofs[1]) + 1))
+    return {bc_id for bc_id, key in key_of.items() if {1, 2, 3} <= covered[key]}
+
+
 def nearest_restraint(point: Point, restraint_boxes: dict[str, list[list[float]]],
                       within_mm: float) -> tuple[str, float] | None:
     """The fully fixed restraint whose faces lie within `within_mm` of `point`.

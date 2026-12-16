@@ -206,7 +206,8 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     import zipfile
 
     from ..simulation_runner import GEOMETRY_STEP_MEMBERS, _package_geometry_revision
-    from ..stress_peak_check import concave_edge_samples, judge_stress_peak, nearest_restraint
+    from ..stress_peak_check import (concave_edge_samples, fully_fixed_restraints, judge_stress_peak,
+                                     nearest_restraint)
 
     if not any(isinstance(c, dict) and c.get("peak_location") for c in clusters):
         return
@@ -226,8 +227,7 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     bindings = provenance.get("setup_bindings")
     # A rigid restraint of every translation is singular at its edge; a roller
     # or symmetry plane (one DOF) is not.
-    fully_fixed = {bc_id for bc_id, dofs in (run_dofs or {}).items()
-                   if isinstance(dofs, list) and len(dofs) == 2 and dofs[0] <= 1 and dofs[1] >= 3}
+    fully_fixed = fully_fixed_restraints(run_dofs or {}, bindings if isinstance(bindings, dict) else None)
     geometry_ok = (size is not None and isinstance(bindings, dict)
                    and provenance.get("geometry_revision") is not None
                    and provenance.get("geometry_revision") == _package_geometry_revision(package_path))
