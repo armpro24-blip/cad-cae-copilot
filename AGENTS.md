@@ -174,7 +174,9 @@ any project is created. Faster than writing your own gmsh + CalculiX script.
    to confirm it bound what you meant. Ambiguous words return
    `needs_user_input` with `candidates`: choose one, never guess. `load` may be
    a list of forces acting together (axial + lateral on a column); forces on
-   the same faces are summed into their resultant. Another load case is
+   the same faces are summed into their resultant (after an edit it moves
+   only if every phrase that contributed still picks the same faces).
+   Another load case is
    another setup and run. For anything else (thermal BCs, DOF ranges) use
    `cae.apply_setup_patch`. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.

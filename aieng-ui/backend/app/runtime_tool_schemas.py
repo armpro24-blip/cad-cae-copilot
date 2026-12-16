@@ -2243,9 +2243,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                          "description": "Library material name (e.g. \"Al6061-T6\") or explicit properties, as in cae.setup_static."},
             "fix": {"type": ["string", "array"],
                     "description": "Where the part is held, as in cae.setup_static: \"bottom\", \"-X\", \"bolt holes\", an @face: pointer."},
-            "load": {"type": ["object", "array"],
+            "load": {"type": ["object", "array"], "items": {"type": "object"}, "minItems": 1,
                      "description": ("Where the load acts and how big it is, as in cae.setup_static: "
-                                     "{at, force_n, direction}, or a list of them acting together.")},
+                                     "{at, force_n, direction}, or a non-empty list of them acting together.")},
             "mesh_size_mm": {"type": "number", "description": "Target element size (mm); default as in cae.run_simulation_pipeline."},
             "name": {"type": "string", "description": "Project name for a new project (default: the STEP file name)."},
             "project_id": {"type": "string", "description": "Import into this existing project instead of creating one."},

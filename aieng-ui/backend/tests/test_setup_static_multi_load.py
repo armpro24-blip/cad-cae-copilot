@@ -127,3 +127,56 @@ def test_two_forces_superpose_on_a_real_solve(beam) -> None:
     expected = math.hypot(2.3235, 0.5855)
     tip = out["metrics"]["load_case_001"]["max_displacement"]["value"]
     assert tip == pytest.approx(expected, rel=0.05)
+
+
+def test_an_empty_load_list_is_refused_not_run_unloaded(beam) -> None:
+    runtime, project_id, _ = beam
+    assert _setup(runtime, project_id, [])["code"] == "bad_load"
+
+
+def _retire_load_face(package: Path, selectors: list[str]) -> None:
+    """Bind the load's NSET to a face id that no longer exists, as a geometry edit would."""
+    import shutil
+
+    tmp = package.with_suffix(".tmp")
+    with zipfile.ZipFile(package) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == "simulation/cae_imports/parsed_loads.json":
+                doc = json.loads(data)
+                for load in doc["loads"]:
+                    load["target_selectors"] = selectors
+                data = json.dumps(doc).encode()
+            elif info.filename == "simulation/cae_mapping.json":
+                doc = json.loads(data)
+                for m in doc["mappings"]:
+                    if m.get("cae_entity", "").startswith("LOAD"):
+                        m["face_ids"] = ["face_999"]
+                        m.pop("face_signatures", None)
+                data = json.dumps(doc).encode()
+            dst.writestr(info, data)
+    shutil.move(tmp, package)
+
+
+@pytest.mark.parametrize("second, rebinds", [("+X", True), ("top", False)])
+def test_a_resultant_follows_an_edit_only_if_every_phrase_agrees(beam, tmp_path: Path,
+                                                                 second: str, rebinds: bool) -> None:
+    from app.simulation_runner import normalize_cae_bindings
+
+    runtime, project_id, _ = beam
+    out = _setup(runtime, project_id, [
+        {"at": "right", "force_n": 300, "direction": "-Z"},
+        {"at": "+X", "force_n": 400, "direction": "+Y"},      # the same face, in other words
+    ])
+    assert out["status"] == "ok", out
+    written = _loads_in_package(project_id, tmp_path / "data")
+    assert len(written) == 1 and written[0]["target_selectors"] == ["right", "+X"]
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    normalize_cae_bindings(package)                          # bound to an NSET, as before any solve
+    # After the edit the second phrase still names the same face, or now names another.
+    _retire_load_face(package, ["right", second])
+    rebound = normalize_cae_bindings(package)["rebound_from_selector"]
+    if rebinds:
+        assert [r["selectors"] for r in rebound] == [["right", "+X"]]
+    else:
+        assert rebound == []

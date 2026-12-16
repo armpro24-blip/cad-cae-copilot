@@ -1713,6 +1713,20 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             )
         except Exception:  # noqa: BLE001
             hit = {"status": "error"}
+        phrases = item.get("target_selectors")
+        if isinstance(phrases, list) and len(phrases) > 1:
+            # A resultant of forces given by several phrases (`cae.setup_static`
+            # sums forces on the same faces): every phrase must still pick the
+            # same faces, or one force would follow another's words. No
+            # signature fallback either, for the same reason.
+            try:
+                sets = {tuple(sorted(str(f) for f in (h.get("face_ids") or [])))
+                        if h.get("status") == "ok" else None
+                        for h in (resolve_face_intent(topology, str(p)) for p in phrases)}
+            except Exception:  # noqa: BLE001
+                sets = {None}
+            if None in sets or len(sets) != 1:
+                return None, "selector"
         if hit.get("status") != "ok":
             # No phrase, or one that names the face only by its retired id (an
             # explicit `@face:` pointer): fall back to the face's character as
@@ -1885,6 +1899,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             rebound.append({
                 "id": item.get("id"),
                 "selector": item.get("target_selector"),
+                **({"selectors": item["target_selectors"]} if item.get("target_selectors") else {}),
                 "matched_by": matched_by,
                 "face_id": fid,
                 "previous_face": previous_face,

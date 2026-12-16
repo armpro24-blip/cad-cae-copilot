@@ -1180,7 +1180,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             load_specs = [load_spec] if load_spec else []
         elif isinstance(load_spec, list) and load_spec and all(isinstance(x, dict) and x for x in load_spec):
             load_specs = load_spec
-        elif load_spec in (None, []):
+        elif load_spec is None:
             load_specs = []
         else:
             return {
@@ -1238,9 +1238,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             vector = [spec_force * c for c in spec_direction]
             group = next((g for g in load_groups if g["key"] == key), None)
             if group is None:
-                load_groups.append({"key": key, "hit": hit, "selector": selector, "vector": vector})
+                load_groups.append({"key": key, "hit": hit, "selector": selector, "vector": vector,
+                                    "selectors": [selector]})
             else:
                 group["vector"] = [a + b for a, b in zip(group["vector"], vector)]
+                if selector not in group["selectors"]:
+                    group["selectors"].append(selector)
         for group in load_groups:
             magnitude = sum(c * c for c in group["vector"]) ** 0.5
             if magnitude < 1e-9:
@@ -1338,6 +1341,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                  "value_n": share, "direction": direction}
                 for i, (fid, share) in enumerate(zip(hit["face_ids"], shares))
             ]
+            if len(group["selectors"]) > 1:
+                # Every phrase that contributed to this resultant: a rebind after
+                # an edit moves it only if they all still pick the same faces.
+                for entry in entries:
+                    entry["target_selectors"] = list(group["selectors"])
             if basis == "area":
                 # The share is derived from the faces' areas, so record what it
                 # was derived FROM: deck-time binding re-splits the total by the
