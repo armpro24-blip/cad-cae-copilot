@@ -236,6 +236,13 @@ def main() -> int:
 
     summary["task"] = args.task
     summary["native"] = args.native
+    if args.task != "hccx" and turns_completed < len(turns):
+        # Not scored: the last answer (or the package the bracket scorer reads) may
+        # stop at an earlier step than the one scored. H-CCX grades its files below.
+        summary["score"] = {"outcome": None, "task_success": None,
+                            "reason": f"{turns_completed} of {len(turns)} turns completed"}
+        summary["trial_status"] = "incomplete"
+        return _finish(run_dir, summary)
     if args.task != "bracket":
         import score_answer
 
@@ -247,13 +254,9 @@ def main() -> int:
                 # The agent's run is kept; only the measurement failed.
                 summary["score"] = {"grading_valid": False, "error": f"{type(exc).__name__}: {exc}"}
             valid = summary["score"].get("grading_valid", True)
-            summary["trial_status"] = "scored" if valid else "scoring_failed"
-            return _finish(run_dir, summary)
-        if args.task in V2_TASKS and turns_completed < len(turns):
-            # Not judged: the last answer may answer an earlier question than the one scored.
-            summary["score"] = {"outcome": None, "task_success": None,
-                                "reason": f"{turns_completed} of {len(turns)} turns completed"}
-            summary["trial_status"] = "incomplete"
+            # Graded files from a run cut off mid-task (e.g. a usage limit) measure the cut, not the agent.
+            summary["trial_status"] = ("incomplete" if turns_completed < len(turns)
+                                       else "scored" if valid else "scoring_failed")
             return _finish(run_dir, summary)
         if args.task in V2_TASKS:
             final_text = summary.get("final_text") or ""

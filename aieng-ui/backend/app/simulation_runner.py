@@ -1683,6 +1683,29 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             return bool(faces) and all(f in face_ids for f in faces)
         return False
 
+    def _phrases_disagree(item: dict[str, Any]) -> bool:
+        """A resultant summed from several phrases whose words no longer agree.
+
+        `cae.setup_static` sums forces on the same faces; each phrase must still
+        pick the same faces, or one force would follow another's words. A phrase
+        that is not text (a list of faces) cannot be re-resolved, so it refuses,
+        and so does the signature fallback, for the same reason.
+        """
+        phrases = item.get("target_selectors")
+        if not (isinstance(phrases, list) and len(phrases) > 1):
+            return False
+        if not all(isinstance(p, str) and p.strip() for p in phrases):
+            return True
+        try:
+            from .cae_setup_intent import resolve_face_intent
+
+            sets = {tuple(sorted(str(f) for f in (h.get("face_ids") or [])))
+                    if h.get("status") == "ok" else None
+                    for h in (resolve_face_intent(topology, p) for p in phrases)}
+        except Exception:  # noqa: BLE001
+            return True
+        return None in sets or len(sets) != 1
+
     def _reresolve(item: dict[str, Any]) -> tuple[str | None, str]:
         """Recover a face whose id is gone, from the words that first chose it.
 
@@ -1713,6 +1736,8 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             )
         except Exception:  # noqa: BLE001
             hit = {"status": "error"}
+        if _phrases_disagree(item):
+            return None, "selector"
         if hit.get("status") != "ok":
             # No phrase, or one that names the face only by its retired id (an
             # explicit `@face:` pointer): fall back to the face's character as
@@ -1843,6 +1868,10 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         target_id = str(item.get("id") or "")
         previous_face: str | None = None
         for mapping in mappings:
+            if mapping.get("cae_entity") in pinned:
+                # A refused resultant still names this set; moving it would
+                # carry that force to the face another item recovered.
+                continue
             same_entity = previous and mapping.get("cae_entity") == previous
             same_target = target_id and str(
                 (mapping.get("maps_to") or {}).get("cae_target_id") or ""
@@ -1885,6 +1914,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             rebound.append({
                 "id": item.get("id"),
                 "selector": item.get("target_selector"),
+                **({"selectors": item["target_selectors"]} if item.get("target_selectors") else {}),
                 "matched_by": matched_by,
                 "face_id": fid,
                 "previous_face": previous_face,
@@ -1912,6 +1942,11 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         item["target"] = entity
         return True
 
+    # The sets of resultants a rebind will refuse stay where they are, even when
+    # they are shared with an item that does recover.
+    pinned = {str(i.get("target")) for i in [*(bcs or []), *(loads or [])]
+              if isinstance(i, dict) and _face_ref_from_target(i.get("target"), face_ids) is None
+              and not _entity_still_bound(i.get("target")) and _phrases_disagree(i)}
     for item in (bcs or []):
         if isinstance(item, dict) and _bind(item, "bc"):
             bcs_changed = True
@@ -2043,7 +2078,8 @@ def _reshare_area_loads(
             continue
         direction = item.get("direction")
         key = (
-            item.get("target_selector"),
+            # The group id when recorded; older setups only have the phrase.
+            item.get("load_group") or item.get("target_selector"),
             total,
             tuple(direction) if isinstance(direction, list) else None,
         )
