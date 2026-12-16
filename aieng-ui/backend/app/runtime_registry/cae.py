@@ -1355,6 +1355,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 for entry in entries:
                     entry["load_share_basis"] = "area"
                     entry["total_force_n"] = force_n
+                    # Which split this share belongs to: two groups with the
+                    # same total and direction (or no phrase) stay apart.
+                    entry["load_group"] = entries[0]["id"]
             loads.extend(entries)
         if loads:
             patches.append({

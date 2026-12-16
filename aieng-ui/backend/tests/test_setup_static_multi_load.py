@@ -243,3 +243,38 @@ def test_a_refused_resultant_keeps_its_set_when_a_restraint_shares_it(beam, tmp_
         mapping = {m["cae_entity"]: m["face_ids"] for m in json.loads(zf.read("simulation/cae_mapping.json"))["mappings"]}
     assert mapping[bcs[0]["target"]] == right_face          # the clamp recovered its face
     assert mapping[loads[0]["target"]] == ["face_999"]      # the refused load did not follow it
+
+
+def test_two_face_list_groups_are_re_split_by_area_each_on_their_own(beam, tmp_path: Path) -> None:
+    """Same total and direction, no phrase: each split still follows its own faces' areas."""
+    import shutil
+
+    from app.simulation_runner import normalize_cae_bindings
+
+    runtime, project_id, _ = beam
+    out = _setup(runtime, project_id, [
+        {"at": ["top", "right"], "force_n": 100, "direction": "-Z"},    # 4000 + 200 mm²
+        {"at": ["front", "back"], "force_n": 100, "direction": "-Z"},   # 2000 + 2000 mm²
+    ])
+    assert out["status"] == "ok", out
+    written = _loads_in_package(project_id, tmp_path / "data")
+    first = [w for w in written if w["load_group"] == written[0]["load_group"]]
+    assert len(first) == 2 and {w["load_group"] for w in written} != {written[0]["load_group"]}
+    authored = {w["id"]: w["value_n"] for w in first}
+    # An edit that changed nothing but the stored split of the first group.
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    tmp = package.with_suffix(".tmp")
+    with zipfile.ZipFile(package) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == "simulation/cae_imports/parsed_loads.json":
+                doc = json.loads(data)
+                for load in doc["loads"]:
+                    if load["id"] in authored:
+                        load["value_n"] = 50.0
+                data = json.dumps(doc).encode()
+            dst.writestr(info, data)
+    shutil.move(tmp, package)
+    normalize_cae_bindings(package)
+    after = {w["id"]: w["value_n"] for w in _loads_in_package(project_id, tmp_path / "data")}
+    assert {i: after[i] for i in authored} == pytest.approx(authored)

@@ -2078,7 +2078,8 @@ def _reshare_area_loads(
             continue
         direction = item.get("direction")
         key = (
-            item.get("target_selector"),
+            # The group id when recorded; older setups only have the phrase.
+            item.get("load_group") or item.get("target_selector"),
             total,
             tuple(direction) if isinstance(direction, list) else None,
         )
