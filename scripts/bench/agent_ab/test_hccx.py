@@ -61,15 +61,19 @@ def test_missing_summary_is_classified(grade: dict, valid: bool, stage: str | No
     assert result["grading_valid"] is valid and result["failed_stage"] == stage
 
 
-def _run_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> Path:
+_DONE = '{"type": "result", "result": "done", "total_cost_usd": 0.01, "num_turns": 1}'
+
+
+def _run_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str],
+               result_line: str = _DONE, exit_code: int = 0) -> Path:
     import subprocess
 
     import run_trial
 
     def fake_claude(command, stdout=None, **kwargs):  # noqa: ANN001
-        stdout.write('{"type": "result", "result": "done", "total_cost_usd": 0.01, "num_turns": 1}\n')
+        stdout.write(result_line + "\n")
         stdout.flush()
-        return subprocess.CompletedProcess(command, 0)
+        return subprocess.CompletedProcess(command, exit_code)
 
     monkeypatch.setattr(run_trial.subprocess, "run", fake_claude)
     monkeypatch.setattr(run_trial.shutil, "which", lambda name: "claude")
@@ -100,6 +104,18 @@ def test_grading_timeout_still_writes_the_summary(tmp_path: Path, monkeypatch: p
     assert summary["trial_status"] == "scoring_failed"
     assert summary["score"]["grading_valid"] is False and "TimeoutExpired" in summary["score"]["error"]
     assert summary["cost_usd"] == pytest.approx(0.01)          # the agent's run is kept
+
+
+@pytest.mark.parametrize(("result_line", "exit_code", "status"), [
+    (_DONE, 0, "scored"),
+    ('{"type": "result", "is_error": true, "result": "You have hit your limit", "total_cost_usd": 0}', 1,
+     "incomplete"),                                                # round 5: a usage limit cut the run off
+])
+def test_only_a_finished_run_is_scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                       result_line: str, exit_code: int, status: str) -> None:
+    monkeypatch.setattr(hccx, "grade", lambda *a: {"grading_valid": True, "task_success": False})
+    run_dir = _run_trial(tmp_path, monkeypatch, ["--kit", "single/034"], result_line, exit_code)
+    assert json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))["trial_status"] == status
 
 
 def test_missing_grader_env_stops_before_the_agent_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

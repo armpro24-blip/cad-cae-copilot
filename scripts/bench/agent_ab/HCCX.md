@@ -96,3 +96,22 @@ load cases, which `cae.setup_static` cannot express in one call, so the agent
 went back to the shell. Scores still tie (038's one-point difference is within
 the noise seen in rounds 1-2). Across four rounds, a shell-equipped Sonnet 5.5
 did not get a better or cheaper result from the workbench on these tasks.
+
+## Round 5 — with several forces per load case (cut short)
+
+Run on the multi-load `cae.setup_static` / `cae.analyze_step` (a `load` list),
+same prompt and kits as round 4. The account hit its 5-hour usage limit during
+the second trial, so only **034 native** finished (3/6, $0.226, no CalculiX —
+it hand-calculated the bolt margins). The other five ended with an API error;
+the two 090 trials stopped before their first call.
+
+The one useful observation: **034 workbench** passed both forces as a list in
+one call — `[{at: top, 9800 N, +Z}, {at: top, 4000 N, +X}]` — and
+`cae.analyze_step` meshed (8 717 elements) and solved first time. The limit then
+stopped the agent before its answer, so its 3/6 grade measures the files it
+had written, not a finished run.
+
+The harness had stamped all six `trial_status: "scored"`. A run whose turns did
+not all complete is now `incomplete` (the rule traps v2 already used, extended
+to every task), so `aggregate.py` gives it no success value. Rerunning 038 and
+090 costs roughly $1; it is the only open measurement of the multi-load path.
