@@ -225,7 +225,9 @@ analysis — a yield-based sizing sweep is not a fatigue answer.
   `peak_singularity` (`cae.extract_field_regions`): `singular: true` means the
   peak sits within one element of a sharp concave edge or of a fully fixed
   face, where linear elasticity has no finite stress and refinement raises it
-  without limit —
+  without limit (the distance to a fixed face is measured to its bounding box,
+  `distance_basis: "face_bounding_box"`, so an inclined or curved clamp can be
+  called singular from a little farther away) —
   quote the displacement or a stress away from it, never that peak.
   `singular: false` is not convergence. `max_temperature` is in the units of
   the applied temperatures.

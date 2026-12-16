@@ -224,15 +224,23 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     # clamp is judged too, not only one on its node set.
     face_boxes = {str(e.get("id")): e.get("bounding_box") for e in (topology.get("entities") or [])
                   if isinstance(e, dict) and e.get("type") == "face" and e.get("bounding_box")}
-    entity_faces = {str(m.get("cae_entity")): [str(f) for f in (m.get("face_ids") or [])]
-                    for m in (mapping.get("mappings") or []) if isinstance(m, dict) and m.get("cae_entity")}
+    mappings = [m for m in (mapping.get("mappings") or []) if isinstance(m, dict)]
     restraint_boxes: dict[str, list[list[float]]] = {}
     for bc in bcs:
         if not isinstance(bc, dict) or str(bc.get("id")) not in fully_fixed:
             continue
-        target = str(bc.get("target") or bc.get("target_feature") or "")
-        ids = [target[len("@face:"):]] if target.startswith("@face:") else entity_faces.get(target, [])
-        restraint_boxes[str(bc.get("id"))] = [face_boxes[f] for f in ids if f in face_boxes]
+        # Every name the deck writer (target_feature -> mapping) or setup_static
+        # (target = @face:) may have used for this restraint's faces.
+        names = {str(bc.get("id")), str(bc.get("target_feature") or ""), str(bc.get("target") or "")} - {""}
+        ids = [n[len("@face:"):] for n in names if n.startswith("@face:")]
+        ids += [str(f) for m in mappings
+                if str(m.get("cae_entity") or "") in names or mapping_target_id(m) in names
+                for f in (m.get("face_ids") or [])]
+        boxes = [face_boxes[f] for f in dict.fromkeys(ids) if f in face_boxes]
+        if not boxes:
+            warnings.append(f"fixed-face check: no face geometry found for restraint {bc.get('id')}, "
+                            "so a peak beside it is not judged against it")
+        restraint_boxes[str(bc.get("id"))] = boxes
     samples = None
     if step is not None and isinstance(element_size, (int, float)) and element_size > 0:
         with tempfile.TemporaryDirectory() as tmp:
@@ -248,10 +256,16 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
             continue
         target = cluster.get("cae_target_ref")
         size = float(element_size) if isinstance(element_size, (int, float)) and element_size > 0 else None
-        restraint, gap = (str(target), None) if target in fully_fixed else (None, None)
-        if restraint is None and size is not None:
-            near = nearest_restraint((float(peak["x"]), float(peak["y"]), float(peak["z"])),
-                                     restraint_boxes, size)
+        point = (float(peak["x"]), float(peak["y"]), float(peak["z"]))
+        restraint, gap = None, None
+        if target in fully_fixed:
+            # The peak node is in this restraint's node set; measure it too when
+            # the faces are known, so the note does not say "on" by default.
+            restraint = str(target)
+            own = nearest_restraint(point, {restraint: restraint_boxes.get(restraint) or []}, float("inf"))
+            gap = own[1] if own else None
+        elif size is not None:
+            near = nearest_restraint(point, restraint_boxes, size)
             if near is not None:
                 restraint, gap = near
         cluster["peak_singularity"] = judge_stress_peak(

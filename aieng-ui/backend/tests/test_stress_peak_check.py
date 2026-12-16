@@ -53,7 +53,24 @@ def test_a_peak_near_a_fixed_face_is_singular_and_says_how_near() -> None:
                                 element_size_mm=3.0, restraint_id="bc_001", restraint_distance_mm=2.49)
     assert verdict["singular"] is True and verdict["causes"] == ["restrained_face"]
     assert verdict["distance_to_fixed_face_mm"] == pytest.approx(2.49)
-    assert "2.49 mm from (within one element of) the fully fixed face of bc_001" in verdict["note"]
+    assert verdict["distance_basis"] == "face_bounding_box"
+    assert "2.49 mm (to its bounding box) from the fully fixed face of bc_001" in verdict["note"]
+
+
+def test_a_peak_inside_the_fixed_face_box_reports_zero_not_on() -> None:
+    assert nearest_restraint((0.0, 3.46, 5.0), _CLAMP, 3.0) == ("bc_001", 0.0)
+    verdict = judge_stress_peak({"x": 0.0, "y": 3.46, "z": 5.0}, concave_samples=[],
+                                element_size_mm=3.0, restraint_id="bc_001", restraint_distance_mm=0.0)
+    assert verdict["distance_to_fixed_face_mm"] == 0.0
+    assert "0.00 mm (to its bounding box) from" in verdict["note"]
+
+
+def test_a_node_set_match_with_unknown_faces_records_no_distance() -> None:
+    verdict = judge_stress_peak({"x": 0.0, "y": 3.46, "z": 5.0}, concave_samples=[],
+                                element_size_mm=3.0, restraint_id="bc_001", restraint_distance_mm=None)
+    assert verdict["singular"] is True
+    assert "distance_to_fixed_face_mm" not in verdict and "distance_basis" not in verdict
+    assert "it sits on the fully fixed face of bc_001" in verdict["note"]
 
 
 def test_unexamined_edges_are_unknown_not_clean() -> None:

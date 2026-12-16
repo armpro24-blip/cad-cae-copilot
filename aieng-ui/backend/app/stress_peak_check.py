@@ -134,8 +134,8 @@ def judge_stress_peak(
             )
     if restraint_id:
         causes.append("restrained_face")
-        where = (f"{restraint_distance_mm:.2f} mm from (within one element of)"
-                 if restraint_distance_mm else "on")
+        where = ("on" if restraint_distance_mm is None else
+                 f"{restraint_distance_mm:.2f} mm (to its bounding box) from")
         notes.append(
             f"it sits {where} the fully fixed face of {restraint_id}, and a rigid restraint makes "
             "the stress at the edge of that face singular"
@@ -149,6 +149,9 @@ def judge_stress_peak(
         verdict["distance_to_concave_edge_mm"] = round(distance, 3)
     if restraint_id and restraint_distance_mm is not None:
         verdict["distance_to_fixed_face_mm"] = round(restraint_distance_mm, 3)
+        # PIRA: a box distance, never more than the true one; an inclined or
+        # curved clamp can read closer than it is. Upgrade: BRepExtrema on the face.
+        verdict["distance_basis"] = "face_bounding_box"
     if causes:
         verdict["note"] = (
             "Do not quote this peak as a converged stress: " + "; ".join(notes)

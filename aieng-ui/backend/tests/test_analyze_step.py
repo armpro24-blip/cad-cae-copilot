@@ -113,3 +113,4 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     # The peak von Mises sits at the clamp, within one element of the fully fixed face:
     # a singularity, so it must not be offered as a converged stress.
     assert out["stress_peak"]["singular"] is True and "restrained_face" in out["stress_peak"]["causes"]
+    assert out["stress_peak"]["distance_basis"] == "face_bounding_box"   # the clamp's faces were found
