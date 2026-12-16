@@ -113,5 +113,6 @@ had written, not a finished run.
 
 The harness had stamped all six `trial_status: "scored"`. A run whose turns did
 not all complete is now `incomplete` (the rule traps v2 already used, extended
-to every task), so `aggregate.py` gives it no success value. Rerunning 038 and
+to every task, the bracket task included; an H-CCX run's files are still
+graded and kept), so `aggregate.py` gives it no success value. Rerunning 038 and
 090 costs roughly $1; it is the only open measurement of the multi-load path.

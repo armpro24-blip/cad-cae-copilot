@@ -118,6 +118,28 @@ def test_only_a_finished_run_is_scored(tmp_path: Path, monkeypatch: pytest.Monke
     assert json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))["trial_status"] == status
 
 
+def test_a_bracket_run_cut_off_is_incomplete_not_scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    import run_trial
+
+    calls: list[list[str]] = []
+
+    def fake_run(command, stdout=None, **kwargs):  # noqa: ANN001
+        calls.append(command)
+        stdout.write('{"type": "result", "is_error": true, "result": "limit", "total_cost_usd": 0}\n')
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(run_trial.subprocess, "run", fake_run)
+    monkeypatch.setattr(run_trial.shutil, "which", lambda name: "claude")
+    monkeypatch.setattr(sys, "argv", ["run_trial.py", "--checkout", str(tmp_path), "--arm", "mcp", "--index", "1",
+                                      "--task", "bracket", "--out", str(tmp_path / "out")])
+    run_trial.main()
+    summary = json.loads((tmp_path / "out" / "mcp-1" / "summary.json").read_text(encoding="utf-8"))
+    assert summary["trial_status"] == "incomplete" and summary["score"]["task_success"] is None
+    assert len(calls) == 1                                          # score.py never ran
+
+
 def test_missing_grader_env_stops_before_the_agent_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import run_trial
 
