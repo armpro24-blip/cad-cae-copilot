@@ -1242,7 +1242,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                                     "selectors": [selector]})
             else:
                 group["vector"] = [a + b for a, b in zip(group["vector"], vector)]
-                if selector not in group["selectors"]:
+                if selector not in group["selectors"] or not isinstance(selector, str):
+                    # A non-text phrase (a list of faces) cannot be re-resolved;
+                    # keep it visible so a rebind refuses rather than guesses.
                     group["selectors"].append(selector)
         for group in load_groups:
             magnitude = sum(c * c for c in group["vector"]) ** 0.5

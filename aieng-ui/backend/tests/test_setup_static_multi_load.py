@@ -180,3 +180,66 @@ def test_a_resultant_follows_an_edit_only_if_every_phrase_agrees(beam, tmp_path:
         assert [r["selectors"] for r in rebound] == [["right", "+X"]]
     else:
         assert rebound == []
+
+
+def test_a_resultant_from_face_lists_refuses_a_rebind(beam, tmp_path: Path) -> None:
+    """A list of faces is not a phrase that can be re-resolved: no signature guess either."""
+    from app.simulation_runner import normalize_cae_bindings
+
+    runtime, project_id, _ = beam
+    out = _setup(runtime, project_id, [
+        {"at": ["right"], "force_n": 300, "direction": "-Z"},
+        {"at": ["+X"], "force_n": 400, "direction": "+Y"},
+    ])
+    assert out["status"] == "ok", out
+    written = _loads_in_package(project_id, tmp_path / "data")
+    assert written[0]["target_selectors"] == [None, None]
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    normalize_cae_bindings(package)
+    _retire_load_face(package, [None, None])
+    assert normalize_cae_bindings(package)["rebound_from_selector"] == []
+
+
+def test_a_refused_resultant_keeps_its_set_when_a_restraint_shares_it(beam, tmp_path: Path) -> None:
+    """The clamp recovers its face; the refused load must not ride along on the shared set."""
+    from app.simulation_runner import normalize_cae_bindings
+
+    runtime, project_id, _ = beam
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": "right", "load": [
+            {"at": "right", "force_n": 300, "direction": "-Z"},
+            {"at": "+X", "force_n": 400, "direction": "+Y"}]})
+    assert out["status"] == "ok", out
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    normalize_cae_bindings(package)
+    with zipfile.ZipFile(package) as zf:
+        load_set = json.loads(zf.read("simulation/cae_imports/parsed_loads.json"))["loads"][0]["target"]
+        mapping = json.loads(zf.read("simulation/cae_mapping.json"))["mappings"]
+    right_face = next(m["face_ids"] for m in mapping if m["cae_entity"] == load_set)
+    # Retire the shared set's face; the load's phrases now disagree ("top" is another face).
+    import shutil
+
+    tmp = package.with_suffix(".tmp")
+    with zipfile.ZipFile(package) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == "simulation/cae_imports/parsed_loads.json":
+                doc = json.loads(data)
+                doc["loads"][0]["target_selectors"] = ["right", "top"]
+                data = json.dumps(doc).encode()
+            elif info.filename == "simulation/cae_mapping.json":
+                doc = json.loads(data)
+                for m in doc["mappings"]:
+                    if m["face_ids"] == right_face:
+                        m["face_ids"] = ["face_999"]
+                        m.pop("face_signatures", None)
+                data = json.dumps(doc).encode()
+            dst.writestr(info, data)
+    shutil.move(tmp, package)
+    normalize_cae_bindings(package)
+    with zipfile.ZipFile(package) as zf:
+        loads = json.loads(zf.read("simulation/cae_imports/parsed_loads.json"))["loads"]
+        bcs = json.loads(zf.read("simulation/cae_imports/parsed_boundary_conditions.json"))["boundary_conditions"]
+        mapping = {m["cae_entity"]: m["face_ids"] for m in json.loads(zf.read("simulation/cae_mapping.json"))["mappings"]}
+    assert mapping[bcs[0]["target"]] == right_face          # the clamp recovered its face
+    assert mapping[loads[0]["target"]] == ["face_999"]      # the refused load did not follow it
