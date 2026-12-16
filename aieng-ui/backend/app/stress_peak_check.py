@@ -1,8 +1,9 @@
 """Is a reported peak stress a singularity?
 
-Linear elasticity has no finite stress at a sharp re-entrant (concave) corner
-or at the edge of a fully fixed face: refining the mesh there raises the nodal
-peak without limit. A number read off such a node is not a result, however
+Linear elasticity has no finite stress at a sharp re-entrant (concave) corner,
+and often none at the edge of a fully fixed face: refining the mesh there raises
+the nodal peak without limit. Beside a clamp the stress can also be finite, so a
+peak there is withheld and flagged for investigation rather than called singular. A number read off such a node is not a result, however
 converged the displacement next to it is. Measured on the canonical bracket (a
 rib on a plate, bolt holes fixed): the peak von Mises sat 0.75 mm from the
 rib-to-plate junction and rose 11.1 -> 12.9 -> 14.8 -> 17.6 MPa over four mesh
@@ -86,18 +87,82 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
     return samples
 
 
+def fully_fixed_restraints(restraint_dofs: dict[str, Any], bindings: dict[str, Any] | None,
+                           nsets: dict[str, Any] | None = None) -> set[str]:
+    """Restraints that, together with others on the same node set, fix x, y and z.
+
+    `restraint_dofs` is {id: [dof_start, dof_end]}; `nsets` is the deck's
+    {NSET name: [ids]} and `bindings` its {id: [face ids]}. Three restraints
+    fixing DOF 1, 2 and 3 on one applied set are one clamp. Restraints are
+    grouped by the NSET the deck applied them to, else by their recorded faces,
+    else each is judged by its own range.
+    """
+    nset_of = {str(i): name for name, ids in (nsets or {}).items() for i in (ids or [])}
+    covered: dict[Any, set[int]] = {}
+    key_of: dict[str, Any] = {}
+    for bc_id, dofs in restraint_dofs.items():
+        if not (isinstance(dofs, list) and len(dofs) == 2):
+            continue
+        faces = (bindings or {}).get(bc_id)
+        key = (("nset", nset_of[bc_id]) if bc_id in nset_of
+               else tuple(sorted(str(f) for f in faces)) if faces else ("__own__", bc_id))
+        key_of[bc_id] = key
+        covered.setdefault(key, set()).update(range(int(dofs[0]), int(dofs[1]) + 1))
+    return {bc_id for bc_id, key in key_of.items() if {1, 2, 3} <= covered[key]}
+
+
+def restraint_face_boxes(restraint_ids: Iterable[str], bindings: dict[str, Any],
+                         face_boxes: dict[str, Any]) -> tuple[dict[str, list[Any]], list[str]]:
+    """Each restraint's face bounding boxes, and the restraints missing any face's box.
+
+    A restraint with a face that has no box is listed as incomplete: a peak
+    beside that face was never measured against it.
+    """
+    boxes: dict[str, list[Any]] = {}
+    incomplete: list[str] = []
+    for bc_id in sorted(restraint_ids):
+        faces = [str(f) for f in (bindings.get(bc_id) or [])]
+        boxes[bc_id] = [face_boxes[f] for f in faces if f in face_boxes]
+        if not faces or len(boxes[bc_id]) < len(faces):
+            incomplete.append(bc_id)
+    return boxes, incomplete
+
+
+def nearest_restraint(point: Point, restraint_boxes: dict[str, list[list[float]]],
+                      within_mm: float) -> tuple[str, float] | None:
+    """The fully fixed restraint whose faces lie within `within_mm` of `point`.
+
+    Faces are given by bounding boxes [xmin, ymin, zmin, xmax, ymax, zmax]. A
+    box is at least as large as the face it bounds, so an inclined face can
+    read closer than it is; that errs towards "singular", i.e. towards not
+    quoting the peak.
+    """
+    best: tuple[str, float] | None = None
+    for restraint_id, boxes in restraint_boxes.items():
+        for box in boxes:
+            gap = math.sqrt(sum(max(box[i] - point[i], 0.0, point[i] - box[i + 3]) ** 2 for i in range(3)))
+            if gap <= within_mm and (best is None or gap < best[1]):
+                best = (restraint_id, gap)
+    return best
+
+
 def judge_stress_peak(
     peak: dict[str, Any],
     *,
     concave_samples: Iterable[Point] | None,
     element_size_mm: float | None,
     restraint_id: str | None,
+    restraint_distance_mm: float | None = None,
+    restraints_examined: bool = True,
 ) -> dict[str, Any]:
     """Name what makes the peak at `peak` ({x, y, z}) singular, if anything.
 
     `concave_samples` None means the edges could not be examined, which is said
     rather than read as "no sharp edge". `restraint_id` is the fully fixed
-    boundary condition whose node set holds the peak node, if any.
+    boundary condition whose node set holds the peak node, or whose faces lie
+    within one element of it (`restraint_distance_mm` then says how far).
+    `restraints_examined` False means the clamp faces of the run that produced
+    the peak were not known, so only a node-set match could be found.
     """
     point = (float(peak["x"]), float(peak["y"]), float(peak["z"]))
     causes: list[str] = []
@@ -114,9 +179,11 @@ def judge_stress_peak(
             )
     if restraint_id:
         causes.append("restrained_face")
+        where = ("on" if restraint_distance_mm is None else
+                 f"{restraint_distance_mm:.2f} mm (to its bounding box) from")
         notes.append(
-            f"it sits on the fully fixed face of {restraint_id}, and a rigid restraint makes the "
-            "stress at the edge of that face singular"
+            f"it sits {where} the fully fixed face of {restraint_id}, where a rigid restraint can "
+            "make the stress singular (it may also be finite there; withhold it and investigate)"
         )
     verdict: dict[str, Any] = {
         "location": {k: round(v, 4) for k, v in zip("xyz", point)},
@@ -125,15 +192,23 @@ def judge_stress_peak(
     }
     if distance is not None:
         verdict["distance_to_concave_edge_mm"] = round(distance, 3)
+    if restraint_id and restraint_distance_mm is not None:
+        verdict["distance_to_fixed_face_mm"] = round(restraint_distance_mm, 3)
+        # PIRA: a box distance, never more than the true one; an inclined or
+        # curved clamp can read closer than it is. Upgrade: BRepExtrema on the face.
+        verdict["distance_basis"] = "face_bounding_box"
     if causes:
         verdict["note"] = (
             "Do not quote this peak as a converged stress: " + "; ".join(notes)
-            + ". Refining the mesh raises it without limit. Quote the displacement, a stress "
+            + ". If it is singular, refining the mesh raises it without limit. Quote the displacement, a stress "
             "away from the singular point, or change the model (fillet, realistic support)."
         )
-    elif concave_samples is None:
-        verdict["note"] = ("The sharp edges could not be examined, so whether this peak is a "
-                           "singularity is unknown; cae.mesh_convergence answers it.")
+    elif concave_samples is None or not restraints_examined:
+        unexamined = " and ".join(part for part, missing in (
+            ("the sharp edges", concave_samples is None),
+            ("the fixed faces of the run that produced it", not restraints_examined)) if missing)
+        verdict["note"] = (f"{unexamined[0].upper()}{unexamined[1:]} could not be examined, so whether "
+                           "this peak is a singularity is unknown; cae.mesh_convergence answers it.")
     else:
         verdict["note"] = ("No sharp concave edge or fixed face at this peak, so it can converge; "
                            "only cae.mesh_convergence establishes that it has.")

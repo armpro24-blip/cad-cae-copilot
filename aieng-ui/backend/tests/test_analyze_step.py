@@ -110,3 +110,66 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     # Timoshenko (bending + shear) for 200 x 20 x 10 mm, E = 69 GPa, 100 N: 2.3235 mm.
     tip = out["metrics"]["load_case_001"]["max_displacement"]["value"]
     assert tip == pytest.approx(2.3235, rel=0.05)
+    # The peak von Mises sits at the clamp, within one element of the fully fixed face:
+    # a singularity, so it must not be offered as a converged stress.
+    assert out["stress_peak"]["singular"] is True and "restrained_face" in out["stress_peak"]["causes"]
+    assert out["stress_peak"]["distance_basis"] == "face_bounding_box"   # the clamp's faces were found
+
+    # The verdict is the producing run's, from its deck provenance, not today's setup.
+    import json
+    import zipfile
+
+    package = next((tmp_path / "data" / "projects" / out["project_id"]).rglob("*.aieng"))
+
+    def rewrite(edit) -> list[dict]:
+        moved = package.with_suffix(".moved")
+        with zipfile.ZipFile(package) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                data = src.read(info.filename)
+                if info.filename.endswith(".json") or info.filename.endswith(".yaml"):
+                    data = edit(info.filename, data)
+                dst.writestr(info, data)
+        moved.replace(package)
+        regions = runtime.invoke_tool("cae.extract_field_regions", {
+            "project_id": out["project_id"], "field": "stress", "overwrite": True})
+        return [c["peak_singularity"] for c in regions["clusters"] if "peak_singularity" in c], regions
+
+    def json_edit(member, change):
+        def edit(name, data):
+            if name != member and not (member.startswith("*") and name.endswith(member[1:])):
+                return data
+            doc = json.loads(data)
+            change(doc)
+            return json.dumps(doc).encode()
+        return edit
+
+    # 1. The clamp becomes a roller in today's setup, same geometry: run_001 still had a clamp.
+    def to_roller(doc):
+        for bc in doc.get("boundary_conditions") or []:
+            bc["dof_end"] = 1
+    verdicts, _ = rewrite(json_edit("simulation/cae_imports/parsed_boundary_conditions.json", to_roller))
+    assert any("restrained_face" in v["causes"] and v.get("distance_basis") for v in verdicts)
+
+    # 2. The clamp's face has no geometry to measure against: not examined, though a
+    #    peak on the clamp's own node set is still attributed to it.
+    def drop_boxes(doc):
+        for entity in doc.get("entities") or []:
+            entity.pop("bounding_box", None)
+    verdicts, regions = rewrite(json_edit("geometry/topology_map.json", drop_boxes))
+    assert all("distance_basis" not in v for v in verdicts)
+    assert any("face geometry missing" in w for w in regions["warnings"])
+    assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
+
+    # 3. After an edit the faces are no longer that run's: proximity is not examined,
+    #    while a peak on the run's own clamp node set is still attributed to it.
+    def bump(doc):
+        doc["current_geometry_revision"] = int(doc.get("current_geometry_revision") or 0) + 1
+    verdicts, regions = rewrite(json_edit("state/revalidation_status.json", bump))
+    assert verdicts and all("distance_basis" not in v for v in verdicts)
+    assert any("proximity and sharp-edge checks not examined" in w for w in regions["warnings"])
+
+    # 4. A run that recorded no restraint DOFs: the fixed-face check is unknown, not clean.
+    verdicts, regions = rewrite(json_edit("*deck_provenance.json", lambda d: d.pop("restraint_dofs", None)))
+    assert all("restrained_face" not in v["causes"] for v in verdicts)
+    assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
+    assert any("records no restraint DOFs" in w for w in regions["warnings"])
