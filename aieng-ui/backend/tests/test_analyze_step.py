@@ -173,3 +173,44 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     assert all("restrained_face" not in v["causes"] for v in verdicts)
     assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
     assert any("records no restraint DOFs" in w for w in regions["warnings"])
+
+
+def test_a_retry_reuses_the_import_and_a_bad_material_stops_before_meshing(
+        runtime, monkeypatch, tmp_path: Path) -> None:
+    """H-CCX round 6, kit 038: a material given as {E_mpa, nu} was refused only after
+    meshing, and the retry in the same project was refused because the STEP was
+    already imported."""
+    pytest.importorskip("build123d")
+    import zipfile
+
+    from build123d import Align, Box, export_step
+
+    step = tmp_path / "beam.step"
+    export_step(Box(200, 20, 10, align=(Align.MIN, Align.MIN, Align.MIN)), str(step))
+    calls: list[str] = []
+    real_invoke = runtime.invoke_tool
+    monkeypatch.setattr(runtime, "invoke_tool",
+                        lambda name, inp, ctx=None: (calls.append(name), real_invoke(name, inp, ctx))[1])
+    words = {"step_path": str(step), "fix": "left", "load": {"at": "right", "force_n": 100, "direction": "-Z"}}
+
+    first = _handler(runtime)({**words, "material": {"name": "A992", "E_mpa": 200000, "nu": 0.3}}, {})
+    assert first["code"] == "material_incomplete" and first["stopped_at"] == "setup"
+    assert "youngs_modulus_mpa" in first["message"] and "E_mpa" in first["message"]
+    package = next((tmp_path / "data" / "projects" / first["project_id"]).rglob("*.aieng"))
+    with zipfile.ZipFile(package) as zf:
+        names = zf.namelist()
+        assert not any(n.startswith("simulation/mesh/") for n in names)                  # not meshed
+        assert "simulation/cae_imports/parsed_materials.json" not in names              # nothing set up
+
+    calls.clear()
+    retry = _handler(runtime)({**words, "project_id": first["project_id"],
+                               "material": {"name": "A992", "youngs_modulus_mpa": 200000, "poisson_ratio": 0.3},
+                               "fix": "somewhere"}, {})   # unreadable on purpose: stops at setup, no solver
+    assert "aieng.convert" not in calls and calls[0] == "cae.setup_static"
+    assert retry["stopped_at"] == "setup" and retry["code"] != "material_incomplete"
+
+    other = tmp_path / "other.step"
+    export_step(Box(100, 20, 10), str(other))
+    refused = _handler(runtime)({**words, "step_path": str(other), "project_id": first["project_id"],
+                                 "material": "Al6061-T6"}, {})
+    assert refused["code"] == "project_has_other_geometry" and refused["stopped_at"] == "import"

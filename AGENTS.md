@@ -163,7 +163,8 @@ material, fix, load, mesh_size_mm}` (approval) creates a project, imports the
 STEP, binds the setup in the same words as `cae.setup_static`, meshes, solves
 and returns the results, what it bound and the checks below. A refusal after
 the project exists (e.g. ambiguous words) comes back with the `project_id`;
-continue step by step from there. An unreadable `step_path` is refused before
+call it again with that `project_id` (the same STEP is reused, a different one
+is refused) or continue step by step from there. An unreadable `step_path` is refused before
 any project is created. Faster than writing your own gmsh + CalculiX script.
 
 **Analysing — set up once, then one call per analysis.**
