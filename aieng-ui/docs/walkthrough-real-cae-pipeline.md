@@ -91,7 +91,7 @@ present and `AIENG_TEST_REAL_FREECAD=1` is set.
 ### Full backend suite
 
 ```powershell
-python -m pytest -c NUL tests/test_api_*.py -q
+python -m pytest -c NUL tests -o "python_files=test_api_*.py" -q
 ```
 
 Expected: approximately `176 passed, 3 skipped` (the 3 skips are the

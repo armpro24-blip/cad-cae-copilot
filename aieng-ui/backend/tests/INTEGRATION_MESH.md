@@ -1,5 +1,11 @@
 # PR 3B Integration Test: `cae.generate_mesh` with Real FreeCAD/Gmsh
 
+> **Obsolete.** The FreeCAD meshing path this guide describes was removed in #580, and the
+> tests it names no longer exist, so the commands below select nothing. `cae.generate_mesh`
+> now meshes in-process with gmsh; it is tested in `tests/test_simulation_runner.py` and
+> `tests/test_simulation_pipeline.py`, and end to end by the real-CalculiX gate
+> (`python scripts/run_real_ccx_verification_gate.py`). Kept as a historical record.
+
 This document describes how to run the real-integration test for `cae.generate_mesh`.
 
 ## Overview
@@ -72,7 +78,7 @@ python -m pytest tests\test_api.py::test_cae_generate_mesh_real_freecad_integrat
 ```powershell
 cd aieng-ui\backend
 $env:AIENG_TEST_REAL_FREECAD = "1"
-python -m pytest tests\test_api_*.py -v -k "cae_generate_mesh"
+python -m pytest tests\test_api.py -v -k "cae_generate_mesh"
 ```
 
 Expected output when FreeCAD is available:

@@ -11,7 +11,7 @@ Practical diagnosis for demo/runtime failures in the AIENG vertical CAE MVP. Use
 Run these in sequence. Stop when you find the problem.
 
 1. **Check repo status** — `git status` in `aieng-ui`. Uncommitted changes or stale branches can produce inconsistent behavior.
-2. **Run backend tests** — `pytest tests/test_api_*.py -v`. If tests fail, fix the environment first.
+2. **Run backend tests** — `pytest tests -o "python_files=test_api_*.py" -v`. If tests fail, fix the environment first.
 3. **Check ccx availability** — `Get-Command ccx` (PowerShell) or `ccx -h`. If missing, the real-ccx smoke test will skip; mocked benchmarks still work.
 4. **Run real-ccx smoke test** — `pytest tests/test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable -v`. Confirm whether a real solver is available.
 5. **Inspect package artifacts** — use the Artifact Inspector or `unzip -l solver.aieng` to verify the input deck, solver settings, and mesh metadata exist.

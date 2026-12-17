@@ -25,7 +25,7 @@ Run these in order. If any required check fails, stop and fix before demoing.
 ### 2.1 aieng-ui backend tests (required)
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api_*.py -v
+python -m pytest -c NUL tests -o "python_files=test_api_*.py" -v
 ```
 **Expected:** ~170 passed, ~2–4 skipped (real-ccx smoke test when ccx absent; real-FreeCAD mesh integration when FreeCAD absent; other optional real-environment tests).
 
