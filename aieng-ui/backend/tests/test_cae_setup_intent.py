@@ -23,16 +23,16 @@ _BRACKET = {
     "entities": [
         {"id": "body_001", "type": "solid", "name": "base_plate"},
         {"id": "body_002", "type": "solid", "name": "rib_main"},
-        _face("face_001", normal=(0, 0, -1), area=9600.0),                    # plate bottom
-        _face("face_002", normal=(0, 0, 1), area=9500.0),                     # plate top
-        _face("face_003", normal=(1, 0, 0), area=430.0),                      # plate +X
-        _face("face_004", normal=(-1, 0, 0), area=430.0),                     # plate -X
+        _face("face_001", normal=(0, 0, -1), area=9600.0, center=[0, 0, 0]),      # plate bottom
+        _face("face_002", normal=(0, 0, 1), area=9500.0, center=[0, 0, 8]),       # plate top
+        _face("face_003", normal=(1, 0, 0), area=430.0, center=[60, 0, 4]),       # plate +X
+        _face("face_004", normal=(-1, 0, 0), area=430.0, center=[-60, 0, 4]),     # plate -X
         _face("face_010", surface="cylinder", area=94.0, radius=2.5,
               roles=["mounting_candidate"]),
         _face("face_011", surface="cylinder", area=94.0, radius=2.5,
               roles=["mounting_candidate"]),
-        _face("face_020", normal=(0, 0, 1), area=180.0, body="body_002"),     # rib top
-        _face("face_021", normal=(0, 0, -1), area=150.0, body="body_002"),    # rib bottom
+        _face("face_020", normal=(0, 0, 1), area=180.0, body="body_002", center=[0, 0, 33]),  # rib top
+        _face("face_021", normal=(0, 0, -1), area=150.0, body="body_002", center=[0, 0, 8]),  # rib bottom
     ]
 }
 
@@ -46,7 +46,8 @@ def test_bottom_resolves_to_the_downward_face_with_a_reason() -> None:
 
 def test_chinese_words_work() -> None:
     assert resolve_face_intent(_BRACKET, "底面")["face_ids"] == ["face_001"]
-    assert resolve_face_intent(_BRACKET, "顶面")["face_ids"] == ["face_002"]
+    # Unscoped "顶面" is ambiguous here (plate top z = 8, rib top z = 33).
+    assert resolve_face_intent(_BRACKET, "base_plate 顶面")["face_ids"] == ["face_002"]
 
 
 def test_part_scope_disambiguates_top() -> None:
@@ -184,3 +185,38 @@ def test_a_part_scope_still_resolves_on_separate_bodies_with_positions() -> None
     assert resolve_face_intent(separate, "base_plate top")["face_ids"] == ["face_002"]
     assert resolve_face_intent(separate, "rib_main top")["face_ids"] == ["face_020"]
     assert resolve_face_intent(separate, "top")["status"] == "ambiguous"
+
+
+def _bbox_face(fid, normal, area, z):
+    """A face as a STEP import records it: a bounding box, no center."""
+    return _face(fid, normal=normal, area=area, bounding_box=[-16, -16, z, 16, 16, z])
+
+
+# The H-CCX prosthetic pylon (round 6), as imported from STEP: a tube whose
+# bore floor (491 mm², z = 30) is the largest upward face, far below the top
+# of the proximal pyramid (256 mm², z = 366).
+_PYLON = {"entities": [
+    {"id": "body_001", "type": "solid"},
+    _bbox_face("face_003", (0, 0, -1), 608.2, 0.0),      # distal end
+    _bbox_face("face_010", (0, 0, -1), 196.0, 8.0),      # socket roof
+    _bbox_face("face_021", (0, 0, 1), 256.0, 366.0),     # pyramid top
+    _bbox_face("face_023", (0, 0, 1), 490.9, 30.0),      # bore floor
+]}
+
+
+def test_top_reads_positions_from_a_step_bounding_box() -> None:
+    hit = resolve_face_intent(_PYLON, "top")
+    assert hit["status"] == "ambiguous"
+    assert [c.split()[0] for c in hit["candidates"]] == ["@face:face_023", "@face:face_021"]
+    assert resolve_face_intent(_PYLON, "bottom")["face_ids"] == ["face_003"]
+
+
+def test_faces_with_no_recorded_position_are_refused_not_ranked_by_area() -> None:
+    no_position = {"entities": [
+        {"id": "body_001", "type": "solid"},
+        _face("face_001", normal=(0, 0, 1), area=500.0),
+        _face("face_002", normal=(0, 0, 1), area=200.0),
+    ]}
+    hit = resolve_face_intent(no_position, "top")
+    assert hit["status"] == "ambiguous" and hit["face_ids"] == []
+    assert "does not record where they sit" in hit["reason"]

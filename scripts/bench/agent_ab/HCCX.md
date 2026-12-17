@@ -116,3 +116,36 @@ not all complete is now `incomplete` (the rule traps v2 already used, extended
 to every task, the bracket task included; an H-CCX run's files are still
 graded and kept), so `aggregate.py` gives it no success value. Rerunning 038 and
 090 costs roughly $1; it is the only open measurement of the multi-load path.
+
+## Round 6 — 038 and 090 rerun (2026-12-17)
+
+The two kits round 5 lost to the usage limit, same prompt, on main after the
+multi-load change. All four trials completed.
+
+| Kit | workbench | native |
+|---|---|---|
+| 038 steel column | 3/6, $0.288 — `cae.setup_static` + pipeline, no shell CalculiX | 3/6, $0.767 — shell CalculiX (cost inflated by a stuck conda prompt) |
+| 090 prosthetic pylon | 2/5, $0.181 — one `cae.analyze_step` call, two forces as a list | 2/5, $0.223 — shell CalculiX |
+
+Totals: workbench $0.47, native $0.99. Scores tie again.
+
+**What this shows.**
+
+- **The multi-load interface is used.** On 090 the agent passed axial and
+  lateral forces as one `load` list in a single `cae.analyze_step` call.
+- **That call returned a wrong answer, and nothing flagged it.** `fix: "top"`
+  bound the 491 mm² bore floor at z = 30 mm instead of the pylon's top at
+  z = 366 mm, so the support sat 30 mm above the loaded end: 0.0069 mm and
+  12.8 MPa where an axial-only estimate gives ~0.1 mm. The agent distrusted the
+  numbers and fell back to a hand calculation. Cause: the resolver's
+  "largest face vs. outermost face" refusal read `face.center`, which a STEP
+  import does not record, so every position was unknown and the refusal never
+  fired. Fixed: positions fall back to the bounding-box midpoint, and when
+  several faces qualify and a position is still unknown the phrase is refused.
+  On this pylon "top" now returns `ambiguous` with both faces.
+- **038 reached a credible result through the workbench** (39.2 mm tip drift
+  vs. 38.5 mm by hand), after two `cae.analyze_step` refusals: a material given
+  as `{E_mpa, nu, ...}` was refused only after meshing, and the retry in the
+  same project was refused because the STEP was already imported. The agent
+  continued step by step, as the refusal says to.
+- One run per cell: the cost difference is not a finding.

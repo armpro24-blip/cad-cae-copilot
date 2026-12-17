@@ -146,13 +146,22 @@ def _area(face: dict[str, Any]) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
-def _position(face: dict[str, Any], axis: int, sign: float) -> float:
-    """How far out the face sits in the requested direction; unknown sits nowhere."""
+def _position(face: dict[str, Any], axis: int, sign: float) -> float | None:
+    """How far out the face sits in the requested direction, or None if unknown.
+
+    A STEP import's topology records each face's ``bounding_box`` but no
+    ``center``, so the box midpoint stands in for it, as in ``brep_graph``.
+    """
     center = face.get("center")
     try:
         return float(center[axis]) * sign
     except (TypeError, ValueError, IndexError):
-        return float("-inf")
+        pass
+    box = face.get("bounding_box")
+    try:
+        return (float(box[axis]) + float(box[axis + 3])) / 2 * sign
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
 
 
 def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | None:
@@ -391,8 +400,20 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     # a rib fused onto it: "top" took the 8986 mm² plate face at z = 8 and the
     # 500 N meant for the 300 mm² rib top at z = 33 landed on the plate. When
     # the readings agree (a plate's outer bottom is also its lowest face, pocket
-    # or not) there is nothing to ask.
-    if not inclined:
+    # or not) there is nothing to ask. A STEP import used to record no face
+    # positions, so this check compared -inf with -inf and never fired: on a
+    # prosthetic pylon "top" took the 491 mm² bore floor at z = 30 instead of the
+    # top at z = 366, and the solve reported a near-rigid part with no warning.
+    # A position that is still unknown cannot rule out a higher face: refuse.
+    if not inclined and len(aligned) > 1:
+        positions = [_position(f, axis, sign) for _c, f in aligned]
+        if any(p is None for p in positions):
+            return _fail(
+                f"{len(aligned)} faces face {matched_word}{scope_note}, and the topology does not "
+                "record where they sit, so the outermost one cannot be told apart; scope it to a "
+                "part or pass an @face: pointer",
+                [f for _c, f in aligned[:6]], body_names,
+            )
         outermost = max(aligned, key=lambda pair: _position(pair[1], axis, sign))[1]
         if (outermost is not best
                 and _position(outermost, axis, sign) - _position(best, axis, sign) > _LEVEL_TOLERANCE_MM):
