@@ -292,7 +292,7 @@ Optional real-environment checks:
 
 ```bash
 cd backend
-python -m pytest tests/test_api.py::test_run_solver_real_ccx_skipped_if_unavailable -v
+python -m pytest tests/test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable -v
 
 # Legacy optional adapter check; requires AIENG_TEST_REAL_FREECAD=1 and FreeCADCmd.
 python -m pytest tests/test_api.py::test_cae_generate_mesh_real_freecad_integration -v
@@ -317,7 +317,7 @@ work.
 
 ```bash
 cd backend
-python -m pytest -c NUL tests/test_api.py -v
+python -m pytest -c NUL tests -o "python_files=test_api_*.py" -v
 ```
 
 A generic end-to-end post-processing smoke test (`test_postprocessing_smoke_metrics_import_and_summary_refresh`) validates the full metrics-import → summary-refresh workflow without solver execution or part-family fixtures.

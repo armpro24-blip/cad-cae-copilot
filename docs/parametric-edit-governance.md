@@ -79,5 +79,5 @@ Useful regression commands:
 
 ```bash
 python -m pytest aieng-ui/backend/tests/test_cad_generation.py -q -k "edit_build123d_parameter or last_edit_diff"
-python -m pytest aieng-ui/backend/tests/test_api.py -q -k "revalidation or evidence_lifecycle or stale"
+python -m pytest aieng-ui/backend/tests -o "python_files=test_api_*.py" -q -k "revalidation or evidence_lifecycle or stale"
 ```

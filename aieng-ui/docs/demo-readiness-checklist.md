@@ -25,14 +25,14 @@ Run these in order. If any required check fails, stop and fix before demoing.
 ### 2.1 aieng-ui backend tests (required)
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py -v
+python -m pytest -c NUL tests -o "python_files=test_api_*.py" -v
 ```
-**Expected:** ~170 passed, ~2–4 skipped (real-ccx smoke test when ccx absent; real-FreeCAD mesh integration when FreeCAD absent; other optional real-environment tests).
+**Expected:** 393 tests; all pass when CalculiX and build123d are installed. Without them, up to 2 are skipped: the real-ccx smoke test (no `ccx`) and the real-compile design-study run (no `build123d`). The FreeCAD mesh integration test was removed with the FreeCAD path (#580).
 
 ### 2.2 Vertical workflow benchmark (required)
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py::test_vertical_cae_workflow_end_to_end -v
+python -m pytest -c NUL tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end -v
 ```
 **Expected:** `PASSED`.
 
@@ -75,7 +75,7 @@ ccx -h
 ### 3.2 Run the real ccx smoke test
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py::test_run_solver_real_ccx_skipped_if_unavailable -v
+python -m pytest -c NUL tests/test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable -v
 ```
 **If ccx is installed:** `PASSED`. The test runs the fixture `minimal_cantilever.inp` through a real ccx process, then asserts `solver_run.json`, `solver_log.txt`, and `outputs/result.frd` exist in the package.
 

@@ -203,7 +203,7 @@ def test_setup_static_records_the_words_it_resolved(tmp_path: Path) -> None:
     """The whole recovery rests on the phrase being kept, so pin that it is."""
     from app.main import create_app, default_project, project_dir, save_project
     from app import runtime
-    from tests.test_api import _make_patch_settings
+    from tests._api_support import _make_patch_settings
 
     settings = _make_patch_settings(tmp_path)
     create_app(settings)

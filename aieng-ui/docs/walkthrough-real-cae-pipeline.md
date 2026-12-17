@@ -70,7 +70,7 @@ Exercises `cae.run_solver` against a committed 1-element fixture deck:
 
 ```powershell
 cd aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py::test_run_solver_real_ccx_skipped_if_unavailable -v
+python -m pytest -c NUL tests/test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable -v
 ```
 
 **Passes** when `ccx` is on PATH; **skips cleanly** otherwise.
@@ -91,7 +91,7 @@ present and `AIENG_TEST_REAL_FREECAD=1` is set.
 ### Full backend suite
 
 ```powershell
-python -m pytest -c NUL tests/test_api.py -q
+python -m pytest -c NUL tests -o "python_files=test_api_*.py" -q
 ```
 
 Expected: approximately `176 passed, 3 skipped` (the 3 skips are the
@@ -180,7 +180,7 @@ claim-update workflow — a separate, deliberate step that is not part of the
 solver execution or summary refresh path.
 
 This contract is tested by `test_evidence_claim_contract_after_cae_run` in
-`backend/tests/test_api.py`.
+`backend/tests/test_api_*.py`.
 
 ---
 

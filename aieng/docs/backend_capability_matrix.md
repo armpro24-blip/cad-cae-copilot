@@ -139,7 +139,7 @@ The current snapshot is grounded in focused suites that cover the slices above:
 - `aieng/tests/test_design_study_evaluation.py`
 - `aieng/tests/test_design_study_hints.py`
 - `aieng/tests/test_design_study_ranking.py`
-- `aieng-ui/backend/tests/test_api.py -k assembly_topology_optimization_run_endpoint_is_explicit_and_part_scoped`
+- `aieng-ui/backend/tests/test_api_geometry_and_studies.py -k assembly_topology_optimization_run_endpoint_is_explicit_and_part_scoped`
 
 This file is intentionally not a claim that every workspace-wide test suite is green.
 Broader backend/API/runtime suites remain outside this snapshot and can be sensitive

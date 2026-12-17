@@ -133,7 +133,7 @@ def test_the_tool_refuses_by_name_not_as_missing_setup(tmp_path: Path) -> None:
     """
     from app.main import create_app, default_project, project_dir, save_project
     from app import runtime
-    from tests.test_api import _make_patch_settings
+    from tests._api_support import _make_patch_settings
 
     settings = _make_patch_settings(tmp_path)
     create_app(settings)

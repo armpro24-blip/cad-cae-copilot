@@ -679,7 +679,7 @@ action is to re-run the solver; the endpoint does not prescribe that.
 
 All metadata artifacts and read-only API endpoints are treated as versioned
 contracts. Any change to their shape should bump the relevant `schema_version`
-field and be reflected in the contract tests in `backend/tests/test_api.py`.
+field and be reflected in the contract tests in `backend/tests/test_api_*.py`.
 
 ### Contract helpers
 

@@ -60,7 +60,7 @@ Skill layer teaches the LLM the correct evidence-first order of operations.
 
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py::test_vertical_cae_workflow_end_to_end -v
+python -m pytest -c NUL tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end -v
 ```
 
 - Skill validation checklist:

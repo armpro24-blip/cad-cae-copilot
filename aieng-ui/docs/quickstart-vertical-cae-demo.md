@@ -34,13 +34,13 @@ One command, from a clean Python environment:
 
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py::test_vertical_cae_workflow_end_to_end -v
+python -m pytest -c NUL tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end -v
 ```
 
 Expected success signal:
 
 ```text
-tests/test_api.py::test_vertical_cae_workflow_end_to_end PASSED
+tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end PASSED
 ```
 
 No FreeCAD installation, no `ccx` executable, and no network are required.

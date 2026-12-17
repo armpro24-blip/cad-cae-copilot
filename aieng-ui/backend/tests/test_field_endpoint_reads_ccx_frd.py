@@ -143,7 +143,7 @@ def test_endpoint_returns_a_refusal_not_a_synthetic_field(tmp_path: Path) -> Non
     from starlette.testclient import TestClient
 
     from app.main import create_app, default_project, project_dir, save_project
-    from tests.test_api import _make_patch_settings
+    from tests._api_support import _make_patch_settings
 
     settings = _make_patch_settings(tmp_path)
     client = TestClient(create_app(settings))
