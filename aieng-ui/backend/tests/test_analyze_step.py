@@ -173,3 +173,83 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
     assert all("restrained_face" not in v["causes"] for v in verdicts)
     assert all("could not be examined" in v["note"] for v in verdicts if not v["singular"])
     assert any("records no restraint DOFs" in w for w in regions["warnings"])
+
+
+def test_a_retry_reuses_the_import_and_a_bad_material_stops_before_meshing(
+        runtime, monkeypatch, tmp_path: Path) -> None:
+    """H-CCX round 6, kit 038: a material given as {E_mpa, nu} was refused only after
+    meshing, and the retry in the same project was refused because the STEP was
+    already imported."""
+    pytest.importorskip("build123d")
+    import zipfile
+
+    from build123d import Align, Box, export_step
+
+    step = tmp_path / "beam.step"
+    export_step(Box(200, 20, 10, align=(Align.MIN, Align.MIN, Align.MIN)), str(step))
+    calls: list[str] = []
+    real_invoke = runtime.invoke_tool
+    monkeypatch.setattr(runtime, "invoke_tool",
+                        lambda name, inp, ctx=None: (calls.append(name), real_invoke(name, inp, ctx))[1])
+    words = {"step_path": str(step), "fix": "left", "load": {"at": "right", "force_n": 100, "direction": "-Z"}}
+
+    first = _handler(runtime)({**words, "material": {"name": "A992", "E_mpa": 200000, "nu": 0.3}}, {})
+    assert first["code"] == "material_incomplete" and first["stopped_at"] == "setup"
+    assert "youngs_modulus_mpa" in first["message"] and "E_mpa" in first["message"]
+    package = next((tmp_path / "data" / "projects" / first["project_id"]).rglob("*.aieng"))
+    with zipfile.ZipFile(package) as zf:
+        names = zf.namelist()
+        assert not any(n.startswith("simulation/mesh/") for n in names)                  # not meshed
+        assert "simulation/cae_imports/parsed_materials.json" not in names              # nothing set up
+
+    calls.clear()
+    retry = _handler(runtime)({**words, "project_id": first["project_id"],
+                               "material": {"name": "A992", "youngs_modulus_mpa": 200000, "poisson_ratio": 0.3},
+                               "fix": "somewhere"}, {})   # unreadable on purpose: stops at setup, no solver
+    assert "aieng.convert" not in calls and calls[0] == "cae.setup_static"
+    assert retry["stopped_at"] == "setup" and retry["code"] != "material_incomplete"
+
+    other = tmp_path / "other.step"
+    export_step(Box(100, 20, 10), str(other))
+    refused = _handler(runtime)({**words, "step_path": str(other), "project_id": first["project_id"],
+                                 "material": "Al6061-T6"}, {})
+    assert refused["code"] == "project_has_other_geometry" and refused["stopped_at"] == "import"
+
+    # The same file is NOT reused when the package no longer is that import.
+    import json
+
+    def rewrite(change) -> None:
+        moved = package.with_suffix(".moved")
+        with zipfile.ZipFile(package) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                dst.writestr(info, change(info.filename, src.read(info.filename)))
+            if change("geometry/generated.step", None) is not None:
+                dst.writestr("geometry/generated.step", change("geometry/generated.step", None))
+        moved.replace(package)
+    original = package.read_bytes()
+
+    # 1. A CAD change since the import: the mesher would read generated.step, not this file.
+    rewrite(lambda name, data: b"ISO-10303-21; edited" if name == "geometry/generated.step" else data)
+    edited = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
+    assert edited["code"] == "project_has_other_geometry"
+
+    # 2. A placeholder topology left by a refused import: refused like the import guard.
+    package.write_bytes(original)
+
+    def to_mock(name, data):
+        if name != "geometry/topology_map.json":
+            return data
+        doc = json.loads(data)
+        doc["metadata"] = {**doc.get("metadata", {}), "extraction_backend": "mock", "real_step_parsing": False}
+        return json.dumps(doc).encode()
+    rewrite(lambda name, data: None if data is None else to_mock(name, data))
+    mock = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
+    assert mock["code"] == "no_real_topology" and mock["stopped_at"] == "import"
+
+    # 3. A setup.yaml written since the import (e.g. AI preprocessing) outranks what
+    #    cae.setup_static writes at deck time: refused rather than solved with old values.
+    package.write_bytes(original)
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("simulation/setup.yaml", "loads:\n  - {id: load_001, target_feature: tip, value_n: 100}\n")
+    foreign = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
+    assert foreign["code"] == "project_has_other_setup" and "loads" in foreign["message"]

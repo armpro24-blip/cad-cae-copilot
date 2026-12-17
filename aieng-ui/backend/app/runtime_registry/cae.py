@@ -1121,6 +1121,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
         from .. import cae_setup_intent as _intent
         from .. import materials_bridge as _mb
+        from .. import simulation_runner as _sr
 
         package_path: str | None = inp.get("packagePath") or inp.get("package_path")
         project_id: str | None = inp.get("project_id")
@@ -1187,6 +1188,21 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             material_record = {k: v for k, v in material_record.items() if v is not None}
         elif isinstance(material, dict) and material:
             material_record = dict(material)
+            # Checked here, before anything is written or meshed: a dict whose
+            # modulus is under a key the deck generator does not read used to pass,
+            # and the run was refused only at deck generation, after meshing
+            # (H-CCX round 6: {"E_mpa": 200000, "nu": 0.3}).
+            if "youngs_modulus" not in (_sr._canonical_material(material_record).get("elastic") or {}):
+                return {
+                    "status": "error",
+                    "code": "material_incomplete",
+                    "message": (
+                        f"No Young's modulus found in material keys {sorted(material_record)}. "
+                        "Pass a library name (aieng.list_materials) or properties under these keys: "
+                        "youngs_modulus_pa or youngs_modulus_mpa, poisson_ratio, density_kg_m3, "
+                        "yield_strength_pa or yield_strength_mpa."
+                    ),
+                }
         else:
             return {
                 "status": "error",
@@ -4389,6 +4405,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         from pathlib import Path as _Path
 
         from .. import runtime as _rt
+        from fastapi import HTTPException
+
+        from ..project_io import get_project, resolve_project_path
 
         step = _Path(str(inp.get("step_path") or ""))
         if not step.is_absolute() or step.suffix.lower() not in (".step", ".stp") or not step.is_file():
@@ -4397,8 +4416,68 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         project_id = str(inp.get("project_id") or "").strip()
         if not project_id:
             project_id = _rt.invoke_tool("aieng.create_project", {"name": inp.get("name") or step.stem})["id"]
+        # A retry after a refusal comes back with the same project and STEP. Its
+        # import used to be refused ("package already exists"), so the one call
+        # could not be called twice (H-CCX round 6, kit 038). The import is reused
+        # only when it is exactly what this call would produce and what the mesher
+        # will read: the same bytes, no later CAD build or edit (the mesher prefers
+        # those members over the import's own), and real OCC topology (a refused
+        # placeholder import must not slip past the guard below on a retry).
+        # Anything else is refused; overwriting would discard the project's runs.
+        reused_import = False
+        try:
+            existing = resolve_project_path(
+                active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
+        except HTTPException:            # unknown project: the import reports it as before
+            existing = None
+        if existing is not None and existing.is_file():
+            import json as _json
+            import zipfile as _zf
+
+            from ..simulation_runner import GEOMETRY_STEP_MEMBERS
+
+            with _zf.ZipFile(existing) as zf:
+                names = set(zf.namelist())
+                meshed = next((m for m in GEOMETRY_STEP_MEMBERS if m in names), None)
+                same = (meshed in ("geometry/normalized.step", "geometry/source.step")
+                        and "geometry/source.step" in names
+                        and zf.read("geometry/source.step") == step.read_bytes())
+                topo_meta = (_json.loads(zf.read("geometry/topology_map.json")).get("metadata") or {}
+                             if "geometry/topology_map.json" in names else {})
+                # An import writes no setup.yaml. One written since (AI preprocessing,
+                # a hand patch) outranks what cae.setup_static writes at deck time, so
+                # a retry could solve its old load and report success.
+                import yaml as _yaml
+
+                authored = (_yaml.safe_load(zf.read("simulation/setup.yaml")) or {}
+                            if "simulation/setup.yaml" in names else {})
+                foreign_setup = sorted(k for k in ("materials", "loads", "boundary_conditions")
+                                       if isinstance(authored, dict) and authored.get(k))
+            if not same:
+                return {"ok": False, "status": "error", "code": "project_has_other_geometry",
+                        "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
+                        "message": (f"Project {project_id} holds geometry other than {step.name} "
+                                    "(another file, or a CAD change since its import); importing over it "
+                                    "would discard its runs."),
+                        "next": "Omit project_id to analyse this STEP in a new project."}
+            if topo_meta.get("extraction_backend") != "occ" or topo_meta.get("real_step_parsing") is not True:
+                return {"ok": False, "status": "error", "code": "no_real_topology",
+                        "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
+                        "message": (f"The earlier import of {step.name} in project {project_id} produced no "
+                                    "real B-Rep topology, so no face can be named."),
+                        "next": ("Repair the OCP / OpenCASCADE runtime in the backend environment, then "
+                                 "call cae.analyze_step without project_id.")}
+            if foreign_setup:
+                return {"ok": False, "status": "error", "code": "project_has_other_setup",
+                        "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
+                        "message": (f"Project {project_id} carries a setup written outside cae.analyze_step "
+                                    f"(simulation/setup.yaml: {', '.join(foreign_setup)}), which would take "
+                                    "precedence over the material and loads given here."),
+                        "next": "Omit project_id to analyse this STEP in a new project."}
+            reused_import = True
         stages: list[tuple[str, str, dict[str, Any]]] = [
-            ("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)}),
+            *([] if reused_import else [
+                ("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)})]),
             ("setup", "cae.setup_static", {"project_id": project_id, **{
                 k: inp[k] for k in ("material", "fix", "load", "mesh_size_mm") if k in inp}}),
             ("analysis", "cae.run_simulation_pipeline", {"project_id": project_id, **{
@@ -4437,6 +4516,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             **results["analysis"],
             "tool": "cae.analyze_step",
             "project_id": project_id,
+            "reused_import": reused_import,
             "setup": {k: setup.get(k) for k in ("summary", "resolved", "warnings", "load_share_basis")},
         }
 
@@ -4454,7 +4534,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "quadratic tets, solves with CalculiX and returns metrics, the mesh accuracy band, the "
             "stress-peak singularity check, the credibility of the result and what it bound. Ambiguous "
             "words stop at the setup step with the candidate faces, like cae.setup_static; the project "
-            "stays, so cae.setup_static and cae.run_simulation_pipeline can continue from there."
+            "stays, so cae.setup_static and cae.run_simulation_pipeline can continue from there, or "
+            "call it again with that project_id: the same STEP is reused, a different one is refused."
         ),
         input_schema=_schema("cae.analyze_step"),
     )
