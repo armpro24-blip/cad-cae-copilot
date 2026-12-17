@@ -245,3 +245,11 @@ def test_a_retry_reuses_the_import_and_a_bad_material_stops_before_meshing(
     rewrite(lambda name, data: None if data is None else to_mock(name, data))
     mock = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
     assert mock["code"] == "no_real_topology" and mock["stopped_at"] == "import"
+
+    # 3. A setup.yaml written since the import (e.g. AI preprocessing) outranks what
+    #    cae.setup_static writes at deck time: refused rather than solved with old values.
+    package.write_bytes(original)
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("simulation/setup.yaml", "loads:\n  - {id: load_001, target_feature: tip, value_n: 100}\n")
+    foreign = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
+    assert foreign["code"] == "project_has_other_setup" and "loads" in foreign["message"]

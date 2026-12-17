@@ -4444,6 +4444,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         and zf.read("geometry/source.step") == step.read_bytes())
                 topo_meta = (_json.loads(zf.read("geometry/topology_map.json")).get("metadata") or {}
                              if "geometry/topology_map.json" in names else {})
+                # An import writes no setup.yaml. One written since (AI preprocessing,
+                # a hand patch) outranks what cae.setup_static writes at deck time, so
+                # a retry could solve its old load and report success.
+                import yaml as _yaml
+
+                authored = (_yaml.safe_load(zf.read("simulation/setup.yaml")) or {}
+                            if "simulation/setup.yaml" in names else {})
+                foreign_setup = sorted(k for k in ("materials", "loads", "boundary_conditions")
+                                       if isinstance(authored, dict) and authored.get(k))
             if not same:
                 return {"ok": False, "status": "error", "code": "project_has_other_geometry",
                         "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
@@ -4458,6 +4467,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                                     "real B-Rep topology, so no face can be named."),
                         "next": ("Repair the OCP / OpenCASCADE runtime in the backend environment, then "
                                  "call cae.analyze_step without project_id.")}
+            if foreign_setup:
+                return {"ok": False, "status": "error", "code": "project_has_other_setup",
+                        "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
+                        "message": (f"Project {project_id} carries a setup written outside cae.analyze_step "
+                                    f"(simulation/setup.yaml: {', '.join(foreign_setup)}), which would take "
+                                    "precedence over the material and loads given here."),
+                        "next": "Omit project_id to analyse this STEP in a new project."}
             reused_import = True
         stages: list[tuple[str, str, dict[str, Any]]] = [
             *([] if reused_import else [

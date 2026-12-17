@@ -163,9 +163,13 @@ material, fix, load, mesh_size_mm}` (approval) creates a project, imports the
 STEP, binds the setup in the same words as `cae.setup_static`, meshes, solves
 and returns the results, what it bound and the checks below. A refusal after
 the project exists (e.g. ambiguous words) comes back with the `project_id`;
-call it again with that `project_id` (the same STEP's import is reused unless
-the geometry changed since; another STEP is refused) or continue step by step from there. An unreadable `step_path` is refused before
-any project is created. Faster than writing your own gmsh + CalculiX script.
+call it again with that `project_id`, or continue step by step from there. The
+same STEP's import is reused only while it is still the meshed geometry, has
+real OCC topology and no other setup was written over it; otherwise the refusal
+says which (`project_has_other_geometry`, `no_real_topology`,
+`project_has_other_setup`) — follow it, usually by omitting `project_id`. An
+unreadable `step_path` is refused before any project is created. Faster than
+writing your own gmsh + CalculiX script.
 
 **Analysing — set up once, then one call per analysis.**
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
