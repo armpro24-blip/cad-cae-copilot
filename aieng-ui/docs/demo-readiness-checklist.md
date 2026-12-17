@@ -27,7 +27,7 @@ Run these in order. If any required check fails, stop and fix before demoing.
 cd /path/to/cad-cae-copilot\aieng-ui\backend
 python -m pytest -c NUL tests -o "python_files=test_api_*.py" -v
 ```
-**Expected:** ~170 passed, ~2–4 skipped (real-ccx smoke test when ccx absent; real-FreeCAD mesh integration when FreeCAD absent; other optional real-environment tests).
+**Expected:** 393 tests; all pass when CalculiX and build123d are installed. Without them, up to 2 are skipped: the real-ccx smoke test (no `ccx`) and the real-compile design-study run (no `build123d`). The FreeCAD mesh integration test was removed with the FreeCAD path (#580).
 
 ### 2.2 Vertical workflow benchmark (required)
 ```powershell
