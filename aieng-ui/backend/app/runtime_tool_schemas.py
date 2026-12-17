@@ -1910,7 +1910,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "Library material name (e.g. \"Al6061-T6\" — see aieng.list_materials), or "
                     "an explicit property object {name, youngs_modulus_pa (or youngs_modulus_mpa), "
                     "poisson_ratio, density_kg_m3, yield_strength_pa (or yield_strength_mpa)}. "
-                    "A dict with no modulus under these keys is refused (material_incomplete)."
+                    "The canonical {elastic: {youngs_modulus (MPa), poisson_ratio}} form is also read. "
+                    "A dict with no recognised modulus is refused (material_incomplete)."
                 ),
                 "type": ["string", "object"],
             },

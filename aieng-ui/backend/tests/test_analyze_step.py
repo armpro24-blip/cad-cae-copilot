@@ -214,3 +214,34 @@ def test_a_retry_reuses_the_import_and_a_bad_material_stops_before_meshing(
     refused = _handler(runtime)({**words, "step_path": str(other), "project_id": first["project_id"],
                                  "material": "Al6061-T6"}, {})
     assert refused["code"] == "project_has_other_geometry" and refused["stopped_at"] == "import"
+
+    # The same file is NOT reused when the package no longer is that import.
+    import json
+
+    def rewrite(change) -> None:
+        moved = package.with_suffix(".moved")
+        with zipfile.ZipFile(package) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                dst.writestr(info, change(info.filename, src.read(info.filename)))
+            if change("geometry/generated.step", None) is not None:
+                dst.writestr("geometry/generated.step", change("geometry/generated.step", None))
+        moved.replace(package)
+    original = package.read_bytes()
+
+    # 1. A CAD change since the import: the mesher would read generated.step, not this file.
+    rewrite(lambda name, data: b"ISO-10303-21; edited" if name == "geometry/generated.step" else data)
+    edited = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
+    assert edited["code"] == "project_has_other_geometry"
+
+    # 2. A placeholder topology left by a refused import: refused like the import guard.
+    package.write_bytes(original)
+
+    def to_mock(name, data):
+        if name != "geometry/topology_map.json":
+            return data
+        doc = json.loads(data)
+        doc["metadata"] = {**doc.get("metadata", {}), "extraction_backend": "mock", "real_step_parsing": False}
+        return json.dumps(doc).encode()
+    rewrite(lambda name, data: None if data is None else to_mock(name, data))
+    mock = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
+    assert mock["code"] == "no_real_topology" and mock["stopped_at"] == "import"

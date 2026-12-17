@@ -4418,9 +4418,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             project_id = _rt.invoke_tool("aieng.create_project", {"name": inp.get("name") or step.stem})["id"]
         # A retry after a refusal comes back with the same project and STEP. Its
         # import used to be refused ("package already exists"), so the one call
-        # could not be called twice (H-CCX round 6, kit 038). The same bytes are
-        # reused; a different file is refused, since overwriting would discard
-        # that project's runs.
+        # could not be called twice (H-CCX round 6, kit 038). The import is reused
+        # only when it is exactly what this call would produce and what the mesher
+        # will read: the same bytes, no later CAD build or edit (the mesher prefers
+        # those members over the import's own), and real OCC topology (a refused
+        # placeholder import must not slip past the guard below on a retry).
+        # Anything else is refused; overwriting would discard the project's runs.
         reused_import = False
         try:
             existing = resolve_project_path(
@@ -4428,18 +4431,33 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except HTTPException:            # unknown project: the import reports it as before
             existing = None
         if existing is not None and existing.is_file():
+            import json as _json
             import zipfile as _zf
+
+            from ..simulation_runner import GEOMETRY_STEP_MEMBERS
 
             with _zf.ZipFile(existing) as zf:
                 names = set(zf.namelist())
-                same = ("geometry/source.step" in names and "geometry/topology_map.json" in names
+                meshed = next((m for m in GEOMETRY_STEP_MEMBERS if m in names), None)
+                same = (meshed in ("geometry/normalized.step", "geometry/source.step")
+                        and "geometry/source.step" in names
                         and zf.read("geometry/source.step") == step.read_bytes())
+                topo_meta = (_json.loads(zf.read("geometry/topology_map.json")).get("metadata") or {}
+                             if "geometry/topology_map.json" in names else {})
             if not same:
                 return {"ok": False, "status": "error", "code": "project_has_other_geometry",
                         "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
-                        "message": (f"Project {project_id} already holds geometry that is not {step.name}; "
-                                    "importing over it would discard its runs."),
+                        "message": (f"Project {project_id} holds geometry other than {step.name} "
+                                    "(another file, or a CAD change since its import); importing over it "
+                                    "would discard its runs."),
                         "next": "Omit project_id to analyse this STEP in a new project."}
+            if topo_meta.get("extraction_backend") != "occ" or topo_meta.get("real_step_parsing") is not True:
+                return {"ok": False, "status": "error", "code": "no_real_topology",
+                        "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
+                        "message": (f"The earlier import of {step.name} in project {project_id} produced no "
+                                    "real B-Rep topology, so no face can be named."),
+                        "next": ("Repair the OCP / OpenCASCADE runtime in the backend environment, then "
+                                 "call cae.analyze_step without project_id.")}
             reused_import = True
         stages: list[tuple[str, str, dict[str, Any]]] = [
             *([] if reused_import else [
