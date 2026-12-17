@@ -4,15 +4,11 @@
 
 # CAD/CAE Copilot
 
-### 大多数 AI CAD 工具在出图那一刻就结束了。CAD/CAE Copilot 把工程规格变成真实、可编辑、可验证的 CAD —— 并让每个产物都可复现。
+### 让你的 AI Agent 建一个零件、算一下强度。你得到真实的 CAD、真实的 CalculiX 求解，以及一个会告诉你哪些数字不可信的结果。
 
-一个 AI 原生 CAD/CAE/CAX 工作台。支持 MCP 的 Agent 编写真实的
-build123d / OpenCASCADE 几何体,导出 STEP/STL/GLB,命名零件,
-暴露稳定拓扑指针,运行确定性评审,并可继续进入 CAE —— 全部保存在
-一个可复现的 `.aieng` 包中。
-
-**你需要自带 MCP 客户端**(如 Claude Code、Codex、Copilot、Cursor),
-它自带模型访问权限。aieng 后端本身无需 API 密钥。
+一个 MCP 服务器：Claude Code、Codex、Cursor 或 Copilot 通过它用
+build123d / OpenCASCADE 建模、用 gmsh 划分网格、用 CalculiX 求解。模型访问由你的
+Agent 自带，工作台本身无需 API 密钥。
 
 <a href="docs/assets/images/hero.webp">
   <img src="docs/assets/images/hero.webp" width="100%" alt="使用 aieng 建模并检验的工业电机安装夹具全规格模型">
@@ -38,123 +34,77 @@ build123d / OpenCASCADE 几何体,导出 STEP/STL/GLB,命名零件,
 
 </div>
 
-## 一眼看懂
+## 有什么不同
 
-CAD/CAE Copilot 让支持 MCP 的 Agent 把工程规格转成可复现的 CAD/CAE 包。
-
-- **输入:** 明确的机械规格、尺寸、约束和后续修改。
-- **CAD 内核:** 真实 build123d / OpenCASCADE 几何体,不是假渲染器。
-- **输出:** STEP、STL、GLB、生成源码、缩略图、拓扑映射和 `.aieng` 包。
-- **可编辑性:** 命名零件、可编辑参数,以及拓扑映射成功时稳定的 `@face:*`
-  指针。
-- **验证:** 确定性 critique、几何检查、设计规则断言和 diff-aware edits。
-- **CAE 路径:** 材料、载荷、约束、网格、求解器 artifacts 和证据与 CAD 模型
-  放在一起。
-- **Agent 模型:** 你自带 MCP 客户端和模型访问权限;后端本身不需要 API key。
+- **真实几何，真实求解器。** Agent 编写 build123d 代码，导出带命名零件和可编辑
+  尺寸的 STEP/STL/GLB。分析用 gmsh 网格、由 CalculiX 求解。在一个 STEP 悬臂梁上，
+  一次调用的分析与梁理论相差在 5 % 以内；装有 CalculiX 时由回归测试检查。
+- **每个数字都说明可信到什么程度。** 每个结果都带可信度等级。尖锐内凹角处或
+  固定面上的峰值应力会被标为不可引用。网格过粗、早于最近一次修改、或求解器
+  根本没有运行的结果会被降级。
+- **同事可以复查的记录。** 用工程语言写的设置、它绑定到的面、每一次网格与求解、
+  以及每次修改前后的对比，都保存在同一个 `.aieng` 包里。
 
 ```text
-engineering spec
-  -> MCP agent
-  -> build123d / OpenCASCADE CAD
-  -> named parts + topology pointers
-  -> critique / CAE setup / solver evidence
-  -> reproducible .aieng package
+你：    建一个 120 x 80 x 6 mm 的铝支架，带 25 mm 加强筋。底面用螺栓固定，
+        在加强筋顶面加 500 N，告诉我峰值应力。
+Agent： 建模 -> 绑定 "bottom" 和 "rib_main top" -> 划网格 -> CalculiX 求解
+        -> 给出位移和应力及其可信度，并指出峰值位于加强筋根部的尖角，
+           加密网格只会让它继续升高。
 ```
-
-## 这是什么? —— 架构与信息流
-
-一张图说清:一份自然语言工程规格,经由**你自己的 MCP Agent** 端到端驱动,变成
-经过优化、验证的 CAD/CAE,并完整保存在一个可复现的 `.aieng` 包中。
-
-<a href="docs/cad_cae_copilot_architecture_information_flow.png">
-  <img src="docs/cad_cae_copilot_architecture_information_flow.png" width="100%" alt="CAD/CAE Copilot 系统架构与信息流:用户需求 → Agent(规划/推理)→ MCP 工具层 → CAD 建模 → CAE 设置与仿真 → 结果评估 → 闭环优化,带人类在环的信任/审批层与 .aieng 工程包"/>
-</a>
-
-**用户需求 → Agent(规划与推理)→ MCP 工具层 → CAD 建模与编辑 → CAE 设置与仿真
-→ 结果评估 → 闭环优化。** 人类在环的**信任与审批**层把关每一次变更,每个结果都标注
-一个**可信度等级**,所有产物都落入自描述的 `.aieng` 包 —— 让任何支持 MCP 的 Agent
-都能设计、分析、优化并交付经过验证、可复现的 CAD/CAE 方案。
-
-## 定量基准测试
-
-项目在 [`aieng/benchmarks/datasets/analytical_fea`](aieng/benchmarks/datasets/analytical_fea)
-中包含机器可读的解析 FEA 基准语料。它会构建可运行的 `.aieng` 案例,
-将求解器指标与有文档说明的闭式参考解进行比较,并输出
-`aieng.benchmark.analytical_fea.scorecard` JSON 产物。该测试报告的是
-"在容差内与参考一致";它不是认证,也不是生产安全声明。
-
-```bash
-cd aieng
-python -m aieng.benchmarks.analytical_fea --out analytical_fea_scorecard.json
-```
-
-CI 会运行解析基准语料测试,以便语料/参考漂移和 scorecard 回归能尽早失败。
 
 ## 快速开始
 
-三种入口 —— 任选其一,几分钟即可开始建模。
+你需要 Docker，以及一个自带模型访问权限的 MCP 客户端（Claude Code、Codex、
+Cursor、Copilot……）。
 
-> **开始前:** 你需要自带 MCP 客户端(Claude Code、OpenAI Codex、GitHub
-> Copilot、Cursor……),它自带模型访问权限。aieng 后端本身无需 API 密钥 ——
-> 你的 Agent 通过 MCP 连接它,并用自己的工具驱动工作台。
-
-第一次尝试,**Docker(选项 1)最稳妥** —— 它固定了 build123d / OpenCASCADE /
-CalculiX 整套依赖,你的机器上无需编译任何东西。本地开发安装更适合你打算
-改代码时使用。
-
-### 选项 1:Docker 一体化(推荐的本地方案)
-
-将后端、构建好的查看器、MCP HTTP 服务器、build123d / OpenCASCADE 依赖
-和 CalculiX 打包到一个容器中。
-
-**快速开始 —— 拉取已发布镜像(无需本地构建):**
+**1. 启动工作台。** 一个镜像里包含 CAD 内核、网格划分器、CalculiX 和查看器。
 
 ```bash
-docker pull ghcr.io/armpro24-blip/aieng-workbench:latest
 docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data ghcr.io/armpro24-blip/aieng-workbench:latest
 ```
 
-如需让 Agent 引导首次启动,请把
-[one-prompt setup](docs/one-prompt-agent-setup.md) 粘贴到支持 MCP 的客户端中。
-它会先检查 Docker、后端健康、MCP endpoint、onboarding 调用和审批入口,
-再进入可选的 CAD smoke。
-
-alpha 镜像会在 Docker smoke 通过后从 `main` 发布到 GHCR
-(`latest` + 不可变的 `sha-<commit>` 标签)。这是 alpha 范围能力,
-不是生产认证。
-
-**首次安装？** 推荐使用[主仓库安装版本](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)，其中已内置 CAD/CAE 指南。下方保留的预发布标签早于该打包修复。
-
-**发布版本:** 当前预发布为
-[`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4)。
-分发渠道是 Git tag 加 GHCR 镜像 —— **不计划发布到 PyPI**,所以下面的 Git 形式
-就是正式安装路径,不是临时替代。只想运行 MCP 服务器、不克隆仓库
-(Python 3.11+,固定到发布 tag):
+**2. 连接你的 Agent。** 在 Claude Code 中：
 
 ```bash
-uvx \
-  --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.4#subdirectory=aieng-ui/backend" \
-  --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.4#subdirectory=aieng" \
-  aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+claude mcp add --transport sse aieng-workbench http://localhost:8765/sse
 ```
 
-### 首次成功运行后应该看到什么
+其他客户端添加一个地址为 `http://localhost:8765/sse` 的 SSE 服务器；各客户端的配置
+文件见 [MCP 设置](aieng-ui/backend/MCP_SETUP.md)。
 
-第一次 CAD smoke 成功后,你应该能验证:
+**3. 打开查看器** <http://localhost:8000/app/>。模型建好后会显示在这里；运行求解器
+或修改项目的步骤也在这里请你批准。
 
-- 工作台查看器中出现生成的模型,
-- STEP/STL/GLB 或 preview artifacts 已写入,
-- 生成源码和元数据保存在项目包中,
-- 当模型暴露这些信息时,能看到命名零件和可编辑参数,
-- 当拓扑映射成功时,能看到稳定的 `@face:*` 引用,
-- 确定性 critique 或几何检查会如实报告发现,
-- `.aieng` 包中包含可复现 artifacts 和 provenance。
+**4. 提一个需求。** 例如：
 
-CAE setup、mesh generation 和 solver execution 是单独的审批门步骤。
-readiness 或 preflight 报告不代表 solver 已经运行。
+```text
+建一个 200 x 20 x 10 mm 的铝悬臂梁，一端固定，另一端向下施加 100 N，
+告诉我端部挠度。
+```
 
-**贡献者路径 —— 从源码本地构建**(Docker Compose 或手动方式,用于开发镜像
-或运行未合并分支):
+如果 Agent 连不上工作台，把 [one-prompt setup](docs/one-prompt-agent-setup.md)
+粘贴给它。它会检查 Docker、MCP 端点和审批模式，并报告缺了什么。
+
+镜像在 Docker smoke 测试通过后从 `main` 发布（`latest` 加不可变的 `sha-<commit>`
+标签）。目前是 alpha 版本。
+
+<details>
+<summary>不用 Docker：从 Git 安装 MCP 服务器</summary>
+
+分发渠道是 Git 仓库加 GHCR 镜像，不计划发布到 PyPI。在
+[主仓库安装版本](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)
+安装两个包（Python 3.11+）。CalculiX 需要单独安装，见
+[MCP 设置](aieng-ui/backend/MCP_SETUP.md)。最新的预发布标签
+[`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4)
+早于内置 Agent 指南。
+
+</details>
+
+<details>
+<summary>贡献者：从源码构建</summary>
+
+在本地构建镜像（用于未合并的分支或镜像改动）：
 
 ```bash
 docker compose up -d
@@ -163,13 +113,7 @@ docker build -t aieng/workbench:local .
 docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data aieng/workbench:local
 ```
 
-在 http://localhost:8000/app/ 打开查看器,将支持 MCP-over-HTTP 的客户端指向
-`http://localhost:8765/sse`。项目和 `.aieng` 包保存在 `aieng-data` 卷中。
-容器默认启用 `AIENG_MCP_MANAGED_APPROVAL=1`,受控 CAD/CAE 工具通过工作台 UI 呈现。
-
-### 选项 2:本地开发者安装
-
-适合你打算改代码时使用。前提条件:一个**恰好命名为 `aieng311`** 的 conda
+或者直接运行服务。前提条件:一个**恰好命名为 `aieng311`** 的 conda
 环境(Python ≥ 3.11)并安装了 **build123d** —— MCP 配置和运行脚本假设此名称。
 `build123d` / OpenCASCADE(OCP)的安装在某些平台上可能很慢或失败;若如此,
 请优先使用上面的 Docker 路径。
@@ -202,6 +146,37 @@ cd aieng-ui/backend && python -m pytest    # 后端测试套件
 ```
 
 </details>
+
+</details>
+
+## 这是什么? —— 架构与信息流
+
+一张图说清:一份自然语言工程规格,经由**你自己的 MCP Agent** 端到端驱动,变成
+经过优化、验证的 CAD/CAE,并完整保存在一个可复现的 `.aieng` 包中。
+
+<a href="docs/cad_cae_copilot_architecture_information_flow.png">
+  <img src="docs/cad_cae_copilot_architecture_information_flow.png" width="100%" alt="CAD/CAE Copilot 系统架构与信息流:用户需求 → Agent(规划/推理)→ MCP 工具层 → CAD 建模 → CAE 设置与仿真 → 结果评估 → 闭环优化,带人类在环的信任/审批层与 .aieng 工程包"/>
+</a>
+
+**用户需求 → Agent(规划与推理)→ MCP 工具层 → CAD 建模与编辑 → CAE 设置与仿真
+→ 结果评估 → 闭环优化。** 人类在环的**信任与审批**层把关每一次变更,每个结果都标注
+一个**可信度等级**,所有产物都落入自描述的 `.aieng` 包 —— 让任何支持 MCP 的 Agent
+都能设计、分析、优化并交付经过验证、可复现的 CAD/CAE 方案。
+
+## 定量基准测试
+
+项目在 [`aieng/benchmarks/datasets/analytical_fea`](aieng/benchmarks/datasets/analytical_fea)
+中包含机器可读的解析 FEA 基准语料。它会构建可运行的 `.aieng` 案例,
+将求解器指标与有文档说明的闭式参考解进行比较,并输出
+`aieng.benchmark.analytical_fea.scorecard` JSON 产物。该测试报告的是
+"在容差内与参考一致";它不是认证,也不是生产安全声明。
+
+```bash
+cd aieng
+python -m aieng.benchmarks.analytical_fea --out analytical_fea_scorecard.json
+```
+
+CI 会运行解析基准语料测试,以便语料/参考漂移和 scorecard 回归能尽早失败。
 
 ## 从规格到经过验证的 CAD
 

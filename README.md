@@ -4,15 +4,11 @@
 
 # CAD/CAE Copilot
 
-### Most AI CAD tools stop when a picture appears. CAD/CAE Copilot turns an engineering spec into real, editable, verifiable CAD — and keeps every artifact reproducible.
+### Ask your AI agent for a part and a stress check. You get real CAD, a real CalculiX solve, and a result that says when its own numbers should not be trusted.
 
-An AI-native CAD/CAE/CAX workbench. An MCP-capable agent writes real
-build123d / OpenCASCADE geometry, exports STEP/STL/GLB, names the parts,
-exposes stable topology pointers, runs a deterministic critique, and can
-continue into CAE — all preserved in one reproducible `.aieng` package.
-
-**You bring your own MCP client** (e.g. Claude Code, Codex, Copilot, Cursor),
-which carries its own model access. The aieng backend itself needs no API key.
+An MCP server that lets Claude Code, Codex, Cursor or Copilot model parts in
+build123d / OpenCASCADE, mesh them with gmsh and solve them with CalculiX. Your
+agent brings its own model access; the workbench needs no API key.
 
 <a href="docs/assets/images/hero.webp">
   <img src="docs/assets/images/hero.webp" width="100%" alt="A fully specified industrial motor mounting fixture modeled and inspected with aieng"/>
@@ -38,33 +34,130 @@ which carries its own model access. The aieng backend itself needs no API key.
 
 </div>
 
-## At a glance
+## Why it is different
 
-CAD/CAE Copilot lets an MCP-capable agent turn an engineering specification into
-a reproducible CAD/CAE package.
-
-- **Input:** explicit mechanical specs, dimensions, constraints, and follow-up
-  edits.
-- **CAD kernel:** real build123d / OpenCASCADE geometry, not a mock renderer.
-- **Outputs:** STEP, STL, GLB, generated source, thumbnails, topology maps, and
-  `.aieng` packages.
-- **Editability:** named parts, editable parameters, and stable `@face:*`
-  pointers when topology mapping succeeds.
-- **Verification:** deterministic critique, geometry checks, design-rule
-  assertions, and diff-aware edits.
-- **CAE path:** material, loads, constraints, mesh, solver artifacts, and
-  evidence are kept beside the CAD model.
-- **Agent model:** bring your own MCP client and model access; the backend
-  itself does not require an API key.
+- **Real geometry, a real solver.** The agent writes build123d code that
+  exports STEP/STL/GLB with named parts and editable dimensions. The analysis
+  is a gmsh mesh solved by CalculiX. On a STEP cantilever, the one-call
+  analysis matches beam theory within 5 % in a regression test that runs
+  wherever CalculiX is installed.
+- **Every number says how far to trust it.** Each result carries a
+  credibility tier. A peak stress at a sharp re-entrant corner or on a clamped
+  face is marked as not quotable. A result from a too-coarse mesh, from before
+  the last edit, or from a solver that never ran is downgraded.
+- **A record a colleague can review.** The setup in plain words, the faces it
+  bound, every mesh and solver run, and the before/after of each edit stay in
+  one `.aieng` package.
 
 ```text
-engineering spec
-  -> MCP agent
-  -> build123d / OpenCASCADE CAD
-  -> named parts + topology pointers
-  -> critique / CAE setup / solver evidence
-  -> reproducible .aieng package
+You:    Model a 120 x 80 x 6 mm aluminium bracket with a 25 mm rib. Bolt the
+        bottom down, put 500 N on the rib top and tell me the peak stress.
+Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
+        in CalculiX -> reports displacement and stress with their credibility,
+        and flags that the peak sits at the sharp rib root, where refining the
+        mesh would only raise it.
 ```
+
+## Quick start
+
+You need Docker and an MCP client with its own model access (Claude Code,
+Codex, Cursor, Copilot, …).
+
+**1. Start the workbench.** One image holds the CAD kernel, the mesher,
+CalculiX and the viewer.
+
+```bash
+docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data ghcr.io/armpro24-blip/aieng-workbench:latest
+```
+
+**2. Connect your agent.** In Claude Code:
+
+```bash
+claude mcp add --transport sse aieng-workbench http://localhost:8765/sse
+```
+
+Other clients take an SSE server at `http://localhost:8765/sse`; see
+[MCP setup](aieng-ui/backend/MCP_SETUP.md) for their config files.
+
+**3. Open the viewer** at <http://localhost:8000/app/>. Models appear there as
+they are built, and the steps that run the solver or change a project ask for
+your approval there.
+
+**4. Ask for something.** For example:
+
+```text
+Model a 200 x 20 x 10 mm aluminium cantilever, fix one end, put 100 N
+downwards on the other and tell me the tip deflection.
+```
+
+If the agent cannot reach the workbench, paste the
+[one-prompt setup](docs/one-prompt-agent-setup.md) into it. It checks Docker,
+the MCP endpoint and the approval mode, and reports what is missing.
+
+The image is published from `main` after the Docker smoke test passes
+(`latest` plus an immutable `sha-<commit>` tag). It is an alpha release.
+
+<details>
+<summary>Without Docker: install the MCP server from Git</summary>
+
+Distribution is the Git repository plus the GHCR image; PyPI publication is
+not planned. Install both packages at the
+[monorepo install pin](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)
+(Python 3.11+). CalculiX is a separate install; see
+[MCP setup](aieng-ui/backend/MCP_SETUP.md). The latest tagged pre-release is
+[`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4),
+which predates the bundled agent guide.
+
+</details>
+
+<details>
+<summary>For contributors: build from source</summary>
+
+Build the image locally (for an unmerged branch or image changes):
+
+```bash
+docker compose up -d
+# or:
+docker build -t aieng/workbench:local .
+docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data aieng/workbench:local
+```
+
+Or run the services directly. Prerequisite: a conda env named
+**exactly `aieng311`** (Python ≥ 3.11) with **build123d** — the MCP configs
+and run scripts assume this name. The `build123d` / OpenCASCADE (OCP) install
+can be slow or fail on some platforms; if it does, prefer the Docker path
+above.
+
+```bash
+conda create -n aieng311 python=3.11 -y
+conda activate aieng311
+pip install build123d
+cd aieng-ui/backend && pip install -e .
+```
+
+Then start both services in one terminal (Ctrl+C stops both):
+
+```bash
+make dev                  # macOS / Linux / WSL
+.\dev.ps1                 # Windows PowerShell
+python scripts/dev.py     # cross-platform fallback
+```
+
+Backend → FastAPI on `http://127.0.0.1:8000`; frontend → Vite on
+`http://localhost:5173`. Custom ports: `BACKEND_PORT=8080 FRONTEND_PORT=3000 make dev`.
+
+<details>
+<summary>Start services individually / run tests</summary>
+
+```bash
+make backend     # or: cd aieng-ui/backend && uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+make frontend    # or: cd aieng-ui/frontend && npm install && npm run dev
+cd aieng-ui/backend && python -m pytest    # backend test suite
+```
+
+</details>
+
+</details>
 
 ## What is this? — architecture & information flow
 
@@ -100,123 +193,6 @@ python -m aieng.benchmarks.analytical_fea --out analytical_fea_scorecard.json
 
 CI runs the analytical benchmark corpus tests so corpus/reference drift and
 scorecard regressions fail fast.
-
-## Quick start
-
-Three ways in — pick one and you're modeling in minutes.
-
-> **Before you start:** you need your own MCP client (Claude Code, OpenAI
-> Codex, GitHub Copilot, Cursor, …) with its own model access. The aieng
-> backend itself needs no API key — your agent connects to it over MCP and
-> drives the workbench through its own harness.
-
-For a first try, **Docker (Option 1) is the most reliable** — it pins the
-build123d / OpenCASCADE / CalculiX stack so nothing has to compile on your
-machine. The local dev install is best once you intend to hack on the code.
-
-### Option 1: Docker all-in-one (recommended local package)
-
-Packages the backend, built viewer, MCP HTTP server, build123d / OpenCASCADE
-dependencies, and CalculiX into one container.
-
-**Quick start — pull the published image (no local build):**
-
-```bash
-docker pull ghcr.io/armpro24-blip/aieng-workbench:latest
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data ghcr.io/armpro24-blip/aieng-workbench:latest
-```
-
-For an agent-guided first run, paste the
-[one-prompt setup](docs/one-prompt-agent-setup.md) into your MCP-capable client.
-It checks Docker, backend health, MCP endpoint visibility, onboarding calls, and
-approval-surface readiness before any optional CAD smoke.
-
-The alpha image is published to GHCR from `main` after the Docker smoke passes
-(`latest` + an immutable `sha-<commit>` tag). Alpha-scoped, not
-production-certified.
-
-**New installation?** Use the [monorepo install pin](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin) for self-contained CAD/CAE guides. The release tag below predates the guide packaging fix.
-
-**Releases:** the current pre-release is
-[`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4).
-Distribution is the Git tag plus the GHCR image — **PyPI publication is not
-planned**, so the Git form below is the install path, not a stopgap. To run just
-the MCP server without cloning (Python 3.11+, pinned to the release tag):
-
-```bash
-uvx \
-  --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.4#subdirectory=aieng-ui/backend" \
-  --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.4#subdirectory=aieng" \
-  aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
-```
-
-### What a successful first run looks like
-
-After the first successful CAD smoke, you should be able to verify:
-
-- the workbench viewer shows a generated model,
-- STEP/STL/GLB or preview artifacts were written,
-- generated source and metadata are preserved in the project package,
-- named parts and editable parameters are present when the model exposes them,
-- stable topology references such as `@face:*` are available when topology
-  mapping succeeds,
-- deterministic critique or geometry checks report findings honestly,
-- and the `.aieng` package contains reproducible artifacts and provenance.
-
-CAE setup, mesh generation, and solver execution are separate approval-gated
-steps. A readiness or preflight report does not mean the solver has run.
-
-**Contributor path — build locally from source** (Docker Compose or manual,
-for developing the image or running an unmerged branch):
-
-```bash
-docker compose up -d
-# or:
-docker build -t aieng/workbench:local .
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data aieng/workbench:local
-```
-
-Open the viewer at http://localhost:8000/app/ and point an MCP-over-HTTP client
-at `http://localhost:8765/sse`. Projects and `.aieng` packages persist in the
-`aieng-data` volume. The container enables `AIENG_MCP_MANAGED_APPROVAL=1` by
-default, so approval-gated CAD/CAE tools surface through the workbench UI.
-
-### Option 2: Local developer install
-
-Best when you intend to modify the code. Prerequisite: a conda env named
-**exactly `aieng311`** (Python ≥ 3.11) with **build123d** — the MCP configs
-and run scripts assume this name. The `build123d` / OpenCASCADE (OCP) install
-can be slow or fail on some platforms; if it does, prefer the Docker path
-above.
-
-```bash
-conda create -n aieng311 python=3.11 -y
-conda activate aieng311
-pip install build123d
-cd aieng-ui/backend && pip install -e .
-```
-
-Then start both services in one terminal (Ctrl+C stops both):
-
-```bash
-make dev                  # macOS / Linux / WSL
-.\dev.ps1                 # Windows PowerShell
-python scripts/dev.py     # cross-platform fallback
-```
-
-Backend → FastAPI on `http://127.0.0.1:8000`; frontend → Vite on
-`http://localhost:5173`. Custom ports: `BACKEND_PORT=8080 FRONTEND_PORT=3000 make dev`.
-
-<details>
-<summary>Start services individually / run tests</summary>
-
-```bash
-make backend     # or: cd aieng-ui/backend && uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-make frontend    # or: cd aieng-ui/frontend && npm install && npm run dev
-cd aieng-ui/backend && python -m pytest    # backend test suite
-```
-
-</details>
 
 ## From specification to verified CAD
 
