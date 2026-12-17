@@ -88,5 +88,5 @@ Useful regression commands:
 
 ```bash
 python -m pytest aieng-ui/backend/tests/test_backend_logging.py -q
-python -m pytest aieng-ui/backend/tests/test_api.py -q -k "traversal or forbidden_path or secret or api_key"
+python -m pytest aieng-ui/backend/tests/test_api_*.py -q -k "traversal or forbidden_path or secret or api_key"
 ```

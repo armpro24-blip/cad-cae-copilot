@@ -55,7 +55,7 @@ A Skill (e.g. for Claude Code / Codex) will teach the LLM:
 
 ## Vertical CAE Workflow Sequence
 
-The canonical agent-run CAE lifecycle, demonstrated end-to-end in `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end`.
+The canonical agent-run CAE lifecycle, demonstrated end-to-end in `aieng-ui/backend/tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end`.
 
 ```text
 1. Read preprocessing summary
@@ -156,7 +156,7 @@ Honesty checklist before answering:
 
 ## Reference
 
-- **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end` — full 4-step vertical flow with mocked ccx, FRD extraction, and honest limitations enforcement.
+- **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end` — full 4-step vertical flow with mocked ccx, FRD extraction, and honest limitations enforcement.
 - **Runtime docs**: [`runtime_and_agents.md`](runtime_and_agents.md) — REST API, event model, approval gates.
 - **Current component ownership**: [`architecture/active_paths.md`](architecture/active_paths.md).
 - **Historical architecture and boundaries**: [`system_architecture.md`](_archive/system_architecture.md), [`repo_boundaries.md`](_archive/repo_boundaries.md).

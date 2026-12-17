@@ -72,7 +72,7 @@ python -m pytest tests\test_api.py::test_cae_generate_mesh_real_freecad_integrat
 ```powershell
 cd aieng-ui\backend
 $env:AIENG_TEST_REAL_FREECAD = "1"
-python -m pytest tests\test_api.py -v -k "cae_generate_mesh"
+python -m pytest tests\test_api_*.py -v -k "cae_generate_mesh"
 ```
 
 Expected output when FreeCAD is available:

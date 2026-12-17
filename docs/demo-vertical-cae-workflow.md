@@ -40,17 +40,17 @@ The canonical demo is a single pytest benchmark that exercises the full vertical
 
 ```bash
 cd aieng-ui/backend
-python -m pytest tests/test_api.py::test_vertical_cae_workflow_end_to_end -v
+python -m pytest tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end -v
 ```
 
 Expected output:
 ```
-test_api.py::test_vertical_cae_workflow_end_to_end PASSED
+test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end PASSED
 ```
 
 ### What the test does (line-by-line)
 
-See `aieng-ui/backend/tests/test_api.py` lines 3033–3187.
+See `test_vertical_cae_workflow_end_to_end` in `aieng-ui/backend/tests/test_api_result_fields_and_package.py`.
 
 | Step | Runtime tool | What happens |
 |------|--------------|--------------|
@@ -208,7 +208,7 @@ Read `solver_run.json` for execution metadata, `computed_metrics.json` for scala
 
 ## References
 
-- **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end`
+- **Phase 22 benchmark**: `aieng-ui/backend/tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end`
 - **Agent workflow pattern**: [`aieng-agent-workflow.md`](aieng-agent-workflow.md)
 - **Current MCP setup**: [`aieng-ui/backend/MCP_SETUP.md`](../aieng-ui/backend/MCP_SETUP.md)
 - **Runtime docs**: [`runtime_and_agents.md`](runtime_and_agents.md)

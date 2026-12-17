@@ -80,7 +80,7 @@ One command from the `aieng-ui` backend directory:
 
 ```powershell
 cd /path/to/cad-cae-copilot\aieng-ui\backend
-python -m pytest -c NUL tests/test_api.py::test_run_solver_real_ccx_skipped_if_unavailable -v
+python -m pytest -c NUL tests/test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable -v
 ```
 
 ### Expected success signal
@@ -88,13 +88,13 @@ python -m pytest -c NUL tests/test_api.py::test_run_solver_real_ccx_skipped_if_u
 If `ccx` is **available**:
 
 ```
-tests\test_api.py::test_run_solver_real_ccx_skipped_if_unavailable PASSED
+tests\test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable PASSED
 ```
 
 If `ccx` is **not available**, the test skips cleanly:
 
 ```
-tests\test_api.py::test_run_solver_real_ccx_skipped_if_unavailable SKIPPED
+tests\test_api_result_fields_and_package.py::test_run_solver_real_ccx_skipped_if_unavailable SKIPPED
 ```
 
 The skip is intentional — CI environments without CalculiX remain green.
@@ -218,7 +218,7 @@ is an explicit, separate workflow that requires a deliberate
 claim-update step.
 
 This boundary is verified by `test_evidence_claim_contract_after_cae_run`
-in `aieng-ui/backend/tests/test_api.py`.
+in `aieng-ui/backend/tests/test_api_*.py`.
 
 ---
 

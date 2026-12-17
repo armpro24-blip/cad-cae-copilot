@@ -12,7 +12,7 @@ features are introduced.
 - `docs/aieng-agent-workflow.md`
 - `docs/demo-vertical-cae-workflow.md`
 - `aieng-ui/docs/quickstart-vertical-cae-demo.md`
-- `aieng-ui/backend/tests/test_api.py::test_vertical_cae_workflow_end_to_end`
+- `aieng-ui/backend/tests/test_api_result_fields_and_package.py::test_vertical_cae_workflow_end_to_end`
 
 ## Acceptance checklist
 
