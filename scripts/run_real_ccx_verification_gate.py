@@ -76,6 +76,13 @@ TARGETS: dict[str, PytestTarget] = {
         label="Acceptance: edit -> re-solve -> compare -> export",
         args=("aieng-ui/backend/tests/test_acceptance_edit_resolve_compare.py", "-q"),
     ),
+    # The README's accuracy claim: a STEP cantilever analysed in one call
+    # (cae.analyze_step) lands within 5 % of beam theory, and its peak at the
+    # clamp is reported as singular.
+    "one-call": PytestTarget(
+        label="One-call STEP analysis vs beam theory",
+        args=("aieng-ui/backend/tests/test_analyze_step.py", "-q"),
+    ),
     "cross-validation": PytestTarget(
         label="Independent scikit-fem C3D10/FRD and topology/traction cross-validation",
         # xunit1 retains record_property measurements without xunit2 warnings.

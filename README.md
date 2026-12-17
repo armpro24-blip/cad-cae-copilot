@@ -39,8 +39,8 @@ agent brings its own model access; the workbench needs no API key.
 - **Real geometry, a real solver.** The agent writes build123d code that
   exports STEP/STL/GLB with named parts and editable dimensions. The analysis
   is a gmsh mesh solved by CalculiX. On a STEP cantilever, the one-call
-  analysis matches beam theory within 5 % in a regression test that runs
-  wherever CalculiX is installed.
+  analysis matches beam theory within 5 %, checked by the real-CalculiX CI
+  gate.
 - **Every number says how far to trust it.** Each result carries a
   credibility tier. A peak stress at a sharp re-entrant corner or on a clamped
   face is marked as not quotable. A result from a too-coarse mesh, from before
