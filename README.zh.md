@@ -38,7 +38,7 @@ Agent 自带，工作台本身无需 API 密钥。
 
 - **真实几何，真实求解器。** Agent 编写 build123d 代码，导出带命名零件和可编辑
   尺寸的 STEP/STL/GLB。分析用 gmsh 网格、由 CalculiX 求解。在一个 STEP 悬臂梁上，
-  一次调用的分析与梁理论相差在 5 % 以内，并由 CI 测试持续检查。
+  一次调用的分析与梁理论相差在 5 % 以内；装有 CalculiX 时由回归测试检查。
 - **每个数字都说明可信到什么程度。** 每个结果都带可信度等级。尖锐内凹角处或
   固定面上的峰值应力会被标为不可引用。网格过粗、早于最近一次修改、或求解器
   根本没有运行的结果会被降级。
@@ -84,7 +84,7 @@ claude mcp add --transport sse aieng-workbench http://localhost:8765/sse
 ```
 
 如果 Agent 连不上工作台，把 [one-prompt setup](docs/one-prompt-agent-setup.md)
-粘贴给它。它会检查 Docker、MCP 端点和审批入口，并报告缺了什么。
+粘贴给它。它会检查 Docker、MCP 端点和审批模式，并报告缺了什么。
 
 镜像在 Docker smoke 测试通过后从 `main` 发布（`latest` 加不可变的 `sha-<commit>`
 标签）。目前是 alpha 版本。

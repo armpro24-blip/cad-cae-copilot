@@ -39,7 +39,8 @@ agent brings its own model access; the workbench needs no API key.
 - **Real geometry, a real solver.** The agent writes build123d code that
   exports STEP/STL/GLB with named parts and editable dimensions. The analysis
   is a gmsh mesh solved by CalculiX. On a STEP cantilever, the one-call
-  analysis matches beam theory within 5 %, and a CI test keeps it there.
+  analysis matches beam theory within 5 % in a regression test that runs
+  wherever CalculiX is installed.
 - **Every number says how far to trust it.** Each result carries a
   credibility tier. A peak stress at a sharp re-entrant corner or on a clamped
   face is marked as not quotable. A result from a too-coarse mesh, from before
@@ -91,7 +92,7 @@ downwards on the other and tell me the tip deflection.
 
 If the agent cannot reach the workbench, paste the
 [one-prompt setup](docs/one-prompt-agent-setup.md) into it. It checks Docker,
-the MCP endpoint and the approval surface, and reports what is missing.
+the MCP endpoint and the approval mode, and reports what is missing.
 
 The image is published from `main` after the Docker smoke test passes
 (`latest` plus an immutable `sha-<commit>` tag). It is an alpha release.
