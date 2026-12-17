@@ -1,0 +1,2058 @@
+"""cae.prepare_solver_run preflight and the solver path."""
+
+import json
+import shutil
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import yaml
+from fastapi.testclient import TestClient
+
+from app.main import app, create_app, default_project, project_dir, save_project
+from app.runtime_tool_registry import _resolve_ccx_cmd, _split_ccx_cmd
+
+from _api_support import (
+    _execute_run_solver,
+    _make_patch_settings,
+    _make_preflight_package,
+    _make_test_frd,
+)
+
+
+# ---------------------------------------------------------------------------
+# cae.prepare_solver_run (Phase 20B)
+# ---------------------------------------------------------------------------
+
+def test_prepare_solver_run_reports_missing_artifacts(tmp_path: Path) -> None:
+    """cae.prepare_solver_run honestly reports missing mesh, settings, load case, and input deck."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-missing"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    # Package with nothing — no mesh, no solver settings, no load case, no input deck
+    _make_preflight_package(pkg_path, mesh=False, solver_settings=False, load_case=False, input_deck=False)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id},
+    })
+    assert resp.status_code == 200
+    run = resp.json()
+    assert run["status"] == "completed"
+    result = run["tool_results"][0]["output"]
+
+    assert result["ok"] is True
+    assert result["ready_to_run"] is False
+
+    # Receipt is additive and describes the non-mutating preflight outcome.
+    receipt = result.get("receipt")
+    assert receipt is not None
+    assert receipt["format"] == "aieng.operation_receipt.v0"
+    assert receipt["operation"] == "cae.prepare_solver_run"
+    assert receipt["status"] == "warning"
+    assert receipt["mutated"] is False
+    assert receipt["approval_required"] is True
+    assert receipt["approval_used"] is None
+
+    # Standardized next_actions are exposed alongside the legacy recommended_next_calls.
+    assert "next_actions" in result
+    assert isinstance(result["next_actions"], list)
+    assert "recommended_next_calls" in result
+    run_action = next(a for a in result["next_actions"] if a["tool"] == "cae.run_solver")
+    assert run_action["available_now"] is False
+    assert run_action["blocked_reason"]
+    assert run_action["runs_solver"] is True
+    assert "id" in run_action
+    assert "label" in run_action
+    assert "priority" in run_action
+
+    preflight = result["preflight"]
+    assert preflight["has_mesh"] is False
+    assert preflight["has_solver_settings"] is False
+    assert preflight["has_load_case"] is False
+    assert preflight["has_input_deck"] is False
+    assert len(preflight["missing_items"]) >= 4
+
+
+def _hide_calculix(monkeypatch) -> None:
+    """Make every ccx discovery route come up empty, so "solver unavailable" is real.
+
+    The resolver tries AIENG_CCX_CMD, a sibling conda env (CONDA_* hints) and
+    PATH; a configured dev machine or the real-ccx lane satisfies at least one.
+    """
+    for var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT", "AIENG_CCX_CMD"):
+        monkeypatch.delenv(var, raising=False)
+    real_which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which",
+        lambda name, *a, **k: None if "ccx" in str(name).lower() else real_which(name, *a, **k),
+    )
+
+
+def test_prepare_solver_run_blocked_reason_codes_are_stable(tmp_path: Path, monkeypatch) -> None:
+    """cae.prepare_solver_run exposes stable blocked_reason_codes and preserves prose fields."""
+    # ccx resolution auto-discovers a sibling conda env, so a configured dev
+    # machine really does have a solver. Clear the conda hints to assert the
+    # 'solver unavailable' preflight deterministically — and the explicit
+    # override, which the real-ccx lane exports for the whole run.
+    _hide_calculix(monkeypatch)
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-codes"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path, mesh=False, solver_settings=False, load_case=False, input_deck=False)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value=None):
+        resp = client.post("/api/runtime/runs", json={
+            "message": "prepare solver run",
+            "project_id": project_id,
+            "tool_input": {"project_id": project_id},
+        })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["ready_to_run"] is False
+
+    # Top-level codes mirror the preflight blockers.
+    codes = set(result["blocked_reason_codes"])
+    assert "missing_mesh" in codes
+    assert "missing_analysis_type" in codes
+    assert "missing_solver" in codes
+    assert "missing_loads" in codes
+    assert "deck_not_prepared" in codes
+    assert "solver_unavailable" in codes
+    detail_codes = {item["code"] for item in result["blocked_reason_code_details"]}
+    assert codes == detail_codes
+    assert result["preflight"]["blocked_reason_code_details"] == result["blocked_reason_code_details"]
+    assert any(
+        item["code"] == "solver_unavailable" and "AIENG_CCX_CMD" in item["recommended_action"]
+        for item in result["blocked_reason_code_details"]
+    )
+
+    # The blocked cae.run_solver action carries approval + technical codes.
+    run_action = next(a for a in result["next_actions"] if a["tool"] == "cae.run_solver")
+    assert run_action["available_now"] is False
+    action_codes = set(run_action["blocked_reason_codes"])
+    assert "approval_required" in action_codes
+    assert "missing_mesh" in action_codes
+    assert "deck_not_prepared" in action_codes
+    assert {item["code"] for item in run_action["blocked_reason_code_details"]} == action_codes
+
+    # Human-readable fields are still present.
+    assert run_action["blocked_reason"]
+    assert result["preflight"]["missing_items"]
+
+
+def test_prepare_solver_run_next_actions_resolve_blocker_codes(tmp_path: Path, monkeypatch) -> None:
+    """Repair recommendations identify which stable blocked_reason_codes they address."""
+    # ccx resolution auto-discovers a sibling conda env, so a configured dev
+    # machine really does have a solver. Clear the conda hints to assert the
+    # 'solver unavailable' preflight deterministically — and the explicit
+    # override, which the real-ccx lane exports for the whole run.
+    _hide_calculix(monkeypatch)
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-code-remediation"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path, mesh=False, solver_settings=False, load_case=False, input_deck=False)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value=None):
+        resp = client.post("/api/runtime/runs", json={
+            "message": "prepare solver run",
+            "project_id": project_id,
+            "tool_input": {"project_id": project_id, "run_id": "run_001", "load_case_id": "load_case_001"},
+        })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    actions = result["next_actions"]
+
+    mesh_action = next(a for a in actions if a["tool"] == "cae.write_mesh_handoff")
+    settings_action = next(
+        a for a in actions
+        if a["tool"] == "cae.apply_setup_patch"
+        and "simulation/solver_settings.json" in json.dumps(a["input"])
+    )
+    deck_action = next(a for a in actions if a["tool"] == "cae.generate_solver_input")
+    solver_env_action = next(a for a in actions if a["tool"] == "")
+
+    assert mesh_action["resolves_blocked_reason_codes"] == ["missing_mesh"]
+    assert mesh_action["resolves_blocked_reason_code_details"][0]["label"] == "Missing mesh"
+    assert set(settings_action["resolves_blocked_reason_codes"]) == {"missing_analysis_type", "missing_solver"}
+    assert deck_action["resolves_blocked_reason_codes"] == ["deck_not_prepared"]
+    assert solver_env_action["resolves_blocked_reason_codes"] == ["solver_unavailable"]
+    assert solver_env_action["resolves_blocked_reason_code_details"][0]["recommended_action"]
+    assert set(result["blocked_reason_codes"]) >= {
+        "missing_mesh",
+        "missing_analysis_type",
+        "missing_solver",
+        "deck_not_prepared",
+        "solver_unavailable",
+    }
+
+
+def test_prepare_solver_run_accepts_legacy_top_level_mesh(tmp_path: Path) -> None:
+    """Back-compat: legacy packages with simulation/mesh.inp still satisfy mesh readiness."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-legacy-mesh"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path, mesh=False, solver_settings=True, load_case=True, input_deck=True)
+    with zipfile.ZipFile(pkg_path, "a", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("simulation/mesh.inp", "*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D4, ELSET=EALL\n")
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["ccx"], "found")):
+        resp = client.post("/api/runtime/runs", json={
+            "message": "prepare solver run",
+            "project_id": project_id,
+            "tool_input": {"project_id": project_id},
+        })
+
+    assert resp.status_code == 200
+    preflight = resp.json()["tool_results"][0]["output"]["preflight"]
+    assert preflight["has_mesh"] is True
+    assert preflight["mesh_artifact_path"] == "simulation/mesh.inp"
+
+
+def test_prepare_solver_run_ready_to_run_false_when_ccx_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """cae.prepare_solver_run returns ready_to_run=false when ccx is unavailable.
+
+    Nulling shutil.which is not enough on a dev machine: resolution also
+    auto-discovers ccx in a sibling conda env, so the conda hints must be
+    cleared for this to be a genuine "no ccx anywhere" simulation.
+    """
+    from unittest.mock import patch
+
+    for _var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
+        monkeypatch.delenv(_var, raising=False)
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-noccx"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    # Package with all artifacts present except ccx
+    _make_preflight_package(pkg_path, mesh=True, solver_settings=True, load_case=True, input_deck=True)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    # Patch shutil.which to simulate ccx not found
+    with patch("app.main.shutil.which", return_value=None):
+        resp = client.post("/api/runtime/runs", json={
+            "message": "prepare solver run",
+            "project_id": project_id,
+            "tool_input": {"project_id": project_id},
+        })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["ready_to_run"] is False
+    assert result["preflight"]["ccx_available"] is False
+    assert any("ccx" in item.lower() for item in result["preflight"]["missing_items"])
+
+
+def test_prepare_solver_run_planned_artifacts_include_frd_and_summaries(tmp_path: Path) -> None:
+    """planned_artifacts include FRD, computed_metrics, and result summaries when requested."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-artifacts"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {
+            "project_id": project_id,
+            "run_id": "run_001",
+            "extract_results": True,
+            "refresh_summary": True,
+        },
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+
+    paths = [a["path"] for a in result["planned_artifacts"]]
+    assert any("result.frd" in p for p in paths)
+    assert any("computed_metrics.json" in p for p in paths)
+    assert any("result_summary.json" in p for p in paths)
+    assert any("evidence_index.json" in p for p in paths)
+    assert any("postprocessing_summary.md" in p for p in paths)
+
+
+def test_prepare_solver_run_always_has_approval_and_no_execution(tmp_path: Path) -> None:
+    """requires_approval is always true and solver_execution_performed is always false."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-contracts"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["requires_approval"] is True
+    assert result["solver_execution_performed"] is False
+    assert any("No solver execution" in w for w in result["warnings"])
+
+
+def test_prepare_solver_run_tool_registered_in_introspection(tmp_path: Path) -> None:
+    """cae.prepare_solver_run appears in /api/runtime/tools introspection."""
+    from app.main import create_app
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    resp = client.get("/api/runtime/tools")
+    assert resp.status_code == 200
+    tools = resp.json()
+    names = [t["name"] for t in tools]
+    assert "cae.prepare_solver_run" in names
+
+
+def test_prepare_solver_run_no_solver_subprocess(tmp_path: Path) -> None:
+    """cae.prepare_solver_run never invokes a subprocess (no solver execution)."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-nosub"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    mock_run = MagicMock()
+    with patch("subprocess.run", mock_run), patch("subprocess.Popen", MagicMock()):
+        resp = client.post("/api/runtime/runs", json={
+            "message": "prepare solver run",
+            "project_id": project_id,
+            "tool_input": {"project_id": project_id},
+        })
+
+    assert resp.status_code == 200
+    mock_run.assert_not_called()
+
+
+def test_prepare_solver_run_recommended_next_calls(tmp_path: Path, monkeypatch) -> None:
+    """cae.prepare_solver_run returns actionable next-call recommendations for missing artifacts."""
+    # ccx resolution auto-discovers a sibling conda env, so a configured dev
+    # machine really does have a solver. Clear the conda hints to assert the
+    # 'solver unavailable' preflight deterministically — and the explicit
+    # override, which the real-ccx lane exports for the whole run.
+    _hide_calculix(monkeypatch)
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-recs"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(
+        pkg_path,
+        mesh=False,
+        solver_settings=False,
+        load_case=False,
+        input_deck=False,
+    )
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id, "run_id": "run_001", "load_case_id": "load_case_001"},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert "recommended_next_calls" in result
+
+    recs = result["recommended_next_calls"]
+    tools = [r["tool"] for r in recs]
+    assert "cae.write_mesh_handoff" in tools
+    assert "cae.apply_setup_patch" in tools
+    assert "cae.generate_solver_input" in tools
+
+    # ccx is unavailable in this environment, so a non-tool environment action is present
+    env_recs = [r for r in recs if r.get("tool") is None]
+    assert env_recs
+    assert any("ccx" in r["action"].lower() or "calculix" in r["action"].lower() for r in env_recs)
+
+    # Solver run is NOT recommended until everything is present
+    assert "cae.run_solver" not in tools
+
+
+def test_prepare_solver_run_recommends_run_solver_when_ready(tmp_path: Path) -> None:
+    """When all artifacts are present and ccx is available, the final recommendation is cae.run_solver."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-ready"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_preflight_package(pkg_path, mesh=True, solver_settings=True, load_case=True, input_deck=True)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+        resp = client.post("/api/runtime/runs", json={
+            "message": "prepare solver run",
+            "project_id": project_id,
+            "tool_input": {"project_id": project_id, "run_id": "run_001", "load_case_id": "load_case_001"},
+        })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["ready_to_run"] is True
+
+    run_recs = [r for r in result["recommended_next_calls"] if r.get("tool") == "cae.run_solver"]
+    assert len(run_recs) == 1
+    assert run_recs[0].get("requires_approval") is True
+    assert run_recs[0]["input"]["input_deck_path"] == "simulation/runs/run_001/solver_input.inp"
+
+
+def test_prepare_solver_run_partial_readiness_recommends_only_missing_items(tmp_path: Path) -> None:
+    """Partial readiness produces targeted recommendations for exactly the missing items."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-partial"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    # Mesh + load case present; solver settings + input deck missing.
+    _make_preflight_package(pkg_path, mesh=True, solver_settings=False, load_case=True, input_deck=False)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id, "run_id": "run_001", "load_case_id": "load_case_001"},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["ready_to_run"] is False
+
+    preflight = result["preflight"]
+    assert preflight["has_mesh"] is True
+    assert preflight["has_solver_settings"] is False
+    assert preflight["has_load_case"] is True
+    assert preflight["has_input_deck"] is False
+
+    recs = result["recommended_next_calls"]
+    tools = [r["tool"] for r in recs]
+    assert "cae.write_mesh_handoff" not in tools
+    assert "cae.apply_setup_patch" in tools
+    assert "cae.generate_solver_input" in tools
+    assert "cae.run_solver" not in tools
+
+
+def _make_ai_preprocessing_package(pkg_path: Path) -> None:
+    """Create a minimal .aieng package usable by ai_preprocessing tests."""
+    pkg_path.parent.mkdir(parents=True, exist_ok=True)
+    topology: dict[str, Any] = {
+        "format_version": "0.1",
+        "entities": [
+            {"id": "body_001", "type": "solid", "bounding_box": [0.0, 0.0, 0.0, 100.0, 50.0, 10.0]},
+            {"id": "face_001", "type": "face", "surface_type": "plane", "area": 5000.0, "normal": [0.0, 0.0, -1.0], "bounding_box": [0.0, 0.0, 0.0, 100.0, 50.0, 0.0], "body_id": "body_001"},
+            {"id": "face_002", "type": "face", "surface_type": "plane", "area": 5000.0, "normal": [0.0, 0.0, 1.0], "bounding_box": [0.0, 0.0, 10.0, 100.0, 50.0, 10.0], "body_id": "body_001"},
+        ],
+    }
+    feature_graph: dict[str, Any] = {
+        "features": [
+            {"id": "feat_base_001", "type": "base_plate", "name": "Main plate", "geometry_refs": {"faces": ["face_001", "face_002"]}, "parameters": {"length_mm": 100.0, "width_mm": 50.0, "thickness_mm": 10.0}},
+        ]
+    }
+    with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps({"schema_version": "0.1"}))
+        zf.writestr("geometry/topology_map.json", json.dumps(topology))
+        zf.writestr("graph/feature_graph.json", json.dumps(feature_graph))
+
+
+def test_runtime_tool_ai_preprocessing_run_writes_setup(tmp_path: Path) -> None:
+    """ai_preprocessing.run_ai_preprocessing can be invoked directly and writes the CAE setup."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("ai-preprocessing-runtime"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "model.aieng"
+    _make_ai_preprocessing_package(pkg_path)
+    project["aieng_file"] = "model.aieng"
+    save_project(settings, project)
+
+    mock_response = {
+        "material": "Al6061-T6",
+        "material_reason": "typical bracket material",
+        "boundary_conditions": [
+            {"id": "bc_001", "target_feature_id": "feat_base_001", "target_face_ids": ["face_001"], "target_description": "Bottom face", "type": "fixed", "reason": "fixed base"},
+        ],
+        "loads": [
+            {"id": "load_001", "target_feature_id": "feat_base_001", "target_face_ids": ["face_002"], "target_description": "Top face", "type": "force", "value_n": 500.0, "direction": [0.0, 0.0, -1.0], "reason": "downward load"},
+        ],
+        "mesh": {"target_size_mm": 2.5, "refinement_note": "", "reason": "medium"},
+        "analysis_type": "static_structural",
+        "assumptions": [],
+        "warnings": [],
+    }
+
+    with patch("app.ai_preprocessing.call_claude_for_fea_setup", return_value=mock_response):
+        resp = client.post("/api/agent/invoke-tool", json={
+            "tool": "ai_preprocessing.run_ai_preprocessing",
+            "input": {
+                "project_id": project_id,
+                "task_description": "Plate fixed on bottom, 500 N downward on top",
+            },
+        })
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["tool"] == "ai_preprocessing.run_ai_preprocessing"
+    assert "simulation/setup.yaml" in data["written_artifacts"]
+    assert "simulation/cae_mapping.json" in data["written_artifacts"]
+
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        setup = yaml.safe_load(zf.read("simulation/setup.yaml"))
+        assert setup["material_name"] == "Al6061-T6"
+        mapping = json.loads(zf.read("simulation/cae_mapping.json"))
+        assert mapping["ai_generated"] is True
+
+
+def test_prepare_solver_run_stale_topology_recommends_ai_preprocessing(tmp_path: Path) -> None:
+    """When CAE face references are stale, cae.prepare_solver_run recommends ai_preprocessing.run_ai_preprocessing."""
+    from app import blocked_reason_codes as _blocked_reason_codes
+    from app.main import create_app, default_project, project_dir, save_project
+    from app.project_io import compute_topology_hash
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    topology: dict[str, Any] = {
+        "format_version": "0.1",
+        "entities": [
+            {"id": "body_001", "type": "solid", "bounding_box": [0.0, 0.0, 0.0, 100.0, 50.0, 10.0]},
+            {"id": "face_001", "type": "face", "surface_type": "plane", "area": 5000.0, "normal": [0.0, 0.0, -1.0], "bounding_box": [0.0, 0.0, 0.0, 100.0, 50.0, 0.0], "body_id": "body_001"},
+            {"id": "face_002", "type": "face", "surface_type": "plane", "area": 5000.0, "normal": [0.0, 0.0, 1.0], "bounding_box": [0.0, 0.0, 10.0, 100.0, 50.0, 10.0], "body_id": "body_001"},
+        ],
+    }
+    stale_hash = "deadbeef"
+    current_hash = compute_topology_hash(topology)
+    assert stale_hash != current_hash
+
+    project = save_project(settings, default_project("preflight-stale-topology"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_canonical_cae_package(
+        pkg_path,
+        mesh=True,
+        solver_settings=True,
+        topology=topology,
+        setup_yaml={
+            "topology_hash": stale_hash,
+            "loads": [{"id": "load_001", "type": "force", "target_feature": "feat_top", "value": 500.0}],
+            "boundary_conditions": [{"id": "bc_001", "type": "fixed", "target_feature": "feat_base"}],
+        },
+        cae_mapping={
+            "topology_hash": stale_hash,
+            "mappings": [
+                {"cae_entity": "LOAD_TOP", "maps_to": {"feature_id": "feat_top", "role": "load_application"}, "face_ids": ["face_002"]},
+                {"cae_entity": "FIXED_BASE", "maps_to": {"feature_id": "feat_base", "role": "fixed_support"}, "face_ids": ["face_001"]},
+            ],
+        },
+        input_deck=True,
+    )
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id, "run_id": "run_001", "load_case_id": "load_case_001"},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["preflight"]["topology_references_valid"] is False
+
+    recs = result["recommended_next_calls"]
+    ai_rec = next((r for r in recs if r.get("tool") == "ai_preprocessing.run_ai_preprocessing"), None)
+    assert ai_rec is not None, "expected ai_preprocessing.run_ai_preprocessing recommendation for stale topology"
+    assert ai_rec["input"]["project_id"] == project_id
+    assert _blocked_reason_codes.STALE_TOPOLOGY_REFERENCE in ai_rec.get("resolves_blocked_reason_codes", [])
+
+
+def test_prepare_solver_run_external_input_deck_bypasses_package_deck_check(tmp_path: Path) -> None:
+    """An externally-supplied input_deck_path satisfies the input deck check even when the package has no deck."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-external-deck"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    # Everything present except the in-package input deck.
+    _make_preflight_package(pkg_path, mesh=True, solver_settings=True, load_case=True, input_deck=False)
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    external_deck = tmp_path / "external_solver_input.inp"
+    external_deck.write_text("** external CalculiX deck\n", encoding="utf-8")
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {
+            "project_id": project_id,
+            "run_id": "run_001",
+            "load_case_id": "load_case_001",
+            "input_deck_path": str(external_deck),
+        },
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["preflight"]["has_input_deck"] is True
+
+    # Missing items should no longer mention the input deck.
+    missing_items = result["preflight"]["missing_items"]
+    assert not any("solver_input.inp" in item for item in missing_items)
+
+
+def _make_canonical_cae_package(
+    pkg_path: Path,
+    *,
+    mesh: bool = True,
+    solver_settings: bool = True,
+    setup_yaml: dict[str, Any] | None = None,
+    cae_mapping: dict[str, Any] | None = None,
+    parsed_loads: dict[str, Any] | None = None,
+    parsed_bcs: dict[str, Any] | None = None,
+    topology: dict[str, Any] | None = None,
+    input_deck: bool = False,
+    run_id: str = "run_001",
+    load_case_id: str = "load_case_001",
+) -> None:
+    """Build a .aieng package using canonical CAE setup sources."""
+    pkg_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps({"model_id": "canonical-cae-test", "resources": {}}))
+        if topology:
+            zf.writestr("geometry/topology_map.json", json.dumps(topology))
+        if mesh:
+            zf.writestr("simulation/mesh/mesh.inp", "*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D4, ELSET=EALL\n")
+            zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({"elements": 10, "nodes": 5}))
+        if solver_settings:
+            zf.writestr("simulation/solver_settings.json", json.dumps({"solver": "CalculiX", "analysis_type": "linear_static"}))
+        if setup_yaml is not None:
+            zf.writestr("simulation/setup.yaml", yaml.dump(setup_yaml))
+        if cae_mapping is not None:
+            zf.writestr("simulation/cae_mapping.json", json.dumps(cae_mapping))
+        if parsed_loads is not None:
+            zf.writestr("simulation/cae_imports/parsed_loads.json", json.dumps(parsed_loads))
+        if parsed_bcs is not None:
+            zf.writestr("simulation/cae_imports/parsed_boundary_conditions.json", json.dumps(parsed_bcs))
+        if input_deck:
+            zf.writestr(f"simulation/runs/{run_id}/solver_input.inp", "** CalculiX input deck placeholder\n")
+
+
+def test_prepare_solver_run_detects_setup_yaml_loads_and_constraints(tmp_path: Path) -> None:
+    """cae.prepare_solver_run treats simulation/setup.yaml loads/BCs as a valid load case."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-setup-yaml"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_canonical_cae_package(
+        pkg_path,
+        setup_yaml={
+            "loads": [{"id": "load_001", "type": "force", "target_feature": "top", "value": 500.0}],
+            "boundary_conditions": [{"id": "bc_001", "type": "fixed", "target_feature": "base"}],
+        },
+        cae_mapping={
+            "mappings": [
+                {"cae_entity": "top_nset", "maps_to": {"feature_id": "top"}, "face_ids": ["face_001"]},
+                {"cae_entity": "base_nset", "maps_to": {"feature_id": "base"}, "face_ids": ["face_002"]},
+            ]
+        },
+        topology={"entities": [
+            {"id": "face_001", "type": "face", "bounding_box": [0, 0, 10, 10, 10, 10]},
+            {"id": "face_002", "type": "face", "bounding_box": [0, 0, 0, 10, 10, 0]},
+        ]},
+    )
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    preflight = result["preflight"]
+    assert preflight["has_load_case"] is True
+    assert preflight["has_setup_yaml"] is True
+    assert preflight["has_legacy_load_case"] is False
+    assert preflight["nset_binding_valid"] is True
+    assert "simulation/setup.yaml" not in " ".join(preflight["missing_items"])
+    assert "loads/boundary_conditions" not in " ".join(preflight["missing_items"])
+
+
+def test_prepare_solver_run_detects_parsed_loads_and_bcs(tmp_path: Path) -> None:
+    """cae.prepare_solver_run treats simulation/cae_imports/parsed_*.json as valid load cases."""
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-parsed"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_canonical_cae_package(
+        pkg_path,
+        parsed_loads={"loads": [{"id": "load_001", "type": "force", "target": "top_nset", "dof": 2, "value": 500.0}]},
+        parsed_bcs={"boundary_conditions": [{"id": "bc_001", "type": "fixed", "target": "base_nset"}]},
+        cae_mapping={
+            "mappings": [
+                {"cae_entity": "top_nset", "maps_to": {"feature_id": "top"}, "face_ids": ["face_001"]},
+                {"cae_entity": "base_nset", "maps_to": {"feature_id": "base"}, "face_ids": ["face_002"]},
+            ]
+        },
+        topology={"entities": [
+            {"id": "face_001", "type": "face", "bounding_box": [0, 0, 10, 10, 10, 10]},
+            {"id": "face_002", "type": "face", "bounding_box": [0, 0, 0, 10, 10, 0]},
+        ]},
+    )
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    preflight = result["preflight"]
+    assert preflight["has_load_case"] is True
+    assert preflight["has_parsed_loads"] is True
+    assert preflight["has_parsed_bcs"] is True
+    assert preflight["nset_binding_valid"] is True
+
+
+def test_prepare_solver_run_blocks_empty_and_undefined_nsets(tmp_path: Path) -> None:
+    """cae.prepare_solver_run rejects setups whose loads/BCs map to empty or undefined NSETs."""
+    from app import blocked_reason_codes as _blocked_reason_codes
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("preflight-empty-nset"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "preflight.aieng"
+    _make_canonical_cae_package(
+        pkg_path,
+        setup_yaml={
+            "loads": [{"id": "load_001", "type": "force", "target_feature": "top", "value": 500.0}],
+            "boundary_conditions": [{"id": "bc_001", "type": "fixed", "target_feature": "base"}],
+        },
+        cae_mapping={
+            "mappings": [
+                # top is defined but has no face_ids -> empty NSET
+                {"cae_entity": "top_nset", "maps_to": {"feature_id": "top"}, "face_ids": []},
+                # base is referenced but not defined at all
+            ]
+        },
+        topology={"entities": [{"id": "face_001", "type": "face", "bounding_box": [0, 0, 0, 1, 1, 0]}]},
+    )
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run",
+        "project_id": project_id,
+        "tool_input": {"project_id": project_id},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["ready_to_run"] is False
+    preflight = result["preflight"]
+    assert preflight["has_load_case"] is True
+    assert preflight["nset_binding_valid"] is False
+    nset_val = preflight["nset_validation"]
+    assert "top_nset" in nset_val["empty_nsets"]
+    assert "base" in nset_val["unmapped_features"]
+    assert _blocked_reason_codes.NSET_BINDING_INVALID in preflight["blocked_reason_codes"]
+
+
+def test_run_solver_rejects_path_traversal(tmp_path: Path) -> None:
+    """cae.run_solver rejects input_deck_path containing '..'."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-traversal"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/../secret.inp",
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is False
+    assert result["code"] == "forbidden_path"
+    assert result["solver_execution_performed"] is False
+
+
+def test_run_solver_rejects_non_inp(tmp_path: Path) -> None:
+    """cae.run_solver rejects input_deck_path that does not end with .inp."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-noninp"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.txt",
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is False
+    assert result["code"] == "invalid_input_deck"
+    assert result["solver_execution_performed"] is False
+
+
+def test_run_solver_ccx_unavailable_returns_error(tmp_path: Path, monkeypatch) -> None:
+    """cae.run_solver returns a clear error when ccx is unavailable.
+
+    Conda hints are cleared as well as PATH: auto-discovery would otherwise find
+    a real calculix env on a configured developer machine.
+    """
+    from unittest.mock import patch
+
+    for _var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
+        monkeypatch.delenv(_var, raising=False)
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-noccx"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value=None):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is False
+    assert result["code"] == "solver_not_found"
+    assert result["solver_execution_performed"] is False
+    assert "ccx" in result["message"].lower()
+    receipt = result.get("receipt")
+    assert receipt is not None
+    assert receipt["operation"] == "cae.run_solver"
+    assert receipt["status"] == "error"
+    assert receipt["mutated"] is False
+    assert receipt["approval_required"] is True
+    assert receipt["approval_used"] is None
+    assert receipt["next_actions"] == []
+
+
+def test_run_solver_uses_aieng_ccx_cmd_env_var(tmp_path: Path, monkeypatch) -> None:
+    """cae.run_solver uses AIENG_CCX_CMD when set, bypassing PATH lookup."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    monkeypatch.setenv("AIENG_CCX_CMD", "conda run -n calculix-env ccx")
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-ccx-cmd"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/conda"), \
+         patch("subprocess.run", side_effect=fake_run) as mock_run:
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["solver_execution_performed"] is True
+    assert result["return_code"] == 0
+
+    assert len(mock_run.call_args_list) == 1
+    args, kwargs = mock_run.call_args_list[0]
+    # The launcher is substituted with its RESOLVED absolute path; the rest of
+    # the operator-supplied argv is preserved verbatim. Resolving up front makes
+    # the launch immune to later PATH mutation — gmsh corrupts the child PATH,
+    # so a bare name re-resolved at CreateProcess time fails once a run has
+    # meshed first (sizing sweep / run_simulation_pipeline).
+    assert args[0] == ["/fake/conda", "run", "-n", "calculix-env", "ccx", "solver_input"]
+    assert kwargs.get("shell") is False
+    # An explicit environment must be handed to the solver for the same reason.
+    assert isinstance(kwargs.get("env"), dict) and kwargs["env"]
+
+
+def test_split_ccx_cmd_preserves_windows_paths() -> None:
+    """Windows command parsing preserves backslashes and removes wrapping quotes."""
+    command = r'"C:\Program Files\CalculiX\ccx.exe" --solver-option'
+
+    assert _split_ccx_cmd(command, platform="nt") == [
+        r"C:\Program Files\CalculiX\ccx.exe",
+        "--solver-option",
+    ]
+
+
+def test_resolve_ccx_command_auto_discovers_conda_env_ccx(monkeypatch, tmp_path) -> None:
+    """With AIENG_CCX_CMD unset and ccx not on PATH, a sibling conda env is found.
+
+    The documented install puts CalculiX in its OWN env (installing it into the
+    backend env downgrades OpenSSL), so ccx is never on the backend's PATH.
+    Requiring the operator to hand-write AIENG_CCX_CMD in the exact shell that
+    launches uvicorn is easy to forget and silently disables every solver path —
+    so the path is derived instead.
+    """
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    conda_root = tmp_path / "anaconda3"
+    env_ccx = conda_root / "envs" / "calculix-env" / "Library" / "bin" / "ccx.exe"
+    env_ccx.parent.mkdir(parents=True)
+    env_ccx.write_text("")
+    (conda_root / "envs" / "unrelated-env").mkdir(parents=True)
+    conda_exe = conda_root / "Scripts" / "conda.exe"
+    conda_exe.parent.mkdir(parents=True)
+    conda_exe.write_text("")
+
+    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
+    monkeypatch.setenv("CONDA_EXE", str(conda_exe))
+    # Local, platform-safe: patching global os.name makes pathlib build
+    # WindowsPath on Linux and crashes pytest itself.
+    monkeypatch.setattr("app.runtime_tool_registry._is_windows", lambda: True)
+    # nothing named ccx* on PATH; the conda launcher resolves
+    monkeypatch.setattr(
+        "app.runtime_tool_registry.shutil.which",
+        lambda n: str(conda_exe) if n.lower().startswith("conda") else None,
+    )
+
+    parts, reason = resolve_ccx_command()
+
+    assert parts == [str(conda_exe), "run", "-n", "calculix-env", "ccx"]
+    assert "auto-discovered" in reason and "calculix-env" in reason
+    assert "no AIENG_CCX_CMD needed" in reason
+
+
+def test_resolve_ccx_command_explicit_env_var_still_wins(monkeypatch, tmp_path) -> None:
+    """Auto-discovery is a pure fallback — an explicit AIENG_CCX_CMD is untouched."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    conda_root = tmp_path / "anaconda3"
+    env_ccx = conda_root / "envs" / "calculix-env" / "Library" / "bin" / "ccx.exe"
+    env_ccx.parent.mkdir(parents=True)
+    env_ccx.write_text("")
+    monkeypatch.setenv("CONDA_EXE", str(conda_root / "Scripts" / "conda.exe"))
+
+    abs_ccx = r"C:\tools\calculix\ccx.exe"
+    monkeypatch.setenv("AIENG_CCX_CMD", abs_ccx)
+    monkeypatch.setattr(
+        "app.runtime_tool_registry.shutil.which",
+        lambda n: n if n.endswith("ccx.exe") else None,
+    )
+
+    parts, reason = resolve_ccx_command()
+    assert parts == [abs_ccx]
+    assert "auto-discovered" not in reason
+
+
+def test_resolve_ccx_command_reports_honestly_when_nothing_is_installed(monkeypatch, tmp_path) -> None:
+    """No env var, no PATH hit, no conda env with ccx -> None plus actionable advice."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
+    # Clear every conda hint so discovery cannot reach the real machine's envs.
+    for var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("app.runtime_tool_registry.shutil.which", lambda _n: None)
+
+    parts, reason = resolve_ccx_command()
+    assert parts is None
+    assert "conda-forge calculix" in reason  # tells the operator what to install
+
+
+def test_resolve_ccx_command_absolute_path(monkeypatch) -> None:
+    """A non-conda absolute ccx path resolves directly and unchanged."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    abs_ccx = r"C:\tools\calculix\ccx.exe"  # not inside a conda env
+    monkeypatch.setenv("AIENG_CCX_CMD", abs_ccx)
+    monkeypatch.setattr("shutil.which", lambda n: n if n.endswith("ccx.exe") else None)
+
+    parts, reason = resolve_ccx_command()
+    assert parts == [abs_ccx]
+    assert "path" in reason.lower()
+
+
+def test_resolve_ccx_command_conda_env_exe_autorewrites_to_conda_run(monkeypatch) -> None:
+    """A bare conda-env ccx.exe (set as AIENG_CCX_CMD) auto-rewrites to the
+    conda-run launcher on Windows — avoids the 0xC0000005 DLL-load crash."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    # Local, platform-safe: patching global os.name makes pathlib build
+    # WindowsPath on Linux and crashes pytest itself.
+    monkeypatch.setattr("app.runtime_tool_registry._is_windows", lambda: True)
+    abs_ccx = r"C:\anaconda3\envs\calculix-env\Library\bin\ccx.exe"
+    conda_exe = r"C:\anaconda3\Scripts\conda.exe"
+    monkeypatch.setenv("AIENG_CCX_CMD", abs_ccx)
+    monkeypatch.setenv("CONDA_EXE", conda_exe)
+    monkeypatch.setattr("shutil.which", lambda n: abs_ccx if n.endswith("ccx.exe") else None)
+    monkeypatch.setattr("os.path.exists", lambda p: p in {conda_exe, abs_ccx})
+
+    parts, reason = resolve_ccx_command()
+    assert parts == [conda_exe, "run", "-n", "calculix-env", "ccx"]
+    assert "conda" in reason.lower()
+
+
+def test_resolve_ccx_command_conda_env_exe_kept_when_conda_unresolvable(monkeypatch) -> None:
+    """If no conda launcher resolves, a conda-env ccx path is kept as-is (honest
+    fallback — the crash hint then guides the operator)."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    # Local, platform-safe: patching global os.name makes pathlib build
+    # WindowsPath on Linux and crashes pytest itself.
+    monkeypatch.setattr("app.runtime_tool_registry._is_windows", lambda: True)
+    abs_ccx = r"C:\anaconda3\envs\calculix-env\Library\bin\ccx.exe"
+    monkeypatch.setenv("AIENG_CCX_CMD", abs_ccx)
+    monkeypatch.delenv("CONDA_EXE", raising=False)
+    monkeypatch.delenv("MAMBA_EXE", raising=False)
+    monkeypatch.setattr("shutil.which", lambda n: abs_ccx if n.endswith("ccx.exe") else None)
+
+    parts, reason = resolve_ccx_command()
+    assert parts == [abs_ccx]
+
+
+def test_resolve_ccx_command_conda_env_exe_via_path_discovery(monkeypatch) -> None:
+    """With AIENG_CCX_CMD unset, a conda-env ccx discovered on PATH also rewrites
+    to conda-run (the env-var-unset failure mode)."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    # Local, platform-safe: patching global os.name makes pathlib build
+    # WindowsPath on Linux and crashes pytest itself.
+    monkeypatch.setattr("app.runtime_tool_registry._is_windows", lambda: True)
+    env_ccx = r"C:\anaconda3\envs\calculix-env\Library\bin\ccx.exe"
+    conda_exe = r"C:\anaconda3\Scripts\conda.exe"
+    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
+    monkeypatch.setenv("CONDA_EXE", conda_exe)
+    monkeypatch.setattr("shutil.which", lambda n: env_ccx if n == "ccx" else None)
+    monkeypatch.setattr("os.path.exists", lambda p: p == conda_exe)
+
+    parts, reason = resolve_ccx_command()
+    assert parts == [conda_exe, "run", "-n", "calculix-env", "ccx"]
+
+
+def test_resolve_ccx_command_conda_run_via_conda_exe(monkeypatch) -> None:
+    """`conda run ... ccx` resolves when CONDA_EXE points at a real conda exe,
+    even though bare `conda` is not on PATH (the Windows failure mode)."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    conda_exe = r"C:\anaconda3\Scripts\conda.exe"
+    monkeypatch.setenv("AIENG_CCX_CMD", "conda run -n calculix-env ccx")
+    monkeypatch.setenv("CONDA_EXE", conda_exe)
+    monkeypatch.setattr("shutil.which", lambda n: None)  # nothing resolvable on PATH
+    monkeypatch.setattr("os.path.exists", lambda p: p == conda_exe)
+
+    parts, reason = resolve_ccx_command()
+    assert parts == [conda_exe, "run", "-n", "calculix-env", "ccx"]
+    assert "conda" in reason
+
+
+def test_resolve_ccx_command_conda_unresolvable_explains_why(monkeypatch) -> None:
+    """When the conda launcher cannot be resolved, the reason says so (not a
+    generic 'unavailable') so the operator knows to use the absolute path."""
+    from app.runtime_tool_registry import resolve_ccx_command, _resolve_ccx_cmd
+
+    monkeypatch.setenv("AIENG_CCX_CMD", "conda run -n calculix-env ccx")
+    monkeypatch.delenv("CONDA_EXE", raising=False)
+    monkeypatch.delenv("MAMBA_EXE", raising=False)
+    monkeypatch.setattr("shutil.which", lambda n: None)
+
+    parts, reason = resolve_ccx_command()
+    assert parts is None
+    assert "conda" in reason and "not resolvable" in reason.lower()
+    assert _resolve_ccx_cmd() is None  # back-compat wrapper
+
+
+def test_resolve_ccx_command_path_fallback_and_unset(monkeypatch) -> None:
+    """With AIENG_CCX_CMD unset: resolve a bare ccx on PATH, else explain it's unset."""
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
+    # Isolate from the developer machine's conda envs: with the env var unset,
+    # resolution now falls back to auto-discovering ccx in a sibling conda env,
+    # which would otherwise make the "nothing found" half machine-dependent.
+    for var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("shutil.which", lambda n: "/usr/bin/ccx" if n == "ccx" else None)
+    parts, reason = resolve_ccx_command()
+    assert parts == ["/usr/bin/ccx"]
+    assert "ccx" in reason
+
+    monkeypatch.setattr("shutil.which", lambda n: None)
+    parts, reason = resolve_ccx_command()
+    assert parts is None
+    assert "not set" in reason.lower()
+
+
+def test_ccx_dll_crash_hint_detects_windows_access_violation() -> None:
+    """A bare ccx.exe that crashed on DLL load (NTSTATUS access violation, no
+    output, no FRD) yields a hint to use the env-activating conda-run form."""
+    from app.runtime_registry.cae import _ccx_dll_crash_hint
+
+    hint = _ccx_dll_crash_hint(3221225781, "", frd_exists=False)  # 0xC0000005
+    assert hint is not None and "conda run" in hint
+
+    # Not a crash: clean exit, a normal solver error (with output), or FRD present.
+    assert _ccx_dll_crash_hint(0, "", frd_exists=False) is None
+    assert _ccx_dll_crash_hint(201, " *ERROR in calinput", frd_exists=False) is None
+    assert _ccx_dll_crash_hint(1, "", frd_exists=False) is None  # small non-crash code
+    assert _ccx_dll_crash_hint(3221225781, "", frd_exists=True) is None
+    assert _ccx_dll_crash_hint(None, "", frd_exists=False) is None
+
+
+def test_audit_artifact_paths_normalizes_descriptor_dicts() -> None:
+    """changed_artifacts holds {path,kind,role} dicts; the audit log needs path
+    strings. _audit_artifact_paths must extract paths (not crash on .endswith)."""
+    from app.runtime_registry.cae import _audit_artifact_paths
+
+    artifacts = [
+        {"path": "simulation/runs/run_001/solver_run.json", "kind": "solver_run", "role": "artifact"},
+        {"path": "simulation/runs/run_001/outputs/result.frd", "kind": "result", "role": "artifact"},
+        "results/computed_metrics.json",  # tolerate a bare string too
+        {"kind": "no_path"},               # pathless descriptor is dropped
+    ]
+    paths = _audit_artifact_paths(artifacts)
+    assert paths == [
+        "simulation/runs/run_001/solver_run.json",
+        "simulation/runs/run_001/outputs/result.frd",
+        "results/computed_metrics.json",
+    ]
+    # The exact operation that crashed before: filtering evidence by suffix.
+    evidence = [p for p in paths if p.endswith("solver_run.json") or p.endswith(".frd")]
+    assert evidence == [
+        "simulation/runs/run_001/solver_run.json",
+        "simulation/runs/run_001/outputs/result.frd",
+    ]
+    assert _audit_artifact_paths([]) == []
+    assert _audit_artifact_paths(None) == []
+
+
+def test_runtime_capabilities_treats_malformed_ccx_cmd_as_unavailable(tmp_path: Path, monkeypatch) -> None:
+    """Malformed AIENG_CCX_CMD does not crash the capabilities endpoint."""
+    monkeypatch.setenv("AIENG_CCX_CMD", '"unterminated')
+
+    client = TestClient(create_app(_make_patch_settings(tmp_path)))
+    response = client.get("/api/runtime/capabilities")
+
+    assert response.status_code == 200
+    assert response.json()["environment"]["ccx_available"] is False
+
+
+def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> None:
+    """cae.run_solver invokes ccx with shell=False and writes solver_run.json + solver_log.txt."""
+    # The fake `which` result is the solver under test; an exported
+    # AIENG_CCX_CMD would take precedence over it.
+    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-success"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run) as mock_run:
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["solver_execution_performed"] is True
+    assert result["return_code"] == 0
+    assert result["status"] == "completed"
+
+    # Receipt is attached as additive metadata and preserves all original fields.
+    receipt = result.get("receipt")
+    assert receipt is not None
+    assert receipt["format"] == "aieng.operation_receipt.v0"
+    assert receipt["operation"] == "cae.run_solver"
+    assert receipt["status"] == "ok"
+    assert receipt["mutated"] is True
+    assert receipt["approval_required"] is True
+    assert receipt["approval_used"] is True
+    assert any(a["path"].endswith("result.frd") for a in receipt["artifacts_written"])
+    assert any(a["tool"] == "cae.extract_solver_results" for a in receipt["next_actions"])
+    extract_action = next(a for a in receipt["next_actions"] if a["tool"] == "cae.extract_solver_results")
+    assert extract_action["input"]["project_id"] == project_id
+    assert extract_action["input"]["run_id"] == "run_001"
+
+    # Verify subprocess args
+    assert len(mock_run.call_args_list) == 1
+    args, kwargs = mock_run.call_args_list[0]
+    assert args[0] == ["/fake/ccx", "solver_input"]
+    assert kwargs.get("shell") is False
+
+    # Verify package artifacts
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        names = zf.namelist()
+        assert "simulation/runs/run_001/solver_input.inp" in names
+        assert "simulation/runs/run_001/solver_log.txt" in names
+        assert "simulation/runs/run_001/solver_run.json" in names
+        assert "simulation/runs/run_001/outputs/result.frd" in names
+
+    # Verify solver_run.json content
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        run_meta = json.loads(zf.read("simulation/runs/run_001/solver_run.json"))
+    assert run_meta["run_id"] == "run_001"
+    assert run_meta["solver"] == "CalculiX"
+    assert run_meta["state"] == "completed"
+    assert run_meta["solved"] is True
+    assert run_meta["converged"] is None
+    assert run_meta["return_code"] == 0
+    assert "started_at" in run_meta
+    assert "finished_at" in run_meta
+    assert "duration_seconds" in run_meta
+    assert run_meta["input_files"] == ["simulation/runs/run_001/solver_input.inp"]
+    assert "simulation/runs/run_001/outputs/result.frd" in run_meta["output_files"]
+
+
+def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> None:
+    """cae.run_solver auto-imports solver evidence when .dat file is present after successful run."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-auto-import"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        dat_path = cwd / "solver_input.dat"
+        dat_path.write_text(
+            "max von Mises stress = 180.5 MPa\n"
+            "maximum displacement = 0.42 mm\n",
+            encoding="utf-8",
+        )
+        return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["return_code"] == 0
+    assert result.get("auto_import") is not None
+    assert result["auto_import"]["status"] == "ok"
+    assert any(a["path"] == "results/evidence_index.json" for a in result["changed_artifacts"])
+
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        assert "results/evidence_index.json" in zf.namelist()
+
+
+def test_run_solver_skips_auto_import_when_disabled(tmp_path: Path) -> None:
+    """cae.run_solver skips auto-import when auto_import_evidence is false."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-no-auto"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        dat_path = cwd / "solver_input.dat"
+        dat_path.write_text("max von Mises stress = 180.5 MPa\n", encoding="utf-8")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+            "auto_import_evidence": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert "auto_import" not in result
+
+
+def test_run_solver_writes_frd_to_outputs(tmp_path: Path) -> None:
+    """cae.run_solver writes result.frd into simulation/runs/<run_id>/outputs/."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-frd"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        assert "simulation/runs/run_001/outputs/result.frd" in zf.namelist()
+
+
+def test_run_solver_extracts_results_when_requested(tmp_path: Path) -> None:
+    """cae.run_solver calls existing FRD extraction when extract_results=true."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-extract"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    extract_called: dict[str, Any] = {}
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    def fake_extract(package_path, frd_path, *, aieng_root, load_case_id, software,
+                     overwrite, run_id=None):
+        extract_called["package_path"] = package_path
+        extract_called["frd_path"] = frd_path
+        extract_called["load_case_id"] = load_case_id
+        extract_called["software"] = software
+        # The run this FRD came from, so `metrics_source` can name it instead of
+        # the temp path the file was staged at.
+        extract_called["run_id"] = run_id
+        return {
+            "status": "ok",
+            "metrics": {"load_cases": [{"id": load_case_id, "metrics": {}}]},
+            "artifacts": [{"path": "results/computed_metrics.json", "kind": "computed_metrics", "role": "extracted_metrics"}],
+        }
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run), \
+         patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": True,
+            "refresh_summary": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert extract_called.get("load_case_id") == "load_case_001"
+    assert extract_called.get("run_id") == "run_001"
+    assert extract_called.get("software") == "CalculiX"
+    assert "extracted_metrics" in result
+
+
+def test_cae_compare_runs_reaches_the_tool_layer(tmp_path: Path) -> None:
+    """The deliverable half of the promised task, invoked the way a user gets it.
+
+    The core comparison is covered in `aieng/tests/test_cae_run_comparison.py`;
+    this pins that it is reachable as an MCP tool from a project_id, which is
+    the only way anyone but a test can call it.
+    """
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("compare-runs"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "beam.aieng"
+    with zipfile.ZipFile(pkg_path, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"model_id": "beam"}))
+        for run_id, disp, revision in (("run_001", 2.4, 0), ("run_002", 0.3, 1)):
+            zf.writestr(
+                f"simulation/runs/{run_id}/outputs/result.frd",
+                _make_test_frd({1: [disp, 0.0, 0.0, disp]}, {1: [disp * 50, 0, 0, 0, 0, 0]}),
+            )
+            zf.writestr(
+                f"simulation/runs/{run_id}/solver_run.json",
+                json.dumps({
+                    "run_id": run_id, "solver": "CalculiX", "state": "completed",
+                    "solved": True, "analysis_type": "static",
+                }),
+            )
+            zf.writestr(
+                f"simulation/runs/{run_id}/deck_provenance.json",
+                json.dumps({"run_id": run_id, "geometry_revision": revision}),
+            )
+    project["aieng_file"] = "beam.aieng"
+    save_project(settings, project)
+
+    # The agent surface, not the keyword-planned /api/runtime/runs: an MCP
+    # client calls the tool by name.
+    resp = client.post("/api/agent/invoke-tool", json={
+        "tool": "cae.compare_runs",
+        "input": {"project_id": project_id},
+    })
+    assert resp.status_code == 200, resp.text
+    result = resp.json()
+
+    assert result["status"] == "ok", result
+    assert result["baseline"]["run_id"] == "run_001"
+    assert result["current"]["run_id"] == "run_002"
+    assert result["geometry_changed"] is True
+    disp = next(r for r in result["comparison"] if r["metric"] == "max_displacement")
+    assert disp["before"] > disp["after"] > 0
+    assert disp["percent_change"] < -50.0
+
+
+def test_run_solver_does_not_name_a_stale_frd_as_the_new_metrics_source(
+    tmp_path: Path,
+) -> None:
+    """`overwrite=False` over an existing result keeps the OLD file in the package.
+
+    The metrics still come from the solver's fresh output — so stamping this
+    run's package path onto them points `metrics_source` at an artifact the
+    numbers did not come from. The extractor is told `run_id=None` instead, and
+    the discrepancy is warned about rather than papered over.
+    """
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-stale-frd"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr("simulation/runs/run_001/outputs/result.frd", "OLD RESULT")
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    extract_called: dict[str, Any] = {}
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        (cwd / "solver_input.frd").write_text(
+            _make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8"
+        )
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    def fake_extract(package_path, frd_path, *, aieng_root, load_case_id, software,
+                     overwrite, run_id=None):
+        extract_called["run_id"] = run_id
+        extract_called["overwrite"] = overwrite
+        return {
+            "status": "ok",
+            "metrics": {"load_cases": [{"id": load_case_id, "metrics": {}}]},
+            "artifacts": [],
+        }
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"),          patch("subprocess.run", side_effect=fake_run),          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": True,
+            "refresh_summary": False,
+            "overwrite": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert "run_id" in extract_called, "the FRD extraction path did not run"
+    assert extract_called["run_id"] is None
+    # Not this run's file, so not this run's to replace the latest metrics with.
+    assert extract_called["overwrite"] is False
+    warnings = " ".join(result.get("warnings", []))
+    assert "is NOT this run's result" in warnings
+
+    # And the package still holds the old file — that is what overwrite=False asked for.
+    with zipfile.ZipFile(pkg_path) as zf:
+        assert zf.read("simulation/runs/run_001/outputs/result.frd") == b"OLD RESULT"
+
+
+def test_a_resolve_under_a_new_run_replaces_the_latest_metrics(tmp_path: Path) -> None:
+    """A second run's extraction replaces `results/computed_metrics.json`.
+
+    `overwrite=False` protects a run's own members; the latest-metrics file is
+    the package's, and the earlier run keeps its own FRD. Passing the run-level
+    flag through refused every re-solve's extraction, so
+    `cae.run_simulation_pipeline` returned `metrics: {}` after each edit and the
+    agent had to re-extract by hand. Nor is the deck `cae.generate_solver_input`
+    wrote under this run reported as "already exists": it is the deck solved.
+    """
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = save_project(settings, default_project("solver-second-run"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True, run_id="run_002")
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr("simulation/runs/run_001/outputs/result.frd", "RUN 1 RESULT")
+        zf.writestr("results/computed_metrics.json", "{}")
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    extract_called: dict[str, Any] = {}
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        (cwd / "solver_input.frd").write_text(
+            _make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8"
+        )
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    def fake_extract(package_path, frd_path, *, aieng_root, load_case_id, software,
+                     overwrite, run_id=None):
+        extract_called.update(overwrite=overwrite, run_id=run_id)
+        return {"status": "ok", "metrics": {"load_cases": [{"id": load_case_id, "metrics": {}}]},
+                "artifacts": []}
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"),          patch("subprocess.run", side_effect=fake_run),          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_002/solver_input.inp",
+            "extract_results": True,
+            "refresh_summary": False,
+            "overwrite": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert extract_called == {"overwrite": True, "run_id": "run_002"}
+    assert not [w for w in result.get("warnings", []) if "already exists" in w]
+    with zipfile.ZipFile(pkg_path) as zf:
+        assert zf.read("simulation/runs/run_001/outputs/result.frd") == b"RUN 1 RESULT"
+
+
+def test_run_solver_refreshes_summaries_when_requested(tmp_path: Path) -> None:
+    """cae.run_solver refreshes CAE summaries when refresh_summary=true."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-refresh"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    refreshed: list[str] = []
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    def fake_refresh_result(pkg, *, aieng_root, overwrite=True):
+        refreshed.append("result_summary")
+
+    def fake_refresh_preproc(pkg, *, aieng_root, overwrite=True):
+        refreshed.append("preprocessing_summary")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run), \
+         patch("app.aieng_bridge.refresh_cae_result_summary", fake_refresh_result), \
+         patch("app.aieng_bridge.refresh_preprocessing_summary", fake_refresh_preproc):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": True,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert "result_summary" in refreshed
+    assert "preprocessing_summary" in refreshed
+    assert result.get("refreshed_summaries") == ["result_summary", "preprocessing_summary"]
+
+
+def test_run_solver_timeout_records_failed_metadata(tmp_path: Path) -> None:
+    """cae.run_solver handles timeout by recording failed run metadata."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+    import subprocess
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-timeout"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 1))
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "timeout_seconds": 1,
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["status"] == "failed"
+    assert result["solver_execution_performed"] is True
+    assert result["return_code"] == -1
+    assert any("timed out" in w.lower() for w in result["errors"])
+
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        run_meta = json.loads(zf.read("simulation/runs/run_001/solver_run.json"))
+    assert run_meta["state"] == "failed"
+    assert run_meta["solved"] is False
+    assert run_meta["return_code"] == -1
+    assert any("timed out" in w.lower() for w in run_meta["errors"])
+
+
+def test_run_solver_subprocess_launch_failure_records_failed_metadata(tmp_path: Path) -> None:
+    """cae.run_solver records a failed solver_run.json even when the subprocess cannot start."""
+    from unittest.mock import patch
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-launch-fail"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=FileNotFoundError("ccx not found")):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["status"] == "failed"
+    assert result["solver_execution_performed"] is True
+    assert result["return_code"] == -1
+    assert result["code"] == "solver_subprocess_error"
+    assert "subprocess" in result["message"].lower()
+
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        run_meta = json.loads(zf.read("simulation/runs/run_001/solver_run.json"))
+    assert run_meta["state"] == "failed"
+    assert run_meta["solved"] is False
+    assert run_meta["return_code"] == -1
+    assert any("subprocess" in e.lower() for e in run_meta["errors"])
+
+
+def test_run_solver_nonzero_return_code_includes_diagnosis(tmp_path: Path) -> None:
+    """cae.run_solver surfaces actionable diagnosis when ccx exits non-zero."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-diagnosis"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        return MagicMock(
+            returncode=1,
+            stdout="*ERROR in u_singular: zero pivot\nSINGULAR MATRIX\n",
+            stderr="",
+        )
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    assert data["status"] == "completed"
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    assert result["status"] == "failed"
+    assert result["return_code"] == 1
+    assert result["diagnosis"]
+    assert any("singular" in d.lower() for d in result["diagnosis"])
+
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        run_meta = json.loads(zf.read("simulation/runs/run_001/solver_run.json"))
+    assert run_meta["diagnosis"]
+    assert any("singular" in d.lower() for d in run_meta["diagnosis"])
+
+
+def test_run_solver_failure_emits_package_audit_event(tmp_path: Path) -> None:
+    """cae.run_solver appends a solver_run_failed audit event to the package on failure."""
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-fail-audit"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    def fake_run(cmd, **kwargs):
+        return MagicMock(returncode=2, stdout="*ERROR\n", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert result["status"] == "failed"
+
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        audit_raw = zf.read("audit/events.jsonl")
+    events = [json.loads(line) for line in audit_raw.decode().splitlines() if line.strip()]
+    fail_events = [e for e in events if e.get("event_type") == "solver_run_failed"]
+    assert len(fail_events) == 1
+    assert fail_events[0]["tool"] == "cae.run_solver"
+    assert fail_events[0]["status"] == "failed"
+
+
+def test_run_solver_registered_in_introspection(tmp_path: Path) -> None:
+    """cae.run_solver appears in /api/runtime/tools with requires_approval=true."""
+    from app.main import create_app
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    resp = client.get("/api/runtime/tools")
+    assert resp.status_code == 200
+    tools = resp.json()
+    names = [t["name"] for t in tools]
+    assert "cae.run_solver" in names
+    solver_tool = next(t for t in tools if t["name"] == "cae.run_solver")
+    assert solver_tool["requires_approval"] is True
+
+
+def test_run_solver_no_mesh_generation(tmp_path: Path, monkeypatch) -> None:
+    """cae.run_solver does not attempt mesh generation or input deck generation."""
+    # The fake `which` result is the solver under test; an exported
+    # AIENG_CCX_CMD would take precedence over it.
+    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
+    from unittest.mock import patch, MagicMock
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+
+    project = save_project(settings, default_project("solver-nomesh"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "solver.aieng"
+    _make_preflight_package(pkg_path, input_deck=True)
+    project["aieng_file"] = "solver.aieng"
+    save_project(settings, project)
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        cwd = Path(kwargs.get("cwd", "."))
+        frd_path = cwd / "solver_input.frd"
+        frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+         patch("subprocess.run", side_effect=fake_run):
+        data = _execute_run_solver(client, project_id, {
+            "project_id": project_id,
+            "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "extract_results": False,
+            "refresh_summary": False,
+        })
+
+    result = data["tool_results"][0]["output"]
+    assert result["ok"] is True
+    # Only one subprocess invocation: ccx
+    assert len(calls) == 1
+    assert calls[0] == ["/fake/ccx", "solver_input"]

@@ -54,7 +54,7 @@ from aieng.revalidation_status import (  # noqa: E402
     record_solver_validation_status as _core_record_solver_validation_status,
 )
 
-# Re-export aliases expected by test_api.py imports
+# Re-export aliases expected by the tests/test_api_*.py imports
 _is_internal_package_path = is_internal_package_path
 _rollup_check_status = rollup_check_status
 _check_claim_proposals = check_claim_proposals

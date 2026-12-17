@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app.main import create_app, default_project, project_dir, save_project
 from starlette.testclient import TestClient
-from test_api import _make_patch_settings
+from _api_support import _make_patch_settings
 
 # ── deterministic sizing metric model (stand-in for a solver) ─────────────────
 # wall thickness (mm) drives the trade-off; fillet radius is a secondary var.

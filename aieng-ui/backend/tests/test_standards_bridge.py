@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_api import _make_patch_settings
+from _api_support import _make_patch_settings
 
 
 def _make_bom_package(pkg_path: Path, features: list[dict]) -> None:
