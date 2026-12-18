@@ -565,6 +565,40 @@ def test_field_descriptor_serves_derived_fields_and_safety_factor(tmp_path: Path
     assert sf["max_value"] == pytest.approx(290.0 / 10.0, rel=1e-3)
 
 
+def test_field_descriptor_derived_fields_differ_for_a_biaxial_state(tmp_path: Path) -> None:
+    """sxx, s1 and von_mises are distinct derivations, not aliases of one field.
+
+    Plane stress sxx=-100, syy=50 MPa: principal stresses 50, 0, -100, so
+    s1 = 50 and von Mises = sqrt(50^2 + 100^2 + 50*100) = sqrt(17500).
+    """
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+
+    project = save_project(settings, default_project("frd-biaxial"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "biaxial.aieng"
+    pkg_path.parent.mkdir(parents=True, exist_ok=True)
+    coords = {i: (float(i), 0.0, 0.0) for i in range(1, 5)}
+    stress = {i: [-100.0, 50.0, 0.0, 0.0, 0.0, 0.0] for i in range(1, 5)}
+    with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps({"model_id": "biaxial", "resources": {}}))
+        zf.writestr("simulation/runs/run_001/outputs/result.frd", _make_test_frd_with_coords(coords, stress_nodes=stress))
+    project["aieng_file"] = "biaxial.aieng"
+    save_project(settings, project)
+
+    expected = {"sxx": -100.0, "s1": 50.0, "von_mises": math.sqrt(17500.0)}
+    for name, value in expected.items():
+        r = client.get(f"/api/projects/{project_id}/fields/{name}")
+        assert r.status_code == 200, name
+        d = r.json()
+        assert d["source"] == "frd", name
+        assert d["max_value"] == pytest.approx(value, abs=1e-6), name
+        assert d["min_value"] == pytest.approx(value, abs=1e-6), name
+
+
 def test_field_descriptor_safety_factor_unavailable_without_material(tmp_path: Path) -> None:
     """Without a resolvable material yield, safety_factor falls back to synthetic
     (honest: the field is not fabricated from FRD)."""

@@ -447,6 +447,7 @@ def test_contract_reads_do_not_mutate_package(tmp_path: Path) -> None:
     project["aieng_file"] = "contract-nomut.aieng"
     save_project(settings, project)
 
+    bytes_before = pkg.read_bytes()
     with zipfile.ZipFile(pkg, "r") as zf:
         names_before = set(zf.namelist())
 
@@ -456,12 +457,13 @@ def test_contract_reads_do_not_mutate_package(tmp_path: Path) -> None:
         f"/api/projects/{pid}/artifact-manifest",
         f"/api/projects/{pid}/package-consistency",
     ):
-        client.get(url)
+        assert client.get(url).status_code == 200, url
 
     with zipfile.ZipFile(pkg, "r") as zf:
         names_after = set(zf.namelist())
 
     assert names_before == names_after
+    assert pkg.read_bytes() == bytes_before
 
 
 def test_contract_no_claim_map_created_by_metadata_endpoints(tmp_path: Path) -> None:
@@ -481,7 +483,7 @@ def test_contract_no_claim_map_created_by_metadata_endpoints(tmp_path: Path) -> 
         f"/api/projects/{pid}/artifact-manifest",
         f"/api/projects/{pid}/package-consistency",
     ):
-        client.get(url)
+        assert client.get(url).status_code == 200, url
 
     with zipfile.ZipFile(pkg, "r") as zf:
         names = set(zf.namelist())
@@ -731,14 +733,9 @@ def test_claim_proposal_consistency_check_accepts_proposal(tmp_path: Path) -> No
     """Package consistency check reports ok when a well-formed proposal is present."""
     client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
-    client.post(
-        f"/api/projects/{pid}/claim-proposals",
-        json={
-            "claim_id": "stiffness_ok",
-            "proposed_status": "supported",
-            "supporting_evidence": ["results/computed_metrics.json"],
-            "rationale": "Stiffness meets spec.",
-        },
+    _create_proposal_via_api(
+        client, pid, claim_id="stiffness_ok", proposed_status="supported",
+        rationale="Stiffness meets spec.",
     )
 
     checks_resp = client.get(f"/api/projects/{pid}/package-consistency")
@@ -756,14 +753,9 @@ def test_claim_proposal_no_claim_map_created(tmp_path: Path) -> None:
     """POST /claim-proposals never writes ai/claim_map.json or results/claim_map.json."""
     client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
-    client.post(
-        f"/api/projects/{pid}/claim-proposals",
-        json={
-            "claim_id": "safety_factor",
-            "proposed_status": "supported",
-            "supporting_evidence": ["results/computed_metrics.json"],
-            "rationale": "Safety factor > 1.5.",
-        },
+    _create_proposal_via_api(
+        client, pid, claim_id="safety_factor", proposed_status="supported",
+        rationale="Safety factor > 1.5.",
     )
 
     with zipfile.ZipFile(pkg_path, "r") as zf:
@@ -823,11 +815,7 @@ def test_build_claim_proposal_unit() -> None:
 
 def test_valid_proposed_statuses_set() -> None:
     """_VALID_PROPOSED_STATUSES contains the expected values and no extras."""
-    assert "supported" in _VALID_PROPOSED_STATUSES
-    assert "not_supported" in _VALID_PROPOSED_STATUSES
-    assert "needs_review" in _VALID_PROPOSED_STATUSES
-    assert "validated" not in _VALID_PROPOSED_STATUSES
-    assert "accepted" not in _VALID_PROPOSED_STATUSES
+    assert set(_VALID_PROPOSED_STATUSES) == {"supported", "not_supported", "needs_review"}
 
 
 # ---------------------------------------------------------------------------
@@ -872,19 +860,16 @@ def test_list_proposals_contract(tmp_path: Path) -> None:
     """GET /claim-proposals response satisfies the list contract."""
     client, pid, _ = _setup_claim_proposal_project(tmp_path)
 
-    client.post(
-        f"/api/projects/{pid}/claim-proposals",
-        json={
-            "claim_id": "structural_integrity",
-            "proposed_status": "supported",
-            "supporting_evidence": ["results/computed_metrics.json"],
-            "rationale": "Stress within limits.",
-        },
+    created = _create_proposal_via_api(
+        client, pid, claim_id="structural_integrity", proposed_status="supported",
+        rationale="Stress within limits.",
     )
 
     resp = client.get(f"/api/projects/{pid}/claim-proposals")
     assert resp.status_code == 200
     _assert_claim_proposals_list_contract(resp.json())
+    listed_ids = [p["proposal_id"] for p in resp.json()["proposals"]]
+    assert listed_ids == [created["proposal"]["proposal_id"]]
 
 
 def test_get_proposal_by_id_returns_artifact(tmp_path: Path) -> None:
@@ -973,40 +958,36 @@ def test_list_proposals_does_not_mutate_package(tmp_path: Path) -> None:
     """GET /claim-proposals does not modify the package ZIP."""
     client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
+    bytes_before = pkg_path.read_bytes()
     names_before = set(zipfile.ZipFile(pkg_path, "r").namelist())
-    client.get(f"/api/projects/{pid}/claim-proposals")
+    assert client.get(f"/api/projects/{pid}/claim-proposals").status_code == 200
     names_after = set(zipfile.ZipFile(pkg_path, "r").namelist())
 
     assert names_before == names_after
+    assert pkg_path.read_bytes() == bytes_before
 
 
 def test_get_proposal_does_not_mutate_package(tmp_path: Path) -> None:
     """GET /claim-proposals/{id} does not modify the package ZIP."""
     client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
-    create_resp = client.post(
-        f"/api/projects/{pid}/claim-proposals",
-        json={
-            "claim_id": "some_claim",
-            "proposed_status": "supported",
-            "supporting_evidence": ["results/computed_metrics.json"],
-            "rationale": "Within allowable limits.",
-        },
-    )
-    proposal_id = create_resp.json()["proposal"]["proposal_id"]
+    created = _create_proposal_via_api(client, pid, claim_id="some_claim", rationale="Within allowable limits.")
+    proposal_id = created["proposal"]["proposal_id"]
 
+    bytes_before = pkg_path.read_bytes()
     names_before = set(zipfile.ZipFile(pkg_path, "r").namelist())
-    client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}")
+    assert client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}").status_code == 200
     names_after = set(zipfile.ZipFile(pkg_path, "r").namelist())
 
     assert names_before == names_after
+    assert pkg_path.read_bytes() == bytes_before
 
 
 def test_list_proposals_no_claim_map_created(tmp_path: Path) -> None:
     """GET /claim-proposals does not create ai/claim_map.json or results/claim_map.json."""
     client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
-    client.get(f"/api/projects/{pid}/claim-proposals")
+    assert client.get(f"/api/projects/{pid}/claim-proposals").status_code == 200
 
     with zipfile.ZipFile(pkg_path, "r") as zf:
         names = set(zf.namelist())
@@ -1018,18 +999,10 @@ def test_get_proposal_no_claim_map_created(tmp_path: Path) -> None:
     """GET /claim-proposals/{id} does not create claim maps."""
     client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
-    create_resp = client.post(
-        f"/api/projects/{pid}/claim-proposals",
-        json={
-            "claim_id": "safety_factor",
-            "proposed_status": "supported",
-            "supporting_evidence": ["results/computed_metrics.json"],
-            "rationale": "Safety factor > 1.5.",
-        },
-    )
-    proposal_id = create_resp.json()["proposal"]["proposal_id"]
+    created = _create_proposal_via_api(client, pid, claim_id="safety_factor", rationale="Safety factor > 1.5.")
+    proposal_id = created["proposal"]["proposal_id"]
 
-    client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}")
+    assert client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}").status_code == 200
 
     with zipfile.ZipFile(pkg_path, "r") as zf:
         names = set(zf.namelist())
@@ -1038,31 +1011,30 @@ def test_get_proposal_no_claim_map_created(tmp_path: Path) -> None:
 
 
 def test_list_proposals_ordering_deterministic(tmp_path: Path) -> None:
-    """Multiple proposals are returned in deterministic created_at / proposal_id order."""
-    client, pid, _ = _setup_claim_proposal_project(tmp_path)
+    """Proposals are listed by (created_at, proposal_id), whatever order they were written in."""
+    client, pid, pkg_path = _setup_claim_proposal_project(tmp_path)
 
-    ids = []
-    for claim in ("claim_a", "claim_b", "claim_c"):
-        resp = client.post(
-            f"/api/projects/{pid}/claim-proposals",
-            json={
-                "claim_id": claim,
-                "proposed_status": "needs_review",
-                "supporting_evidence": ["results/computed_metrics.json"],
-                "rationale": f"Review needed for {claim}.",
-            },
+    # (proposal_id, created_at), written deliberately out of order; p_b/p_a tie on created_at.
+    written = [
+        ("p_c", "2026-01-03T00:00:00Z"),
+        ("p_b", "2026-01-02T00:00:00Z"),
+        ("p_z", "2026-01-01T00:00:00Z"),
+        ("p_a", "2026-01-02T00:00:00Z"),
+    ]
+    for proposal_id, created_at in written:
+        proposal = _build_claim_proposal(
+            claim_id=f"claim_{proposal_id}", proposed_status="needs_review",
+            supporting_evidence=["results/computed_metrics.json"], rationale="Ordering.",
         )
-        ids.append(resp.json()["proposal"]["proposal_id"])
+        proposal["proposal_id"] = proposal_id
+        proposal["created_at"] = created_at
+        _write_claim_proposal_to_package(pkg_path, proposal)
 
     list_resp = client.get(f"/api/projects/{pid}/claim-proposals")
     assert list_resp.status_code == 200
     data = list_resp.json()
-    assert data["count"] == 3
-    returned_ids = [p["proposal_id"] for p in data["proposals"]]
-    # Order is deterministic: same call returns same order
-    list_resp2 = client.get(f"/api/projects/{pid}/claim-proposals")
-    returned_ids2 = [p["proposal_id"] for p in list_resp2.json()["proposals"]]
-    assert returned_ids == returned_ids2
+    assert data["count"] == 4
+    assert [p["proposal_id"] for p in data["proposals"]] == ["p_z", "p_a", "p_b", "p_c"]
 
 
 def test_read_claim_proposals_from_package_unit(tmp_path: Path) -> None:
@@ -1422,23 +1394,27 @@ def test_resolve_endpoint_does_not_mutate_package(tmp_path: Path) -> None:
     """GET /evidence-references/resolve does not modify the package ZIP."""
     client, pid, pkg_path = _setup_resolver_project(tmp_path)
 
+    bytes_before = pkg_path.read_bytes()
     names_before = set(zipfile.ZipFile(pkg_path, "r").namelist())
-    client.get(
+    resp = client.get(
         f"/api/projects/{pid}/evidence-references/resolve",
         params={"path": "results/fields/displacement.summary.json"},
     )
+    assert resp.status_code == 200
     names_after = set(zipfile.ZipFile(pkg_path, "r").namelist())
     assert names_before == names_after
+    assert pkg_path.read_bytes() == bytes_before
 
 
 def test_resolve_endpoint_no_claim_map_created(tmp_path: Path) -> None:
     """GET /evidence-references/resolve does not create claim maps."""
     client, pid, pkg_path = _setup_resolver_project(tmp_path)
 
-    client.get(
+    resp = client.get(
         f"/api/projects/{pid}/evidence-references/resolve",
         params={"path": "results/computed_metrics.json"},
     )
+    assert resp.status_code == 200
     with zipfile.ZipFile(pkg_path, "r") as zf:
         names = set(zf.namelist())
     assert "ai/claim_map.json" not in names
@@ -1572,14 +1548,9 @@ def test_consistency_check_passes_with_resolvable_proposal_evidence(tmp_path: Pa
     """Package consistency check still reports ok for proposals with resolvable evidence."""
     client, pid, pkg_path = _setup_resolver_project(tmp_path)
 
-    client.post(
-        f"/api/projects/{pid}/claim-proposals",
-        json={
-            "claim_id": "stress_ok",
-            "proposed_status": "supported",
-            "supporting_evidence": ["results/computed_metrics.json"],
-            "rationale": "Stress within allowable limits.",
-        },
+    _create_proposal_via_api(
+        client, pid, claim_id="stress_ok", proposed_status="supported",
+        rationale="Stress within allowable limits.",
     )
 
     checks_resp = client.get(f"/api/projects/{pid}/package-consistency")
@@ -1777,10 +1748,13 @@ def test_support_packet_does_not_mutate_package(tmp_path: Path) -> None:
     created = _create_proposal_via_api(client, pid)
     proposal_id = created["proposal"]["proposal_id"]
 
+    bytes_before = pkg_path.read_bytes()
     names_before = set(zipfile.ZipFile(pkg_path, "r").namelist())
-    client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    resp = client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    assert resp.status_code == 200
     names_after = set(zipfile.ZipFile(pkg_path, "r").namelist())
     assert names_before == names_after
+    assert pkg_path.read_bytes() == bytes_before
 
 
 def test_support_packet_no_claim_map_created(tmp_path: Path) -> None:
@@ -1790,7 +1764,8 @@ def test_support_packet_no_claim_map_created(tmp_path: Path) -> None:
     created = _create_proposal_via_api(client, pid)
     proposal_id = created["proposal"]["proposal_id"]
 
-    client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    resp = client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    assert resp.status_code == 200
     with zipfile.ZipFile(pkg_path, "r") as zf:
         names = set(zf.namelist())
     assert "ai/claim_map.json" not in names
@@ -2045,10 +2020,13 @@ def test_readiness_does_not_mutate_package(tmp_path: Path) -> None:
     created = _create_proposal_via_api(client, pid)
     proposal_id = created["proposal"]["proposal_id"]
 
+    bytes_before = pkg_path.read_bytes()
     names_before = set(zipfile.ZipFile(pkg_path, "r").namelist())
-    client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    resp = client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    assert resp.status_code == 200
     names_after = set(zipfile.ZipFile(pkg_path, "r").namelist())
     assert names_before == names_after
+    assert pkg_path.read_bytes() == bytes_before
 
 
 def test_readiness_no_claim_map_created(tmp_path: Path) -> None:
@@ -2057,7 +2035,8 @@ def test_readiness_no_claim_map_created(tmp_path: Path) -> None:
     created = _create_proposal_via_api(client, pid)
     proposal_id = created["proposal"]["proposal_id"]
 
-    client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    resp = client.get(f"/api/projects/{pid}/claim-proposals/{proposal_id}/support-packet")
+    assert resp.status_code == 200
     with zipfile.ZipFile(pkg_path, "r") as zf:
         names = set(zf.namelist())
     assert "ai/claim_map.json" not in names

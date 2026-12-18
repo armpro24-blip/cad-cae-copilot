@@ -261,8 +261,7 @@ def test_prepare_solver_run_ready_to_run_false_when_ccx_unavailable(
     """
     from unittest.mock import patch
 
-    for _var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
-        monkeypatch.delenv(_var, raising=False)
+    _hide_calculix(monkeypatch)
     from app.main import create_app, default_project, project_dir, save_project
     from starlette.testclient import TestClient
 
@@ -393,7 +392,8 @@ def test_prepare_solver_run_no_solver_subprocess(tmp_path: Path) -> None:
     save_project(settings, project)
 
     mock_run = MagicMock()
-    with patch("subprocess.run", mock_run), patch("subprocess.Popen", MagicMock()):
+    mock_popen = MagicMock()
+    with patch("subprocess.run", mock_run), patch("subprocess.Popen", mock_popen):
         resp = client.post("/api/runtime/runs", json={
             "message": "prepare solver run",
             "project_id": project_id,
@@ -402,6 +402,7 @@ def test_prepare_solver_run_no_solver_subprocess(tmp_path: Path) -> None:
 
     assert resp.status_code == 200
     mock_run.assert_not_called()
+    mock_popen.assert_not_called()
 
 
 def test_prepare_solver_run_recommended_next_calls(tmp_path: Path, monkeypatch) -> None:
@@ -473,7 +474,7 @@ def test_prepare_solver_run_recommends_run_solver_when_ready(tmp_path: Path) -> 
     project["aieng_file"] = "preflight.aieng"
     save_project(settings, project)
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")):
         resp = client.post("/api/runtime/runs", json={
             "message": "prepare solver run",
             "project_id": project_id,
@@ -910,7 +911,7 @@ def test_run_solver_rejects_path_traversal(tmp_path: Path) -> None:
     project["aieng_file"] = "solver.aieng"
     save_project(settings, project)
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
             "input_deck_path": "simulation/../secret.inp",
@@ -940,7 +941,7 @@ def test_run_solver_rejects_non_inp(tmp_path: Path) -> None:
     project["aieng_file"] = "solver.aieng"
     save_project(settings, project)
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
             "input_deck_path": "simulation/runs/run_001/solver_input.txt",
@@ -961,8 +962,7 @@ def test_run_solver_ccx_unavailable_returns_error(tmp_path: Path, monkeypatch) -
     """
     from unittest.mock import patch
 
-    for _var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
-        monkeypatch.delenv(_var, raising=False)
+    _hide_calculix(monkeypatch)
     from app.main import create_app, default_project, project_dir, save_project
     from starlette.testclient import TestClient
 
@@ -1316,9 +1316,6 @@ def test_runtime_capabilities_treats_malformed_ccx_cmd_as_unavailable(tmp_path: 
 
 def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> None:
     """cae.run_solver invokes ccx with shell=False and writes solver_run.json + solver_log.txt."""
-    # The fake `which` result is the solver under test; an exported
-    # AIENG_CCX_CMD would take precedence over it.
-    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
     from unittest.mock import patch, MagicMock
     from app.main import create_app, default_project, project_dir, save_project
     from starlette.testclient import TestClient
@@ -1340,7 +1337,7 @@ def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> No
         frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
         return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run) as mock_run:
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1430,7 +1427,7 @@ def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> No
         )
         return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1476,7 +1473,7 @@ def test_run_solver_skips_auto_import_when_disabled(tmp_path: Path) -> None:
         dat_path.write_text("max von Mises stress = 180.5 MPa\n", encoding="utf-8")
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1514,7 +1511,7 @@ def test_run_solver_writes_frd_to_outputs(tmp_path: Path) -> None:
         frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1569,7 +1566,7 @@ def test_run_solver_extracts_results_when_requested(tmp_path: Path) -> None:
             "artifacts": [{"path": "results/computed_metrics.json", "kind": "computed_metrics", "role": "extracted_metrics"}],
         }
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run), \
          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
         data = _execute_run_solver(client, project_id, {
@@ -1689,7 +1686,7 @@ def test_run_solver_does_not_name_a_stale_frd_as_the_new_metrics_source(
             "artifacts": [],
         }
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"),          patch("subprocess.run", side_effect=fake_run),          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")),          patch("subprocess.run", side_effect=fake_run),          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
             "input_deck_path": "simulation/runs/run_001/solver_input.inp",
@@ -1752,7 +1749,7 @@ def test_a_resolve_under_a_new_run_replaces_the_latest_metrics(tmp_path: Path) -
         return {"status": "ok", "metrics": {"load_cases": [{"id": load_case_id, "metrics": {}}]},
                 "artifacts": []}
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"),          patch("subprocess.run", side_effect=fake_run),          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")),          patch("subprocess.run", side_effect=fake_run),          patch("app.aieng_bridge.extract_frd_solver_results", fake_extract):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
             "input_deck_path": "simulation/runs/run_002/solver_input.inp",
@@ -1799,7 +1796,7 @@ def test_run_solver_refreshes_summaries_when_requested(tmp_path: Path) -> None:
     def fake_refresh_preproc(pkg, *, aieng_root, overwrite=True):
         refreshed.append("preprocessing_summary")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run), \
          patch("app.aieng_bridge.refresh_cae_result_summary", fake_refresh_result), \
          patch("app.aieng_bridge.refresh_preprocessing_summary", fake_refresh_preproc):
@@ -1838,7 +1835,7 @@ def test_run_solver_timeout_records_failed_metadata(tmp_path: Path) -> None:
     def fake_run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 1))
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1881,7 +1878,7 @@ def test_run_solver_subprocess_launch_failure_records_failed_metadata(tmp_path: 
     project["aieng_file"] = "solver.aieng"
     save_project(settings, project)
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=FileNotFoundError("ccx not found")):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1931,7 +1928,7 @@ def test_run_solver_nonzero_return_code_includes_diagnosis(tmp_path: Path) -> No
             stderr="",
         )
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -1974,7 +1971,7 @@ def test_run_solver_failure_emits_package_audit_event(tmp_path: Path) -> None:
     def fake_run(cmd, **kwargs):
         return MagicMock(returncode=2, stdout="*ERROR\n", stderr="")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
@@ -2015,9 +2012,6 @@ def test_run_solver_registered_in_introspection(tmp_path: Path) -> None:
 
 def test_run_solver_no_mesh_generation(tmp_path: Path, monkeypatch) -> None:
     """cae.run_solver does not attempt mesh generation or input deck generation."""
-    # The fake `which` result is the solver under test; an exported
-    # AIENG_CCX_CMD would take precedence over it.
-    monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
     from unittest.mock import patch, MagicMock
     from app.main import create_app, default_project, project_dir, save_project
     from starlette.testclient import TestClient
@@ -2042,7 +2036,7 @@ def test_run_solver_no_mesh_generation(tmp_path: Path, monkeypatch) -> None:
         frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("app.main.shutil.which", return_value="/fake/ccx"), \
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
