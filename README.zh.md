@@ -100,8 +100,7 @@ claude mcp add --transport sse aieng-workbench http://localhost:8765/sse
 [主仓库安装版本](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)
 安装两个包（Python 3.11+）。CalculiX 需要单独安装，见
 [MCP 设置](aieng-ui/backend/MCP_SETUP.md)。最新的预发布标签
-[`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4)
-早于内置 Agent 指南。
+[`v0.1.0-alpha.5`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.5)。
 
 </details>
 

@@ -109,8 +109,7 @@ not planned. Install both packages at the
 [monorepo install pin](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)
 (Python 3.11+). CalculiX is a separate install; see
 [MCP setup](aieng-ui/backend/MCP_SETUP.md). The latest tagged pre-release is
-[`v0.1.0-alpha.4`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.4),
-which predates the bundled agent guide.
+[`v0.1.0-alpha.5`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.5).
 
 </details>
 
