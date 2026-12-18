@@ -73,6 +73,37 @@ def _thumbnail_data_uri(pkg: Path) -> str | None:
     return f"data:image/png;base64,{b64}"
 
 
+def _stress_figure(pkg: Path) -> dict[str, Any] | None:
+    """The source run's von Mises picture, or None when the package has no solved stress."""
+    try:
+        from .result_figure import render_von_mises_figure
+
+        figure = render_von_mises_figure(pkg)
+    except Exception:  # noqa: BLE001 - a picture must never break the report
+        return None
+    if not figure:
+        return None
+    return {
+        "run_id": figure["run_id"],
+        "peak_mpa": figure["peak_mpa"],
+        "peak_visible": figure["peak_visible"],
+        "data_uri": f"data:image/png;base64,{figure['png_base64']}",
+    }
+
+
+def _stress_figure_html(figure: dict[str, Any] | None) -> str:
+    if not figure:
+        return "<p>No solved stress field in this package.</p>"
+    return (
+        f"<img class=\"thumbnail\" src=\"{html.escape(figure['data_uri'])}\" "
+        f"alt=\"Von Mises stress contour, {html.escape(str(figure['run_id']))}\" />"
+        f"<p class=\"muted\">Von Mises stress from {html.escape(str(figure['run_id']))}, "
+        "nodal-averaged (the basis of max_von_mises_stress), on the outer surface of the mesh "
+        "that run solved. Whether the peak is a quotable number is stated under "
+        "Analysis Setup and Result Quality.</p>"
+    )
+
+
 def _bom_markdown(settings: Settings, project_id: str) -> tuple[str | None, list[str]]:
     try:
         from .standards_bridge import generate_bom
@@ -857,6 +888,11 @@ def _html_report(payload: dict[str, Any]) -> str:
   </section>
 
   <section class="section">
+    <h2>Stress Result</h2>
+    {_stress_figure_html(report.get("stress_figure"))}
+  </section>
+
+  <section class="section">
     <h2>Analysis Setup and Result Quality</h2>
     {_analysis_html(analysis)}
   </section>
@@ -904,6 +940,7 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
     credibility = _credibility(settings, project_id, package_path)
     result_evidence = credibility.get("result_evidence") if isinstance(credibility, dict) else {}
     thumbnail_uri = _thumbnail_data_uri(package_path)
+    stress_figure = _stress_figure(package_path)
     run_comparison = _run_comparison(package_path)
     warnings = list(bom_warnings)
     warnings.extend(str(item) for item in (review_packet.get("warnings") or []))
@@ -929,6 +966,7 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
             "format": "html",
             "thumbnail_embedded": bool(thumbnail_uri),
             "thumbnail_data_uri": thumbnail_uri,
+            "stress_figure": stress_figure,
             "bom_markdown": bom_markdown,
             "warnings": warnings,
         },
