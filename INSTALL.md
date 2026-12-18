@@ -58,7 +58,9 @@ Now build the solver command, called `<CCX COMMAND>` below:
   leave it empty). Forward slashes work on Windows, for example
   `C:/Users/me/miniforge3/Scripts/conda.exe run -n calculix-env ccx`. If the
   path contains a space, quote it inside the command, for example
-  `"C:/Users/Jane Doe/miniforge3/Scripts/conda.exe" run -n calculix-env ccx`. The
+  `"C:/Users/Jane Doe/miniforge3/Scripts/conda.exe" run -n calculix-env ccx`; the
+  commands below wrap the whole value in single quotes so those inner quotes
+  survive. The
   absolute path matters because the agent client may start the server without
   conda on `PATH`. On Windows do not point at `ccx.exe` itself: outside its
   activated environment it crashes without output.
@@ -89,12 +91,12 @@ the client's first start from timing out:
 
 ```bash
 # bash / zsh
-AIENG_CCX_CMD="<CCX COMMAND>" uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --doctor
+AIENG_CCX_CMD='<CCX COMMAND>' uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --doctor
 ```
 
 ```powershell
 # PowerShell
-$env:AIENG_CCX_CMD = "<CCX COMMAND>"; uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --doctor
+$env:AIENG_CCX_CMD = '<CCX COMMAND>'; uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --doctor
 ```
 
 Leave out `AIENG_CCX_CMD` when `ccx` is on `PATH`. Required result:
@@ -109,7 +111,7 @@ user-scope registration lives elsewhere. `[SKIP] backend` is normal. Fix any `FA
 `-e`):
 
 ```bash
-claude mcp add aieng-workbench --scope user -e AIENG_CCX_CMD="<CCX COMMAND>" -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+claude mcp add aieng-workbench --scope user -e AIENG_CCX_CMD='<CCX COMMAND>' -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 With `--scope project` instead, the server is written to `.mcp.json` and stays
@@ -118,7 +120,7 @@ With `--scope project` instead, the server is written to `.mcp.json` and stays
 **Codex:**
 
 ```bash
-codex mcp add aieng-workbench --env AIENG_CCX_CMD="<CCX COMMAND>" -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+codex mcp add aieng-workbench --env AIENG_CCX_CMD='<CCX COMMAND>' -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 **Cursor, VS Code, other clients:** add a stdio server named `aieng-workbench`
