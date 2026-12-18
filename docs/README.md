@@ -22,7 +22,7 @@ the way the directory it describes did.
 |---|---|
 | [architecture/active_paths.md](architecture/active_paths.md) | Current component ownership within the single checkout |
 | [prompt-guide.md](prompt-guide.md) | **User entry point** — the sentences that drive the workbench |
-| [one-prompt-agent-setup.md](one-prompt-agent-setup.md) | Copy-paste prompt to bring an MCP-capable agent up |
+| [../INSTALL.md](../INSTALL.md) | Install guide an agent follows from the repository link |
 | [aieng-agent-workflow.md](aieng-agent-workflow.md) | The reusable evidence-backed agent workflow |
 | [package_contract.md](package_contract.md) | What a `.aieng` package is and guarantees |
 | [aieng-package-handoff.md](aieng-package-handoff.md) | Handing a package to someone else |
@@ -46,25 +46,10 @@ the way the directory it describes did.
 | [agent-adaptation-ab-2026-11-05.md](agent-adaptation-ab-2026-11-05.md) | Measured (headless Claude Code A/B): the gated cad/cae reads cut from ~26k to ~3.5k tokens with no loss in task success; fixed writing tools labelled read-only, which current agents ran in parallel and which corrupted a package |
 | [naive-baseline-comparison-2026-09-07.md](naive-baseline-comparison-2026-09-07.md) | Measured: the workbench vs. plain build123d + gmsh + ccx on the same task — same numbers, 3.3x slower, and the injected stale-deck failure caught only by the workbench |
 
-## Historical — in `_archive/`, kept for context, do not build from
+## Historical
 
-Each carries a banner at the top saying so. They record what was intended at a
-point in time; where they disagree with `AGENTS.md`, `AGENTS.md` is right.
-
-| Doc | Why it is historical |
-|---|---|
-| [system_architecture.md](_archive/system_architecture.md) | Former multi-repository FreeCAD architecture; current ownership is in [Active Paths](architecture/active_paths.md) |
-| [repo_boundaries.md](_archive/repo_boundaries.md) | Former repository coupling and FreeCAD bridge; components now share one checkout |
-| [freecad-action-agent-mvp.md](_archive/freecad-action-agent-mvp.md) | The FreeCAD action agent and its Pilot Console; both removed in the MCP-first cutover |
-| [copilot_direction_curated_plan.md](_archive/copilot_direction_curated_plan.md) | 2026-05-19 execution plan, written around the old UI |
-| [strategic_analysis_aieng_copilot_2026.md](_archive/strategic_analysis_aieng_copilot_2026.md) | 2026-05-19 strategy assessment |
-| [text-to-cad-learning-roadmap.md](_archive/text-to-cad-learning-roadmap.md) | A contributor learning path, last updated 2026-05-27 |
-| [phase-32-roadmap-recommendation.md](_archive/phase-32-roadmap-recommendation.md) | Superseded; the recommendation was acted on |
-| [new_features_summary.md](_archive/new_features_summary.md) | A dated capability snapshot (2026-06) |
-| [ui-ux-audit-workbench.md](_archive/ui-ux-audit-workbench.md) | A dated UI audit (2026-07-01) |
-| [mcp-first-vscode-workflow.md](_archive/mcp-first-vscode-workflow.md) | The VS Code extension path; the extension was removed in the 2026-12 trim (#579) |
-| [vscode_web_product_workflow_guard.md](_archive/vscode_web_product_workflow_guard.md) | Dogfood checklist for the removed VS Code extension (#425) |
-| [CHANGELOG_DEVELOPMENT.md](_archive/CHANGELOG_DEVELOPMENT.md) | Changelog of one 5-phase development cycle (2026-06) |
+Superseded plans, audits and dogfood logs were removed in the 2026-12 cleanup
+(#579); they remain in the git history.
 
 ## Removed
 
