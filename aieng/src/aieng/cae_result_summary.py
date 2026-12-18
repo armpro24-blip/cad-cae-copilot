@@ -1455,6 +1455,10 @@ def _geometry_staleness(
         if len(completed) != 1:
             return None
         run_id = _run_id_of(completed[0])
+    elif run_id not in {_run_id_of(run) for run in completed}:
+        # The named run has no completed solve now (its deck was overwritten),
+        # so its provenance describes a deck these metrics were not solved from.
+        return None
 
     provenance = _read_json_from_zip(
         zf, f"simulation/runs/{run_id}/deck_provenance.json"

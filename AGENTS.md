@@ -2164,7 +2164,10 @@ baseline you are comparing against.
 Four guards make the wrong path fail loudly instead of quietly:
 
 - `cae.generate_solver_input` refuses an existing run and **names a free
-  `run_id`**; `overwrite: true` is the option that destroys the earlier result.
+  `run_id`**; `overwrite: true` is the option that destroys the earlier result:
+  it removes that run's FRD, `.dat`, log and `solver_run.json` with the old
+  deck, so a retained result is never judged against a deck it was not
+  solved from. The run then reads as written, not solved.
 - `cae.run_solver` refuses a deck built for a different geometry revision
   (`code: "stale_deck"`). Without it, re-running the pre-edit deck reported the
   old numbers as the new ones — measured: **0.0% change on a beam whose

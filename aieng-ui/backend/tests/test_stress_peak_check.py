@@ -84,27 +84,48 @@ def test_a_run_whose_clamps_are_unknown_is_not_called_clean() -> None:
 
 
 @pytest.mark.parametrize(("dofs", "bindings", "fixed"), [
-    ({"bc_001": [1, 3]}, {"bc_001": ["f1"]}, {"bc_001"}),                      # one clamp
-    ({"bc_001": [1, 1]}, {"bc_001": ["f1"]}, set()),                           # a roller
+    ({"bc_001": [1, 3]}, {"bc_001": ["f1"]}, {"bc_001": ["f1"]}),              # one clamp
+    ({"bc_001": [1, 1]}, {"bc_001": ["f1"]}, {}),                              # a roller
     ({"x": [1, 1], "y": [2, 2], "z": [3, 3]}, {"x": ["f1"], "y": ["f1"], "z": ["f1"]},
-     {"x", "y", "z"}),                                                         # split DOFs, same faces
+     {"x": ["f1"], "y": ["f1"], "z": ["f1"]}),                                 # split DOFs, same faces
     ({"x": [1, 1], "y": [2, 2], "z": [3, 3]}, {"x": ["f1"], "y": ["f2"], "z": ["f1"]},
-     set()),                                                                   # split over different faces
-    ({"bc_001": [1, 3]}, None, {"bc_001"}),                                    # no bindings recorded
+     {}),                                                                      # split over different faces
+    ({"x": [1, 1], "y": [2, 2], "z": [3, 3]}, {"x": ["f1", "f2"], "y": ["f1"], "z": ["f1"]},
+     {"x": ["f1"], "y": ["f1"], "z": ["f1"]}),                                 # f1 fixed, f2 only in x
+    ({"bc_001": [1, 3]}, None, {"bc_001": None}),                              # no bindings recorded
 ])
-def test_a_clamp_is_every_translation_fixed_on_one_face_set(dofs, bindings, fixed) -> None:
-    assert fully_fixed_restraints(dofs, bindings) == fixed
+def test_a_face_is_fixed_when_its_restraints_together_hold_every_translation(dofs, bindings, fixed) -> None:
+    assert fully_fixed_restraints(dofs, bindings)[0] == fixed
+
+
+def test_a_restraint_fixed_on_only_some_of_its_faces_is_not_a_whole_clamp() -> None:
+    fixed, whole, unlocated = fully_fixed_restraints(
+        {"x": [1, 1], "y": [2, 2], "z": [3, 3]}, {"x": ["f1", "f2"], "y": ["f1"], "z": ["f1"]})
+    assert whole == {"y", "z"} and unlocated == []
 
 
 def test_split_dofs_on_one_applied_node_set_are_a_clamp_without_face_bindings() -> None:
     dofs = {"x": [1, 1], "y": [2, 2], "z": [3, 3]}
-    assert fully_fixed_restraints(dofs, None, {"CLAMP": ["x", "y", "z"]}) == {"x", "y", "z"}
-    assert fully_fixed_restraints(dofs, None, {"A": ["x", "y"], "B": ["z"]}) == set()
+    assert fully_fixed_restraints(dofs, None, {"CLAMP": ["x", "y", "z"]})[:2] == (
+        {"x": None, "y": None, "z": None}, {"x", "y", "z"})
+    assert fully_fixed_restraints(dofs, None, {"A": ["x", "y"], "B": ["z"]})[0] == {}
+    # Restraints sharing a node set share its faces, recorded on any one of them.
+    assert fully_fixed_restraints(dofs, {"x": ["f1"]}, {"CLAMP": ["x", "y", "z"]})[0] == {
+        "x": ["f1"], "y": ["f1"], "z": ["f1"]}
+
+
+def test_a_restraint_with_no_known_faces_leaves_the_answer_incomplete() -> None:
+    # y and z are on no recorded set: they may complete x's clamp, or not.
+    _, _, unlocated = fully_fixed_restraints({"x": [1, 1], "y": [2, 2], "z": [3, 3]},
+                                             {"x": ["f1"]}, {"N_FIX": ["x"]})
+    assert unlocated == ["y", "z"]
+    # A temperature restraint (DOF 11) holds no translation and is not counted.
+    assert fully_fixed_restraints({"bc": [1, 3], "hot": [11, 11]}, {"bc": ["f1"]})[2] == []
 
 
 def test_a_clamp_with_one_face_unmeasured_is_not_examined_but_its_node_set_still_counts() -> None:
     # bc_001 holds f1 and f2; only f1 has geometry.
-    boxes, incomplete = restraint_face_boxes({"bc_001"}, {"bc_001": ["f1", "f2"]},
+    boxes, incomplete = restraint_face_boxes({"bc_001": ["f1", "f2"]},
                                              {"f1": [0.0, 0.0, 0.0, 0.0, 20.0, 10.0]})
     assert boxes == {"bc_001": [[0.0, 0.0, 0.0, 0.0, 20.0, 10.0]]} and incomplete == ["bc_001"]
     # A peak beside the unmeasured face (not on the node set): unknown, not clean.
@@ -152,3 +173,72 @@ def test_a_plate_with_a_hole_has_no_concave_edge(tmp_path) -> None:
         Box(200, 50, 5)
         Hole(radius=6)
     assert concave_edge_samples(_step(tmp_path, bp.part), 1.0) == []
+
+
+# --- through the extraction step, on a package --------------------------------
+# A 100 x 20 x 10 mm box (no concave edge): f1 is its -X end, f2 its +X end.
+_F1, _F2 = [-50.0, -10.0, -5.0, -50.0, 10.0, 5.0], [50.0, -10.0, -5.0, 50.0, 10.0, 5.0]
+
+
+def _verdicts(tmp_path, provenance: dict, peaks: list[tuple[float, float, float]]) -> list[dict]:
+    import json
+    import zipfile
+
+    from build123d import Box
+
+    from app.runtime_registry.cae import _attach_peak_singularity
+
+    package = tmp_path / "box.aieng"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("geometry/generated.step", open(_step(tmp_path, Box(100, 20, 10)), "rb").read())
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            {"id": "f1", "type": "face", "bounding_box": _F1},
+            {"id": "f2", "type": "face", "bounding_box": _F2}]}))
+        zf.writestr("simulation/runs/run_001/deck_provenance.json", json.dumps(
+            {"geometry_revision": 0, "element_size_mm": 3.0, **provenance}))
+    # The peak node is on several restraints' sets, so the extractor names none.
+    clusters = [{"peak_location": {"x": x, "y": y, "z": z}, "cae_target_ref": None} for x, y, z in peaks]
+    _attach_peak_singularity(package, clusters, [], "simulation/runs/run_001/outputs/result.frd")
+    return [c["peak_singularity"] for c in clusters]
+
+
+_SPLIT = {"x": [1, 1], "y": [2, 2], "z": [3, 3]}
+
+
+def test_a_face_held_in_x_y_and_z_by_restraints_on_different_face_sets_is_fixed(tmp_path) -> None:
+    on_f1, on_f2 = _verdicts(tmp_path, {
+        "restraint_dofs": _SPLIT,
+        "setup_bindings": {"x": ["f1", "f2"], "y": ["f1"], "z": ["f1"]},
+        "setup_nsets": {"N_X": ["x"], "N_Y": ["y"], "N_Z": ["z"]},
+    }, [(-50.0, 0.0, 0.0), (50.0, 0.0, 0.0)])
+    assert on_f1["singular"] is True and on_f1["causes"] == ["restrained_face"]
+    assert on_f2["singular"] is False and on_f2["note"].startswith("No sharp concave edge or fixed face")
+
+
+def test_split_restraints_on_one_set_are_a_clamp_on_its_faces(tmp_path) -> None:
+    [verdict] = _verdicts(tmp_path, {
+        "restraint_dofs": _SPLIT, "setup_bindings": {"x": ["f1"]},
+        "setup_nsets": {"N_FIX": ["x", "y", "z"]},
+    }, [(-50.0, 0.0, 0.0)])
+    assert verdict["singular"] is True and verdict["causes"] == ["restrained_face"]
+
+
+def test_restraints_the_run_records_no_faces_for_are_not_examined_not_clean(tmp_path) -> None:
+    """A deck that listed only one contributor of a shared set (as decks did
+    before every applied BC was recorded) cannot say the face is not fixed."""
+    [verdict] = _verdicts(tmp_path, {
+        "restraint_dofs": _SPLIT, "setup_bindings": {"x": ["f1"]},
+        "setup_nsets": {"N_FIX": ["x"]},
+    }, [(-50.0, 0.0, 0.0)])
+    assert verdict["singular"] is False
+    assert "fixed faces of the run that produced it could not be examined" in verdict["note"]
+
+
+def test_one_clamp_per_phrase_is_judged_as_before(tmp_path) -> None:
+    """`cae.setup_static` output: one [1, 3] restraint per phrase, faces recorded."""
+    on_f1, on_f2 = _verdicts(tmp_path, {
+        "restraint_dofs": {"bc_001": [1, 3]}, "setup_bindings": {"bc_001": ["f1"]},
+        "setup_nsets": {"N_BC_001": ["bc_001"]},
+    }, [(-50.0, 0.0, 0.0), (50.0, 0.0, 0.0)])
+    assert on_f1["singular"] is True and on_f1["distance_to_fixed_face_mm"] == 0.0
+    assert on_f2["singular"] is False and on_f2["note"].startswith("No sharp concave edge or fixed face")

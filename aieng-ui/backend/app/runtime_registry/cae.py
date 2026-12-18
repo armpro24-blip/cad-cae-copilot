@@ -228,8 +228,9 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     # A rigid restraint of every translation is singular at its edge; a roller
     # or symmetry plane (one DOF) is not.
     nsets = provenance.get("setup_nsets")
-    fully_fixed = fully_fixed_restraints(run_dofs or {}, bindings if isinstance(bindings, dict) else None,
-                                         nsets if isinstance(nsets, dict) else None)
+    fully_fixed, whole, unlocated = fully_fixed_restraints(
+        run_dofs or {}, bindings if isinstance(bindings, dict) else None,
+        nsets if isinstance(nsets, dict) else None)
     geometry_ok = (size is not None and isinstance(bindings, dict)
                    and provenance.get("geometry_revision") is not None
                    and provenance.get("geometry_revision") == _package_geometry_revision(package_path))
@@ -243,12 +244,17 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
     # away from the clamp is judged too, not only one on its node set.
     face_boxes = {str(e.get("id")): e.get("bounding_box") for e in (topology.get("entities") or [])
                   if isinstance(e, dict) and e.get("type") == "face" and e.get("bounding_box")}
-    restraint_boxes, incomplete = (restraint_face_boxes(fully_fixed, bindings, face_boxes)
+    restraint_boxes, incomplete = (restraint_face_boxes(fully_fixed, face_boxes)
                                    if geometry_ok else ({}, []))
     for bc_id in incomplete:
         warnings.append(f"fixed-face check: face geometry missing for restraint {bc_id}, "
                         "so a peak beside it is not judged against all of it")
-    restraints_examined = isinstance(run_dofs, dict) and geometry_ok and not incomplete
+    if geometry_ok and unlocated:
+        # Without its faces a restraint may complete a clamp elsewhere (y and z
+        # on the faces x holds), so no face can be called "not fixed".
+        warnings.append("fixed-face check not examined: the run records no faces for restraint(s) "
+                        f"{', '.join(unlocated)}, so which faces are fully fixed is unknown")
+    restraints_examined = isinstance(run_dofs, dict) and geometry_ok and not incomplete and not unlocated
     samples = None
     if geometry_ok and step is not None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -265,9 +271,11 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         target = cluster.get("cae_target_ref")
         point = (float(peak["x"]), float(peak["y"]), float(peak["z"]))
         restraint, gap = None, None
-        if target in fully_fixed:
-            # The peak node is in this restraint's node set (both from the run's
-            # own deck); measure it too when the faces are known.
+        if target in whole:
+            # The peak node is in this restraint's node set and every node of
+            # it is fully fixed (both from the run's own deck); measure it too
+            # when the faces are known. A restraint fixed on only some of its
+            # faces is judged by proximity below.
             restraint = str(target)
             own = nearest_restraint(point, {restraint: restraint_boxes.get(restraint) or []}, float("inf"))
             gap = own[1] if own else None
