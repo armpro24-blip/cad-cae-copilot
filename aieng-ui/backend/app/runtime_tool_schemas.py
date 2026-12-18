@@ -1717,11 +1717,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "type": "object",
                     "description": (
                         "A single patch operation. Required fields: "
-                        "action_type (create_file|replace_json|merge_object|append_array_item), "
+                        "action_type (create_file|replace_json|merge_object|append_array_item|delete_file), "
                         "path (allowed target file path in the package, e.g. "
                         "'simulation/cae_imports/parsed_materials.json'), and value "
                         "(payload, content, or value are accepted aliases: payload/content for "
-                        "create_file; value/content/payload for JSON operations). "
+                        "create_file; value/content/payload for JSON operations; delete_file takes none "
+                        "and removes the member, e.g. a stale simulation/setup.yaml, which outranks "
+                        "simulation/cae_imports/ at deck generation). "
                         "Example material patch: "
                         '{"action_type": "merge_object", '
                         '"path": "simulation/cae_imports/parsed_materials.json", '

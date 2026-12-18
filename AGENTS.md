@@ -164,10 +164,10 @@ STEP, binds the setup in the same words as `cae.setup_static`, meshes, solves
 and returns the results, what it bound and the checks below. A refusal after
 the project exists (e.g. ambiguous words) comes back with the `project_id`;
 call it again with that `project_id`, or continue step by step from there. The
-same STEP's import is reused only while it is still the meshed geometry, has
-real OCC topology and no other setup was written over it; otherwise the refusal
-says which (`project_has_other_geometry`, `no_real_topology`,
-`project_has_other_setup`) — follow it, usually by omitting `project_id`. An
+same STEP's import is reused only while it is still the meshed geometry and has
+real OCC topology; otherwise the refusal says which
+(`project_has_other_geometry`, `no_real_topology`) — follow it, usually by
+omitting `project_id`. An
 unreadable `step_path` is refused before any project is created. Faster than
 writing your own gmsh + CalculiX script.
 

@@ -504,7 +504,7 @@ _ALLOWED_PATCH_EXACT = frozenset(
     }
 )
 _SUPPORTED_PATCH_OPERATIONS = frozenset(
-    {"create_file", "replace_json", "merge_object", "append_array_item"}
+    {"create_file", "replace_json", "merge_object", "append_array_item", "delete_file"}
 )
 # Artifacts that become stale whenever setup files are changed.
 _SETUP_STALE_ARTIFACTS = [
@@ -859,6 +859,16 @@ def _capped_artifact_doc(doc: Any) -> Any:
     }
 
 
+def _drop_manifest_resource(resources: Any, path: str) -> None:
+    """Remove every manifest resource leaf naming ``path`` (the index is nested)."""
+    if not isinstance(resources, dict):
+        return
+    for key in [k for k, v in resources.items() if v == path]:
+        del resources[key]
+    for value in resources.values():
+        _drop_manifest_resource(value, path)
+
+
 def _apply_patches_to_package(
     package_path: Path,
     patches: list[dict[str, Any]],
@@ -883,6 +893,15 @@ def _apply_patches_to_package(
     for patch in patches:
         path: str = patch.get("path", "")
         existing_bytes: bytes | None = members.get(path)
+        if (patch.get("action_type") or patch.get("operation")) == "delete_file":
+            # Absent already is the requested end state, not an error.
+            if members.pop(path, None) is not None:
+                changed_paths.append(path)
+                _drop_manifest_resource(manifest_data.get("resources"), path)
+                artifact_diffs.append({"path": path, "operation": "delete_file", "json_pointer": "",
+                                       "before": None, "after": None, "changed_paths": [],
+                                       "added_paths": [], "removed_paths": [""]})
+            continue
         new_bytes = _apply_single_patch(existing_bytes, patch, path)
         members[path] = new_bytes
         changed_paths.append(path)

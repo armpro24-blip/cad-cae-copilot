@@ -1144,6 +1144,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     zf.read("geometry/topology_map.json")
                     if "geometry/topology_map.json" in names else None
                 )
+                prior_setup_raw = (
+                    zf.read("simulation/setup.yaml") if "simulation/setup.yaml" in names else None
+                )
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "code": "package_unreadable", "message": str(exc)}
         if not topo_raw:
@@ -1426,6 +1429,30 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "loads", loads, authored_by="cae.setup_static"),
             })
 
+        # Every reader prefers a non-empty simulation/setup.yaml (written by AI
+        # preprocessing or a hand patch) over the parsed_* artifacts written here:
+        # the deck generator takes its materials, and its loads/BCs whenever the
+        # mapping resolves them. Left in place it solved its OLD values while this
+        # call reported the new ones. It is replaced as a whole, since a remnant
+        # without loads would still outrank them, and the response names what went.
+        replaced_setup: list[str] | None = None
+        if prior_setup_raw is not None:
+            import yaml as _yaml
+
+            try:
+                prior_setup = _yaml.safe_load(prior_setup_raw)
+            except _yaml.YAMLError:
+                prior_setup = None
+            replaced_setup = (sorted(str(k) for k in prior_setup) if isinstance(prior_setup, dict)
+                              else ["<unparseable>"])
+            patches.append({"action_type": "delete_file", "path": "simulation/setup.yaml"})
+            setup_warnings.append(
+                "Removed simulation/setup.yaml (sections: {}), written by AI preprocessing or a "
+                "hand patch: it would have outranked this setup at deck generation, so the solve "
+                "would have used its material and loads instead of these.".format(
+                    ", ".join(replaced_setup) or "none")
+            )
+
         patch_result = _tool_cae_apply_setup_patch(
             {"package_path": package_path, "project_id": project_id, "patches": patches}, _ctx
         )
@@ -1504,7 +1531,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "load": (resolved_loads[0] if len(resolved_loads) == 1 else resolved_loads or None),
                 "material": material_record,
             },
-            "written_artifacts": [p["path"] for p in patches],
+            "written_artifacts": [p["path"] for p in patches if p["action_type"] != "delete_file"],
+            "replaced_setup_yaml": replaced_setup,
             "next_actions": [
                 {"tool": "cae.generate_mesh", "input": {"project_id": project_id},
                  "reason": "Mesh the geometry before generating the solver deck."}
@@ -3865,7 +3893,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Apply a controlled patch to CAE setup artifacts inside a .aieng package. "
             "Accepts a preferred 'patches' array plus legacy 'patch' compatibility. "
-            "Supports create_file, replace_json, merge_object, append_array_item. "
+            "Supports create_file, replace_json, merge_object, append_array_item, delete_file. "
             "Use this to assemble a minimal linear_static setup: solver settings, "
             "materials, boundary conditions, loads, and the face-to-NSET mapping "
             "(simulation/cae_mapping.json). Load/BC targets must be NSET names; "
@@ -4444,15 +4472,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         and zf.read("geometry/source.step") == step.read_bytes())
                 topo_meta = (_json.loads(zf.read("geometry/topology_map.json")).get("metadata") or {}
                              if "geometry/topology_map.json" in names else {})
-                # An import writes no setup.yaml. One written since (AI preprocessing,
-                # a hand patch) outranks what cae.setup_static writes at deck time, so
-                # a retry could solve its old load and report success.
-                import yaml as _yaml
-
-                authored = (_yaml.safe_load(zf.read("simulation/setup.yaml")) or {}
-                            if "simulation/setup.yaml" in names else {})
-                foreign_setup = sorted(k for k in ("materials", "loads", "boundary_conditions")
-                                       if isinstance(authored, dict) and authored.get(k))
             if not same:
                 return {"ok": False, "status": "error", "code": "project_has_other_geometry",
                         "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
@@ -4467,13 +4486,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                                     "real B-Rep topology, so no face can be named."),
                         "next": ("Repair the OCP / OpenCASCADE runtime in the backend environment, then "
                                  "call cae.analyze_step without project_id.")}
-            if foreign_setup:
-                return {"ok": False, "status": "error", "code": "project_has_other_setup",
-                        "tool": "cae.analyze_step", "stopped_at": "import", "project_id": project_id,
-                        "message": (f"Project {project_id} carries a setup written outside cae.analyze_step "
-                                    f"(simulation/setup.yaml: {', '.join(foreign_setup)}), which would take "
-                                    "precedence over the material and loads given here."),
-                        "next": "Omit project_id to analyse this STEP in a new project."}
             reused_import = True
         stages: list[tuple[str, str, dict[str, Any]]] = [
             *([] if reused_import else [
