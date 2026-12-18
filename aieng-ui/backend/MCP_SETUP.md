@@ -56,14 +56,14 @@ there:
 
 ```bash
 uvx \
-  --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng-ui/backend" \
-  --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng" \
+  --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng-ui/backend" \
+  --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng" \
   aieng-workbench-mcp \
   --approval-mode client \
   --data-dir ~/.aieng-workbench
 ```
 
-(Drop the `@v0.1.0-alpha.5` pins to track `main` instead.)
+(Drop the `@v0.1.0-alpha.6` pins to track `main` instead.)
 
 Use `--approval-mode block` for planning/inspection-only sessions where no
 approval-gated CAD/package/solver mutation may execute. Use `--approval-mode
@@ -123,21 +123,14 @@ that is the supported form, not a placeholder. If dependency resolution for nati
 platform, retry with `uvx --python 3.12` (the CAD kernel ships wheels for
 Python 3.10-3.12).
 
-### Monorepo install pin
+### pip install into a virtual environment
 
-For new installations that need the bundled agent guide, use commit
-`eab26301b480c3a8345eec27e0ed7d8ea3dd0f74` for **both** packages. This is a fixed revision
-after the release tag below, not a new release. From a fresh Python 3.11
-virtual environment:
+Without `uvx`, install both packages at the release tag into a fresh Python
+3.11 virtual environment (CalculiX is a separate executable):
 
 ```bash
-python -m pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@eab26301b480c3a8345eec27e0ed7d8ea3dd0f74#subdirectory=aieng" "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@eab26301b480c3a8345eec27e0ed7d8ea3dd0f74#subdirectory=aieng-ui/backend"
+python -m pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng" "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng-ui/backend"
 ```
-
-This installs the MCP server, guide and Python CAD extras. CalculiX is a separate executable.
-For the client snippets below, substitute this SHA for the tag in **both** Git
-URLs; keep the requested extras. Check the quickstart and both guide topics
-after connecting. No sibling repository is required.
 
 ### Claude Code snippets
 
@@ -149,8 +142,8 @@ Headless no-clone install (from the published release tag):
     "aieng-workbench": {
       "command": "uvx",
       "args": [
-        "--from", "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng-ui/backend",
-        "--with", "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng",
+        "--from", "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng-ui/backend",
+        "--with", "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng",
         "aieng-workbench-mcp",
         "--approval-mode", "client",
         "--data-dir", "~/.aieng-workbench"
@@ -186,8 +179,8 @@ Add to `~/.codex/config.toml`:
 [mcp_servers.aieng-workbench]
 command = "uvx"
 args = [
-  "--from", "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng-ui/backend",
-  "--with", "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng",
+  "--from", "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng-ui/backend",
+  "--with", "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng",
   "aieng-workbench-mcp",
   "--approval-mode", "client",
   "--compact-tool-surface",
@@ -222,8 +215,8 @@ Use `.vscode/mcp.json` style configuration:
       "type": "stdio",
       "command": "uvx",
       "args": [
-        "--from", "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng-ui/backend",
-        "--with", "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng",
+        "--from", "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng-ui/backend",
+        "--with", "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng",
         "aieng-workbench-mcp",
         "--approval-mode", "client",
         "--compact-tool-surface",
@@ -287,8 +280,8 @@ cd ../aieng-ui/backend && python -m build
 
 python -m venv /tmp/mcp-smoke-venv
 /tmp/mcp-smoke-venv/bin/pip install \
-  ../../aieng/dist/aieng_format-0.1.0a4-py3-none-any.whl \
-  ./dist/aieng_workbench_mcp-0.1.0a4-py3-none-any.whl
+  ../../aieng/dist/aieng_format-0.1.0a5-py3-none-any.whl \
+  ./dist/aieng_workbench_mcp-0.1.0a5-py3-none-any.whl
 /tmp/mcp-smoke-venv/bin/aieng-workbench-mcp-smoke
 ```
 

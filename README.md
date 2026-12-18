@@ -88,7 +88,7 @@ downwards on the other and tell me the tip deflection.
 
 The agent shows a modeling plan for your approval before it builds, and each
 build comes back with a four-view picture of the part. The latest pre-release is
-[`v0.1.0-alpha.5`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.5).
+[`v0.1.0-alpha.6`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6).
 
 ## Run from source
 

@@ -80,7 +80,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 Agent 建模前会先给出建模方案请你批准，每次建模都会返回零件的四视图。最新的预发布版本是
-[`v0.1.0-alpha.5`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.5)。
+[`v0.1.0-alpha.6`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6)。
 
 ## 从源码运行
 
