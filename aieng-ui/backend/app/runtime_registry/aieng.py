@@ -767,6 +767,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "claim_boundary": result.get("report", {}).get("claim_boundary"),
             "credibility_summary": result.get("credibility", {}).get("summary"),
             "thumbnail_embedded": result.get("report", {}).get("thumbnail_embedded"),
+            "stress_figure_embedded": bool(result.get("report", {}).get("stress_figure")),
             "warnings": result.get("report", {}).get("warnings") or [],
         }
         if write_error:
