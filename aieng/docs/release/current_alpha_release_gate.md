@@ -56,7 +56,7 @@ sit behind environments that can require an approval click.
 | PyPI `aieng-format` | **not published, and not planned** — name unregistered |
 | PyPI `aieng-workbench-mcp` | **not published, and not planned** — name unregistered |
 | TestPyPI (both) | not published, and not planned |
-| Git tag / GitHub release | **published** — `v0.1.0-alpha.3`, `v0.1.0-alpha.4` and `v0.1.0-alpha.5` prereleases |
+| Git tag / GitHub release | **published** — `v0.1.0-alpha.3` to `v0.1.0-alpha.6` prereleases |
 
 The shipped channel — the Git tag — is externally usable, so there is no
 unpublished channel blocking use. PyPI is a channel this project

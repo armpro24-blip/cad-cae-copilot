@@ -2805,7 +2805,8 @@ this when reviewing a PR, and when reviewing your own work before opening one.
 
 None of these make a test fail. Every instance below shipped through green CI.
 
-The bracketed id on each heading is shared with `.coderabbit.yaml`, so the
+The bracketed id on each heading is shared with
+`.github/instructions/code-review.instructions.md`, so the
 automated reviewer is told about the same seven; a test asserts the two lists are
 equal rather than merely non-empty.
 
