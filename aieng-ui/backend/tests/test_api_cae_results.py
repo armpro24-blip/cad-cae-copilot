@@ -288,13 +288,23 @@ def test_cae_extract_field_regions_resolves_package_frd(tmp_path: Path) -> None:
         3: [10.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     }
     frd_text = _make_test_frd_with_coords(coords, stress_nodes=stress)
+    # A newer run whose peak (300 MPa) sits at the far node, so the two FRDs are distinguishable.
+    newer_stress = {
+        1: [10.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        2: [20.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        3: [300.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    }
+    newer_frd_text = _make_test_frd_with_coords(coords, stress_nodes=newer_stress)
 
     project = save_project(settings, default_project("field-regions-pkg-frd"))
     project_id = project["id"]
     pkg_path = project_dir(settings, project_id) / "field-regions-pkg-frd.aieng"
     _make_setup_package(
         pkg_path,
-        extra={"simulation/runs/run_001/outputs/result.frd": frd_text},
+        extra={
+            "simulation/runs/run_001/outputs/result.frd": frd_text,
+            "simulation/runs/run_002/outputs/result.frd": newer_frd_text,
+        },
     )
     project["aieng_file"] = "field-regions-pkg-frd.aieng"
     save_project(settings, project)
@@ -308,8 +318,11 @@ def test_cae_extract_field_regions_resolves_package_frd(tmp_path: Path) -> None:
     result = resp.json()
     assert result["status"] == "completed", result
     assert result["cluster_count"] >= 1
+    peak = max(result["clusters"], key=lambda c: c["magnitude"]["value"])
+    assert peak["magnitude"]["value"] == 300.0
+    assert peak["peak_location"]["node_id"] == 3
 
-    # 2. Package-relative member path resolves too.
+    # 2. A package-relative member path selects that (older) run's FRD.
     resp = client.post("/api/agent/invoke-tool", json={
         "tool": "cae.extract_field_regions",
         "input": {
@@ -322,6 +335,9 @@ def test_cae_extract_field_regions_resolves_package_frd(tmp_path: Path) -> None:
     assert resp.status_code == 200
     result = resp.json()
     assert result["status"] == "completed", result
+    peak = max(result["clusters"], key=lambda c: c["magnitude"]["value"])
+    assert peak["magnitude"]["value"] == 210.0
+    assert peak["peak_location"]["node_id"] == 2
 
     # 3. A wrong path still fails honestly.
     resp = client.post("/api/agent/invoke-tool", json={

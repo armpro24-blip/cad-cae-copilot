@@ -551,7 +551,7 @@ def test_vertical_cae_workflow_end_to_end(tmp_path: Path) -> None:
     save_project(settings, project)
 
     # Mock ccx availability for both preflight and solver run
-    with patch("app.main.shutil.which", return_value="/fake/ccx"):
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")):
         # Step 1: prepare solver run (reads evidence, no execution)
         resp = client.post("/api/runtime/runs", json={
             "message": "prepare solver run",
@@ -1410,15 +1410,18 @@ def test_consistency_endpoint_does_not_mutate_package(tmp_path: Path) -> None:
     project["aieng_file"] = "nomut.aieng"
     save_project(settings, project)
 
+    bytes_before = pkg.read_bytes()
     with zipfile.ZipFile(pkg, "r") as zf:
         names_before = set(zf.namelist())
 
-    client.get(f"/api/projects/{project['id']}/package-consistency")
+    resp = client.get(f"/api/projects/{project['id']}/package-consistency")
+    assert resp.status_code == 200
 
     with zipfile.ZipFile(pkg, "r") as zf:
         names_after = set(zf.namelist())
 
     assert names_before == names_after
+    assert pkg.read_bytes() == bytes_before
 
 
 def test_is_internal_package_path_rejects_absolute() -> None:

@@ -1123,6 +1123,7 @@ def test_design_study_run_candidate_endpoint_no_compile(tmp_path: Path) -> None:
         assert derived["parts"][0]["parameters"]["height"] == 18.0
         # no candidate generated.step leaked into the global baseline paths
         assert "candidates/taller/geometry/generated.step" not in names
+        assert "geometry/generated.step" not in names
 
 
 def test_design_study_run_candidate_endpoint_real_compile(tmp_path: Path) -> None:
