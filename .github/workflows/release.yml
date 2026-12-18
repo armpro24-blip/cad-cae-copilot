@@ -101,7 +101,7 @@ jobs:
           echo "target:  ${{ steps.target.outputs.target }}"
           echo
           echo "Tag and PEP 440 version are intentionally decoupled here"
-          echo "(e.g. tag v0.1.0-alpha.4 ships version 0.1.0a3). Confirm the mapping"
+          echo "(e.g. tag v0.1.0-alpha.5 ships version 0.1.0a4). Confirm the mapping"
           echo "matches the release draft before approving the publish job."
 
       # Fail here with a readable message rather than on a 400 from the index.
