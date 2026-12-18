@@ -76,6 +76,13 @@ cad = [
   "bd_warehouse>=0.2.0,<0.3",
   "ocp_gordon<0.3",
   "cadquery>=2.7.0",
+  # Not imported by the CAD kernel, but by the analysis path: gmsh meshes every
+  # cae.* solve, matplotlib + Pillow render the four-view build thumbnail. Missing,
+  # a packaged install could model but never mesh, and builds came back without
+  # their picture (measured on the uvx install, #579).
+  "gmsh>=4.13,<5",
+  "matplotlib>=3.8",
+  "Pillow>=10",
 ]
 llm = [
   "anthropic>=0.72.0",
@@ -86,6 +93,10 @@ full = [
   "bd_warehouse>=0.2.0,<0.3",
   "ocp_gordon<0.3",
   "cadquery>=2.7.0",
+  # The analysis deps, as in [cad].
+  "gmsh>=4.13,<5",
+  "matplotlib>=3.8",
+  "Pillow>=10",
   "anthropic>=0.72.0",
   "openai>=2.0.0",
 ]

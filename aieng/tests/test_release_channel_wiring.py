@@ -157,7 +157,7 @@ def test_the_baseline_doc_is_dated_and_names_its_gaps() -> None:
         "the doc must say how to recapture, or the next reading is a new invention"
     )
     assert "Unmeasurable is not zero" in text
-    for gap in ("GHCR image pulls", "`.aieng` packages created",
+    for gap in ("`.aieng` packages created",
                 "Third-party MCP integrations"):
         assert gap in text, f"the doc must account for {gap}"
     assert "No analytics in the product" in text, (

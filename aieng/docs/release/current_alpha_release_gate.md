@@ -10,11 +10,10 @@ record.
 
 ## Already Evidenced On Main
 
-- CI, packaging smoke, and Docker smoke are green on recent release-gate work.
-- The GHCR Docker path exists for the all-in-one workbench image:
-  `ghcr.io/armpro24-blip/aieng-workbench:latest` plus immutable `sha-*` tags.
-- Packaged Docker/MCP dogfood evidence exists under
-  `docs/dogfood/issue-179-packaged-external-agent.md`.
+- CI and packaging smoke are green on recent release-gate work.
+- The install path is [`INSTALL.md`](../../../INSTALL.md): the user sends the
+  repository link to their agent, which installs the MCP server from the tag
+  with `uvx` and CalculiX from conda-forge.
 - The review handoff path is present:
   `GET /api/projects/{project_id}/review-support-packet/preview` and
   `POST /api/projects/{project_id}/review-support-packet/export`.
@@ -29,7 +28,7 @@ release credentials. Do not infer completion from green CI alone.
 2. Confirm the GitHub release the workflow created reads correctly for the tag.
 
 **PyPI is out of scope, by owner decision (2026-09-01).** Distribution is the
-Git tag plus the GHCR image; `aieng-format` and `aieng-workbench-mcp` are not
+Git tag; `aieng-format` and `aieng-workbench-mcp` are not
 published to PyPI or TestPyPI and are not planned to be. Neither name is
 registered there, so an install snippet naming a public index would point at
 someone else's upload — the READMEs and `MCP_SETUP.md` therefore document the
@@ -52,14 +51,14 @@ sit behind environments that can require an approval click.
 
 | Channel | State |
 |---|---|
-| GHCR `ghcr.io/armpro24-blip/aieng-workbench` | **published** — `latest` plus immutable `sha-*` tags, pushed by `docker-smoke.yml` on every green `main` |
+| GHCR `ghcr.io/armpro24-blip/aieng-workbench` | **retired** — the Docker path was removed (#579); images already pushed stay on GHCR but are no longer updated |
 | PyPI `aieng-format` | **not published, and not planned** — name unregistered |
 | PyPI `aieng-workbench-mcp` | **not published, and not planned** — name unregistered |
 | TestPyPI (both) | not published, and not planned |
 | Git tag / GitHub release | **published** — `v0.1.0-alpha.3`, `v0.1.0-alpha.4` and `v0.1.0-alpha.5` prereleases |
 
-Both shipped channels — the Git tag and the GHCR image — are externally usable,
-so there is no unpublished channel blocking use. PyPI is a channel this project
+The shipped channel — the Git tag — is externally usable, so there is no
+unpublished channel blocking use. PyPI is a channel this project
 has chosen not to use, not an outstanding gap.
 
 ## Minimum Pre-Tag Verification
@@ -83,7 +82,7 @@ Required remote workflows for the release commit:
 
 - CI
 - Packaging smoke
-- Docker smoke, when the release includes the Docker published-image path
+- Real CCX Verification
 
 ## Post-Release Install Verification
 
@@ -98,12 +97,6 @@ python -m venv .tmp-alpha-install
 .tmp-alpha-install\Scripts\python -m pip install "aieng-workbench-mcp @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng-ui/backend"
 .tmp-alpha-install\Scripts\python -c "import aieng; print(aieng.FORMAT_VERSION)"
 .tmp-alpha-install\Scripts\python -c "from importlib.resources import files; print(files('aieng.schemas').joinpath('manifest.schema.json').is_file())"
-```
-
-For Docker:
-
-```bash
-docker pull ghcr.io/armpro24-blip/aieng-workbench:<release-tag-or-sha-tag>
 ```
 
 ## Embedding-Depth Baseline

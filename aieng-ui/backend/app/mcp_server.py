@@ -1139,12 +1139,18 @@ def _run_doctor_cli(mcp: FastMCP) -> int:
         with urllib.request.urlopen(url, timeout=5) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    import importlib.util
+
+    from .runtime_tool_registry import resolve_ccx_command
+
     tool_count = len(mcp._tool_manager._tools)  # type: ignore[attr-defined]
     report = mcp_doctor.run_doctor(
         root=Path.cwd(),
         backend_url=_BACKEND_URL or os.environ.get("AIENG_BACKEND_URL"),
         tool_count=tool_count,
         http_get=_http_get,
+        missing_modules=[m for m in mcp_doctor.ANALYSIS_MODULES if importlib.util.find_spec(m) is None],
+        ccx=resolve_ccx_command(),
     )
     print(mcp_doctor.format_report(report))
     return 1 if report["overall"] == "fail" else 0

@@ -4,7 +4,7 @@ name: Release
 # GitHub release. Nothing here fires on an ordinary push or PR.
 #
 # STANDING DECISION (2026-09-01): this project does NOT publish to PyPI. Its
-# channels are the git tag and the GHCR image; the publish jobs below are kept
+# channel is the git tag; the publish jobs below are kept
 # working but unused, and Trusted Publishing has deliberately not been set up,
 # so a dispatch would fail at the publish step. See
 # aieng/docs/release/current_alpha_release_gate.md. Do not point install docs at

@@ -7,6 +7,9 @@ A first-time user juggling agent + MCP + conda + backend needs a single
 1. **MCP config** — does a known client config reference the ``aieng-workbench`` server?
 2. **Backend** — if a backend URL is configured, is ``/api/health`` reachable and ok?
 3. **Tools** — does the MCP server expose a non-empty tool set?
+4. **Analysis stack** — can this Python import the mesher (gmsh) and the
+   thumbnail renderer (matplotlib, Pillow)?
+5. **Solver** — does the CalculiX command resolve?
 
 Each check carries a status (``ok`` / ``warn`` / ``fail`` / ``skipped``) and an
 actionable fix hint. The logic is pure: the filesystem root, backend URL, tool
@@ -124,18 +127,73 @@ def _check_tools(tool_count: int | None) -> dict[str, Any]:
     }
 
 
+#: Modules an install needs beyond its declared core, and what is lost without each.
+ANALYSIS_MODULES: dict[str, str] = {
+    "gmsh": "meshing, so no CAE analysis can run",
+    "matplotlib": "the four-view thumbnail returned with each build",
+    "PIL": "the four-view thumbnail and reference images",
+}
+
+_INSTALL_HINT = (
+    "Install the server with the [cad] or [full] extra (see INSTALL.md); "
+    "in a checkout, pip install -e 'aieng-ui/backend[cad]'."
+)
+
+
+def _check_analysis_stack(missing_modules: list[str] | None) -> dict[str, Any]:
+    if missing_modules is None:
+        return {"name": "analysis_stack", "status": "skipped", "detail": "not checked", "fix": None}
+    if not missing_modules:
+        return {"name": "analysis_stack", "status": "ok",
+                "detail": "mesher and thumbnail renderer import", "fix": None}
+    lost = "; ".join(f"{m}: {ANALYSIS_MODULES.get(m, 'unknown')}" for m in missing_modules)
+    return {
+        "name": "analysis_stack",
+        # No mesher means no analysis at all; a missing thumbnail only degrades CAD.
+        "status": "fail" if "gmsh" in missing_modules else "warn",
+        "detail": f"cannot import {', '.join(missing_modules)} ({lost})",
+        "fix": _INSTALL_HINT,
+    }
+
+
+def _check_solver(ccx: tuple[list[str] | None, str] | None) -> dict[str, Any]:
+    if ccx is None:
+        return {"name": "solver", "status": "skipped", "detail": "not checked", "fix": None}
+    command, reason = ccx
+    if command:
+        return {"name": "solver", "status": "ok",
+                "detail": f"CalculiX resolves to: {' '.join(command)}", "fix": None}
+    return {
+        "name": "solver",
+        "status": "fail",
+        "detail": f"CalculiX (ccx) not found: {reason}",
+        "fix": (
+            "Install CalculiX and set AIENG_CCX_CMD in the server's environment, "
+            "e.g. '<absolute path to conda> run -n calculix-env ccx' (INSTALL.md step 3)."
+        ),
+    }
+
+
 def run_doctor(
     *,
     root: str | Path,
     backend_url: str | None,
     tool_count: int | None,
     http_get: Callable[[str], Any],
+    missing_modules: list[str] | None = None,
+    ccx: tuple[list[str] | None, str] | None = None,
 ) -> dict[str, Any]:
-    """Run all wiring checks and return a structured report. Pure."""
+    """Run all wiring checks and return a structured report. Pure.
+
+    ``missing_modules`` / ``ccx`` are the caller's measurements; ``None`` skips
+    that check.
+    """
     checks = [
         _check_mcp_config(Path(root)),
         _check_backend(backend_url, http_get),
         _check_tools(tool_count),
+        _check_analysis_stack(missing_modules),
+        _check_solver(ccx),
     ]
     statuses = {c["status"] for c in checks}
     if "fail" in statuses:

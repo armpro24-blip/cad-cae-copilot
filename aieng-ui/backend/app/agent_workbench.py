@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 import uuid
@@ -584,7 +585,7 @@ def run_benchmark_from_payload(settings: Any, payload: dict[str, Any]) -> dict[s
     output_path = benchmark_runs_root(settings) / f"{run_id}.result.json"
 
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         return _benchmark_error("aieng_unavailable", f"missing path: {aieng_src}", scenario_id=scenario_id)
     candidate, injected = _inject_path(aieng_src)
     try:

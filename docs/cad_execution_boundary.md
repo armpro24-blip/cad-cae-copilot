@@ -9,8 +9,7 @@ not a certification claim.
 The workbench is designed around local project data:
 
 - The FastAPI backend, React workbench, MCP server, `.aieng` package storage, and
-  build123d/OpenCASCADE CAD execution run on the user's machine or in the local
-  Docker container.
+  build123d/OpenCASCADE CAD execution run on the user's machine.
 - Generated CAD source, STEP/STL/GLB previews, topology maps, feature graphs,
   CAE setup files, solver decks, reports, and logs are written into local project
   data directories.
@@ -65,8 +64,7 @@ AIENG does not provide enterprise-grade sandboxing today. In particular:
   client, model provider, browser extension, shell, or local binary.
 - It does not certify the physical correctness or safety of a generated model.
 
-Run AIENG in a trusted workspace, prefer Docker for reproducible local tooling,
-and keep sensitive projects in an environment whose network, filesystem, and
+Run AIENG in a trusted workspace and keep sensitive projects in an environment whose network, filesystem, and
 agent-provider policies match the data sensitivity.
 
 ## Contributor Checklist

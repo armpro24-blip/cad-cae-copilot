@@ -32,12 +32,11 @@ caller's code never runs in the backend/MCP process itself.
 
 | Mode | Process model | Wall-clock timeout | OS resource caps (mem/CPU/file) | Filesystem | Network |
 |------|---------------|--------------------|----------------------------------|------------|---------|
-| **Docker all-in-one (Linux)** | child subprocess of the backend | yes (parent kills) | **yes — enforced** via `setrlimit` (RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE) | child shares the container filesystem and the mounted `/data` volume | child shares the container network unless the operator restricts it |
-| **Headless MCP / local backend (Linux/macOS)** | child subprocess | yes | **yes — enforced** (POSIX `resource`) | child shares the host user's filesystem | child shares the host network |
+| **Headless MCP / local backend (Linux/macOS)** | child subprocess | yes | **yes — enforced** via `setrlimit` (RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE) | child shares the host user's filesystem | child shares the host network |
 | **Headless MCP / local backend (Windows)** | child subprocess assigned to a Job Object | yes (job cleanup includes contained descendants) | **memory only** — Job Object aggregate commit limit; no CPU-time or file-size cap | child shares the host user's filesystem | child shares the host network |
 
-The recommended adoption path is the **Docker image on Linux**, where all three
-OS resource caps are enforced.
+All three OS resource caps are enforced on Linux and macOS; on Windows only the
+memory cap is. For untrusted CAD code, prefer Linux or macOS.
 
 ## Enforced limits
 
@@ -161,7 +160,7 @@ Tracked as candidates for post-alpha hardening issues:
   policy (e.g. via a sandbox helper) and reject writes outside it.
 - Optional network-deny preamble (block socket creation in the child) behind an
   env flag, since build123d modelling needs no network.
-- Resident-memory (cgroup v2 `memory.max`) enforcement in the Docker image as a
+- Resident-memory (cgroup v2 `memory.max`) enforcement on Linux as a
   stronger complement to `RLIMIT_AS`.
 - A static preflight that flags obviously out-of-contract imports
   (`socket`, `subprocess`, `os.system`, …) in user CAD code as a warning surface

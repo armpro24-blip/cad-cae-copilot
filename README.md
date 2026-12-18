@@ -24,7 +24,7 @@ agent brings its own model access; the workbench needs no API key.
 [CAD Examples](#industrial-cad-examples) ·
 [Benchmarks](#quantitative-benchmarking) ·
 [Why aieng](#why-aieng--beyond-text-to-cad) ·
-[One-prompt setup](docs/one-prompt-agent-setup.md) ·
+[Install](INSTALL.md) ·
 [MCP Setup](aieng-ui/backend/MCP_SETUP.md) ·
 [Agent Guide](AGENTS.md)
 
@@ -64,72 +64,39 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 
 ## Quick start
 
-You need Docker and an MCP client with its own model access (Claude Code,
-Codex, Cursor, Copilot, …).
+You need an agent that can run commands and use MCP tools (Claude Code, Codex,
+Cursor, Copilot, …).
 
-**1. Start the workbench.** One image holds the CAD kernel, the mesher,
-CalculiX and the viewer.
+**1. Ask your agent to install it.** Paste this into the agent:
 
-```bash
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data ghcr.io/armpro24-blip/aieng-workbench:latest
+```text
+Install the CAD/CAE Copilot MCP server by following
+https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
-**2. Connect your agent.** In Claude Code:
+It installs the MCP server straight from this repository (no clone), installs
+the CalculiX solver and registers the server with your client. It asks before
+anything that needs administrator rights. [INSTALL.md](INSTALL.md) is the exact
+procedure, if you would rather do it by hand.
 
-```bash
-claude mcp add --transport sse aieng-workbench http://localhost:8765/sse
-```
-
-Other clients take an SSE server at `http://localhost:8765/sse`; see
-[MCP setup](aieng-ui/backend/MCP_SETUP.md) for their config files.
-
-**3. Open the viewer** at <http://localhost:8000/app/>. Models appear there as
-they are built, and the steps that run the solver or change a project ask for
-your approval there.
-
-**4. Ask for something.** For example:
+**2. Restart the agent and ask for something.** For example:
 
 ```text
 Model a 200 x 20 x 10 mm aluminium cantilever, fix one end, put 100 N
 downwards on the other and tell me the tip deflection.
 ```
 
-If the agent cannot reach the workbench, paste the
-[one-prompt setup](docs/one-prompt-agent-setup.md) into it. It checks Docker,
-the MCP endpoint and the approval mode, and reports what is missing.
-
-The image is published from `main` after the Docker smoke test passes
-(`latest` plus an immutable `sha-<commit>` tag). It is an alpha release.
-
-<details>
-<summary>Without Docker: install the MCP server from Git</summary>
-
-Distribution is the Git repository plus the GHCR image; PyPI publication is
-not planned. Install both packages at the
-[monorepo install pin](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)
-(Python 3.11+). CalculiX is a separate install; see
-[MCP setup](aieng-ui/backend/MCP_SETUP.md). The latest tagged pre-release is
+The agent shows a modeling plan for your approval before it builds, and each
+build comes back with a four-view picture of the part. The latest pre-release is
 [`v0.1.0-alpha.5`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.5).
 
-</details>
+## Run from source
 
-<details>
-<summary>For contributors: build from source</summary>
-
-Build the image locally (for an unmerged branch or image changes):
-
-```bash
-docker compose up -d
-# or:
-docker build -t aieng/workbench:local .
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data aieng/workbench:local
-```
-
-Or run the services directly. Prerequisite: a conda env named
-**exactly `aieng311`** (Python ≥ 3.11) with **build123d** — the MCP configs
-and run scripts assume this name. The `build123d` / OpenCASCADE (OCP) install
-can be slow or fail on some platforms; if it does, prefer the Docker path
-above.
+For contributors, and for the browser viewer (live 3D model, stress colours,
+approval cards). Prerequisites: a conda env named **exactly `aieng311`**
+(Python ≥ 3.11) with **build123d** — the MCP configs and run scripts assume this
+name — Node.js for the viewer, and CalculiX as in
+[INSTALL.md step 3](INSTALL.md#3-install-the-calculix-solver-ccx).
 
 ```bash
 conda create -n aieng311 python=3.11 -y
@@ -146,8 +113,9 @@ make dev                  # macOS / Linux / WSL
 python scripts/dev.py     # cross-platform fallback
 ```
 
-Backend → FastAPI on `http://127.0.0.1:8000`; frontend → Vite on
+Backend → FastAPI on `http://127.0.0.1:8000`; viewer → Vite on
 `http://localhost:5173`. Custom ports: `BACKEND_PORT=8080 FRONTEND_PORT=3000 make dev`.
+The repository's `.mcp.json` connects Claude Code to this backend.
 
 <details>
 <summary>Start services individually / run tests</summary>
@@ -157,8 +125,6 @@ make backend     # or: cd aieng-ui/backend && uvicorn app.main:app --host 127.0.
 make frontend    # or: cd aieng-ui/frontend && npm install && npm run dev
 cd aieng-ui/backend && python -m pytest    # backend test suite
 ```
-
-</details>
 
 </details>
 
