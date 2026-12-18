@@ -246,10 +246,13 @@ def test_a_retry_reuses_the_import_and_a_bad_material_stops_before_meshing(
     mock = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
     assert mock["code"] == "no_real_topology" and mock["stopped_at"] == "import"
 
-    # 3. A setup.yaml written since the import (e.g. AI preprocessing) outranks what
-    #    cae.setup_static writes at deck time: refused rather than solved with old values.
+    # 3. A setup.yaml written since the import (e.g. AI preprocessing) no longer blocks
+    #    the reuse: cae.setup_static replaces it (tests/test_setup_static_is_authoritative.py).
     package.write_bytes(original)
     with zipfile.ZipFile(package, "a") as zf:
         zf.writestr("simulation/setup.yaml", "loads:\n  - {id: load_001, target_feature: tip, value_n: 100}\n")
-    foreign = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6"}, {})
-    assert foreign["code"] == "project_has_other_setup" and "loads" in foreign["message"]
+    calls.clear()
+    foreign = _handler(runtime)({**words, "project_id": first["project_id"], "material": "Al6061-T6",
+                                 "fix": "somewhere"}, {})   # stops at setup, no solver
+    assert "aieng.convert" not in calls and calls[0] == "cae.setup_static"
+    assert foreign["stopped_at"] == "setup"

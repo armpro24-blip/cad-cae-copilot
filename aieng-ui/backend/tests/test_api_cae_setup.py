@@ -630,7 +630,7 @@ def test_cae_setup_patch_rejects_unsupported_operation(tmp_path: Path) -> None:
             "project_id": project_id,
             "patches": [{
                 "path": "simulation/solver_settings.json",
-                "action_type": "delete_file",
+                "action_type": "rename_file",
             }],
         },
     })
@@ -638,6 +638,50 @@ def test_cae_setup_patch_rejects_unsupported_operation(tmp_path: Path) -> None:
     result = resp.json()["tool_results"][0]["output"]
     assert result["status"] == "error"
     assert result["code"] == "unsupported_operation"
+
+
+def test_cae_setup_patch_delete_file_removes_the_member_and_its_manifest_entry(tmp_path: Path) -> None:
+    """delete_file drops a stale setup.yaml (it outranks cae_imports/); an absent member is a no-op."""
+    import zipfile
+
+    from app.main import create_app, default_project, project_dir, save_project
+    from starlette.testclient import TestClient
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = save_project(settings, default_project("patch-delete"))
+    project_id = project["id"]
+    pkg_path = project_dir(settings, project_id) / "patch-test.aieng"
+    _make_setup_package(pkg_path, extra={"simulation/setup.yaml": "loads: []\n"})
+    with zipfile.ZipFile(pkg_path) as zf:
+        members = {n: zf.read(n) for n in zf.namelist()}
+    members["manifest.json"] = json.dumps(
+        {"model_id": "patch-test", "resources": {"simulation": {"setup": "simulation/setup.yaml"}}}).encode()
+    with zipfile.ZipFile(pkg_path, "w") as zf:
+        for name, blob in members.items():
+            zf.writestr(name, blob)
+    project["aieng_file"] = "patch-test.aieng"
+    save_project(settings, project)
+
+    def delete(path: str) -> dict:
+        resp = client.post("/api/runtime/runs", json={
+            "message": "apply cae setup patch", "project_id": project_id,
+            "tool_input": {"project_id": project_id,
+                           "patches": [{"path": path, "action_type": "delete_file"}]},
+        })
+        assert resp.status_code == 200
+        return resp.json()["tool_results"][0]["output"]
+
+    result = delete("simulation/setup.yaml")
+    assert result["status"] == "ok", result
+    assert [a["path"] for a in result["changed_artifacts"]] == ["simulation/setup.yaml"]
+    with zipfile.ZipFile(pkg_path) as zf:
+        assert "simulation/setup.yaml" not in zf.namelist()
+        assert "simulation/cae_imports/parsed_loads.json" in zf.namelist()
+        assert "simulation/setup.yaml" not in zf.read("manifest.json").decode()
+
+    again = delete("simulation/setup.yaml")
+    assert again["status"] == "ok" and again["changed_artifacts"] == []
 
 
 def test_cae_setup_patch_rejects_before_mismatch(tmp_path: Path) -> None:
