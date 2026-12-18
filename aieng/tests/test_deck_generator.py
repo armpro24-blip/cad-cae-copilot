@@ -699,6 +699,58 @@ def test_provenance_records_only_the_sets_this_deck_applied(tmp_path: Path) -> N
     assert "feat_retired" not in provenance["setup_bindings"]
 
 
+def test_provenance_lists_every_restraint_applied_to_a_set(tmp_path: Path) -> None:
+    """x, y and z as three BCs on one set are one clamp. The mapping names one
+    id per set, so reading the set's members from it lost two of them."""
+    pkg = _write_package(
+        tmp_path / "split.aieng",
+        cae_mapping={"mappings": [
+            {"cae_entity": "N_FIX", "maps_to": {"cae_target_id": "x"}, "face_ids": ["f1"]},
+            {"cae_entity": "N_LOAD", "maps_to": {"cae_target_id": "load"}, "face_ids": ["f2"]},
+        ]},
+        parsed_materials={"materials": [{
+            "name": "Steel", "elastic": {"youngs_modulus": 210000.0, "poisson_ratio": 0.3}}]},
+        parsed_bcs={"boundary_conditions": [
+            {"id": f, "target": "N_FIX", "dof_start": d, "dof_end": d, "value": 0.0}
+            for f, d in (("x", 1), ("y", 2), ("z", 3))
+        ]},
+        parsed_loads={"loads": [
+            {"id": "load", "target": "N_LOAD", "dof": 2, "value": -100.0}]},
+    )
+    generate_solver_input_package(pkg, run_id="run_001")
+
+    with zipfile.ZipFile(pkg) as zf:
+        provenance = json.loads(zf.read("simulation/runs/run_001/deck_provenance.json"))
+    assert provenance["setup_nsets"] == {"N_FIX": ["x", "y", "z"], "N_LOAD": ["load"]}
+    assert provenance["setup_bindings"] == {"x": ["f1"], "load": ["f2"]}
+
+
+def test_overwriting_a_deck_clears_that_runs_earlier_solve(tmp_path: Path) -> None:
+    """A retained FRD beside a replaced provenance would be judged against a deck
+    the solve never used, so overwriting a run's deck removes its outputs."""
+    pkg = _write_package(tmp_path / "over.aieng", setup=_SETUP_WITH_FEATURE_REFS,
+                         cae_mapping=_CAE_MAPPING_WITH_FEATURES)
+    generate_solver_input_package(pkg, run_id="run_001")
+    generate_solver_input_package(pkg, run_id="run_002")
+    solved = ["outputs/result.frd", "outputs/result.dat", "solver_run.json", "solver_log.txt"]
+    with zipfile.ZipFile(pkg, "a") as zf:
+        for run in ("run_001", "run_002"):
+            for member in solved:
+                zf.writestr(f"simulation/runs/{run}/{member}", "solved")
+
+    result = generate_solver_input_package(pkg, run_id="run_001", overwrite=True)
+
+    with zipfile.ZipFile(pkg) as zf:
+        names = set(zf.namelist())
+        provenance = json.loads(zf.read("simulation/runs/run_001/deck_provenance.json"))
+    assert not any(f"simulation/runs/run_001/{m}" in names for m in solved)
+    assert {"simulation/runs/run_001/solver_input.inp",
+            "simulation/runs/run_001/deck_provenance.json"} <= names
+    assert provenance["run_id"] == "run_001"
+    assert all(f"simulation/runs/run_002/{m}" in names for m in solved)  # other runs untouched
+    assert any("removed its earlier solve" in w for w in result["warnings"])
+
+
 @pytest.mark.parametrize("source", ["parsed", "mixed", "flat_si", "partial_setup", "setup"])
 @pytest.mark.parametrize("ratio", [None, 0.35, 0.0])
 @pytest.mark.parametrize("numeric_as_text", [False, True])

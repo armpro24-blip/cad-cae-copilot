@@ -88,40 +88,66 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
 
 
 def fully_fixed_restraints(restraint_dofs: dict[str, Any], bindings: dict[str, Any] | None,
-                           nsets: dict[str, Any] | None = None) -> set[str]:
-    """Restraints that, together with others on the same node set, fix x, y and z.
+                           nsets: dict[str, Any] | None = None
+                           ) -> tuple[dict[str, list[str] | None], set[str], list[str]]:
+    """Which restraints fix x, y and z somewhere, judged face by face.
 
-    `restraint_dofs` is {id: [dof_start, dof_end]}; `nsets` is the deck's
-    {NSET name: [ids]} and `bindings` its {id: [face ids]}. Three restraints
-    fixing DOF 1, 2 and 3 on one applied set are one clamp. Restraints are
-    grouped by the NSET the deck applied them to, else by their recorded faces,
-    else each is judged by its own range.
+    `restraint_dofs` is {id: [dof_start, dof_end]}; `bindings` the deck's
+    {id: [face ids]} and `nsets` its {NSET name: [ids]}. A face is fully fixed
+    when the restraints bound to it together cover DOF 1-3, whatever else each
+    of them also holds: x on [f1, f2] with y and z on [f1] fixes f1, not f2.
+    A restraint with no recorded faces takes those of the restraints sharing
+    its node set (the same nodes); failing that, it is judged with its node-set
+    partners, or alone, by DOF range.
+
+    Returns `(fixed, whole, unlocated)`: `fixed` maps each restraint holding a
+    fully fixed face to those faces (None when its faces are unknown and its
+    node set is fixed as a whole); `whole` are the restraints every node of
+    which is fully fixed; `unlocated` the restraints with no known faces, which
+    leave any face-by-face answer incomplete.
     """
-    nset_of = {str(i): name for name, ids in (nsets or {}).items() for i in (ids or [])}
+    bindings = bindings or {}
+    nset_of = {str(i): str(name) for name, ids in (nsets or {}).items() for i in (ids or [])}
+    nset_faces: dict[str, set[str]] = {}
+    for bc_id, name in nset_of.items():
+        nset_faces.setdefault(name, set()).update(str(f) for f in (bindings.get(bc_id) or []))
     covered: dict[Any, set[int]] = {}
-    key_of: dict[str, Any] = {}
+    places: dict[str, list[Any]] = {}
     for bc_id, dofs in restraint_dofs.items():
-        if not (isinstance(dofs, list) and len(dofs) == 2):
-            continue
-        faces = (bindings or {}).get(bc_id)
-        key = (("nset", nset_of[bc_id]) if bc_id in nset_of
-               else tuple(sorted(str(f) for f in faces)) if faces else ("__own__", bc_id))
-        key_of[bc_id] = key
-        covered.setdefault(key, set()).update(range(int(dofs[0]), int(dofs[1]) + 1))
-    return {bc_id for bc_id, key in key_of.items() if {1, 2, 3} <= covered[key]}
+        if not (isinstance(dofs, list) and len(dofs) == 2) or int(dofs[1]) < 1 or int(dofs[0]) > 3:
+            continue  # holds no translation (a temperature, DOF 11)
+        faces = ({str(f) for f in (bindings.get(bc_id) or [])}
+                 or nset_faces.get(nset_of.get(bc_id, ""), set()))
+        places[bc_id] = ([("face", f) for f in sorted(faces)] if faces
+                         else [("nset", nset_of[bc_id]) if bc_id in nset_of else ("own", bc_id)])
+        for place in places[bc_id]:
+            covered.setdefault(place, set()).update(range(int(dofs[0]), int(dofs[1]) + 1))
+    fixed: dict[str, list[str] | None] = {}
+    whole: set[str] = set()
+    unlocated: list[str] = []
+    for bc_id, own in places.items():
+        held = [p for p in own if {1, 2, 3} <= covered[p]]
+        if own[0][0] != "face":
+            unlocated.append(bc_id)
+        if held:
+            fixed[bc_id] = [f for kind, f in held if kind == "face"] or None
+        if len(held) == len(own):
+            whole.add(bc_id)
+    return fixed, whole, sorted(unlocated)
 
 
-def restraint_face_boxes(restraint_ids: Iterable[str], bindings: dict[str, Any],
+def restraint_face_boxes(fixed: dict[str, list[str] | None],
                          face_boxes: dict[str, Any]) -> tuple[dict[str, list[Any]], list[str]]:
-    """Each restraint's face bounding boxes, and the restraints missing any face's box.
+    """The bounding boxes of each restraint's fully fixed faces, and the restraints missing any.
 
-    A restraint with a face that has no box is listed as incomplete: a peak
-    beside that face was never measured against it.
+    `fixed` is `fully_fixed_restraints`'s first result. A restraint whose fixed
+    faces are unknown, or have no box, is listed as incomplete: a peak beside
+    them was never measured against them.
     """
     boxes: dict[str, list[Any]] = {}
     incomplete: list[str] = []
-    for bc_id in sorted(restraint_ids):
-        faces = [str(f) for f in (bindings.get(bc_id) or [])]
+    for bc_id in sorted(fixed):
+        faces = fixed[bc_id] or []
         boxes[bc_id] = [face_boxes[f] for f in faces if f in face_boxes]
         if not faces or len(boxes[bc_id]) < len(faces):
             incomplete.append(bc_id)

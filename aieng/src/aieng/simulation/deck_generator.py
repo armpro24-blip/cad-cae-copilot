@@ -188,8 +188,18 @@ def generate_solver_input_package(
             geometry_revision = _current_geometry_revision(zf)
             mesh_revision = _mesh_geometry_revision(zf)
             element_size_mm = _mesh_element_size(zf)
+            provenance_member = DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=run_id)
+            # Overwriting a run's deck clears what was solved from the old one:
+            # a retained FRD beside a replaced provenance would be judged
+            # against a deck the solve never used. The run then reads as
+            # "deck written, not solved".
+            cleared = sorted(
+                n for n in names
+                if overwrite and n.startswith(f"simulation/runs/{run_id}/")
+                and n not in (out_path_in_zip, provenance_member, f"simulation/runs/{run_id}/")
+            )
             members = _read_existing_members(
-                zf, out_path_in_zip, DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=run_id)
+                zf, out_path_in_zip, provenance_member, *cleared
             )
     except zipfile.BadZipFile as exc:
         raise ValueError(f"package is not a valid zip archive: {package_file}") from exc
@@ -197,6 +207,16 @@ def generate_solver_input_package(
     # --- readiness check -----------------------------------------------------
     missing: list[str] = []
     warnings: list[str] = []
+    cleared_files = [n for n in cleared if not n.endswith("/")]
+    if cleared_files:
+        warnings.append(
+            f"Overwrote run {run_id}: removed its earlier solve "
+            f"({', '.join(cleared_files)}); the run has no result until it is solved again."
+        )
+        run_entry = ((manifest.get("resources") or {}).get("simulation") or {}).get("runs", {}).get(run_id)
+        if isinstance(run_entry, dict):
+            for key in [k for k, v in run_entry.items() if v in cleared]:
+                del run_entry[key]
 
     unsupported = unsupported_analysis_type(solver_settings, setup)
     if unsupported is not None:
@@ -354,7 +374,7 @@ def generate_solver_input_package(
         # is rewritten as the setup moves on, so reading an earlier run's NSETs
         # through the current mapping could attribute its results to a target
         # the run never had.
-        "setup_nsets": _setup_nsets(applied_mapping),
+        "setup_nsets": _setup_nsets(applied_mapping, bcs),
         # What a later judgement of this run's results needs and the package
         # will not keep: each restraint's DOF range as solved, and the element
         # size of the mesh it was solved on (a remesh replaces the metadata).
@@ -1462,8 +1482,16 @@ def _applied_mapping(
     }
 
 
-def _setup_nsets(cae_mapping: Any) -> dict[str, list[str]]:
-    """`{NSET name: sorted setup entity ids}` for the sets this deck defines."""
+def _setup_nsets(cae_mapping: Any, bcs: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """`{NSET name: sorted setup entity ids}` for the sets this deck defines.
+
+    Every restraint this deck applies to a mapped set is listed under it, not
+    only the one id the mapping entry names: split restraints on one set
+    (x, y, z as three BCs) are one clamp, and a missing contributor read as no
+    clamp at all. BC ids are the setup's own (`restraint_dofs` uses them too);
+    loads are not added, because the deck splits each into per-DOF entries
+    (`load_001_dof3`) that are not setup ids.
+    """
     if not isinstance(cae_mapping, dict):
         return {}
     out: dict[str, set[str]] = {}
@@ -1472,6 +1500,9 @@ def _setup_nsets(cae_mapping: Any) -> dict[str, list[str]]:
         target = mapping_target_id(mapping)
         if isinstance(entity, str) and entity and target:
             out.setdefault(entity, set()).add(target)
+    for entry in bcs or []:
+        if isinstance(entry, dict) and entry.get("id") and str(entry.get("target")) in out:
+            out[str(entry["target"])].add(str(entry["id"]))
     return {name: sorted(targets) for name, targets in sorted(out.items())}
 
 

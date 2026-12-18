@@ -327,6 +327,23 @@ def test_the_run_the_metrics_name_is_the_one_judged(tmp_path: Path) -> None:
     assert evidence["geometry_stale"] is True
 
 
+def test_metrics_naming_a_run_with_no_completed_solve_are_unattributable(
+    tmp_path: Path,
+) -> None:
+    """Overwriting a run's deck clears its solve; the standing metrics still name
+    it, and its NEW provenance describes a deck they were not solved from."""
+    evidence = _evidence(
+        _package(
+            tmp_path / "overwritten.aieng",
+            runs={"run_001": (False, 1), "run_002": (True, 0)},
+            current_revision=1,
+            metrics_run_id="run_001",
+        )
+    )
+
+    assert evidence["geometry_stale"] is None
+
+
 def test_a_deck_with_no_recorded_revision_is_unknown_not_stale(tmp_path: Path) -> None:
     evidence = _evidence(
         _package(tmp_path / "legacy.aieng", runs={"run_001": (True, None)},
