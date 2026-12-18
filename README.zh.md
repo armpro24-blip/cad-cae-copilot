@@ -53,6 +53,10 @@ Agent： 建模 -> 绑定 "bottom" 和 "rib_main top" -> 划网格 -> CalculiX �
            加密网格只会让它继续升高。
 ```
 
+<img src="docs/assets/images/demo.gif" width="100%" alt="上面这个请求的真实运行：建模、绑定底面和加强筋顶面、CalculiX 求解，并把加强筋根部 3.18 MPa 的峰值标为奇异"/>
+
+<sub>上面这个请求的真实运行：所有数字都来自工具的返回（CalculiX，18,716 个二阶四面体单元）。</sub>
+
 ## 快速开始
 
 你需要 Docker，以及一个自带模型访问权限的 MCP 客户端（Claude Code、Codex、
