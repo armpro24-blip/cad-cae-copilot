@@ -18,10 +18,12 @@ def test_all_green(tmp_path) -> None:
         json.dumps({"mcpServers": {"aieng-workbench": {"command": "aieng-workbench-mcp"}}}),
         encoding="utf-8",
     )
-    report = run_doctor(root=tmp_path, backend_url="http://127.0.0.1:8000", tool_count=74, http_get=_ok_health)
+    report = run_doctor(root=tmp_path, backend_url="http://127.0.0.1:8000", tool_count=74, http_get=_ok_health,
+                        missing_modules=[], ccx=(["/usr/bin/ccx"], "found 'ccx' on PATH"))
     assert report["overall"] == "ok"
     names = {c["name"]: c["status"] for c in report["checks"]}
-    assert names == {"mcp_config": "ok", "backend": "ok", "tools": "ok"}
+    assert names == {"mcp_config": "ok", "backend": "ok", "tools": "ok",
+                     "analysis_stack": "ok", "solver": "ok"}
 
 
 def test_missing_mcp_config_warns_with_fix(tmp_path) -> None:
@@ -72,3 +74,48 @@ def test_format_report_is_ascii_and_includes_fixes(tmp_path) -> None:
     assert "backend" in text and "tools" in text
     # must be printable on a cp1252 (Windows) console — no unicode glyphs
     text.encode("cp1252")
+
+
+def test_a_missing_mesher_fails_and_a_missing_renderer_only_warns(tmp_path) -> None:
+    """Without gmsh no analysis can run; without matplotlib only the thumbnail is lost."""
+    no_mesher = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                           missing_modules=["gmsh", "PIL"])
+    stack = next(c for c in no_mesher["checks"] if c["name"] == "analysis_stack")
+    assert stack["status"] == "fail" and no_mesher["overall"] == "fail"
+    assert "gmsh" in stack["detail"] and "PIL" in stack["detail"] and stack["fix"]
+
+    no_renderer = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                             missing_modules=["matplotlib"])
+    stack = next(c for c in no_renderer["checks"] if c["name"] == "analysis_stack")
+    assert stack["status"] == "warn", stack
+
+    complete = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                          missing_modules=[])
+    assert next(c for c in complete["checks"] if c["name"] == "analysis_stack")["status"] == "ok"
+
+
+def test_an_unresolved_solver_fails_with_the_reason(tmp_path) -> None:
+    missing = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                         ccx=(None, "AIENG_CCX_CMD launcher 'conda' is not resolvable"))
+    solver = next(c for c in missing["checks"] if c["name"] == "solver")
+    assert solver["status"] == "fail" and missing["overall"] == "fail"
+    assert "not resolvable" in solver["detail"] and "AIENG_CCX_CMD" in solver["fix"]
+
+    found = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                       ccx=(["/usr/bin/ccx"], "found 'ccx' on PATH"))
+    assert next(c for c in found["checks"] if c["name"] == "solver")["status"] == "ok"
+
+
+def test_unmeasured_stack_and_solver_are_skipped_not_passed(tmp_path) -> None:
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health)
+    statuses = {c["name"]: c["status"] for c in report["checks"]}
+    assert statuses["analysis_stack"] == "skipped" and statuses["solver"] == "skipped"
+
+
+def test_a_module_that_is_installed_but_fails_to_load_is_reported_with_its_reason(tmp_path) -> None:
+    """find_spec passes a module whose native library cannot load; the import failure must show."""
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                        missing_modules={"gmsh": "OSError: libGLU.so.1: cannot open shared object file"})
+    stack = next(c for c in report["checks"] if c["name"] == "analysis_stack")
+    assert stack["status"] == "fail"
+    assert "libGLU.so.1" in stack["detail"], stack

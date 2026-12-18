@@ -58,9 +58,13 @@ def test_normal_mcp_response_exposes_actionable_diagnostics(tmp_path: Path, case
         assert body["target_comparison"]["warnings"][0].startswith("task/design_targets.yaml not found in package:")
         assert body["warnings"] == []
     elif case == "missing_root":
-        assert codes == {"core_source_missing"}
-        assert {item["component"] for item in diagnostics} == {"target_comparator", "cae_artifact_detector"}
-        assert "target_comparison unavailable: HTTP 503: aieng target comparator unavailable" in body["warnings"]
+        # No checkout at AIENG_ROOT but `aieng` importable: the installed-package
+        # layout `INSTALL.md` produces. It must behave like a checkout, not report
+        # the core missing or mismatched.
+        assert codes == {"cad_only_no_targets"}, diagnostics
+        assert body["cae"]["artifact_detection"]["mode"] == "cad_only"
+        assert body["target_comparison"]["available"] is False
+        assert body["target_comparison"]["warnings"][0].startswith("task/design_targets.yaml not found in package:")
     elif case in {"invalid_zip", "package_directory"}:
         assert "package_unreadable" in codes
         assert "capability_load_failed" not in codes
@@ -93,7 +97,7 @@ def test_normal_mcp_response_exposes_actionable_diagnostics(tmp_path: Path, case
             assert body["cae"]["artifact_detection"]["mode"] == "cad_only"
         assert all(item["error_type"] == "ModuleNotFoundError" for item in diagnostics)
         assert "core_source_missing" not in codes
-    if case in {"missing_root", "invalid_zip", "package_directory", "missing_detector"}:
+    if case in {"invalid_zip", "package_directory", "missing_detector"}:
         assert "CAE artifact detector unavailable or no artifact-detection summary could be generated." in body["warnings"]
 
 

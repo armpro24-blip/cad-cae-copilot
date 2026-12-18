@@ -36,7 +36,6 @@ from datetime import date
 from typing import Any
 
 REPO = "armpro24-blip/cad-cae-copilot"
-CONTAINER_PACKAGE = "ghcr.io/armpro24-blip/aieng-workbench"
 
 
 @dataclass
@@ -210,34 +209,6 @@ def _release_assets() -> list[Signal]:
     ]
 
 
-def _ghcr_pulls() -> list[Signal]:
-    """GHCR is a published channel but not an instrumented one for us."""
-    data = _gh_api("users/armpro24-blip/packages/container/aieng-workbench")
-    reason = (
-        "the packages API needs a `read:packages` token, and even with it the "
-        "REST API exposes package versions but no pull counter for containers — "
-        "the package web page is the only source, so this is a manual read"
-    )
-    if isinstance(data, dict) and "download_count" in data:
-        return [
-            Signal(
-                "ghcr_pulls",
-                "GHCR image pulls",
-                f"GitHub packages API for `{CONTAINER_PACKAGE}`",
-                int(data["download_count"]),
-                notes=["CI pulls its own image; treat as an upper bound"],
-            )
-        ]
-    return [
-        Signal(
-            "ghcr_pulls",
-            "GHCR image pulls",
-            f"package page for `{CONTAINER_PACKAGE}`",
-            unmeasurable_reason=reason,
-        )
-    ]
-
-
 def _local_only() -> list[Signal]:
     return [
         Signal(
@@ -271,13 +242,13 @@ def _local_only() -> list[Signal]:
 
 def collect() -> dict[str, Any]:
     signals: list[Signal] = []
-    for producer in (_repo_interest, _traffic, _release_assets, _ghcr_pulls, _local_only):
+    for producer in (_repo_interest, _traffic, _release_assets, _local_only):
         signals.extend(producer())
     return {
         "captured_on": date.today().isoformat(),
         "repository": REPO,
         "channels": {
-            "published": ["git tag / GitHub release", f"GHCR `{CONTAINER_PACKAGE}`"],
+            "published": ["git tag / GitHub release"],
             "not_used": ["PyPI", "TestPyPI"],
         },
         "signals": {signal.key: signal.to_dict() for signal in signals},

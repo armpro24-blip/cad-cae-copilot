@@ -24,7 +24,7 @@ Agent 自带，工作台本身无需 API 密钥。
 [CAD 示例](#工业-cad-示例) ·
 [基准测试](#定量基准测试) ·
 [为什么选 aieng](#为什么选-aieng--超越-text-to-cad) ·
-[一条提示词安装](docs/one-prompt-agent-setup.md) ·
+[安装](INSTALL.md) ·
 [MCP 设置](aieng-ui/backend/MCP_SETUP.md) ·
 [Agent 指南](AGENTS.md)
 
@@ -59,73 +59,40 @@ Agent： 建模 -> 绑定 "bottom" 和 "rib_main top" -> 划网格 -> CalculiX �
 
 ## 快速开始
 
-你需要 Docker，以及一个自带模型访问权限的 MCP 客户端（Claude Code、Codex、
-Cursor、Copilot……）。
+你需要一个能执行命令、能调用 MCP 工具的 Agent（Claude Code、Codex、Cursor、Copilot……）。
 
-**1. 启动工作台。** 一个镜像里包含 CAD 内核、网格划分器、CalculiX 和查看器。
+**1. 让 Agent 自己安装。** 把下面这段粘贴给它：
 
-```bash
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data ghcr.io/armpro24-blip/aieng-workbench:latest
+```text
+Install the CAD/CAE Copilot MCP server by following
+https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
-**2. 连接你的 Agent。** 在 Claude Code 中：
+它会直接从本仓库安装 MCP 服务器（不需要克隆），装好 CalculiX 求解器，并把服务器
+注册到你的客户端；需要管理员权限的步骤会先问你。想自己动手的话，
+[INSTALL.md](INSTALL.md) 就是完整步骤。
 
-```bash
-claude mcp add --transport sse aieng-workbench http://localhost:8765/sse
-```
-
-其他客户端添加一个地址为 `http://localhost:8765/sse` 的 SSE 服务器；各客户端的配置
-文件见 [MCP 设置](aieng-ui/backend/MCP_SETUP.md)。
-
-**3. 打开查看器** <http://localhost:8000/app/>。模型建好后会显示在这里；运行求解器
-或修改项目的步骤也在这里请你批准。
-
-**4. 提一个需求。** 例如：
+**2. 重启 Agent，提一个需求。** 例如：
 
 ```text
 建一个 200 x 20 x 10 mm 的铝悬臂梁，一端固定，另一端向下施加 100 N，
 告诉我端部挠度。
 ```
 
-如果 Agent 连不上工作台，把 [one-prompt setup](docs/one-prompt-agent-setup.md)
-粘贴给它。它会检查 Docker、MCP 端点和审批模式，并报告缺了什么。
-
-镜像在 Docker smoke 测试通过后从 `main` 发布（`latest` 加不可变的 `sha-<commit>`
-标签）。目前是 alpha 版本。
-
-<details>
-<summary>不用 Docker：从 Git 安装 MCP 服务器</summary>
-
-分发渠道是 Git 仓库加 GHCR 镜像，不计划发布到 PyPI。在
-[主仓库安装版本](aieng-ui/backend/MCP_SETUP.md#monorepo-install-pin)
-安装两个包（Python 3.11+）。CalculiX 需要单独安装，见
-[MCP 设置](aieng-ui/backend/MCP_SETUP.md)。最新的预发布标签
+Agent 建模前会先给出建模方案请你批准，每次建模都会返回零件的四视图。最新的预发布版本是
 [`v0.1.0-alpha.5`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.5)。
 
-</details>
+## 从源码运行
 
-<details>
-<summary>贡献者：从源码构建</summary>
-
-在本地构建镜像（用于未合并的分支或镜像改动）：
-
-```bash
-docker compose up -d
-# 或:
-docker build -t aieng/workbench:local .
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data aieng/workbench:local
-```
-
-或者直接运行服务。前提条件:一个**恰好命名为 `aieng311`** 的 conda
-环境(Python ≥ 3.11)并安装了 **build123d** —— MCP 配置和运行脚本假设此名称。
-`build123d` / OpenCASCADE(OCP)的安装在某些平台上可能很慢或失败;若如此,
-请优先使用上面的 Docker 路径。
+适用于贡献者，以及想用浏览器查看器（实时 3D 模型、应力云图、审批卡片）的情况。前提条件：
+一个**恰好命名为 `aieng311`** 的 conda 环境（Python ≥ 3.11）并安装了 **build123d**
+（MCP 配置和运行脚本假设此名称）、查看器需要的 Node.js，以及按
+[INSTALL.md 第 3 步](INSTALL.md#3-install-the-calculix-solver-ccx)安装的 CalculiX。
 
 ```bash
 conda create -n aieng311 python=3.11 -y
 conda activate aieng311
-pip install build123d
-cd aieng-ui/backend && pip install -e .
+cd aieng-ui/backend && pip install -e ".[cad]"
 ```
 
 然后在一个终端中同时启动两个服务(Ctrl+C 停止两者):
@@ -147,8 +114,6 @@ make backend     # 或:cd aieng-ui/backend && uvicorn app.main:app --host 127.0.
 make frontend    # 或:cd aieng-ui/frontend && npm install && npm run dev
 cd aieng-ui/backend && python -m pytest    # 后端测试套件
 ```
-
-</details>
 
 </details>
 

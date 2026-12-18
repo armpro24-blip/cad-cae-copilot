@@ -415,16 +415,8 @@ def refresh_preprocessing_summary(
     if not path.exists():
         raise FileNotFoundError(f"Package not found: {path}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.cae_preprocessing_summary import write_preprocessing_summary_package  # type: ignore[import]
 
         result_path = write_preprocessing_summary_package(path, overwrite=overwrite)
@@ -488,16 +480,8 @@ def extract_frd_solver_results(
     if not frd.exists():
         raise FileNotFoundError(f"FRD file not found: {frd}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.simulation.frd_result_extractor import write_computed_metrics_package  # type: ignore[import]
 
         # `frd` is a staged temp file; record the in-package artifact and the
@@ -559,16 +543,8 @@ def extract_dat_solver_results(
     if not dat.exists():
         raise FileNotFoundError(f"DAT file not found: {dat}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
-    candidate = str(aieng_src)
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.simulation.dat_result_extractor import write_dat_metrics_package  # type: ignore[import]
 
         metrics = write_dat_metrics_package(
@@ -626,16 +602,8 @@ def write_mesh_handoff(
     if not pkg.exists():
         raise FileNotFoundError(f"Package not found: {pkg}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.simulation.mesh_handoff_writer import write_mesh_handoff_package  # type: ignore[import]
 
         result_path = write_mesh_handoff_package(
@@ -702,16 +670,8 @@ def import_solver_evidence(
     if not result.exists():
         raise FileNotFoundError(f"Result file not found: {result}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.simulation.solver_evidence_importer import import_solver_evidence_package  # type: ignore[import]
 
         out_path, summary = import_solver_evidence_package(
@@ -834,16 +794,8 @@ def extract_field_regions(
     if not frd.exists():
         raise FileNotFoundError(f"FRD file not found: {frd}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.simulation.field_region_extractor import (  # type: ignore[import]
             FieldRegionError,
             extract_field_regions_package,
@@ -892,16 +844,8 @@ def write_field_summary(
     if not pkg.exists():
         raise FileNotFoundError(f"Package not found: {pkg}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.cae_field_summary import write_field_summary_package  # type: ignore[import]
 
         write_field_summary_package(pkg, overwrite=overwrite)
@@ -968,16 +912,8 @@ def generate_solver_input(
     if not pkg.exists():
         raise FileNotFoundError(f"Package not found: {pkg}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.simulation.deck_generator import (  # type: ignore[import]
             MissingSetupError,
             generate_solver_input_package,
@@ -1032,16 +968,8 @@ def write_completeness_report(
     if not pkg.exists():
         raise FileNotFoundError(f"Package not found: {pkg}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.validation.completeness_writer import write_completeness_report_package  # type: ignore[import]
 
         result_path = write_completeness_report_package(pkg, overwrite=overwrite)
@@ -1093,16 +1021,8 @@ def update_validation_status(
     if not pkg.exists():
         raise FileNotFoundError(f"Package not found: {pkg}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
         from aieng.validation.status_writer import update_validation_status_package  # type: ignore[import]
 
         result_path = update_validation_status_package(pkg, overwrite=overwrite, extra_status=extra_status)
@@ -1165,16 +1085,8 @@ def convert_source_to_package(
     if not src.is_file():
         raise ValueError(f"Source path is not a file: {src}")
 
-    aieng_src = Path(aieng_root) / "src"
-    if not aieng_src.exists():
-        raise RuntimeError(f"aieng src not found at {aieng_src}")
-
-    injected = False
+    candidate, injected = _inject_aieng_src(aieng_root)
     try:
-        candidate = str(aieng_src)
-        if candidate not in sys.path:
-            sys.path.insert(0, candidate)
-            injected = True
 
         if model_id is None:
             from aieng.package import model_id_from_package_path  # type: ignore[import]

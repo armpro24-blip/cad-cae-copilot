@@ -12,8 +12,12 @@ def record_core_source_mismatch(
     component: str,
     diagnostics: list[dict[str, Any]] | None,
 ) -> None:
-    """Record a loaded module outside the configured source, when observable."""
-    if diagnostics is None:
+    """Record a loaded module outside the configured source, when observable.
+
+    With no configured source on disk (an installed package, as `INSTALL.md`
+    produces) the installed `aieng` is the only core there is: nothing to mismatch.
+    """
+    if diagnostics is None or not configured_source.exists():
         return
     origin = getattr(sys.modules.get(module_name), "__file__", None)
     if not origin:

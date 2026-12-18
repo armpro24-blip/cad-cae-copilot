@@ -1139,12 +1139,29 @@ def _run_doctor_cli(mcp: FastMCP) -> int:
         with urllib.request.urlopen(url, timeout=5) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    import importlib
+
+    from .runtime_tool_registry import resolve_ccx_command
+
+    def _failed_imports(names: Any) -> dict[str, str]:
+        # Import for real: find_spec would pass a module whose native library cannot load.
+        failed: dict[str, str] = {}
+        for name in names:
+            try:
+                importlib.import_module(name)
+            except Exception as exc:  # noqa: BLE001 - any load failure means unavailable
+                failed[name] = f"{type(exc).__name__}: {exc}"
+        return failed
+
+
     tool_count = len(mcp._tool_manager._tools)  # type: ignore[attr-defined]
     report = mcp_doctor.run_doctor(
         root=Path.cwd(),
         backend_url=_BACKEND_URL or os.environ.get("AIENG_BACKEND_URL"),
         tool_count=tool_count,
         http_get=_http_get,
+        missing_modules=_failed_imports(mcp_doctor.ANALYSIS_MODULES),
+        ccx=resolve_ccx_command(),
     )
     print(mcp_doctor.format_report(report))
     return 1 if report["overall"] == "fail" else 0

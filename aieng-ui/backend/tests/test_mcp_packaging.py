@@ -44,7 +44,7 @@ def test_cad_extras_keep_the_kernel_stack_capped() -> None:
 
     Measured: uncapped, a fresh install took build123d 0.13 / ocp_gordon 0.3
     (OCP 8 API) next to the cadquery-ocp 7.8 that cadquery 2.7 pins, and
-    `import build123d` failed — the Docker image could not be built.
+    `import build123d` failed.
     """
     extras = tomllib.loads((BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
     for extra in ("cad", "full"):

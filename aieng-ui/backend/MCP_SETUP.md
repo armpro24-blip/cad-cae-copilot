@@ -36,6 +36,9 @@ back to a permissive `{"type": "object"}` schema.
 
 ### Supported tiers
 
+An agent doing the install should follow [INSTALL.md](../../INSTALL.md), which
+wraps tier 1 below with CalculiX and client registration.
+
 Choose one tier:
 
 1. **Headless local-install MCP tools** - no React viewer. The MCP server runs
@@ -44,8 +47,6 @@ Choose one tier:
 2. **Full backend + live viewer** - run the FastAPI backend/viewer and point the
    MCP server at it with `AIENG_BACKEND_URL` or `--backend-url`. This preserves
    live project mirroring and workbench-managed approval cards.
-3. **Docker all-in-one** - recommended when native CAD dependencies are the
-   blocker. The container starts backend, viewer, and MCP HTTP/SSE together.
 
 Headless run directly from this Git repository without cloning it first —
 **this is the install path** (pinned to the published release tag). PyPI
@@ -98,7 +99,7 @@ The install extras are intentionally explicit:
 | Install form | Capability |
 |---|---|
 | `aieng-workbench-mcp` | MCP server, prompts/resources, project inspection/setup paths when `aieng-format` is installed. |
-| `aieng-workbench-mcp[cad]` | Adds build123d, bd_warehouse, and CadQuery/OCP for real CAD execution. |
+| `aieng-workbench-mcp[cad]` | Adds build123d, bd_warehouse and CadQuery/OCP for real CAD execution, the gmsh mesher for CAE, and matplotlib/Pillow for the build thumbnail. |
 | `aieng-workbench-mcp[llm]` | Adds Anthropic/OpenAI SDKs for compatibility endpoints. BYO MCP agents do not need this. |
 | `aieng-workbench-mcp[full]` | CAD + LLM extras; closest to the local backend environment. |
 
@@ -119,7 +120,8 @@ The legacy FreeCAD adapter under `legacy/` stays pinned to `mcp<2`.
 PyPI publication is not planned, so the per-client snippets below use the Git
 `uvx --from ... --with ...` no-clone form pinned to the published release tag —
 that is the supported form, not a placeholder. If dependency resolution for native CAD wheels fails on your
-platform, use the Docker tier.
+platform, retry with `uvx --python 3.12` (the CAD kernel ships wheels for
+Python 3.10-3.12).
 
 ### Monorepo install pin
 
@@ -251,7 +253,8 @@ smaller, curated surface. Pass `--compact-tool-surface` (or set
 onboarding, CAD authoring, CAE setup/solver, and materials lookup. The full
 surface remains the default for clients that can handle it (e.g. Claude Code).
 
-For Docker/full viewer mode, prefer MCP-over-HTTP if your client supports it:
+When the server runs with `--http` (see below), clients that support it can
+connect over HTTP/SSE:
 
 ```json
 {
@@ -371,73 +374,7 @@ breaking. See [`aieng/docs/version_contract.md`](../../aieng/docs/version_contra
 for the full contract and how to regenerate `aieng/src/aieng/schemas/version_surface.json`
 after changes.
 
-### Docker all-in-one (recommended packaged viewer mode)
-
-**Quick start — pull the published image (no local build):**
-
-```bash
-docker pull ghcr.io/armpro24-blip/aieng-workbench:latest
-docker run --rm -it \
-  -p 8000:8000 \
-  -p 8765:8765 \
-  -v aieng-data:/data \
-  ghcr.io/armpro24-blip/aieng-workbench:latest
-```
-
-The alpha image is published to GHCR from `main` after the Docker smoke passes,
-tagged `latest` plus an immutable `sha-<commit>` tag (pin the sha tag for
-reproducibility). It is **alpha-scoped and not production-certified**.
-
-**Contributor path — build locally from source** (use this when developing the
-image or running an unmerged branch):
-
-```bash
-docker build -t aieng/workbench:local .
-docker run --rm -it \
-  -p 8000:8000 \
-  -p 8765:8765 \
-  -v aieng-data:/data \
-  aieng/workbench:local
-```
-
-Either way, the container starts:
-
-- the FastAPI backend at `http://localhost:8000`,
-- the built React workbench at `http://localhost:8000/app/`,
-- the MCP HTTP/SSE server at `http://localhost:8765/sse`.
-
-The default container environment uses:
-
-```text
-AIENG_PLATFORM_DATA=/data
-AIENG_BACKEND_URL=http://127.0.0.1:8000
-AIENG_MCP_MANAGED_APPROVAL=1
-```
-
-That means generated projects persist in the Docker volume and approval-gated
-tools route through the workbench approval broker.
-
-**Data persistence across restarts / upgrades.** All projects and generated
-`.aieng` packages live under `/data` (`AIENG_PLATFORM_DATA=/data`). As long as
-you mount `/data` to a named volume or host directory, your work survives a
-container restart, `docker stop`/`start`, or an image upgrade:
-
-```bash
-# restart in place — projects persist (same volume)
-docker restart <container>
-
-# upgrade the image — projects persist as long as the SAME -v is reused
-docker pull <image>:<newtag>
-docker run --rm -it -p 8000:8000 -p 8765:8765 -v aieng-data:/data <image>:<newtag>
-```
-
-Use a **host path** (`-v /abs/host/path:/data`) if you want the packages on the
-host filesystem instead of a Docker-managed volume. Without any `-v`, project
-data lives only in the container's writable layer and is lost when the container
-is removed. The image itself ships **no** runtime project data — `aieng-ui/data/`
-is excluded via `.dockerignore`, and the Docker smoke
-(`scripts/docker_smoke.py persist-create` / `persist-verify`) asserts a project
-created before a `docker restart` is still readable afterward.
+### Installing CalculiX
 
 **Running the CalculiX solver from a separate conda env (Windows).**
 Installing `calculix` directly into `aieng311` downgrades OpenSSL and breaks SSL.
@@ -460,25 +397,7 @@ AIENG_CCX_CMD="conda run -n calculix-env ccx"
 The command is parsed with `shlex.split` and invoked with `shell=False`.
 On Linux/macOS, auto-discovery also applies; a `ccx` already on PATH works
 without any variable.
-For container deployments, `ccx` is bundled and no extra variable is needed.
-Disable managed approval only when using a trusted client-managed approval flow; set
-`AIENG_MCP_BLOCK_APPROVAL_TOOLS=1` for planning/inspection-only containers.
-
-MCP-over-HTTP client snippet:
-
-```json
-{
-  "mcpServers": {
-    "aieng-workbench": {
-      "url": "http://localhost:8765/sse"
-    }
-  }
-}
-```
-
-If your MCP client does not support HTTP/SSE yet, keep using the stdio config
-below from a local checkout, or run a client-specific stdio bridge that launches
-`python -m app.mcp_server` inside the container.
+Set `AIENG_MCP_BLOCK_APPROVAL_TOOLS=1` for planning/inspection-only sessions.
 
 ### stdio (default; what Claude Code expects)
 

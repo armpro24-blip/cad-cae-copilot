@@ -6,6 +6,7 @@ adds UI-facing missing/ambiguous reason codes from the local metric mapping.
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ def _import_core_comparator(
     settings: Settings, *, diagnostics: list[dict[str, Any]] | None = None,
 ) -> Any | None:
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         if diagnostics is not None:
             diagnostics.append({"code": "core_source_missing", "component": "target_comparator"})
         return None

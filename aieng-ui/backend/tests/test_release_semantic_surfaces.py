@@ -360,11 +360,9 @@ def test_the_release_gate_records_the_distribution_decision() -> None:
             f"the gate doc's channel table must record {channel} as not planned; "
             f"found: {state!r}"
         )
-    # Named exactly, not matched loosely: the same document has a metrics table
-    # whose "GHCR pulls" row is legitimately `unknown`, and a substring match
-    # folded that in as a channel claim.
-    for channel in ("ghcr ghcr.io/armpro24-blip/aieng-workbench",
-                    "git tag / github release"):
+    # Named exactly, not matched loosely: a substring match would fold in rows of
+    # the document's other tables as channel claims.
+    for channel in ("git tag / github release",):
         state = rows.get(channel, "")
         assert "published" in state, (
             f"the table must record {channel} as published, or 'not planned' on "

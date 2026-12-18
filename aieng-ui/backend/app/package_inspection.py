@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 import zipfile
@@ -622,7 +623,7 @@ def _detect_cae_artifacts(
     aieng installed as a pip dependency.
     """
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         if diagnostics is not None:
             diagnostics.append({"code": "core_source_missing", "component": "cae_artifact_detector"})
         return None
@@ -660,7 +661,7 @@ def _generate_cae_result_summary(settings: Settings, package_path: Path) -> dict
     aieng installed as a pip dependency.
     """
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         return None
     injected = False
     try:
@@ -684,7 +685,7 @@ def _generate_cae_result_summary(settings: Settings, package_path: Path) -> dict
 def _generate_cae_preprocessing_summary(settings: Settings, package_path: Path) -> dict[str, Any] | None:
     """Import aieng cae_preprocessing_summary and generate a preprocessing summary for the package."""
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         return None
     injected = False
     try:
@@ -722,7 +723,7 @@ def _generate_cad_recommendations_with_verification(
     the caller doesn't need to wire the CLI together by hand.
     """
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         return None
     injected = False
     try:
@@ -1008,7 +1009,7 @@ def _minimum_safety_factor(design_targets: Any, stress_by_feature: Any) -> float
 def _generate_cae_simulation_run_summary(settings: Settings, package_path: Path) -> dict[str, Any] | None:
     """Import aieng cae_simulation_run_summary and generate a simulation run summary for the package."""
     aieng_src = settings.aieng_root / "src"
-    if not aieng_src.exists():
+    if not aieng_src.exists() and importlib.util.find_spec("aieng") is None:
         return None
     injected = False
     try:

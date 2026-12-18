@@ -221,11 +221,12 @@ def _load_agents_md() -> str | None:
 
 # ── CAD execution resource limits (#182) ────────────────────────────────────────
 # User/agent-supplied build123d code already runs in a separate subprocess, so it
-# gets process isolation and a parent-side wall-clock timeout. On POSIX (the
-# Docker/Linux adoption path) we additionally cap address space, CPU time, and
-# output file size via ``resource.setrlimit`` inside the child, so a runaway or
-# hostile script cannot exhaust host memory/CPU or fill the disk. These caps are
-# OS-enforced. On platforms without the ``resource`` module (Windows) they are a
+# gets process isolation and a parent-side wall-clock timeout. On POSIX we
+# additionally cap address space, CPU time, and output file size via
+# ``resource.setrlimit`` inside the child, so a runaway or hostile script cannot
+# exhaust host memory/CPU or fill the disk. On Linux all three are OS-enforced;
+# macOS can reject the address-space cap (the child then runs without it, as the
+# preamble ignores the error), so there the memory cap is best-effort. On platforms without the ``resource`` module (Windows) they are a
 # no-op and the wall-clock timeout remains the only guard. This is NOT a full
 # untrusted-code sandbox — see docs/cad_execution_boundary.md for the honest
 # boundary, threat model, and non-goals.

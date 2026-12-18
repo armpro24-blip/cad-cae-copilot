@@ -17,11 +17,11 @@ prompt/resource visibility, approval behavior, and known limitations.
 
 | Client | Config (in repo) | Transport(s) | Prompts / resources | Approval behavior | Status |
 |---|---|---|---|---|---|
-| **Claude Code** | `.mcp.json` (project root) ✅ committed | **stdio** (verified); HTTP/SSE via Docker tier (documented) | Tool list + onboarding **verified live**; server also registers MCP prompts/resources | **client-managed** (`--approval-mode client`); native `AskUserQuestion` for the plan-confirm boundary; also supports `managed` (viewer card), `elicit` (headless), and `block` | ✅ **Verified this session** (stdio) |
+| **Claude Code** | `.mcp.json` (project root) ✅ committed | **stdio** (verified); HTTP/SSE via `--http` (documented) | Tool list + onboarding **verified live**; server also registers MCP prompts/resources | **client-managed** (`--approval-mode client`); native `AskUserQuestion` for the plan-confirm boundary; also supports `managed` (viewer card), `elicit` (headless), and `block` | ✅ **Verified this session** (stdio) |
 | **OpenAI Codex** | `.codex/config.toml` `[mcp_servers.aieng-workbench]` — committed as a template; the live config is **global** at `~/.codex/config.toml` (TOML, not JSON) | **stdio** (documented) | Tools supported by Codex MCP; prompt/resource surfacing depends on Codex version — not verified | **client-managed**; native `request_user_input` for plan-confirm; fallback `cad.confirm_modeling_plan`. For headless use `--approval-mode elicit` **only if** the Codex build advertises MCP elicitation (else it fail-safe denies) | 📄 Documented, not verified this session |
 | **Cursor** | `.cursor/mcp.json` (project root) ✅ committed; Cursor also reads a global `~/.cursor/mcp.json`. Does **not** read `.vscode/mcp.json` | **stdio** (documented) | Tools supported by Cursor MCP; prompt/resource surfacing version-dependent — not verified | **client-managed**; no guaranteed native question tool → falls back to `cad.confirm_modeling_plan` (Cursor's tool-approval dialog) | 📄 Documented, not verified this session |
 | **Cline** (VS Code extension) | Its own `cline_mcp_settings.json` (VS Code globalStorage); does **not** read `.vscode/mcp.json` — copy the server block from `MCP_SETUP.md` | **stdio** (documented) | Tools supported by Cline MCP; prompts/resources not verified | **client-managed**; Cline's per-tool auto-approve/ask dialog; fallback `cad.confirm_modeling_plan` | 📄 Documented, not verified this session |
-| **VS Code / GitHub Copilot** | `.vscode/mcp.json` (`servers`, `type: "stdio"`) ✅ committed | **stdio** (documented); HTTP/SSE via Docker tier | Per-client; VS Code/Copilot MCP support is still evolving — not verified | **client-managed**; falls back to `cad.confirm_modeling_plan` (the client's permission dialog) | 📄 Documented, not verified this session |
+| **VS Code / GitHub Copilot** | `.vscode/mcp.json` (`servers`, `type: "stdio"`) ✅ committed | **stdio** (documented); HTTP/SSE via `--http` | Per-client; VS Code/Copilot MCP support is still evolving — not verified | **client-managed**; falls back to `cad.confirm_modeling_plan` (the client's permission dialog) | 📄 Documented, not verified this session |
 
 All three committed configs launch the **same** server over stdio:
 
@@ -55,7 +55,7 @@ the *packaged* path remain the dogfood scope of #143 / #179.
 | Transport | When | Clients |
 |---|---|---|
 | **stdio** | Default. The client spawns `python -m app.mcp_server`. | Claude Code, Codex, Cursor/VS Code (all committed configs) |
-| **HTTP / SSE** | Multi-client / debugging, and the **Docker all-in-one** tier (container exposes the MCP endpoint). | Any HTTP/SSE-capable MCP client; see Docker section of `MCP_SETUP.md` |
+| **HTTP / SSE** | Multi-client / debugging (`python -m aieng_workbench_mcp --http`). | Any HTTP/SSE-capable MCP client; see the HTTP / SSE section of `MCP_SETUP.md` |
 
 ## Approval modes (server `--approval-mode`)
 
@@ -101,7 +101,7 @@ On the target client, after wiring the config from `MCP_SETUP.md`:
   (in VS Code globalStorage), not `.vscode/mcp.json` — copy the server block from
   `MCP_SETUP.md` into Cline's MCP settings.
 - **VS Code / Copilot** MCP support is evolving across versions; if stdio
-  discovery is flaky, use the Docker HTTP/SSE tier.
+  discovery is flaky, run the server with `--http` and connect over HTTP/SSE.
 - **Headless approval (`--approval-mode elicit`)** depends on the client
   advertising the MCP `elicitation` capability; clients without it get a
   fail-safe deny, not a silent execution. This is version-dependent per client

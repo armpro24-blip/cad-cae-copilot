@@ -1,10 +1,8 @@
 """MCP protocol-level smoke (#175).
 
-The Docker smoke proves the MCP server is actually *usable* over the container
-endpoint — a real `initialize` / `tools/list` handshake, the canonical tools
-present, a read-only call, and the managed-approval fail-safe — not just that
-`/sse` is reachable. The container path runs in CI (`docker-smoke.yml`); this
-module verifies the same protocol/assertion logic locally and deterministically:
+Proves the MCP server is actually *usable* — a real `initialize` / `tools/list`
+handshake, the canonical tools present, a read-only call, and the
+managed-approval fail-safe — locally and deterministically:
 
 - the real FastMCP server answers `initialize` + `tools/list` and a read-only
   `call_tool` over the in-memory MCP transport,

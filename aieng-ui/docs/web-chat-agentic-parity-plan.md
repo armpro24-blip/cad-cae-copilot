@@ -18,7 +18,7 @@ Owner: **AIENG workbench maintainers**
 > mode, MCP clients provide their own permission UX for gated mutations.
 
 > Supersedes the "engine is always the orchestrator" assumption from
-> [`web-chat-codex-agent-roadmap.md`](_archive/web-chat-codex-agent-roadmap.md) **for the
+> `web-chat-codex-agent-roadmap.md` (removed; in git history) **for the
 > Claude path only**. The existing single-action engine path
 > (`llm-api`, `claude-code`, `codex-cli`) stays intact and selectable; this adds
 > a parallel, opt-in `claude-agent` path that reaches VSCode-level capability.

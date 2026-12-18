@@ -1315,7 +1315,6 @@ written; re-run `cae.setup_static` to give it one.
 - **Linux/macOS:** use the system package (`apt install calculix-ccx`, `brew install calculix`)
   or a separate conda env. If `ccx` is already on the activated PATH, `AIENG_CCX_CMD` is optional.
 
-- **Docker image:** already bundles `ccx`; no extra setup needed.
 
 **One resolver, one launch contract.** Every solver path (`cae.run_solver`,
 `cae.run_simulation_pipeline`, `opt.sizing_sweep`, `opt.doe_sizing_study`,
