@@ -41,6 +41,10 @@ _AXIS_WORDS: dict[str, tuple[int, float]] = {
 _HOLE_WORDS = ("bolt hole", "bolt holes", "mounting hole", "mounting holes", "hole", "holes",
                "螺栓孔", "安装孔", "孔")
 _LARGEST_FLAT_WORDS = ("largest flat", "largest face", "largest planar", "最大平面", "最大面")
+# Qualifiers on a direction word for the two readings of "the top" (see below).
+_OUTERMOST_WORDS = ("outermost", "topmost", "bottommost", "leftmost", "rightmost",
+                    "frontmost", "backmost", "最外", "最上", "最下", "最左", "最右")
+_LARGEST_WORDS = ("largest", "biggest", "最大")
 
 # A normal must be at least this aligned with the requested axis to qualify
 # outright (≈32° cone).
@@ -387,11 +391,43 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             len(aligned) > 1 and _area(aligned[1][1]) >= _area(aligned[0][1]) * _AMBIGUOUS_AREA_RATIO
         )
     component, best = aligned[0]
+    wants_outer = any(word in lowered for word in _OUTERMOST_WORDS)
+    wants_largest = any(word in lowered for word in _LARGEST_WORDS)
+    part_hint = "scope it to a part, " if len(body_names) > 1 else ""
+
+    if wants_outer and not inclined:
+        positions = [_position(f, axis, sign) for _c, f in aligned]
+        if any(pos is None for pos in positions):
+            return _fail(
+                f"the topology does not record where the {matched_word}-facing faces{scope_note} "
+                "sit, so the outermost one cannot be told apart; pass an @face: pointer",
+                [f for _c, f in aligned[:6]], body_names,
+            )
+        top_level = max(positions)
+        level = [pair for pair, pos in zip(aligned, positions)
+                 if top_level - pos <= _LEVEL_TOLERANCE_MM]
+        if len(level) > 1 and _area(level[1][1]) >= _area(level[0][1]) * _AMBIGUOUS_AREA_RATIO:
+            return _fail(
+                f"{len(level)} faces sit at the outermost {matched_word} level{scope_note} with "
+                f"about the same area; {part_hint}pass an @face: pointer",
+                [f for _c, f in level[:6]], body_names,
+            )
+        component, best = level[0]
+        return {
+            "status": "ok",
+            "face_ids": [str(best["id"])],
+            "confidence": "high",
+            "reason": (f"outermost {matched_word}{scope_note}: " + describe_face(best, body_names)
+                       + f" at {'XYZ'[axis]} = {top_level * sign:.4g} mm"),
+            "candidates": [],
+        }
 
     if rival_is_close:
         return _fail(
             f"{len(aligned)} faces face {matched_word}{scope_note} about equally; "
-            "scope it to a part (e.g. \"base_plate bottom\") or pass an @face: pointer",
+            + (f"say \"outermost {matched_word}\", " if not wants_outer else "")
+            + (part_hint or "")
+            + "or pass an @face: pointer",
             [f for _c, f in aligned[:6]], body_names,
         )
 
@@ -405,7 +441,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     # prosthetic pylon "top" took the 491 mm² bore floor at z = 30 instead of the
     # top at z = 366, and the solve reported a near-rigid part with no warning.
     # A position that is still unknown cannot rule out a higher face: refuse.
-    if not inclined and len(aligned) > 1:
+    if not inclined and len(aligned) > 1 and not wants_largest:
         positions = [_position(f, axis, sign) for _c, f in aligned]
         if any(p is None for p in positions):
             return _fail(
@@ -417,12 +453,22 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         outermost = max(aligned, key=lambda pair: _position(pair[1], axis, sign))[1]
         if (outermost is not best
                 and _position(outermost, axis, sign) - _position(best, axis, sign) > _LEVEL_TOLERANCE_MM):
-            return _fail(
-                f"{matched_word}{scope_note} could mean the largest {matched_word}-facing face "
-                f"or the outermost one, and they differ; scope it to a part (e.g. \"rib "
-                f"{matched_word}\") or pass an @face: pointer",
-                [best, outermost], body_names,
-            )
+            coordinate = "XYZ"[axis]
+            return {
+                "status": "ambiguous",
+                "face_ids": [],
+                "reason": (
+                    f"{matched_word}{scope_note} could mean the largest {matched_word}-facing face "
+                    f"or the outermost one, and they differ. Say \"largest {matched_word}\" or "
+                    f"\"outermost {matched_word}\", {part_hint}or pass an @face: pointer"
+                ),
+                "candidates": [
+                    f"largest: {describe_face(best, body_names)}  at {coordinate} = "
+                    f"{_position(best, axis, sign) * sign:.4g} mm",
+                    f"outermost: {describe_face(outermost, body_names)}  at {coordinate} = "
+                    f"{_position(outermost, axis, sign) * sign:.4g} mm",
+                ],
+            }
 
     note = ""
     if inclined:

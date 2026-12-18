@@ -128,6 +128,7 @@ def _field_credibility(
                 mesh_accuracy_judged=evidence.get("mesh_accuracy_judged"),
                 geometry_stale=evidence.get("geometry_stale"),
                 mesh_convergence=evidence.get("mesh_convergence"),
+                large_deformation=evidence.get("large_deformation"),
                 notes="Per-node FRD data extracted from an executed solver run.",
             )
         if source == "vtu":

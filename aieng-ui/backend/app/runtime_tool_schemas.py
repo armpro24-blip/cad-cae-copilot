@@ -1922,7 +1922,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "Where the part is held. Engineering words: \"bottom\", \"top\", \"left\", "
                     "\"+X\", \"largest flat face\", \"bolt holes\" (Chinese aliases work too: "
                     "\"底面\", \"螺栓孔\"), optionally scoped to a part name (\"base_plate bottom\"), "
-                    "or an explicit \"@face:face_005\" pointer. A list binds several faces."
+                    "\"outermost top\" / \"largest top\" when the outermost and the largest "
+                    "top-facing faces differ, or an explicit \"@face:face_005\" pointer. A list "
+                    "binds several faces."
                 ),
                 "type": ["string", "array"],
                 "items": {"type": "string"},

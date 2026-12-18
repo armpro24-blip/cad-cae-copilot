@@ -383,6 +383,32 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
         except AttributeError:
             BRepGProp.SurfaceProperties(face, props)
 
+    def _volume_props(solid: Any, props: Any) -> None:
+        try:
+            BRepGProp.VolumeProperties_s(solid, props)
+        except AttributeError:
+            BRepGProp.VolumeProperties(solid, props)
+
+    def _mass_of(obj: Any, compute: Any) -> float | None:
+        try:
+            props = GProp_GProps()
+            compute(obj, props)
+            value = float(props.Mass())
+        except Exception:
+            return None
+        return round(value, 4) if value > 0 else None
+
+    def _add_size(entity: dict[str, Any], obj: Any) -> None:
+        # Volume and surface area: the mesher's accuracy check compares 2V/A with
+        # the bounding box to tell a hollow body from a solid one. Without them a
+        # 3 mm-walled housing was judged by its 50 mm envelope and rated reliable.
+        volume = _mass_of(obj, _volume_props)
+        area = _mass_of(obj, _surface_props)
+        if volume is not None:
+            entity["volume"] = volume
+        if area is not None:
+            entity["area"] = area
+
     def _cast_solid(s: Any) -> Any:
         try:
             return TopoDS.Solid_s(s)
@@ -417,6 +443,7 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
         bb = bbox_of(solid)
         if bb:
             entity["bounding_box"] = bb
+        _add_size(entity, solid)
         entities.append(entity)
         exp.Next()
 

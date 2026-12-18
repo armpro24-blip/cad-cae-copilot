@@ -166,6 +166,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         mesh_accuracy_judged=solver_evidence["mesh_accuracy_judged"],
         geometry_stale=solver_evidence["geometry_stale"],
         mesh_convergence=solver_evidence["mesh_convergence"],
+        large_deformation=solver_evidence["large_deformation"],
     )
     targets = _compare_design_targets(design_targets, computed_values)
     design_target_comparisons = _build_design_target_comparisons(
@@ -1290,6 +1291,10 @@ class SolverEvidence(TypedDict):
     #: current geometry revision, False on another, None when it records none.
     #: None when the package holds no study.
     mesh_convergence: dict[str, Any] | None
+    #: `read_large_deformation`: whether the solved displacement is too large
+    #: for a linear (small-displacement) analysis to describe. None when the
+    #: package does not record enough to judge.
+    large_deformation: dict[str, Any] | None
     solver_run_count: int
     completed_run_count: int
 
@@ -1315,12 +1320,99 @@ def read_solver_evidence(zf: zipfile.ZipFile) -> SolverEvidence:
         "mesh_accuracy_judged": judged,
         "geometry_stale": _geometry_staleness(zf, completed),
         "mesh_convergence": _read_mesh_convergence(zf),
+        "large_deformation": read_large_deformation(zf),
         "solver_run_count": len(runs),
         "completed_run_count": len(completed),
     }
 
 
 MESH_CONVERGENCE_REPORT_PATH = "analysis/mesh_convergence_report.json"
+
+#: Displacement above this fraction of the largest dimension means rotations of
+#: several degrees: the linear small-rotation kinematics no longer hold.
+LARGE_ROTATION_SPAN_RATIO = 0.05
+#: A wall at most this fraction of the second-largest dimension is a plate or shell.
+THIN_WALL_RATIO = 0.2
+#: A plate deflecting more than this fraction of its thickness develops membrane
+#: stress, which a linear analysis does not have; it is stiffer than predicted.
+MEMBRANE_WALL_RATIO = 0.5
+_LINEAR_DISPLACEMENT_ANALYSES = {"static", "thermal_structural", "thermal_stress"}
+
+
+def read_large_deformation(zf: zipfile.ZipFile) -> dict[str, Any] | None:
+    """Is the solved displacement small enough for a LINEAR analysis to describe?
+
+    Every analysis here is geometrically linear. Measured on a 150 x 50 x 1 mm
+    sheet: 18.8 mm of tip deflection, 19 times the thickness, was returned with
+    no remark. Two conservative rules, each well inside where nonlinear effects
+    become visible: displacement above 5 % of the largest dimension (rotations
+    of several degrees), and, for a thin-walled part, above half the wall
+    (membrane stiffening). The wall is the smaller of the thinnest bounding-box
+    extent and 2V/A, so a hollow body is judged by its wall, not its envelope.
+
+    Returns None when the package lacks a displacement result or solid
+    geometry; mode shapes (modal, buckling) carry no physical displacement.
+    """
+    settings = _read_json_from_zip(zf, "simulation/solver_settings.json")
+    analysis = str((settings or {}).get("analysis_type") or "static").strip().lower()
+    if analysis not in _LINEAR_DISPLACEMENT_ANALYSES:
+        return None
+    metrics = _read_json_from_zip(zf, "results/computed_metrics.json")
+    displacements = [
+        float(((case.get("metrics") or {}).get("max_displacement") or {}).get("value"))
+        for case in (metrics or {}).get("load_cases") or []
+        if isinstance(case, dict)
+        and isinstance(((case.get("metrics") or {}).get("max_displacement") or {}).get("value"), (int, float))
+    ] if isinstance(metrics, dict) else []
+    if not displacements:
+        return None
+    topology = _read_json_from_zip(zf, "geometry/topology_map.json")
+    solids = [
+        e for e in (topology or {}).get("entities") or []
+        if isinstance(e, dict) and e.get("type") == "solid"
+        and isinstance(e.get("bounding_box"), list) and len(e["bounding_box"]) == 6
+    ] if isinstance(topology, dict) else []
+    if not solids:
+        return None
+    lo = [min(float(s["bounding_box"][i]) for s in solids) for i in range(3)]
+    hi = [max(float(s["bounding_box"][i + 3]) for s in solids) for i in range(3)]
+    extents = sorted((h - l for l, h in zip(lo, hi)), reverse=True)
+    span, second, wall = extents[0], extents[1], extents[2]
+    volume = sum(float(s.get("volume") or 0.0) for s in solids)
+    area = sum(float(s.get("area") or 0.0) for s in solids)
+    if all(s.get("volume") and s.get("area") for s in solids) and area > 0:
+        wall = min(wall, 2.0 * volume / area)
+    if span <= 0 or wall <= 0:
+        return None
+    displacement = max(displacements)
+    thin_walled = wall <= THIN_WALL_RATIO * second
+    reasons: list[str] = []
+    if displacement > LARGE_ROTATION_SPAN_RATIO * span:
+        reasons.append(f"{displacement / span:.0%} of the part's largest dimension ({span:.4g} mm)")
+    if thin_walled and displacement > MEMBRANE_WALL_RATIO * wall:
+        reasons.append(f"{displacement / wall:.1f} times its wall thickness (about {wall:.3g} mm)")
+    return {
+        "large": bool(reasons),
+        "max_displacement_mm": round(displacement, 6),
+        "largest_dimension_mm": round(span, 4),
+        "wall_thickness_mm": round(wall, 4),
+        "thin_walled": thin_walled,
+        "reasons": reasons,
+    }
+
+
+def large_deformation_qualification(info: Any) -> str | None:
+    """The sentence a result carries when its displacement is too large for linear analysis."""
+    if not isinstance(info, dict) or not info.get("large"):
+        return None
+    return (
+        f"the maximum displacement ({info['max_displacement_mm']:.4g} mm) is "
+        + " and ".join(info.get("reasons") or [])
+        + ". The analysis is linear (small displacements); at this size the real, "
+        "geometrically nonlinear response can differ substantially in stiffness and "
+        "stress, and this workbench does not compute it. Treat these numbers as "
+        "indicative only"
+    )
 
 
 def _read_mesh_convergence(zf: zipfile.ZipFile) -> dict[str, Any] | None:
@@ -1487,6 +1579,7 @@ def _build_result_contract(
     mesh_accuracy_judged: bool | None = None,
     geometry_stale: bool | None = None,
     mesh_convergence: dict[str, Any] | None = None,
+    large_deformation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the normalized solver-result contract block.
 
@@ -1562,6 +1655,9 @@ def _build_result_contract(
         unconverged = unconverged_mesh_qualification(mesh_convergence)
         if unconverged:
             qualifications.append(unconverged[0].upper() + unconverged[1:] + ".")
+    large = large_deformation_qualification(large_deformation) if completed_runs else None
+    if large:
+        qualifications.append(large[0].upper() + large[1:] + ".")
 
     return {
         "schema_version": "0.1",
