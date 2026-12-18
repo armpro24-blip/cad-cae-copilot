@@ -58,6 +58,10 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
         mesh would only raise it.
 ```
 
+<img src="docs/assets/images/demo.gif" width="100%" alt="A real run of that request: the agent builds the bracket, binds the bottom and the rib top, solves in CalculiX and flags the 3.18 MPa peak at the sharp rib root as singular"/>
+
+<sub>A real run of the request above: every number is from the tool responses (CalculiX, 18,716 quadratic tetrahedra).</sub>
+
 ## Quick start
 
 You need Docker and an MCP client with its own model access (Claude Code,
