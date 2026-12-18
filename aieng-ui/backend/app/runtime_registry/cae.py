@@ -1442,15 +1442,24 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             try:
                 prior_setup = _yaml.safe_load(prior_setup_raw)
             except _yaml.YAMLError:
-                prior_setup = None
-            replaced_setup = (sorted(str(k) for k in prior_setup) if isinstance(prior_setup, dict)
-                              else ["<unparseable>"])
+                replaced_setup = ["<unparseable>"]
+            else:
+                if isinstance(prior_setup, dict):
+                    replaced_setup = sorted(str(k) for k in prior_setup)
+                else:  # an empty document is valid YAML and carries no sections
+                    replaced_setup = [] if prior_setup is None else ["<not a mapping>"]
             patches.append({"action_type": "delete_file", "path": "simulation/setup.yaml"})
+            # Name only what the file actually held: claiming it supplied material
+            # or loads when it held none would be a misleading report.
+            physics = [s for s in ("materials", "loads", "boundary_conditions") if s in replaced_setup]
+            consequence = (
+                "so the solve would have used its {} instead of these".format(", ".join(physics))
+                if physics else "it held no materials, loads or boundary conditions"
+            )
             setup_warnings.append(
                 "Removed simulation/setup.yaml (sections: {}), written by AI preprocessing or a "
-                "hand patch: it would have outranked this setup at deck generation, so the solve "
-                "would have used its material and loads instead of these.".format(
-                    ", ".join(replaced_setup) or "none")
+                "hand patch: a setup.yaml outranks this setup at deck generation; {}.".format(
+                    ", ".join(replaced_setup) or "none, empty document", consequence)
             )
 
         patch_result = _tool_cae_apply_setup_patch(

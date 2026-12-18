@@ -169,3 +169,21 @@ def test_without_a_setup_yaml_nothing_is_reported_replaced(replaced) -> None:
     again = _setup(runtime, project_id, 200)
     assert again["status"] == "ok" and again["replaced_setup_yaml"] is None
     assert not any("setup.yaml" in w for w in again["warnings"])
+
+
+@pytest.mark.parametrize(("document", "sections", "listed"), [
+    (b"", [], "none, empty document"),
+    (b"mesh:\n  target_size_mm: 6.0\n", ["mesh"], "sections: mesh"),
+])
+def test_a_setup_yaml_without_physics_is_not_said_to_supply_it(replaced, document, sections, listed) -> None:
+    """An empty or mesh-only setup.yaml is reported as what it held, not as material and loads."""
+    from app import runtime
+
+    package = replaced["package"]
+    _rewrite(package, lambda members: members.__setitem__("simulation/setup.yaml", document))
+    response = _setup(runtime, package.stem, 200)
+    assert response["status"] == "ok", response
+    assert response["replaced_setup_yaml"] == sections
+    warning = next(w for w in response["warnings"] if "simulation/setup.yaml" in w)
+    assert listed in warning and "held no materials, loads or boundary conditions" in warning, warning
+    assert "would have used" not in warning, warning
