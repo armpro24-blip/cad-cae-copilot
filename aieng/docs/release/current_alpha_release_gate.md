@@ -94,8 +94,8 @@ with the one just cut.
 ```bash
 python -m venv .tmp-alpha-install
 .tmp-alpha-install\Scripts\python -m pip install --upgrade pip
-.tmp-alpha-install\Scripts\python -m pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng"
-.tmp-alpha-install\Scripts\python -m pip install "aieng-workbench-mcp @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng-ui/backend"
+.tmp-alpha-install\Scripts\python -m pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng"
+.tmp-alpha-install\Scripts\python -m pip install "aieng-workbench-mcp @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng-ui/backend"
 .tmp-alpha-install\Scripts\python -c "import aieng; print(aieng.FORMAT_VERSION)"
 .tmp-alpha-install\Scripts\python -c "from importlib.resources import files; print(files('aieng.schemas').joinpath('manifest.schema.json').is_file())"
 ```

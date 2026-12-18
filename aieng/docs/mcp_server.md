@@ -21,7 +21,7 @@ from a checkout or a release tag, with the `mcp` extra:
 ```bash
 pip install -e "./aieng[mcp]"
 # or, without cloning:
-pip install "aieng-format[mcp] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng"
+pip install "aieng-format[mcp] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng"
 ```
 
 ## Starting the server

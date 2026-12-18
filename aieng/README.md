@@ -51,7 +51,7 @@ cd aieng
 pip install -e .
 
 # …or from a release tag, without cloning
-pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.5#subdirectory=aieng"
+pip install "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git@v0.1.0-alpha.6#subdirectory=aieng"
 
 # Create a package from a STEP file
 aieng import-step examples/bracket.step --out build/bracket_001.aieng
