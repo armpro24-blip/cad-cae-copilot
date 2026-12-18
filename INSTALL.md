@@ -33,12 +33,14 @@ use the full path the installer prints, so `uvx` is found.
 
 ## 3. Install the CalculiX solver (`ccx`)
 
-**If a conda environment already contains `ccx`, reuse it.** Check with
+**If a conda environment already contains `ccx`, reuse it**, and use its name
+as `<ENV>` below. Check with
 `conda env list` and look for `Library\bin\ccx.exe` (Windows) or `bin/ccx`
 (macOS/Linux) inside an environment.
 
-Otherwise create a dedicated environment. Do not install CalculiX into another
-Python environment: it can downgrade OpenSSL there.
+Otherwise create a dedicated environment, and use `calculix-env` as `<ENV>`. Do
+not install CalculiX into another Python environment: it can downgrade OpenSSL
+there.
 
 ```bash
 conda create -y -n calculix-env -c conda-forge calculix
@@ -49,12 +51,14 @@ Debian/Ubuntu, `sudo apt install calculix-ccx` also works, after asking the user
 
 Now build the solver command, called `<CCX COMMAND>` below:
 
-- **conda:** `<CONDA> run -n calculix-env ccx`, where `<CONDA>` is the
+- **conda:** `<CONDA> run -n <ENV> ccx`, where `<CONDA>` is the
   **absolute** path of the conda executable. Find it from `conda info --base`:
   `<base>/Scripts/conda.exe` on Windows, `<base>/bin/conda` elsewhere (the
   `CONDA_EXE` variable holds it too when set, but Git Bash and IDE shells often
   leave it empty). Forward slashes work on Windows, for example
-  `C:/Users/me/miniforge3/Scripts/conda.exe run -n calculix-env ccx`. The
+  `C:/Users/me/miniforge3/Scripts/conda.exe run -n calculix-env ccx`. If the
+  path contains a space, quote it inside the command, for example
+  `"C:/Users/Jane Doe/miniforge3/Scripts/conda.exe" run -n calculix-env ccx`. The
   absolute path matters because the agent client may start the server without
   conda on `PATH`. On Windows do not point at `ccx.exe` itself: outside its
   activated environment it crashes without output.

@@ -32,11 +32,13 @@ caller's code never runs in the backend/MCP process itself.
 
 | Mode | Process model | Wall-clock timeout | OS resource caps (mem/CPU/file) | Filesystem | Network |
 |------|---------------|--------------------|----------------------------------|------------|---------|
-| **Headless MCP / local backend (Linux/macOS)** | child subprocess | yes | **yes — enforced** via `setrlimit` (RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE) | child shares the host user's filesystem | child shares the host network |
+| **Headless MCP / local backend (Linux)** | child subprocess | yes | **yes — enforced** via `setrlimit` (RLIMIT_AS / RLIMIT_CPU / RLIMIT_FSIZE) | child shares the host user's filesystem | child shares the host network |
+| **Headless MCP / local backend (macOS)** | child subprocess | yes | CPU and file size **enforced** via `setrlimit`; memory (RLIMIT_AS) **best-effort** — the kernel can reject it, and the child then runs without it | child shares the host user's filesystem | child shares the host network |
 | **Headless MCP / local backend (Windows)** | child subprocess assigned to a Job Object | yes (job cleanup includes contained descendants) | **memory only** — Job Object aggregate commit limit; no CPU-time or file-size cap | child shares the host user's filesystem | child shares the host network |
 
-All three OS resource caps are enforced on Linux and macOS; on Windows only the
-memory cap is. For untrusted CAD code, prefer Linux or macOS.
+All three OS resource caps are enforced on Linux. On macOS the memory cap is
+best-effort: the kernel can reject it, and the child then runs without it. On
+Windows only the memory cap is applied. For untrusted CAD code, prefer Linux.
 
 ## Enforced limits
 

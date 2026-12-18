@@ -12,8 +12,9 @@ record.
 
 - CI and packaging smoke are green on recent release-gate work.
 - The install path is [`INSTALL.md`](../../../INSTALL.md): the user sends the
-  repository link to their agent, which installs the MCP server from the tag
-  with `uvx` and CalculiX from conda-forge.
+  repository link to their agent, which installs the MCP server with `uvx`
+  (following `main` by default; pinning a release tag is optional) and
+  CalculiX from conda-forge.
 - The review handoff path is present:
   `GET /api/projects/{project_id}/review-support-packet/preview` and
   `POST /api/projects/{project_id}/review-support-packet/export`.

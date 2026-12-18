@@ -140,13 +140,17 @@ _INSTALL_HINT = (
 )
 
 
-def _check_analysis_stack(missing_modules: list[str] | None) -> dict[str, Any]:
+def _check_analysis_stack(missing_modules: dict[str, str] | list[str] | None) -> dict[str, Any]:
     if missing_modules is None:
         return {"name": "analysis_stack", "status": "skipped", "detail": "not checked", "fix": None}
     if not missing_modules:
         return {"name": "analysis_stack", "status": "ok",
                 "detail": "mesher and thumbnail renderer import", "fix": None}
-    lost = "; ".join(f"{m}: {ANALYSIS_MODULES.get(m, 'unknown')}" for m in missing_modules)
+    if not isinstance(missing_modules, dict):
+        missing_modules = {m: "not installed" for m in missing_modules}
+    lost = "; ".join(
+        f"{m} ({why}): {ANALYSIS_MODULES.get(m, 'unknown')}" for m, why in missing_modules.items()
+    )
     return {
         "name": "analysis_stack",
         # No mesher means no analysis at all; a missing thumbnail only degrades CAD.
@@ -180,13 +184,13 @@ def run_doctor(
     backend_url: str | None,
     tool_count: int | None,
     http_get: Callable[[str], Any],
-    missing_modules: list[str] | None = None,
+    missing_modules: dict[str, str] | list[str] | None = None,
     ccx: tuple[list[str] | None, str] | None = None,
 ) -> dict[str, Any]:
     """Run all wiring checks and return a structured report. Pure.
 
-    ``missing_modules`` / ``ccx`` are the caller's measurements; ``None`` skips
-    that check.
+    ``missing_modules`` (module -> failure reason, or bare names) and ``ccx`` are
+    the caller's measurements; ``None`` skips that check.
     """
     checks = [
         _check_mcp_config(Path(root)),

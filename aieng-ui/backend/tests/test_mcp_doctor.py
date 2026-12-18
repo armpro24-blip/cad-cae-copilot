@@ -110,3 +110,12 @@ def test_unmeasured_stack_and_solver_are_skipped_not_passed(tmp_path) -> None:
     report = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health)
     statuses = {c["name"]: c["status"] for c in report["checks"]}
     assert statuses["analysis_stack"] == "skipped" and statuses["solver"] == "skipped"
+
+
+def test_a_module_that_is_installed_but_fails_to_load_is_reported_with_its_reason(tmp_path) -> None:
+    """find_spec passes a module whose native library cannot load; the import failure must show."""
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
+                        missing_modules={"gmsh": "OSError: libGLU.so.1: cannot open shared object file"})
+    stack = next(c for c in report["checks"] if c["name"] == "analysis_stack")
+    assert stack["status"] == "fail"
+    assert "libGLU.so.1" in stack["detail"], stack
