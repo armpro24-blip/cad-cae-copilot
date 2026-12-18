@@ -101,8 +101,7 @@ name — Node.js for the viewer, and CalculiX as in
 ```bash
 conda create -n aieng311 python=3.11 -y
 conda activate aieng311
-pip install build123d
-cd aieng-ui/backend && pip install -e .
+cd aieng-ui/backend && pip install -e ".[cad]"
 ```
 
 Then start both services in one terminal (Ctrl+C stops both):

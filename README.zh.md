@@ -92,8 +92,7 @@ Agent 建模前会先给出建模方案请你批准，每次建模都会返回�
 ```bash
 conda create -n aieng311 python=3.11 -y
 conda activate aieng311
-pip install build123d
-cd aieng-ui/backend && pip install -e .
+cd aieng-ui/backend && pip install -e ".[cad]"
 ```
 
 然后在一个终端中同时启动两个服务(Ctrl+C 停止两者):

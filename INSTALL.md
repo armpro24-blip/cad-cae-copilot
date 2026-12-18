@@ -77,8 +77,9 @@ The full server command, used again in step 5:
 uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
-This tracks `main`. To pin a release, add `@<tag>` after both `.git`, for
-example `.git@v0.1.0-alpha.5`. `uvx` keeps the environment it built, so to
+This tracks `main`. To pin a release, add `@<tag>` after both `.git`; only
+releases after v0.1.0-alpha.5 include the mesher and thumbnail dependencies, so
+do not pin alpha.5 or earlier. `uvx` keeps the environment it built, so to
 update later run any of these commands once with `--refresh` after `uvx`. The
 server expands `~` in `--data-dir` itself; any absolute path works too.
 
