@@ -11,14 +11,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
-yaml = pytest.importorskip("yaml")
-
 from app.agent_guides import available_topics, guide_result  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_CODERABBIT = _REPO_ROOT / ".coderabbit.yaml"
+# Copilot code review reads path-specific instruction files under .github/instructions/.
+_REVIEWER = _REPO_ROOT / ".github" / "instructions" / "code-review.instructions.md"
 _PATTERN_ID = re.compile(r"`([a-z][a-z-]+)`")
 
 # The detection QUESTION, not the pattern's name: a lens whose questions get
@@ -54,13 +51,11 @@ def _lens_pattern_ids() -> set[str]:
 
 def _reviewer_pattern_ids() -> set[str]:
     """The ids the automated reviewer is told to weight."""
-    config = yaml.safe_load(_CODERABBIT.read_text(encoding="utf-8"))
-    ids: set[str] = set()
-    for entry in config["reviews"]["path_instructions"]:
-        for line in entry["instructions"].splitlines():
-            if re.match(r"\s*\d+\. `", line):
-                ids.add(_PATTERN_ID.search(line).group(1))
-    return ids
+    return {
+        _PATTERN_ID.search(line).group(1)
+        for line in _REVIEWER.read_text(encoding="utf-8").splitlines()
+        if re.match(r"\s*\d+\. `", line)
+    }
 
 
 def test_the_review_topic_is_askable() -> None:
@@ -116,28 +111,28 @@ def test_the_automated_reviewer_is_told_about_exactly_the_same_patterns() -> Non
     `undocumented-path` and the config did not, the config carried
     `invented-data` and AGENTS.md did not. That is `asked-a-got-b` (a check
     claiming to verify synchronisation while verifying one side) sitting inside
-    the lens that names it; CodeRabbit caught it using these very rules.
+    the lens that names it; the automated reviewer caught it using these very rules.
     """
-    assert _CODERABBIT.is_file(), "no .coderabbit.yaml — the lens has no enforcer"
+    assert _REVIEWER.is_file(), f"no {_REVIEWER.name} — the lens has no enforcer"
     lens, reviewer = _lens_pattern_ids(), _reviewer_pattern_ids()
 
     assert lens, "no numbered patterns found in the lens"
     assert lens == reviewer, (
         f"the two halves disagree — only in AGENTS.md: {sorted(lens - reviewer)}; "
-        f"only in .coderabbit.yaml: {sorted(reviewer - lens)}"
+        f"only in {_REVIEWER.name}: {sorted(reviewer - lens)}"
     )
 
 
 def test_the_reviewer_config_covers_the_surfaces_that_produced_the_defects() -> None:
-    config = yaml.safe_load(_CODERABBIT.read_text(encoding="utf-8"))
-    paths = {entry["path"] for entry in config["reviews"]["path_instructions"]}
-    assert "**/*.py" in paths
-    assert "**/test_*.py" in paths, "tests encode the honesty contract — review them as such"
-    assert "**/*.md" in paths, "docs here are a contract an agent acts on"
-    assert any("runtime_registry" in p for p in paths), "the MCP tool surface needs its own lens"
+    headings = [line for line in _REVIEWER.read_text(encoding="utf-8").splitlines() if line.startswith("## ")]
+    text = " ".join(headings)
+    assert "**/*.py" in text
+    assert "**/test_*.py" in text, "tests encode the honesty contract — review them as such"
+    assert "**/*.md" in text, "docs here are a contract an agent acts on"
+    assert "runtime_registry" in text, "the MCP tool surface needs its own lens"
 
 
 def test_the_reviewer_config_points_at_the_long_form() -> None:
     """So a reader of either half can find the evidence behind it."""
-    text = _CODERABBIT.read_text(encoding="utf-8")
+    text = _REVIEWER.read_text(encoding="utf-8")
     assert "AGENTS.md" in text and "review" in text
