@@ -27,13 +27,15 @@ place; calling again with the same `project_id` reuses the import when that is
 safe, and says why when it is not (#599).
 
 On a STEP cantilever this one call lands **within 5 % of beam theory**, and the
-real-CalculiX CI gate checks that on every change to the solver path (#596).
+real-CalculiX CI gate checks that whenever a pull request touches the solver
+and V&V paths its workflow lists (#596).
 
 ## Numbers that say when not to trust them
 
 - **Singular peaks are flagged.** A peak stress within one element of a sharp
-  re-entrant edge or of a fully fixed face is marked not quotable; refining the
-  mesh would only raise it (#565, #592).
+  re-entrant edge or of a fully fixed face is marked not quotable. At a sharp
+  edge refining the mesh only raises it; at a fixed face it may be finite, so it
+  is withheld for investigation rather than quoted (#565, #592).
 - **Downgraded, not hidden.** A result from a too-coarse mesh, from before the
   last edit, or with no completed solver run carries a lower credibility tier; an
   unjudged mesh or an unconverged mesh study qualifies the claim (#539, #558).
