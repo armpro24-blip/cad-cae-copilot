@@ -165,7 +165,17 @@ def test_top_of_a_stepped_part_is_refused_with_both_readings() -> None:
     hit = resolve_face_intent(_FUSED_BRACKET, "top")
     assert hit["status"] == "ambiguous"
     assert hit["face_ids"] == []
-    assert [c.split()[0] for c in hit["candidates"]] == ["@face:face_003", "@face:face_016"]
+    assert [c.split()[:2] for c in hit["candidates"]] == [
+        ["largest:", "@face:face_003"], ["outermost:", "@face:face_016"]]
+    assert '"largest top"' in hit["reason"] and '"outermost top"' in hit["reason"]
+
+
+def test_a_qualifier_picks_one_reading_of_top() -> None:
+    """The refusal names two words; each must resolve to the face it labels."""
+    assert resolve_face_intent(_FUSED_BRACKET, "outermost top")["face_ids"] == ["face_016"]
+    assert resolve_face_intent(_FUSED_BRACKET, "topmost")["face_ids"] == ["face_016"]
+    assert resolve_face_intent(_FUSED_BRACKET, "largest top")["face_ids"] == ["face_003"]
+    assert resolve_face_intent(_FUSED_BRACKET, "最上 顶面")["face_ids"] == ["face_016"]
 
 
 def test_bottom_resolves_when_the_largest_face_is_also_the_outermost() -> None:
@@ -207,7 +217,11 @@ _PYLON = {"entities": [
 def test_top_reads_positions_from_a_step_bounding_box() -> None:
     hit = resolve_face_intent(_PYLON, "top")
     assert hit["status"] == "ambiguous"
-    assert [c.split()[0] for c in hit["candidates"]] == ["@face:face_023", "@face:face_021"]
+    assert [c.split()[:2] for c in hit["candidates"]] == [
+        ["largest:", "@face:face_023"], ["outermost:", "@face:face_021"]]
+    # A one-body STEP import has no parts to scope to; the refusal must not suggest it.
+    assert "scope it to a part" not in hit["reason"]
+    assert resolve_face_intent(_PYLON, "outermost top")["face_ids"] == ["face_021"]
     assert resolve_face_intent(_PYLON, "bottom")["face_ids"] == ["face_003"]
 
 

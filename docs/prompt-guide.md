@@ -79,6 +79,7 @@ or coordinates — ordinary engineering words work, in Chinese or English:
 | 螺栓孔固定 / fixed at the bolt holes | the whole hole pattern of one size |
 | 肋的顶面加载 / load on `rib_main` top | that part's most upward-facing surface |
 | 最大平面 / the largest flat face | the biggest planar face |
+| 最上的顶面 / the outermost top | the top-facing face furthest up (an open housing's rim, not its inner floor) |
 | 右侧 / +X side | the face pointing that way |
 | `@face:face_005` | exactly that face, no interpretation |
 

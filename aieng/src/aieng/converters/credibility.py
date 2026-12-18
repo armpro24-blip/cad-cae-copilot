@@ -142,6 +142,7 @@ def classify_credibility(
     mesh_accuracy_judged: bool | None = None,
     geometry_stale: bool | None = None,
     mesh_convergence: dict[str, Any] | None = None,
+    large_deformation: dict[str, Any] | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
     """Map an evidence kind + its honesty flags to ONE credibility tier.
@@ -249,6 +250,12 @@ def classify_credibility(
         unconverged = unconverged_mesh_qualification(mesh_convergence)
         if unconverged:
             qualifications.append(unconverged)
+        # Imported lazily: cae_result_summary imports this module.
+        from ..cae_result_summary import large_deformation_qualification
+
+        large = large_deformation_qualification(large_deformation)
+        if large:
+            qualifications.append(large)
 
     signals = {
         "evidence_kind": kind or None,
@@ -260,6 +267,9 @@ def classify_credibility(
         "mesh_accuracy_band": mesh_accuracy_band,
         "mesh_accuracy_judged": mesh_accuracy_judged,
         "geometry_stale": geometry_stale,
+        "large_deformation": (
+            large_deformation.get("large") if isinstance(large_deformation, dict) else None
+        ),
         # Only a study that may describe THIS geometry is a signal about it.
         "mesh_convergence_verdict": (
             mesh_convergence.get("verdict")

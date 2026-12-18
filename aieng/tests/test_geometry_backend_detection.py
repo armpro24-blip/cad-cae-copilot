@@ -478,3 +478,28 @@ def test_geometry_capability_probe_uses_real_bracket_step():
     assert isinstance(result, bool)
     if not _ocp_importable():
         assert result is False
+
+
+def test_occ_topology_records_solid_volume_and_area(tmp_path):
+    """The mesher tells a hollow body from a solid one by 2V/A against its bbox.
+
+    A STEP import recorded only the bounding box, so a 3 mm-walled housing was
+    judged by its 50 mm envelope and its mesh rated reliable (#579).
+    """
+    build123d = pytest.importorskip("build123d")
+    pytest.importorskip("OCP")
+    from aieng.geometry.backend import _extract_topology_ocp
+
+    Align = build123d.Align
+    outer = build123d.Box(100, 70, 50, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    inner = build123d.Box(94, 64, 47, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    housing = outer - inner.moved(build123d.Location((0, 0, 3)))
+    step = tmp_path / "housing.step"
+    build123d.export_step(housing, str(step))
+
+    solid = next(e for e in _extract_topology_ocp(step.read_bytes())["entities"] if e["type"] == "solid")
+    expected_volume = 100 * 70 * 50 - 94 * 64 * 47
+    assert solid["volume"] == pytest.approx(expected_volume, rel=1e-6)
+    assert solid["area"] == pytest.approx(housing.area, rel=1e-6)
+    # The wall that 2V/A implies is far below the 50 mm envelope: what the check needs.
+    assert 2 * solid["volume"] / solid["area"] < 10

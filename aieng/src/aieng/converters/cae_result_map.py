@@ -98,6 +98,7 @@ def map_cae_results(
     mesh_accuracy_judged: bool | None = None,
     geometry_stale: bool | None = None,
     mesh_convergence: dict[str, Any] | None = None,
+    large_deformation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Correlate NEUTRAL CAE results with Shape IR nodes. Pure; neutral dicts in.
 
@@ -291,6 +292,7 @@ def map_cae_results(
             mesh_accuracy_judged=mesh_accuracy_judged,
             geometry_stale=geometry_stale,
             mesh_convergence=mesh_convergence,
+            large_deformation=large_deformation,
         ),
     }
 
@@ -324,6 +326,7 @@ def build_cae_result_map_for_package(package_path: str | Path) -> dict[str, Any]
         mesh_accuracy_judged=evidence["mesh_accuracy_judged"],
         geometry_stale=evidence["geometry_stale"],
         mesh_convergence=evidence["mesh_convergence"],
+        large_deformation=evidence["large_deformation"],
     )
     result["provenance"]["artifact_source"] = neutral["source"]
     return result

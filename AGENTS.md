@@ -175,7 +175,8 @@ writing your own gmsh + CalculiX script.
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
    — ordinary words: `bottom`/`top`/`left`/`right`/`front`/`back`, `±X/±Y/±Z`,
    `largest flat face`, `bolt holes`, any of them scoped to a part
-   (`"rib_main top"`), or `@face:` ids. Read the echo (face, area, normal, part)
+   (`"rib_main top"`), `outermost top` / `largest top` when those two faces
+   differ, or `@face:` ids. Read the echo (face, area, normal, part)
    to confirm it bound what you meant. Ambiguous words return
    `needs_user_input` with `candidates`: choose one, never guess. `load` may be
    a list of forces acting together (axial + lateral on a column); forces on
@@ -2069,8 +2070,10 @@ cae.setup_static {
 
 Understood vocabulary: the six directions (`bottom`/`top`/`left`/`right`/
 `front`/`back`, `±X`/`±Y`/`±Z`), `largest flat face`, `bolt holes` (returns the
-whole pattern), any of those **scoped to a part name** (`"rib_main top"`), and
-explicit `@face:` pointers. Chinese aliases work (`底面`, `顶面`, `螺栓孔`,
+whole pattern), any of those **scoped to a part name** (`"rib_main top"`),
+`outermost`/`largest` before a direction (`"outermost top"`, `"largest top"`,
+also `topmost`, `最上`, `最大`) to pick one reading when the outermost and the
+largest face that way differ, and explicit `@face:` pointers. Chinese aliases work (`底面`, `顶面`, `螺栓孔`,
 `向下`) because that is what engineers here type.
 
 What makes it safe rather than merely convenient:

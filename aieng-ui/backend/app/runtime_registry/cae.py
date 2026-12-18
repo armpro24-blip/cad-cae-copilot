@@ -4130,6 +4130,27 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 top = max(peaks, key=lambda c: (c.get("magnitude") or {}).get("value") or 0.0)
                 findings["stress_peak"] = {"value_mpa": (top.get("magnitude") or {}).get("value"),
                                            **top["peak_singularity"]}
+        # Whether the displacement is small enough for this LINEAR analysis to
+        # describe: a 1 mm sheet deflecting 19x its thickness came back as an
+        # ordinary result. Read from the package by the same reader the
+        # credibility stamps use, so the response and the report agree.
+        try:
+            import zipfile as _zipfile
+
+            from aieng.cae_result_summary import (
+                large_deformation_qualification,
+                read_large_deformation,
+            )
+
+            with _zipfile.ZipFile(package_path) as zf:
+                deformation = read_large_deformation(zf)
+        except Exception:  # noqa: BLE001 - an unreadable package already failed earlier stages
+            deformation = None
+        if deformation is not None:
+            findings["large_deformation"] = deformation
+            qualification = large_deformation_qualification(deformation)
+            if qualification:
+                findings["large_deformation"]["qualification"] = qualification[0].upper() + qualification[1:] + "."
         verdict = _targets.acceptance_verdict(active_settings, project_id, package_path)
         if verdict:
             findings["acceptance_verdict"] = verdict
