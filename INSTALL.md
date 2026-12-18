@@ -60,7 +60,8 @@ Now build the solver command, called `<CCX COMMAND>` below:
   path contains a space, quote it inside the command, for example
   `"C:/Users/Jane Doe/miniforge3/Scripts/conda.exe" run -n calculix-env ccx`; the
   commands below wrap the whole value in single quotes so those inner quotes
-  survive. The
+  survive (an apostrophe in the path is then written `'\''` in bash/zsh and
+  `''` in PowerShell). The
   absolute path matters because the agent client may start the server without
   conda on `PATH`. On Windows do not point at `ccx.exe` itself: outside its
   activated environment it crashes without output.
