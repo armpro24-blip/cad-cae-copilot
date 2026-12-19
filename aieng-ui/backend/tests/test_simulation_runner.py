@@ -1077,6 +1077,63 @@ def test_compute_mesh_quality_non_tet_is_unknown() -> None:
     assert q["findings"][0]["code"] == "quality_not_computed"
 
 
+@pytest.mark.parametrize("scale", [0.001, 1000.0])
+def test_mesh_quality_quadratic_edge_collapse(tmp_path: Path, scale: float) -> None:
+    from app import simulation_runner as sr
+
+    # Move midpoint 9 along edge 2-4 toward vertex 2. At vertex 2 the
+    # tangent along this edge shrinks by 4*t - 1; corner shape never changes.
+    points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1),
+              (.5, 0, 0), (.5, .5, 0), (0, .5, 0), (0, 0, .5),
+              (.745, 0, .255), (0, .5, .5)]
+    nodes = {i: tuple(scale * x for x in p) for i, p in enumerate(points, 1)}
+    elements = [{"id": 17, "type": "C3D10", "nodes": list(nodes)},
+                {"id": 33, "type": "C3D4", "nodes": [1, 2, 3, 4]}]
+    q = sr.compute_mesh_quality(nodes, elements)
+    assert q["verdict"] == "warning"
+    finding = q["findings"][0]
+    assert finding["severity"] == "warning"
+    assert finding["element_ids"] == [17]
+    assert finding["min_det_ratio"] == pytest.approx(.02)
+    assert finding["location_mm"] == pytest.approx([scale, 0, 0])
+
+    deck = "*NODE\n" + "".join(f"{i},{x},{y},{z}\n" for i, (x, y, z) in nodes.items())
+    deck += "*ELEMENT,TYPE=C3D10\n17,1,2,3,4,5,6,\n7,8,9,10\n"
+    deck += "*ELEMENT,TYPE=C3D10M\n18,1,2,3,4,5,6,7,8,9,10\n"
+    pkg = tmp_path / "curved.aieng"
+    with zipfile.ZipFile(pkg, "w") as archive:
+        archive.writestr("geometry/generated.step", _FAKE_STEP)
+    mesh = tmp_path / "mesh.inp"
+    mesh.write_text(deck)
+    with patch.object(sr, "_gmsh_available", return_value=True), \
+         patch.object(sr, "_mesh_with_gmsh", return_value=mesh):
+        generated = sr.generate_mesh_for_package(pkg, mesh_size_mm=1)
+    assert generated["quality_verdict"] == "warning"
+    assert generated["quality"]["findings"] == q["findings"]
+    persisted = sr.get_mesh_quality_diagnostics(pkg)
+    assert persisted["overall_verdict"] == "warning"
+    assert persisted["unsupported_element_types"] == ["C3D10M"]
+    assert persisted["findings"] == q["findings"]
+
+    for t, verdict in [(.5, "ok"), (.45, "ok"), (.24, "fail")]:
+        nodes[9] = ((1 - t) * scale, 0, t * scale)
+        assert sr.compute_mesh_quality(nodes, elements)["verdict"] == verdict
+    nodes[9] = (float("nan"), 0, 0)
+    assert sr.compute_mesh_quality(nodes, elements)["broken_element_ids"] == [17]
+
+
+@pytest.mark.parametrize("tail", ["", ",10,11", ",9", ",99", ",invalid"])
+def test_mesh_quality_invalid_quadratic_connectivity(tmp_path: Path, tail: str) -> None:
+    from app import simulation_runner as sr
+
+    deck = tmp_path / "mesh.inp"
+    deck.write_text(f"*ELEMENT,TYPE=C3D10\n41,1,2,3,4,5,6,7,8,9{tail}\n")
+    nodes = {i: (float(i), 0., 0.) for i in range(1, 12)}
+    q = sr.compute_mesh_quality(nodes, sr._parse_inp_elements(deck))
+    assert q["verdict"] == "fail"
+    assert q["broken_element_ids"] == [41]
+
+
 def test_mesh_diagnostics_endpoint_with_mesh(tmp_path: Path) -> None:
     from app.simulation_runner import CANONICAL_MESH_INP_PATH
 

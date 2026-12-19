@@ -1,0 +1,42 @@
+{
+  "step": "final.step",
+  "sha256": "cbe9403f6b7f7f517856cae023524b76e22e9c8ca04ecaf07633a05758bc98fd",
+  "volume_mm3": 66864.0,
+  "mass_g": 180.5328,
+  "gmsh": "4.15.2",
+  "target_mm": 3,
+  "nodes": 24795,
+  "C3D10": 14264,
+  "min_det_jac": 4.244594648947944,
+  "foot_areas_mm2": [
+    384.0,
+    383.99999999999994
+  ],
+  "pad_area_mm2": 576.0000000000001,
+  "fixed_nodes_by_foot": [
+    253,
+    253
+  ],
+  "load_z_N": -1000.0000000000002,
+  "calculix": "2.23",
+  "reaction_N": [
+    -4.933609e-12,
+    2.364275e-11,
+    1000.0
+  ],
+  "peak_mm": 0.0106020698047801,
+  "peak_node": 692,
+  "peak_xyz_mm": [
+    60.0,
+    0.0,
+    45.0
+  ],
+  "peak_u_mm": [
+    2.459381e-06,
+    -0.0001996248,
+    -0.01060019
+  ],
+  "peak_ratio": 1.2026753923389972,
+  "within_limit": true,
+  "mass_reduction_pct": 18.442622950819686
+}

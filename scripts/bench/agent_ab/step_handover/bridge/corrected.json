@@ -1,0 +1,156 @@
+{
+  "file": "corrected.step",
+  "sha256": "5d33c66686d77f2e3399f8714bb85e6c6369c50eb59c6ae759c4785975d0f59e",
+  "revision": "Post-blind correction: former squared leg recess could not contain radius-5 footprint near three inward faces. Open across Y, trim 1.5 mm to retain post bending inertia. Keep side grooves.",
+  "stock_mm3": 81984,
+  "volume_mm3": 69132.0,
+  "mass_g": 186.65640000000002,
+  "removal_percent": 15.676229508196727,
+  "minimum_ligament_mm": 3,
+  "passes_mm": [
+    {
+      "spindle_axis": "X",
+      "sign": -1,
+      "tip": 1.5,
+      "travel_other_horizontal": [
+        -6,
+        30
+      ],
+      "z_centers": [
+        11,
+        20,
+        29,
+        38,
+        47
+      ]
+    },
+    {
+      "spindle_axis": "X",
+      "sign": 1,
+      "tip": 118.5,
+      "travel_other_horizontal": [
+        -6,
+        30
+      ],
+      "z_centers": [
+        11,
+        20,
+        29,
+        38,
+        47
+      ]
+    },
+    {
+      "spindle_axis": "Y",
+      "sign": -1,
+      "tip": 3,
+      "travel_other_horizontal": [
+        -6,
+        126
+      ],
+      "z_centers": [
+        36,
+        40
+      ]
+    },
+    {
+      "spindle_axis": "Y",
+      "sign": 1,
+      "tip": 21,
+      "travel_other_horizontal": [
+        -6,
+        126
+      ],
+      "z_centers": [
+        36,
+        40
+      ]
+    }
+  ],
+  "sweep_proof": "Feed along other horizontal coordinate. Over the stock travel domain each swept R5 disk projects exactly to the full feed interval times [z-5,z+5]: center can coincide with any feed coordinate, caps outside stock. Extrude from tip outward to air. End passes cover [6,52], side passes [31,45]. Boolean differences both ways from swept stock below 1e-6 mm3. Flat tip and cylindrical side meet at 90 degrees; no tangent-plane internal turns.",
+  "config": {
+    "tool_diameter_mm": 10,
+    "directions": [
+      [
+        0,
+        -1,
+        0
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        -1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        -1
+      ]
+    ]
+  },
+  "screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 10.0,
+      "directions": [
+        [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      ],
+      "tolerance_mm": 0.015,
+      "samples": 92,
+      "samples_checked": 92
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "stl_sha256": "272844ed0e2f46c9d1c8ef23742fd5eafcbdf41be61ad1b371f994f189217d6f",
+  "stl": "CadQuery tessellate(.01,.1), trimesh binary in memory",
+  "limitations": "Nominal sharp D10; fixtures and holder must clear travel. No FEA."
+}

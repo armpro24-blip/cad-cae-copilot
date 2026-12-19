@@ -269,3 +269,100 @@ def test_doe_rejects_single_parameter() -> None:
     )
     assert report["status"] == "error"
     assert report["code"] == "bad_input"
+
+
+_ACCESS = {"tool_diameter_mm": 4, "directions": [[0, 0, 2]]}
+
+
+@pytest.mark.parametrize("tool", ["opt.sizing_sweep", "opt.doe_sizing_study"])
+def test_cnc_screen_gates_registered_sizing_tools(tool, monkeypatch, tmp_path: Path) -> None:
+    import zipfile
+
+    from app import cad_generation, cnc_access, runtime, simulation_runner
+    from app.app_factory import create_app
+    from app.config import Settings
+
+    monkeypatch.chdir(tmp_path)
+    create_app(Settings(
+        platform_root=tmp_path / "platform", workspace_root=tmp_path / "workspace",
+        data_root=tmp_path / "data", aieng_root=Path(__file__).resolve().parents[3] / "aieng",
+        sample_step=tmp_path / "sample.step",
+    ))
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert set(schema["properties"]["cnc_access"]["required"]) == {"tool_diameter_mm", "directions"}
+
+    pkg = tmp_path / "proj.aieng"
+    _make_minimal_pkg(pkg)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("geometry/source.py", "WALL_THICKNESS = 2.5\nRIB_THICKNESS = 1.5\n")
+        zf.writestr("geometry/model.stl", b"baseline")
+    monkeypatch.setattr(project_io, "get_project", lambda *args: {"aieng_file": str(pkg)})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda *args: pkg)
+    solved, applied, screened = [], [], []
+
+    def build(settings, source, **kwargs):
+        wall = float(source.splitlines()[0].split("=")[1])
+        return {"topo": {"entities": [{"type": "solid", "volume": wall}]},
+                "stl_bytes": str(wall).encode() if wall != 2 else None,
+                "step_bytes": b"", "feature_graph": {}}
+
+    def screen(stl, config):
+        wall = float(stl)
+        screened.append((wall, config))
+        status = {1: "blocked", 3: "unknown", 5: "clear", 6: "clear"}.get(wall, "blocked")
+        return {"status": status, "reason": "sample", "limitations": ["sampled"], "evidence": {"wall": wall}}
+
+    def solve(pkg, **kwargs):
+        wall = screened[-1][0]
+        solved.append(wall)
+        return {"solver_executed": True, "metrics": {"max_von_mises_stress": 3000 / wall**2},
+                "mesh_accuracy": {"band": "reliable"}}
+
+    def apply(settings, pid, feature, parameter, value, **kwargs):
+        applied.append(value)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cad_generation, "_execute_build123d_cached", build)
+    monkeypatch.setattr(cad_generation, "_write_cad_artifacts", lambda **kwargs: None)
+    monkeypatch.setattr(cad_generation, "edit_build123d_parameter", apply)
+    monkeypatch.setattr(cnc_access, "screen_cnc_access", screen)
+    monkeypatch.setattr(simulation_runner, "solve_package_static", solve)
+    sweep = tool == "opt.sizing_sweep"
+    wall = {"featureId": "f_wall", "parameterName": "thickness", "values": [1, 2, 3]}
+    rib = {"featureId": "f_rib", "parameterName": "thickness", "values": [1]}
+    args = (dict(wall, refine_boundary=True, apply_winner=True) if sweep else {"parameters": [wall, rib]})
+    args.update(project_id="proj1", stress_limit=100)
+    assert runtime.invoke_tool(tool, dict(args, cnc_access={}))["code"] == "bad_input"
+    assert not solved and not screened
+
+    args["cnc_access"] = _ACCESS
+    rejected = runtime.invoke_tool(tool, args)
+    assert rejected["recommended"] is None and not rejected["safe_to_apply"]
+    assert not solved and not applied
+    assert screened == [(1, _ACCESS), (3, _ACCESS)]
+    assert [v["cnc_access"]["status"] for v in rejected["variants"]] == ["blocked", "unknown", "unknown"]
+    assert all(not v["solver_executed"] for v in rejected["variants"])
+
+    wall["values"].extend([5, 6])
+    report = runtime.invoke_tool(tool, args)
+    assert solved == [5, 6]
+    assert report["recommended"]["cnc_access"]["status"] == "clear"
+    assert report["recommended"]["cnc_access"]["evidence"] == {"wall": 6}
+    if sweep:
+        refined = next(v for v in report["variants"] if v.get("origin") == "boundary_refinement")
+        assert refined["cnc_access"]["status"] == "blocked" and not refined["solver_executed"]
+        assert applied == [6]
+
+
+def test_screen_cannot_be_bypassed_by_injected_evaluation() -> None:
+    from app.sizing_sweep_runner import run_sizing_sweep
+
+    def unexpected(*args):
+        pytest.fail("screen bypassed")
+
+    sweep = run_sizing_sweep(None, "proj", feature_id="f", parameter_name="t", values=[1],
+                             cnc_access=_ACCESS, evaluate_value=unexpected)
+    doe = run_doe_sizing_study(None, "proj", parameters=[{}, {}], cnc_access=_ACCESS,
+                               evaluate_design_point=unexpected)
+    for result in (sweep, doe):
+        assert result["code"] == "bad_input" and "cnc_access" in result["message"]

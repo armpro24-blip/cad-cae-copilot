@@ -37,6 +37,28 @@ def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return schema
 
 
+_CNC_ACCESS = {
+    "type": ["object", "null"],
+    "description": (
+        "Optional sampled CNC access screen before meshing. Only clear candidates may "
+        "solve or win; clear is not proof of manufacturability. Null disables screening."
+    ),
+    "required": ["tool_diameter_mm", "directions"],
+    "additionalProperties": False,
+    "properties": {
+        "tool_diameter_mm": {"type": "number", "exclusiveMinimum": 0},
+        "directions": {
+            "type": "array", "minItems": 1, "maxItems": 16,
+            "description": "Finite nonzero model-space vectors from surface toward spindle; normalized internally.",
+            "items": {
+                "type": "array", "minItems": 3, "maxItems": 3,
+                "items": {"type": "number"}, "not": {"const": [0, 0, 0]},
+            },
+        },
+    },
+}
+
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # ── agent onboarding ──────────────────────────────────────────────────────
     "aieng.list_projects": {
@@ -236,6 +258,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "featureId", "parameterName"],
         "properties": {
+            "cnc_access": _CNC_ACCESS,
             "project_id": {"type": "string"},
             "featureId": {"type": "string", "description": "Feature id carrying the editable parameter (from cad.list_editable_parameters / feature_graph)."},
             "parameterName": {"type": "string", "description": "Parameter name on that feature (its UPPER_SNAKE_CASE constant is what gets swept)."},
@@ -273,10 +296,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "additionalProperties": False,
         "description": (
             "[APPROVAL REQUIRED] Parametric sizing sweep: vary ONE editable dimension across values "
-            "or a {min,max,steps/step} range, solve EACH variant with the real static solver "
+            "or a {min,max,steps/step} range, solve eligible variants with the real static solver "
             "(Gmsh + CalculiX), and rank by objective subject to a stress/displacement constraint. "
             "Baseline is never modified unless apply_winner=true, in which case the winning value "
-            "is applied through the approval-gated cad.edit_parameter path. Runs N solver executions."
+            "is applied through the approval-gated cad.edit_parameter path."
         ),
     },
 
@@ -284,6 +307,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "parameters"],
         "properties": {
+            "cnc_access": _CNC_ACCESS,
             "project_id": {"type": "string"},
             "parameters": {
                 "type": "array",
@@ -322,7 +346,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "default": "full_factorial",
                 "description": "Design-point generation strategy. full_factorial enumerates the Cartesian product of each parameter's values (must fit inside budget). lhs draws a Latin hypercube of exactly `budget` points over each parameter's range {min, max} (one point per stratum in every parameter; steps/step unused; an explicit values list is refused for lhs).",
             },
-            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. Each point is one solver run."},
+            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. Each point costs at most one solver run."},
             "objective": {"type": "string", "enum": ["min_mass", "min_displacement", "min_stress"], "default": "min_mass"},
             "stress_limit": {"type": "number"},
             "safety_factor": {"type": "number", "default": 1.0},
@@ -335,7 +359,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "additionalProperties": False,
         "description": (
             "[APPROVAL REQUIRED] Multi-parameter DOE sizing study: jointly vary 2+ editable "
-            "parameters, solve each design point with the real static solver (Gmsh + CalculiX), "
+            "parameters, solve eligible design points with the real static solver (Gmsh + CalculiX), "
             "and rank by objective subject to stress/displacement constraints. Baseline is never "
             "modified; recommendation is applied through approval-gated cad.edit_parameter. "
             "Budget capped at 64 solver executions."

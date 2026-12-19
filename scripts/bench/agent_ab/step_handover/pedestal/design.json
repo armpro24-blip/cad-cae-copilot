@@ -1,0 +1,62 @@
+{
+  "gmsh": "4.15.2",
+  "mass_g": 327.61818145123556,
+  "args": {
+    "step_path": "design.step",
+    "material": {
+      "name": "Al",
+      "youngs_modulus_mpa": 69000,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700
+    },
+    "fix": "-Z",
+    "load": {
+      "at": "+Z",
+      "force_n": 1000,
+      "direction": "+X"
+    },
+    "mesh_size_mm": 3
+  },
+  "result": {
+    "status": "needs_user_input",
+    "code": "load_ambiguous",
+    "message": "Could not pin down where load acts: +z could mean the largest +z-facing face or the outermost one, and they differ. Say \"largest +z\" or \"outermost +z\", or pass an @face: pointer",
+    "candidates": [
+      "largest: @face:face_002  plane  2996.2 mm\u00b2  normal=[0.00, 0.00, 1.00]  at Z = 10 mm",
+      "outermost: @face:face_006  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00]  at Z = 100 mm"
+    ],
+    "resolved": {
+      "fix": {
+        "status": "ok",
+        "face_ids": [
+          "face_003"
+        ],
+        "confidence": "medium",
+        "reason": "-z: @face:face_003  plane  4071.5 mm\u00b2  normal=[-0.00, -0.00, -1.00] (largest of 3 candidates)",
+        "candidates": []
+      },
+      "load": {
+        "status": "ambiguous",
+        "face_ids": [],
+        "reason": "+z could mean the largest +z-facing face or the outermost one, and they differ. Say \"largest +z\" or \"outermost +z\", or pass an @face: pointer",
+        "candidates": [
+          "largest: @face:face_002  plane  2996.2 mm\u00b2  normal=[0.00, 0.00, 1.00]  at Z = 10 mm",
+          "outermost: @face:face_006  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00]  at Z = 100 mm"
+        ]
+      }
+    },
+    "tool": "cae.analyze_step",
+    "stopped_at": "setup",
+    "project_id": "8783637e14da",
+    "imported": {
+      "declared_length_unit": "millimetre",
+      "size_mm": [
+        72.0,
+        72.0,
+        100.0
+      ],
+      "bodies": 1
+    },
+    "next": "Fix the setup input, or continue step by step from cae.setup_static."
+  }
+}

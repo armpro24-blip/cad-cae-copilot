@@ -27,7 +27,10 @@ from typing import Any, Callable
 
 from aieng.converters.sizing_sweep import rank_sizing_sweep
 
-from .sizing_sweep_runner import record_from_solve, replace_constants, validate_density
+from .sizing_sweep_runner import (
+    failed_build, record_from_solve, replace_constants, screen_variant, validate_density,
+    validate_sizing_access,
+)
 
 DesignPoint = dict[str, float]
 EvaluateDesignPoint = Callable[[DesignPoint], dict[str, Any]]
@@ -196,6 +199,7 @@ def make_default_evaluate_design_point(
     mesh_size_mm: float | None,
     timeout: int,
     density: float | None,
+    cnc_access: dict[str, Any] | None = None,
 ) -> EvaluateDesignPoint:
     """Return an evaluator that builds and solves one multi-parameter design point."""
     from . import cad_generation as _cg
@@ -214,9 +218,7 @@ def make_default_evaluate_design_point(
         return {
             "value": _summarize_point(point),
             "parameters": dict(point),
-            "metrics": {},
-            "solver_executed": False,
-            "error": error,
+            **failed_build(error, cnc_access),
         }
 
     def _evaluate(point: DesignPoint) -> dict[str, Any]:
@@ -259,6 +261,11 @@ def make_default_evaluate_design_point(
             except Exception as exc:  # noqa: BLE001
                 return _failed(point, f"build failed: {type(exc).__name__}: {exc}")
 
+            candidate = {"value": _summarize_point(point), "parameters": dict(point)}
+            candidate.update(screen_variant(built.get("stl_bytes"), cnc_access))
+            if "error" in candidate:
+                return candidate
+
             _cg._write_cad_artifacts(
                 pkg_path=tmp_pkg,
                 step_bytes=built["step_bytes"],
@@ -277,8 +284,7 @@ def make_default_evaluate_design_point(
                 baseline_package_path=baseline_pkg,
             )
             return {
-                "value": _summarize_point(point),
-                "parameters": dict(point),
+                **candidate,
                 **record_from_solve(solve, built["topo"], density, mesh_size_mm),
             }
         finally:
@@ -302,6 +308,7 @@ def run_doe_sizing_study(
     timeout: int = 180,
     density: float | None = None,
     seed: int | None = None,
+    cnc_access: dict[str, Any] | None = None,
     evaluate_design_point: EvaluateDesignPoint | None = None,
 ) -> dict[str, Any]:
     """Run a multi-parameter DOE sizing study.
@@ -314,6 +321,11 @@ def run_doe_sizing_study(
     because a discrete level set is not a Latin hypercube.
     """
     from .project_io import get_project, resolve_project_path
+
+    try:
+        validate_sizing_access(cnc_access, evaluate_design_point)
+    except ValueError as exc:
+        return {"status": "error", "code": "bad_input", "message": str(exc)}
 
     if not parameters:
         return {"status": "error", "code": "bad_input", "message": "parameters list is required"}
@@ -372,6 +384,7 @@ def run_doe_sizing_study(
             mesh_size_mm=mesh_size_mm,
             timeout=timeout,
             density=density,
+            cnc_access=cnc_access,
         )
 
     variants = [evaluate_design_point(point) for point in design_points]
@@ -384,6 +397,7 @@ def run_doe_sizing_study(
         displacement_limit=displacement_limit,
         parameter_name="design_point",
     )
+
     warnings: list[str] = []
     if objective == "min_mass" and stress_limit is None and displacement_limit is None:
         warnings.append(

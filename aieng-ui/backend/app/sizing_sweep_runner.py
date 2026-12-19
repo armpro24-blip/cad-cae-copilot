@@ -345,6 +345,49 @@ def validate_density(density: Any) -> float | None:
     return float(density)
 
 
+def validate_sizing_access(config: dict[str, Any] | None, evaluator: Any) -> None:
+    """Require the production rebuild path whenever CNC screening is requested."""
+    if config is not None:
+        from .cnc_access import validate_cnc_access
+
+        validate_cnc_access(config)
+        if evaluator is not None:
+            raise ValueError("cnc_access requires the default evaluator")
+
+
+def _unknown_access(reason: str) -> dict[str, Any]:
+    return {"status": "unknown", "reason": reason, "limitations": ["No access result"], "evidence": {}}
+
+
+def failed_build(error: str, config: dict[str, Any] | None) -> dict[str, Any]:
+    """Record an edit/build failure without claiming any geometry was screened."""
+    record = {"metrics": {}, "solver_executed": False, "error": error}
+    if config is not None:
+        record["cnc_access"] = _unknown_access(error)
+    return record
+
+
+def screen_variant(stl_bytes: bytes | None, config: dict[str, Any] | None) -> dict[str, Any]:
+    """Return candidate diagnostics and a terminal error unless the screen clears."""
+    if config is None:
+        return {}
+    from .cnc_access import screen_cnc_access
+
+    if not stl_bytes:
+        result = _unknown_access("Rebuilt candidate has no STL")
+    else:
+        try:
+            result = screen_cnc_access(stl_bytes, config)
+        except Exception as exc:  # noqa: BLE001
+            result = _unknown_access(f"CNC screen failed: {type(exc).__name__}: {exc}")
+    if result["status"] == "clear":
+        return {"cnc_access": result}
+    return {
+        "cnc_access": result, "metrics": {}, "solver_executed": False,
+        "error": f"cnc_access {result['status']}: {result['reason']}",
+    }
+
+
 def make_default_evaluate_value(
     settings: Any,
     baseline_pkg: Path,
@@ -354,6 +397,7 @@ def make_default_evaluate_value(
     mesh_size_mm: float | None,
     timeout: int,
     density: float | None,
+    cnc_access: dict[str, Any] | None = None,
 ) -> EvaluateValue:
     """Build the production per-variant evaluator: copy → edit → solve → metrics.
 
@@ -378,8 +422,8 @@ def make_default_evaluate_value(
                     tmp_pkg, feature_id, parameter_name, value
                 )
             except ValueError as exc:
-                return {"value": value, "metrics": {}, "solver_executed": False,
-                        "error": f"invalid edit: {exc}"}
+                error = f"invalid edit: {exc}"
+                return {"value": value, **failed_build(error, cnc_access)}
             cad_parameter_name = contract["parameter"].get("cad_parameter_name") or parameter_name
 
             # 2. Text-replace the UPPER_SNAKE_CASE constant (mirrors edit_build123d_parameter).
@@ -387,8 +431,8 @@ def make_default_evaluate_value(
                 source_code = zf.read("geometry/source.py").decode("utf-8")
             modified_source, missing = replace_constants(source_code, {cad_parameter_name: value})
             if missing:
-                return {"value": value, "metrics": {}, "solver_executed": False,
-                        "error": f"constant {cad_parameter_name} not found in source.py"}
+                error = f"constant {cad_parameter_name} not found in source.py"
+                return {"value": value, **failed_build(error, cnc_access)}
 
             # 3. Re-execute build123d and write the new geometry into the copy.
             try:
@@ -397,8 +441,11 @@ def make_default_evaluate_value(
                     model_kind=contract.get("model_kind", "auto"), timeout=timeout,
                 )
             except Exception as exc:  # noqa: BLE001  (DesignRuleViolation, build errors)
-                return {"value": value, "metrics": {}, "solver_executed": False,
-                        "error": f"build failed: {type(exc).__name__}: {exc}"}
+                error = f"build failed: {type(exc).__name__}: {exc}"
+                return {"value": value, **failed_build(error, cnc_access)}
+            access = screen_variant(built.get("stl_bytes"), cnc_access)
+            if "error" in access:
+                return {"value": value, **access}
             topo = built["topo"]
             _cg._write_cad_artifacts(
                 pkg_path=tmp_pkg,
@@ -419,7 +466,7 @@ def make_default_evaluate_value(
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
             )
-            return {"value": value, **record_from_solve(solve, topo, density, mesh_size_mm)}
+            return {"value": value, **access, **record_from_solve(solve, topo, density, mesh_size_mm)}
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -454,6 +501,7 @@ def run_sizing_sweep(
     density: float | None = None,
     apply_winner: bool = False,
     refine_boundary: bool = False,
+    cnc_access: dict[str, Any] | None = None,
     evaluate_value: EvaluateValue | None = None,
 ) -> dict[str, Any]:
     """Sweep one parameter across ``values`` or a ``range``, solve each variant, and rank them.
@@ -469,6 +517,11 @@ def run_sizing_sweep(
     ``safe_to_apply`` recommendation through the audited ``cad.edit_parameter``.
     """
     from .project_io import get_project, resolve_project_path
+
+    try:
+        validate_sizing_access(cnc_access, evaluate_value)
+    except ValueError as exc:
+        return {"status": "error", "code": "bad_input", "message": str(exc)}
 
     try:
         project = get_project(settings, project_id)
@@ -499,7 +552,7 @@ def run_sizing_sweep(
     if evaluate_value is None:
         evaluate_value = make_default_evaluate_value(
             settings, Path(pkg), feature_id=feature_id, parameter_name=parameter_name,
-            mesh_size_mm=mesh_size_mm, timeout=timeout, density=density,
+            mesh_size_mm=mesh_size_mm, timeout=timeout, density=density, cnc_access=cnc_access,
         )
 
     variants = [evaluate_value(v) for v in clean_values]
@@ -536,6 +589,7 @@ def run_sizing_sweep(
             }
     elif refine_boundary:
         refinement = {"status": "skipped", "reason": boundary.get("reason")}
+
 
     warnings: list[str] = []
     if objective == "min_mass" and stress_limit is None and displacement_limit is None:

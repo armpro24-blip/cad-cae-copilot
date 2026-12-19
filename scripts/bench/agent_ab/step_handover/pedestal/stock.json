@@ -1,0 +1,243 @@
+{
+  "gmsh": "4.15.2",
+  "mass_g": 415.29341606333776,
+  "args": {
+    "step_path": "stock.step",
+    "material": {
+      "name": "Al",
+      "youngs_modulus_mpa": 69000,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700
+    },
+    "fix": "outermost bottom",
+    "load": {
+      "at": "outermost top",
+      "force_n": 1000,
+      "direction": "+X"
+    },
+    "mesh_size_mm": 3
+  },
+  "result": {
+    "status": "ok",
+    "tool": "cae.analyze_step",
+    "ok": true,
+    "run_id": "run_001",
+    "load_case_id": "load_case_001",
+    "solver_execution_performed": true,
+    "mesh_regenerated": {
+      "done": true,
+      "reason": "mesh_size_mm given"
+    },
+    "message": "Simulation pipeline completed.",
+    "phase_results": {
+      "generate_mesh": {
+        "ok": true,
+        "status": "completed",
+        "element_count": 29478
+      },
+      "generate_solver_input": {
+        "ok": true,
+        "status": "completed",
+        "warnings": [
+          "Renaming setup material 'Al' to 'AIENG_MATERIAL' so it matches the *SOLID SECTION reference in the source deck."
+        ]
+      },
+      "run_solver": {
+        "ok": true,
+        "status": "completed"
+      }
+    },
+    "setup": {
+      "summary": [
+        "material: Al (E=69 GPa, nu=0.33)",
+        "fixed (all DOF 1-3): @face:face_003  plane  4071.5 mm\u00b2  normal=[-0.00, -0.00, -1.00]",
+        "load: 1000 N along [1.00, 0.00, 0.00] on @face:face_005  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00]"
+      ],
+      "resolved": {
+        "fix": {
+          "face_pointers": [
+            "@face:face_003"
+          ],
+          "why": "outermost bottom: @face:face_003  plane  4071.5 mm\u00b2  normal=[-0.00, -0.00, -1.00] at Z = 0 mm",
+          "confidence": "high"
+        },
+        "load": {
+          "face_pointers": [
+            "@face:face_005"
+          ],
+          "why": "outermost top: @face:face_005  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00] at Z = 100 mm",
+          "confidence": "high",
+          "total_force_n": 1000.0,
+          "direction": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "material": {
+          "name": "Al",
+          "elastic": {
+            "youngs_modulus": 69000.0,
+            "poisson_ratio": 0.33
+          },
+          "density": 2.7e-09
+        }
+      },
+      "warnings": [],
+      "load_share_basis": "single_face"
+    },
+    "metrics": {
+      "load_case_001": {
+        "max_displacement": {
+          "value": 0.037213,
+          "unit": "mm"
+        },
+        "max_von_mises_stress": {
+          "value": 21.1165,
+          "unit": "MPa"
+        }
+      }
+    },
+    "mesh": {
+      "element_count": 29478,
+      "target_size_mm": 3.0,
+      "size_basis": "given",
+      "accuracy_band": "reliable",
+      "accuracy_reason": "~24.0 order-2 element(s) through body_001 (72 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run."
+    },
+    "stress_peak": {
+      "value_mpa": 21.1165,
+      "location": {
+        "x": -19.8742,
+        "y": 2.2393,
+        "z": 11.0046
+      },
+      "singular": true,
+      "causes": [
+        "concave_edge"
+      ],
+      "distance_to_concave_edge_mm": 1.005,
+      "note": "Do not quote this peak as a converged stress: it sits 1.00 mm from a sharp concave edge (a re-entrant corner, within one 3 mm element), where linear-elastic stress has no finite value; a fillet there would make it converge. If it is singular, refining the mesh raises it without limit. Quote the displacement, a stress away from the singular point, or change the model (fillet, realistic support)."
+    },
+    "large_deformation": {
+      "large": false,
+      "max_displacement_mm": 0.037213,
+      "largest_dimension_mm": 100.0,
+      "wall_thickness_mm": 14.1667,
+      "thin_walled": true,
+      "reasons": []
+    },
+    "reused_import": false,
+    "imported": {
+      "declared_length_unit": "millimetre",
+      "size_mm": [
+        72.0,
+        72.0,
+        100.0
+      ],
+      "bodies": 1
+    }
+  },
+  "audit": {
+    "step_sha256": "71dd248a74311b97c35328b17919d773631c33d241ac8e020f446f2bb1b2fcd9",
+    "bottom_nodes_fixed_123": 2273,
+    "top_nodes": 735,
+    "top_triangles": 346,
+    "top_mesh_area_mm2": 1256.6357510426228,
+    "cload_count": 624,
+    "sum_fx_N": 1000.0000002608,
+    "min_fx_N": -0.0044342841,
+    "max_fx_N": 2.4846943,
+    "max_abs_error_vs_uniform_quadratic_traction_N": 4.9861701434394945e-08,
+    "frd_peak_node": 417,
+    "xyz_mm": [
+      -20.0,
+      5.5739917889652e-14,
+      100.0
+    ],
+    "u_mm": [
+      0.035713,
+      -3.43259e-06,
+      0.0104572
+    ],
+    "norm_mm": 0.037212516881053266
+  },
+  "mesh_metadata": {
+    "schema_version": "0.1",
+    "geometry_revision": 0,
+    "generator": "gmsh",
+    "element_type": "C3D10",
+    "element_order": 2,
+    "node_count": 44845,
+    "element_count": 29478,
+    "target_size_mm": 3.0,
+    "size_basis": "given",
+    "min_size_mm": 0.75,
+    "algorithm_3d": "frontal_delaunay",
+    "quality": {
+      "element_count": 29478,
+      "tet_count": 29478,
+      "unsupported_element_count": 0,
+      "unsupported_element_types": [],
+      "thresholds": {
+        "degenerate_volume_ratio": 0.0001,
+        "poor_volume_ratio": 0.02,
+        "poor_aspect_ratio": 10.0
+      },
+      "metric": "tet edge-ratio aspect + normalized volume (heuristic)",
+      "note": "Element-quality heuristic for tetrahedra only; not a Jacobian quality measure and surface-set coverage is not validated.",
+      "verdict": "warning",
+      "degenerate_element_count": 0,
+      "poor_element_count": 2,
+      "broken_element_count": 0,
+      "degenerate_element_ids": [],
+      "poor_element_ids": [
+        14371,
+        32013
+      ],
+      "broken_element_ids": [],
+      "max_aspect_ratio": 4.8016,
+      "mean_aspect_ratio": 2.0212,
+      "worst_element_id": 32864,
+      "findings": [
+        {
+          "severity": "warning",
+          "code": "poor_tetrahedra",
+          "count": 2,
+          "element_ids": [
+            14371,
+            32013
+          ],
+          "thresholds": {
+            "poor_volume_ratio": 0.02,
+            "poor_aspect_ratio": 10.0
+          },
+          "max_aspect_ratio": 4.8016,
+          "worst_element_id": 32864,
+          "message": "Sliver or high-aspect tetrahedra detected; treat solver results as mesh-sensitive until the mesh is refined or regenerated."
+        }
+      ],
+      "jacobian": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 29478,
+        "min_scaled_jacobian": 0.759729,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0
+      }
+    },
+    "accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "reliable_for_bending": true,
+      "reason": "~24.0 order-2 element(s) through body_001 (72 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+      "recommended_action": null,
+      "measured_on": "thinnest_body",
+      "governing_body": "body_001",
+      "thinnest_extent_mm": 72.0,
+      "elements_through_thinnest": 24.0,
+      "min_elements_required": 1.5,
+      "band": "reliable"
+    }
+  },
+  "solver_log_summary": "CalculiX 2.23: Job finished, return code 0; NAME=STATIC unrecognized, minimum increment adjusted to 1e-6."
+}

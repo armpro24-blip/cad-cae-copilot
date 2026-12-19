@@ -766,6 +766,8 @@ def critique_geometry(
     }
     if severity_counts["high"] > 0:
         verdict = "fails_audit"
+    elif mode == "auto" and not engineering_eligible:
+        verdict = "skipped"
     elif severity_counts["medium"] > 0:
         verdict = "passes_with_warnings"
     elif severity_counts["low"] > 0:

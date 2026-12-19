@@ -57,6 +57,8 @@ Agent： 建模 -> 绑定 "bottom" 和 "rib_main top" -> 划网格 -> CalculiX �
 
 <sub>上面这个请求的真实运行：所有数字都来自工具的返回（CalculiX，18,716 个二阶四面体单元）。</sub>
 
+**[拿一个真实 STEP 文件试试](scripts/bench/agent_ab/step_handover/README.md)**：这块板能减重 12.5% 吗？只需求解一次，也可以直接复查现成结果。
+
 ## 快速开始
 
 你需要一个能执行命令、能调用 MCP 工具的 Agent（Claude Code、Codex、Cursor、Copilot……）。

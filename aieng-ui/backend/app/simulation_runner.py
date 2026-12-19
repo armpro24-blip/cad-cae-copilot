@@ -408,12 +408,14 @@ def _parse_inp_nodes(inp_path: Path) -> dict[int, tuple[float, float, float]]:
     for line in inp_path.read_text(errors="replace").splitlines():
         stripped = line.strip()
         upper = stripped.upper()
-        if upper.startswith("*NODE"):
+        if not stripped or stripped.startswith("**"):
+            continue
+        if upper.startswith("*NODE") and upper.split(",", 1)[0].strip() == "*NODE":
             in_node_section = True
             continue
         if stripped.startswith("*"):
             in_node_section = False
-        if in_node_section and stripped and not stripped.startswith("**"):
+        if in_node_section:
             parts = [p.strip() for p in stripped.split(",")]
             if len(parts) >= 4:
                 try:
@@ -462,34 +464,39 @@ def _parse_inp_elements(inp_path: Path) -> list[dict[str, Any]]:
     """
     elements: list[dict[str, Any]] = []
     current_type: str | None = None
+    pending = ""
     for line in inp_path.read_text(errors="replace").splitlines():
         stripped = line.strip()
+        if not stripped or stripped.startswith("**"):
+            continue
         upper = stripped.upper()
-        if upper.startswith("*ELEMENT"):
+        if stripped.startswith("*"):
+            pending = ""
             current_type = None
+            if upper.split(",", 1)[0].strip() != "*ELEMENT":
+                continue
             for token in stripped.split(","):
                 key_value = token.strip().split("=", 1)
                 if len(key_value) == 2 and key_value[0].strip().upper() == "TYPE":
                     current_type = key_value[1].strip().upper()
             continue
-        if stripped.startswith("*"):
-            current_type = None
+        if not current_type or not current_type.startswith("C3D"):
             continue
-        if current_type and stripped and not stripped.startswith("**"):
-            parts = [p.strip() for p in stripped.split(",")]
-            if len(parts) < 2:
-                continue
-            corner_count = _element_corner_count(current_type)
-            if corner_count is None:
-                continue
-            try:
-                eid = int(parts[0])
-                # Take only the corner-node columns; drop mid-side nodes.
-                node_ids = [int(p) for p in parts[1 : 1 + corner_count]]
-                if len(node_ids) == corner_count:
-                    elements.append({"id": eid, "type": current_type, "nodes": node_ids})
-            except ValueError:
-                pass
+        if pending:
+            stripped = pending + stripped
+            elements.pop()  # replace the incomplete record with its continuation
+        parts = stripped.removesuffix(",").split(",")
+        try:
+            eid = int(parts[0])
+        except ValueError:
+            continue
+        width = _TET_TYPES.get(current_type)
+        pending = stripped if stripped.endswith(",") and (not width or len(parts) <= width) else ""
+        try:
+            node_ids = [int(p) for p in parts[1:]]
+        except ValueError:
+            node_ids = []  # retain ID for broken-connectivity diagnostics
+        elements.append({"id": eid, "type": current_type, "nodes": node_ids})
     return elements
 
 
@@ -512,6 +519,8 @@ def _extract_surface_wireframe(
         if not face_defs:
             continue
         corner_ids = element["nodes"]
+        if len(corner_ids) < (_element_corner_count(element_type) or 0):
+            continue
         for face in face_defs:
             face_node_ids = tuple(sorted(corner_ids[i] for i in face))
             face_counts[face_node_ids] = face_counts.get(face_node_ids, 0) + 1
@@ -661,13 +670,73 @@ def get_mesh_preview(package_path: Path) -> dict[str, Any]:
 
 # ── Mesh quality diagnostics (#279) ───────────────────────────────────────────
 
-_TET_TYPES = ("C3D4", "C3D10")
+_TET_TYPES = {"C3D4": 4, "C3D10": 10}
 # A tet is degenerate (flat/collapsed) when its volume is negligible relative to
 # its edge length; "poor" when it is a sliver or highly stretched. Thresholds are
 # scale-invariant (volume normalized by mean-edge cubed; aspect = max/min edge).
 _DEGENERATE_VOL_RATIO = 1e-4
 _POOR_VOL_RATIO = 0.02
 _POOR_ASPECT_RATIO = 10.0
+# Advisory: less than 10% of the straight-sided local volume scale remains.
+_LOW_DET_RATIO = 0.1
+
+
+def _quadratic_findings(
+    nodes: dict[int, tuple[float, float, float]], elements: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Sample signed C3D10 det(J) relative to the absolute corner determinant."""
+    import numpy as np
+
+    # CalculiX INP order, not Gmsh type 11 (last two edges reversed).
+    edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+    corners = np.eye(4)
+    b = (5 - math.sqrt(5)) / 20
+    samples = np.vstack((corners, [corners[[i, j]].mean(0) for i, j in edges],
+                         b + (1 - 4 * b) * corners))
+    # Barycentric derivatives of Li(2Li-1) and 4LiLj in reference coordinates.
+    d = np.vstack((-np.ones(3), np.eye(3)))
+    gradients = np.array([
+        np.vstack(((4 * bary[:, None] - 1) * d,
+                   [4 * (bary[i] * d[j] + bary[j] * d[i]) for i, j in edges])).T
+        for bary in samples
+    ])
+    findings: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(elements), 4096):
+        batch = elements[start:start + 4096]
+        xyz = np.array([[nodes[n] for n in e["nodes"]] for e in batch], dtype=float)
+        offsets = xyz - xyz[:, :1]
+        reference = np.abs(np.linalg.det(offsets[:, 1:4]))
+        # (elements, samples, 3, 3); degenerate corner tets already failed.
+        det = np.linalg.det(gradients @ offsets[:, None])
+        minima = det.min(axis=1) / reference
+        for k in np.flatnonzero(minima < _LOW_DET_RATIO):
+            ratio = float(minima[k])
+            eid = batch[k]["id"]
+            severity = "error" if ratio <= 0 else "warning"
+            if severity not in findings:
+                findings[severity] = {
+                    "severity": severity,
+                    "code": "nonpositive_c3d10_jacobian" if ratio <= 0 else "near_singular_c3d10",
+                    "count": 0, "element_ids": [], "locations_mm": [],
+                    "threshold": 0 if ratio <= 0 else _LOW_DET_RATIO,
+                    "message": (
+                        "Nonpositive or near-singular C3D10 Jacobian; inspect curved edges "
+                        "near locations_mm and remesh locally before solving."
+                    ),
+                }
+            finding = findings[severity]
+            finding["count"] += 1
+            worst = ratio < finding.get("min_det_ratio", math.inf)
+            if len(finding["element_ids"]) < 10 or worst:
+                bary = samples[det[k].argmin()]
+                weights = np.r_[bary * (2 * bary - 1), [4 * bary[i] * bary[j] for i, j in edges]]
+                location = (weights @ xyz[k]).tolist()
+                if len(finding["element_ids"]) < 10:
+                    finding["element_ids"].append(eid)
+                    finding["locations_mm"].append(location)
+                if worst:
+                    finding.update(min_det_ratio=ratio, worst_element_id=eid, location_mm=location)
+    return [findings[s] for s in ("error", "warning") if s in findings]
 
 
 def _tet_aspect_and_volume_ratio(
@@ -711,10 +780,8 @@ def compute_mesh_quality(
 
     Scoped to tetrahedral elements (C3D4/C3D10 — the dominant Gmsh → CalculiX
     output); other element types are counted and reported as ``quality_not_computed``.
-    Honest boundary: this is an edge-ratio + normalized-volume heuristic, not a
-    Jacobian/shape-function quality measure, and it does not validate surface-set
-    coverage. ``verdict`` is ``fail`` (degenerate or broken elements present),
-    ``warning`` (slivers / high aspect ratio), ``ok``, or ``unknown`` (no tets).
+    Corner shape checks are augmented by sampled quadratic Jacobians for C3D10.
+    Nonpositive samples fail; small positive samples warn.
     """
     tets = [e for e in elements if str(e.get("type")) in _TET_TYPES]
     others = [e for e in elements if str(e.get("type")) not in _TET_TYPES]
@@ -729,11 +796,12 @@ def compute_mesh_quality(
             "degenerate_volume_ratio": _DEGENERATE_VOL_RATIO,
             "poor_volume_ratio": _POOR_VOL_RATIO,
             "poor_aspect_ratio": _POOR_ASPECT_RATIO,
+            "low_c3d10_det_ratio": _LOW_DET_RATIO,
         },
-        "metric": "tet edge-ratio aspect + normalized volume (heuristic)",
+        "metric": "tet edge-ratio aspect + normalized volume + C3D10 det(J)/abs(corner det)",
         "note": (
-            "Element-quality heuristic for tetrahedra only; not a Jacobian quality "
-            "measure and surface-set coverage is not validated."
+            "Tetrahedra only. C3D10 samples at ten nodes and four Gauss points "
+            "cannot rule out folds between samples. Set coverage is separate."
         ),
     }
 
@@ -763,26 +831,36 @@ def compute_mesh_quality(
     broken_ids: list[int] = []
     worst_id: int | None = None
     worst_aspect = -1.0
+    quadratic = []
 
     for elem in tets:
         node_ids = elem.get("nodes") or []
-        pts = [nodes.get(nid) for nid in node_ids[:4]]
-        if len(pts) < 4 or any(p is None for p in pts):
+        width = _TET_TYPES[elem["type"]]
+        if len(node_ids) != width or any(nodes.get(n) is None for n in node_ids):
             broken_ids.append(elem.get("id"))
             continue
-        aspect, vol_ratio = _tet_aspect_and_volume_ratio(pts)  # type: ignore[arg-type]
+        pts = [nodes[n] for n in node_ids]
+        if width == 10 and (len(set(node_ids)) != width or not all(
+            math.isfinite(x) for p in pts for x in p
+        )):
+            broken_ids.append(elem.get("id"))
+            continue
+        aspect, vol_ratio = _tet_aspect_and_volume_ratio(pts[:4])
         aspects.append(aspect)
         if vol_ratio < _DEGENERATE_VOL_RATIO:
             degenerate_ids.append(elem.get("id"))
         elif vol_ratio < _POOR_VOL_RATIO or aspect > _POOR_ASPECT_RATIO:
             poor_ids.append(elem.get("id"))
+        if width == 10 and vol_ratio >= _DEGENERATE_VOL_RATIO:
+            quadratic.append(elem)
         if aspect > worst_aspect:
             worst_aspect = aspect
             worst_id = elem.get("id")
 
-    if degenerate_ids or broken_ids:
+    jacobian_findings = _quadratic_findings(nodes, quadratic) if quadratic else []
+    if degenerate_ids or broken_ids or any(f["severity"] == "error" for f in jacobian_findings):
         verdict = "fail"
-    elif poor_ids:
+    elif poor_ids or jacobian_findings:
         verdict = "warning"
     else:
         verdict = "ok"
@@ -795,7 +873,7 @@ def compute_mesh_quality(
             "count": len(broken_ids),
             "element_ids": broken_ids[:10],
             "message": (
-                "One or more tetrahedral elements reference missing nodes; the mesh "
+                "One or more tetrahedra have invalid or missing node references; the mesh "
                 "handoff is unsafe until connectivity is fixed."
             ),
         })
@@ -811,6 +889,7 @@ def compute_mesh_quality(
                 "rerun meshing or repair geometry before solving."
             ),
         })
+    findings.extend(jacobian_findings)
     if poor_ids:
         findings.append({
             "severity": "warning",

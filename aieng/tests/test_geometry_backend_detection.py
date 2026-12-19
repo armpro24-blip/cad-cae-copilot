@@ -332,6 +332,33 @@ def test_pyproject_toml_has_geometry_extra():
     assert "geometry" in text
 
 
+def test_occ_hole_excludes_equal_radius_boss_and_concave_rounds(tmp_path):
+    cad = pytest.importorskip("build123d")
+    from aieng.graph.feature_recognition import RuleBasedFeatureRecognizer
+
+    plate = cad.Box(60, 30, 4)
+    boss = cad.Pos(-20, 0, 3) * cad.Cylinder(3, 6)
+    bore = cad.Pos(20, 0, 0) * cad.Cylinder(3, 10)
+    # These concave rounds exceed half the plate thickness, so the existing
+    # small-fillet heuristic cannot by itself rule them out as holes.
+    window = cad.extrude(cad.RectangleRounded(20, 16, 6), amount=5, both=True)
+    part = cad.Rot(3, 2, 0) * ((plate + boss) - bore - window)
+    step = tmp_path / "mixed.step"
+    cad.export_step(part, str(step))
+
+    topology = OCCGeometryBackend().extract_topology(step.read_bytes())
+    features = RuleBasedFeatureRecognizer().recognize(topology)["features"]
+    holes = [f for f in features if f["type"] == "mounting_hole"]
+    assert len(holes) == 1
+    cylinders = [e for e in topology["entities"] if e.get("surface_type") == "cylinder"]
+    assert len(cylinders) == 6
+    hole = next(e for e in cylinders if e["id"] in holes[0]["geometry_refs"]["faces"])
+    assert hole["radius"] == pytest.approx(3)
+    assert hole["cylinder_facing"] == "inward"
+    assert hole["bounding_box"][0] > 0  # bore, not boss
+    assert [e["cylinder_facing"] for e in cylinders if e["bounding_box"][3] < -10] == ["outward"]
+
+
 # ---------------------------------------------------------------------------
 # Phase 7B.2: schema accepts OCP-style topology metadata (no OCP required)
 # ---------------------------------------------------------------------------

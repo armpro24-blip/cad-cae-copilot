@@ -1,0 +1,147 @@
+{
+  "step_sha256": "4d2f8e6b24e7fa2d951b3bb72bae609b50a95622fa9f0ebeab91ce4b1a3aeca6",
+  "mass_g": 360.4245510694224,
+  "gmsh": "4.15.2",
+  "handler_X": {
+    "step_path": "cnc.step",
+    "material": {
+      "name": "Al",
+      "youngs_modulus_mpa": 69000,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700
+    },
+    "fix": "outermost bottom",
+    "load": {
+      "at": "outermost top",
+      "force_n": 1000,
+      "direction": "+X"
+    },
+    "mesh_size_mm": 3
+  },
+  "mesh": {
+    "schema_version": "0.1",
+    "geometry_revision": 0,
+    "generator": "gmsh",
+    "element_type": "C3D10",
+    "element_order": 2,
+    "node_count": 44128,
+    "element_count": 28624,
+    "target_size_mm": 3.0,
+    "size_basis": "given",
+    "min_size_mm": 0.75,
+    "algorithm_3d": "frontal_delaunay",
+    "quality": {
+      "element_count": 28624,
+      "tet_count": 28624,
+      "unsupported_element_count": 0,
+      "unsupported_element_types": [],
+      "thresholds": {
+        "degenerate_volume_ratio": 0.0001,
+        "poor_volume_ratio": 0.02,
+        "poor_aspect_ratio": 10.0
+      },
+      "metric": "tet edge-ratio aspect + normalized volume (heuristic)",
+      "note": "Element-quality heuristic for tetrahedra only; not a Jacobian quality measure and surface-set coverage is not validated.",
+      "verdict": "ok",
+      "degenerate_element_count": 0,
+      "poor_element_count": 0,
+      "broken_element_count": 0,
+      "degenerate_element_ids": [],
+      "poor_element_ids": [],
+      "broken_element_ids": [],
+      "max_aspect_ratio": 7.7424,
+      "mean_aspect_ratio": 1.9761,
+      "worst_element_id": 19906,
+      "findings": [
+        {
+          "severity": "info",
+          "code": "tet_quality_ok",
+          "message": "Supported tetrahedral elements passed the heuristic quality checks."
+        }
+      ],
+      "jacobian": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 28624,
+        "min_scaled_jacobian": 0.49025,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0
+      }
+    },
+    "accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "band": null,
+      "reliable_for_bending": null,
+      "measured_on": "not_determined",
+      "governing_body": "body_001",
+      "thinnest_extent_mm": null,
+      "elements_through_thinnest": null,
+      "min_elements_required": null,
+      "wall_from_volume_mm": 12.406,
+      "bbox_thinnest_mm": 72.0,
+      "reason": "Cannot judge bending accuracy for body_001: its bounding box is 72 mm across the thin direction, but its volume implies a wall of about 12.4 mm \u2014 the box is the OUTER envelope of a hollow or highly non-convex body, not a wall. At this mesh size that wall would carry roughly 4.1 element(s). Treat the stress as unverified and run cae.mesh_convergence.",
+      "recommended_action": "cae.mesh_convergence"
+    }
+  },
+  "geometry": {
+    "units": "mm",
+    "volume_mm3": 133490.57447,
+    "stock_volume_mm3": 153812.37632,
+    "reduction_percent": 13.2121,
+    "check_removal": "PASS valid single solid, one shell, 0 added and protected loss mm3, tolerance 1e-6 mm3",
+    "sweep": "Four local frames about Z at 45,135,225,315 deg. D10 parallel Y from -22 to +22; axis centers 16<=z<=87, 17.57880633503423+(87-z)*9/82 <= x <= 27. Subtract extruded R5-offset center polygons from supplied stock. Both STEP difference volumes zero (direct volumes differ by 0.0000045 mm3).",
+    "min_post_diameter_inscribed": 25.15761267,
+    "base_thickness": 10,
+    "cap_thickness": 8
+  },
+  "limit_mm": 0.04651564,
+  "method": "Independent linear static steps; Y deck identical except CLOAD direction 1 to 2. Compare all top loads with quadratic face integration. Peak Euclidean displacement over all FRD nodes.",
+  "limitations": "One mesh only. No convergence or strength verification. X stress peak flagged singular. Nominal geometric accessibility, not CAM validation.",
+  "shared_audit": {
+    "fixed_123": 2273,
+    "top_nodes": 735,
+    "top_triangles": 346,
+    "area_mm2": 1256.635751042624,
+    "load_count": 624,
+    "sum_N": 1000.0000002607992,
+    "max_uniform_error_N": 4.986170254461797e-08
+  },
+  "X": {
+    "deck_sha256": "59c1d3c540b0049941608ec3474185b7e9c27a8ebf9d55d94813a4dbe4c96403",
+    "frd_sha256": "c591f5376ac4e0b7be16292e4fa1531054ba22da08efb4eff48344556e2b806a",
+    "frd_peak_node": 1035,
+    "xyz_mm": [
+      -20.0,
+      5.5739917889652e-14,
+      100.0
+    ],
+    "u_mm": [
+      0.042861,
+      -6.40022e-06,
+      0.0143276
+    ],
+    "norm_mm": 0.04519231664478837,
+    "margin_mm": 0.0013233233552116253,
+    "solver": "CalculiX 2.23 return 0 Job finished",
+    "warnings": "Unrecognized NAME=STATIC and card echo; minimum increment adjusted"
+  },
+  "Y": {
+    "deck_sha256": "25c68d04afa5d6b43845cdf73adf87c08d74404c0f84f636865cf80c7e2975be",
+    "frd_sha256": "6340d30ea673b25685767d29d0f14f0a6554c7eb03be111f45b2b319cf933b65",
+    "frd_peak_node": 1087,
+    "xyz_mm": [
+      -1.8130950300149e-13,
+      -20.0,
+      100.0
+    ],
+    "u_mm": [
+      -5.53815e-06,
+      0.0428357,
+      0.0143237
+    ],
+    "norm_mm": 0.045167085436754774,
+    "margin_mm": 0.001348554563245223,
+    "solver": "CalculiX 2.23 return 0 Job finished",
+    "warnings": "Unrecognized NAME=STATIC and card echo; minimum increment adjusted"
+  }
+}

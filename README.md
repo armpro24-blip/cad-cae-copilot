@@ -62,6 +62,8 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 
 <sub>A real run of the request above: every number is from the tool responses (CalculiX, 18,716 quadratic tetrahedra).</sub>
 
+**[Try a real STEP file](scripts/bench/agent_ab/step_handover/README.md)**: Can you cut 12.5% of the mass? Check the answer with one solve, or inspect the recorded results.
+
 ## Quick start
 
 You need an agent that can run commands and use MCP tools (Claude Code, Codex,

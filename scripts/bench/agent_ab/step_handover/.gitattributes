@@ -1,0 +1,4 @@
+# Keep byte hashes in the trial records reproducible across checkouts.
+*.step binary
+*.stl binary
+ribbed_bracket/builder.py -text whitespace=cr-at-eol

@@ -1396,6 +1396,19 @@ def _face_entity(face, fid, body_id):
             d, p = ax.Direction(), ax.Location()
             data["axis"] = [round(d.X(), 6), round(d.Y(), 6), round(d.Z(), 6)]
             data["axis_point"] = [round(p.X(), 4), round(p.Y(), 4), round(p.Z(), 4)]
+            # The oriented normal points away from the axis on an integral
+            # boss and toward it in a bore, independent of the part's pose.
+            from OCP.BRepGProp import BRepGProp_Face
+            from OCP.gp import gp_Pnt, gp_Vec
+
+            u0, u1 = adaptor.FirstUParameter(), adaptor.LastUParameter()
+            data["sweep_radians"] = u1 - u0
+            v = (adaptor.FirstVParameter() + adaptor.LastVParameter()) / 2
+            point, normal = gp_Pnt(), gp_Vec()
+            BRepGProp_Face(face.wrapped).Normal((u0 + u1) / 2, v, point, normal)
+            radial = gp_Vec(p, point).Dot(normal.Normalized())
+            if abs(radial) > 0.5 * cyl.Radius():
+                data["cylinder_facing"] = "outward" if radial > 0 else "inward"
         except Exception:
             pass
     else:
@@ -2501,20 +2514,24 @@ def _topology_to_feature_graph(
 
     if run_mechanical_heuristics:
         # bolt pattern detection — group cylinders by radius (±8% tolerance).
-        # Skip faces the core recognizer classified as edge blends, quarter-round fillet
-        # cylinders (cross-section signal), AND boss/pin/shaft OUTER cylinders (convex —
-        # the body is the cylinder). All three are adjacency-free because real OCC
-        # topology carries no adjacent_entity_ids, so the core recognizer's
-        # adjacency-gated detectors find nothing on a live build — without these checks
-        # edge fillets and boss outers become phantom hole patterns (dogfood findings,
-        # #297/#321 runtime gap).
+        # Reject outer cylinders and short blends as in the core recognizer.
+        # Keep the bbox checks for legacy maps without oriented surface data.
         cylinders = [
             f for f in faces
             if f.get("surface_type") == "cylinder" and f.get("radius")
+            and f.get("cylinder_facing") != "outward"
+            and (not isinstance(f.get("sweep_radians"), (int, float))
+                 or f["sweep_radians"] >= math.pi - 1e-6)
             and str(f.get("id")) not in core_blend_faces
             and not _is_quarter_round_fillet(f)
-            and not _is_convex_outer_cylinder(f, _body_bbox)
+            and (f.get("cylinder_facing") == "inward" or not _is_convex_outer_cylinder(f, _body_bbox))
         ]
+        # A complete inward wall needs no second cylinder to corroborate it.
+        full_bores = {
+            f["id"] for f in cylinders if f.get("cylinder_facing") == "inward"
+            and isinstance(f.get("sweep_radians"), (int, float))
+            and f["sweep_radians"] >= math.tau - 1e-6
+        }
         radius_groups: dict[float, list[str]] = {}
         for face in cylinders:
             r = float(face["radius"])
@@ -2528,7 +2545,7 @@ def _topology_to_feature_graph(
                 radius_groups[matched].append(face["id"])
 
         for radius, face_ids in radius_groups.items():
-            if len(face_ids) < 2:
+            if len(face_ids) < 2 and face_ids[0] not in full_bores:
                 continue
             feat_counter += 1
             if radius <= _MOUNTING_HOLE_MAX_RADIUS_MM:
@@ -2536,7 +2553,8 @@ def _topology_to_feature_graph(
                 features.append({
                     "id": f"feat_{feat_counter:03d}",
                     "type": ftype,
-                    "name": f"Hole pattern r={radius:.1f}mm ({len(face_ids)} holes)",
+                    "name": (f"Hole r={radius:.1f}mm" if len(face_ids) == 1
+                             else f"Hole pattern r={radius:.1f}mm ({len(face_ids)} holes)"),
                     "geometry_refs": {"faces": face_ids},
                     "parameters": {"hole_diameter_mm": round(radius * 2, 2), "count": len(face_ids)},
                     "intent": {"role": "mounting_candidate"},
@@ -4207,23 +4225,24 @@ def _diff_critique(
       - ``warn``     — medium/low violations increased (no new high).
       - ``improved`` — violations decreased and none increased.
       - ``clean``    — no change in violation counts.
-      - ``skipped``  — neither side has solids to critique.
+      - ``skipped``  — either side lacks solids or could not be critiqued.
 
     Pure and read-only: it executes no CAD and mutates nothing. Critique failures
     degrade to ``skipped`` so a best-effort diff never breaks the driving edit.
     """
     def _crit(topo: dict[str, Any], fg: dict[str, Any]) -> dict[str, Any]:
         try:
+            if not any(e.get("type") == "solid" for e in (topo or {}).get("entities", [])):
+                return {}
             return critique_geometry(
-                topo or {},
+                topo,
                 fg or {},
                 mode=mode,
                 min_wall_mm=min_wall_mm,
                 min_corner_radius_mm=min_corner_radius_mm,
             )
         except Exception:  # noqa: BLE001 - best-effort evidence, never break the edit
-            return {"verdict": "skipped", "findings": [],
-                    "summary": {"by_severity": {"high": 0, "medium": 0, "low": 0}}}
+            return {}
 
     before = _crit(before_topo, before_fg)
     after = _crit(after_topo, after_fg)
@@ -4232,8 +4251,17 @@ def _diff_critique(
         sev = (c.get("summary") or {}).get("by_severity") or {}
         return {k: int(sev.get(k, 0)) for k in ("high", "medium", "low")}
 
-    before_counts = _counts(before)
-    after_counts = _counts(after)
+    # Auto may skip engineering but still provide comparable geometry findings.
+    # Missing evidence, unlike a successful empty audit, has no severity counts.
+    before_counts = _counts(before) if before else {}
+    after_counts = _counts(after) if after else {}
+    if not before or not after:
+        return {
+            "verdict": "skipped",
+            "headline": "Manufacturability diff skipped: both critiques are required.",
+            "before_counts": before_counts, "after_counts": after_counts,
+            "delta": {}, "introduced": [], "introduced_count": 0, "resolved_count": 0,
+        }
     delta = {k: after_counts[k] - before_counts[k] for k in ("high", "medium", "low")}
 
     def _sig(f: dict[str, Any]) -> tuple[str, str]:
@@ -4261,13 +4289,7 @@ def _diff_critique(
         max(0, before_sigs[s] - after_sigs.get(s, 0)) for s in before_sigs
     )
 
-    before_skipped = before.get("verdict") == "skipped"
-    after_skipped = after.get("verdict") == "skipped"
-
-    if before_skipped and after_skipped:
-        verdict = "skipped"
-        headline = "No solids to critique on either side; manufacturability diff skipped."
-    elif delta["high"] > 0:
+    if delta["high"] > 0:
         verdict = "fail"
         headline = (
             f"WARNING: this edit introduced {delta['high']} new high-severity "
@@ -8829,9 +8851,11 @@ _REVIEW_RULE_KEYWORDS: dict[str, str] = {
 }
 
 
-def _verdict_from_counts(counts: dict[str, int]) -> str:
+def _verdict_from_counts(counts: dict[str, int], critique_verdict: str) -> str:
     if counts.get("high", 0) > 0:
         return "fails_audit"
+    if critique_verdict == "skipped":
+        return "skipped"
     if counts.get("medium", 0) > 0:
         return "passes_with_warnings"
     if counts.get("low", 0) > 0:
@@ -9090,7 +9114,7 @@ def design_review(
         sev: sum(1 for f in findings if f.get("severity") == sev)
         for sev in ("high", "medium", "low")
     }
-    verdict = _verdict_from_counts(severity_counts)
+    verdict = _verdict_from_counts(severity_counts, crit["verdict"])
     floating_parts = geometry_report.get("floating_parts") or []
     spatial_summary = geometry_report.get("spatial_summary") if isinstance(geometry_report, dict) else {}
     if not isinstance(spatial_summary, dict):
@@ -9120,6 +9144,8 @@ def design_review(
             "No finding maps to a single editable parameter — address them with a "
             "geometry edit (cad.execute_build123d / cad.replace_part) and re-review."
         )
+    elif verdict == "skipped":
+        recommendation = "Engineering audit skipped."
     else:
         recommendation = "No issues found by the manufacturability/structural review."
 
