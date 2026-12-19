@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import zipfile
 from collections.abc import Generator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -218,6 +219,12 @@ def _volume_element_count(gmsh: Any) -> int:
     return sum(len(t) for t in tags)
 
 
+@dataclass
+class _SizingPatch:
+    report: dict[str, Any] = field(default_factory=dict)
+    original_max_node: int | None = None
+
+
 def _mesh_with_gmsh(
     step_path: Path,
     work_dir: Path,
@@ -226,6 +233,7 @@ def _mesh_with_gmsh(
     element_order: int = DEFAULT_ELEMENT_ORDER,
     quality_out: dict[str, Any] | None = None,
     mesh_diagnosis: dict[str, Any] | None = None,
+    sizing_patch: _SizingPatch | None = None,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -305,13 +313,24 @@ def _mesh_with_gmsh(
             # Promote to quadratic AFTER generation (gmsh's documented order).
             gmsh.model.mesh.setOrder(2)
         quality = _validate_element_jacobians(gmsh)
+        minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
-        elif quality.get("inverted_element_count"):
+            if minimum is not None:
+                quality_out["min_scaled_jacobian"] = round(minimum, 6)
+        if quality.get("inverted_element_count") and (quality_out is None or sizing_patch is not None):
             # A caller that asked for no diagnostics cannot refuse on them, so
             # the refusal happens here — the sizing / legacy solve paths would
             # otherwise hand ccx a mesh it aborts on.
             raise InvertedElementsError(quality)
+        if sizing_patch is not None and minimum is not None and 0 < minimum < 0.1:
+            from .local_tet_patch import reconstruct
+
+            sizing_patch.report.update(status="unresolved", min_scaled_jacobian_before=minimum)
+            sizing_patch.original_max_node = int(max(gmsh.model.mesh.getNodes()[0]))
+            sizing_patch.report.update(reconstruct(gmsh))
+            if sizing_patch.report["status"] != "repaired":
+                raise RuntimeError("Local Tet10 reconstruction could not clear minSJ < 0.1")
         gmsh.write(str(out_inp))
     finally:
         gmsh.finalize()
@@ -393,7 +412,7 @@ def _validate_element_jacobians(gmsh: Any) -> dict[str, Any]:
     return {
         "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
         "element_count": len(flat),
-        "min_scaled_jacobian": round(float(min(q)), 6) if q else None,
+        "min_scaled_jacobian": float(min(q)) if q else None,
         "inverted_element_count": sum(1 for v in q if v <= 0),
         "straightened_element_count": len(straightened),
     }
@@ -3380,6 +3399,20 @@ def _extract_metrics(frd_path: Path) -> dict[str, Any]:
     return extract_computed_metrics(frd_path)
 
 
+def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
+    """A split can delete the element or change its local face numbers."""
+    groups = [cae_mapping.get("mappings")]
+    for path, key in ((_PARSED_LOADS_PATH, "loads"), (_PARSED_BCS_PATH, "boundary_conditions")):
+        groups.append(setup.get(key))
+        if path in parsed_members:
+            groups.append(json.loads(parsed_members[path]).get(key))
+    for group in groups:
+        for item in group or []:
+            if (item.get("element_ids") or item.get("element_id") is not None
+                    or str(item.get("target_type")).lower() in {"element", "elset"}):
+                raise ValueError("Cannot transfer explicit element IDs across Tet10 reconstruction")
+
+
 def solve_package_static(
     package_path: Path,
     *,
@@ -3387,6 +3420,7 @@ def solve_package_static(
     timeout: int = 180,
     rebind_faces: bool = False,
     baseline_package_path: Path | str | None = None,
+    repair_marginal_tets: bool = False,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
 
@@ -3397,6 +3431,8 @@ def solve_package_static(
     FRD. Never mutates the package.
 
     Args:
+        repair_marginal_tets: Internal sizing sweep / DOE opt-in. Refuse the
+            variant if local reconstruction cannot clear positive minSJ < 0.1.
         rebind_faces: If True and the package's CAE face references are stale,
             attempt a geometric rebind against ``baseline_package_path`` before
             refusing the solve. The baseline package is never mutated; a throwaway
@@ -3451,6 +3487,7 @@ def solve_package_static(
             timeout=timeout,
             rebind_faces=rebind_faces,
             baseline_package_path=work_baseline,
+            repair_marginal_tets=repair_marginal_tets,
         )
 
 
@@ -3461,6 +3498,7 @@ def _solve_package_static_normalized(
     timeout: int,
     rebind_faces: bool,
     baseline_package_path: Path | None,
+    repair_marginal_tets: bool = False,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
     setup_raw = _read_member(package_path, "simulation/setup.yaml")
@@ -3559,8 +3597,12 @@ def _solve_package_static_normalized(
                 "solver_executed": False, "status": "no_step", "metrics": {}, "warnings": setup_warnings,
                 "error": "no STEP geometry in package",
             }
+        patch = _SizingPatch() if repair_marginal_tets else None
         try:
-            mesh_inp = _mesh_with_gmsh(step_path, work, size)
+            if patch is None:
+                mesh_inp = _mesh_with_gmsh(step_path, work, size)
+            else:
+                mesh_inp = _mesh_with_gmsh(step_path, work, size, sizing_patch=patch)
             nodes = _parse_inp_nodes(mesh_inp)
             elements = _parse_inp_elements(mesh_inp)
             # The REALIZED mesh size, which a convergence study needs: Gmsh
@@ -3569,9 +3611,18 @@ def _solve_package_static_normalized(
             mesh_accuracy = judge_mesh_accuracy(
                 nodes, elements[0]["type"] if elements else None, size, topology
             )
-            nsets = _build_nsets(
-                nodes, topology, cae_mapping, mesh_inp.read_text(errors="replace")
-            )
+            binding_nodes = nodes
+            parsed_members = _read_parsed_setup_members(package_path)
+            if patch and patch.original_max_node is not None:
+                mesh_accuracy["local_tet_patch"] = patch.report
+                setup_provenance["mesh_accuracy"] = mesh_accuracy
+                # Reconstruction retains every original node and quadratic
+                # boundary facet. Never admit new interior nodes to a geometric
+                # band, even if the free-facet filter is unavailable.
+                binding_nodes = {n: p for n, p in nodes.items() if n <= patch.original_max_node}
+                _reject_element_targets(setup, cae_mapping, parsed_members)
+            mesh_text = mesh_inp.read_text(errors="replace")
+            nsets = _build_nsets(binding_nodes, topology, cae_mapping, mesh_text)
             unresolved = _unresolved_bc_load_faces(setup, cae_mapping, nsets)
             if unresolved:
                 return {
@@ -3579,7 +3630,6 @@ def _solve_package_static_normalized(
                     "solver_executed": False, "status": "unresolved_face_mapping", "metrics": {},
                     "warnings": setup_warnings, "error": "load/BC face(s) matched zero mesh nodes",
                 }
-            mesh_text = mesh_inp.read_text(errors="replace")
             (
                 deck_text,
                 _bc_count,
@@ -3587,7 +3637,7 @@ def _solve_package_static_normalized(
                 deck_warnings,
             ) = _build_core_solver_deck_from_mesh(
                 mesh_text, setup, nsets, cae_mapping, run_id="sizing_solve",
-                parsed_members=_read_parsed_setup_members(package_path),
+                parsed_members=parsed_members,
             )
             deck_inp = work / "aieng_run.inp"
             deck_inp.write_text(deck_text)
@@ -3601,6 +3651,8 @@ def _solve_package_static_normalized(
                 "warnings": setup_warnings, "error": str(exc),
             }
         except Exception as exc:  # noqa: BLE001
+            if patch and patch.report:
+                setup_provenance.setdefault("mesh_accuracy", {"local_tet_patch": patch.report})
             return {
                 **setup_provenance,
                 "solver_executed": False, "status": "solve_error", "metrics": {}, "warnings": setup_warnings,

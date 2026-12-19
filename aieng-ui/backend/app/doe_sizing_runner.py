@@ -282,6 +282,7 @@ def make_default_evaluate_design_point(
                 timeout=timeout,
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
+                repair_marginal_tets=True,
             )
             return {
                 **candidate,

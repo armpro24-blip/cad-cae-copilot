@@ -189,6 +189,137 @@ def test_doe_missing_constant_is_an_error_not_the_baseline_value(monkeypatch, tm
     assert "RIB_THICKNESS" in out["error"]
 
 
+@pytest.fixture
+def marginal_mesh(monkeypatch, tmp_path):
+    """Run the batch path with a marginal Gmsh element and no real FEA."""
+    import sys
+    import zipfile
+    from unittest.mock import Mock
+
+    from app import local_tet_patch, simulation_runner as sr
+
+    pkg = tmp_path / "proj.aieng"
+    _make_minimal_pkg(pkg)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("geometry/source.py", "WALL_THICKNESS = 2.5\nRIB_THICKNESS = 1.5\n")
+        zf.writestr("geometry/model.step", b"fixture")
+        zf.writestr("simulation/setup.yaml", "material_name: fixture")
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            {"id": name, "type": "face", "bounding_box": [x, 0, 0, x, 1, 1]}
+            for name, x in [("fixed", 0), ("force", 2)]
+        ]}))
+        zf.writestr("simulation/cae_mapping.json", json.dumps({"mappings": [
+            {"cae_entity": name, "face_ids": [name]} for name in ("fixed", "force")
+        ]}))
+    monkeypatch.setattr(sr, "normalize_cae_bindings", lambda path: None)
+    monkeypatch.setattr(sr, "validate_cae_topology_references", lambda path: {"valid": True})
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    gmsh = Mock()
+    gmsh.model.occ.getEntities.return_value = [(3, 1)]
+    gmsh.model.getEntities.return_value = [(3, 1)]
+    mesh = gmsh.model.mesh
+    mesh.getElements.return_value = ([11], [[42]], [list(range(1, 11))])
+    mesh.getElementQualities.return_value = [0.09999999]
+    mesh.getNodes.return_value = ([1, 2], [], [])
+    repair = Mock(return_value={"status": "unresolved", "detected_ids": [42]})
+    monkeypatch.setattr(local_tet_patch, "reconstruct", repair)
+    monkeypatch.setitem(sys.modules, "gmsh", gmsh)
+
+    def export(path):
+        # No free-facet information: the geometric bands would catch both
+        # added nodes if binding ran over the entire patched mesh.
+        extra = "3,0.1,0,0\n4,1.9,0,0\n" if repair.called else ""
+        Path(path).write_text("*NODE\n1,0,0,0\n2,2,0,0\n" + extra)
+
+    gmsh.write.side_effect = export
+    deck = Mock(return_value=("fixture", 1, 1, []))
+    solver = Mock(return_value=(0, "", tmp_path / "unused.frd", None))
+    monkeypatch.setattr(sr, "_build_core_solver_deck_from_mesh", deck)
+    monkeypatch.setattr(sr, "_run_calculix_with_crash_retry", solver)
+    monkeypatch.setattr(sr, "_extract_metrics", lambda path: {})
+    return pkg, gmsh, repair, deck, solver
+
+
+def test_sizing_patch_scope_and_fallback(marginal_mesh):
+    from app import simulation_runner as sr
+    from app.mesh_convergence_runner import make_default_evaluate_size
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    assert make_default_evaluate_size(pkg, timeout=1)(2)["solver_executed"]
+    original = deck.call_args.args[2]
+    assert original == {"fixed": [1], "force": [2]}
+    mesh = gmsh.model.mesh
+    mesh.getElementQualities.return_value = [0.1]
+    assert sr.solve_package_static(pkg, repair_marginal_tets=True)["solver_executed"]
+    repair.assert_not_called()
+    mesh.getNodes.assert_not_called()
+    mesh.getElementQualities.return_value = [0.05]
+    repair.return_value = {"status": "repaired", "removed_ids": [42], "added_ids": [43, 44]}
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    assert result["solver_executed"] and result["node_count"] == 4
+    assert deck.call_args.args[2] == original
+    assert result["mesh_accuracy"]["local_tet_patch"]["added_ids"] == [43, 44]
+    assert solver.call_count == 3
+
+
+def test_inversion_refusal_precedes_patch(marginal_mesh):
+    from app import simulation_runner as sr
+
+    pkg, gmsh, repair, _, solver = marginal_mesh
+    mesh = gmsh.model.mesh
+    mesh.getElementQualities.return_value = [0.0]
+    mesh.getNode.return_value = ([0, 0, 0], [], 3, 1)
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    assert result["status"] == "inverted_elements"
+    repair.assert_not_called()
+    gmsh.write.assert_not_called()
+    solver.assert_not_called()
+
+
+def test_patch_refuses_legacy_element_target(marginal_mesh):
+    import zipfile
+    from app import simulation_runner as sr
+
+    pkg, _, repair, _, solver = marginal_mesh
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr(sr._PARSED_LOADS_PATH, json.dumps({"loads": [{"element_ids": [42]}]}))
+    repair.return_value = {"status": "repaired"}
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    assert not result["solver_executed"] and "element IDs" in result["error"]
+    solver.assert_not_called()
+
+
+@pytest.mark.parametrize("study", ["sweep", "doe"])
+def test_unresolved_patch_never_solved_or_ranked(marginal_mesh, monkeypatch, study):
+    from app import cad_generation
+    from app.sizing_sweep_runner import run_sizing_sweep
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    monkeypatch.setattr(project_io, "get_project", lambda settings, pid: {"aieng_file": str(pkg)})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda settings, pid, f: pkg)
+    monkeypatch.setattr(cad_generation, "_execute_build123d_cached", lambda *a, **kw: {
+        "topo": {"entities": [{"type": "solid", "volume": 100}]},
+        "step_bytes": b"", "feature_graph": {},
+    })
+    monkeypatch.setattr(cad_generation, "_write_cad_artifacts", lambda **kw: None)
+    if study == "sweep":
+        report = run_sizing_sweep(None, "p", feature_id="f_wall", parameter_name="thickness",
+                                  values=[2, 3], density=2700)
+    else:
+        report = run_doe_sizing_study(None, "p", density=2700, parameters=[
+            {"featureId": feature, "parameterName": "thickness", "values": [2, 3]}
+            for feature in ("f_wall", "f_rib")
+        ])
+    assert report["status"] == "ok" and report["recommended"] is None
+    assert repair.call_count == len(report["variants"]) > 0
+    for variant in report["variants"]:
+        assert variant["status"] == "error" and not variant["solver_executed"]
+        assert variant["mesh_accuracy"]["local_tet_patch"]["detected_ids"] == [42]
+    gmsh.write.assert_not_called()
+    deck.assert_not_called()
+    solver.assert_not_called()
+
+
 def _fake_evaluator(expected: dict[tuple[float, float], dict[str, float]]) -> Any:
     def evaluate(point: dict[str, float]) -> dict[str, Any]:
         key = (point["f_wall#thickness"], point["f_rib#thickness"])

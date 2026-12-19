@@ -465,6 +465,7 @@ def make_default_evaluate_value(
                 timeout=timeout,
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
+                repair_marginal_tets=True,
             )
             return {"value": value, **access, **record_from_solve(solve, topo, density, mesh_size_mm)}
         finally:
