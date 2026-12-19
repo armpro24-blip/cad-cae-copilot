@@ -627,7 +627,7 @@ _MOCK_FRD_METRICS = {
 }
 
 
-def _fake_mesh(step_path, work_dir, mesh_size_mm):
+def _fake_mesh(step_path, work_dir, mesh_size_mm, **kwargs):
     """Write a minimal valid .inp mesh file without running Gmsh."""
     out = work_dir / "mesh.inp"
     out.write_text(_MINIMAL_MESH_INP)
@@ -755,7 +755,7 @@ def test_run_simulation_full_mock(tmp_path: Path) -> None:
         assert summary["von_mises_max_mpa"] == pytest.approx(45.6)
 
 
-def _fake_mesh_missing_hole(step_path, work_dir, mesh_size_mm):
+def _fake_mesh_missing_hole(step_path, work_dir, mesh_size_mm, **kwargs):
     """Mesh that covers the top (load) face but NOT the cylinder (BC) face."""
     out = work_dir / "mesh.inp"
     out.write_text(

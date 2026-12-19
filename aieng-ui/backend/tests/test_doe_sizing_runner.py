@@ -194,6 +194,7 @@ def marginal_mesh(monkeypatch, tmp_path):
     """Run the batch path with a marginal Gmsh element and no real FEA."""
     import sys
     import zipfile
+    import numpy as np
     from unittest.mock import Mock
 
     from app import local_tet_patch, simulation_runner as sr
@@ -216,11 +217,11 @@ def marginal_mesh(monkeypatch, tmp_path):
     monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
     gmsh = Mock()
     gmsh.model.occ.getEntities.return_value = [(3, 1)]
-    gmsh.model.getEntities.return_value = [(3, 1)]
+    gmsh.model.getEntities.side_effect = lambda dim: [(3, 1)] if dim == 3 else []
     mesh = gmsh.model.mesh
     mesh.getElements.return_value = ([11], [[42]], [list(range(1, 11))])
     mesh.getElementQualities.return_value = [0.09999999]
-    mesh.getNodes.return_value = ([1, 2], [], [])
+    mesh.getNodes.return_value = ([1, 2], np.zeros(6), [])
     repair = Mock(return_value={"status": "unresolved", "detected_ids": [42]})
     monkeypatch.setattr(local_tet_patch, "reconstruct", repair)
     monkeypatch.setitem(sys.modules, "gmsh", gmsh)
@@ -268,11 +269,47 @@ def test_inversion_refusal_precedes_patch(marginal_mesh):
     pkg, gmsh, repair, _, solver = marginal_mesh
     mesh = gmsh.model.mesh
     mesh.getElementQualities.return_value = [0.0]
-    mesh.getNode.return_value = ([0, 0, 0], [], 3, 1)
     result = sr.solve_package_static(pkg, repair_marginal_tets=True)
     assert result["status"] == "inverted_elements"
+    assert result["mesh_accuracy"]["jacobian"]["curvature_retry"]["status"] == "inverted"
+    assert mesh.generate.call_count == 2
+    mesh.setNode.assert_not_called()
     repair.assert_not_called()
     gmsh.write.assert_not_called()
+    solver.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["nonfinite", "missing", "partial", "band", "legacy"])
+def test_retry_refuses_invalid_candidate_before_solver(marginal_mesh, reason):
+    import zipfile
+    from app import simulation_runner as sr
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    mesh = gmsh.model.mesh
+    retry_quality = {"nonfinite": [float("nan")], "missing": []}.get(reason, [0.5])
+    mesh.getElementQualities.side_effect = [[-1e-10], retry_quality]
+    if reason == "partial":
+        gmsh.model.getEntities.side_effect = lambda dim: [(3, 1), (3, 2)] if dim == 3 else []
+        original = mesh.getElements.return_value
+        mesh.getElements.side_effect = lambda dim, tag=None: (
+            ([], [], []) if tag == 2 and mesh.generate.call_count == 2 else original
+        )
+    if reason == "legacy":
+        with zipfile.ZipFile(pkg, "a") as zf:
+            zf.writestr(sr._PARSED_LOADS_PATH, json.dumps({"loads": [{"element_ids": [42]}]}))
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    retry = result["mesh_accuracy"]["jacobian"]["curvature_retry"]
+    assert retry["initial_min_scaled_jacobian"] == -1e-10
+    assert not result["solver_executed"] and mesh.generate.call_count == 2
+    if reason in ("legacy", "band"):
+        assert retry["status"] == "positive"
+        assert ("element IDs" if reason == "legacy" else "CAD binding") in result["error"]
+    else:
+        assert retry["status"] == "failed"
+        assert ("volume 2" if reason == "partial" else "minSJ") in retry["error"]
+        gmsh.write.assert_not_called()
+    deck.assert_not_called()
+    repair.assert_not_called()
     solver.assert_not_called()
 
 
@@ -290,11 +327,21 @@ def test_patch_refuses_legacy_element_target(marginal_mesh):
 
 
 @pytest.mark.parametrize("study", ["sweep", "doe"])
-def test_unresolved_patch_never_solved_or_ranked(marginal_mesh, monkeypatch, study):
-    from app import cad_generation
+@pytest.mark.parametrize("outcome", ["unresolved_patch", "inverted", "positive"])
+def test_mesh_evidence_and_refusal_in_variants(marginal_mesh, monkeypatch, study, outcome):
+    from app import cad_generation, simulation_runner as sr
     from app.sizing_sweep_runner import run_sizing_sweep
 
     pkg, gmsh, repair, deck, solver = marginal_mesh
+    if outcome == "inverted":
+        gmsh.model.mesh.getElementQualities.return_value = [-0.01]
+    if outcome == "positive":
+        from itertools import cycle
+
+        gmsh.model.mesh.getElementQualities.side_effect = cycle([[-0.01], [0.25]])
+        # Binding is tested on real STEP meshes; this fixture has no surface sets.
+        monkeypatch.setattr(sr, "_build_nsets", lambda *a, **kw: {"fixed": [1], "force": [2]})
+        monkeypatch.setattr(sr, "_extract_metrics", lambda path: {})
     monkeypatch.setattr(project_io, "get_project", lambda settings, pid: {"aieng_file": str(pkg)})
     monkeypatch.setattr(project_io, "resolve_project_path", lambda settings, pid, f: pkg)
     monkeypatch.setattr(cad_generation, "_execute_build123d_cached", lambda *a, **kw: {
@@ -310,11 +357,25 @@ def test_unresolved_patch_never_solved_or_ranked(marginal_mesh, monkeypatch, stu
             {"featureId": feature, "parameterName": "thickness", "values": [2, 3]}
             for feature in ("f_wall", "f_rib")
         ])
-    assert report["status"] == "ok" and report["recommended"] is None
-    assert repair.call_count == len(report["variants"]) > 0
+    assert report["status"] == "ok" and report["variants"]
     for variant in report["variants"]:
-        assert variant["status"] == "error" and not variant["solver_executed"]
-        assert variant["mesh_accuracy"]["local_tet_patch"]["detected_ids"] == [42]
+        if outcome == "unresolved_patch":
+            assert variant["mesh_accuracy"]["local_tet_patch"]["detected_ids"] == [42]
+        else:
+            q = variant["mesh_accuracy"]["jacobian"]
+            assert q["curvature_retry"]["status"] == outcome
+            assert q["min_scaled_jacobian"] == (0.25 if outcome == "positive" else -0.01)
+            repair.assert_not_called()
+        if outcome == "positive":
+            assert variant["solver_executed"] and variant["solve_status"] == "success"
+        else:
+            assert variant["status"] == "error" and not variant["solver_executed"]
+    if outcome == "positive":
+        assert solver.call_count == len(report["variants"])
+        return
+    assert report["recommended"] is None
+    if outcome == "unresolved_patch":
+        assert repair.call_count == len(report["variants"])
     gmsh.write.assert_not_called()
     deck.assert_not_called()
     solver.assert_not_called()

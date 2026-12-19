@@ -79,12 +79,72 @@ def test_inverted_quadratic_elements_are_repaired_before_the_solver_sees_them() 
         with Locations((35, 20, 0), (-35, 20, 0), (35, -20, 0), (-35, -20, 0)):
             Hole(radius=1.6)
         fillet(bp.edges().filter_by(Axis.Z), radius=1.0)
-    _text, _nodes, quality = _mesh(bp.part, 3.0)
+    text, nodes, quality = _mesh(bp.part, 3.0)
 
     assert quality["inverted_element_count"] == 0, quality
     assert quality["min_scaled_jacobian"] > 0
     # Evidence the case still exercises the repair (26 inverted when measured).
-    assert quality["straightened_element_count"] > 0
+    assert quality["straightened_element_count"] == 0
+    assert quality["curvature_retry"]["initial_inverted_element_count"] > 0
+    resolver = _FaceNodeResolver(nodes, text)
+    for x in (-35, 35):
+        for y in (-20, 20):
+            face = _bore(x, y, 1.6, -3, 3)
+            ids, method = resolver.nodes_for_face(face)
+            assert method == "mesh_surface" and ids
+            _assert_radius(nodes, ids, x, y, 1.6)
+
+
+def _bore(x, y, radius, bottom, top):
+    return dict(id=f"hole_{x}_{y}", type="face", surface_type="cylinder",
+                axis=[0, 0, 1], axis_point=[x, y, 0], radius=radius,
+                bounding_box=[x-radius, y-radius, bottom, x+radius, y+radius, top])
+
+
+def _assert_radius(nodes, ids, x, y, radius):
+    import math
+
+    assert max(abs(math.hypot(nodes[n][0]-x, nodes[n][1]-y)-radius) for n in ids) < 1e-6
+
+
+@pytest.mark.parametrize("size", [6, 6.5, 7, 5.25])
+def test_gripper_cad_retry_and_marginal_control(tmp_path, size):
+    from app import simulation_runner as sr
+
+    step = (Path(__file__).resolve().parents[3] /
+            "scripts/bench/agent_ab/step_handover/vacuum_gripper/final.step")
+    holes = [(0, 0, 12)] + [(x, y, 5) for x in (-70, 70) for y in (-42, 42)]
+    faces = [_bore(x, y, r, 0, 12) for x, y, r in holes]
+    mapping = {"mappings": [{"cae_entity": f["id"], "face_ids": [f["id"]]} for f in faces]}
+    state = sr._SolveMesh({"entities": faces}, mapping)
+    patch = sr._SizingPatch()
+    inp = sr._mesh_with_gmsh(step, tmp_path, size, sizing_patch=patch, solve_mesh=state)
+    q = state.quality
+    assert q["min_scaled_jacobian"] >= 0.1 and q["straightened_element_count"] == 0
+    assert q["element_count"] == len(sr._parse_inp_elements(inp))
+    if size == 5.25:
+        assert "curvature_retry" not in q and patch.report["status"] == "repaired"
+        assert 0 < patch.report["min_scaled_jacobian_before"] < 0.1
+    else:
+        retry = q["curvature_retry"]
+        assert retry["initial_min_scaled_jacobian"] < 0 and retry["status"] == "positive"
+        assert state.original_surfaces
+    nodes = sr._parse_inp_nodes(inp)
+    text = inp.read_text()
+    nsets = sr._build_nsets(nodes, state.topology, mapping, text,
+                            original_surfaces=state.original_surfaces)
+    for f, (x, y, radius) in zip(faces, holes):
+        _assert_radius(nodes, nsets[f["id"]], x, y, radius)
+    if size == 6:
+        union = {"mappings": [{"cae_entity": "load", "face_ids": [f["id"] for f in faces]}]}
+        lost = faces[-1]["id"]
+        # The other four surfaces would leave a nonempty union.
+        with pytest.raises(ValueError, match=lost):
+            sr._build_nsets(nodes, {"entities": faces[:-1]}, union, text,
+                            original_surfaces=state.original_surfaces)
+        with pytest.raises(ValueError, match=lost):
+            sr._build_nsets(nodes, state.topology, union, text,
+                            original_surfaces={**state.original_surfaces, lost: {"Surface999"}})
 
 
 # ── review follow-ups (#546) ────────────────────────────────────────────────
@@ -96,7 +156,7 @@ def test_a_caller_without_diagnostics_cannot_receive_an_inverted_mesh(monkeypatc
     from app import simulation_runner as sr
 
     monkeypatch.setattr(sr, "_validate_element_jacobians", lambda _gmsh: {
-        "inverted_element_count": 1, "straightened_element_count": 1,
+        "inverted_element_count": 1, "straightened_element_count": 0,
         "min_scaled_jacobian": -0.5, "element_count": 10,
     })
     box = build123d.Box(10, 10, 10)

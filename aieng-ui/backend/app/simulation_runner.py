@@ -225,6 +225,14 @@ class _SizingPatch:
     original_max_node: int | None = None
 
 
+@dataclass
+class _SolveMesh:
+    topology: dict[str, Any]
+    mapping: dict[str, Any]
+    quality: dict[str, Any] = field(default_factory=dict)
+    original_surfaces: dict[str, set[str]] | None = None
+
+
 def _mesh_with_gmsh(
     step_path: Path,
     work_dir: Path,
@@ -234,6 +242,7 @@ def _mesh_with_gmsh(
     quality_out: dict[str, Any] | None = None,
     mesh_diagnosis: dict[str, Any] | None = None,
     sizing_patch: _SizingPatch | None = None,
+    solve_mesh: _SolveMesh | None = None,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -282,6 +291,7 @@ def _mesh_with_gmsh(
 
         gmsh.option.setNumber("Mesh.CharacteristicLengthMax", mesh_size_mm)
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
+        gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
         gmsh.option.setNumber("Mesh.Algorithm3D", 4)  # Frontal-Delaunay
 
         volumes = gmsh.model.getEntities(3)
@@ -313,15 +323,50 @@ def _mesh_with_gmsh(
             # Promote to quadratic AFTER generation (gmsh's documented order).
             gmsh.model.mesh.setOrder(2)
         quality = _validate_element_jacobians(gmsh)
+        if quality["element_count"]:
+            _check_volume_coverage(gmsh, volumes)
+        elif solve_mesh is not None or quality_out is None or sizing_patch is not None:
+            raise ValueError("No solid elements in mesh")
+        if int(element_order) >= 2 and quality["inverted_element_count"]:
+            # Preserve the fragmented OCC model and physical tags, not the mesh.
+            # Moving midsides to chords would change holes and shared interfaces.
+            retry = {
+                "initial_min_scaled_jacobian": quality["min_scaled_jacobian"],
+                "initial_inverted_element_count": quality["inverted_element_count"],
+                "initial_element_count": quality["element_count"],
+                "elements_per_circle": 12,
+                "min_size_mm": mesh_size_mm / 8,
+                "target_size_mm": mesh_size_mm,
+                "status": "failed",
+            }
+            quality["curvature_retry"] = retry
+            try:
+                if solve_mesh is not None:
+                    solve_mesh.original_surfaces = _mapped_surfaces(gmsh, solve_mesh)
+                gmsh.model.mesh.clear()
+                gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", retry["elements_per_circle"])
+                gmsh.option.setNumber("Mesh.MeshSizeMin", retry["min_size_mm"])
+                gmsh.model.mesh.generate(3)
+                gmsh.model.mesh.setOrder(2)
+                candidate = _validate_element_jacobians(gmsh)
+                if not candidate["element_count"]:
+                    raise ValueError("No solid elements after curvature retry")
+                _check_volume_coverage(gmsh, volumes)
+                quality.update(candidate)
+                retry["status"] = "inverted" if quality["inverted_element_count"] else "positive"
+            except Exception as exc:
+                retry["error"] = str(exc) or type(exc).__name__
+                if quality_out is not None:
+                    quality_out.update(quality)
+                raise InvertedElementsError(quality) from exc
         minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
-            if minimum is not None:
-                quality_out["min_scaled_jacobian"] = round(minimum, 6)
-        if quality.get("inverted_element_count") and (quality_out is None or sizing_patch is not None):
-            # A caller that asked for no diagnostics cannot refuse on them, so
-            # the refusal happens here — the sizing / legacy solve paths would
-            # otherwise hand ccx a mesh it aborts on.
+        if solve_mesh is not None:
+            solve_mesh.quality.update(quality)
+        if quality["inverted_element_count"] and (
+            quality_out is None or sizing_patch is not None or solve_mesh is not None
+        ):
             raise InvertedElementsError(quality)
         if sizing_patch is not None and minimum is not None and 0 < minimum < 0.1:
             from .local_tet_patch import reconstruct
@@ -331,6 +376,10 @@ def _mesh_with_gmsh(
             sizing_patch.report.update(reconstruct(gmsh))
             if sizing_patch.report["status"] != "repaired":
                 raise RuntimeError("Local Tet10 reconstruction could not clear minSJ < 0.1")
+            if solve_mesh is not None:
+                solve_mesh.quality.update(_validate_element_jacobians(gmsh))
+                if solve_mesh.quality["inverted_element_count"]:
+                    raise InvertedElementsError(solve_mesh.quality)
         gmsh.write(str(out_inp))
     finally:
         gmsh.finalize()
@@ -345,76 +394,33 @@ class InvertedElementsError(RuntimeError):
         self.quality = quality
         super().__init__(
             f"{quality.get('inverted_element_count')} element(s) have a non-positive "
-            "Jacobian even after straightening their edges; CalculiX would abort with "
+            "Jacobian; CalculiX would abort with "
             "'nonpositive jacobian'. Re-mesh with a different mesh size or check the "
             "geometry for slivers."
         )
 
 
-#: gmsh element type id of the 10-node (quadratic) tetrahedron.
-_GMSH_TET10 = 11
-#: Corner pairs of gmsh's tet10 mid-side nodes 4..9 (gmsh MTetrahedron10 edge
-#: order; checked against node coordinates on a real mesh).
-_GMSH_TET10_EDGES = ((0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1))
+def _check_volume_coverage(gmsh, volumes) -> None:
+    """A nonempty mesh may still omit a body from a multi-volume model."""
+    if len(volumes) > 1:
+        for _, tag in volumes:
+            if not any(len(ids) for ids in gmsh.model.mesh.getElements(3, tag)[1]):
+                raise ValueError(f"No solid elements in volume {tag}")
 
 
 def _validate_element_jacobians(gmsh: Any) -> dict[str, Any]:
-    """gmsh's scaled-Jacobian check, repairing inverted quadratic tets first.
-
-    `setOrder(2)` moves each boundary mid-side node onto the curved CAD surface.
-    Where an element is small next to the curvature it bends, that can fold the
-    element inside out. Measured on an ordinary 100 x 60 x 6 mm plate with four
-    M3 clearance holes and 1 mm corner fillets: 4 inverted tets at a 6 mm mesh,
-    26 at 3 mm. `cae.generate_mesh` reported success (its corner-node heuristic
-    cannot see a curved element) and ccx then aborted with
-    `*ERROR in e_c3d: nonpositive jacobian`.
-
-    The repair puts every mid-side node of an inverted element back on the
-    straight edge between its corners. A tetrahedron with straight edges has a
-    constant Jacobian equal to its (valid, positive) corner Jacobian, so this
-    cannot fail for a valid linear mesh; the price is that those few elements
-    follow the CAD surface by chords, which is what a linear mesh does
-    everywhere. gmsh's own high-order optimizer was the alternative and was
-    rejected: inside `generate` it aborted the whole process with an uncaught
-    C++ exception, which in the MCP server would kill the server.
-
-    Returns ``{min_scaled_jacobian, inverted_element_count, straightened_element_count,
-    element_count}`` — counts AFTER the repair.
-    """
-    straightened: set[int] = set()
-    for _attempt in range(3):
-        types, tags, node_tags = gmsh.model.mesh.getElements(3)
-        bad_found = False
-        for etype, etags, enodes in zip(types, tags, node_tags):
-            if int(etype) != _GMSH_TET10 or len(etags) == 0:
-                continue
-            q = gmsh.model.mesh.getElementQualities(list(etags), "minSJ")
-            for index, value in enumerate(q):
-                if value > 0:
-                    continue
-                bad_found = True
-                straightened.add(int(etags[index]))
-                conn = [int(n) for n in enodes[10 * index: 10 * index + 10]]
-                corners = [gmsh.model.mesh.getNode(n)[0] for n in conn[:4]]
-                # Fixed by gmsh's node ordering, NOT by nearest midpoint: the
-                # misplaced node is exactly the one whose nearest midpoint can
-                # belong to another edge (that guess collapsed two mid-side
-                # nodes onto one point and left the element inverted).
-                for mid, (a, b) in zip(conn[4:], _GMSH_TET10_EDGES):
-                    chord = [(corners[a][k] + corners[b][k]) / 2 for k in range(3)]
-                    gmsh.model.mesh.setNode(mid, chord, [])
-        if not bad_found:
-            break
-
-    types, tags, _node_tags = gmsh.model.mesh.getElements(3)
+    """Measure raw minSJ without modifying any nodes, including CAD interfaces."""
+    _types, tags, _node_tags = gmsh.model.mesh.getElements(3)
     flat = [int(t) for arr in tags for t in arr]
     q = list(gmsh.model.mesh.getElementQualities(flat, "minSJ")) if flat else []
+    if len(q) != len(flat) or not all(math.isfinite(v) for v in q):
+        raise ValueError("Missing or non-finite Gmsh minSJ")
     return {
         "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
         "element_count": len(flat),
         "min_scaled_jacobian": float(min(q)) if q else None,
         "inverted_element_count": sum(1 for v in q if v <= 0),
-        "straightened_element_count": len(straightened),
+        "straightened_element_count": 0,
     }
 
 
@@ -1311,6 +1317,9 @@ def generate_mesh_for_package(
                 step_path, work, size, element_order=order, quality_out=jacobian,
                 mesh_diagnosis=diagnosis,
             )
+        except InvertedElementsError as exc:
+            return {"status": "mesh_failed", "code": "inverted_elements",
+                    "message": str(exc), "target_size_mm": size, "jacobian": exc.quality}
         except Exception as exc:  # noqa: BLE001 — surface the mesher error honestly
             # A MemoryError has no text: the message read "Gmsh meshing failed: "
             # after 16 minutes on a 5 m assembly at 2.5 mm. Name the type.
@@ -1338,7 +1347,7 @@ def generate_mesh_for_package(
             "code": "inverted_elements",
             "message": (
                 f"{jacobian['inverted_element_count']} element(s) have a non-positive "
-                "Jacobian even after straightening their edges; CalculiX would abort "
+                "Jacobian; CalculiX would abort "
                 "with 'nonpositive jacobian'. Re-mesh with a different mesh_size_mm "
                 "or check the geometry for slivers."
             ),
@@ -1349,17 +1358,6 @@ def generate_mesh_for_package(
     quality = compute_mesh_quality(nodes, elements)
     if jacobian:
         quality["jacobian"] = jacobian
-        if jacobian.get("straightened_element_count"):
-            quality["findings"].append({
-                "severity": "info",
-                "code": "curved_elements_straightened",
-                "count": jacobian["straightened_element_count"],
-                "message": (
-                    "Quadratic elements that curving onto the CAD surface had "
-                    "turned inside out were given straight edges; they follow "
-                    "curved boundaries by chords, as a linear mesh does."
-                ),
-            })
     element_type = elements[0]["type"] if elements else None
     node_count = len(nodes)
     element_count = len(elements)
@@ -1406,7 +1404,7 @@ def generate_mesh_for_package(
         "target_size_mm": size,
         "size_basis": size_basis,
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
-        "min_size_mm": size / 4.0,
+        "min_size_mm": jacobian.get("curvature_retry", {}).get("min_size_mm", size / 4.0),
         "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
         "quality": quality,
         "accuracy": accuracy,
@@ -2732,31 +2730,40 @@ class _FaceNodeResolver:
             self.boundary.update(f.corners)
             self.boundary.update(f.midsides)
         for name, triangles in _surface_element_sets(mesh_text).items():
-            members = {n for tri in triangles for n in tri if n in nodes}
-            if not members:
-                continue
             internal = sum(1 for tri in triangles if frozenset(tri[:3]) not in free_keys)
-            area = 0.0
-            for tri in triangles:
-                if all(c in nodes for c in tri[:3]):
-                    p0, p1, p2 = (nodes[c] for c in tri[:3])
-                    u = [p1[k] - p0[k] for k in range(3)]
-                    v = [p2[k] - p0[k] for k in range(3)]
-                    cx = u[1] * v[2] - u[2] * v[1]
-                    cy = u[2] * v[0] - u[0] * v[2]
-                    cz = u[0] * v[1] - u[1] * v[0]
-                    area += 0.5 * (cx * cx + cy * cy + cz * cz) ** 0.5
-            self.surfaces.append({
-                # Flat-triangle area: exact on a plane, a chord approximation on
-                # a curved surface (used only for the planar area check).
-                "area": area,
-                "name": name,
-                "nodes": members,
-                # Corner nodes are always ON the CAD surface; a mid-side node
-                # may sit on the chord when its element had to be straightened.
-                "corners": {n for tri in triangles for n in tri[:3] if n in nodes},
-                "internal": internal * 2 > len(triangles),
-            })
+            self._add_surface(name, triangles, internal * 2 > len(triangles))
+
+    def _add_surface(self, name, triangles, internal):
+        nodes = self.nodes
+        members = {n for tri in triangles for n in tri if n in nodes}
+        if not members:
+            return
+        area = 0.0
+        for tri in triangles:
+            if all(c in nodes for c in tri[:3]):
+                p0, p1, p2 = (nodes[c] for c in tri[:3])
+                u = [p1[k] - p0[k] for k in range(3)]
+                v = [p2[k] - p0[k] for k in range(3)]
+                cx = u[1] * v[2] - u[2] * v[1]
+                cy = u[2] * v[0] - u[0] * v[2]
+                cz = u[0] * v[1] - u[1] * v[0]
+                area += 0.5 * (cx * cx + cy * cy + cz * cz) ** 0.5
+        self.surfaces.append({
+            # Flat-triangle area: exact on a plane, a chord approximation on
+            # a curved surface (used only for the planar area check).
+            "area": area,
+            "name": name,
+            "nodes": members,
+            "corners": {n for tri in triangles for n in tri[:3] if n in nodes},
+            "internal": internal,
+        })
+
+    def external_names(self, face: dict[str, Any]) -> set[str]:
+        """Stable Gmsh surface identities; a tolerance band proves no identity."""
+        matched = self._matching_surfaces(face)
+        if not matched or matched == "ambiguous":
+            return set()
+        return {s["name"] for s in matched if not s["internal"]}
 
     def nodes_for_face(self, face: dict[str, Any]) -> tuple[list[int], str]:
         """``(node ids, method)`` for a topology face.
@@ -2928,12 +2935,34 @@ def _surface_element_sets(mesh_text: str) -> dict[str, list[tuple[int, ...]]]:
     return out
 
 
+def _mapped_surfaces(gmsh, solve_mesh: _SolveMesh) -> dict[str, set[str]]:
+    """Identify mapped CAD surfaces before discarding the folded mesh, without exporting it."""
+    if not solve_mesh.mapping.get("mappings"):
+        return {}
+    ids, coords, _ = gmsh.model.mesh.getNodes()
+    nodes = dict(zip(ids, coords.reshape(-1, 3)))
+    resolver = _FaceNodeResolver(nodes, None)
+    for _, tag in gmsh.model.getEntities(2):
+        _, conn = gmsh.model.mesh.getElementsByType(9, tag)  # six-node triangles
+        adjacent, _ = gmsh.model.getAdjacencies(2, tag)
+        resolver._add_surface(f"Surface{tag}", conn.reshape(-1, 6), len(adjacent) != 1)
+    topology = solve_mesh.topology
+    faces = {f["id"]: f for f in topology.get("entities") or topology.get("faces") or []
+             if isinstance(f, dict) and f.get("type") == "face" and "id" in f}
+    return {
+        fid: resolver.external_names(faces.get(fid, {}))
+        for mapping in solve_mesh.mapping.get("mappings") or []
+        for fid in mapping.get("face_ids") or []
+    }
+
+
 def _build_nsets(
     nodes: dict[int, tuple[float, float, float]],
     topology: dict[str, Any],
     cae_mapping: dict[str, Any],
     mesh_text: str | None = None,
     methods: dict[str, str] | None = None,
+    original_surfaces: dict[str, set[str]] | None = None,
 ) -> dict[str, list[int]]:
     """Map cae_mapping face IDs to mesh node IDs.
 
@@ -2957,6 +2986,11 @@ def _build_nsets(
         used: set[str] = set()
         for fid in mapping.get("face_ids") or []:
             entity = face_index.get(fid)
+            if original_surfaces is not None:
+                # Check each face before union: losing one can still leave a nonempty load set.
+                expected = original_surfaces.get(fid)
+                if not expected or not entity or resolver.external_names(entity) != expected:
+                    raise ValueError(f"Cannot confirm unchanged CAD binding for face {fid} after remesh")
             if entity:
                 ids, method = resolver.nodes_for_face(entity)
                 node_ids.update(ids)
@@ -3400,7 +3434,7 @@ def _extract_metrics(frd_path: Path) -> dict[str, Any]:
 
 
 def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
-    """A split can delete the element or change its local face numbers."""
+    """Remeshing and splits can invalidate element IDs and local face numbers."""
     groups = [cae_mapping.get("mappings")]
     for path, key in ((_PARSED_LOADS_PATH, "loads"), (_PARSED_BCS_PATH, "boundary_conditions")):
         groups.append(setup.get(key))
@@ -3410,7 +3444,7 @@ def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
         for item in group or []:
             if (item.get("element_ids") or item.get("element_id") is not None
                     or str(item.get("target_type")).lower() in {"element", "elset"}):
-                raise ValueError("Cannot transfer explicit element IDs across Tet10 reconstruction")
+                raise ValueError("Cannot transfer explicit element IDs across Tet10 remeshing or reconstruction")
 
 
 def solve_package_static(
@@ -3598,11 +3632,9 @@ def _solve_package_static_normalized(
                 "error": "no STEP geometry in package",
             }
         patch = _SizingPatch() if repair_marginal_tets else None
+        solve_mesh = _SolveMesh(topology, cae_mapping)
         try:
-            if patch is None:
-                mesh_inp = _mesh_with_gmsh(step_path, work, size)
-            else:
-                mesh_inp = _mesh_with_gmsh(step_path, work, size, sizing_patch=patch)
+            mesh_inp = _mesh_with_gmsh(step_path, work, size, sizing_patch=patch, solve_mesh=solve_mesh)
             nodes = _parse_inp_nodes(mesh_inp)
             elements = _parse_inp_elements(mesh_inp)
             # The REALIZED mesh size, which a convergence study needs: Gmsh
@@ -3611,18 +3643,21 @@ def _solve_package_static_normalized(
             mesh_accuracy = judge_mesh_accuracy(
                 nodes, elements[0]["type"] if elements else None, size, topology
             )
+            mesh_accuracy["jacobian"] = solve_mesh.quality
+            setup_provenance["mesh_accuracy"] = mesh_accuracy
             binding_nodes = nodes
             parsed_members = _read_parsed_setup_members(package_path)
             if patch and patch.original_max_node is not None:
                 mesh_accuracy["local_tet_patch"] = patch.report
-                setup_provenance["mesh_accuracy"] = mesh_accuracy
                 # Reconstruction retains every original node and quadratic
                 # boundary facet. Never admit new interior nodes to a geometric
                 # band, even if the free-facet filter is unavailable.
                 binding_nodes = {n: p for n, p in nodes.items() if n <= patch.original_max_node}
+            if solve_mesh.original_surfaces is not None or (patch and patch.original_max_node is not None):
                 _reject_element_targets(setup, cae_mapping, parsed_members)
             mesh_text = mesh_inp.read_text(errors="replace")
-            nsets = _build_nsets(binding_nodes, topology, cae_mapping, mesh_text)
+            nsets = _build_nsets(binding_nodes, topology, cae_mapping, mesh_text,
+                                 original_surfaces=solve_mesh.original_surfaces)
             unresolved = _unresolved_bc_load_faces(setup, cae_mapping, nsets)
             if unresolved:
                 return {
@@ -3647,12 +3682,16 @@ def _solve_package_static_normalized(
         except InvertedElementsError as exc:
             return {
                 **setup_provenance,
+                "mesh_accuracy": {"jacobian": exc.quality},
                 "solver_executed": False, "status": "inverted_elements", "metrics": {},
                 "warnings": setup_warnings, "error": str(exc),
             }
         except Exception as exc:  # noqa: BLE001
+            accuracy = setup_provenance.setdefault("mesh_accuracy", {})
+            if solve_mesh.quality:
+                accuracy["jacobian"] = solve_mesh.quality
             if patch and patch.report:
-                setup_provenance.setdefault("mesh_accuracy", {"local_tet_patch": patch.report})
+                accuracy["local_tet_patch"] = patch.report
             return {
                 **setup_provenance,
                 "solver_executed": False, "status": "solve_error", "metrics": {}, "warnings": setup_warnings,
@@ -3839,8 +3878,9 @@ def _run_simulation_core(
 
         # ── Step 3: mesh ──────────────────────────────────────────────────────
         yield {"step": "meshing", "message": f"Generating mesh with Gmsh (target size {mesh_size_mm} mm)…"}
+        solve_mesh = _SolveMesh(topology, cae_mapping)
         try:
-            mesh_inp = _mesh_with_gmsh(step_path, work_dir, mesh_size_mm)
+            mesh_inp = _mesh_with_gmsh(step_path, work_dir, mesh_size_mm, solve_mesh=solve_mesh)
         except InvertedElementsError as exc:
             detail = {"code": "inverted_elements", "message": str(exc), "jacobian": exc.quality}
             raise _SimAbort(422, detail, {"step": "error", **detail}) from exc
@@ -3850,9 +3890,17 @@ def _run_simulation_core(
         # ── Step 4: build NSETs from topology + cae_mapping ───────────────────
         face_count = len(cae_mapping.get("mappings") or [])
         yield {"step": "building_nsets", "message": f"Mapping {face_count} face(s) to mesh nodes ({node_count:,} nodes)…"}
-        nsets = _build_nsets(
-            nodes, topology, cae_mapping, mesh_inp.read_text(errors="replace")
-        )
+        parsed_members = _read_parsed_setup_members(package_path)
+        try:
+            if solve_mesh.original_surfaces is not None:
+                _reject_element_targets(setup, cae_mapping, parsed_members)
+            nsets = _build_nsets(
+                nodes, topology, cae_mapping, mesh_inp.read_text(errors="replace"),
+                original_surfaces=solve_mesh.original_surfaces,
+            )
+        except ValueError as exc:
+            detail = {"code": "unresolved_face_mapping", "message": str(exc)}
+            raise _SimAbort(422, detail, {"step": "error", **detail}) from exc
         empty_nsets = [k for k, v in nsets.items() if not v]
 
         # Fail fast: a load/BC whose face matched zero mesh nodes would be
@@ -3892,7 +3940,7 @@ def _run_simulation_core(
             deck_warnings,
         ) = _build_core_solver_deck_from_mesh(
             mesh_text, setup, nsets, cae_mapping, run_id="rest_simulation",
-            parsed_members=_read_parsed_setup_members(package_path),
+            parsed_members=parsed_members,
         )
         deck_inp = work_dir / "aieng_run.inp"
         deck_inp.write_text(deck_text)

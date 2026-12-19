@@ -18,24 +18,8 @@ if not __debug__:
 def prepare():
     root.mkdir()
     ledger = []
-    validate = sr._validate_element_jacobians
     reconstruct = local_tet_patch.reconstruct
     states = {}
-
-    def inspect(g):
-        _, raw = design.snapshot()
-        quality = validate(g)
-        _, after = design.snapshot()
-        faces = design.boundary()
-        errors = []
-        for x,y,r in design.BORES:
-            tags = np.unique(faces[x,y,r])
-            pts = np.array([g.model.mesh.getNode(int(i))[0] for i in tags])
-            errors.append(float(abs(np.linalg.norm(pts[:,:2]-[x,y],axis=1)-r).max()))
-        ledger.append(dict(size_mm=h,raw=raw,after_inversion=after,
-                           straightened=quality["straightened_element_count"],
-                           bore_node_max_radial_errors_mm=errors))
-        return quality
 
     def observe(g):
         before, _ = design.snapshot()
@@ -49,22 +33,22 @@ def prepare():
             assert np.array_equal(before["T"][i],after["T"][j])
             assert set(before["e"])-set(ids)==set(report["removed_ids"])
             assert set(after["e"])-set(ids)==set(report["added_ids"])
-            ledger[-1].update(patched=quality,unchanged_cells=len(ids))
+            states.update(quality=quality, unchanged_cells=len(ids))
             states.update(original=before,patched=after,faces=faces)
         return report
 
-    with patch.object(sr,"_validate_element_jacobians",inspect), patch.object(
-            local_tet_patch,"reconstruct",observe):
+    with patch.object(local_tet_patch,"reconstruct",observe):
         for h in design.PLAN:
             states.clear()
             work = root / str(h)
             work.mkdir()
             info = sr._SizingPatch()
-            sr._mesh_with_gmsh(Path("final.step").resolve(),work,h,sizing_patch=info)
-            row = ledger[-1]
-            row["report"] = info.report
-            if (states and not row["straightened"] and row["raw"]["minDetJac"]>0
-                    and max(row["bore_node_max_radial_errors_mm"])<1e-5):
+            context = sr._SolveMesh({}, {})
+            sr._mesh_with_gmsh(Path("final.step").resolve(),work,h,
+                               sizing_patch=info, solve_mesh=context)
+            ledger.append(dict(size_mm=h, report=info.report, jacobian=context.quality))
+            if states and "curvature_retry" not in context.quality:
+                ledger[-1].update(patched=states["quality"], unchanged_cells=states["unchanged_cells"])
                 break
         else:
             raise RuntimeError("No direct marginal repair")
