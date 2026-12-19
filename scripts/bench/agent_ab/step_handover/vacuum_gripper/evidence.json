@@ -1,0 +1,300 @@
+{
+  "decisions": [
+    "Freeze 164 x 108 full-depth rectangle, bores and two lateral through windows before quality inspection. Preserve bending depth and direct diagonal load paths; trim peripheral stock and unload material between suction mounts.",
+    "Coarse sizing sweep for economical curved screening, then intermediate sizes. Fresh STEP import per trial; first positive marginal SJ with positive minDetJac is binding, otherwise use first clean candidate.",
+    "No marginal trigger. Solve first clean mesh only; no locality or matched-field test."
+  ],
+  "bores_xyz_radius_in_plane": [
+    [
+      0,
+      0,
+      12
+    ],
+    [
+      -70,
+      -42,
+      5
+    ],
+    [
+      -70,
+      42,
+      5
+    ],
+    [
+      70,
+      -42,
+      5
+    ],
+    [
+      70,
+      42,
+      5
+    ]
+  ],
+  "windows_xy_radius": [
+    [
+      -59,
+      0,
+      16.5
+    ],
+    [
+      59,
+      0,
+      16.5
+    ]
+  ],
+  "gmsh": "4.15.2",
+  "threads": 1,
+  "schedule_mm": [
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    4.5,
+    4.75,
+    5.25,
+    5.75,
+    6.25,
+    6.75,
+    4.0
+  ],
+  "meshing": "Delaunay 3D, equal size limits, default optimization, setOrder(2) curved",
+  "attempts": [
+    {
+      "minSJ": 0.49824767567797784,
+      "minDetJac": 22.861759405736375,
+      "minSICN": 0.27348022787593734,
+      "nodes": 16174,
+      "cells": 8613,
+      "h_mm": 5.0
+    },
+    {
+      "minSJ": 0.3506757445784997,
+      "minDetJac": 7.942782060874794,
+      "minSICN": 0.1879826168446697,
+      "nodes": 13620,
+      "cells": 7172,
+      "h_mm": 5.5
+    },
+    {
+      "minSJ": -0.04729185059319364,
+      "minDetJac": -0.12850453020476887,
+      "minSICN": -0.0042649044274062076,
+      "nodes": 11341,
+      "cells": 5937,
+      "h_mm": 6.0
+    },
+    {
+      "minSJ": -0.04728565408711005,
+      "minDetJac": -0.12709511616447852,
+      "minSICN": -0.004248407266753191,
+      "nodes": 9827,
+      "cells": 5082,
+      "h_mm": 6.5
+    },
+    {
+      "minSJ": -0.0474974650591673,
+      "minDetJac": -0.12892317460854516,
+      "minSICN": -0.004283259722108401,
+      "nodes": 8581,
+      "cells": 4400,
+      "h_mm": 7.0
+    },
+    {
+      "minSJ": 0.40955656359916376,
+      "minDetJac": 10.534379951642483,
+      "minSICN": 0.23601228077371378,
+      "nodes": 20253,
+      "cells": 11069,
+      "h_mm": 4.5
+    },
+    {
+      "minSJ": 0.41121900153937724,
+      "minDetJac": 18.54041358780053,
+      "minSICN": 0.27156048150885487,
+      "nodes": 17441,
+      "cells": 9373,
+      "h_mm": 4.75
+    },
+    {
+      "minSJ": 0.266310400907724,
+      "minDetJac": 6.3683784818948705,
+      "minSICN": 0.13270257702802707,
+      "nodes": 15133,
+      "cells": 8038,
+      "h_mm": 5.25
+    },
+    {
+      "minSJ": -0.045905214638447454,
+      "minDetJac": -0.12322298246276797,
+      "minSICN": -0.003960028329215201,
+      "nodes": 13313,
+      "cells": 7002,
+      "h_mm": 5.75
+    },
+    {
+      "minSJ": -0.04694568671676992,
+      "minDetJac": -0.1268566742642918,
+      "minSICN": -0.004212480204938468,
+      "nodes": 10797,
+      "cells": 5633,
+      "h_mm": 6.25
+    },
+    {
+      "minSJ": -0.04745625392891898,
+      "minDetJac": -0.12855841753902889,
+      "minSICN": -0.0042832597220972685,
+      "nodes": 9514,
+      "cells": 4934,
+      "h_mm": 6.75
+    },
+    {
+      "minSJ": 0.3785837703111167,
+      "minDetJac": 15.898122213514796,
+      "minSICN": 0.21942033463732272,
+      "nodes": 28982,
+      "cells": 16682,
+      "h_mm": 4.0
+    }
+  ],
+  "jobs": [
+    "original"
+  ],
+  "status": "pass",
+  "step": {
+    "valid_solids": 1,
+    "shells": 1,
+    "volume_mm3": 182818.2503117327,
+    "outside_mm3": 0.0,
+    "missing_annuli_mm3": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "mass_kg": 0.4936092758416783,
+    "blank_kg": 0.6983318251177804,
+    "fractional_reduction": 0.29315941492652675
+  },
+  "access": "All cuts through Z: profile straight sides (8 mm stock allowance), spiral outward inside round windows to centerline R13.5. Pre-existing holes also admit R3. No undercuts or closed cavities.",
+  "screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 6.0,
+      "directions": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0
+        ]
+      ],
+      "tolerance_mm": 0.009000000000000001,
+      "samples": 2448,
+      "samples_checked": 2448
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "original": {
+    "minSJ": 0.49824767567797784,
+    "minDetJac": 22.861759405736375,
+    "minSICN": 0.27348022787593734,
+    "nodes": 16174,
+    "cells": 8613,
+    "h_mm": 5.0,
+    "solution": {
+      "peak_mm": 0.05384075726946312,
+      "peak_node": 7,
+      "reaction_N": [
+        5.729999978387745e-06,
+        -2.5600000110037602e-05,
+        600.0000169499996
+      ],
+      "force_residual_N": [
+        5.729999978387745e-06,
+        -2.5600000110037602e-05,
+        1.694999996360025e-05
+      ],
+      "moment_residual_Nmm": [
+        0.00013108342065493161,
+        2.422535760615574e-05,
+        9.459231320807504e-05
+      ],
+      "equilibrium_pass": true,
+      "displacement_pass": true
+    }
+  },
+  "repair": "untested",
+  "loads": [
+    {
+      "xy": [
+        -70,
+        -42
+      ],
+      "area_mm2": 376.88166531956847,
+      "Fz_N": -100
+    },
+    {
+      "xy": [
+        -70,
+        42
+      ],
+      "area_mm2": 376.88166531956847,
+      "Fz_N": -100
+    },
+    {
+      "xy": [
+        70,
+        -42
+      ],
+      "area_mm2": 376.8816653195686,
+      "Fz_N": -200
+    },
+    {
+      "xy": [
+        70,
+        42
+      ],
+      "area_mm2": 376.88166531956847,
+      "Fz_N": -200
+    }
+  ],
+  "fixed_nodes": 240,
+  "load_rule": "Uniform axial traction per curved Tri6 bore wall normalized to prescribed force; 8x8 Gauss Duffy integration",
+  "solver": "CalculiX 2.23",
+  "equilibrium_limits": {
+    "force_N": 0.01,
+    "moment_Nmm": 1
+  }
+}
