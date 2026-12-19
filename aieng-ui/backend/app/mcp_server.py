@@ -29,6 +29,7 @@ are never used. All tool invocations are dispatched through
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -1127,6 +1128,25 @@ def _preload_native_runtime() -> None:
             logger.info("preload of %s skipped: %s", module_name, exc)
 
 
+def _reserve_stdout_for_protocol() -> None:
+    """Give the JSON-RPC stream a private copy of stdout and point fd 1 at stderr.
+
+    Over stdio, stdout IS the protocol, and Python-side discipline (logging to
+    stderr) does not reach native code: gmsh's 3D boundary recovery printf()s
+    straight to fd 1, past ``General.Terminal = 0``. Measured on a 1018-face
+    STEP part: 1402 lines of ``el1 = np = ...`` on stdout during one mesh, each
+    an invalid JSON-RPC frame to the client. After this, anything written to
+    fd 1 lands in stderr (the client's server log) and only the SDK, which
+    binds ``sys.stdout.buffer`` when the stdio server starts, writes the
+    protocol. Works whether gmsh was imported before or after.
+    """
+    sys.stdout.flush()
+    protocol_fd = os.dup(1)
+    os.dup2(sys.stderr.fileno(), 1)
+    sys.stdout = io.TextIOWrapper(
+        io.BufferedWriter(io.FileIO(protocol_fd, "wb")), encoding="utf-8", write_through=True)
+
+
 def _run_doctor_cli(mcp: FastMCP) -> int:
     """Print setup diagnostics to stdout and return an exit code (#229).
 
@@ -1268,6 +1288,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.doctor:
         return _run_doctor_cli(mcp)
 
+    if not args.http:
+        _reserve_stdout_for_protocol()
     _preload_native_runtime()
 
     if args.http:

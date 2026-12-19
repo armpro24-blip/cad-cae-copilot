@@ -106,6 +106,9 @@ def test_a_step_cantilever_matches_beam_theory(runtime, tmp_path: Path) -> None:
         "step_path": str(step), "material": "Al6061-T6", "fix": "left",
         "load": {"at": "right", "force_n": 100, "direction": "-Z"}, "mesh_size_mm": 3})
     assert out["status"] == "ok", out
+    # It states what it imported, so a unit mix-up would be visible.
+    assert out["imported"]["size_mm"] == pytest.approx([200.0, 20.0, 10.0], abs=1e-3)
+    assert out["imported"]["declared_length_unit"] == "millimetre" and out["imported"]["bodies"] == 1
     assert out["setup"]["resolved"]["fix"]["face_pointers"] != out["setup"]["resolved"]["load"]["face_pointers"]
     # Timoshenko (bending + shear) for 200 x 20 x 10 mm, E = 69 GPa, 100 N: 2.3235 mm.
     tip = out["metrics"]["load_case_001"]["max_displacement"]["value"]
