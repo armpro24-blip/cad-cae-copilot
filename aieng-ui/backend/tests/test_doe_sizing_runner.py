@@ -481,6 +481,7 @@ def test_cnc_screen_gates_registered_sizing_tools(tool, monkeypatch, tmp_path: P
         sample_step=tmp_path / "sample.step",
     ))
     schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["verify_convergence"]["default"] is False
     assert set(schema["properties"]["cnc_access"]["required"]) == {"tool_diameter_mm", "directions"}
 
     pkg = tmp_path / "proj.aieng"
@@ -524,6 +525,7 @@ def test_cnc_screen_gates_registered_sizing_tools(tool, monkeypatch, tmp_path: P
     rib = {"featureId": "f_rib", "parameterName": "thickness", "values": [1]}
     args = (dict(wall, refine_boundary=True, apply_winner=True) if sweep else {"parameters": [wall, rib]})
     args.update(project_id="proj1", stress_limit=100)
+    assert runtime.invoke_tool(tool, dict(args, verify_convergence=True, stress_limit=None))["code"] == "bad_input"
     assert runtime.invoke_tool(tool, dict(args, cnc_access={}))["code"] == "bad_input"
     assert not solved and not screened
 

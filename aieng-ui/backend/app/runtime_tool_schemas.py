@@ -37,6 +37,18 @@ def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return schema
 
 
+_VERIFY_CONVERGENCE = {
+    "type": "boolean",
+    "default": False,
+    "description": (
+        "Verify only the screening winner against each supplied stress or displacement "
+        "limit. Requires at least one limit. Up to three additional refinement solves "
+        "(90000 elements per refinement). Withhold recommendation and application "
+        "unless each constrained metric passes the mesh convergence and margin checks."
+    ),
+}
+
+
 _CNC_ACCESS = {
     "type": ["object", "null"],
     "description": (
@@ -259,6 +271,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "featureId", "parameterName"],
         "properties": {
             "cnc_access": _CNC_ACCESS,
+            "verify_convergence": _VERIFY_CONVERGENCE,
             "project_id": {"type": "string"},
             "featureId": {"type": "string", "description": "Feature id carrying the editable parameter (from cad.list_editable_parameters / feature_graph)."},
             "parameterName": {"type": "string", "description": "Parameter name on that feature (its UPPER_SNAKE_CASE constant is what gets swept)."},
@@ -308,6 +321,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "parameters"],
         "properties": {
             "cnc_access": _CNC_ACCESS,
+            "verify_convergence": _VERIFY_CONVERGENCE,
             "project_id": {"type": "string"},
             "parameters": {
                 "type": "array",
@@ -346,7 +360,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "default": "full_factorial",
                 "description": "Design-point generation strategy. full_factorial enumerates the Cartesian product of each parameter's values (must fit inside budget). lhs draws a Latin hypercube of exactly `budget` points over each parameter's range {min, max} (one point per stratum in every parameter; steps/step unused; an explicit values list is refused for lhs).",
             },
-            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. Each point costs at most one solver run."},
+            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. With verify_convergence, reserve three of 64 runs and screen at most 61 points."},
             "objective": {"type": "string", "enum": ["min_mass", "min_displacement", "min_stress"], "default": "min_mass"},
             "stress_limit": {"type": "number"},
             "safety_factor": {"type": "number", "default": 1.0},

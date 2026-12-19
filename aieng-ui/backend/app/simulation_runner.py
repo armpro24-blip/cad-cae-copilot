@@ -3455,6 +3455,7 @@ def solve_package_static(
     rebind_faces: bool = False,
     baseline_package_path: Path | str | None = None,
     repair_marginal_tets: bool = False,
+    refinement_counts: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
 
@@ -3465,6 +3466,8 @@ def solve_package_static(
     FRD. Never mutates the package.
 
     Args:
+        refinement_counts: Optional (previous solid element count, maximum new
+            count). Refuse insufficient or over-budget refinement before solving.
         repair_marginal_tets: Internal sizing sweep / DOE opt-in. Refuse the
             variant if local reconstruction cannot clear positive minSJ < 0.1.
         rebind_faces: If True and the package's CAE face references are stale,
@@ -3522,6 +3525,7 @@ def solve_package_static(
             rebind_faces=rebind_faces,
             baseline_package_path=work_baseline,
             repair_marginal_tets=repair_marginal_tets,
+            refinement_counts=refinement_counts,
         )
 
 
@@ -3533,6 +3537,7 @@ def _solve_package_static_normalized(
     rebind_faces: bool,
     baseline_package_path: Path | None,
     repair_marginal_tets: bool = False,
+    refinement_counts: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
     setup_raw = _read_member(package_path, "simulation/setup.yaml")
@@ -3653,6 +3658,27 @@ def _solve_package_static_normalized(
                 # boundary facet. Never admit new interior nodes to a geometric
                 # band, even if the free-facet filter is unavailable.
                 binding_nodes = {n: p for n, p in nodes.items() if n <= patch.original_max_node}
+            if refinement_counts is not None:
+                from aieng.converters.mesh_convergence import MIN_RECOMMENDED_REFINEMENT_RATIO
+
+                previous, maximum = refinement_counts
+                # Solid mesh spacing scales as N^(-1/3).
+                ratio = (element_count / previous) ** (1 / 3)
+                if element_count > maximum or ratio < MIN_RECOMMENDED_REFINEMENT_RATIO:
+                    over_budget = element_count > maximum
+                    return {
+                        **setup_provenance,
+                        "solver_executed": False,
+                        "status": "mesh_budget" if over_budget else "insufficient_refinement",
+                        "element_count": element_count,
+                        "metrics": {},
+                        "warnings": setup_warnings,
+                        "error": (
+                            f"Mesh has {element_count} elements, exceeding the limit of {maximum}"
+                            if over_budget else
+                            f"Refinement ratio {ratio} is below {MIN_RECOMMENDED_REFINEMENT_RATIO}"
+                        ),
+                    }
             if solve_mesh.original_surfaces is not None or (patch and patch.original_max_node is not None):
                 _reject_element_targets(setup, cae_mapping, parsed_members)
             mesh_text = mesh_inp.read_text(errors="replace")
@@ -3729,6 +3755,7 @@ def _solve_package_static_normalized(
         "mesh_accuracy": mesh_accuracy,
         "solver_retry": solver_retry,
         "warnings": setup_warnings + deck_warnings + (extracted.get("warnings") or []),
+        "mesh_size_mm": size,
         "node_count": len(nodes),
         "element_count": element_count,
     }

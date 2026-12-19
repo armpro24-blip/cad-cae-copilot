@@ -22,10 +22,13 @@ import random
 import shutil
 import tempfile
 import zipfile
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
 from aieng.converters.sizing_sweep import rank_sizing_sweep
+
+from .winner_convergence import MAX_EXTRA_SOLVES, WinnerConvergence, validate_verification
 
 from .sizing_sweep_runner import (
     failed_build, record_from_solve, replace_constants, screen_variant, validate_density,
@@ -200,6 +203,7 @@ def make_default_evaluate_design_point(
     timeout: int,
     density: float | None,
     cnc_access: dict[str, Any] | None = None,
+    convergence: WinnerConvergence | None = None,
 ) -> EvaluateDesignPoint:
     """Return an evaluator that builds and solves one multi-parameter design point."""
     from . import cad_generation as _cg
@@ -284,10 +288,13 @@ def make_default_evaluate_design_point(
                 baseline_package_path=baseline_pkg,
                 repair_marginal_tets=True,
             )
-            return {
+            record = {
                 **candidate,
                 **record_from_solve(solve, built["topo"], density, mesh_size_mm),
             }
+            if convergence is not None:
+                convergence.consider(record, tmp_pkg, solve)
+            return record
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -310,6 +317,7 @@ def run_doe_sizing_study(
     density: float | None = None,
     seed: int | None = None,
     cnc_access: dict[str, Any] | None = None,
+    verify_convergence: bool = False,
     evaluate_design_point: EvaluateDesignPoint | None = None,
 ) -> dict[str, Any]:
     """Run a multi-parameter DOE sizing study.
@@ -320,10 +328,13 @@ def run_doe_sizing_study(
     parameter's ``range`` interval (``steps``/``step`` are not used) with
     ``budget`` points; an explicit ``values`` list is refused for ``lhs``
     because a discrete level set is not a Latin hypercube.
+    With verify_convergence, only the screening winner's explicit constraints
+    are rechecked on finer meshes before recommendation.
     """
     from .project_io import get_project, resolve_project_path
 
     try:
+        validate_verification(verify_convergence, stress_limit, displacement_limit, evaluate_design_point)
         validate_sizing_access(cnc_access, evaluate_design_point)
     except ValueError as exc:
         return {"status": "error", "code": "bad_input", "message": str(exc)}
@@ -351,8 +362,12 @@ def run_doe_sizing_study(
 
     try:
         density = validate_density(density)
-        rank_sizing_sweep([], objective=objective, stress_limit=stress_limit,
-                          safety_factor=safety_factor, displacement_limit=displacement_limit)
+        rank = partial(
+            rank_sizing_sweep, objective=objective, stress_limit=stress_limit,
+            safety_factor=safety_factor, displacement_limit=displacement_limit,
+            parameter_name="design_point",
+        )
+        rank([])
         parameter_values: dict[str, list[float]] = {}
         bounds: dict[str, tuple[float, float]] = {}
         for spec in parameters:
@@ -373,10 +388,17 @@ def run_doe_sizing_study(
         design_points = _generate_design_points(
             parameter_values, method, budget, seed=seed, bounds=bounds
         )
+        if verify_convergence and len(design_points) > MAX_DOE_BUDGET - MAX_EXTRA_SOLVES:
+            raise ValueError(
+                f"verify_convergence permits at most {MAX_DOE_BUDGET - MAX_EXTRA_SOLVES} "
+                f"design points, reserving {MAX_EXTRA_SOLVES} of {MAX_DOE_BUDGET} studies "
+                "for verification"
+            )
     except ValueError as exc:
         return {"status": "error", "code": "bad_input",
                 "message": str(exc).removeprefix("bad_input: ")}
 
+    convergence = WinnerConvergence(rank) if verify_convergence else None
     if evaluate_design_point is None:
         evaluate_design_point = make_default_evaluate_design_point(
             settings,
@@ -386,18 +408,14 @@ def run_doe_sizing_study(
             timeout=timeout,
             density=density,
             cnc_access=cnc_access,
+            convergence=convergence,
         )
 
     variants = [evaluate_design_point(point) for point in design_points]
 
-    report = rank_sizing_sweep(
-        variants,
-        objective=objective,
-        stress_limit=stress_limit,
-        safety_factor=safety_factor,
-        displacement_limit=displacement_limit,
-        parameter_name="design_point",
-    )
+    report = rank(variants)
+    if convergence is not None:
+        convergence.verify(report, Path(pkg), timeout)
 
     warnings: list[str] = []
     if objective == "min_mass" and stress_limit is None and displacement_limit is None:
@@ -428,6 +446,8 @@ def run_doe_sizing_study(
             "Apply the recommended design point through approval-gated cad.edit_parameter "
             "calls (one per parameter). This study modified nothing."
             if report.get("recommended") is not None and report.get("safe_to_apply")
+            else "Screening winner not verified — see convergence."
+            if report["feasible_count"]
             else "No feasible design point found — see recommendation_reason."
         ),
     })

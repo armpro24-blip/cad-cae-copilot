@@ -1021,6 +1021,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 timeout=int(inp.get("timeout", 180)),
                 density=inp.get("density"),
                 cnc_access=inp.get("cnc_access"),
+                verify_convergence=inp.get("verify_convergence", False),
                 apply_winner=bool(inp.get("apply_winner", False)),
                 refine_boundary=bool(inp.get("refine_boundary", False)),
             )
@@ -1041,7 +1042,8 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "apply_winner=true, in which case the winning value is applied through the audited "
             "cad.edit_parameter path and the regression_diff is reported. A variant that fails "
             "to build or solve is reported honestly (solver_executed=false) and never recommended. "
-            "Optional cnc_access requires a clear sampled screen before solving."
+            "Optional cnc_access requires a clear sampled screen before solving. "
+            "Set verify_convergence to check the winner against specified limits before recommendation."
         ),
         input_schema=_schema("opt.sizing_sweep"),
         requires_approval=True,
@@ -1076,6 +1078,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 timeout=int(inp.get("timeout", 180)),
                 density=inp.get("density"),
                 cnc_access=inp.get("cnc_access"),
+                verify_convergence=inp.get("verify_convergence", False),
                 seed=inp.get("seed"),
             )
         except Exception as exc:  # noqa: BLE001
@@ -1091,7 +1094,8 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "points with the real static solver (Gmsh + CalculiX), and rank by objective subject "
             "to stress/displacement constraints. The baseline is never modified; the recommended "
             "design point is applied through approval-gated cad.edit_parameter. Budget is capped "
-            "at 64 solver executions. Optional cnc_access requires a clear sampled screen before solving."
+            "at 64 solver executions. Optional cnc_access requires a clear sampled screen before solving. "
+            "Set verify_convergence to check the winner against specified limits before recommendation."
         ),
         input_schema=_schema("opt.doe_sizing_study"),
         requires_approval=True,

@@ -111,8 +111,8 @@ def run(solve):
         json.dump(result, stream, indent=2, allow_nan=False)
 
 
-def verify_package():
-    """Exercise the ordinary sizing solve once and check its actual input first."""
+def verify_package(*, study=None):
+    """Check each actual solver input on the frozen package, including refinements."""
     package = Path("gripper.aieng")
     topo, mapping = topology()
     for doc in (topo, mapping):
@@ -174,6 +174,8 @@ def verify_package():
         return run_ccx(deck, work, **kwargs)
 
     with intercept.object(sr, "_run_calculix_with_crash_retry", inspect):
+        if study is not None:
+            return study(package)
         solved = sr.solve_package_static(package, mesh_size_mm=7, repair_marginal_tets=True)
     assert solved["solver_executed"] and readings, solved
     peak = solved["metrics"]["max_displacement"]

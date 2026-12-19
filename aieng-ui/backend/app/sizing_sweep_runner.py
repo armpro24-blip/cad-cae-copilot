@@ -27,10 +27,13 @@ import re
 import shutil
 import tempfile
 import zipfile
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
 from aieng.converters.sizing_sweep import estimate_constraint_boundary, rank_sizing_sweep
+
+from .winner_convergence import WinnerConvergence, validate_verification
 
 SIZING_SWEEP_REPORT_PATH = "analysis/sizing_sweep_report.json"
 MAX_SWEEP_VALUES = 25
@@ -398,6 +401,7 @@ def make_default_evaluate_value(
     timeout: int,
     density: float | None,
     cnc_access: dict[str, Any] | None = None,
+    convergence: WinnerConvergence | None = None,
 ) -> EvaluateValue:
     """Build the production per-variant evaluator: copy → edit → solve → metrics.
 
@@ -467,7 +471,10 @@ def make_default_evaluate_value(
                 baseline_package_path=baseline_pkg,
                 repair_marginal_tets=True,
             )
-            return {"value": value, **access, **record_from_solve(solve, topo, density, mesh_size_mm)}
+            record = {"value": value, **access, **record_from_solve(solve, topo, density, mesh_size_mm)}
+            if convergence is not None:
+                convergence.consider(record, tmp_pkg, solve)
+            return record
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -503,6 +510,7 @@ def run_sizing_sweep(
     apply_winner: bool = False,
     refine_boundary: bool = False,
     cnc_access: dict[str, Any] | None = None,
+    verify_convergence: bool = False,
     evaluate_value: EvaluateValue | None = None,
 ) -> dict[str, Any]:
     """Sweep one parameter across ``values`` or a ``range``, solve each variant, and rank them.
@@ -516,10 +524,13 @@ def run_sizing_sweep(
     any other variant, so it is recommended only if it actually solves feasible.
     By default the baseline is never modified; ``apply_winner=True`` applies a
     ``safe_to_apply`` recommendation through the audited ``cad.edit_parameter``.
+    With verify_convergence, only the screening winner's explicit constraints
+    are rechecked on finer meshes before recommendation.
     """
     from .project_io import get_project, resolve_project_path
 
     try:
+        validate_verification(verify_convergence, stress_limit, displacement_limit, evaluate_value)
         validate_sizing_access(cnc_access, evaluate_value)
     except ValueError as exc:
         return {"status": "error", "code": "bad_input", "message": str(exc)}
@@ -538,8 +549,12 @@ def run_sizing_sweep(
         )
         # Validate the ranking inputs BEFORE paying for N solves.
         density = validate_density(density)
-        rank_sizing_sweep([], objective=objective, stress_limit=stress_limit,
-                          safety_factor=safety_factor, displacement_limit=displacement_limit)
+        rank = partial(
+            rank_sizing_sweep, objective=objective, stress_limit=stress_limit,
+            safety_factor=safety_factor, displacement_limit=displacement_limit,
+            parameter_name=parameter_name,
+        )
+        rank([])
     except ValueError as exc:
         msg = str(exc)
         code = "bad_input"
@@ -550,25 +565,17 @@ def run_sizing_sweep(
             msg = msg.split(":", 1)[1].strip()
         return {"status": "error", "code": code, "message": msg}
 
+    convergence = WinnerConvergence(rank) if verify_convergence else None
     if evaluate_value is None:
         evaluate_value = make_default_evaluate_value(
             settings, Path(pkg), feature_id=feature_id, parameter_name=parameter_name,
             mesh_size_mm=mesh_size_mm, timeout=timeout, density=density, cnc_access=cnc_access,
+            convergence=convergence,
         )
 
     variants = [evaluate_value(v) for v in clean_values]
 
-    def _rank(vs: list[dict[str, Any]]) -> dict[str, Any]:
-        return rank_sizing_sweep(
-            vs,
-            objective=objective,
-            stress_limit=stress_limit,
-            safety_factor=safety_factor,
-            displacement_limit=displacement_limit,
-            parameter_name=parameter_name,
-        )
-
-    report = _rank(variants)
+    report = rank(variants)
     boundary = estimate_constraint_boundary(report)
     refinement: dict[str, Any] | None = None
     if refine_boundary and boundary.get("status") == "estimated":
@@ -579,7 +586,7 @@ def run_sizing_sweep(
         else:
             refined = {**evaluate_value(refine_value), "origin": "boundary_refinement"}
             variants.append(refined)
-            report = _rank(variants)
+            report = rank(variants)
             outcome = next(v for v in report["variants"] if v.get("value") == refine_value)
             refinement = {
                 "value": refine_value,
@@ -612,6 +619,8 @@ def run_sizing_sweep(
     })
 
     # Optional: apply the winning value through the audited edit path.
+    if convergence is not None:
+        convergence.verify(report, Path(pkg), timeout)
     if apply_winner and report.get("recommended") is not None and report.get("safe_to_apply"):
         from .cad_generation import edit_build123d_parameter
 
