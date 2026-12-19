@@ -46,3 +46,21 @@ The [case-specific experiment](repair.py) moved two midside nodes along the CAD 
 The [mesh diagnostics](quality.json) precede the [single additional solve](improved.json). Both affected elements remain below 0.1 in signed inverse condition number. The peak remained at (120, 32, 44) mm within the precision of the recorded displacements. At 66,397 shared positions the largest displacement vector difference was 6.13e-7 mm. The independent [deck and DAT comparison](audit.py) checked material, bore restraints, distributed forces, stationary supports and reaction balance. This supports the original displacement decision under this local perturbation. It gives no global convergence bound or local stress validation.
 
 To replay with Gmsh 4.15.2, work in a disposable copy. Use the original prepare command above and copy check.work/job.inp to baseline.inp. Run python repair.py. It checks the original mesh before producing improved.work/job.inp. Run CalculiX 2.23 there as above and capture ccx.log. From the parent run python judge.py finish final.step improved.json --baseline stock.json after excluding improved.json and quality.json when making the disposable copy. Compare both solved pairs with python audit.py baseline.inp check.work/job.dat improved.work/job.inp improved.work/job.dat.
+
+## Autonomous local repair
+
+The [opt-in replay](autonomous.py) identified both distorted elements from the mesh and moved two unrestrained midside nodes along CAD curves by 0.04568 mm each. It takes no element IDs, coordinates or repair distances as input. The [repair routine](../../../../../aieng-ui/backend/app/curved_mesh_repair.py) tries bounded shifts in both directions. Each incident tetrahedron must retain or improve all three quality measures. The routine stops trying a node once the patch clears the 0.1 scaled Jacobian threshold.
+
+The [paired results](autonomous.json) show a minimum scaled Jacobian of 0.10677 after repair, up from 0.00430. The minimum signed inverse condition number rose from 0.00113 to 0.02665 and remains low. The largest sampled distance to the underlying CAD surfaces on affected faces increased from 0.000064 to 0.00239 mm. The replay samples quadratic triangles at 1/100 barycentric spacing.
+
+Only two coordinate lines changed. One additional solve gave the same reported peak of 0.0603354 mm at the same location, below the design limit of 0.0684912 mm. The maximum displacement vector difference across 66,397 shared positions was 1.90e-7 mm. This supports the displacement decision under this perturbation. Local stress accuracy and global convergence remain open.
+
+Use the original final.step run above to supply baseline.inp and baseline.dat from check.work/job.inp and check.work/job.dat. Copy just those two renamed files to a fresh directory. From there, run the script **in the repository** with the backend dependencies, Gmsh 4.15.2 and CalculiX 2.23. Replace SCRIPT with the absolute path to autonomous.py:
+
+```text
+python SCRIPT prepare
+ccx -i job > ccx.log
+python SCRIPT verify
+```
+
+Review the reported geometry deviation and residual quality before solving. Preparation checks the exported deck and diagnostics. Verification checks the input hashes, both displacement fields, supports, loads, reactions and the original displacement limit. Default meshing remains unchanged.

@@ -32,7 +32,7 @@ def geometry(step):
     return part.volume
 
 
-def prepare(step, directory):
+def prepare(step, directory, *, after_generate=None):
     m = gmsh.model
     gmsh.option.setNumber("General.Terminal", 0)
     gmsh.option.setNumber("General.NumThreads", 1)
@@ -43,6 +43,8 @@ def prepare(step, directory):
     m.occ.synchronize()
     require(len(m.getEntities(3)) == 1, "Gmsh expected one volume")
     m.mesh.generate(3)
+    if after_generate is not None:
+        after_generate()
     require(list(m.mesh.getElementTypes(3)) == [11], "Expected only quadratic tetrahedra")
     ids, xyz, _ = m.mesh.getNodes()
     nodes = dict(zip(ids, xyz.reshape(-1, 3)))

@@ -1,0 +1,145 @@
+{
+  "step_sha256": "38f292c3780bd42e9174884cea37bb127a1b0b1940f9d2121cc1ce2eeb650611",
+  "gmsh": "4.15.2",
+  "baseline_findings": [
+    {
+      "severity": "warning",
+      "code": "near_singular_c3d10",
+      "count": 2,
+      "element_ids": [
+        54091,
+        54093
+      ],
+      "locations_mm": [
+        [
+          73.0,
+          62.0,
+          10.0
+        ],
+        [
+          73.0,
+          22.0,
+          10.0
+        ]
+      ],
+      "threshold": 0.1,
+      "message": "Nonpositive or near-singular C3D10 Jacobian; inspect curved edges near locations_mm and remesh locally before solving.",
+      "min_det_ratio": 0.0042959456989305105,
+      "worst_element_id": 54093,
+      "location_mm": [
+        73.0,
+        22.0,
+        10.0
+      ]
+    }
+  ],
+  "before": {
+    "minSJ": 0.004295945517802277,
+    "minSICN": 0.0011283677572153665,
+    "minDetJac": 0.003278223736200034
+  },
+  "repair": {
+    "detected_element_ids": [
+      54091,
+      54093
+    ],
+    "unresolved_element_ids": [],
+    "moved_node_ids": [
+      490,
+      233
+    ],
+    "moves": [
+      {
+        "node_id": 490,
+        "curve_id": 15,
+        "distance": 0.045684086201524726,
+        "edge_length": 1.8273666910807234,
+        "incident_element_ids": [
+          54091
+        ],
+        "before": {
+          "minSJ": 0.004295945517861783,
+          "minSICN": 0.0011283677572153665,
+          "minDetJac": 0.003286717607798456
+        },
+        "after": {
+          "minSJ": 0.10677383899663496,
+          "minSICN": 0.02665330004110281,
+          "minDetJac": 0.08168992256148266
+        }
+      },
+      {
+        "node_id": 233,
+        "curve_id": 7,
+        "distance": 0.045684086201524726,
+        "edge_length": 1.8273666910807227,
+        "incident_element_ids": [
+          54093
+        ],
+        "before": {
+          "minSJ": 0.004295945517802277,
+          "minSICN": 0.0011293758295722325,
+          "minDetJac": 0.003278223736200034
+        },
+        "after": {
+          "minSJ": 0.10677383899657723,
+          "minSICN": 0.02667201204942789,
+          "minDetJac": 0.08147881111463633
+        }
+      }
+    ]
+  },
+  "after": {
+    "minSJ": 0.10677383899657723,
+    "minSICN": 0.02665330004110281,
+    "minDetJac": 0.08147881111463633
+  },
+  "surface_error_mm_before_after": [
+    6.401630216822386e-05,
+    0.0023856489783903234
+  ],
+  "nodes": 66399,
+  "elements": 40115,
+  "verdict": "ok",
+  "input_hashes": {
+    "baseline.inp": "b4ae9184110cb314bcad7f865a46c9bd589d811301d1a3bc411cd4bcc68d33a7",
+    "job.inp": "946aad04f85589c1e5db823f9fb8863c216d6e80ff5b54d07e2dceb5b2db5174",
+    "baseline.dat": "284ea06f83cc4dcacc8d650c120de27f50947c43c4466810697024a54a73c5e9"
+  },
+  "result": {
+    "calculix": "2.23",
+    "reaction_N": [
+      -7.562273e-11,
+      -300.0,
+      1000.0
+    ],
+    "peak_mm": 0.06033542321100019,
+    "peak_node": 39,
+    "peak_xyz_mm": [
+      120.0,
+      32.0,
+      44.0
+    ],
+    "peak_u_mm": [
+      0.019112,
+      0.03071984,
+      -0.04828443
+    ]
+  },
+  "baseline_peak_mm": 0.06033542321100019,
+  "peak_change_pct": 0.0,
+  "peak_shift_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "limit_mm": 0.06849121276263861,
+  "shared_positions": 66397,
+  "max_vector_delta_mm": 1.9001315743884325e-07,
+  "rms_vector_delta_mm": 2.325491776475991e-09,
+  "pad_center_delta_mm": [
+    0.0,
+    0.0,
+    -9.825004303187779e-09
+  ]
+}
