@@ -264,7 +264,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "stress_limit": {"type": "number", "description": "Allowable-stress numerator, e.g. material yield (MPa). Constraint: max_von_mises_stress <= stress_limit / safety_factor."},
             "safety_factor": {"type": "number", "description": "Divides stress_limit to set the allowable stress (default 1.0)."},
             "displacement_limit": {"type": "number", "description": "Optional max-displacement constraint (mm)."},
-            "mesh_size_mm": {"type": "number", "description": "Gmsh target element size (mm); defaults to the CAE setup value or 2.5."},
+            "mesh_size_mm": {"type": "number", "description": "Gmsh target element size (mm); defaults to the CAE setup value, else a size scaled to the part (about 60,000 elements, never below 2.5 mm)."},
             "density": {"type": "number", "description": "Optional material density in kg/m^3 (e.g. 2700 for Al6061-T6) -> mass in kg; omitted -> mass ranks by solid volume in mm^3 (equivalent for one material)."},
             "timeout": {"type": "integer", "description": "Per-variant solver timeout in seconds (default 180)."},
             "apply_winner": {"type": "boolean", "default": False, "description": "If true, apply the recommended value to the baseline through the audited cad.edit_parameter path (still one approval; reports regression_diff). Only a safe_to_apply recommendation is applied. Default false = recommend-only."},
@@ -2019,7 +2019,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "mesh_size_mm": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Target element size (mm). Defaults to the package's configured size, else 2.5 mm.",
+                "description": "Target element size (mm). Defaults to the package's configured size, else a size scaled to the part: about 60,000 elements, never below 2.5 mm. The response's size_basis says which.",
             },
             "element_order": {
                 "type": "integer",

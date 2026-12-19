@@ -161,7 +161,10 @@ work around them.
 **An existing part (a STEP file): one call.** `cae.analyze_step {step_path,
 material, fix, load, mesh_size_mm}` (approval) creates a project, imports the
 STEP, binds the setup in the same words as `cae.setup_static`, meshes, solves
-and returns the results, what it bound and the checks below. A refusal after
+and returns the results, what it bound and the checks below. Its `imported`
+block gives the part's size in mm, its bodies and the length unit the file
+declared: check the size before trusting a number (an inch file read as mm is
+25.4x off). A refusal after
 the project exists (e.g. ambiguous words) comes back with the `project_id`;
 call it again with that `project_id`, or continue step by step from there. The
 same STEP's import is reused only while it is still the meshed geometry and has
@@ -187,7 +190,8 @@ writing your own gmsh + CalculiX script.
    `cae.apply_setup_patch`. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.
 2. `cae.run_simulation_pipeline {project_id, mesh_size_mm}` (approval) meshes
-   (quadratic C3D10), writes the deck, solves into the next free `run_NNN` and
+   (quadratic C3D10; with no size given it scales to the part, about 60,000
+   elements and never below 2.5 mm, and `mesh.size_basis` says why), writes the deck, solves into the next free `run_NNN` and
    returns `metrics`, `mesh.accuracy_band`, `acceptance_verdict` (when criteria
    are recorded) and `change_since_previous_run`. It never overwrites a run.
 3. After any geometry change (`cad.edit_parameter`, a rebuild, a part edit),

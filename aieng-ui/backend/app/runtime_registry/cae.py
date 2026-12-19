@@ -4086,6 +4086,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     findings["mesh"] = {
                         "element_count": meta.get("element_count"),
                         "target_size_mm": meta.get("target_size_mm"),
+                        "size_basis": meta.get("size_basis"),
                         "accuracy_band": accuracy.get("band"),
                         "accuracy_reason": accuracy.get("reason"),
                     }
@@ -4534,6 +4535,18 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 k: inp[k] for k in ("mesh_size_mm",) if k in inp}}),
         ]
         results: dict[str, Any] = {}
+
+        from ..step_import_summary import imported_summary as _imported_summary
+
+        def _summarise_import() -> dict[str, Any] | None:
+            try:
+                package_now = resolve_project_path(
+                    active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
+                return _imported_summary(package_now, step.read_bytes()) if package_now else None
+            except (HTTPException, OSError):
+                return None
+
+        imported = _summarise_import() if reused_import else None
         for stage, tool, tool_input in stages:
             out = _rt.invoke_tool(tool, tool_input)
             results[stage] = out
@@ -4558,8 +4571,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                                      "a STEP that reads elsewhere is not the problem.")}
             else:
                 ok = out.get("status") == "ok"
+            if ok and stage == "import":
+                imported = _summarise_import()
             if not ok:
                 return {**out, "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
+                        **({"imported": imported} if imported else {}),
                         "next": f"Fix the {stage} input, or continue step by step from {tool}."}
         setup = results["setup"]
         return {
@@ -4567,6 +4583,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "tool": "cae.analyze_step",
             "project_id": project_id,
             "reused_import": reused_import,
+            **({"imported": imported} if imported else {}),
             "setup": {k: setup.get(k) for k in ("summary", "resolved", "warnings", "load_share_basis")},
         }
 
@@ -4582,7 +4599,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "of them acting together). "
             "It creates a project (or uses project_id), imports the STEP, binds the setup, meshes with "
             "quadratic tets, solves with CalculiX and returns metrics, the mesh accuracy band, the "
-            "stress-peak singularity check, the credibility of the result and what it bound. Ambiguous "
+            "stress-peak singularity check, the credibility of the result, what it bound, and `imported`: "
+            "the part's size in mm, its bodies and the length unit the file declared. Ambiguous "
             "words stop at the setup step with the candidate faces, like cae.setup_static; the project "
             "stays, so cae.setup_static and cae.run_simulation_pipeline can continue from there, or "
             "call it again with that project_id: the same STEP is reused, a different one is refused."

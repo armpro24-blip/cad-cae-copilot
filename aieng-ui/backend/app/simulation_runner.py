@@ -212,6 +212,12 @@ class _suppress_offthread_signal:
 DEFAULT_ELEMENT_ORDER = 2
 
 
+def _volume_element_count(gmsh: Any) -> int:
+    """How many 3D elements the current gmsh model holds."""
+    _types, tags, _nodes = gmsh.model.mesh.getElements(3)
+    return sum(len(t) for t in tags)
+
+
 def _mesh_with_gmsh(
     step_path: Path,
     work_dir: Path,
@@ -219,6 +225,7 @@ def _mesh_with_gmsh(
     *,
     element_order: int = DEFAULT_ELEMENT_ORDER,
     quality_out: dict[str, Any] | None = None,
+    mesh_diagnosis: dict[str, Any] | None = None,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -280,6 +287,20 @@ def _mesh_with_gmsh(
             gmsh.model.addPhysicalGroup(2, [surf_tag], tag=1000 + surf_tag, name=f"SURF{surf_tag}")
 
         gmsh.model.mesh.generate(3)
+        if not _volume_element_count(gmsh):
+            # Frontal-Delaunay can return zero tetrahedra with no error at all
+            # (measured on a 1018-face STEP part). Delaunay sometimes succeeds
+            # where it fails, and when it does not, it names the bad surface.
+            diagnosis = "the default 3D algorithm produced no tetrahedra"
+            gmsh.model.mesh.clear()
+            gmsh.option.setNumber("Mesh.Algorithm3D", 1)  # Delaunay
+            try:
+                gmsh.model.mesh.generate(3)
+            except Exception as exc:  # noqa: BLE001 - gmsh reports geometry defects this way
+                diagnosis += f"; Delaunay: {str(exc).strip() or type(exc).__name__}"
+            if mesh_diagnosis is not None:
+                mesh_diagnosis["retried_with"] = "delaunay"
+                mesh_diagnosis["diagnosis"] = diagnosis
         if int(element_order) >= 2:
             # Promote to quadratic AFTER generation (gmsh's documented order).
             gmsh.model.mesh.setOrder(2)
@@ -518,6 +539,42 @@ def _extract_surface_wireframe(
 
     edges = [[compact_map[a], compact_map[b]] for a, b in sorted(edge_set)]
     return coords, edges
+
+
+#: The default element size when nothing is configured, and the floor of the
+#: automatic one: small parts mesh exactly as they always have.
+DEFAULT_MESH_SIZE_MM = 2.5
+#: Element count the automatic size aims at. A fixed 2.5 mm on a real 315 mm
+#: part (3.06e6 mm^3) meant about 1.2 million quadratic tets and a 13.7 GB
+#: CalculiX run; on a 5 m assembly the mesher spent 16 minutes and failed.
+AUTO_MESH_TARGET_ELEMENTS = 60_000
+#: Solid volume per gmsh tetrahedron of size h, measured: about 0.16 h^3
+#: (a 120 x 80 x 8 mm plate with holes gave 30,202 elements at 2.5 mm).
+_TET_VOLUME_FACTOR = 0.16
+
+
+def _auto_mesh_size_mm(package_path: Path) -> tuple[float, str]:
+    """An element size scaled to the part, with the reason, from the recorded solid volume."""
+    try:
+        topology = json.loads(_read_member(package_path, "geometry/topology_map.json") or b"{}")
+        solids = [e for e in topology.get("entities") or []
+                  if isinstance(e, dict) and e.get("type") == "solid"]
+        volume = sum(float(e.get("volume") or 0.0) for e in solids)
+    except (ValueError, TypeError, AttributeError):
+        volume = 0.0
+    if volume <= 0:
+        return DEFAULT_MESH_SIZE_MM, (
+            f"default {DEFAULT_MESH_SIZE_MM} mm: the topology records no solid volume to scale it by")
+    scaled = (volume / (_TET_VOLUME_FACTOR * AUTO_MESH_TARGET_ELEMENTS)) ** (1.0 / 3.0)
+    if scaled <= DEFAULT_MESH_SIZE_MM:
+        return DEFAULT_MESH_SIZE_MM, (
+            f"default {DEFAULT_MESH_SIZE_MM} mm: {volume:.3g} mm^3 of solid stays under about "
+            f"{AUTO_MESH_TARGET_ELEMENTS:,} elements at that size")
+    size = float(f"{scaled:.2g}")
+    return size, (
+        f"scaled to the part: {size:g} mm aims at about {AUTO_MESH_TARGET_ELEMENTS:,} elements for "
+        f"{volume:.3g} mm^3 of solid (a fixed {DEFAULT_MESH_SIZE_MM} mm would be about "
+        f"{volume / (_TET_VOLUME_FACTOR * DEFAULT_MESH_SIZE_MM ** 3):,.0f}). Pass mesh_size_mm to override")
 
 
 def _read_mesh_target_size_mm(package_path: Path) -> float | None:
@@ -1128,11 +1185,13 @@ def generate_mesh_for_package(
             "message": "Gmsh is not importable in this environment; cannot mesh.",
         }
 
-    size = float(
-        mesh_size_mm
-        if mesh_size_mm is not None
-        else (_read_mesh_target_size_mm(package_path) or 2.5)
-    )
+    configured = _read_mesh_target_size_mm(package_path) if mesh_size_mm is None else None
+    if mesh_size_mm is not None:
+        size, size_basis = float(mesh_size_mm), "given"
+    elif configured:
+        size, size_basis = float(configured), "configured in the package's CAE setup"
+    else:
+        size, size_basis = _auto_mesh_size_mm(package_path)
     if size <= 0:
         return {"status": "error", "code": "bad_input",
                 "message": f"mesh_size_mm must be positive, got {size}"}
@@ -1148,16 +1207,24 @@ def generate_mesh_for_package(
             }
 
         jacobian: dict[str, Any] = {}
+        diagnosis: dict[str, Any] = {}
         try:
             mesh_inp = _mesh_with_gmsh(
-                step_path, work, size, element_order=order, quality_out=jacobian
+                step_path, work, size, element_order=order, quality_out=jacobian,
+                mesh_diagnosis=diagnosis,
             )
         except Exception as exc:  # noqa: BLE001 — surface the mesher error honestly
+            # A MemoryError has no text: the message read "Gmsh meshing failed: "
+            # after 16 minutes on a 5 m assembly at 2.5 mm. Name the type.
+            detail = str(exc).strip() or "no message"
             return {
                 "status": "mesh_failed",
                 "code": "gmsh_error",
-                "message": f"Gmsh meshing failed: {exc}",
+                "message": (f"Gmsh meshing failed at {size:g} mm ({type(exc).__name__}: {detail}). "
+                            "A MemoryError or a very long run usually means the elements are too "
+                            "small for the part: pass a larger mesh_size_mm."),
                 "target_size_mm": size,
+                "size_basis": size_basis,
             }
 
         mesh_bytes = mesh_inp.read_bytes()
@@ -1203,8 +1270,14 @@ def generate_mesh_for_package(
         return {
             "status": "mesh_failed",
             "code": "empty_mesh",
-            "message": "Gmsh produced no solid elements for this geometry.",
+            "message": (
+                f"Gmsh produced no solid elements for this geometry at {size:g} mm"
+                + (f" ({diagnosis['diagnosis']})" if diagnosis.get("diagnosis") else "")
+                + ". This is usually a defect in the CAD export itself (sliver or overlapping "
+                "faces), not the mesh size: a finer size did not help on the part that showed "
+                "it. Repair or defeature the named surface in the CAD tool and export again."),
             "target_size_mm": size,
+            "size_basis": size_basis,
         }
 
     topology: dict[str, Any] | None = None
@@ -1233,8 +1306,10 @@ def generate_mesh_for_package(
         "node_count": node_count,
         "element_count": element_count,
         "target_size_mm": size,
+        "size_basis": size_basis,
+        **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
         "min_size_mm": size / 4.0,
-        "algorithm_3d": "frontal_delaunay",
+        "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
         "quality": quality,
         "accuracy": accuracy,
     }
@@ -1254,6 +1329,7 @@ def generate_mesh_for_package(
         "element_type": element_type,
         "element_order": order,
         "target_size_mm": size,
+        "size_basis": size_basis,
         "quality_verdict": quality.get("verdict"),
         "quality": quality,
         # Element quality alone says nothing about whether a BENDING stress from
