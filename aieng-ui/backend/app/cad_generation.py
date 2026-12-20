@@ -3735,6 +3735,7 @@ def _finish_execute_build123d_response(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "written_artifacts": written,
+        **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
         "preview_format": "glb" if glb_bytes else "stl",
@@ -5697,7 +5698,40 @@ def get_brief(settings: Any, project_id: str, _inp: dict[str, Any] | None = None
     return {"status": "ok", "project_id": project_id, **brief}
 
 
-def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) -> dict[str, Any]:
+def _assembly_feedback(
+    settings: Any, project_id: str, topo: dict[str, Any], step_bytes: bytes,
+) -> dict[str, Any]:
+    # Only committed assemblies: previews must never report the prior package checks.
+    leaves = sum(e.get("type") == "solid" and e.get("assembly") is not True
+                 for e in topo.get("entities", []))
+    if leaves < 2:
+        return {}
+    try:
+        report = diagnose(settings, project_id, expected_step=step_bytes)
+        if report.get("status") == "ok":
+            snapshot = report["snapshot"]
+            return {"assembly_diagnosis": {
+                "verdict": report["verdict"],
+                "interference": snapshot["interference"],
+                "brep_pair_coverage": snapshot["brep_pair_coverage"],
+                "blocking_issues": report["blocking_issues"],
+                "honesty": report["honesty"],
+            }}
+    except Exception as exc:
+        # The edit already succeeded; never suggest retrying the mutation.
+        LOGGER.warning("Assembly diagnosis failed: %s", type(exc).__name__)
+    return {"assembly_diagnosis": {
+        "verdict": "needs_repair",
+        "interference": {"status": "incomplete", "complete": False},
+        "brep_pair_coverage": None,
+        "blocking_issues": ["Assembly check unavailable. Run cad.diagnose before presenting."],
+    }}
+
+
+def diagnose(
+    settings: Any, project_id: str, inp: dict[str, Any] | None = None,
+    *, expected_step: bytes | None = None,
+) -> dict[str, Any]:
     """Read-only diagnostic snapshot + repair verdict for a build (#293, #296).
 
     Composes the verification signals (design_review = critique + symmetry +
@@ -5737,6 +5771,9 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
 
     solids = [e for e in topo.get("entities", []) if isinstance(e, dict) and e.get("type") == "solid"]
     part_count = len(solids)
+
+    if expected_step is not None and step_bytes != expected_step:
+        return {"status": "error", "code": "assembly_changed"}
 
     # Run exact B-Rep interference checks for multi-part models (#296).
     brep_struct_targets: list[dict[str, Any]] = []
@@ -7874,6 +7911,7 @@ def execute_build123d_code(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "written_artifacts": written,
+        **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
         "preview_format": "glb" if glb_bytes else "stl",
@@ -8070,6 +8108,7 @@ def refine_cad_generation(
         },
         "feature_graph": _slim_feature_graph_for_response(feature_graph),
         "written_artifacts": written,
+        **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
         "preview_format": "glb" if glb_bytes else "stl",
@@ -9891,6 +9930,7 @@ def edit_build123d_parameter(
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "topology_changed": topology_change["topology_changed"],
         "topology_change": topology_change,
+        **_assembly_feedback(settings, project_id, topo, step_bytes),
         "geometry_verification": geometry_verification,
         "scope_risk": scope_risk,
         "confirm_scope_risk": confirm_scope_risk,
@@ -10153,6 +10193,7 @@ def _rebuild_after_part_edit(
         "schema_version": "0.1",
         "project_id": project_id,
         "response_detail": response_detail,
+        **_assembly_feedback(settings, project_id, topo, step_bytes),
         "action": action,
         "label": label,
         "named_parts": named_parts,

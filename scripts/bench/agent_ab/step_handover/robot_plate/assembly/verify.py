@@ -88,7 +88,12 @@ def run(tmp, settings, pid, collar_id):
             detected="brep_interference" in report["triggers"], blockers=report["blocking_issues"],
             coverage=snapshot["brep_pair_coverage"], error=snapshot.get("brep_honesty"),
             structural=snapshot["structural"], interference=snapshot["interference"])
-    return dict(collar_id_mm=collar_id, parts=names, ocp_common_mm3=clashes, diagnoses=results)
+    automatic = built["assembly_diagnosis"]
+    if (automatic["interference"] != results["default"]["interference"]
+            or automatic["verdict"] != results["default"]["verdict"]):
+        raise RuntimeError("Build feedback disagrees with independent diagnosis")
+    return dict(collar_id_mm=collar_id, parts=names, ocp_common_mm3=clashes,
+                automatic=automatic, diagnoses=results)
 
 
 if __name__ == "__main__":
@@ -101,7 +106,7 @@ if __name__ == "__main__":
         cases = [run(tmp, settings, pid, diameter) for diameter in (9.8, 9.0)]
     print(json.dumps(dict(plate_sha256=hashlib.sha256(PLATE.read_bytes()).hexdigest(), cases=cases), indent=2))
     expected = {"NE_stem/NE_collar": round(math.pi*(4.8**2-4.5**2)*6, 6)}
-    revised = cases[1]["diagnoses"]["default"]["coverage"]
+    revised = cases[1]["automatic"]["brep_pair_coverage"]
     if not (0 < revised["fresh_pairs"] < revised["exact_pairs"]
             and revised["fresh_pairs"] + revised["reused_pairs"] == revised["exact_pairs"]):
         sys.exit(f"Expected partial reuse after changing one bore: {revised}")
