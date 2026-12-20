@@ -609,6 +609,23 @@ def test_mesh_convergence_without_sizes_studies_the_current_mesh(tmp_path: Path,
         assert result["mesh_sizes_defaulted"] == expected
 
 
+def test_mesh_convergence_local_budget_option(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, _ = _make_project(settings, "local-budget")
+    tool = "cae.mesh_convergence"
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["auto_local"]["default"] is True
+    args = dict(project_id=project_id, mesh_sizes=[4, 2, 1])
+    with patch("app.mesh_convergence_runner.run_mesh_convergence", return_value={"status": "ok"}) as study:
+        runtime.invoke_tool(tool, args)
+        assert study.call_args.kwargs["auto_local"] is True
+        runtime.invoke_tool(tool, {**args, "auto_local": False})
+        assert study.call_args.kwargs["auto_local"] is False
+
+
 def test_auto_order_tool_uses_one_credible_series(tmp_path: Path) -> None:
     from app import runtime
 

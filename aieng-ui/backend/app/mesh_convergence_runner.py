@@ -64,7 +64,7 @@ def make_default_evaluate_size(
             timeout=timeout,
             rebind_faces=True,
             baseline_package_path=baseline_pkg,
-            **({"inspect_stress_peak": True} if inspect_stress_peak else {}),
+            **({"inspect_stress_peak": True, "allow_crash_retry": False} if inspect_stress_peak else {}),
         )
         row = _solve_row(size, solve)
         if inspect_stress_peak:
@@ -229,6 +229,7 @@ def run_mesh_convergence(
     timeout: int = 180,
     evaluate_value: EvaluateSize | None = None,
     auto_order: bool = False,
+    auto_local: bool = True,
 ) -> dict[str, Any]:
     """Solve the project at each mesh size and assess convergence per metric.
 
@@ -236,10 +237,14 @@ def run_mesh_convergence(
     refining further when the finest-grid GCI exceeds the threshold. Saves the report
     without changing geometry or setup. With auto_order, study
     displacement only, selecting the first order before meshing. Only a
-    linear start may restart with quadratic tetrahedra.
+    linear start may restart with quadratic tetrahedra. With auto_local,
+    unresolved production stress studies may spend two remaining launches
+    on local sensitivity checks, separate from the global grids.
     """
     from .project_io import get_project, resolve_project_path
 
+    if type(auto_local) is not bool:
+        return {"status": "error", "code": "bad_input", "message": "auto_local must be boolean"}
     if type(auto_order) is not bool:
         return {"status": "error", "code": "bad_input", "message": "auto_order must be boolean"}
     if auto_order and not (
@@ -281,6 +286,7 @@ def run_mesh_convergence(
         return {"status": "error", "code": "no_package", "message": ".aieng package not found"}
 
     convergence: dict[str, Any] = {}
+    probe_enabled = auto_local and evaluate_value is None and STRESS in metric_names and not auto_order
     if auto_order:
         from .initial_order import choose_initial_order
 
@@ -375,6 +381,13 @@ def run_mesh_convergence(
     }
 
     if diagnosis:
+        if probe_enabled:
+            from .local_stress import run_local_probe
+
+            probe = run_local_probe(Path(pkg), solves, stress, diagnosis, timeout, _MAX_LEVELS)
+            report["local_probe"] = probe
+            if probe["status"] != "skipped":
+                diagnosis["guidance"] += " " + probe["summary"]
         report["stress_diagnosis"] = diagnosis
         if diagnosis["withhold_reinforcement"]:
             report["next_step"] = diagnosis["guidance"]

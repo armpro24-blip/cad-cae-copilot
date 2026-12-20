@@ -4421,6 +4421,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 pid,
                 mesh_sizes=sizes,
                 auto_order=inp.get("auto_order", False),
+                auto_local=inp.get("auto_local", True),
                 metrics=inp.get("metrics"),
                 safety_factor=float(inp.get("safety_factor", 1.25)),
                 converged_gci_percent=float(inp.get("converged_gci_percent", 5.0)),
@@ -4621,8 +4622,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "and reports, per metric, the apparent order of convergence, the "
             "Richardson-extrapolated mesh-independent value, and the Grid Convergence Index "
             "(ASME V&V-20 discretization uncertainty) with a converged / not-converged "
-            "verdict + asymptotic-range check. Saves a report in the package. Default: one "
-            "solve per size. For stress, inspect stress_diagnosis before suggesting "
+            "verdict + asymptotic-range check. Saves a report in the package. "
+            "Unresolved stress may trigger up to two local solves within the six-solve budget. "
+            "Set auto_local=false to use only requested sizes. Check local_probe and stress_diagnosis before suggesting "
             "reinforcement. A resolved peak still needs comparison with the allowable. "
             "Set auto_order=true for displacement alone: choose the first "
             "order from geometry, loading and cost, then refine, stop or switch from "

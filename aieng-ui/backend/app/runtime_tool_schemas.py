@@ -241,6 +241,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "auto_local": {
+                "type": "boolean",
+                "default": True,
+                "description": "Allow up to two local solves for unresolved stress within the six-solve budget. Disable to solve only the requested grids in a standard study.",
+            },
             "auto_order": {
                 "type": "boolean",
                 "default": False,
@@ -266,9 +271,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "geometry at each mesh size and report, per metric, the apparent order of "
             "convergence, the Richardson-extrapolated mesh-independent value, and the Grid "
             "Convergence Index (ASME V&V-20 discretization uncertainty) with a converged / "
-            "not-converged verdict. Saves a report in the package. By default, runs one "
-            "solver execution per mesh size. Stress studies check peak location and trend "
-            "across meshes. Inspect stress_diagnosis before suggesting reinforcement. "
+            "not-converged verdict. Saves a report in the package. Stress studies may "
+            "compare local peak and surrounding stress changes separately from the global GCI. "
+            "Inspect local_probe and stress_diagnosis before suggesting reinforcement. "
             "The GCI is discretization uncertainty for these "
             "metrics on this geometry only - not model validity or certification."
         ),

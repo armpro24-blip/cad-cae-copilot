@@ -107,7 +107,7 @@ def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: st
     result: dict[str, Any] = {"value_mpa": value_mpa, "location_mm": None, "causes": [], "examined": False}
     try:
         from aieng.simulation.deck_generator import _LoadSurfaces
-        from .stress_peak_check import concave_edge_samples, judge_stress_peak
+        from .stress_peak_check import concave_edge_evidence, judge_stress_peak
 
         node, tied = _peak(frd, value_mpa, deck)
         surfaces = _LoadSurfaces(deck)
@@ -129,7 +129,7 @@ def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: st
             return any(math.dist(location, surfaces.nodes[n]) <= size_mm for n in nodes)
 
         try:
-            samples = concave_edge_samples(step, size_mm / 4)
+            samples, evidence = concave_edge_evidence(step, size_mm / 4, location, size_mm)
         except Exception:  # noqa: BLE001 - retain fixed and loaded node evidence
             samples = None
         verdict = judge_stress_peak(
@@ -137,6 +137,8 @@ def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: st
             restraint_id="fixed nodes" if nearby(fixed) else None,
         )
         result["causes"] = verdict["causes"]
+        if "concave_edge" in result["causes"]:
+            result.update(evidence)
         if nearby(points):
             result["causes"].append("concentrated_load")
         result["examined"] = samples is not None

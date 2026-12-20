@@ -1,0 +1,553 @@
+{
+  "sharp": {
+    "local_probe": {
+      "status": "completed",
+      "classification": "suspected_singularity",
+      "grids": [
+        {
+          "local_target_mm": 1.0075,
+          "element_count": 10236,
+          "distance_from_center_mm": 3.25,
+          "local_corner_count": 162,
+          "samples": [
+            {
+              "node": 15,
+              "target_mm": [
+                23.995323631432395,
+                13.992827774119835,
+                2.2247316602719227
+              ],
+              "error_mm": 4.2815566338925787e-13,
+              "vm_mpa": 26.295898174987787
+            },
+            {
+              "node": 16,
+              "target_mm": [
+                23.99064726286479,
+                12.98565554823967,
+                2.199463320543845
+              ],
+              "error_mm": 3.938450418741283e-13,
+              "vm_mpa": 20.39421952457981
+            },
+            {
+              "node": 17,
+              "target_mm": [
+                23.985970894297186,
+                11.978483322359505,
+                2.1741949808157677
+              ],
+              "error_mm": 5.299086006451468e-13,
+              "vm_mpa": 16.850347484267267
+            }
+          ],
+          "peak": {
+            "value_mpa": 74.8683,
+            "location_mm": [
+              24.0,
+              15.0,
+              5.5
+            ],
+            "causes": [
+              "concave_edge"
+            ],
+            "examined": true,
+            "concave_segment_mm": [
+              [
+                24.0,
+                15.0,
+                0.0
+              ],
+              [
+                24.0,
+                15.0,
+                6.0
+              ]
+            ],
+            "edge_distance_mm": 0.0
+          }
+        },
+        {
+          "local_target_mm": 0.651,
+          "element_count": 13800,
+          "distance_from_center_mm": 3.45,
+          "local_corner_count": 529,
+          "samples": [
+            {
+              "node": 15,
+              "target_mm": [
+                23.995323631432395,
+                13.992827774119835,
+                2.2247316602719227
+              ],
+              "error_mm": 4.2815566338925787e-13,
+              "vm_mpa": 25.181663747866704
+            },
+            {
+              "node": 16,
+              "target_mm": [
+                23.99064726286479,
+                12.98565554823967,
+                2.199463320543845
+              ],
+              "error_mm": 3.938450418741283e-13,
+              "vm_mpa": 20.470215281010816
+            },
+            {
+              "node": 17,
+              "target_mm": [
+                23.985970894297186,
+                11.978483322359505,
+                2.1741949808157677
+              ],
+              "error_mm": 5.299086006451468e-13,
+              "vm_mpa": 16.98142875789687
+            }
+          ],
+          "peak": {
+            "value_mpa": 97.7467,
+            "location_mm": [
+              24.0,
+              15.0,
+              5.7
+            ],
+            "causes": [
+              "concave_edge"
+            ],
+            "examined": true,
+            "concave_segment_mm": [
+              [
+                24.0,
+                15.0,
+                0.0
+              ],
+              [
+                24.0,
+                15.0,
+                6.0
+              ]
+            ],
+            "edge_distance_mm": 0.0
+          }
+        }
+      ],
+      "withhold_reinforcement": true,
+      "center_mm": [
+        24.0,
+        15.0,
+        2.25
+      ],
+      "radius_mm": 3.875,
+      "outer_target_mm": 1.55,
+      "peak_tracking": "edge_maximum",
+      "max_elements": 30000,
+      "stable_percent": 5,
+      "growth_percent": 15,
+      "uncertainty": "Observed two-grid sensitivity on one inward line, not GCI or an error bound. Position errors exclude stress recovery and peak migration.",
+      "reason": "Check the corner radius; the edge peak grows while nearby stresses stay stable.",
+      "peak_change_percent": 30.558193521156475,
+      "sample_changes_percent": [
+        -4.237293663469243,
+        0.37263380606162855,
+        0.7779143649826237
+      ],
+      "max_abs_sample_change_percent": 4.237293663469243,
+      "summary": "Local peak +30.6%; largest absolute nearby change 4.2%. Check the corner radius; the edge peak grows while nearby stresses stay stable. Two grids cannot establish convergence or justify reinforcement. Tracking an edge maximum, not a fixed point (local shift 0.2 mm). The sampling line stays at the original location.",
+      "local_peak_shift_mm": 0.20000000000000018
+    },
+    "attempts": [
+      {
+        "c3d10": 870,
+        "loaded_nodes": 47,
+        "force_x_N": 1319.9999969999992,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 3310,
+        "loaded_nodes": 95,
+        "force_x_N": 1319.9999962999996,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 9374,
+        "loaded_nodes": 256,
+        "force_x_N": 1319.9999999999989,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 10236,
+        "loaded_nodes": 256,
+        "force_x_N": 1320.0000000000005,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 13800,
+        "loaded_nodes": 256,
+        "force_x_N": 1320.0000000000005,
+        "exit_code": 0
+      }
+    ],
+    "solves": [
+      {
+        "size": 3.8,
+        "solve_status": "success",
+        "node_count": 1779,
+        "element_count": 870,
+        "assumed_properties": [],
+        "peak_mpa": 55.5512,
+        "stress_peak": {
+          "value_mpa": 55.5512,
+          "location_mm": [
+            24.0,
+            15.0,
+            1.5
+          ],
+          "causes": [
+            "concave_edge"
+          ],
+          "examined": true,
+          "concave_segment_mm": [
+            [
+              24.0,
+              15.0,
+              0.0
+            ],
+            [
+              24.0,
+              15.0,
+              6.0
+            ]
+          ],
+          "edge_distance_mm": 0.0
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      },
+      {
+        "size": 2.9,
+        "solve_status": "success",
+        "node_count": 5471,
+        "element_count": 3310,
+        "assumed_properties": [],
+        "peak_mpa": 50.1598,
+        "stress_peak": {
+          "value_mpa": 50.1598,
+          "location_mm": [
+            24.0,
+            15.0,
+            0.0
+          ],
+          "causes": [
+            "concave_edge"
+          ],
+          "examined": true,
+          "concave_segment_mm": [
+            [
+              24.0,
+              15.0,
+              0.0
+            ],
+            [
+              24.0,
+              15.0,
+              6.0
+            ]
+          ],
+          "edge_distance_mm": 0.0
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      },
+      {
+        "size": 1.55,
+        "solve_status": "success",
+        "node_count": 15603,
+        "element_count": 9374,
+        "assumed_properties": [],
+        "peak_mpa": 65.106,
+        "stress_peak": {
+          "value_mpa": 65.106,
+          "location_mm": [
+            24.0,
+            15.0,
+            2.25
+          ],
+          "causes": [
+            "concave_edge"
+          ],
+          "examined": true,
+          "concave_segment_mm": [
+            [
+              24.0,
+              15.0,
+              0.0
+            ],
+            [
+              24.0,
+              15.0,
+              6.0
+            ]
+          ],
+          "edge_distance_mm": 0.0
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      }
+    ],
+    "overall_verdict": "not_converged",
+    "convergence": {
+      "verdict": "diverging_not_converged",
+      "asymptotic_range": false,
+      "non_monotonic": true,
+      "gci_fine_percent": null
+    },
+    "stress_diagnosis": {
+      "classification": "inconclusive",
+      "reason": "All peaks lie near concave edges, but their positions or nearby features changed.",
+      "guidance": "Check the modeled corner radii and compare stress at fixed distances from each edge. A moving maximum cannot establish a singularity. Local peak +30.6%; largest absolute nearby change 4.2%. Check the corner radius; the edge peak grows while nearby stresses stay stable. Two grids cannot establish convergence or justify reinforcement. Tracking an edge maximum, not a fixed point (local shift 0.2 mm). The sampling line stays at the original location.",
+      "withhold_reinforcement": true
+    }
+  },
+  "round": {
+    "local_probe": {
+      "status": "completed",
+      "classification": "stable_hotspot_candidate",
+      "grids": [
+        {
+          "local_target_mm": 1.0075,
+          "element_count": 9457,
+          "local_corner_count": 128,
+          "samples": [
+            {
+              "node": 13,
+              "target_mm": [
+                24.424244022611138,
+                14.004008485927498,
+                2.8672798731246893
+              ],
+              "error_mm": 5.164282087929742e-13,
+              "vm_mpa": 36.41249414900249
+            },
+            {
+              "node": 14,
+              "target_mm": [
+                24.476498695777277,
+                12.998125978436995,
+                2.8902163126242786
+              ],
+              "error_mm": 2.7798140015445174e-13,
+              "vm_mpa": 27.628033929814368
+            },
+            {
+              "node": 15,
+              "target_mm": [
+                24.528753368943413,
+                11.992243470946493,
+                2.9131527521238683
+              ],
+              "error_mm": 6.426093626715066e-13,
+              "vm_mpa": 22.091866183811042
+            }
+          ],
+          "peak": {
+            "value_mpa": 52.7241,
+            "location_mm": [
+              24.270511919206,
+              15.005228859958,
+              2.9992158348758
+            ],
+            "causes": [],
+            "examined": true
+          }
+        },
+        {
+          "local_target_mm": 0.651,
+          "element_count": 11850,
+          "local_corner_count": 405,
+          "samples": [
+            {
+              "node": 13,
+              "target_mm": [
+                24.424244022611138,
+                14.004008485927498,
+                2.8672798731246893
+              ],
+              "error_mm": 5.164282087929742e-13,
+              "vm_mpa": 36.28475179342097
+            },
+            {
+              "node": 14,
+              "target_mm": [
+                24.476498695777277,
+                12.998125978436995,
+                2.8902163126242786
+              ],
+              "error_mm": 2.7798140015445174e-13,
+              "vm_mpa": 27.533696382625553
+            },
+            {
+              "node": 15,
+              "target_mm": [
+                24.528753368943413,
+                11.992243470946493,
+                2.9131527521238683
+              ],
+              "error_mm": 6.426093626715066e-13,
+              "vm_mpa": 22.05097690004746
+            }
+          ],
+          "peak": {
+            "value_mpa": 52.8115,
+            "location_mm": [
+              23.925458446093,
+              15.000396900056,
+              2.8433476812214
+            ],
+            "causes": [],
+            "examined": true
+          }
+        }
+      ],
+      "withhold_reinforcement": true,
+      "center_mm": [
+        24.371989349445,
+        15.009890993418,
+        2.8443434336251
+      ],
+      "radius_mm": 3.875,
+      "outer_target_mm": 1.55,
+      "max_elements": 30000,
+      "stable_percent": 5,
+      "growth_percent": 15,
+      "uncertainty": "Observed two-grid sensitivity on one inward line, not GCI or an error bound. Position errors exclude stress recovery and peak migration.",
+      "reason": "Possible physical hotspot; verify global convergence and compare with allowables.",
+      "peak_change_percent": 0.16576859538617317,
+      "sample_changes_percent": [
+        -0.35082011976105276,
+        -0.34145588292119333,
+        -0.18508750425777487
+      ],
+      "max_abs_sample_change_percent": 0.35082011976105276,
+      "summary": "Local peak +0.2%; largest absolute nearby change 0.4%. Possible physical hotspot; verify global convergence and compare with allowables. Two grids cannot establish convergence or justify reinforcement."
+    },
+    "attempts": [
+      {
+        "c3d10": 810,
+        "loaded_nodes": 47,
+        "force_x_N": 1319.9999969999992,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 3168,
+        "loaded_nodes": 95,
+        "force_x_N": 1319.9999975,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 9706,
+        "loaded_nodes": 256,
+        "force_x_N": 1319.9999999999989,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 9457,
+        "loaded_nodes": 256,
+        "force_x_N": 1320.0000000000005,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 11850,
+        "loaded_nodes": 256,
+        "force_x_N": 1320.0000000000005,
+        "exit_code": 0
+      }
+    ],
+    "solves": [
+      {
+        "size": 3.8,
+        "solve_status": "success",
+        "node_count": 1694,
+        "element_count": 810,
+        "assumed_properties": [],
+        "peak_mpa": 49.0319,
+        "stress_peak": {
+          "value_mpa": 49.0319,
+          "location_mm": [
+            24.0,
+            15.0,
+            3.0
+          ],
+          "causes": [],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      },
+      {
+        "size": 2.9,
+        "solve_status": "success",
+        "node_count": 5265,
+        "element_count": 3168,
+        "assumed_properties": [],
+        "peak_mpa": 52.0204,
+        "stress_peak": {
+          "value_mpa": 52.0204,
+          "location_mm": [
+            23.999951175215,
+            15.00000000017,
+            2.9535869360783
+          ],
+          "causes": [],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 4.8824785001085415e-05,
+        "matches_metric": true
+      },
+      {
+        "size": 1.55,
+        "solve_status": "success",
+        "node_count": 15966,
+        "element_count": 9706,
+        "assumed_properties": [],
+        "peak_mpa": 53.6377,
+        "stress_peak": {
+          "value_mpa": 53.6377,
+          "location_mm": [
+            24.371989349445,
+            15.009890993418,
+            2.8443434336251
+          ],
+          "causes": [],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.3721208242645231,
+        "matches_metric": true
+      }
+    ],
+    "overall_verdict": "not_converged",
+    "convergence": {
+      "verdict": "not_converged_refine_further",
+      "asymptotic_range": true,
+      "non_monotonic": false,
+      "gci_fine_percent": 8.3307
+    },
+    "stress_diagnosis": {
+      "classification": "inconclusive",
+      "reason": "The peak location is stable, but the fine-grid GCI exceeds the convergence threshold.",
+      "guidance": "Inspect the local mesh around this candidate hotspot. Refine the region and verify convergence on comparable meshes before evaluating reinforcement. Local peak +0.2%; largest absolute nearby change 0.4%. Possible physical hotspot; verify global convergence and compare with allowables. Two grids cannot establish convergence or justify reinforcement.",
+      "withhold_reinforcement": true
+    }
+  }
+}

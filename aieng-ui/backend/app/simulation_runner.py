@@ -28,6 +28,7 @@ from aieng.simulation.cae_mapping_writer import mapping_target_id
 import yaml
 
 from .config import ensure_aieng_on_path
+from .local_stress import LocalGrid
 from .project_io import rebind_cae_faces, validate_cae_topology_references
 from fastapi import HTTPException
 
@@ -243,6 +244,7 @@ def _mesh_with_gmsh(
     mesh_diagnosis: dict[str, Any] | None = None,
     sizing_patch: _SizingPatch | None = None,
     solve_mesh: _SolveMesh | None = None,
+    local_grid: LocalGrid | None = None,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -304,8 +306,12 @@ def _mesh_with_gmsh(
         for surf_dim, surf_tag in surfaces:
             gmsh.model.addPhysicalGroup(2, [surf_tag], tag=1000 + surf_tag, name=f"SURF{surf_tag}")
 
+        if local_grid:
+            local_grid.configure(gmsh, volumes, mesh_size_mm)
         gmsh.model.mesh.generate(3)
-        if not _volume_element_count(gmsh):
+        if local_grid:
+            local_grid.check_count(_volume_element_count(gmsh))
+        elif not _volume_element_count(gmsh):
             # Frontal-Delaunay can return zero tetrahedra with no error at all
             # (measured on a 1018-face STEP part). Delaunay sometimes succeeds
             # where it fails, and when it does not, it names the bad surface.
@@ -327,7 +333,7 @@ def _mesh_with_gmsh(
             _check_volume_coverage(gmsh, volumes)
         elif solve_mesh is not None or quality_out is None or sizing_patch is not None:
             raise ValueError("No solid elements in mesh")
-        if int(element_order) >= 2 and quality["inverted_element_count"]:
+        if not local_grid and int(element_order) >= 2 and quality["inverted_element_count"]:
             # Preserve the fragmented OCC model and physical tags, not the mesh.
             # Moving midsides to chords would change holes and shared interfaces.
             retry = {
@@ -3468,6 +3474,7 @@ def solve_package_static(
     element_order: int | None = None,
     allow_crash_retry: bool = True,
     inspect_stress_peak: bool = False,
+    local_grid: LocalGrid | None = None,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
 
@@ -3478,6 +3485,7 @@ def solve_package_static(
     FRD. Never mutates the package.
 
     Args:
+        local_grid: Internal bounded C3D10 probe; embeds fixed material points.
         inspect_stress_peak: Attach a stress_peak observation from this solve's
             FRD, STEP and emitted deck. Incomplete evidence leaves examined false.
         allow_crash_retry: Disable the extra launch for strictly budgeted studies.
@@ -3547,6 +3555,7 @@ def solve_package_static(
             element_order=element_order,
             allow_crash_retry=allow_crash_retry,
             inspect_stress_peak=inspect_stress_peak,
+            local_grid=local_grid,
         )
 
 
@@ -3562,6 +3571,7 @@ def _solve_package_static_normalized(
     element_order: int | None = None,
     allow_crash_retry: bool = True,
     inspect_stress_peak: bool = False,
+    local_grid: LocalGrid | None = None,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
     if error := _invalid_static_order(element_order):
@@ -3666,6 +3676,8 @@ def _solve_package_static_normalized(
         solve_mesh = _SolveMesh(topology, cae_mapping)
         try:
             options = {} if element_order is None else {"element_order": element_order}
+            if local_grid:
+                options["local_grid"] = local_grid
             mesh_inp = _mesh_with_gmsh(
                 step_path, work, size, sizing_patch=patch, solve_mesh=solve_mesh, **options
             )
@@ -3697,7 +3709,7 @@ def _solve_package_static_normalized(
                 skip = refinement_skip(element_count, *refinement_counts)
                 if skip:
                     return {**setup_provenance, **skip, "warnings": setup_warnings}
-            if solve_mesh.original_surfaces is not None or (patch and patch.original_max_node is not None):
+            if local_grid or solve_mesh.original_surfaces is not None or (patch and patch.original_max_node is not None):
                 _reject_element_targets(setup, cae_mapping, parsed_members)
             mesh_text = mesh_inp.read_text(errors="replace")
             nsets = _build_nsets(binding_nodes, topology, cae_mapping, mesh_text,
@@ -3718,9 +3730,11 @@ def _solve_package_static_normalized(
                 mesh_text, setup, nsets, cae_mapping, run_id="sizing_solve",
                 parsed_members=parsed_members,
             )
+            if local_grid:
+                local_grid.verify(deck_text, element_count, mesh_accuracy)
             deck_inp = work / "aieng_run.inp"
             deck_inp.write_text(deck_text)
-            if allow_crash_retry:
+            if allow_crash_retry and not local_grid:
                 returncode, solver_log, frd_path, solver_retry = _run_calculix_with_crash_retry(
                     deck_inp, work, timeout=timeout
                 )
@@ -3772,6 +3786,11 @@ def _solve_package_static_normalized(
                 metrics["max_von_mises_stress"], frd_path, step_path, deck_text, size,
                 setup, cae_mapping, parsed_members.get(_PARSED_LOADS_PATH),
             )
+            if local_grid and setup_provenance["stress_peak"]["examined"]:
+                try:
+                    setup_provenance["local_samples"] = local_grid.read_samples(frd_path)
+                except Exception as exc:
+                    setup_provenance["local_error"] = str(exc)
 
     return {
         **setup_provenance,

@@ -42,6 +42,38 @@ To reproduce the [four local solves](local.json), use the environment below
 and run the probe with `--mesh` first, then `--solve` in an empty directory.
 The probe reads the archived thick-plate results directly.
 
+## When does the standard study refine locally?
+
+By default, `cae.mesh_convergence` reserves no extra budget beyond six solves.
+For an unresolved peak it checks the last three global grids. It needs reliable
+quadratic tetrahedra, a consistent peak region, supported loads and enough
+budget for two local solves. Each local mesh is capped at 30,000 tetrahedra.
+Set `auto_local: false` to run only the requested global grids.
+
+The tool refines a sphere around the finest global peak and checks that the
+local corner density increased. It compares the maximum with three fixed
+interior points along an inward line. A moving maximum can follow one
+unambiguous straight concave CAD edge inside the sphere. The line stays fixed.
+
+| 6 mm plate | Local peak (MPa) | Peak change | Largest absolute change on the line | Local assessment |
+|---|---|---|---|---|
+| Sharp | 74.87 to 97.75 | +30.56% | 4.24% | Suspected singularity |
+| Rounded | 52.72 to 52.81 | +0.17% | 0.35% | Stable hotspot candidate |
+
+These screening rules require all three nearby changes to stay within 5%.
+An edge peak must grow by at least 15% and exceed the finest global peak.
+An unflagged peak must stay within 5% of both the first local and finest
+global peaks. Other patterns remain unresolved. These are heuristic thresholds.
+
+The [recorded studies](automatic.json) used three global and two local solves
+each. The sharp study initially stopped when the peak moved 3.25 mm. We
+reran it after adding edge identification and kept the earlier rounded
+study, which used point matching. Both global diagnoses remain inconclusive.
+Read `local_probe` for the local assessment. Only the global grids enter the GCI.
+
+Run `python /path/to/run.py --solve --automatic` in the environment below
+to repeat the automatic studies. The older modes disable local follow-up.
+
 ## How to read the report
 
 Run `cae.mesh_convergence` with `max_von_mises_stress`. The tool tracks the

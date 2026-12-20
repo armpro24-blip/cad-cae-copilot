@@ -2,6 +2,7 @@
 
 Configure AIENG_CCX_CMD if ccx is not on PATH. Use --mesh for a solver-free
 preflight. Append --thick to either mode for the 6 mm follow-up (thick.json).
+Use --solve --automatic for the thick plates with production local decisions.
 Compare equal-depth edge cuts
 under axial tension. A 270-degree material corner should concentrate singular
 stress; a semicircle has finite root radius. Neither predicts a numeric peak.
@@ -68,14 +69,14 @@ def prepare(settings, cut, thickness, force_n):
     return project["id"], path, package
 
 
-def study(settings, project_id, package, sizes, force_n):
+def study(settings, project_id, package, sizes, force_n, *, automatic=False):
     from app.mesh_convergence_runner import run_mesh_convergence
 
     attempts = []
     launch = sim._run_calculix
 
     def checked_launch(inp, *args, **kwargs):
-        assert len(attempts) < 3, "launch cap including retries"
+        assert len(attempts) < (5 if automatic else 3), "launch cap including retries"
         deck = inp.read_text()
         assert "69000, 0.33" in deck and "BASE, 1, 3, 0.0" in deck
         nodes, tets, sets = parse_mesh(deck)
@@ -95,7 +96,8 @@ def study(settings, project_id, package, sizes, force_n):
 
     sim._run_calculix = checked_launch
     try:
-        report = run_mesh_convergence(settings, project_id, mesh_sizes=sizes, metrics=[METRIC])
+        options = {} if automatic else {"auto_local": False}
+        report = run_mesh_convergence(settings, project_id, mesh_sizes=sizes, metrics=[METRIC], **options)
     finally:
         sim._run_calculix = launch
     rows = []
@@ -114,18 +116,24 @@ def study(settings, project_id, package, sizes, force_n):
     with ZipFile(package) as archive:
         saved = json.loads(archive.read(report["artifact_path"]))
         assert saved["stress_diagnosis"] == report["stress_diagnosis"]
-    return dict(attempts=attempts, solves=rows, overall_verdict=report["overall_verdict"],
+        if automatic:
+            assert saved["local_probe"] == report["local_probe"]
+            assert report["stress_diagnosis"]["withhold_reinforcement"] is True
+            assert len(analysis["levels"]) == 3
+    extra = {"local_probe": report["local_probe"]} if automatic else {}
+    return dict(**extra, attempts=attempts, solves=rows, overall_verdict=report["overall_verdict"],
                 convergence={k: analysis.get(k) for k in (
                     "verdict", "asymptotic_range", "non_monotonic", "gci_fine_percent")},
                 stress_diagnosis=report.get("stress_diagnosis"))
 
 
 def main():
-    thick = sys.argv[2:] == ["--thick"]
-    output = Path("thick.json" if thick else "result.json")
+    automatic = sys.argv[2:] == ["--automatic"]
+    thick = automatic or sys.argv[2:] == ["--thick"]
+    output = Path("automatic.json" if automatic else "thick.json" if thick else "result.json")
     if (not __debug__ or sys.argv[1:2] not in (["--mesh"], ["--solve"])
             or (sys.argv[2:] and not thick) or os.path.lexists(output)):
-        raise SystemExit("Use (--mesh | --solve) [--thick] in an empty directory with assertions enabled")
+        raise SystemExit("Use (--mesh | --solve) [--thick | --automatic] in an empty directory with assertions enabled")
     thickness, sizes = (6, [3.8, 2.9, 1.55]) if thick else (1.2, [2.45, 1.52, 0.9])
     force_n = 10 * 22 * thickness  # 10 MPa gross axial stress
     results = {}
@@ -147,7 +155,7 @@ def main():
                             assert ratio is None or ratio >= MIN_RECOMMENDED_REFINEMENT_RATIO
                         previous = len(tets)
             else:
-                results[cut] = study(settings, project_id, package, sizes, force_n)
+                results[cut] = study(settings, project_id, package, sizes, force_n, automatic=automatic)
     if results:
         with output.open("x", encoding="utf-8") as out:
             json.dump(results, out, indent=2, allow_nan=False)

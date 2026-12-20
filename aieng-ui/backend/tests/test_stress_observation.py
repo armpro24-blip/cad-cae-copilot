@@ -61,11 +61,11 @@ def test_solve_observation(tmp_path, monkeypatch, case, causes):
         path.write_text(_frd(case))
         return 0, "", path, None
 
-    def samples(path, spacing):
+    def samples(path, spacing, location, size):
         assert path.read_bytes() == b"STEP"
         if case == "no_step_reader":
             raise ImportError
-        return [(0, 0, 9)] if case == "corner" else []
+        return ([(0, 0, 9)] if case == "corner" else []), {}
 
     mesh = tmp_path / "mesh.inp"
     mesh.write_text(MESH)
@@ -77,7 +77,7 @@ def test_solve_observation(tmp_path, monkeypatch, case, causes):
     monkeypatch.setattr(runner, "_mesh_with_gmsh", lambda *a, **kw: mesh)
     monkeypatch.setattr(runner, "_build_nsets", lambda *a, **kw: nsets)
     monkeypatch.setattr(runner, "_run_calculix_with_crash_retry", solve)
-    monkeypatch.setattr(stress_peak_check, "concave_edge_samples", samples)
+    monkeypatch.setattr(stress_peak_check, "concave_edge_evidence", samples)
 
     options = {} if case == "default" else {"inspect_stress_peak": True}
     result = runner.solve_package_static(package, **options)
