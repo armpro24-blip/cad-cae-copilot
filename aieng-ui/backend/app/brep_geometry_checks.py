@@ -263,35 +263,20 @@ def _cylindrical_faces(shape):
 
 
 def _planar_faces(shape):
+    from OCP.TopAbs import TopAbs_REVERSED
+
     faces = []
-    shape_center = None
-    shape_bbox = _bbox_of(shape)
-    if shape_bbox:
-        shape_center = [(shape_bbox[i] + shape_bbox[i + 3]) / 2.0 for i in range(3)]
     exp = OCP["TopExp_Explorer"](shape, OCP["TopAbs_FACE"])
     while exp.More():
         face = _cast_face(exp.Current())
         surf = _surface_of(face)
         adaptor = OCP["GeomAdaptor_Surface"](surf)
         if adaptor.GetType() == OCP["GeomAbs_Plane"]:
-            try:
-                pl = adaptor.Plane()
-                ax = pl.Axis()
-                normal = [ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()]
-                nn = _vec_norm(normal)
-                if nn > 0:
-                    normal = [n / nn for n in normal]
-                # Face center from bbox so we can orient the normal outward.
-                face_bbox = _bbox_of(face)
-                face_center = [(face_bbox[i] + face_bbox[i + 3]) / 2.0 for i in range(3)] if face_bbox else [0, 0, 0]
-                if shape_center is not None:
-                    to_face = _vec_sub(face_center, shape_center)
-                    if _vec_dot(to_face, normal) < 0:
-                        normal = [-n for n in normal]
-                d = _vec_dot(normal, face_center)
-                faces.append({"face": face, "normal": normal, "d": d, "center": face_center})
-            except Exception:
-                pass
+            plane = adaptor.Plane()
+            normal = plane.Axis().Direction()
+            if face.Orientation() == TopAbs_REVERSED:
+                normal.Reverse()
+            faces.append((face, plane.Location(), normal))
         exp.Next()
     return faces
 
@@ -391,7 +376,28 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
     }
 
 
+def _overlap_after_translation(face_a, face_b, normal, gap):
+    from OCP.gp import gp_Trsf, gp_Vec
+    from OCP.TopLoc import TopLoc_Location
+
+    # Intersect the actual trims, including holes. Edge contact has no area.
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(normal).Multiplied(gap))
+    moved = face_a.Moved(TopLoc_Location(shift))
+    op = OCP["BRepAlgoAPI_Common"](moved, face_b)
+    if not op.IsDone() or (hasattr(op, "HasErrors") and op.HasErrors()):
+        raise RuntimeError("face intersection failed")
+    props = OCP["GProp_GProps"]()
+    try:
+        OCP["BRepGProp"].SurfaceProperties_s(op.Shape(), props)
+    except AttributeError:
+        OCP["BRepGProp"].SurfaceProperties(op.Shape(), props)
+    return props.Mass() > 0
+
+
 def _check_faces_flush(solid_a, solid_b, tol_dist):
+    from OCP.gp import gp_Vec
+
     planes_a = _planar_faces(solid_a)
     planes_b = _planar_faces(solid_b)
     if not planes_a or not planes_b:
@@ -402,22 +408,20 @@ def _check_faces_flush(solid_a, solid_b, tol_dist):
             "expected": {"max_plane_distance_mm": tol_dist},
         }
     best = None
-    for pa in planes_a:
-        for pb in planes_b:
-            # Flush faces face each other: normals are approximately opposite.
-            dot = _vec_dot(pa["normal"], pb["normal"])
-            if dot > -0.98:
+    for face_a, origin_a, normal_a in planes_a:
+        for face_b, origin_b, normal_b in planes_b:
+            # Only opposing parallel planes have a constant gap.
+            if not normal_a.IsOpposite(normal_b, 1e-10):
                 continue
-            # Point on plane A: p = normal_a * d_a. Distance to plane B:
-            # |normal_b . p - d_b|.
-            p_on_a = [pa["normal"][i] * pa["d"] for i in range(3)]
-            dist = abs(_vec_dot(pb["normal"], p_on_a) - pb["d"])
-            if best is None or dist < best["distance"]:
-                best = {"distance": dist, "angle": _axis_angle(pa["normal"], pb["normal"])}
+            gap = gp_Vec(origin_a, origin_b).Dot(gp_Vec(normal_a))
+            if gap < -1e-9 or (best and abs(gap) >= best["distance"]):
+                continue
+            if _overlap_after_translation(face_a, face_b, normal_a, gap):
+                best = {"distance": abs(gap), "angle": math.degrees(math.pi - normal_a.Angle(normal_b))}
     if best is None:
         return {
             "status": "unknown",
-            "detail": "no pair of facing planar faces found",
+            "detail": "no facing parallel planar faces with overlapping area found",
             "measured": None,
             "expected": {"max_plane_distance_mm": tol_dist},
         }
