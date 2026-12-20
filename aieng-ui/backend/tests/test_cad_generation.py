@@ -2389,14 +2389,21 @@ def test_cylinder_face_carries_axis_for_mate_predicates(tmp_path: Path) -> None:
 def test_topology_extracts_edges_resolvable_in_brep_graph(tmp_path: Path) -> None:
     # #287: topology now carries B-Rep edges (deduped, with adjacent faces) so
     # @edge: pointers resolve and explicit face-adjacency relations exist.
-    pytest.importorskip("build123d")
+    b3d = pytest.importorskip("build123d")
     from app.brep_graph import build_brep_graph_from_topology
     from app.cad_generation import _execute_build123d_code
 
-    _s, _st, _g, topo, _mesh_meta = _execute_build123d_code("from build123d import *\nresult = Box(10, 10, 10)\n")
+    _s, _st, _g, topo, _mesh_meta = _execute_build123d_code("from build123d import *\nresult = Box(10.1234, 9, 8)\n")
     raw_edges = [e for e in topo["entities"] if e.get("type") == "edge"]
     assert len(raw_edges) == 12, "a box has 12 edges"  # deduped, not 24 (per-face)
     assert all(len(e.get("adjacent_faces", [])) == 2 for e in raw_edges)  # each shared by 2 faces
+    # Keep the first incidence's direction and full output precision, not the
+    # sorted endpoints and coarser rounding of the deduplication signature.
+    first_edges = dict.fromkeys(edge for face in b3d.Box(10.1234, 9, 8).faces() for edge in face.edges())
+    for row, edge in zip(raw_edges, first_edges, strict=True):
+        assert row["start"] == [round(v, 4) for v in edge @ 0]
+        assert row["end"] == [round(v, 4) for v in edge @ 1]
+        assert row["length"] == round(edge.length, 4)
 
     out = build_brep_graph_from_topology(topo, feature_graph={})
     edges = out["brep_graph"]["entities"]["edges"]

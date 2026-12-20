@@ -1458,35 +1458,30 @@ def _face_entity(face, fid, body_id):
     return data
 
 
-def _edge_signature(edge):
-    \"\"\"Stable geometric key so an edge shared by two faces dedupes to one entity.\"\"\"
+def _sample_edge(edge):
+    \"\"\"Return the geometric key and unrounded measurements in traversal order.\"\"\"
     try:
         p0, p1, pm = edge @ 0, edge @ 1, edge @ 0.5
+        length = edge.length
 
         def _r(v):
             return (round(v.X, 3), round(v.Y, 3), round(v.Z, 3))
 
-        return (tuple(sorted((_r(p0), _r(p1)))), _r(pm), round(edge.length, 3))
+        sig = (tuple(sorted((_r(p0), _r(p1)))), _r(pm), round(length, 3))
+        return sig, p0, p1, length
     except Exception:
         return None
 
 
-def _edge_entity(edge, eid, body_id):
+def _edge_entity(edge, eid, body_id, p0, p1, length):
     data = {"id": eid, "type": "edge", "body_id": body_id}
     try:
         data["bounding_box"] = _bbox_list(edge.bounding_box())
     except Exception:
         pass
-    try:
-        data["length"] = round(edge.length, 4)
-    except Exception:
-        pass
-    try:
-        p0, p1 = edge @ 0, edge @ 1
-        data["start"] = [round(p0.X, 4), round(p0.Y, 4), round(p0.Z, 4)]
-        data["end"] = [round(p1.X, 4), round(p1.Y, 4), round(p1.Z, 4)]
-    except Exception:
-        pass
+    data["length"] = round(length, 4)
+    data["start"] = [round(p0.X, 4), round(p0.Y, 4), round(p0.Z, 4)]
+    data["end"] = [round(p1.X, 4), round(p1.Y, 4), round(p1.Z, 4)]
     try:
         from OCP.BRepAdaptor import BRepAdaptor_Curve
         from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
@@ -1569,6 +1564,9 @@ def _extract_topology(shape):
         # what lets @edge:* pointers resolve and drives face_has_edge /
         # face_adjacent_face relations in the brep graph (#287).
         edge_index = {}  # signature -> {"entity": {...}, "faces": [fid, ...]}
+        # build123d edges compare by OCCT IsSame (TShape + location, not
+        # orientation). Keep the first face's endpoint order, as before.
+        by_edge = {}
         for face in part.faces():
             face_counter += 1
             fid = f"face_{face_counter:03d}"
@@ -1578,17 +1576,21 @@ def _extract_topology(shape):
             except Exception:
                 face_edges = []
             for edge in face_edges:
-                sig = _edge_signature(edge)
-                if sig is None:
-                    continue
-                rec = edge_index.get(sig)
+                rec = by_edge.get(edge)
                 if rec is None:
-                    edge_counter += 1
-                    edge_index[sig] = {
-                        "entity": _edge_entity(edge, f"edge_{edge_counter:03d}", body_id),
-                        "faces": [fid],
-                    }
-                elif fid not in rec["faces"]:
+                    sample = _sample_edge(edge)
+                    if sample is None:
+                        continue
+                    sig, p0, p1, length = sample
+                    rec = edge_index.get(sig)
+                    if rec is None:
+                        edge_counter += 1
+                        rec = edge_index[sig] = {
+                            "entity": _edge_entity(edge, f"edge_{edge_counter:03d}", body_id, p0, p1, length),
+                            "faces": [],
+                        }
+                    by_edge[edge] = rec
+                if fid not in rec["faces"]:
                     rec["faces"].append(fid)
         for rec in edge_index.values():
             ent = rec["entity"]
