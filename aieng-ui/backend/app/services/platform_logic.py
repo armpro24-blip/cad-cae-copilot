@@ -1000,21 +1000,42 @@ def chat_orchestrator(settings: Settings, project_id: str, payload: dict[str, An
 
 
 def _resolve_frd_in_package(package_path: Path) -> str | None:
-    """Find the newest result.frd inside a .aieng package."""
-    if not package_path.exists():
-        return None
+    """Return only a usable member for extraction and package summaries."""
+    return _field_frd_source(package_path)[0]
+
+
+def _field_frd_source(package_path: Path) -> tuple[str | None, str | None]:
+    """Distinguish absent FRD data from a broken in-package metrics link."""
+    metrics = "results/computed_metrics.json"
     try:
         with zipfile.ZipFile(package_path, "r") as zf:
-            candidates = [
-                name for name in zf.namelist()
-                if name.endswith("/outputs/result.frd")
-            ]
-            if not candidates:
-                return None
-            # Pick the lexicographically last run (run_002 > run_001)
-            return sorted(candidates)[-1]
-    except zipfile.BadZipFile:
-        return None
+            names = zf.namelist()
+            doc = json.loads(zf.read(metrics)) if metrics in names else {}
+    except (FileNotFoundError, zipfile.BadZipFile):
+        return None, None
+    except ValueError:
+        return None, "Cannot read computed metrics to verify FRD provenance."
+
+    candidates = [name for name in names if name.endswith("/outputs/result.frd")]
+    source = doc.get("metrics_source") if isinstance(doc, dict) else None
+    source = source if isinstance(source, dict) else {}
+    files = source.get("source_files") or []
+    if not isinstance(files, list) or not all(isinstance(path, str) for path in files):
+        return None, "Invalid computed metrics source_files."
+    # Older exports recorded absolute solver temp files, not package links.
+    frds = {path for path in files if path.lower().endswith(".frd")}
+    linked = {path for path in frds if path.startswith("simulation/runs/")}
+    run_id = source.get("run_id")
+    if run_id and (frds or not files or source.get("tool") == "frd_parser_v1"):
+        linked.add(f"simulation/runs/{run_id}/outputs/result.frd")
+    if not linked:
+        return max(candidates, default=None), None
+    if len(linked) != 1:
+        return None, "Computed metrics reference conflicting FRD members."
+    member = linked.pop()
+    if candidates.count(member) != 1:
+        return None, "The FRD referenced by computed metrics is missing or duplicated."
+    return member, None
 
 
 def _resolve_material_yield(package_path: Path) -> float | None:

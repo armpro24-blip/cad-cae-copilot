@@ -42,6 +42,7 @@ export function useWorkbenchApp() {
   const {
     projects,
     refreshFromActivity,
+    solverRevision,
     selectedId,
     summary,
     setSummary,
@@ -446,7 +447,7 @@ export function useWorkbenchApp() {
     }
   }, [loadCases]);
 
-  const activeFieldDescriptor = hasCaeResultArtifacts ? fieldDescriptor : null;
+  const activeFieldDescriptor = hasCaeResultArtifacts && solverRevision !== null ? fieldDescriptor : null;
 
   // Fetch the descriptor for the picked field + load case. The picker offers the
   // full result-field catalog; the backend serves any of them from the FRD (or
@@ -458,10 +459,8 @@ export function useWorkbenchApp() {
   }, [selectedId, selectedCaeField, selectedLoadCaseId]);
 
   useEffect(() => {
-    if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField) {
-      setFieldDescriptor(null);
-      return;
-    }
+    setFieldDescriptor(null);
+    if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField || solverRevision === null) return;
     let cancelled = false;
     void api.getFieldDescriptor(selectedId, selectedCaeField, selectedLoadCaseId)
       .then((desc) => {
@@ -471,7 +470,7 @@ export function useWorkbenchApp() {
       })
       .catch(() => { if (!cancelled) setFieldDescriptor(null); });
     return () => { cancelled = true; };
-  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts, geometryVersion]);
+  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts, geometryVersion, solverRevision]);
 
   const copyPointerText = useCallback((text: string) => {
     if (!text.trim()) return;

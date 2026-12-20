@@ -25,7 +25,7 @@ type UseAgentActivityStreamArgs = {
   activeRunId?: string | null;
   agentBusy: boolean;
   cadGenerationProgress: CadGenerationProgress | null;
-  refreshProjects(nextSelectedId?: string | null): Promise<void>;
+  refreshProjects(nextSelectedId?: string | null, event?: AgentActivityEvent): Promise<void>;
   refreshViewerAsset(projectId: string, previewUrl?: string | null, previewFormat?: string | null): void;
   stopAutopilotPoll(): void;
   onAutopilotRunUpdate(run: AutopilotRunState): void;
@@ -270,7 +270,7 @@ export function useAgentActivityStream({
       }
 
       if ((isProjectChange || isViewerAssetChange) && event.project_id) {
-        void refreshProjectsRef.current(event.project_id);
+        void refreshProjectsRef.current(event.project_id, event);
       }
 
     };

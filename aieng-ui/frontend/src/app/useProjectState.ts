@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api";
 import type { Notice } from "../appTypes";
+import type { AgentActivityEvent } from "../appUtils";
 import type { ProjectRecord, ProjectSummary, RuntimeConfigSnapshot } from "../types";
 import { buildFallbackSummary } from "./projectSummary";
 
@@ -20,6 +21,9 @@ export function useProjectState() {
   );
 
   const revision = useRef(0);
+  // Solver evidence can change without updated_at changing. Suspend the old
+  // overlay until the latest summary establishes availability and load cases.
+  const [solverRevision, setSolverRevision] = useState<number | null>(0);
   const selectionTarget = useRef<string | null>(null);
   const refreshProjects = useCallback(async (
     nextSelectedId?: string | null,
@@ -44,7 +48,10 @@ export function useProjectState() {
     if (candidate) {
       try {
         const next = await api.getProject(candidate);
-        if (request === revision.current) setSummary(next);
+        if (request === revision.current) {
+          setSummary(next);
+          setSolverRevision(current => current ?? request);
+        }
       } catch {
         if (request !== revision.current) return;
         const project = list.find((item) => item.id === candidate) ?? null;
@@ -55,9 +62,12 @@ export function useProjectState() {
     }
   }, [selectedId]);
 
-  async function refreshFromActivity(projectId?: string | null) {
+  async function refreshFromActivity(projectId?: string | null, event?: AgentActivityEvent) {
     // An event for the previous selection must not supersede a user switch.
     if (selectionTarget.current && selectionTarget.current !== projectId) return;
+    if (event?.type === "project_changed" && event.tool === "cae.run_solver" && event.status === "completed") {
+      setSolverRevision(null);
+    }
     await refreshProjects(projectId);
   }
 
@@ -70,6 +80,7 @@ export function useProjectState() {
   return {
     projects,
     refreshFromActivity,
+    solverRevision,
     selectedId,
     summary,
     setSummary,

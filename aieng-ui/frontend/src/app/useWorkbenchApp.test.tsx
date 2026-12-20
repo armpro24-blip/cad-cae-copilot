@@ -109,6 +109,32 @@ it("refreshes only active grants on consumption and only project data on solver 
   expect(result.current.grants).toEqual([]);
 });
 
+it("reloads the selected field on every active solver completion despite unchanged metadata", async () => {
+  setup(["step-1", "step-2"]);
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.activeFieldDescriptor?.load_case_id).toBe("step-1"));
+  await act(async () => result.current.setSelectedLoadCaseId("step-2"));
+  const calls = vi.mocked(api.getFieldDescriptor).mock.calls.length;
+  await activity("project_changed", "p2");
+  await activity("tool_completed", "p1");
+  expect(api.getFieldDescriptor).toHaveBeenCalledTimes(calls);
+
+  const pending = deferred();
+  vi.mocked(api.getFieldDescriptor).mockReturnValueOnce(pending.promise);
+  await activity("project_changed", "p1");
+  expect(api.getFieldDescriptor).toHaveBeenCalledTimes(calls + 1);
+  expect(result.current.activeFieldDescriptor).toBeNull();
+
+  const next = descriptor({ load_case_id: "step-2", values: [0, 75, 100] });
+  vi.mocked(api.getFieldDescriptor).mockResolvedValueOnce(next);
+  await activity("project_changed", "p1");
+  expect(api.getFieldDescriptor).toHaveBeenCalledTimes(calls + 2);
+  expect(api.getFieldDescriptor).toHaveBeenLastCalledWith("p1", "von_mises", "step-2");
+  expect(result.current.activeFieldDescriptor).toEqual(next);
+  await act(async () => pending.resolve(descriptor({ load_case_id: "step-2" })));
+  expect(result.current.activeFieldDescriptor).toEqual(next);
+});
+
 it("does not select a project from a solver event when none is active", async () => {
   const fixture = setup();
   fixture.clearProjects();
