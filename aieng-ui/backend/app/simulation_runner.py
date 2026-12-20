@@ -14,9 +14,11 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from collections.abc import Generator
 from dataclasses import dataclass, field
@@ -3318,6 +3320,53 @@ def _solver_exception_message(exc: Exception) -> str:
     return message
 
 
+def _trace_deck_hash(deck: Path) -> str | None:
+    try:
+        with deck.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except Exception:
+        return None  # A missing or unreadable deck must not prevent launch.
+
+
+def _trace_ccx_attempt(
+    deck: Path, before: str | None, frd: Path, launcher: str,
+    outcome: subprocess.CompletedProcess[str] | Exception,
+) -> None:
+    """AIENG_CCX_TRACE=1: one local aieng_ccx_*.json per launch in system temp."""
+    try:
+        record: dict[str, Any] = {
+            "time_ns": time.time_ns(),
+            "work_id": hashlib.sha256(os.fsencode(frd.parent.absolute())).hexdigest(),
+            "launcher": Path(launcher).name,
+            "deck_sha256_before": before,
+            "deck_sha256_after": _trace_deck_hash(deck),
+            "frd_present": frd.exists(),
+        }
+        if isinstance(outcome, Exception):
+            # Exception messages (including TimeoutExpired) can contain the command.
+            record["exception"] = type(outcome).__name__
+        else:
+            record["returncode"] = outcome.returncode
+        for channel in ("stdout", "stderr"):
+            output = getattr(outcome, channel, None) or ""
+            if isinstance(output, bytes):
+                output = output.decode(errors="replace")
+            record[channel] = _solver_output_excerpt(output)
+            if len(output) > _SOLVER_DIAGNOSTIC_CHARS:
+                # Preserve the array-limit diagnostic even in the omitted middle.
+                match = re.search(r"bounadd", output, re.IGNORECASE)
+                if match:
+                    start = max(output.rfind("\n", 0, match.start()) + 1, match.start() - 200)
+                    window = output[start:start + _SOLVER_DIAGNOSTIC_CHARS]
+                    record[channel + "_bounadd"] = window.split("\n", 1)[0]
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix="aieng_ccx_", suffix=".json", delete=False,
+        ) as trace:
+            json.dump(record, trace)
+    except Exception:
+        LOGGER.warning("Could not write CalculiX attempt trace")
+
+
 def _run_calculix(
     inp_path: Path,
     work_dir: Path,
@@ -3328,22 +3377,31 @@ def _run_calculix(
     if not ccx_cmd:
         raise RuntimeError("CalculiX (ccx) not found")
 
-    result = subprocess.run(
-        [*ccx_cmd, inp_path.stem],
-        cwd=str(work_dir),
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=timeout,
-        env=_subprocess_env(),
-        # Never inherit the parent's stdin: under the MCP stdio server the
-        # parent's stdin is the JSON-RPC protocol pipe, and on Windows a child
-        # that inherits it blocks at startup and never runs (measured — same
-        # class as the CAD runner hang; see _runner_subprocess_env docs).
-        stdin=subprocess.DEVNULL,
-    )
-    log = result.stdout + "\n" + result.stderr
     frd = work_dir / f"{inp_path.stem}.frd"
+    trace = os.environ.get("AIENG_CCX_TRACE") == "1"
+    before = _trace_deck_hash(inp_path) if trace else None
+    try:
+        result = subprocess.run(
+            [*ccx_cmd, inp_path.stem],
+            cwd=str(work_dir),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            env=_subprocess_env(),
+            # Never inherit the parent's stdin: under the MCP stdio server the
+            # parent's stdin is the JSON-RPC protocol pipe, and on Windows a child
+            # that inherits it blocks at startup and never runs (measured — same
+            # class as the CAD runner hang; see _runner_subprocess_env docs).
+            stdin=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        if trace:
+            _trace_ccx_attempt(inp_path, before, frd, ccx_cmd[0], exc)
+        raise
+    if trace:
+        _trace_ccx_attempt(inp_path, before, frd, ccx_cmd[0], result)
+    log = result.stdout + "\n" + result.stderr
     return result.returncode, log, frd if frd.exists() else None
 
 
