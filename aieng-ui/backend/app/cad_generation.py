@@ -5753,7 +5753,7 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
             except (TypeError, ValueError, OverflowError):
                 max_pairs = 10
 
-        filtered = unchecked = 0
+        filtered = unchecked = reused = 0
         if total_pairs and step_bytes is not None:
             try:
                 brep_timeout = max(1, min(int(inp.get("brep_timeout", 120)), 600))
@@ -5768,11 +5768,13 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
                     topology_map=topo,
                     timeout=brep_timeout,
                     assembly_pair_limit=max_pairs,
+                    project_id=project_id,
                 )
                 brep_honesty = brep_report.get("error")
                 if not brep_honesty and "candidates" in brep_report:
                     brep_results = brep_report["results"]
                     brep_struct_targets = brep_report["targets"]
+                    reused = brep_report.get("reused_pairs", 0)
                     filtered = total_pairs - brep_report["candidates"]
                     unchecked = brep_report["candidates"] - len(brep_struct_targets)
         elif total_pairs:
@@ -5786,6 +5788,8 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
             "filtered_pairs": filtered,
             "checked_pairs": exact,
             "exact_pairs": exact,
+            "reused_pairs": reused,
+            "fresh_pairs": exact - reused,
             "unchecked_pairs": unchecked,
             "unknown_pairs": unknown,
             "capped": unchecked > 0,

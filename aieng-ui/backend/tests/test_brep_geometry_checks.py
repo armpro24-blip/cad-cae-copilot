@@ -435,13 +435,13 @@ def test_missing_ocp_returns_graceful_error(tmp_path: Path, monkeypatch: pytest.
 
 
 def _diagnose_boxes(tmp_path, monkeypatch, positions, limit=None, *, include_step=True,
-                    entities=None, brief=None, review=None):
+                    entities=None, brief=None, review=None, shapes=None):
     import zipfile
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
     from app import cad_generation as cad
 
-    boxes = [BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 10, 10, 10).Shape() for x in positions]
+    boxes = shapes or [BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 10, 10, 10).Shape() for x in positions]
     # Assembly wrapper, duplicate names, stale disjoint boxes and missing bounds
     # must not change which STEP solids are physically checked.
     if entities is None:
@@ -460,7 +460,48 @@ def _diagnose_boxes(tmp_path, monkeypatch, positions, limit=None, *, include_ste
     monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
     monkeypatch.setattr(cad, "load_cad_brief", lambda *_: brief)
     args = {} if limit is None else {"max_brep_interference_pairs": limit}
-    return cad.diagnose(None, "boxes", args)
+    return cad.diagnose(None, tmp_path.name, args)
+
+
+def test_incremental_step_sweep_matches_cold(tmp_path, monkeypatch):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
+    from OCP.TopLoc import TopLoc_Location
+    from app.brep_geometry_checks import _project_cache
+
+    block = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    plug = BRepPrimAPI_MakeBox(gp_Pnt(4, 4, 4), 2, 2, 2).Shape()
+    pocket = BRepPrimAPI_MakeBox(gp_Pnt(3, 3, 3), 4, 4, 8).Shape()
+    cut = BRepAlgoAPI_Cut(block, pocket).Shape()
+
+    def moved(x):
+        transform = gp_Trsf()
+        transform.SetTranslation(gp_Vec(x, 0, 0))
+        return block.Moved(TopLoc_Location(transform))
+
+    def sweep(first, x, limit=None):
+        return _diagnose_boxes(tmp_path, monkeypatch, [], limit, shapes=[first, plug, moved(30), moved(x)])
+
+    def check(first, x, reused, fresh, collisions, limit=None):
+        warm = sweep(first, x, limit)
+        _project_cache.cache_clear()
+        cold = sweep(first, x, limit)
+        for result, hits, misses in [(warm, reused, fresh), (cold, 0, reused + fresh)]:
+            snapshot = result["snapshot"]
+            assert snapshot["interference"]["collision_count"] == collisions
+            coverage = snapshot["brep_pair_coverage"]
+            assert coverage.pop("reused_pairs") == hits
+            assert coverage.pop("fresh_pairs") == misses
+        assert warm == cold
+
+    sweep(block, 40)
+    check(block, 40, 2, 0, 1)
+    check(cut, 40, 1, 1, 0)  # Identical outer bounds, plug now clears.
+    check(cut, 39, 1, 1, 1)  # Touch becomes penetration.
+    check(cut, 39, 1, 0, 0, limit=1)  # Deeper overlap ranks the plug first.
+    check(cut, 50, 1, 0, 0)  # Moved pair drops out of candidate set.
+    check(cut, 50, 0, 0, 0, limit=0)
 
 
 @pytest.mark.parametrize("limit,checked", [(None, 11), (10, 10), (0, 0)])
@@ -661,6 +702,7 @@ def test_late_collision_beats_touch_and_disjoint_pairs(tmp_path, monkeypatch):
     assert result["snapshot"]["brep_pair_coverage"] == {
         "leaf_parts": 6, "total_possible_pairs": 15, "filtered_pairs": 13,
         "checked_pairs": 1, "exact_pairs": 1, "unchecked_pairs": 1,
+        "fresh_pairs": 1, "reused_pairs": 0,
         "unknown_pairs": 0, "capped": True,
     }
 

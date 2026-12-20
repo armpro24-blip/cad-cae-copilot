@@ -7,16 +7,28 @@ assuming build123d is importable in the backend interpreter.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal
 
 from .process_limits import MemoryCapExceeded, run_limited
+
+
+_cache_lock = Lock()
+
+
+@lru_cache(maxsize=16)
+def _project_cache(scope: bytes) -> dict[str, float]:
+    """Keep only pair fingerprints and unrounded common volumes."""
+    return {}
 
 
 _BREP_RUNNER_TEMPLATE = r'''"""Isolated OCP runner for exact B-Rep validation targets."""
@@ -271,9 +283,36 @@ def _planar_faces(shape):
     return faces
 
 
+def _fingerprint(shape):
+    # Binary B-Rep includes placement, orientation, tolerances and internal faces.
+    try:
+        import hashlib
+        import io
+        from OCP import __version__
+        from OCP.BinTools import BinTools
+
+        stream = io.BytesIO()
+        BinTools.Write_s(shape, stream)
+        if stream.tell():
+            return hashlib.sha256(__version__.encode() + stream.getvalue()).hexdigest()
+    except Exception:
+        pass  # No reliable key: run the Boolean normally.
+    return None
+
+
 @lru_cache()
-def _check_no_interference(solid_a, solid_b):
-    op = OCP["BRepAlgoAPI_Common"](solid_a, solid_b)
+def _common_volume(solid_a, solid_b):
+    # Skipping a cached Boolean must not change later pairs' input tolerances.
+    from OCP.TopTools import TopTools_ListOfShape
+
+    args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(solid_a)
+    tools.Append(solid_b)
+    op = OCP["BRepAlgoAPI_Common"]()
+    op.SetArguments(args)
+    op.SetTools(tools)
+    op.SetNonDestructive(True)
+    op.Build()
     if not op.IsDone() or (hasattr(op, "HasErrors") and op.HasErrors()):
         raise RuntimeError("boolean intersection failed")
     common = op.Shape()
@@ -282,6 +321,10 @@ def _check_no_interference(solid_a, solid_b):
     vol = _volume_of(common)
     if not math.isfinite(vol) or vol < 0:
         raise RuntimeError("invalid intersection volume")
+    return vol
+
+
+def _interference_result(vol):
     status = "pass" if vol <= 1e-6 else "fail"
     detail = (
         f"no interference (common volume {vol:.6f} mm^3)"
@@ -307,7 +350,7 @@ def _check_clearance(a, b, lo, hi):
     # disjoint STEP bounds let us skip the common-volume test.
     x, y = a["bbox"], b["bbox"]
     if not (x and y and any(x[i+3] < y[i] or y[i+3] < x[i] for i in range(3))):
-        check = _check_no_interference(a["shape"], b["shape"])
+        check = _interference_result(_common_volume(a["shape"], b["shape"]))
         if check["status"] == "fail":
             return {"status": "fail", "detail": "clearance invalid: " + check["detail"],
                     "measured": 0.0, "expected": expected}
@@ -512,7 +555,7 @@ def _run_one(target, solids_info, topo_solids):
     shape_b = solids_info[idx_b]["shape"]
 
     if kind == "no_interference":
-        return _check_no_interference(shape_a, shape_b)
+        return _interference_result(_common_volume(shape_a, shape_b))
     if kind == "clearance_within":
         lo = target.get("min_clearance_mm")
         hi = target.get("max_clearance_mm")
@@ -538,7 +581,7 @@ def _run_one(target, solids_info, topo_solids):
 def main():
     step_path = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
-        targets, topo_solids, limit, deadline = json.load(f)
+        targets, topo_solids, limit, cached, deadline = json.load(f)
 
     try:
         ocp_solids = _load_solids(step_path)
@@ -553,6 +596,12 @@ def main():
         if len(solids_info) != len(topo_solids):
             raise SystemExit("STEP solid count differs from topology leaf count")
         targets, candidates = _assembly_targets(solids_info, limit)
+        @lru_cache(maxsize=None)
+        def fingerprint(index):
+            return _fingerprint(ocp_solids[index]) if cached is not None else None
+
+        volumes = {}
+        reused = 0
 
     results = {}
     slowest = 0.0
@@ -568,7 +617,15 @@ def main():
         try:
             if tid in results:
                 raise ValueError(f"duplicate B-Rep target id: {tid}")
-            result = _run_one(target, solids_info, topo_solids)
+            if limit is None:
+                result = _run_one(target, solids_info, topo_solids)
+            else:
+                i, j = target["part_a"], target["part_b"]
+                a, b = fingerprint(i), fingerprint(j)
+                pair_key = a + b if a and b else None
+                hit = pair_key is not None and pair_key in cached
+                vol = cached[pair_key] if hit else _common_volume(ocp_solids[i], ocp_solids[j])
+                result = _interference_result(vol)
             if limit is not None and result["status"] == "fail":
                 def label(index):
                     names = [s.get("name") for s in topo_solids
@@ -579,6 +636,10 @@ def main():
                 pair = " / ".join(label(target[key]) for key in ("part_a", "part_b"))
                 result["detail"] = f"{pair}: {result['detail']}"
             results[tid] = result
+            if limit is not None and pair_key is not None:
+                reused += int(hit)
+                if len(volumes) < 1000:
+                    volumes[pair_key] = vol
         except Exception as exc:
             results[tid] = {"status": "unknown", "detail": f"B-Rep check error: {exc}",
                             "measured": None, "expected": None}
@@ -586,7 +647,8 @@ def main():
             slowest = max(slowest, time.monotonic() - start)
 
     if limit is not None:
-        print(json.dumps({"results": results, "targets": targets, "candidates": candidates}))
+        print(json.dumps({"results": results, "targets": targets, "candidates": candidates,
+                          "volumes": volumes, "reused_pairs": reused}))
     else:
         print(json.dumps(results))
 
@@ -603,6 +665,7 @@ def run_brep_checks(
     timeout: int = 120,
     *,
     assembly_pair_limit: int | Literal["auto"] | None = None,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     """Run exact B-Rep checks on a STEP file in an isolated subprocess.
 
@@ -618,6 +681,8 @@ def run_brep_checks(
         assembly_pair_limit: automatic STEP pair budget instead of explicit
             targets. "auto" expands beyond ten to at most 128 pairs as
             time allows. Also returns selected targets and candidate count.
+        project_id: enable process-local volume reuse for automatic pairs
+            within this project. Selection and labels always use current inputs.
 
     Returns:
         Dict mapping target id -> result dict with ``status``, ``detail``,
@@ -658,8 +723,13 @@ def run_brep_checks(
         leaves = [e for e in (topology_map or {}).get("entities", [])
                   if isinstance(e, dict) and e.get("type") == "solid" and e.get("assembly") is not True]
         request = Path(tmpdir) / "request.json"
+        cached = None
+        if project_id and assembly_pair_limit:
+            scope = hashlib.sha256((_BREP_RUNNER_TEMPLATE + project_id).encode()).digest()
+            with _cache_lock:
+                cached = _project_cache(scope).copy()
         deadline = time.monotonic() + timeout
-        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit, deadline]), encoding="utf-8")
+        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit, cached, deadline]), encoding="utf-8")
         cmd = [sys.executable, str(runner_path), str(step_path), str(request)]
         try:
             proc = run_limited(
@@ -740,5 +810,11 @@ def run_brep_checks(
             }
 
         if assembly_pair_limit is not None:
+            volumes = results.pop("volumes", {})
+            if cached is not None:
+                with _cache_lock:
+                    cache = _project_cache(scope)
+                    cache.clear()
+                    cache.update(volumes)
             return results
         return {"results": results}

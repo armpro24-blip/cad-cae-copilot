@@ -10,7 +10,7 @@ HEAD_UNDERSIDE = "min_z:1"
 UPPER_SHOULDER = "max_z:1"
 
 
-def generate(step):
+def generate(step, *, liner_k_radius=803):
     """Write STEP and return requests, analytical verdicts and pair volumes."""
     # A station is a radial cell. All moving envelopes are strictly disjoint
     # across cells, strictly inside the decks and never reach another hole.
@@ -43,7 +43,7 @@ def generate(step):
         tail = [0, 0, 35, -4][i]
         head = [5000, 5000, 4990, 5000][i]
         bore = [420, 425, 415, 420][i]
-        outer = [800, 803, 798, 800][i]
+        outer = [800, liner_k_radius, 798, 800][i]
         top = [4200, 4192, 4200, 4212][i]
         parts[pin] = i, dx, [(tail, head, 0, 400), (head, 5350, 0, 700)]
         parts[sleeve] = i, 0, [(800, top, bore, outer)]
