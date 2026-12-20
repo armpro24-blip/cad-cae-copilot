@@ -45,6 +45,14 @@ The last three grids passed the convergence check. The finest peak was 11.3% hig
 
 To reproduce the follow-up in a separate empty directory, run `python -B SUITE/spacer/quadratic.py --solve` with the environment below. It reads the supplied STEP and writes `quadratic.json`.
 
+### Automatic order selection under a six-solve budget
+
+Set `auto_order: true` on `cae.mesh_convergence` to check maximum displacement alone. The tool starts with linear tetrahedra and uses actual element counts to check grid spacing. It stops on credible convergence, refines a promising series or restarts once with quadratic elements if at least three solves remain. A restart discards the linear grids from the GCI calculation. Each solve is capped at 90,000 tetrahedra. Automatic mode disables crash retries to respect the six-launch budget. The default study remains unchanged.
+
+For the [recorded run](spacer/auto_order.json), the tool received the same size menu as the quadratic follow-up: 8, 5, 3.3 and 2.1 mm. Three linear solves showed a diverging trend. The tool switched to quadratic elements and spent its last three solves at 8, 5 and 3.3 mm. The fine GCI was 32.1751%, above 5%. **It stopped without confirming convergence.** The earlier quadratic study used a fourth grid at 2.1 mm. Starting directly with quadratic elements took fewer solves on this part.
+
+To reproduce the automatic study, run `python -B SUITE/spacer/auto_order.py --solve` from an empty directory. It builds a temporary project from the frozen STEP, checks the applied load and writes `auto_order.json`. The two series use newly generated meshes. The report retains the missing mesh revision warning and material name normalization.
+
 ## What was checked
 
 - One solid inside the stock, protected interfaces and mass from STEP volume. Aluminum: 2700 kg/m³, Young's modulus 69 GPa, Poisson's ratio 0.33. Linear static analysis. The arm and link use quadratic tetrahedra, the spacer uses linear tetrahedra.

@@ -3447,6 +3447,15 @@ def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
                 raise ValueError("Cannot transfer explicit element IDs across Tet10 remeshing or reconstruction")
 
 
+def _invalid_static_order(order: int | None) -> dict[str, Any] | None:
+    if order is None or (type(order) is int and order in (1, 2)):
+        return None
+    return {
+        "solver_executed": False, "status": "bad_input", "metrics": {}, "warnings": [],
+        "error": "element_order must be the integer 1 or 2",
+    }
+
+
 def solve_package_static(
     package_path: Path,
     *,
@@ -3455,7 +3464,9 @@ def solve_package_static(
     rebind_faces: bool = False,
     baseline_package_path: Path | str | None = None,
     repair_marginal_tets: bool = False,
-    refinement_counts: tuple[int, int] | None = None,
+    refinement_counts: tuple[int | None, int] | None = None,
+    element_order: int | None = None,
+    allow_crash_retry: bool = True,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
 
@@ -3466,8 +3477,10 @@ def solve_package_static(
     FRD. Never mutates the package.
 
     Args:
+        allow_crash_retry: Disable the extra launch for strictly budgeted studies.
+        element_order: Request C3D4 (1) or C3D10 (2). None keeps the mesher default.
         refinement_counts: Optional (previous solid element count, maximum new
-            count). Refuse insufficient or over-budget refinement before solving.
+            count). Use None for the previous count to cap the first grid only.
         repair_marginal_tets: Internal sizing sweep / DOE opt-in. Refuse the
             variant if local reconstruction cannot clear positive minSJ < 0.1.
         rebind_faces: If True and the package's CAE face references are stale,
@@ -3493,6 +3506,8 @@ def solve_package_static(
     point of ``opt.doe_sizing_study`` aborted with code 201, and the sweep then
     blamed the MESH and suggested a finer one.
     """
+    if error := _invalid_static_order(element_order):
+        return error
     package_path = Path(package_path)
     tools = check_simulation_tools()
     if not tools["ready"]:
@@ -3526,6 +3541,8 @@ def solve_package_static(
             baseline_package_path=work_baseline,
             repair_marginal_tets=repair_marginal_tets,
             refinement_counts=refinement_counts,
+            element_order=element_order,
+            allow_crash_retry=allow_crash_retry,
         )
 
 
@@ -3537,9 +3554,13 @@ def _solve_package_static_normalized(
     rebind_faces: bool,
     baseline_package_path: Path | None,
     repair_marginal_tets: bool = False,
-    refinement_counts: tuple[int, int] | None = None,
+    refinement_counts: tuple[int | None, int] | None = None,
+    element_order: int | None = None,
+    allow_crash_retry: bool = True,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
+    if error := _invalid_static_order(element_order):
+        return error
     setup_raw = _read_member(package_path, "simulation/setup.yaml")
     setup = yaml.safe_load(setup_raw) if setup_raw else None
     if not setup:
@@ -3639,9 +3660,16 @@ def _solve_package_static_normalized(
         patch = _SizingPatch() if repair_marginal_tets else None
         solve_mesh = _SolveMesh(topology, cae_mapping)
         try:
-            mesh_inp = _mesh_with_gmsh(step_path, work, size, sizing_patch=patch, solve_mesh=solve_mesh)
+            options = {} if element_order is None else {"element_order": element_order}
+            mesh_inp = _mesh_with_gmsh(
+                step_path, work, size, sizing_patch=patch, solve_mesh=solve_mesh, **options
+            )
             nodes = _parse_inp_nodes(mesh_inp)
             elements = _parse_inp_elements(mesh_inp)
+            types = {element["type"] for element in elements}
+            actual_order = 1 if types == {"C3D4"} else 2 if types == {"C3D10"} else None
+            if actual_order is None or (element_order is not None and actual_order != element_order):
+                raise ValueError(f"Expected C3D4 (1) or C3D10 (2) for order {element_order}, got {sorted(types)}")
             # The REALIZED mesh size, which a convergence study needs: Gmsh
             # does not deliver the requested size on thin or curved features.
             element_count = len(elements)
@@ -3687,9 +3715,13 @@ def _solve_package_static_normalized(
             )
             deck_inp = work / "aieng_run.inp"
             deck_inp.write_text(deck_text)
-            returncode, solver_log, frd_path, solver_retry = _run_calculix_with_crash_retry(
-                deck_inp, work, timeout=timeout
-            )
+            if allow_crash_retry:
+                returncode, solver_log, frd_path, solver_retry = _run_calculix_with_crash_retry(
+                    deck_inp, work, timeout=timeout
+                )
+            else:
+                returncode, solver_log, frd_path = _run_calculix(deck_inp, work, timeout=timeout)
+                solver_retry = None
         except InvertedElementsError as exc:
             return {
                 **setup_provenance,
@@ -3743,6 +3775,7 @@ def _solve_package_static_normalized(
         "mesh_size_mm": size,
         "node_count": len(nodes),
         "element_count": element_count,
+        "element_order": actual_order,
     }
 
 

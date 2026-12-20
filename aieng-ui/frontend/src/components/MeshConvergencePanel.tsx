@@ -39,7 +39,8 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
   const refineDraft = useMemo(() => (report ? meshConvergenceRefineDraft(report) : null), [report]);
   const allConverged = report?.overall_verdict === "converged";
 
-  if (!isMeshConvergenceReportMeaningful(report)) return null;
+  if (!report || !isMeshConvergenceReportMeaningful(report)) return null;
+  const autoOrder = report.auto_order === true;
 
   return (
     <PanelShell
@@ -48,10 +49,18 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
       icon={<Grid3x3 className="h-4 w-4" aria-hidden="true" />}
       status={
         <span className={allConverged ? "mesh-convergence-ok" : "mesh-convergence-caution"}>
-          {meshConvergenceSummary(report!)}
+          {meshConvergenceSummary(report)}
         </span>
       }
     >
+      {autoOrder && (
+        <div className="mesh-convergence-foot">
+          {report.solves?.length ? (
+            <div>Element orders tried: {report.solves.map((solve) => solve.element_order).join(" → ")}</div>
+          ) : null}
+          <div>{report.next_step}</div>
+        </div>
+      )}
       {refineDraft && !allConverged ? (
         <div className="insp-panel-actions">
           <button
@@ -77,7 +86,7 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
                   GCI fine % <InfoTip text={glossaryText("gci")} label="What is GCI?" />
                 </span>
               </th>
-              <th>Order</th>
+              <th>{autoOrder ? "Apparent order" : "Order"}</th>
               <th>Extrapolated</th>
               <th>Change %</th>
               <th>Grids</th>

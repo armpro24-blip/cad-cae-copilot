@@ -13,7 +13,7 @@ export type MeshConvergenceRow = {
 
 export function isMeshConvergenceReportMeaningful(report: MeshConvergenceReport | null | undefined): boolean {
   if (!report) return false;
-  return (report.solved_count ?? 0) >= 2;
+  return report.auto_order === true || (report.solved_count ?? 0) >= 2;
 }
 
 export function meshConvergenceRows(report: MeshConvergenceReport): MeshConvergenceRow[] {
@@ -35,6 +35,7 @@ export function meshConvergenceRow(metric: string, item: MeshConvergenceMetricRe
 }
 
 export function meshConvergenceRefineDraft(report: MeshConvergenceReport): string | null {
+  if (report.auto_order === true) return null;
   const sizes = report.mesh_sizes ?? [];
   if (sizes.length === 0) return null;
   const finest = Math.min(...sizes);
@@ -48,8 +49,10 @@ export function meshConvergenceSummary(report: MeshConvergenceReport): string {
     case "converged":
       return "Mesh-converged within the GCI threshold";
     case "not_converged":
+      if (report.auto_order === true) return "Not yet mesh-converged";
       return "Not yet mesh-converged — consider a finer mesh";
     case "indeterminate":
+      if (report.auto_order === true) return "Indeterminate";
       return "Indeterminate — add finer meshes or check metric monotonicity";
     case "no_solves":
       return "No successful solves";

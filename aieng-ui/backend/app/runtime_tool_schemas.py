@@ -241,6 +241,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "auto_order": {
+                "type": "boolean",
+                "default": False,
+                "description": "Displacement only. Use 3 to 6 mesh sizes. Start linear and decide whether to refine, stop or restart quadratic. At most 6 solves total and 90000 tetrahedra per solve.",
+            },
             "mesh_sizes": {
                 "type": "array",
                 "items": {"type": "number"},
@@ -249,7 +254,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "metrics": {
                 "type": "array",
                 "items": {"type": "string", "enum": ["max_von_mises_stress", "max_displacement"]},
-                "description": "Metrics to assess (default both).",
+                "description": "Metrics to assess (default both, max_displacement only with auto_order).",
             },
             "safety_factor": {"type": "number", "description": "GCI factor of safety (default 1.25, per ASME V&V-20 for >=3 grids)."},
             "converged_gci_percent": {"type": "number", "description": "Finest-grid GCI threshold (%) for the converged verdict (default 5)."},
@@ -261,7 +266,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "geometry at each mesh size and report, per metric, the apparent order of "
             "convergence, the Richardson-extrapolated mesh-independent value, and the Grid "
             "Convergence Index (ASME V&V-20 discretization uncertainty) with a converged / "
-            "not-converged verdict. Read-only on the package (mutates nothing); runs one "
+            "not-converged verdict. Saves a report in the package. By default, runs one "
             "solver execution per mesh size. The GCI is discretization uncertainty for these "
             "metrics on this geometry only - not model validity or certification."
         ),

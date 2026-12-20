@@ -4389,8 +4389,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         """Solve the project's current static geometry at several mesh sizes and report,
         per metric, the apparent order of convergence, the Richardson-extrapolated
         mesh-independent value, and the Grid Convergence Index (ASME V&V-20) with a
-        converged / not-converged verdict. Read-only on the package; runs one solve per
-        mesh size."""
+        converged / not-converged verdict. Save a study report without changing geometry or setup."""
         from ..mesh_convergence_runner import run_mesh_convergence
 
         pid = str(inp.get("project_id") or "").strip()
@@ -4412,11 +4411,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"status": "error", "code": "bad_input",
                     "message": "mesh_sizes must be a non-empty array of element sizes (mm); "
                                "omit it only when a mesh exists, whose size then becomes the finest level"}
+        if inp.get("auto_order") is True:
+            for name in ("safety_factor", "converged_gci_percent", "timeout"):
+                if name in inp and type(inp[name]) not in ((int,) if name == "timeout" else (int, float)):
+                    return {"status": "error", "code": "bad_input", "message": f"Invalid {name}"}
         try:
             report = run_mesh_convergence(
                 active_settings,
                 pid,
                 mesh_sizes=sizes,
+                auto_order=inp.get("auto_order", False),
                 metrics=inp.get("metrics"),
                 safety_factor=float(inp.get("safety_factor", 1.25)),
                 converged_gci_percent=float(inp.get("converged_gci_percent", 5.0)),
@@ -4617,9 +4621,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "and reports, per metric, the apparent order of convergence, the "
             "Richardson-extrapolated mesh-independent value, and the Grid Convergence Index "
             "(ASME V&V-20 discretization uncertainty) with a converged / not-converged "
-            "verdict + asymptotic-range check. Read-only on the package (mutates nothing); "
-            "runs ONE solver execution per mesh size, so it is approval-gated as one "
-            "operation. The GCI is discretization uncertainty for these metrics on this "
+            "verdict + asymptotic-range check. Saves a report in the package. Default: one "
+            "solve per size. Set auto_order=true for displacement alone: start with linear "
+            "tetrahedra, refine, stop or restart with quadratic tetrahedra, up to six solves "
+            "total. The GCI is discretization uncertainty for these metrics on this "
             "geometry only — not model validity or certification."
         ),
         input_schema=_schema("cae.mesh_convergence"),

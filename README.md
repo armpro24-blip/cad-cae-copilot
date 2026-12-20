@@ -368,7 +368,9 @@ AI-suggested change here is checked and explainable, not just rendered:
   tetrahedra (C3D10; linear tets under-predicted bending stress ~2× in
   calibration), and every mesh carries a measured `accuracy` verdict
   (reliable / marginal / unreliable) plus an optional GCI/Richardson
-  convergence study (`cae.mesh_convergence`).
+  convergence study (`cae.mesh_convergence`). For displacement, set
+  `auto_order: true` to let the tool refine, switch element order or stop
+  within six solves. [See the spacer trial](scripts/bench/agent_ab/step_handover/blind_suite/README.md#automatic-order-selection-under-a-six-solve-budget).
 - **Surrogate error-band discipline** — a surrogate-predicted number is never shown
   without its uncertainty band + a leave-one-out validation error.
 - **Consistency-gated agency** — low cross-sample agreement on an LLM-judged step

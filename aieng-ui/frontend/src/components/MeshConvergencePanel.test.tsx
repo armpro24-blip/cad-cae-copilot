@@ -49,4 +49,30 @@ describe("MeshConvergencePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finer mesh" }));
     expect(onUseInChat).toHaveBeenCalledWith("/simulate mesh_size_mm=0.125");
   });
+
+  it.each(["not_converged", "indeterminate"])("shows automatic order guidance for %s", (verdict) => {
+    const report: MeshConvergenceReport = {
+      ...makeReport(verdict),
+      auto_order: true,
+      solves: [
+        { size: 1, element_order: 1 },
+        { size: 0.5, element_order: 1 },
+        { size: 0.5, element_order: 2 },
+      ],
+      next_step: "Review the solver budget.",
+    };
+    render(<MeshConvergencePanel report={report} onUseInChat={vi.fn()} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText("Element orders tried: 1 → 1 → 2")).toBeTruthy();
+    expect(screen.getByText("Apparent order")).toBeTruthy();
+    expect(screen.getByText(report.next_step!)).toBeTruthy();
+    expect(screen.queryByText(/finer mesh/i)).toBeNull();
+  });
+
+  it("shows automatic guidance even without successful solves", () => {
+    const report = { auto_order: true, solved_count: 0, overall_verdict: "no_solves", next_step: "Check setup." };
+    render(<MeshConvergencePanel report={report} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText(report.next_step)).toBeTruthy();
+  });
 });

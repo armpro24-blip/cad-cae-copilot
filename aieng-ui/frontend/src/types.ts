@@ -1597,10 +1597,12 @@ export type MeshConvergenceReport = {
   status?: string;
   tool?: string;
   project_id?: string;
+  auto_order?: boolean;
   mesh_sizes?: number[];
   solved_count?: number;
   solves?: Array<{
     size: number;
+    element_order?: 1 | 2;
     metrics?: Record<string, number | null>;
     solver_executed?: boolean;
     solve_status?: string;
