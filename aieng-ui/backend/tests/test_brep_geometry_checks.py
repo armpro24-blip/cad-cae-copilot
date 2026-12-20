@@ -314,6 +314,80 @@ def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
         assert results[name]["measured"]["plane_distance_mm"] == distance
 
 
+def test_selected_flush_planes(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
+    from OCP.gp import gp_Pnt
+
+    boxes = [
+        BRepPrimAPI_MakeBox(gp_Pnt(x, y, 0), 10, 10, 10).Shape()
+        for x, y in [(0, 0), (9.5, 0), (10, 30), (10, 0)]
+    ]
+    # A flat at x=10 is not a max_x face when a dome reaches x=12.
+    dome = BRepPrimAPI_MakeSphere(gp_Pnt(10, 5, 5), 2).Shape()
+    capped = BRepAlgoAPI_Fuse(boxes[0], dome).Shape()
+    step = _make_compound_step(tmp_path, *boxes, capped)
+    base = dict(kind="faces_flush_within", part_a=0, part_b=3, tolerance_mm=0.1)
+    seat = dict(base, face_a="max_x", face_b="min_x")
+    targets = [
+        dict(seat, id="contact"),
+        dict(seat, id="penetration", part_b=1),
+        dict(seat, id="boundary", part_b=1, tolerance_mm=0.5),
+        dict(seat, id="lateral", part_b=2),
+        dict(base, id="aligned", face_a="min_y", face_b="min_y"),
+        dict(base, id="separate", part_b=2, face_a="max_y", face_b="max_y"),
+        dict(base, id="coplanar", part_b=2, face_a="max_z", face_b="max_z"),
+        dict(base, id="legacy"),
+    ]
+    invalid = [
+        dict(base, face_a="max_x"), dict(base, face_b="min_x"),
+        dict(seat, face_a=None), dict(seat, face_a="side"), dict(seat, face_b="min_z"),
+        dict(seat, part_a=4), dict(seat, part_b="missing"),
+        *(dict(seat, face_a=f"max_x:{rank}") for rank in ("", "-1", "1.5", "1", "0:1")),
+        *(dict(seat, tolerance_mm=v) for v in (None, True, -1, "bad", float("inf"), float("nan"))),
+    ]
+    targets.extend(dict(t, id=f"invalid_{i}") for i, t in enumerate(invalid))
+    results = run_brep_checks(step, targets)["results"]
+    for tid in ("contact", "boundary", "aligned", "coplanar", "legacy"):
+        assert results[tid]["status"] == "pass", results[tid]
+    for tid, distance in (("penetration", 0.5), ("separate", 30)):
+        assert results[tid]["status"] == "fail", results[tid]
+        assert results[tid]["measured"] == {"plane_distance_mm": distance, "plane_angle_deg": 0}
+    for tid in ["lateral", *(f"invalid_{i}" for i in range(len(invalid)))]:
+        assert results[tid]["status"] == "unknown", (tid, results[tid])
+
+
+def test_ranked_flush_planes_through_validate_targets(tmp_path: Path, monkeypatch) -> None:
+    import zipfile
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from app import cad_generation as cad
+
+    # Two top lands at z=10 share one rank; the seat at z=6 is rank one.
+    block = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    groove = BRepPrimAPI_MakeBox(gp_Pnt(2, -1, 6), 6, 12, 5).Shape()
+    lower = BRepAlgoAPI_Cut(block, groove).Shape()
+    upper = BRepPrimAPI_MakeBox(gp_Pnt(3, 0, 5), 4, 10, 8).Shape()
+    notch = BRepPrimAPI_MakeBox(gp_Pnt(2, -1, 4), 3, 12, 2).Shape()
+    upper = BRepAlgoAPI_Cut(upper, notch).Shape()
+    package = tmp_path / "seat.aieng"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps({"entities": [{"type": "solid"}] * 2}))
+        archive.write(_make_compound_step(tmp_path, lower, upper), "geometry/generated.step")
+    monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
+    seat = dict(kind="faces_flush_within", part_a=0, part_b=1, tolerance_mm=0,
+                face_a="max_z:1", face_b="min_z:1")
+    report = cad.validate_targets(None, "seat", {"targets": [
+        seat, dict(seat, face_b="min_z:0"), dict(seat, face_a="max_z"),
+    ]})
+    aligned, penetration, ambiguous = report["targets"]
+    assert aligned["status"] == "pass", aligned
+    assert penetration["status"] == "fail"
+    assert penetration["measured"]["plane_distance_mm"] == 1
+    assert ambiguous["status"] == "unknown"
+
+
 def test_faces_flush_within_detects_gap(tmp_path: Path) -> None:
     """Two boxes whose adjacent faces are parallel but separated by 0.5mm."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox

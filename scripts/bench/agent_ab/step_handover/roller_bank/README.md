@@ -1,0 +1,42 @@
+# Roller bank: 26-part assembly regression
+
+Run from the repository root with CadQuery 2.7, build123d and OCP installed:
+
+```sh
+python -IB scripts/bench/agent_ab/step_handover/roller_bank/check.py
+```
+
+The generator builds a temporary STEP and calculates reference distances and
+intersection volumes from dimensions. The check runs the B-Rep engine, not the
+entire desktop workflow.
+
+## What the blind run found
+
+The designer froze the reference before a separate reviewer ran the checker
+on the STEP and constraints. On 93560e25, the full sweep found all four
+interferences and no extra pairs. Bounds excluded 263 of 325 pairs. A budget
+of 10 checked only 10 of 62 candidates and found one interference. The other
+52 candidates were unchecked, not clear.
+
+Of 24 explicit checks, 18 matched both distance and verdict. Three aligned
+axle ends were incorrectly rejected, one rejection used the wrong distance,
+and two seats returned unknown. The checker had chosen opposing planes
+without respecting the requested faces.
+
+## How to specify the planes
+
+For `faces_flush_within`, provide both `face_a` and `face_b` on the same global
+axis. For example, `min_z` on both parts compares bottom levels. Plain
+`min_x`, `max_y`, etc. require a flat face at the solid extreme. With a rank,
+`max_z:0` selects the highest upward-facing planar level and `max_z:1` the
+next one down. A missing or ambiguous face yields unknown.
+
+The post-fix regression uses explicit geometry for eight named seats:
+`min_z:1` for the underside of an axle head and `max_z:1` for a pillar shoulder.
+These declarations come from the design, not automatic interpretation of
+feature names. Recheck ranks after geometry changes.
+
+Same-facing planes measure alignment. Opposing seats also require overlapping
+projected area. Both use absolute offset, so check interference separately.
+The radial gap equals the whole-solid minimum distance in these particular
+axle and liner pairs. This equivalence need not hold on other assemblies.
