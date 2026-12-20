@@ -10,7 +10,8 @@ HEAD_UNDERSIDE = "min_z:1"
 UPPER_SHOULDER = "max_z:1"
 
 
-def generate(step, *, liner_k_radius=803):
+def generate(step, *, liner_k_radius=803, k_offset=14, l_head=4990, l_tail=35,
+             k_top=4192, m_top=4212, s_shoulder=4394):
     """Write STEP and return requests, analytical verdicts and pair volumes."""
     # A station is a radial cell. All moving envelopes are strictly disjoint
     # across cells, strictly inside the decks and never reach another hole.
@@ -39,12 +40,12 @@ def generate(step, *, liner_k_radius=803):
         pin, sleeve, sheave, low, high = [
             s + "_" + tag for s in ("Axle", "Liner", "Drum", "RingA", "RingB")
         ]
-        dx = [0, 14, 0, -6][i]
-        tail = [0, 0, 35, -4][i]
-        head = [5000, 5000, 4990, 5000][i]
+        dx = [0, k_offset, 0, -6][i]
+        tail = [0, 0, l_tail, -4][i]
+        head = [5000, 5000, l_head, 5000][i]
         bore = [420, 425, 415, 420][i]
         outer = [800, liner_k_radius, 798, 800][i]
-        top = [4200, 4192, 4200, 4212][i]
+        top = [4200, k_top, 4200, m_top][i]
         parts[pin] = i, dx, [(tail, head, 0, 400), (head, 5350, 0, 700)]
         parts[sleeve] = i, 0, [(800, top, bore, outer)]
         parts[sheave] = i, 0, [(800, 1150, 800, 1600), (1150, 3850, 800, 1350), (3850, top, 800, 1600)]
@@ -66,7 +67,7 @@ def generate(step, *, liner_k_radius=803):
 
     for i, tag in enumerate("PQRS", 4):
         name = "Pillar_" + tag
-        z = [4400, 4400, 4400, 4394][i - 4]
+        z = [4400, 4400, 4400, s_shoulder][i - 4]
         parts[name] = i, 0, [(150, 600, 0, 300), (600, z, 0, 600), (z, 4850, 0, 300)]
         check("faces_flush_within", name, "Frame_B", 2, 4400 - z, face_a=UPPER_SHOULDER, face_b="min_z")
 

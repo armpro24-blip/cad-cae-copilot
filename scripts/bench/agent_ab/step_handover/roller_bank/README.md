@@ -10,6 +10,20 @@ The generator builds a temporary STEP and calculates reference distances and
 intersection volumes from dimensions. The check runs the B-Rep engine, not the
 entire desktop workflow.
 
+## Replay consecutive design edits
+
+Run `python -B scripts/bench/agent_ab/step_handover/roller_bank/iterate.py`
+from the repository root. The replay starts with four collisions and seven
+failed fit checks. It adjusts the roller heights, liner radius, axle alignment
+and seating dimensions over four revisions. After the third edit the collision
+count reaches zero, but an axle end still misses its seat.
+
+The replay compares every incremental sweep with a fresh sweep on the same
+STEP and checks both against the dimensions. It alternates which sweep runs
+first. The combined times add the same measured geometry generation, topology
+mapping and 24 fit checks to each sweep. They exclude agent reasoning and
+desktop overhead. The script replays fixed decisions to make runs comparable.
+
 ## How the default budget works
 
 Omit `max_brep_interference_pairs` in `cad.diagnose` for automatic checks.

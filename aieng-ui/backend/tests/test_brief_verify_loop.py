@@ -214,3 +214,51 @@ def test_diagnose_is_ready_when_the_brief_is_met(project, tmp_path) -> None:
     # blocker, and conflating the two would make `ready` unreachable for any
     # assembly.
     assert result["high_risk"] is True and result["triggers"] == ["multi_part"]
+
+
+def test_assembly_diagnosis_follows_committed_edits(project, monkeypatch) -> None:
+    pytest.importorskip("build123d")
+    _, project_id = project
+    args = {"project_id": project_id, "response_detail": "compact", "thumbnail": False}
+    code = """
+END_X = 20.0
+base = Box(10, 10, 10)
+middle = Pos(10, 0, 0) * Box(10, 10, 10)
+end = Pos(END_X, 0, 0) * Box(10, 10, 10)
+base.label = "base"
+middle.label = "middle"
+end.label = "end"
+result = Compound(children=[base, middle, end])
+"""
+    built = _tool("cad.execute_build123d", {**args, "code": code})
+    assert built["status"] == "ok", built
+    first = built["assembly_diagnosis"]
+    assert first["interference"]["status"] == "no_interference"
+    assert first["brep_pair_coverage"]["fresh_pairs"] == 2
+
+    target = _tool("cad.list_editable_parameters", {"project_id": project_id})["parameters"][0]
+    edited = _tool("cad.edit_parameter", {
+        **args, "featureId": target["featureId"], "parameterName": target["parameterName"],
+        "newValue": 19, "confirmScopeRisk": True,
+    })
+    assert edited["status"] == "ok", edited
+    changed = edited["assembly_diagnosis"]
+    assert changed["verdict"] == "needs_repair"
+    assert changed["interference"]["status"] == "collision"
+    assert changed["brep_pair_coverage"]["fresh_pairs"] == 1
+    assert changed["brep_pair_coverage"]["reused_pairs"] == 1
+
+    preview = _tool("cad.execute_build123d", {**args, "code": code, "write_files": False})
+    assert preview["status"] == "ok" and "assembly_diagnosis" not in preview
+    single = _tool("cad.execute_build123d", {**args, "code": "result = Box(10, 10, 10)"})
+    assert single["status"] == "ok" and "assembly_diagnosis" not in single
+
+    # A cached rebuild must check again, not return the original clear result.
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("diagnosis unavailable")
+
+    monkeypatch.setattr("app.cad_generation.diagnose", unavailable)
+    rebuilt = _tool("cad.execute_build123d", {**args, "code": code})
+    assert rebuilt["status"] == "ok"
+    assert rebuilt["assembly_diagnosis"]["verdict"] == "needs_repair"
+    assert rebuilt["assembly_diagnosis"]["interference"]["complete"] is False
