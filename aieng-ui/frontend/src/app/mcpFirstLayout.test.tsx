@@ -1,9 +1,10 @@
 /**
  * @vitest-environment happy-dom
  */
-import { test, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { test, expect, vi, beforeEach, afterEach } from "vitest";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { useEffect, type ReactNode } from "react";
+import { useApprovalState } from "./useApprovalState";
 
 import { api } from "../api";
 import { AppChrome } from "./AppChrome";
@@ -19,7 +20,6 @@ vi.mock("../components/common", () => ({ NoticeCenter: () => null }));
 vi.mock("../components/PointerText", () => ({
   PointerProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../components/PendingApprovals", () => ({ PendingApprovals: () => null }));
 vi.mock("../components/SessionsSidebar", () => ({
   SessionsSidebar: () => <aside data-testid="sessions-sidebar">Sidebar</aside>,
 }));
@@ -74,6 +74,9 @@ function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]
     liveSyncDetail: null,
     liveSyncLastEventAt: null,
     pendingApprovals: [],
+    grants: [],
+    grantsStale: false,
+    revokeGrant: vi.fn(),
     resolveApproval: vi.fn(),
     effectiveViewerFormat: null,
     activeFieldDescriptor: null,
@@ -111,6 +114,82 @@ function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]
     ...overrides,
   } as unknown as Parameters<typeof AppChrome>[0]["app"];
 }
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const offer = { tools: ["cae.solve", "cae.mesh"], ttl_seconds: 1800, max_calls: 8 };
+const setNotice = vi.fn();
+
+function ApprovalWorkbench() {
+  const projectId = "project 42";
+  const approvals = useApprovalState({ setNotice, projectId });
+  useEffect(() => {
+    approvals.handleAgentEvent({
+      type: "approval_requested", project_id: projectId,
+      payload: { agentic_permission_id: "perm", tool_name: "cae.solve", scope_offer: offer },
+    });
+  }, [approvals.handleAgentEvent]);
+  return <AppChrome app={createMockApp({ selectedId: projectId, ...approvals })} />;
+}
+
+test("one-click scope shows its cost and refreshes the revocable grant without a pending card", async () => {
+  const grant = { id: "g1", project_id: "project 42", tools: offer.tools, remaining_calls: 2, expires_at: Date.now() / 1000 + 1700 };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ grants: [] }))
+    .mockResolvedValueOnce(Response.json({ approved: true }))
+    .mockResolvedValueOnce(Response.json({ grants: [
+      grant, { ...grant, project_id: "other" }, { ...grant, expires_at: 1 }, { ...grant, remaining_calls: 0 },
+    ] }))
+    .mockResolvedValueOnce(new Response("offline", { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ grants: [] }));
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<ApprovalWorkbench />);
+  view.getByText("Project: project 42");
+  view.getByText("cae.solve, cae.mesh");
+  view.getByText(/Includes this call.*multiple solves/);
+  fireEvent.click(view.getByRole("button", { name: /Allow up to 3 tool calls · 30 min/ }));
+  expect(fetch).toHaveBeenCalledWith("/api/agent/agentic/permission/perm/resolve", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ approved: true, scope: { tools: offer.tools, max_calls: 3 } }),
+  }));
+  await view.findByText(/2 tool calls left/);
+  expect(fetch).toHaveBeenLastCalledWith("/api/agent/agentic/grants?project_id=project%2042", expect.anything());
+  expect(view.queryByText("Approve once")).toBeNull();
+  const revoke = view.getByRole("button", { name: /Revoke cae.solve/ });
+  fireEvent.click(revoke);
+  await waitFor(() => expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({ title: "Revoke failed" })));
+  fireEvent.click(revoke);
+  expect(fetch).toHaveBeenCalledWith("/api/agent/agentic/grants/g1/revoke", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ project_id: "project 42" }),
+  }));
+  await waitFor(() => expect(view.queryByText("Revoke")).toBeNull());
+});
+
+test("adjustment keeps the current tool and a rejected scope can still be approved once or denied", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ grants: [] }))
+    .mockResolvedValueOnce(new Response("invalid scope", { status: 400 }))
+    .mockResolvedValueOnce(new Response("retry", { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ approved: false }));
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<ApprovalWorkbench />);
+  fireEvent.click(view.getByText("Adjust tools and call limit"));
+  expect((view.getByLabelText("cae.solve") as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(view.getByLabelText("cae.mesh"));
+  fireEvent.change(view.getByLabelText("Total tool calls"), { target: { value: "8" } });
+  fireEvent.click(view.getByText(/Allow up to 8/));
+  await waitFor(() => expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({ detail: "invalid scope" })));
+  fireEvent.click(view.getByText("Approve once"));
+  await waitFor(() => expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({ detail: "retry" })));
+  fireEvent.click(view.getByText("Deny"));
+  await waitFor(() => expect(view.queryByText("Deny")).toBeNull());
+  expect(fetch.mock.calls.slice(1).map(([, init]) => JSON.parse(init.body))).toEqual([
+    { approved: true, scope: { tools: ["cae.solve"], max_calls: 8 } },
+    { approved: true }, { approved: false },
+  ]);
+});
 
 test("active workbench shell is MCP-first and does not render embedded chat", () => {
   expect(!appChrome.includes("ChatPanel")).toBe(true);

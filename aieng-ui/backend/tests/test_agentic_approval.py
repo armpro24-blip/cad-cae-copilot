@@ -7,10 +7,19 @@ agent or MCP subprocess required. See
 
 from __future__ import annotations
 
+import asyncio
+import io
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from fastapi.testclient import TestClient
 
+from app import agent_activity
 from app.agent_autopilot.agentic_approval import (
     PermissionBroker,
     build_approval_name_set,
@@ -218,3 +227,196 @@ def test_api_approval_surface_reflects_subscribers(tmp_path: Path):
         assert body == {"available": False, "subscriber_count": 0}
     finally:
         agent_activity.reset()
+
+
+PERMISSION = "/api/agent/agentic/permission"
+GRANTS = "/api/agent/agentic/grants"
+PROJECT = "a123456789ab"
+OTHER = "b123456789ab"
+SESSION = "a" * 64
+PIPELINE = "cae.run_simulation_pipeline"
+SOLVER = "cae.run_solver"
+STUDY = "cae.mesh_convergence"
+DECK = "simulation/runs/run_001/solver_input.inp"
+
+
+@pytest.fixture
+def viewer(tmp_path):
+    client = _client(tmp_path)
+    queue = agent_activity.subscribe()
+    try:
+        yield client
+    finally:
+        agent_activity.unsubscribe(queue)
+
+
+def _request(client, tool=PIPELINE, project=PROJECT, options=None, **metadata):
+    return client.post(PERMISSION, json={
+        "tool_name": tool, "project_id": project, "managed_session": SESSION,
+        "approval_deadline": time.time() + 900,
+        "input": {"project_id": project, **(options or {})}, **metadata,
+    }).json()
+
+
+def _approve(client, pid, tools, calls):
+    return client.post(f"{PERMISSION}/{pid}/resolve", json={
+        "approved": True, "scope": {"tools": tools, "max_calls": calls},
+    })
+
+
+def _grants(client, project=PROJECT):
+    return client.get(GRANTS, params={"project_id": project}).json()["grants"]
+
+
+def test_scoped_reuse_and_atomic_exhaustion(viewer):
+    pid = _request(viewer)["permission_id"]
+    event = agent_activity.recent(PROJECT, limit=1)[0]
+    assert event["payload"]["scope_offer"] == {
+        "tools": [SOLVER, PIPELINE, STUDY], "max_calls": 8, "ttl_seconds": 1800,
+    }
+    assert SESSION not in json.dumps(event)
+    assert _approve(viewer, pid, [PIPELINE, STUDY, SOLVER], 8).is_success
+    assert _approve(viewer, pid, [PIPELINE], 8).status_code == 404
+    assert viewer.get(f"{PERMISSION}/{pid}").json()["decision"]["behavior"] == "allow"
+    assert viewer.get(f"{PERMISSION}/{pid}").status_code == 404
+    grant, = _grants(viewer)
+    assert set(grant) == {"id", "project_id", "tools", "remaining_calls", "expires_at"}
+    assert grant["remaining_calls"] == 7 and grant["project_id"] == PROJECT
+    assert grant["expires_at"] == pytest.approx(time.time() + 1800, abs=2)
+    assert SESSION not in json.dumps(grant)
+    assert _request(viewer, SOLVER, options={"input_deck_path": DECK, "overwrite": False})["scoped"]
+    assert _request(viewer, STUDY, options={"mesh_sizes": [4, 2, 1]})["scoped"]
+    assert _grants(viewer)[0]["remaining_calls"] == 5
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: _request(viewer), range(10)))
+    assert sum(r.get("decision", {}).get("behavior") == "allow" for r in results) == 5
+    assert sum(r["status"] == "pending" for r in results) == 5
+    assert not _grants(viewer)
+
+
+def test_grant_boundaries_and_revoke(viewer):
+    pid = _request(viewer)["permission_id"]
+    assert _approve(viewer, pid, [PIPELINE], 2).is_success
+    grant, = _grants(viewer)
+    assert not _grants(viewer, OTHER)
+    for metadata in [
+        {"tool": STUDY}, {"project": OTHER}, {"managed_session": "b" * 64},
+        {"managed_session": None, "session_id": SESSION},
+        {"managed_session": None, "options": {"managed_session": SESSION}},
+        {"input": {"project_id": OTHER}}, {"run_id": "autopilot"},
+        {"managed_session": grant["id"]},
+    ]:
+        assert _request(viewer, **metadata)["status"] == "pending"
+    assert _grants(viewer) == [grant]
+    path = f"{GRANTS}/{grant['id']}/revoke"
+    assert viewer.post(path, json={"project_id": OTHER}).status_code == 404
+    assert viewer.post(path, json={"project_id": PROJECT}).json() == {"ok": True}
+    assert _request(viewer)["status"] == "pending"
+
+
+def test_unsafe_inputs_require_individual_approval(viewer):
+    pid = _request(viewer)["permission_id"]
+    assert _approve(viewer, pid, [PIPELINE, SOLVER, STUDY], 2).is_success
+    for tool, options in [
+        (PIPELINE, {"task_description": "use AI"}), (PIPELINE, {"code": "custom"}),
+        (PIPELINE, {"packagePath": "external"}), (PIPELINE, {"overwrite": True}),
+        (PIPELINE, {"run_id": "../run"}), (PIPELINE, {"timeout_seconds": 3601}),
+        (PIPELINE, {"runId": "run_002", "run_id": "run_001"}),
+        (SOLVER, {"input_deck_path": DECK}),
+        (SOLVER, {"input_deck_path": DECK, "overwrite": False, "run_id": "run_002"}),
+        (SOLVER, {"input_deck_path": "../deck.inp", "overwrite": False}),
+        (SOLVER, {"input_deck_path": DECK, "overwrite": False, "solver": "other"}),
+        (STUDY, {"mesh_sizes": list(range(7, 0, -1))}),
+        ("cad.restore_snapshot", {}), ("cae_run_simulation_pipeline", {}),
+    ]:
+        pid = _request(viewer, tool, options=options)["permission_id"]
+        assert "scope_offer" not in agent_activity.recent(PROJECT, limit=1)[0]["payload"]
+        assert _approve(viewer, pid, [tool], 2).status_code == 400
+    assert _grants(viewer)[0]["remaining_calls"] == 1
+
+
+def test_invalid_scope_never_resolves_or_grants(viewer):
+    pid = _request(viewer)["permission_id"]
+    valid = {"tools": [PIPELINE], "max_calls": 2}
+    for bad in [
+        *[{"scope": {**valid, "max_calls": n}} for n in (False, True, 0, 9, 2.0, "2")],
+        *[{"scope": {**valid, "tools": t}} for t in ([], PIPELINE, [SOLVER], [PIPELINE]*2, [PIPELINE, "cad.restore_snapshot"])],
+        {"scope": None}, {"scope": {**valid, "ttl_seconds": 60}},
+        {"approved": False}, {"approved": "yes"}, {"updated_input": {}}, {"project_id": OTHER},
+    ]:
+        result = viewer.post(f"{PERMISSION}/{pid}/resolve", json={"approved": True, "scope": valid, **bad})
+        assert result.status_code == 400
+    assert not _grants(viewer)
+    assert _approve(viewer, pid, [PIPELINE], 1).is_success
+    assert not _grants(viewer)
+    for approved in (True, False):
+        pid = _request(viewer)["permission_id"]
+        assert viewer.post(f"{PERMISSION}/{pid}/resolve", json={"approved": approved}).is_success
+        assert not _grants(viewer)
+
+
+def test_pending_timeout_and_grant_expiry(viewer, monkeypatch):
+    from app.agent_autopilot import agentic_approval
+
+    now = time.time()
+    monkeypatch.setattr(agentic_approval, "time", SimpleNamespace(time=lambda: now))
+    stale = _request(viewer, approval_deadline=now + 30)["permission_id"]
+    pid = _request(viewer)["permission_id"]
+    assert _approve(viewer, pid, [PIPELINE], 3).is_success
+    now += 30
+    assert _approve(viewer, stale, [PIPELINE], 8).status_code == 404
+    assert _request(viewer)["scoped"]
+    now += 1770
+    assert _request(viewer, approval_deadline=now + 900)["status"] == "pending"
+    assert not _grants(viewer)
+
+
+def test_managed_stdio_bridge_private_session_and_failed_calls(viewer, monkeypatch, tmp_path):
+    from app import mcp_server as ms, runtime
+
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path / "bridge"))
+    monkeypatch.setenv("AIENG_MCP_MANAGED_APPROVAL", "1")
+    monkeypatch.setenv("AIENG_MCP_REQUIRE_GUIDES", "0")
+    for key in ("AIENG_AGENTIC_PERMISSION_TOOL", "AIENG_MCP_BLOCK_APPROVAL_TOOLS",
+                "AIENG_AUTOPILOT_SESSION_ID", "AIENG_AUTOPILOT_RUN_ID"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(ms, "_BACKEND_URL", "http://testserver")
+    monkeypatch.setattr(ms, "_reserve_stdout_for_protocol", lambda: None)
+    monkeypatch.setattr(ms, "_preload_native_runtime", lambda: None)
+    sessions, prompts, attempts = [], [], []
+
+    def transport(req, timeout):
+        if isinstance(req, str):
+            response = viewer.get(req)
+        else:
+            data = json.loads(req.data)
+            response = viewer.post(req.full_url, json=data)
+            if req.full_url.endswith(PERMISSION):
+                sessions.append(data["managed_session"])
+                if response.json()["status"] == "pending":
+                    pid = response.json()["permission_id"]
+                    prompts.append(pid)
+                    assert _approve(viewer, pid, [PIPELINE], 3).is_success
+        return io.BytesIO(response.content)
+
+    def fail_forward(name, args):
+        attempts.append((name, args))
+        raise TimeoutError("unknown backend outcome")
+
+    def run(server, transport):
+        assert transport == "stdio"
+        for remaining in (2, 1):
+            asyncio.run(server.call_tool("cae_run_simulation_pipeline", {"project_id": PROJECT}))
+            assert _grants(viewer)[0]["remaining_calls"] == remaining
+
+    monkeypatch.setattr(ms.urllib.request, "urlopen", transport)
+    monkeypatch.setattr(ms.FastMCP, "run", run)
+    monkeypatch.setattr(ms, "_forward_to_backend", fail_forward)
+    monkeypatch.setattr(runtime, "invoke_tool", lambda *a: pytest.fail("unexpected local replay"))
+    for _ in range(2):
+        assert ms.main([]) == 0
+        assert not _grants(viewer)
+    assert len(prompts) == 2
+    assert attempts == [(PIPELINE, {"project_id": PROJECT})] * 4
+    assert sessions[0] == sessions[1] != sessions[2] == sessions[3]
+    assert all(s not in json.dumps(agent_activity.recent(PROJECT)) for s in sessions)

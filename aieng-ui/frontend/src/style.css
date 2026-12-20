@@ -11655,9 +11655,13 @@ textarea:focus,
   flex-direction: column;
   gap: 10px;
   max-width: min(420px, 90vw);
+  max-height: 55%;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .pending-approval-card {
+  flex: none;
   background: var(--surface, #1b1f27);
   border: 1px solid rgba(251, 191, 36, 0.55);
   border-radius: 10px;
@@ -11702,6 +11706,40 @@ textarea:focus,
 .pending-approval-actions {
   display: flex;
   gap: 8px;
+}
+
+.approval-scope {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.approval-scope,
+.active-grant {
+  font-size: 13px;
+}
+
+.pending-approvals summary {
+  cursor: pointer;
+}
+
+.approval-scope label,
+.pending-approval-card.active-grant {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+.approval-scope input,
+.approval-scope select {
+  width: auto;
+}
+
+.active-grant code {
+  display: block;
 }
 
 @media (prefers-reduced-motion: reduce) {

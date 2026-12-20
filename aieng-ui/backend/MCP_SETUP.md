@@ -833,6 +833,37 @@ High-risk operations such as `cad.restore_snapshot`, `cae.run_solver`,
 `requires_approval=true`; the MCP server prepends `[APPROVAL REQUIRED]` so the
 client can surface the side effect before invocation.
 
+### Approve a bounded analysis task
+
+Use the live viewer with MCP over stdio in managed approval mode.
+Start with an agreed engineering brief: project, loads,
+constraints and stopping criteria. For an eligible managed MCP request, check
+the project and listed tools on the card. Choose **Allow up to 3 tool calls**
+to cover this request and two more. Use **Adjust tools and call limit** to
+narrow the list or set a total of 1–8 calls. You can still approve the
+current request alone or deny it.
+
+The viewer can cover project-local CalculiX runs (`cae.run_solver`), simulation
+pipelines (`cae.run_simulation_pipeline`) and mesh studies
+(`cae.mesh_convergence`). The broker checks each request against the selected
+tools, project, MCP session and supported inputs. A failed operation still
+uses a call. One mesh study can launch several solves. This budget counts
+tool calls, not solver launches, elapsed compute time or money.
+
+Use a fresh run ID. For `cae.run_solver`, explicitly set `overwrite: false`
+and use `simulation/runs/<run_id>/solver_input.inp` in the project. Omitting
+the flag would allow the solver to replace results, so the viewer asks for
+individual approval instead. The pipeline also excludes overwrites and
+external AI options from reusable approval.
+
+The grant expires after 30 minutes or when the calls run out. The viewer shows
+the remaining count and **Revoke** stops future use. It does not cancel a
+running solve. A different session cannot reuse the grant. Requests outside
+scope follow normal approval rules. Keep the viewer connected. This option
+does not change headless modes, client prompts or the CAD plan agreement above.
+
+### Operating modes
+
 There are three MCP-first operating modes:
 
 1. **Workbench-managed approval mode** (recommended local viewer mode): set
