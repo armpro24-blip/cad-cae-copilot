@@ -683,6 +683,23 @@ def test_brief_clearance_without_topology_is_unverified(tmp_path, monkeypatch):
     assert "clearance" in result["blocking_issues"][0]
 
 
+def test_sweep_and_brief_share_one_runner_not_result_ids(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    from app import brep_geometry_checks as checks
+
+    with patch.object(checks, "run_limited", wraps=checks.run_limited) as run:
+        result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10, 20], 1, brief={"validation_targets": [
+            {"id": "brep_no_interference_000", "kind": "clearance_within",
+             "part_a": 0, "part_b": 1, "min_clearance_mm": 1},
+        ]})
+    run.assert_called_once()
+    snapshot = result["snapshot"]
+    assert snapshot["brief_targets"]["fail"] == 1
+    assert snapshot["interference"]["status"] == "incomplete"
+    assert snapshot["brep_pair_coverage"]["checked_pairs"] == 1
+    assert snapshot["brep_pair_coverage"]["unchecked_pairs"] == 1
+
+
 def test_reused_brief_id_cannot_overwrite_clearance_failure(tmp_path, monkeypatch):
     pair = {"id": "fit", "part_a": 0, "part_b": 1}
     result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10.2], 0, brief={"validation_targets": [

@@ -1,4 +1,4 @@
-"""Compare successive STEP checks with an uncached control for each design."""
+"""Compare successive STEP checks with separate runner calls for each design."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -10,32 +10,35 @@ def inspect(step, design, index):
     start = perf_counter()
     targets, answers, volumes = generate(step, **design)
     topo, names = topology(step)
-    fits = checks.run_brep_checks(step, targets, topo)
-    issues = []
-    for target in targets:
-        key = target["id"]
-        row = fits["results"][key]
-        assert not mismatch(row, *answers[key]), (target, row)
-        if row["status"] == "fail":
-            issues.append((target["part_a"], target["kind"], target["part_b"]))
-
     shared = perf_counter() - start
     runs = {}
-    for incremental in ((True, False) if index % 2 else (False, True)):
+    for combined in ((True, False) if index % 2 else (False, True)):
         start = perf_counter()
+        if not combined:
+            fits = checks.run_brep_checks(step, targets, topo)
+            assert not fits.get("error"), fits
         report = checks.run_brep_checks(
-            step, [], topo, assembly_pair_limit="auto",
-            project_id=str(step.parent) if incremental else None,
+            step, targets if combined else [], topo, assembly_pair_limit="auto",
+            project_id=f"{step.parent}:{combined}",
         )
         elapsed = perf_counter() - start
         assert not report.get("error"), report
         assert len(report["targets"]) == len(report["results"]) == report["candidates"]
-        runs[incremental] = report, elapsed
+        runs[combined] = report, elapsed
 
-    cold, baseline = runs[False]
+    separate, baseline = runs[False]
     warm, actual = runs[True]
-    assert not cold["reused_pairs"]
-    assert warm["targets"] == cold["targets"] and warm["results"] == cold["results"]
+    for key in ("targets", "results", "reused_pairs", "candidates"):
+        assert warm[key] == separate[key], key
+    assert warm["explicit_results"] == fits["results"]
+    issues = []
+    for target in targets:
+        key = target["id"]
+        row = warm["explicit_results"][key]
+        assert not mismatch(row, *answers[key]), (target, row)
+        if row["status"] == "fail":
+            issues.append((target["part_a"], target["kind"], target["part_b"]))
+
     clashes = set()
     for target in warm["targets"]:
         pair = tuple(sorted((names[target["part_a"]], names[target["part_b"]])))
@@ -47,7 +50,7 @@ def inspect(step, design, index):
     total = warm["candidates"]
     fresh = total - warm["reused_pairs"]
     print(index, "collisions", sorted(clashes), "fit failures", issues)
-    print(f"fresh {fresh}/{total}, sweep {actual:.3f}/{baseline:.3f}s, shared {shared:.3f}s")
+    print(f"fresh {fresh}/{total}, combined/split {actual:.3f}/{baseline:.3f}s, shared {shared:.3f}s")
     return len(clashes), len(issues), fresh, total, actual, baseline, shared
 
 
@@ -71,7 +74,7 @@ def replay(folder):
     assert rows[0][:2] == (4, 7) and rows[-1][:2] == (0, 0)
     for label, selection in [("all", rows), ("edits", rows[1:])]:
         fresh, total, actual, baseline, shared = map(sum, list(zip(*selection))[2:])
-        print(f"{label}: fresh {fresh}/{total}, sweep {actual:.3f}/{baseline:.3f}s, "
+        print(f"{label}: fresh {fresh}/{total}, combined/split {actual:.3f}/{baseline:.3f}s, "
               f"including shared work {actual+shared:.3f}/{baseline+shared:.3f}s")
 
 
