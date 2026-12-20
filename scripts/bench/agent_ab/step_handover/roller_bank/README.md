@@ -18,11 +18,13 @@ failed fit checks. It adjusts the roller heights, liner radius, axle alignment
 and seating dimensions over four revisions. After the third edit the collision
 count reaches zero, but an axle end still misses its seat.
 
-The replay compares every incremental sweep with a fresh sweep on the same
-STEP and checks both against the dimensions. It alternates which sweep runs
-first. The combined times add the same measured geometry generation, topology
-mapping and 24 fit checks to each sweep. They exclude agent reasoning and
-desktop overhead. The script replays fixed decisions to make runs comparable.
+The replay compares a single STEP load for all 24 fit checks and the
+interference sweep with separate calls on the same STEP. Both paths use
+independent incremental caches. Each revision alternates which path runs
+first and checks both against the design dimensions. The combined and split
+times include process startup. The totals add the same measured geometry
+generation and topology mapping time to both paths. They exclude agent
+reasoning and desktop overhead.
 
 ## How the default budget works
 

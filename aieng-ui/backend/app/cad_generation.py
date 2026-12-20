@@ -5775,6 +5775,12 @@ def diagnose(
     if expected_step is not None and step_bytes != expected_step:
         return {"status": "error", "code": "assembly_changed"}
 
+    brief = load_cad_brief(settings, project_id)
+    brief_targets = (brief or {}).get("validation_targets")
+    if not isinstance(brief_targets, list):
+        brief_targets = []
+    explicit_results = None
+
     # Run exact B-Rep interference checks for multi-part models (#296).
     brep_struct_targets: list[dict[str, Any]] = []
     brep_results: dict[str, Any] | None = None
@@ -5799,9 +5805,10 @@ def diagnose(
             with tempfile.TemporaryDirectory() as tmpdir:
                 step_path = Path(tmpdir) / "generated.step"
                 step_path.write_bytes(step_bytes)
+                # Standalone brief checks use 120s. Keep unlike budgets isolated.
                 brep_report = run_brep_checks(
                     step_path,
-                    [],
+                    brief_targets if brep_timeout == 120 else [],
                     topology_map=topo,
                     timeout=brep_timeout,
                     assembly_pair_limit=max_pairs,
@@ -5809,6 +5816,8 @@ def diagnose(
                 )
                 brep_honesty = brep_report.get("error")
                 if not brep_honesty and "candidates" in brep_report:
+                    if brep_timeout == 120:
+                        explicit_results = brep_report.get("explicit_results")
                     brep_results = brep_report["results"]
                     brep_struct_targets = brep_report["targets"]
                     reused = brep_report.get("reused_pairs", 0)
@@ -5846,18 +5855,20 @@ def diagnose(
         if t["kind"] == "no_interference" and t["status"] == "fail"
     ]
 
-    brief = load_cad_brief(settings, project_id)
     tv = None
     brief_results = []
     unresolved_kinds = []
-    if brief and isinstance(brief.get("validation_targets"), list) and brief["validation_targets"]:
-        tv = validate_targets(settings, project_id, {})
+    if brief_targets:
+        if explicit_results is not None:
+            tv = validate_geometry_targets(topo, fg, brief_targets, brep_results=explicit_results)
+        else:
+            tv = validate_targets(settings, project_id, {})
         brief_results = tv.get("targets") or []
         if brief_results:
             unresolved_kinds = [t.get("kind") for t in brief_results if t.get("status") == "unknown"]
         else:
             # Validation can fail before producing any per-target evidence.
-            unresolved_kinds = [t.get("kind") for t in brief["validation_targets"] if isinstance(t, dict)]
+            unresolved_kinds = [t.get("kind") for t in brief_targets if isinstance(t, dict)]
     target_fail = [t for t in brief_results if t.get("status") == "fail"]
 
     fidelity = dr.get("fidelity") or {}

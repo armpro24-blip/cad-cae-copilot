@@ -592,13 +592,24 @@ def main():
         raise SystemExit(json.dumps({"error": "STEP file contains no solids"}))
 
     solids_info = [_solid_info(s) for s in ocp_solids]
+    if limit is None:
+        print(json.dumps(_run_targets(targets, solids_info, topo_solids)))
+        return
+
+    report = _run_targets([], solids_info, topo_solids, limit, cached, deadline)
+    # Brief IDs may coincide with generated IDs. Keep evidence and budgets separate.
+    report["explicit_results"] = _run_targets(targets, solids_info, topo_solids)
+    print(json.dumps(report))
+
+
+def _run_targets(targets, solids_info, topo_solids, limit=None, cached=None, deadline=None):
     if limit is not None:
         if len(solids_info) != len(topo_solids):
             raise SystemExit("STEP solid count differs from topology leaf count")
         targets, candidates = _assembly_targets(solids_info, limit)
         @lru_cache(maxsize=None)
         def fingerprint(index):
-            return _fingerprint(ocp_solids[index]) if cached is not None else None
+            return _fingerprint(solids_info[index]["shape"]) if cached is not None else None
 
         volumes = {}
         reused = 0
@@ -624,7 +635,7 @@ def main():
                 a, b = fingerprint(i), fingerprint(j)
                 pair_key = a + b if a and b else None
                 hit = pair_key is not None and pair_key in cached
-                vol = cached[pair_key] if hit else _common_volume(ocp_solids[i], ocp_solids[j])
+                vol = cached[pair_key] if hit else _common_volume(solids_info[i]["shape"], solids_info[j]["shape"])
                 result = _interference_result(vol)
             if limit is not None and result["status"] == "fail":
                 def label(index):
@@ -647,10 +658,9 @@ def main():
             slowest = max(slowest, time.monotonic() - start)
 
     if limit is not None:
-        print(json.dumps({"results": results, "targets": targets, "candidates": candidates,
-                          "volumes": volumes, "reused_pairs": reused}))
-    else:
-        print(json.dumps(results))
+        return {"results": results, "targets": targets, "candidates": candidates,
+                "volumes": volumes, "reused_pairs": reused}
+    return results
 
 
 if __name__ == "__main__":
@@ -678,9 +688,10 @@ def run_brep_checks(
             plane inward from that side, e.g. max_z:1 for a recessed seat.
         topology_map: optional topology map used to map part names to STEP solids.
         timeout: subprocess timeout in seconds.
-        assembly_pair_limit: automatic STEP pair budget instead of explicit
+        assembly_pair_limit: automatic STEP pair budget in addition to explicit
             targets. "auto" expands beyond ten to at most 128 pairs as
-            time allows. Also returns selected targets and candidate count.
+            time allows. Returns sweep evidence in results, targets and candidates,
+            and separate explicit_results from the same isolated STEP load.
         project_id: enable process-local volume reuse for automatic pairs
             within this project. Selection and labels always use current inputs.
 
@@ -707,8 +718,6 @@ def run_brep_checks(
             "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
         )
     ]
-    if assembly_pair_limit is not None and targets:
-        raise ValueError("assembly selection cannot replace explicit targets")
     if not brep_targets and assembly_pair_limit is None:
         return {"results": {}}
 
