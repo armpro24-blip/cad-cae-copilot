@@ -5744,48 +5744,15 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
     brep_honesty: str | None = None
     brep_pair_coverage: dict[str, Any] | None = None
     if part_count >= 2:
-        # Exclude assembly container bodies (top-level wrappers marked with
-        # assembly=True). Leaf parts are what physically interact.
-        leaf_solids = [
-            (idx, s) for idx, s in enumerate(solids)
-            if s.get("assembly") is not True
-        ]
-
-        # Limit pairwise checks to avoid runaway cost on large assemblies.
+        leaf_count = sum(s.get("assembly") is not True for s in solids)
+        total_pairs = leaf_count * (leaf_count - 1) // 2
         try:
             max_pairs = max(0, int(inp.get("max_brep_interference_pairs", 10)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             max_pairs = 10
 
-        pairs: list[tuple[int, int]] = []
-        leaf_count = len(leaf_solids)
-        for i in range(leaf_count):
-            for j in range(i + 1, leaf_count):
-                if len(pairs) >= max_pairs:
-                    break
-                pairs.append((leaf_solids[i][0], leaf_solids[j][0]))
-            if len(pairs) >= max_pairs:
-                break
-
-        total_pairs = leaf_count * (leaf_count - 1) // 2
-        for k, (i, j) in enumerate(pairs):
-            name_i = str(solids[i].get("name") or solids[i].get("id") or f"solid_{i}")
-            name_j = str(solids[j].get("name") or solids[j].get("id") or f"solid_{j}")
-            brep_struct_targets.append({
-                "id": f"brep_no_interference_{k:03d}",
-                "kind": "no_interference",
-                "part_a": name_i,
-                "part_b": name_j,
-            })
-
-        brep_pair_coverage = {
-            "leaf_parts": leaf_count,
-            "total_possible_pairs": total_pairs,
-            "checked_pairs": len(pairs),
-            "capped": len(pairs) < total_pairs,
-        }
-
-        if brep_struct_targets and step_bytes is not None:
+        filtered = unchecked = 0
+        if total_pairs and step_bytes is not None:
             try:
                 brep_timeout = max(1, min(int(inp.get("brep_timeout", 120)), 600))
             except (TypeError, ValueError):
@@ -5795,14 +5762,37 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
                 step_path.write_bytes(step_bytes)
                 brep_report = run_brep_checks(
                     step_path,
-                    brep_struct_targets,
+                    [],
                     topology_map=topo,
                     timeout=brep_timeout,
+                    assembly_pair_limit=max_pairs,
                 )
-                brep_results = brep_report.get("results")
                 brep_honesty = brep_report.get("error")
-        elif brep_struct_targets and step_bytes is None:
+                if not brep_honesty and "candidates" in brep_report:
+                    brep_results = brep_report["results"]
+                    brep_struct_targets = brep_report["targets"]
+                    filtered = total_pairs - brep_report["candidates"]
+                    unchecked = brep_report["candidates"] - len(brep_struct_targets)
+        elif total_pairs:
             brep_honesty = "geometry/generated.step not found; exact B-Rep interference checks unavailable"
+
+        exact = sum(r.get("status") in ("pass", "fail") for r in (brep_results or {}).values())
+        unknown = total_pairs - filtered - exact - unchecked
+        brep_pair_coverage = {
+            "leaf_parts": leaf_count,
+            "total_possible_pairs": total_pairs,
+            "filtered_pairs": filtered,
+            "checked_pairs": exact,
+            "exact_pairs": exact,
+            "unchecked_pairs": unchecked,
+            "unknown_pairs": unknown,
+            "capped": unchecked > 0,
+        }
+        if unchecked or unknown:
+            brep_honesty = brep_honesty or (
+                f"Incomplete interference coverage: {unchecked} pair(s) beyond budget, "
+                f"{unknown} unknown"
+            )
 
     struct_targets: list[dict[str, Any]] = [
         {"kind": "no_floating_parts"},
@@ -5854,6 +5844,11 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         blocking.append(f"{len(floating)} floating part(s): {floating}")
     if broken_sym:
         blocking.append(f"broken symmetry: {broken_sym}")
+    if brep_honesty:
+        blocking.append(brep_honesty)
+    if tv and any(t.get("kind") == "no_interference" and t.get("status") == "unknown"
+                  for t in tv.get("targets", [])):
+        blocking.append("brief interference check unresolved")
     if interference_fail:
         offenders = [
             t["detail"] for t in struct["targets"]
@@ -5874,6 +5869,17 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         repair_actions.append({
             "source": "validate_targets", "issue": t.get("detail"),
             "fix": "adjust geometry (cad.execute_build123d / cad.edit_parameter / positioning helpers) to meet the target, then re-diagnose",
+        })
+    if brep_honesty and brep_pair_coverage:
+        required = brep_pair_coverage["total_possible_pairs"] - brep_pair_coverage["filtered_pairs"]
+        retry = brep_pair_coverage["unchecked_pairs"] and required <= 1000
+        repair_actions.append({
+            "source": "brep_geometry_checks",
+            "issue": brep_honesty,
+            "fix": (
+                f"Re-run cad.diagnose with max_brep_interference_pairs={required} if budget permits."
+                if retry else "Inspect unresolved STEP checks or split the assembly for further analysis."
+            ) + " Incomplete checks alone do not justify geometry changes.",
         })
     if interference_fail:
         repair_actions.append({

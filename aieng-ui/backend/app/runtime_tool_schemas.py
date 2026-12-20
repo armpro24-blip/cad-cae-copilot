@@ -1513,6 +1513,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "max_brep_interference_pairs": {
+                "type": "integer", "minimum": 0, "maximum": 1000,
+                "description": "Exact STEP checks per diagnosis (default 10). Increase within budget if pairs remain unchecked.",
+            },
             "request_is_real_target": {
                 "type": "boolean",
                 "description": "Set true when the user asked for an accurate representation of a real product/character/vehicle (adds a risk trigger).",

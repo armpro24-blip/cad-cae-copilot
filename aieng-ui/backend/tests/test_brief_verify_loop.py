@@ -12,8 +12,8 @@ came back as `fail` with `measured [60,5,25] vs [60,5,40]`, and `cad.diagnose`
 turned that into `needs_repair` with a prioritized action. So these tests pin
 behaviour that already works, plus the one real gap the round did find.
 
-No CAD stack needed: `validate_targets` and `diagnose` read the package's
-topology and feature graph, so a hand-built package is enough.
+Only the positive assembly check needs a CAD stack. Topology and dimensions
+alone are not proof that two solids do not interfere.
 """
 
 from __future__ import annotations
@@ -180,12 +180,31 @@ def test_diagnose_turns_a_failing_target_into_a_repair_action(project) -> None:
     assert actions[0]["fix"], "an action without a fix is not actionable"
 
 
-def test_diagnose_is_ready_when_the_brief_is_met(project) -> None:
-    """The verdict must be reachable, or `needs_repair` carries no information."""
-    _settings, project_id = project
+def test_matching_dimensions_do_not_prove_clearance(project) -> None:
+    _, project_id = project
     _brief(project_id, rib_height=25)
-
     result = _tool("cad.diagnose", {"project_id": project_id})
+    assert result["snapshot"]["brief_targets"]["fail"] == 0
+    assert result["snapshot"]["brep_pair_coverage"]["unknown_pairs"] == 1
+    assert result["verdict"] == "needs_repair"
+
+
+def test_diagnose_is_ready_when_the_brief_is_met(project, tmp_path) -> None:
+    cad = pytest.importorskip("build123d")
+    settings, project_id = project
+    _brief(project_id, rib_height=25)
+    plate = cad.Pos(40, 30, 4) * cad.Box(80, 60, 8)
+    rib = cad.Pos(40, 30, 20.5) * cad.Box(60, 5, 25)
+    step = tmp_path / "bracket.step"
+    cad.export_step(cad.Compound(children=[plate, rib]), str(step))
+    with zipfile.ZipFile(project_dir(settings, project_id) / f"{project_id}.aieng", "a") as zf:
+        zf.write(step, "geometry/generated.step")
+
+    args = {"project_id": project_id, "max_brep_interference_pairs": 0}
+    incomplete = _tool("cad.diagnose", args)
+    assert incomplete["verdict"] == "needs_repair"
+    assert any("max_brep_interference_pairs=1" in a["fix"] for a in incomplete["repair_actions"])
+    result = _tool("cad.diagnose", {**args, "max_brep_interference_pairs": 1})
 
     assert result["verdict"] == "ready", result.get("blocking_issues")
     assert result["blocking_issues"] == []
