@@ -1,0 +1,243 @@
+{
+  "incoming": {
+    "t_mm": 6.0,
+    "bore_xy_mm": [
+      148.0,
+      0.3500000000000001
+    ],
+    "volume_mm3": 28612.965281368382,
+    "mass_g": 77.25500625969464,
+    "seat_mm2": 687.924077760763,
+    "radial_min_mm": -0.20000000000000007,
+    "repo": {
+      "no_interference": {
+        "status": "fail",
+        "detail": "solids interfere (common volume 3.613877 mm^3)",
+        "measured": 3.613877,
+        "expected": {
+          "intersection_volume_mm3": 0
+        }
+      },
+      "coaxial_within": {
+        "status": "fail",
+        "detail": "best cylinder pair maximum axis offset 0.3500mm, angle 0.0000deg exceeds tolerance",
+        "measured": {
+          "axis_distance_mm": 0.35,
+          "axis_angle_deg": 0.0,
+          "radius_a_mm": 3.15,
+          "radius_b_mm": 3.0
+        },
+        "expected": {
+          "max_axis_distance_mm": 0.05,
+          "max_axis_angle_deg": 1.0
+        }
+      }
+    },
+    "cad_pass": false,
+    "fea": [
+      {
+        "size_mm": 5,
+        "type": "C3D10",
+        "nodes": 5265,
+        "elements": 2619,
+        "integration_points": 10476,
+        "fixed_nodes": 69,
+        "loaded_faces": 184,
+        "area_mm2": 688.8301658825302,
+        "pressure_MPa": 0.0435520996116132,
+        "applied_N": [
+          0,
+          0,
+          -30.0
+        ],
+        "support_N": [
+          7.84155e-10,
+          2.442193e-09,
+          30.0
+        ],
+        "max_U_mm": 0.956464185328857,
+        "node": 323,
+        "node_xyz_mm": [
+          160.0,
+          0.0,
+          0.0
+        ],
+        "max_VM_MPa": 22.088021945806922,
+        "element": 673,
+        "ip": 3,
+        "element_vertices_mm": [
+          [
+            4.29876913864707,
+            2.4642897766398555,
+            -6.0
+          ],
+          [
+            0.0,
+            0.0,
+            -6.0
+          ],
+          [
+            4.324339258368848,
+            -2.486598924659665,
+            -6.0
+          ],
+          [
+            0.0,
+            -2.5,
+            -3.0
+          ]
+        ],
+        "service_pass": false,
+        "elapsed_s": 2.205936999991536
+      }
+    ]
+  },
+  "release": {
+    "t_mm": 12.5,
+    "bore_xy_mm": [
+      148.0,
+      0.0
+    ],
+    "volume_mm3": 59610.344336184135,
+    "mass_g": 160.94792970769717,
+    "seat_mm2": 688.8275468947552,
+    "radial_min_mm": 0.1499999999999999,
+    "repo": {
+      "no_interference": {
+        "status": "pass",
+        "detail": "no interference (common volume 0.000000 mm^3)",
+        "measured": 0.0,
+        "expected": {
+          "intersection_volume_mm3": 0
+        }
+      },
+      "coaxial_within": {
+        "status": "pass",
+        "detail": "best cylinder pair maximum axis offset 0.0000mm, angle 0.0000deg",
+        "measured": {
+          "axis_distance_mm": 0.0,
+          "axis_angle_deg": 0.0,
+          "radius_a_mm": 3.15,
+          "radius_b_mm": 3.0
+        },
+        "expected": {
+          "max_axis_distance_mm": 0.05,
+          "max_axis_angle_deg": 1.0
+        }
+      }
+    },
+    "cad_pass": true,
+    "fea": [
+      {
+        "size_mm": 5,
+        "type": "C3D10",
+        "nodes": 7714,
+        "elements": 4228,
+        "integration_points": 16912,
+        "fixed_nodes": 107,
+        "loaded_faces": 176,
+        "area_mm2": 688.8301658825309,
+        "pressure_MPa": 0.04355209961161316,
+        "applied_N": [
+          0,
+          0,
+          -30.0
+        ],
+        "support_N": [
+          3.653366e-11,
+          -1.094991e-11,
+          30.0
+        ],
+        "max_U_mm": 0.10675320434264213,
+        "node": 333,
+        "node_xyz_mm": [
+          160.0,
+          0.0,
+          0.0
+        ],
+        "max_VM_MPa": 5.119835324857846,
+        "element": 2035,
+        "ip": 3,
+        "element_vertices_mm": [
+          [
+            3.469587407674331,
+            -11.680358514983322,
+            0.0
+          ],
+          [
+            0.0,
+            -10.0,
+            0.0
+          ],
+          [
+            4.9705331549721015,
+            -7.544312769080678,
+            0.0
+          ],
+          [
+            0.0,
+            -7.990501058253221,
+            -3.519140644872518
+          ]
+        ],
+        "service_pass": true,
+        "elapsed_s": 2.1133697999757715
+      },
+      {
+        "size_mm": 3.5,
+        "type": "C3D10",
+        "nodes": 15715,
+        "elements": 9207,
+        "integration_points": 36828,
+        "fixed_nodes": 195,
+        "loaded_faces": 274,
+        "area_mm2": 688.8301658825312,
+        "pressure_MPa": 0.04355209961161314,
+        "applied_N": [
+          0,
+          0,
+          -30.000000000000004
+        ],
+        "support_N": [
+          2.086242e-11,
+          7.218559e-11,
+          30.0
+        ],
+        "max_U_mm": 0.10686637322279814,
+        "node": 477,
+        "node_xyz_mm": [
+          160.0,
+          5.329070518200751e-15,
+          0.0
+        ],
+        "max_VM_MPa": 5.412641347734937,
+        "element": 5936,
+        "ip": 1,
+        "element_vertices_mm": [
+          [
+            0.0,
+            -15.0,
+            -12.5
+          ],
+          [
+            3.4871794871794854,
+            -15.0,
+            -12.5
+          ],
+          [
+            2.4470136144494683,
+            -12.550802155135223,
+            -12.5
+          ],
+          [
+            2.2373509858029608,
+            -15.0,
+            -10.29196309097901
+          ]
+        ],
+        "service_pass": true,
+        "elapsed_s": 3.7207165000145324
+      }
+    ]
+  }
+}
