@@ -227,3 +227,86 @@ def test_missing_ocp_returns_graceful_error(tmp_path: Path, monkeypatch: pytest.
     )
     assert "error" in report
     assert report["results"]["t1"]["status"] == "unknown"
+
+
+def _diagnose_boxes(tmp_path, monkeypatch, positions, limit, *, include_step=True):
+    import zipfile
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from app import cad_generation as cad
+
+    boxes = [BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 10, 10, 10).Shape() for x in positions]
+    # Assembly wrapper, duplicate names, stale disjoint boxes and missing bounds
+    # must not change which STEP solids are physically checked.
+    entities = [{"type": "solid", "assembly": True}]
+    for i in range(len(boxes)):
+        leaf = {"type": "solid", "name": "box"}
+        if i:
+            leaf["bounding_box"] = [100 * i, 0, 0, 100 * i + 10, 10, 10]
+        entities.append(leaf)
+    package = tmp_path / "boxes.aieng"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps({"entities": entities}))
+        if include_step:
+            archive.write(_make_compound_step(tmp_path, *boxes), "geometry/generated.step")
+    monkeypatch.setattr(cad, "design_review", lambda *_: {"status": "ok", "summary": {}})
+    monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
+    monkeypatch.setattr(cad, "load_cad_brief", lambda *_: None)
+    return cad.diagnose(None, "boxes", {"max_brep_interference_pairs": limit})
+
+
+def test_late_collision_beats_touch_and_disjoint_pairs(tmp_path, monkeypatch):
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10, 30, 50, 70, 78], 1)
+    assert "brep_interference" in result["triggers"]
+    assert result["verdict"] == "needs_repair"
+    assert result["snapshot"]["brep_pair_coverage"] == {
+        "leaf_parts": 6, "total_possible_pairs": 15, "filtered_pairs": 13,
+        "checked_pairs": 1, "exact_pairs": 1, "unchecked_pairs": 1,
+        "unknown_pairs": 0, "capped": True,
+    }
+
+
+@pytest.mark.parametrize("gap,limit,exact,unchecked", [(0, 1, 1, 0), (2, 0, 0, 0), (0, 0, 0, 1)])
+def test_touch_needs_boolean_but_separation_does_not(tmp_path, monkeypatch, gap, limit, exact, unchecked):
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10 + gap], limit)
+    coverage = result["snapshot"]["brep_pair_coverage"]
+    assert coverage["exact_pairs"] == exact
+    assert coverage["unchecked_pairs"] == unchecked
+    assert coverage["filtered_pairs"] == 1 - exact - unchecked
+    assert result["verdict"] == ("needs_repair" if unchecked else "ready")
+
+
+@pytest.mark.parametrize("failure", ["missing_step", "not_done"])
+def test_unavailable_intersection_is_not_clean(tmp_path, monkeypatch, failure):
+    from app import brep_geometry_checks as brep
+
+    if failure == "not_done":
+        monkeypatch.setattr(brep, "_BREP_RUNNER_TEMPLATE", brep._BREP_RUNNER_TEMPLATE.replace(
+            "if not op.IsDone()", "if True"
+        ))
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10], 1, include_step=failure != "missing_step")
+    coverage = result["snapshot"]["brep_pair_coverage"]
+    assert coverage["exact_pairs"] == 0
+    assert coverage["unknown_pairs"] == 1
+    assert not coverage["capped"]
+    assert result["verdict"] == "needs_repair"
+
+
+def test_explicit_checks_ignore_wrapper_and_topology_order(tmp_path):
+    step = _two_boxes_step(tmp_path, gap=5)
+    leaves = [
+        {"type": "solid", "assembly": True},
+        {"type": "solid", "name": "right", "bounding_box": [15, 0, 0, 25, 10, 10]},
+        {"type": "solid", "name": "duplicate", "bounding_box": [15, 0, 0, 25, 10, 10]},
+        {"type": "solid", "name": "left", "bounding_box": [0, 0, 0, 10, 10, 10]},
+        {"type": "solid", "name": "stale", "bounding_box": [30, 0, 0, 40, 10, 10]},
+    ]
+    report = run_brep_checks(step, [
+        {"kind": "part_count"},
+        {"kind": "no_interference", "part_a": "left", "part_b": 1},
+        {"kind": "no_interference", "part_a": "stale", "part_b": 1},
+        {"kind": "no_interference", "part_a": "right", "part_b": 0},
+    ], {"entities": leaves})
+    assert report["results"]["target_001"]["status"] == "pass"
+    assert report["results"]["target_002"]["status"] == "unknown"
+    assert report["results"]["target_003"]["status"] == "unknown"

@@ -21,6 +21,7 @@ from .process_limits import MemoryCapExceeded, run_limited
 _BREP_RUNNER_TEMPLATE = r'''"""Isolated OCP runner for exact B-Rep validation targets."""
 import json
 import math
+import heapq
 import sys
 
 
@@ -112,8 +113,9 @@ def _load_solids(step_path):
     status = reader.ReadFile(str(step_path))
     if status != OCP["IFSelect_RetDone"]:
         raise RuntimeError(f"STEP read failed (status={status})")
-    reader.TransferRoots()
-    shape = reader.Shape()
+    if reader.TransferRoots() != reader.NbRootsForTransfer():
+        raise RuntimeError("incomplete STEP transfer")
+    shape = reader.OneShape()
     solids = []
     exp = OCP["TopExp_Explorer"](shape, OCP["TopAbs_SOLID"])
     while exp.More():
@@ -123,51 +125,80 @@ def _load_solids(step_path):
 
 
 def _solid_info(solid):
-    return {"shape": solid, "volume": _volume_of(solid), "bbox": _bbox_of(solid)}
-
-
-def _bbox_distance(a, b):
-    # sum of center distance and size mismatch
-    ca = [(a[i] + a[i + 3]) / 2.0 for i in range(3)]
-    cb = [(b[i] + b[i + 3]) / 2.0 for i in range(3)]
-    center_dist = math.sqrt(sum((ca[i] - cb[i]) ** 2 for i in range(3)))
-    size_a = sum(a[i + 3] - a[i] for i in range(3))
-    size_b = sum(b[i + 3] - b[i] for i in range(3))
-    return center_dist + abs(size_a - size_b)
+    try:
+        box = _bbox_of(solid)
+        if not all(map(math.isfinite, box)) or any(box[i] >= box[i + 3] for i in range(3)):
+            box = None
+    except Exception:
+        box = None
+    return {"shape": solid, "bbox": box}
 
 
 def _match_solid_index(part_ref, solids_info, topo_solids):
-    """Map a target part reference (name or index) to a STEP solid index."""
+    """Integer references are STEP indices. Names require a unique geometric match."""
     if isinstance(part_ref, int):
-        if 0 <= part_ref < len(solids_info):
-            return part_ref
-        return None
+        return part_ref if 0 <= part_ref < len(solids_info) else None
     name = str(part_ref or "").lower()
     if not name:
         return None
-    # Match by topology name, then fall back to closest bbox/volume.
-    candidates = []
-    for idx, ts in enumerate(topo_solids):
-        ts_name = str(ts.get("name") or "").lower()
-        if ts_name and ts_name == name:
-            candidates.append(idx)
-    if len(candidates) == 1:
-        return candidates[0]
-    if len(candidates) > 1:
-        # pick the one whose volume best matches the named topology entry
-        named_topo = [ts for ts in topo_solids if str(ts.get("name") or "").lower() == name]
-        if named_topo and "volume" in named_topo[0]:
-            target_vol = float(named_topo[0]["volume"])
-            return min(candidates, key=lambda i: abs(solids_info[i]["volume"] - target_vol))
-        return candidates[0]
-    # No name match: try partial match
-    for idx, ts in enumerate(topo_solids):
-        ts_name = str(ts.get("name") or "").lower()
-        if ts_name and name in ts_name:
-            candidates.append(idx)
-    if candidates:
-        return candidates[0]
-    return None
+    matches = [s for s in topo_solids if name in (
+        str(s.get("name") or "").lower(), str(s.get("id") or "").lower()
+    )]
+    if not matches:
+        matches = [s for s in topo_solids if name in str(s.get("name") or "").lower()]
+    if len(matches) != 1:
+        return None
+    # Topology coordinates are rounded to four decimal places. Require
+    # uniqueness both ways: stale leaves can claim the same STEP solid.
+    box = matches[0].get("bounding_box")
+    indices = [i for i, info in enumerate(solids_info) if _same_box(box, info["bbox"])]
+    if len(indices) != 1:
+        return None
+    bounds = solids_info[indices[0]]["bbox"]
+    if sum(_same_box(s.get("bounding_box"), bounds) for s in topo_solids) != 1:
+        return None
+    return indices[0]
+
+
+def _same_box(box, bounds):
+    return (isinstance(box, list) and len(box) == 6 and bounds is not None
+            and all(isinstance(x, (int, float)) and abs(x - y) <= 1e-4
+                    for x, y in zip(box, bounds)))
+
+
+def _assembly_targets(solids_info, limit):
+    # Sweep actual STEP bounds, never cached topology. Keep only the best
+    # candidates; missing bounds cannot prove separation.
+    boxes = [info["bbox"] for info in solids_info]
+    order = sorted(range(len(boxes)), key=lambda i: boxes[i][0] if boxes[i] else -math.inf)
+    candidates = 0
+    best = []
+    for pos, i in enumerate(order):
+        a = boxes[i]
+        for k in range(pos + 1, len(order)):
+            j = order[k]
+            b = boxes[j]
+            if a and b:
+                if b[0] > a[3]:
+                    break
+                depths = [min(a[d+3], b[d+3]) - max(a[d], b[d]) for d in range(3)]
+                if min(depths) < 0:
+                    continue
+                score = min(depths)
+            else:
+                score = 0
+            candidates += 1
+            pair = (score, i, j)
+            if len(best) < limit:
+                heapq.heappush(best, pair)
+            elif limit and pair > best[0]:
+                heapq.heapreplace(best, pair)
+    targets = [
+        {"id": f"brep_no_interference_{k:03d}", "kind": "no_interference",
+         "part_a": i, "part_b": j}
+        for k, (_, i, j) in enumerate(sorted(best, reverse=True))
+    ]
+    return targets, candidates
 
 
 def _vec_sub(a, b):
@@ -265,8 +296,15 @@ def _planar_faces(shape):
 
 
 def _check_no_interference(solid_a, solid_b):
-    common = OCP["BRepAlgoAPI_Common"](solid_a, solid_b).Shape()
+    op = OCP["BRepAlgoAPI_Common"](solid_a, solid_b)
+    if not op.IsDone() or (hasattr(op, "HasErrors") and op.HasErrors()):
+        raise RuntimeError("boolean intersection failed")
+    common = op.Shape()
+    if common.IsNull():
+        raise RuntimeError("null intersection shape")
     vol = _volume_of(common)
+    if not math.isfinite(vol) or vol < 0:
+        raise RuntimeError("invalid intersection volume")
     status = "pass" if vol <= 1e-6 else "fail"
     detail = (
         f"no interference (common volume {vol:.6f} mm^3)"
@@ -420,8 +458,8 @@ def _run_one(target, solids_info, topo_solids):
 
 def main():
     step_path = sys.argv[1]
-    targets = json.loads(sys.argv[2])
-    topo_map = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+    with open(sys.argv[2], encoding="utf-8") as f:
+        targets, topo_solids, limit = json.load(f)
 
     try:
         ocp_solids = _load_solids(step_path)
@@ -432,18 +470,34 @@ def main():
         raise SystemExit(json.dumps({"error": "STEP file contains no solids"}))
 
     solids_info = [_solid_info(s) for s in ocp_solids]
-    topo_solids = [e for e in topo_map.get("entities", []) if isinstance(e, dict) and e.get("type") == "solid"]
+    if limit is not None:
+        if len(solids_info) != len(topo_solids):
+            raise SystemExit("STEP solid count differs from topology leaf count")
+        targets, candidates = _assembly_targets(solids_info, limit)
 
     results = {}
     for idx, target in enumerate(targets):
         tid = target.get("id") or f"target_{idx:03d}"
         try:
-            results[tid] = _run_one(target, solids_info, topo_solids)
+            result = _run_one(target, solids_info, topo_solids)
+            if limit is not None and result["status"] == "fail":
+                def label(index):
+                    names = [s.get("name") for s in topo_solids
+                             if _same_box(s.get("bounding_box"), solids_info[index]["bbox"])]
+                    if len(names) == 1 and names[0] and _match_solid_index(names[0], solids_info, topo_solids) == index:
+                        return names[0]
+                    return f"STEP solid {index}"
+                pair = " / ".join(label(target[key]) for key in ("part_a", "part_b"))
+                result["detail"] = f"{pair}: {result['detail']}"
+            results[tid] = result
         except Exception as exc:
             results[tid] = {"status": "unknown", "detail": f"B-Rep check error: {exc}",
                             "measured": None, "expected": None}
 
-    print(json.dumps(results))
+    if limit is not None:
+        print(json.dumps({"results": results, "targets": targets, "candidates": candidates}))
+    else:
+        print(json.dumps(results))
 
 
 if __name__ == "__main__":
@@ -456,6 +510,8 @@ def run_brep_checks(
     targets: list[dict[str, Any]],
     topology_map: dict[str, Any] | None = None,
     timeout: int = 120,
+    *,
+    assembly_pair_limit: int | None = None,
 ) -> dict[str, Any]:
     """Run exact B-Rep checks on a STEP file in an isolated subprocess.
 
@@ -465,6 +521,8 @@ def run_brep_checks(
             (no_interference, coaxial_within, faces_flush_within, clearance_within).
         topology_map: optional topology map used to map part names to STEP solids.
         timeout: subprocess timeout in seconds.
+        assembly_pair_limit: automatic STEP pair budget instead of explicit
+            targets. Also returns selected targets and candidate count.
 
     Returns:
         Dict mapping target id -> result dict with ``status``, ``detail``,
@@ -483,10 +541,15 @@ def run_brep_checks(
             } for i, t in enumerate(targets)},
         }
 
-    brep_targets = [t for t in targets if isinstance(t, dict) and t.get("kind") in (
-        "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
-    )]
-    if not brep_targets:
+    brep_targets = [
+        dict(t, id=t.get("id") or f"target_{i:03d}")
+        for i, t in enumerate(targets) if isinstance(t, dict) and t.get("kind") in (
+            "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
+        )
+    ]
+    if assembly_pair_limit is not None and targets:
+        raise ValueError("assembly selection cannot replace explicit targets")
+    if not brep_targets and assembly_pair_limit is None:
         return {"results": {}}
 
     timeout = max(1, min(int(timeout), 600))
@@ -496,13 +559,12 @@ def run_brep_checks(
         runner_path = Path(tmpdir) / "brep_runner.py"
         runner_path.write_text(_BREP_RUNNER_TEMPLATE, encoding="utf-8")
 
-        cmd = [
-            sys.executable,
-            str(runner_path),
-            str(step_path),
-            json.dumps(brep_targets),
-            json.dumps(topology_map or {}),
-        ]
+        # Avoid OS command-line limits on large assemblies.
+        leaves = [e for e in (topology_map or {}).get("entities", [])
+                  if isinstance(e, dict) and e.get("type") == "solid" and e.get("assembly") is not True]
+        request = Path(tmpdir) / "request.json"
+        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit]), encoding="utf-8")
+        cmd = [sys.executable, str(runner_path), str(step_path), str(request)]
         try:
             proc = run_limited(
                 cmd,
@@ -581,4 +643,6 @@ def run_brep_checks(
                 } for i, t in enumerate(brep_targets)},
             }
 
+        if assembly_pair_limit is not None:
+            return results
         return {"results": results}
