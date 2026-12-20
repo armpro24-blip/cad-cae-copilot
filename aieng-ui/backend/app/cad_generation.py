@@ -5794,16 +5794,14 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
                 f"{unknown} unknown"
             )
 
-    struct_targets: list[dict[str, Any]] = [
-        {"kind": "no_floating_parts"},
-        {"kind": "no_deep_overlap"},
-    ]
-    struct_targets.extend(brep_struct_targets)
+    # AABB overlap is only a hint unless explicitly required by the brief.
+    # Keep it out of the structural tally even when STEP checks are incomplete.
+    struct_targets = [{"kind": "no_floating_parts"}, *brep_struct_targets]
     struct = validate_geometry_targets(topo, fg, struct_targets, brep_results=brep_results)
-    overlap_fail = any(t["kind"] == "no_deep_overlap" and t["status"] == "fail" for t in struct["targets"])
-    interference_fail = any(
-        t["kind"] == "no_interference" and t["status"] == "fail" for t in struct["targets"]
-    )
+    collisions = [
+        t["detail"] for t in struct["targets"]
+        if t["kind"] == "no_interference" and t["status"] == "fail"
+    ]
 
     brief = load_cad_brief(settings, project_id)
     tv = None
@@ -5823,9 +5821,7 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         triggers.append("multi_part")
     if floating:
         triggers.append("floating_parts")
-    if overlap_fail:
-        triggers.append("spatial_overlap")
-    if interference_fail:
+    if collisions:
         triggers.append("brep_interference")
     if broken_sym:
         triggers.append("broken_symmetry")
@@ -5846,15 +5842,14 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         blocking.append(f"broken symmetry: {broken_sym}")
     if brep_honesty:
         blocking.append(brep_honesty)
-    if tv and any(t.get("kind") == "no_interference" and t.get("status") == "unknown"
-                  for t in tv.get("targets", [])):
+    unresolved_brief = tv and any(
+        t.get("kind") == "no_interference" and t.get("status") == "unknown"
+        for t in tv.get("targets", [])
+    )
+    if unresolved_brief:
         blocking.append("brief interference check unresolved")
-    if interference_fail:
-        offenders = [
-            t["detail"] for t in struct["targets"]
-            if t["kind"] == "no_interference" and t["status"] == "fail"
-        ]
-        blocking.append(f"exact B-Rep interference detected: {offenders[:3]}")
+    if collisions:
+        blocking.append(f"exact B-Rep interference detected: {collisions[:3]}")
     if target_fail:
         blocking.append(f"{len(target_fail)} brief target(s) failing: {[t.get('detail') for t in target_fail][:3]}")
     if dr.get("critique_verdict") == "fails_audit":
@@ -5864,11 +5859,29 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
 
     verdict = "needs_repair" if blocking else "ready"
 
-    repair_actions: list[dict[str, Any]] = list(dr.get("actions") or [])
+    spatial_ids = {
+        f["id"] for f in dr.get("findings", [])
+        if f.get("id") and f.get("rule") in {"bbox_interference", "contained_part"}
+    }
+    repair_actions = [
+        action for action in (dr.get("actions") or [])
+        if action.get("finding_id") not in spatial_ids
+    ]
+    if unresolved_brief:
+        repair_actions.append({
+            "source": "validate_targets",
+            "issue": "brief interference check unresolved",
+            "fix": "Inspect STEP availability and brief part references, then re-run cad.validate_targets.",
+        })
     for t in target_fail:
         repair_actions.append({
             "source": "validate_targets", "issue": t.get("detail"),
-            "fix": "adjust geometry (cad.execute_build123d / cad.edit_parameter / positioning helpers) to meet the target, then re-diagnose",
+            "fix": (
+                "Review the brief's explicit bounding-box constraint and meet it before re-diagnosing. "
+                "This constraint is not proof of physical interference."
+                if t.get("kind") == "no_deep_overlap" else
+                "adjust geometry (cad.execute_build123d / cad.edit_parameter / positioning helpers) to meet the target, then re-diagnose"
+            ),
         })
     if brep_honesty and brep_pair_coverage:
         required = brep_pair_coverage["total_possible_pairs"] - brep_pair_coverage["filtered_pairs"]
@@ -5881,15 +5894,17 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
                 if retry else "Inspect unresolved STEP checks or split the assembly for further analysis."
             ) + " Incomplete checks alone do not justify geometry changes.",
         })
-    if interference_fail:
+    if collisions:
         repair_actions.append({
             "source": "brep_geometry_checks",
-            "issue": "solids physically intersect",
+            "issue": "solids physically intersect: " + "; ".join(collisions[:3]),
             "fix": "reposition parts or subtract overlapping material; re-run cad.diagnose to verify",
         })
     if part_count >= 2 and fid_level in ("crude", "basic"):
         for f in (fidelity.get("findings") or []):
             repair_actions.append({"source": "fidelity", "issue": f.get("rule"), "fix": f.get("suggested_fix")})
+    if verdict == "ready":
+        repair_actions = [{**action, "optional": True} for action in repair_actions]
 
     snapshot: dict[str, Any] = {
         "part_count": part_count,
@@ -5905,6 +5920,14 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         snapshot["brep_honesty"] = brep_honesty
     if brep_pair_coverage:
         snapshot["brep_pair_coverage"] = brep_pair_coverage
+        if total_pairs:
+            snapshot["interference"] = {
+                "status": "collision" if collisions else "incomplete" if brep_honesty else "no_interference",
+                "complete": not brep_honesty,
+                "collision_count": len(collisions),
+                "examples": collisions[:3],
+            }
+            snapshot["bbox_advisory"] = dr["summary"].get("spatial_summary") or {}
 
     return {
         "status": "ok",
@@ -5921,8 +5944,9 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
             "through the approval-gated edit path; cad.diagnose itself mutates nothing."
         ),
         "honesty": (
-            "Read-only deterministic composition. Exact B-Rep interference checks run in a "
-            "sandboxed subprocess when STEP geometry is available; bbox checks are used otherwise."
+            "Disjoint STEP bounds establish separation for filtered pairs. Exact B-Rep checks "
+            "test common volume, not minimum clearance. Unchecked or unknown pairs are unresolved. "
+            "Topology bounding-box overlap alone does not justify geometry changes."
         ),
     }
 

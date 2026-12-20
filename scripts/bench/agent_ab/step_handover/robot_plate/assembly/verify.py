@@ -90,7 +90,7 @@ def run(tmp, collar_id):
             seconds=round(perf_counter()-start, 3), verdict=report["verdict"],
             detected="brep_interference" in report["triggers"], blockers=report["blocking_issues"],
             coverage=snapshot["brep_pair_coverage"], error=snapshot.get("brep_honesty"),
-            structural=snapshot["structural"])
+            structural=snapshot["structural"], interference=snapshot["interference"])
     return dict(collar_id_mm=collar_id, parts=names, ocp_common_mm3=clashes, diagnoses=results)
 
 
@@ -103,6 +103,12 @@ if __name__ == "__main__":
         if case["ocp_common_mm3"] != truth:
             sys.exit("OCP results differ from the annular overlap calculation")
         for limit, d in case["diagnoses"].items():
+            evidence = d["interference"]
+            expected_status = "collision" if truth else ("no_interference" if limit == "55" else "incomplete")
+            if evidence["status"] != expected_status or evidence["complete"] != (limit == "55"):
+                sys.exit(f"Contradictory assembly evidence: {evidence}")
+            if not truth and d["structural"]["fail"]:
+                sys.exit(f"Unexpected failure after increasing the collar bore: {d}")
             if truth and not any("NE_stem" in b and "NE_collar" in b for b in d["blockers"]):
                 sys.exit(f"Missing component labels: {d['blockers']}")
             if not truth and (d["verdict"] == "ready") != (limit == "55"):
