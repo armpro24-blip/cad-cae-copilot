@@ -535,8 +535,8 @@ def compare_runs(
         if not geometry_changed:
             warnings.append(
                 f"Both decks were built for geometry revision {before_rev}: this "
-                "compares two solves of the SAME geometry, so a near-zero change "
-                "is expected and says nothing about an edit."
+                "compares two solves of the SAME geometry. Differences may reflect "
+                "changes in loads, supports, materials or mesh, not a geometry edit."
             )
 
     return {

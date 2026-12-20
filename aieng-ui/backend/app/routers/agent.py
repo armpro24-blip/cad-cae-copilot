@@ -195,6 +195,7 @@ def register_agent_routes(
             deadline=data.get("approval_deadline"),
         )
         if entry.scoped:
+            agent_activity.publish({"type": "grant_consumed", "project_id": data["project_id"]})
             return {"status": "resolved", "scoped": True, "decision": agentic_permission_broker.decision_for(entry)}
         dotted = _agentic_resolve_name(tool_name, _rt.list_tools_for_mcp())
         approval_payload = {

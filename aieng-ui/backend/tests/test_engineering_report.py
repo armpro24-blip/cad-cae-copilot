@@ -233,6 +233,40 @@ def test_report_carries_the_before_after_comparison(tmp_path: Path) -> None:
     assert "simulation/runs/run_002/outputs/result.frd" in html
 
 
+def test_report_identifies_default_pair_and_limits_key_results_to_extraction(tmp_path: Path) -> None:
+    from app import runtime as _rt
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings)
+    _write_report_package(pkg_path)
+    _add_second_run(pkg_path)
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        root = "simulation/runs/run_003"
+        zf.writestr(f"{root}/outputs/result.frd", _frd(1.2, 70.0))
+        zf.writestr(f"{root}/deck_provenance.json", json.dumps({"geometry_revision": 0}))
+        zf.writestr(f"{root}/solver_run.json", json.dumps({"state": "completed", "solved": True}))
+
+    args = {"project_id": project_id}
+    default = _rt.invoke_tool("cae.compare_runs", args)
+    previous = _rt.invoke_tool("cae.compare_runs", {**args, "baseline_run": "run_002"})
+    assert default["baseline"]["run_id"] == "run_001"
+    assert previous["baseline"]["run_id"] == "run_002"
+    assert default["current"]["run_id"] == previous["current"]["run_id"] == "run_003"
+
+    report = _rt.invoke_tool("report.generate", {**args, "include_html": True})
+    html = report["html"]
+    assert "Before:</strong> run_001" in html and "After:</strong> run_003" in html
+    assert "-50.0%" in html
+    assert "near-zero" not in html and "SAME geometry" in html
+    assert "first and last runs with results" in html
+    assert report["summary"]["run_comparison"] == {
+        "baseline_run": "run_001", "current_run": "run_003",
+    }
+    scope = report["summary"]["results_scope"]
+    assert "not a governing envelope" in scope and scope in html
+
+
 def test_a_caveat_on_the_comparison_reaches_the_report_warnings(tmp_path: Path) -> None:
     """The delta is only worth as much as the runs behind it.
 
@@ -305,6 +339,7 @@ def test_report_generate_runtime_tool_returns_html_without_claim_advancement(tmp
     assert report.parent == pkg_path.parent / "reports"
     assert "Engineering Report" in report.read_text(encoding="utf-8")
     assert output["summary"]["claim_tier"] == "executed_solver_result"
+    assert output["summary"]["run_comparison"] is None
 
 
 def test_report_generate_returns_the_html_inline_when_asked(tmp_path: Path) -> None:

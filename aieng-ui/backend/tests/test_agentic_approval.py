@@ -285,6 +285,9 @@ def test_scoped_reuse_and_atomic_exhaustion(viewer):
     assert grant["expires_at"] == pytest.approx(time.time() + 1800, abs=2)
     assert SESSION not in json.dumps(grant)
     assert _request(viewer, SOLVER, options={"input_deck_path": DECK, "overwrite": False})["scoped"]
+    change, = agent_activity.recent(PROJECT, limit=1)
+    assert change["type"] == "grant_consumed"
+    assert set(change) == {"type", "project_id", "ts"}
     assert _request(viewer, STUDY, options={"mesh_sizes": [4, 2, 1]})["scoped"]
     assert _grants(viewer)[0]["remaining_calls"] == 5
     with ThreadPoolExecutor(max_workers=8) as pool:

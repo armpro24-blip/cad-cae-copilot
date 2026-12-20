@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api";
 import type { Notice } from "../appTypes";
+import type { AgentActivityEvent } from "../appUtils";
 import type { ProjectRecord, ProjectSummary, RuntimeConfigSnapshot } from "../types";
 import { buildFallbackSummary } from "./projectSummary";
 
@@ -19,18 +20,40 @@ export function useProjectState() {
     [projects, selectedId],
   );
 
+  const revision = useRef(0);
+  // Solver evidence can change without updated_at changing. Suspend the old
+  // overlay until the latest summary establishes availability and load cases.
+  const [solverRevision, setSolverRevision] = useState<number | null>(0);
+  const selectionTarget = useRef<string | null>(null);
   const refreshProjects = useCallback(async (
     nextSelectedId?: string | null,
     runtimeSnapshot: RuntimeConfigSnapshot | null = null,
+    preferredId = selectedId,
   ) => {
-    const list = await api.listProjects();
+    const request = ++revision.current;
+    selectionTarget.current = nextSelectedId ?? preferredId;
+    let list: ProjectRecord[];
+    try {
+      list = await api.listProjects();
+    } catch (error) {
+      if (request === revision.current) selectionTarget.current = selectedId;
+      throw error;
+    }
+    if (request !== revision.current) return;
     setProjects(list);
-    const candidate = nextSelectedId ?? (selectedId && list.some((item) => item.id === selectedId) ? selectedId : null) ?? list[0]?.id ?? null;
+    const candidate = nextSelectedId ?? list.find(item => item.id === preferredId)?.id ?? list[0]?.id ?? null;
+    selectionTarget.current = candidate;
+    if (candidate !== selectedId) setSummary(null);
     setSelectedId(candidate);
     if (candidate) {
       try {
-        setSummary(await api.getProject(candidate));
+        const next = await api.getProject(candidate);
+        if (request === revision.current) {
+          setSummary(next);
+          setSolverRevision(current => current ?? request);
+        }
       } catch {
+        if (request !== revision.current) return;
         const project = list.find((item) => item.id === candidate) ?? null;
         setSummary(project ? buildFallbackSummary(project, runtimeSnapshot) : null);
       }
@@ -38,6 +61,15 @@ export function useProjectState() {
       setSummary(null);
     }
   }, [selectedId]);
+
+  async function refreshFromActivity(projectId?: string | null, event?: AgentActivityEvent) {
+    // An event for the previous selection must not supersede a user switch.
+    if (selectionTarget.current && selectionTarget.current !== projectId) return;
+    if (event?.type === "project_changed" && event.tool === "cae.run_solver" && event.status === "completed") {
+      setSolverRevision(null);
+    }
+    await refreshProjects(projectId);
+  }
 
   useEffect(() => {
     if (!notice) return;
@@ -47,9 +79,9 @@ export function useProjectState() {
 
   return {
     projects,
-    setProjects,
+    refreshFromActivity,
+    solverRevision,
     selectedId,
-    setSelectedId,
     summary,
     setSummary,
     projectName,

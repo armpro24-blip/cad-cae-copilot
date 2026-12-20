@@ -239,7 +239,9 @@ def register_cad_live_routes(
             "postprocess.generate_computed_metrics",
             "postprocess.refresh_cae_summary",
         }
-        if project_id and status == "ok" and (preview_url or tool in project_change_tools):
+        # A failed solve can also return ok=True; require the terminal success status.
+        solved = tool == "cae.run_solver" and status == "completed" and result.get("ok") is True
+        if project_id and (solved or (status == "ok" and (preview_url or tool in project_change_tools))):
             agent_activity.publish({
                 "type": "project_changed",
                 "call_id": call_id,

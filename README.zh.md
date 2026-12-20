@@ -76,6 +76,8 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 Agent 建模前会先给出建模方案请你批准，每次建模都会返回零件的四视图。最新的预发布版本是
 [`v0.1.0-alpha.6`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6)。
 
+**需要连续分析？** 使用工作台时，可以为当前项目和 MCP 会话[一次授权多次调用](aieng-ui/backend/MCP_SETUP.md#approve-a-bounded-analysis-task)。默认共 3 次工具调用，含首次，有效期最长 30 分钟。一次网格研究可能包含多次求解。
+
 ## 从源码运行
 
 适用于贡献者，以及想用浏览器查看器（实时 3D 模型、应力云图、审批卡片）的情况。前提条件：
@@ -365,7 +367,7 @@ aieng.generate_bom { format: "markdown" }
 | VS Code / GitHub Copilot | `.vscode/mcp.json` |
 | Cursor | `.cursor/mcp.json` |
 | Cline | 它自己的 `cline_mcp_settings.json`(从 MCP_SETUP 复制配置块) |
-| OpenAI Codex | 在 `~/.codex/config.toml` 中添加 `[mcp_servers.*]`(见 MCP_SETUP) |
+| OpenAI Codex | `.codex/config.toml`（可信项目）或 `~/.codex/config.toml`（用户） |
 
 **审批有三种方式**(`--approval-mode`):客户端自身的提示(`client`)、工作台
 查看器的审批卡片(`managed`),或为无界面 Agent 提供的**无头 MCP

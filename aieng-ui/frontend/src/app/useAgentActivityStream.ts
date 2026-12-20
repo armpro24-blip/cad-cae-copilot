@@ -25,7 +25,7 @@ type UseAgentActivityStreamArgs = {
   activeRunId?: string | null;
   agentBusy: boolean;
   cadGenerationProgress: CadGenerationProgress | null;
-  refreshProjects(nextSelectedId?: string | null): Promise<void>;
+  refreshProjects(nextSelectedId?: string | null, event?: AgentActivityEvent): Promise<void>;
   refreshViewerAsset(projectId: string, previewUrl?: string | null, previewFormat?: string | null): void;
   stopAutopilotPoll(): void;
   onAutopilotRunUpdate(run: AutopilotRunState): void;
@@ -132,7 +132,11 @@ export function useAgentActivityStream({
   useEffect(() => {
     const url = `${api.base}/api/agent-activity/stream`;
     const source = new EventSource(url);
+    let disconnected = false;
     source.onopen = () => {
+      // The stream doesn't replay events missed before the first fallback poll.
+      if (disconnected && selectedIdRef.current) void refreshProjectsRef.current(selectedIdRef.current);
+      disconnected = false;
       setLiveSyncStatus("live");
       setLiveSyncDetail("Live updates connected");
     };
@@ -243,6 +247,7 @@ export function useAgentActivityStream({
         event.type === "tool_failed" ||
         event.type === "approval_requested" ||
         event.type === "approval_resolved" ||
+        event.type === "grant_consumed" ||
         event.type === "ask_user_requested" ||
         event.type === "agent_plan_created" ||
         event.type === "agent_plan_step_updated" ||
@@ -258,17 +263,19 @@ export function useAgentActivityStream({
       }
 
       if (!isForCurrent) return;
+      if (isProjectChange && event.tool === "cae.run_solver" && !current) return;
 
       if (isViewerAssetChange && event.project_id) {
         refreshViewerAssetRef.current(event.project_id, event.preview_url, event.preview_format);
       }
 
       if ((isProjectChange || isViewerAssetChange) && event.project_id) {
-        void refreshProjectsRef.current(event.project_id);
+        void refreshProjectsRef.current(event.project_id, event);
       }
 
     };
     source.onerror = () => {
+      disconnected = true;
       setLiveSyncStatus((current) => nextStatusAfterStreamError(current));
       setLiveSyncDetail("Live stream disconnected; browser will auto-reconnect and polling fallback is active.");
     };

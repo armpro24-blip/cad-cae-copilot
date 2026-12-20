@@ -88,6 +88,8 @@ The agent shows a modeling plan for your approval before it builds, and each
 build comes back with a four-view picture of the part. The latest pre-release is
 [`v0.1.0-alpha.6`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6).
 
+**Running a series of analyses?** In the live workbench, [approve a set of calls](aieng-ui/backend/MCP_SETUP.md#approve-a-bounded-analysis-task) for one project and MCP session. The default covers three tool calls, including the first, for up to 30 minutes. A single mesh study can run several solves.
+
 ## Run from source
 
 For contributors, and for the browser viewer (live 3D model, stress colours,
@@ -425,7 +427,7 @@ clone, assuming the `aieng311` env exists:
 | VS Code / GitHub Copilot | `.vscode/mcp.json` |
 | Cursor | `.cursor/mcp.json` |
 | Cline | its own `cline_mcp_settings.json` (copy the block from MCP_SETUP) |
-| OpenAI Codex | add `[mcp_servers.*]` to `~/.codex/config.toml` (see MCP_SETUP) |
+| OpenAI Codex | `.codex/config.toml` (trusted project) or `~/.codex/config.toml` (user) |
 
 **Approval works three ways** (`--approval-mode`): your client's own prompt
 (`client`), the workbench viewer's approval card (`managed`), or

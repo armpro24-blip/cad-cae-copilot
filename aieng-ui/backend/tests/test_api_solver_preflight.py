@@ -72,6 +72,7 @@ def test_prepare_solver_run_reports_missing_artifacts(tmp_path: Path) -> None:
     assert run_action["available_now"] is False
     assert run_action["blocked_reason"]
     assert run_action["runs_solver"] is True
+    assert run_action["input"]["overwrite"] is False
     assert "id" in run_action
     assert "label" in run_action
     assert "priority" in run_action
@@ -488,7 +489,13 @@ def test_prepare_solver_run_recommends_run_solver_when_ready(tmp_path: Path) -> 
     run_recs = [r for r in result["recommended_next_calls"] if r.get("tool") == "cae.run_solver"]
     assert len(run_recs) == 1
     assert run_recs[0].get("requires_approval") is True
-    assert run_recs[0]["input"]["input_deck_path"] == "simulation/runs/run_001/solver_input.inp"
+    from app.agent_autopilot.agentic_approval import scope_eligible
+
+    run_action = next(a for a in result["next_actions"] if a["tool"] == "cae.run_solver")
+    for call in (run_recs[0], run_action):
+        assert call["input"]["input_deck_path"] == "simulation/runs/run_001/solver_input.inp"
+        assert call["input"]["overwrite"] is False
+        assert scope_eligible(call["tool"], call["input"], project_id)
 
 
 def test_prepare_solver_run_partial_readiness_recommends_only_missing_items(tmp_path: Path) -> None:

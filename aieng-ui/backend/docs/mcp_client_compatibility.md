@@ -18,7 +18,7 @@ prompt/resource visibility, approval behavior, and known limitations.
 | Client | Config (in repo) | Transport(s) | Prompts / resources | Approval behavior | Status |
 |---|---|---|---|---|---|
 | **Claude Code** | `.mcp.json` (project root) ✅ committed | **stdio** (verified); HTTP/SSE via `--http` (documented) | Tool list + onboarding **verified live**; server also registers MCP prompts/resources | **client-managed** (`--approval-mode client`); native `AskUserQuestion` for the plan-confirm boundary; also supports `managed` (viewer card), `elicit` (headless), and `block` | ✅ **Verified this session** (stdio) |
-| **OpenAI Codex** | `.codex/config.toml` `[mcp_servers.aieng-workbench]` — committed as a template; the live config is **global** at `~/.codex/config.toml` (TOML, not JSON) | **stdio** (documented) | Tools supported by Codex MCP; prompt/resource surfacing depends on Codex version — not verified | **client-managed**; native `request_user_input` for plan-confirm; fallback `cad.confirm_modeling_plan`. For headless use `--approval-mode elicit` **only if** the Codex build advertises MCP elicitation (else it fail-safe denies) | 📄 Documented, not verified this session |
+| **OpenAI Codex** | `.codex/config.toml` (trusted project, included) or `~/.codex/config.toml` (user) | **stdio** (documented) | Tools supported by Codex MCP; prompt/resource surfacing depends on Codex version — not verified | **client-managed**; native `request_user_input` for plan-confirm; fallback `cad.confirm_modeling_plan`. For headless use `--approval-mode elicit` **only if** the Codex build advertises MCP elicitation (else it fail-safe denies) | 📄 Documented, not verified this session |
 | **Cursor** | `.cursor/mcp.json` (project root) ✅ committed; Cursor also reads a global `~/.cursor/mcp.json`. Does **not** read `.vscode/mcp.json` | **stdio** (documented) | Tools supported by Cursor MCP; prompt/resource surfacing version-dependent — not verified | **client-managed**; no guaranteed native question tool → falls back to `cad.confirm_modeling_plan` (Cursor's tool-approval dialog) | 📄 Documented, not verified this session |
 | **Cline** (VS Code extension) | Its own `cline_mcp_settings.json` (VS Code globalStorage); does **not** read `.vscode/mcp.json` — copy the server block from `MCP_SETUP.md` | **stdio** (documented) | Tools supported by Cline MCP; prompts/resources not verified | **client-managed**; Cline's per-tool auto-approve/ask dialog; fallback `cad.confirm_modeling_plan` | 📄 Documented, not verified this session |
 | **VS Code / GitHub Copilot** | `.vscode/mcp.json` (`servers`, `type: "stdio"`) ✅ committed | **stdio** (documented); HTTP/SSE via `--http` | Per-client; VS Code/Copilot MCP support is still evolving — not verified | **client-managed**; falls back to `cad.confirm_modeling_plan` (the client's permission dialog) | 📄 Documented, not verified this session |
@@ -92,8 +92,8 @@ On the target client, after wiring the config from `MCP_SETUP.md`:
 
 ## Known limitations
 
-- **Codex** MCP config is **global**, not project-scoped — `cwd` must be the
-  absolute path to your clone (the committed `.codex/config.toml` is a template).
+- **Codex** loads project settings only for trusted projects. For a user-level
+  source launcher, point `cwd` at the absolute backend directory in your clone.
 - **Cursor** reads `.cursor/mcp.json` (committed here) or a global
   `~/.cursor/mcp.json`; it does **not** read `.vscode/mcp.json`. If a project-root
   `cwd` is not honored, set it to the absolute path of `aieng-ui/backend`.

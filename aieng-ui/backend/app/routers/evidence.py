@@ -155,17 +155,11 @@ def _sync_main_symbols() -> None:
     sync_main_symbols(globals())
 
 
-def _unsupported_frd_reason(package_path: Path) -> str | None:
-    """Return a reason when the newest FRD is present but not text-parseable."""
+def _unsupported_frd_reason(package_path: Path, member: str) -> str | None:
+    """Check the same FRD that will be used for extraction."""
     try:
         with zipfile.ZipFile(package_path, "r") as zf:
-            candidates = sorted(
-                name for name in zf.namelist()
-                if name.endswith("/outputs/result.frd")
-            )
-            if not candidates:
-                return None
-            raw = zf.read(candidates[-1])
+            raw = zf.read(member)
     except (KeyError, zipfile.BadZipFile, OSError):
         return None
     if b"\x00" in raw:
@@ -412,19 +406,20 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
         pkg = resolve_project_path(active_settings, project_id, project.get("aieng_file"))
         frd_data: dict[str, Any] | None = None
         if pkg is not None and pkg.exists():
-            unsupported_frd = _unsupported_frd_reason(pkg)
+            from ..services.platform_logic import FrdFieldNotInStep, _field_frd_source
+
+            member, error = _field_frd_source(pkg)
+            unsupported_frd = error or (member and _unsupported_frd_reason(pkg, member))
             if unsupported_frd:
                 raise HTTPException(
                     status_code=422,
                     detail={
-                        "code": "unsupported_frd_format",
+                        "code": "invalid_frd_provenance" if error else "unsupported_frd_format",
                         "message": unsupported_frd,
                         "field_name": field_name,
                         "source": "frd",
                     },
                 )
-            from ..services.platform_logic import FrdFieldNotInStep
-
             try:
                 frd_data = _extract_frd_field_data(
                     pkg, field_name, active_settings.aieng_root, load_case_id=load_case_id
@@ -533,7 +528,7 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
             raise HTTPException(status_code=404, detail=".aieng package not found")
 
         frd_source: str | None = _resolve_frd_in_package(package_path)
-        unsupported_frd = _unsupported_frd_reason(package_path) if frd_source else None
+        unsupported_frd = _unsupported_frd_reason(package_path, frd_source) if frd_source else None
         available_fields: list[dict[str, Any]] = []
         warnings: list[str] = []
         if unsupported_frd:
@@ -613,7 +608,7 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
 
         _fmeta = _CAE_RESULT_FIELDS[field_name]
         frd_path_in_pkg = _resolve_frd_in_package(package_path)
-        unsupported_frd = _unsupported_frd_reason(package_path) if frd_path_in_pkg else None
+        unsupported_frd = _unsupported_frd_reason(package_path, frd_path_in_pkg) if frd_path_in_pkg else None
         warnings: list[str] = []
         if unsupported_frd:
             warnings.append(unsupported_frd)

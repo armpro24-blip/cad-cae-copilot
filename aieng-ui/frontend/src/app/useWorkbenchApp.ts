@@ -16,7 +16,6 @@ import type {
 } from "../types";
 import { useAgentActivityStream } from "./useAgentActivityStream";
 import { requestedProjectId } from "./embed";
-import { buildFallbackSummary } from "./projectSummary";
 import { isCaeSetupComplete } from "./workflowStage";
 import { resolveResultsHero } from "./resultsHero";
 import { useEngineeringActions } from "./useEngineeringActions";
@@ -42,9 +41,9 @@ import { useValueDemoCheck } from "./useValueDemoCheck";
 export function useWorkbenchApp() {
   const {
     projects,
-    setProjects,
+    refreshFromActivity,
+    solverRevision,
     selectedId,
-    setSelectedId,
     summary,
     setSummary,
     projectName,
@@ -140,7 +139,7 @@ export function useWorkbenchApp() {
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
   const { toleranceStackupReport } = useToleranceStackupReport({ selectedId, geometryVersion });
-  const { caeSetupOverlay } = useCaeSetupOverlay({ selectedId, geometryVersion });
+  const { caeSetupOverlay } = useCaeSetupOverlay({ selectedId, geometryVersion, solverRevision });
   const { projectTimeline } = useProjectTimeline({ selectedId, geometryVersion, refreshKey: timelineRefreshKey });
   const { simulationReadiness } = useSimulationReadiness({ selectedId, geometryVersion });
   const { meshDiagnostics } = useMeshDiagnostics({ selectedId, geometryVersion });
@@ -172,7 +171,7 @@ export function useWorkbenchApp() {
     activeRunId: null,
     agentBusy: false,
     cadGenerationProgress,
-    refreshProjects,
+    refreshProjects: refreshFromActivity,
     refreshViewerAsset,
     stopAutopilotPoll: () => undefined,
     onAutopilotRunUpdate: () => undefined,
@@ -200,24 +199,7 @@ export function useWorkbenchApp() {
       const runtimeSnapshot = await api.runtime();
       if (cancelled) return;
       applyRuntimeSnapshot(runtimeSnapshot);
-      const list = await api.listProjects();
-      if (cancelled) return;
-      setProjects(list);
-      const requested = requestedProjectId();
-      const candidate = (requested && list.some((item) => item.id === requested) ? requested : list[0]?.id) ?? null;
-      setSelectedId(candidate);
-      if (candidate) {
-        try {
-          const nextSummary = await api.getProject(candidate);
-          if (!cancelled) setSummary(nextSummary);
-        } catch {
-          if (cancelled) return;
-          const project = list.find((item) => item.id === candidate) ?? null;
-          setSummary(project ? buildFallbackSummary(project, runtimeSnapshot) : null);
-        }
-      } else {
-        setSummary(null);
-      }
+      await refreshProjects(null, runtimeSnapshot, requestedProjectId());
     })();
 
     return () => {
@@ -465,7 +447,7 @@ export function useWorkbenchApp() {
     }
   }, [loadCases]);
 
-  const activeFieldDescriptor = hasCaeResultArtifacts ? fieldDescriptor : null;
+  const activeFieldDescriptor = hasCaeResultArtifacts && solverRevision !== null ? fieldDescriptor : null;
 
   // Fetch the descriptor for the picked field + load case. The picker offers the
   // full result-field catalog; the backend serves any of them from the FRD (or
@@ -477,10 +459,8 @@ export function useWorkbenchApp() {
   }, [selectedId, selectedCaeField, selectedLoadCaseId]);
 
   useEffect(() => {
-    if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField) {
-      setFieldDescriptor(null);
-      return;
-    }
+    setFieldDescriptor(null);
+    if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField || solverRevision === null) return;
     let cancelled = false;
     void api.getFieldDescriptor(selectedId, selectedCaeField, selectedLoadCaseId)
       .then((desc) => {
@@ -490,7 +470,7 @@ export function useWorkbenchApp() {
       })
       .catch(() => { if (!cancelled) setFieldDescriptor(null); });
     return () => { cancelled = true; };
-  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts, geometryVersion]);
+  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts, geometryVersion, solverRevision]);
 
   const copyPointerText = useCallback((text: string) => {
     if (!text.trim()) return;

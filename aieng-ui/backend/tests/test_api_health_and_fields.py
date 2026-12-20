@@ -249,6 +249,9 @@ def test_field_descriptor_returns_vtu_data_when_no_frd(tmp_path: Path) -> None:
     with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps({"model_id": "vtu-field", "resources": {}}))
         zf.writestr("simulation/result.vtu", vtu)
+        zf.writestr("results/computed_metrics.json", json.dumps({
+            "metrics_source": {"run_id": "external", "source_files": ["simulation/result.vtu"]},
+        }))
     project["aieng_file"] = "vtu-field.aieng"
     save_project(settings, project)
 
@@ -325,6 +328,46 @@ def test_field_descriptor_returns_real_frd_data(tmp_path: Path) -> None:
     assert data["max_value"] == 220.0
 
 
+_EARLY_FRD = "simulation/runs/alpha/outputs/result.frd"
+_LATE_FRD = "simulation/runs/zulu/outputs/result.frd"
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ({"run_id": "alpha", "source_files": [_EARLY_FRD]}, 3),
+    ({"run_id": "alpha"}, 3),
+    ({"source_files": [_EARLY_FRD]}, 3),
+    ({"source_files": ["C:/Temp/solver_input.frd"]}, 9),
+    ({"source_files": []}, 9),
+    ({"run_id": "missing"}, None),
+    ({"source_files": ["simulation/runs/missing/outputs/result.frd"]}, None),
+    ({"run_id": "alpha", "source_files": [_LATE_FRD]}, None),
+    ({"source_files": [_EARLY_FRD, _LATE_FRD]}, None),
+])
+def test_field_descriptor_matches_metrics_provenance(tmp_path: Path, source: dict, expected: int | None) -> None:
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = save_project(settings, default_project("field-source"))
+    project["aieng_file"] = "runs.aieng"
+    save_project(settings, project)
+    pkg = project_dir(settings, project["id"]) / project["aieng_file"]
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("results/computed_metrics.json", json.dumps({"metrics_source": source}))
+        for path, value in [(_EARLY_FRD, 3), (_LATE_FRD, 9)]:
+            zf.writestr(path, _make_test_frd_with_coords({1: (0, 0, 0)}, {1: (value, 0, 0)}))
+
+    url = f"/api/projects/{project['id']}"
+    response = client.get(f"{url}/fields/displacement")
+    if expected is None:
+        assert response.status_code == 422
+        assert response.json()["detail"]["code"] == "invalid_frd_provenance"
+        assert client.get(f"{url}/cae-result-fields").json()["frd_source"] is None
+    else:
+        assert response.status_code == 200
+        assert response.json()["values"] == [expected]
+        summary = client.get(f"{url}/cae-result-fields/displacement").json()
+        assert summary["source"]["frd_path"] == (_EARLY_FRD if expected == 3 else _LATE_FRD)
+
+
 def test_field_descriptor_rejects_binary_frd_instead_of_synthetic_fallback(tmp_path: Path) -> None:
     """A present but unsupported FRD must not be hidden behind synthetic fields."""
     from app.main import create_app, default_project, project_dir, save_project
@@ -341,6 +384,8 @@ def test_field_descriptor_rejects_binary_frd_instead_of_synthetic_fallback(tmp_p
     with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps({"model_id": "binary-frd-field", "resources": {}}))
         zf.writestr("simulation/runs/run_001/outputs/result.frd", b"FRD\x00binary payload")
+        zf.writestr(_LATE_FRD, _make_test_frd_with_coords({1: (0, 0, 0)}))
+        zf.writestr("results/computed_metrics.json", json.dumps({"metrics_source": {"run_id": "run_001"}}))
     project["aieng_file"] = "binary-frd.aieng"
     save_project(settings, project)
 

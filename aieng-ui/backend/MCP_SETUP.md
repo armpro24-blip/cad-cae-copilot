@@ -173,7 +173,7 @@ Full backend + viewer from a repository checkout:
 
 ### OpenAI Codex snippet
 
-Add to `~/.codex/config.toml`:
+For a standalone installation outside this checkout, add to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.aieng-workbench]
@@ -483,14 +483,14 @@ directly, e.g. `"command": "/path/to/venv/bin/python", "args": ["-m", "app.mcp_s
 
 ## Per-agent config quick reference
 
-Different agents discover MCP servers from different files. All of them are
-checked into this repo so a fresh session needs no manual wiring:
+Use the configuration for your client. The checked-in launchers expect the
+`aieng311` Conda environment. For a standalone install, use the snippets above.
 
 | Agent | Config it reads | Status in this repo |
 |-------|-----------------|---------------------|
 | Claude Code | `.mcp.json` (project root) | ✅ committed |
 | VS Code / GitHub Copilot | `.vscode/mcp.json` | ✅ committed |
-| OpenAI Codex | `~/.codex/config.toml` `[mcp_servers.*]` (global) | `.codex/config.toml` template committed; copy to the global path |
+| OpenAI Codex | `.codex/config.toml` (trusted project) or `~/.codex/config.toml` (user) | Project configuration included |
 | Cursor | `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global) | ✅ committed (`.cursor/mcp.json`) |
 | Cline (VS Code ext.) | its own `cline_mcp_settings.json` (VS Code globalStorage) | copy the server block below into Cline's MCP settings |
 
@@ -501,12 +501,15 @@ For per-client transport / prompt-resource visibility / approval-behavior
 support — including which paths are tested vs documented — see the
 [MCP client compatibility matrix](docs/mcp_client_compatibility.md).
 
-### Codex (`~/.codex/config.toml`)
+### Codex (source checkout)
 
-Codex uses TOML, not JSON, and its MCP config is global (not per-project). Add:
+[Codex supports project MCP settings](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+in trusted projects. The repository includes `.codex/config.toml`. Use it when
+the backend package is importable from the checkout in `aieng311`.
 
-Codex's MCP config is global (not project-scoped), so `cwd` must be the absolute
-path to *your* clone — replace it. The `command` stays portable via `conda run`:
+For a user-level setup instead, add the following block to `~/.codex/config.toml`
+and replace the placeholder with your clone's absolute path. Avoid registering
+the same server twice.
 
 ```toml
 [mcp_servers.aieng-workbench]

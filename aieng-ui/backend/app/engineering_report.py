@@ -23,6 +23,11 @@ from .project_io import get_project, resolve_project_path
 
 REPORT_SCHEMA_VERSION = "0.1"
 CLAIM_ADVANCEMENT = "none"
+RESULTS_SCOPE = (
+    "Key results and any yield margin use only the saved metrics extraction, "
+    "not a governing envelope across all load cases or runs. "
+    "Key results show the global value or the first matching case for each metric."
+)
 
 REPORT_BOUNDARY = (
     "This report is a review artifact only. It does not certify design safety, "
@@ -653,7 +658,7 @@ def _run_comparison_html(comparison: dict[str, Any]) -> str:
         return "not recorded" if revision is None else str(revision)
 
     header = (
-        "<p>"
+        "<p>Comparing the first and last runs with results in run ID order.</p><p>"
         f"<strong>Before:</strong> {html.escape(str(baseline.get('run_id')))} "
         f"(geometry revision {html.escape(_revision(baseline))}) &nbsp;&rarr;&nbsp; "
         f"<strong>After:</strong> {html.escape(str(current.get('run_id')))} "
@@ -664,8 +669,8 @@ def _run_comparison_html(comparison: dict[str, Any]) -> str:
     if changed is False:
         header += (
             "<p class=\"muted\">Both decks were built for the same geometry revision: "
-            "this compares two solves of the SAME geometry, so a near-zero change is "
-            "expected and is not evidence about an edit.</p>"
+            "this compares two solves of the SAME geometry. Check for changes in "
+            "loads, supports, materials or mesh before interpreting the deltas.</p>"
         )
     elif changed is None:
         header += (
@@ -884,6 +889,7 @@ def _html_report(payload: dict[str, Any]) -> str:
 
   <section class="section">
     <h2>Key Results</h2>
+    <p>{html.escape(RESULTS_SCOPE)}</p>
     {_key_results_html(result_evidence if isinstance(result_evidence, dict) else {})}
   </section>
 

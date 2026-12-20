@@ -2289,6 +2289,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "run_id": run_id,
                     "load_case_id": load_case_id,
                     "input_deck_path": f"simulation/runs/{run_id}/solver_input.inp",
+                    "overwrite": False,
                 },
                 "reason": "All preflight checks passed.",
                 "requires_approval": True,
@@ -2646,6 +2647,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "run_id": run_id,
                         "load_case_id": load_case_id,
                         "input_deck_path": f"simulation/runs/{run_id}/solver_input.inp",
+                        "overwrite": False,
                     },
                     "reason": "Run the solver once all preflight checks pass.",
                     "available_now": False,
@@ -3973,7 +3975,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Generate a runnable CalculiX solver input deck from existing .aieng setup artifacts. "
             "Preserves mesh from a previously imported source deck and assembles materials, BCs, loads, and step. "
             "Supports linear static only. Refuses with explicit missing_items if mesh or setup is absent. "
-            "Typical input: {project_id, run_id: 'run_001', overwrite: true}."
+            "Typical input: {project_id, run_id: 'run_001', overwrite: false}."
         ),
         input_schema=_schema("cae.generate_solver_input"),
     )
@@ -3988,7 +3990,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "and result.frd back into the .aieng package. "
             "Always call cae.prepare_solver_run first to verify the input deck is ready. "
             "After completion call cae.extract_solver_results to parse the FRD output. "
-            "Typical input: {project_id, run_id, load_case_id, input_deck_path: 'simulation/runs/run_001/solver_input.inp'}."
+            "For a fresh run, protect existing results with overwrite: false (defaults to true). "
+            "Example: {project_id, run_id: 'run_001', load_case_id: 'load_case_001', "
+            "input_deck_path: 'simulation/runs/run_001/solver_input.inp', overwrite: false}."
         ),
         input_schema=_schema("cae.run_solver"),
     )
