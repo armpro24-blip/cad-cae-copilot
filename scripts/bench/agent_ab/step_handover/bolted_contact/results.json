@@ -1,0 +1,246 @@
+{
+  "screen_200N": {
+    "0.08": {
+      "elements": 900,
+      "seconds": 1.375,
+      "clamp_N": 200.0,
+      "bolt_N": 0,
+      "balance": 1e-08,
+      "end_mm": 0.1056786,
+      "wall_mm": 0.04765791
+    },
+    "0.13": {
+      "elements": 900,
+      "seconds": 1.363,
+      "clamp_N": 200.0,
+      "bolt_N": 0,
+      "balance": 1e-08,
+      "end_mm": 0.105793,
+      "wall_mm": 0.04759775
+    },
+    "0.25": {
+      "elements": 900,
+      "seconds": 1.229,
+      "clamp_N": 200.0,
+      "bolt_N": 0,
+      "balance": 0.0,
+      "end_mm": 0.106067,
+      "wall_mm": 0.04745382
+    }
+  },
+  "cases": [
+    {
+      "gap_mm": 0.08,
+      "load_N": 200,
+      "free_wall_mm": 0.0476579,
+      "wall_band_mm": [
+        0.0339563,
+        0.062551
+      ],
+      "free_end_mm": 0.1056786,
+      "route": "simplified",
+      "contact_2x1x2": {
+        "elements": 1801,
+        "seconds": 2.06,
+        "clamp_N": 200.0,
+        "bolt_N": -0.0,
+        "balance": 2e-08,
+        "end_mm": 0.1058691,
+        "wall_mm": 0.04763565
+      },
+      "contact_1mm": {
+        "elements": 7201,
+        "seconds": 6.548,
+        "clamp_N": 200.0,
+        "bolt_N": -0.0,
+        "balance": 2e-08,
+        "end_mm": 0.1062471,
+        "wall_mm": 0.04787311
+      },
+      "free_end_error": 0.00535,
+      "end_mesh_change": 0.00356,
+      "share_mesh_change": 0.0,
+      "audit_ok": true
+    },
+    {
+      "gap_mm": 0.08,
+      "load_N": 600,
+      "free_wall_mm": 0.1429737,
+      "wall_band_mm": [
+        0.1018688,
+        0.187653
+      ],
+      "free_end_mm": 0.3170358,
+      "route": "bearing_expected",
+      "contact_2x1x2": {
+        "elements": 1801,
+        "seconds": 3.249,
+        "clamp_N": 445.11466,
+        "bolt_N": 154.88536,
+        "balance": 3e-08,
+        "end_mm": 0.283439,
+        "wall_mm": 0.1053291
+      },
+      "contact_1mm": {
+        "elements": 7201,
+        "seconds": 14.584,
+        "clamp_N": 449.67749,
+        "bolt_N": 150.32252,
+        "balance": 2e-08,
+        "end_mm": 0.2856831,
+        "wall_mm": 0.1074895
+      },
+      "free_end_error": 0.10975,
+      "end_mesh_change": 0.00786,
+      "share_mesh_change": 0.0076,
+      "audit_ok": true
+    },
+    {
+      "gap_mm": 0.13,
+      "load_N": 200,
+      "free_wall_mm": 0.0475978,
+      "wall_band_mm": [
+        0.0339134,
+        0.062472
+      ],
+      "free_end_mm": 0.105793,
+      "route": "simplified",
+      "contact_2x1x2": {
+        "elements": 1801,
+        "seconds": 2.07,
+        "clamp_N": 200.0,
+        "bolt_N": -0.0,
+        "balance": 0.0,
+        "end_mm": 0.1059819,
+        "wall_mm": 0.04757682
+      },
+      "contact_1mm": {
+        "elements": 7201,
+        "seconds": 6.592,
+        "clamp_N": 200.0,
+        "bolt_N": -0.0,
+        "balance": 1e-08,
+        "end_mm": 0.10636,
+        "wall_mm": 0.04781228
+      },
+      "free_end_error": 0.00533,
+      "end_mesh_change": 0.00355,
+      "share_mesh_change": 0.0,
+      "audit_ok": true
+    },
+    {
+      "gap_mm": 0.13,
+      "load_N": 600,
+      "free_wall_mm": 0.1427933,
+      "wall_band_mm": [
+        0.1017402,
+        0.1874161
+      ],
+      "free_end_mm": 0.317379,
+      "route": "inconclusive",
+      "contact_2x1x2": {
+        "elements": 1801,
+        "seconds": 2.149,
+        "clamp_N": 600.00001,
+        "bolt_N": -0.0,
+        "balance": 2e-08,
+        "end_mm": 0.3164147,
+        "wall_mm": 0.1423045
+      },
+      "contact_1mm": {
+        "elements": 7201,
+        "seconds": 6.7,
+        "clamp_N": 600.0,
+        "bolt_N": -0.0,
+        "balance": 1e-08,
+        "end_mm": 0.3175299,
+        "wall_mm": 0.1430085
+      },
+      "free_end_error": 0.00048,
+      "end_mesh_change": 0.00351,
+      "share_mesh_change": 0.0,
+      "audit_ok": true
+    },
+    {
+      "gap_mm": 0.25,
+      "load_N": 200,
+      "free_wall_mm": 0.0474538,
+      "wall_band_mm": [
+        0.0338108,
+        0.0622831
+      ],
+      "free_end_mm": 0.106067,
+      "route": "simplified",
+      "contact_2x1x2": {
+        "elements": 1801,
+        "seconds": 2.163,
+        "clamp_N": 200.0,
+        "bolt_N": -0.0,
+        "balance": 2e-08,
+        "end_mm": 0.1062522,
+        "wall_mm": 0.04743605
+      },
+      "contact_1mm": {
+        "elements": 7201,
+        "seconds": 6.631,
+        "clamp_N": 200.00001,
+        "bolt_N": -0.0,
+        "balance": 3e-08,
+        "end_mm": 0.1066304,
+        "wall_mm": 0.04766673
+      },
+      "free_end_error": 0.00528,
+      "end_mesh_change": 0.00355,
+      "share_mesh_change": 0.0,
+      "audit_ok": true
+    },
+    {
+      "gap_mm": 0.25,
+      "load_N": 600,
+      "free_wall_mm": 0.1423615,
+      "wall_band_mm": [
+        0.1014325,
+        0.1868494
+      ],
+      "free_end_mm": 0.318201,
+      "route": "simplified",
+      "contact_2x1x2": {
+        "elements": 1801,
+        "seconds": 2.08,
+        "clamp_N": 600.00001,
+        "bolt_N": -0.0,
+        "balance": 1e-08,
+        "end_mm": 0.3172158,
+        "wall_mm": 0.1418849
+      },
+      "contact_1mm": {
+        "elements": 7201,
+        "seconds": 6.548,
+        "clamp_N": 600.0,
+        "bolt_N": -0.0,
+        "balance": 1e-08,
+        "end_mm": 0.3183312,
+        "wall_mm": 0.142575
+      },
+      "free_end_error": 0.00041,
+      "end_mesh_change": 0.0035,
+      "share_mesh_change": 0.0,
+      "audit_ok": true
+    }
+  ],
+  "adaptive": {
+    "jobs": 5,
+    "elements": 17102,
+    "seconds": 25.251
+  },
+  "all_fine": {
+    "jobs": 6,
+    "elements": 43206,
+    "seconds": 47.603
+  },
+  "audit_extra": {
+    "jobs": 10,
+    "elements": 39610,
+    "seconds": 40.09
+  }
+}
