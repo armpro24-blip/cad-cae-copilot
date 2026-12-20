@@ -139,7 +139,7 @@ export function useWorkbenchApp() {
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
   const { toleranceStackupReport } = useToleranceStackupReport({ selectedId, geometryVersion });
-  const { caeSetupOverlay } = useCaeSetupOverlay({ selectedId, geometryVersion });
+  const { caeSetupOverlay } = useCaeSetupOverlay({ selectedId, geometryVersion, solverRevision });
   const { projectTimeline } = useProjectTimeline({ selectedId, geometryVersion, refreshKey: timelineRefreshKey });
   const { simulationReadiness } = useSimulationReadiness({ selectedId, geometryVersion });
   const { meshDiagnostics } = useMeshDiagnostics({ selectedId, geometryVersion });

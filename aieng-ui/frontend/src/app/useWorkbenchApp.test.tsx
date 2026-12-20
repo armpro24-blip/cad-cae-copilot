@@ -13,7 +13,7 @@ vi.mock("./useRuntimeSettings", () => ({ useRuntimeSettings: () => ({
 vi.mock("../api", async (original) => {
   const actual = await original<typeof import("../api")>();
   return { api: { ...actual.api, runtime: vi.fn(async () => ({})),
-    listProjects: vi.fn(), getProject: vi.fn(), getFieldDescriptor: vi.fn(), listAgenticGrants: vi.fn(),
+    listProjects: vi.fn(), getProject: vi.fn(), getFieldDescriptor: vi.fn(), getCaeSetupOverlay: vi.fn(), listAgenticGrants: vi.fn(),
   } };
 });
 
@@ -51,6 +51,7 @@ function setup(loadCases: string[] = []) {
     id, name: id, status: "ready", created_at: "v0", updated_at: version,
   });
   vi.clearAllMocks();
+  vi.mocked(api.getCaeSetupOverlay).mockReset().mockResolvedValue({ available: false });
   vi.mocked(api.listAgenticGrants).mockResolvedValue({ grants: [] });
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
@@ -107,6 +108,23 @@ it("refreshes only active grants on consumption and only project data on solver 
   expect(api.listAgenticGrants).toHaveBeenCalledTimes(2);
   await activity("grant_consumed", "p1");
   expect(result.current.grants).toEqual([]);
+});
+
+it("updates the load overlay on a new solve even when the geometry is unchanged", async () => {
+  setup();
+  const overlay = vi.mocked(api.getCaeSetupOverlay);
+  overlay.mockResolvedValueOnce({ available: true, setup_source: "first" });
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.caeSetupOverlay?.setup_source).toBe("first"));
+  await activity("project_changed", "p2");
+  expect(overlay).toHaveBeenCalledTimes(1);
+
+  const next = deferred<{ available: boolean; setup_source: string }>();
+  overlay.mockReturnValueOnce(next.promise);
+  await activity("project_changed", "p1");
+  expect(result.current.caeSetupOverlay).toBeNull();
+  await act(async () => next.resolve({ available: true, setup_source: "second" }));
+  expect(result.current.caeSetupOverlay?.setup_source).toBe("second");
 });
 
 it("reloads the selected field on every active solver completion despite unchanged metadata", async () => {
