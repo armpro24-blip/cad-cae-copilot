@@ -19,6 +19,29 @@ solver observations and messages. Replaying them with the updated guidance
 kept all four diagnoses inconclusive. The trials demonstrate when to withhold
 advice. Only synthetic tests exercised both positive classifications.
 
+## Does the stress around the peak change too?
+
+The [local probe](local_probe.py) centered a refinement box on the median
+peak coordinates in each 6 mm plate. It reduced the local target size from
+1.00 to 0.65 mm while keeping the outer target at 2.45 mm. The maximum
+moved on both plates, so we also sampled the same three midplane points
+1, 2 and 3 mm inward from each notch root.
+
+| Notch | Peak (MPa) | Peak change | Change at 1 mm | At 2 mm | At 3 mm |
+|---|---|---|---|---|---|
+| Sharp | 74.38 to 93.01 | +25.04% | -3.56% | +0.72% | +0.78% |
+| Rounded | 52.92 to 52.74 | -0.33% | +0.20% | +0.03% | -0.41% |
+
+The sharp peak was much more sensitive to mesh size than the surrounding
+stress. Check the physical corner radius before sizing reinforcement.
+The rounded peak and nearby stresses changed by less than 0.5%.
+Two local grids and one sampling line cannot establish a singularity or
+global convergence. Both holds remain in place.
+
+To reproduce the [four local solves](local.json), use the environment below
+and run the probe with `--mesh` first, then `--solve` in an empty directory.
+The probe reads the archived thick-plate results directly.
+
 ## How to read the report
 
 Run `cae.mesh_convergence` with `max_von_mises_stress`. The tool tracks the

@@ -1,0 +1,244 @@
+{
+  "outer_target_mm": 2.45,
+  "box_half_width_mm": 3.5,
+  "cases": {
+    "sharp": {
+      "center_xy_mm": [
+        24.0,
+        15.0
+      ],
+      "withhold_reinforcement": true,
+      "grids": [
+        {
+          "local_target_mm": 1.0,
+          "c3d10": 4650,
+          "nodes": 8108,
+          "box_nodes": 1761,
+          "samples": [
+            {
+              "target_mm": [
+                24.0,
+                14.0,
+                3
+              ],
+              "node": 15,
+              "error_mm": 0.0,
+              "vm_mpa": 25.998010306325526
+            },
+            {
+              "target_mm": [
+                24.0,
+                13.0,
+                3
+              ],
+              "node": 16,
+              "error_mm": 0.0,
+              "vm_mpa": 20.443211957614757
+            },
+            {
+              "target_mm": [
+                24.0,
+                12.0,
+                3
+              ],
+              "node": 17,
+              "error_mm": 0.0,
+              "vm_mpa": 17.026529611196185
+            }
+          ],
+          "launch": 1,
+          "force_x_N": 1320.0000010000003,
+          "exit_code": 0,
+          "status": "success",
+          "peak_mpa": 74.3831,
+          "peak": {
+            "value_mpa": 74.3831,
+            "location_mm": [
+              24.0,
+              15.0,
+              2.0
+            ],
+            "causes": [
+              "concave_edge"
+            ],
+            "examined": true
+          },
+          "warning_count": 2
+        },
+        {
+          "local_target_mm": 0.65,
+          "c3d10": 8613,
+          "nodes": 14100,
+          "box_nodes": 5618,
+          "samples": [
+            {
+              "target_mm": [
+                24.0,
+                14.0,
+                3
+              ],
+              "node": 15,
+              "error_mm": 0.0,
+              "vm_mpa": 25.073450393236275
+            },
+            {
+              "target_mm": [
+                24.0,
+                13.0,
+                3
+              ],
+              "node": 16,
+              "error_mm": 0.0,
+              "vm_mpa": 20.590858265273155
+            },
+            {
+              "target_mm": [
+                24.0,
+                12.0,
+                3
+              ],
+              "node": 17,
+              "error_mm": 0.0,
+              "vm_mpa": 17.159404058504677
+            }
+          ],
+          "launch": 2,
+          "force_x_N": 1320.0000010000003,
+          "exit_code": 0,
+          "status": "success",
+          "peak_mpa": 93.0054,
+          "peak": {
+            "value_mpa": 93.0054,
+            "location_mm": [
+              23.865500273986,
+              15.134499726014,
+              1.35
+            ],
+            "causes": [
+              "concave_edge"
+            ],
+            "examined": true
+          },
+          "warning_count": 2
+        }
+      ]
+    },
+    "round": {
+      "center_xy_mm": [
+        24.0,
+        15.00000000017
+      ],
+      "withhold_reinforcement": true,
+      "grids": [
+        {
+          "local_target_mm": 1.0,
+          "c3d10": 4163,
+          "nodes": 7344,
+          "box_nodes": 1216,
+          "samples": [
+            {
+              "target_mm": [
+                24.0,
+                14.00000000017,
+                3
+              ],
+              "node": 13,
+              "error_mm": 0.0,
+              "vm_mpa": 36.4228495997753
+            },
+            {
+              "target_mm": [
+                24.0,
+                13.00000000017,
+                3
+              ],
+              "node": 14,
+              "error_mm": 0.0,
+              "vm_mpa": 27.64828824707684
+            },
+            {
+              "target_mm": [
+                24.0,
+                12.00000000017,
+                3
+              ],
+              "node": 15,
+              "error_mm": 0.0,
+              "vm_mpa": 22.217275240533542
+            }
+          ],
+          "launch": 3,
+          "force_x_N": 1320.0000010000003,
+          "exit_code": 0,
+          "status": "success",
+          "peak_mpa": 52.9179,
+          "peak": {
+            "value_mpa": 52.9179,
+            "location_mm": [
+              24.121290388181,
+              15.001050890188,
+              3.3007030613645
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "warning_count": 2
+        },
+        {
+          "local_target_mm": 0.65,
+          "c3d10": 7122,
+          "nodes": 11797,
+          "box_nodes": 4141,
+          "samples": [
+            {
+              "target_mm": [
+                24.0,
+                14.00000000017,
+                3
+              ],
+              "node": 13,
+              "error_mm": 0.0,
+              "vm_mpa": 36.49515565071596
+            },
+            {
+              "target_mm": [
+                24.0,
+                13.00000000017,
+                3
+              ],
+              "node": 14,
+              "error_mm": 0.0,
+              "vm_mpa": 27.656544416835334
+            },
+            {
+              "target_mm": [
+                24.0,
+                12.00000000017,
+                3
+              ],
+              "node": 15,
+              "error_mm": 0.0,
+              "vm_mpa": 22.125593554012248
+            }
+          ],
+          "launch": 4,
+          "force_x_N": 1320.0000010000003,
+          "exit_code": 0,
+          "status": "success",
+          "peak_mpa": 52.741,
+          "peak": {
+            "value_mpa": 52.741,
+            "location_mm": [
+              23.796711859103,
+              15.002952484671,
+              2.5407788343353
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "warning_count": 2
+        }
+      ]
+    }
+  }
+}
