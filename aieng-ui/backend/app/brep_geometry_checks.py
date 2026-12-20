@@ -12,8 +12,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .process_limits import MemoryCapExceeded, run_limited
 
@@ -24,6 +25,7 @@ import math
 import heapq
 from functools import lru_cache
 import sys
+import time
 
 
 def _import_ocp():
@@ -167,10 +169,32 @@ def _same_box(box, bounds):
                     for x, y in zip(box, bounds)))
 
 
+def _oriented_bounds(shape):
+    try:
+        from OCP.Bnd import Bnd_OBB
+
+        box = Bnd_OBB()
+        # Ignore display meshes and include STEP shape tolerances.
+        OCP["BRepBndLib"].AddOBB_s(shape, box, False, False, True)
+        if not box.IsVoid() and math.isfinite(box.SquareExtent()):
+            return box
+    except Exception:
+        pass  # An unavailable bound cannot exclude a pair.
+    return None
+
+
 def _assembly_targets(solids_info, limit):
     # Sweep actual STEP bounds, never cached topology. Keep only the best
     # candidates; missing bounds cannot prove separation.
     boxes = [info["bbox"] for info in solids_info]
+    adaptive = limit == "auto"
+    if adaptive:
+        limit = 128
+
+    @lru_cache(maxsize=None)
+    def oriented(i):
+        return _oriented_bounds(solids_info[i]["shape"])
+
     order = sorted(range(len(boxes)), key=lambda i: boxes[i][0] if boxes[i] else -math.inf)
     candidates = 0
     best = []
@@ -185,6 +209,10 @@ def _assembly_targets(solids_info, limit):
                 depths = [min(a[d+3], b[d+3]) - max(a[d], b[d]) for d in range(3)]
                 if min(depths) < 0:
                     continue
+                if adaptive:
+                    u, v = oriented(i), oriented(j)
+                    if u is not None and v is not None and u.IsOut(v):
+                        continue
                 score = min(depths)
             else:
                 score = 0
@@ -510,7 +538,7 @@ def _run_one(target, solids_info, topo_solids):
 def main():
     step_path = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
-        targets, topo_solids, limit = json.load(f)
+        targets, topo_solids, limit, deadline = json.load(f)
 
     try:
         ocp_solids = _load_solids(step_path)
@@ -527,7 +555,15 @@ def main():
         targets, candidates = _assembly_targets(solids_info, limit)
 
     results = {}
+    slowest = 0.0
     for idx, target in enumerate(targets):
+        if limit == "auto":
+            # Expand past the initial ten one remaining pair at a time.
+            # Leave room for another slow check and output before hard timeout.
+            start = time.monotonic()
+            if idx >= 10 and deadline - start <= slowest + 1:
+                targets = targets[:idx]
+                break
         tid = str(target.get("id") or f"target_{idx:03d}")
         try:
             if tid in results:
@@ -546,6 +582,8 @@ def main():
         except Exception as exc:
             results[tid] = {"status": "unknown", "detail": f"B-Rep check error: {exc}",
                             "measured": None, "expected": None}
+        if limit == "auto":
+            slowest = max(slowest, time.monotonic() - start)
 
     if limit is not None:
         print(json.dumps({"results": results, "targets": targets, "candidates": candidates}))
@@ -564,7 +602,7 @@ def run_brep_checks(
     topology_map: dict[str, Any] | None = None,
     timeout: int = 120,
     *,
-    assembly_pair_limit: int | None = None,
+    assembly_pair_limit: int | Literal["auto"] | None = None,
 ) -> dict[str, Any]:
     """Run exact B-Rep checks on a STEP file in an isolated subprocess.
 
@@ -578,7 +616,8 @@ def run_brep_checks(
         topology_map: optional topology map used to map part names to STEP solids.
         timeout: subprocess timeout in seconds.
         assembly_pair_limit: automatic STEP pair budget instead of explicit
-            targets. Also returns selected targets and candidate count.
+            targets. "auto" expands beyond ten to at most 128 pairs as
+            time allows. Also returns selected targets and candidate count.
 
     Returns:
         Dict mapping target id -> result dict with ``status``, ``detail``,
@@ -619,7 +658,8 @@ def run_brep_checks(
         leaves = [e for e in (topology_map or {}).get("entities", [])
                   if isinstance(e, dict) and e.get("type") == "solid" and e.get("assembly") is not True]
         request = Path(tmpdir) / "request.json"
-        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit]), encoding="utf-8")
+        deadline = time.monotonic() + timeout
+        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit, deadline]), encoding="utf-8")
         cmd = [sys.executable, str(runner_path), str(step_path), str(request)]
         try:
             proc = run_limited(

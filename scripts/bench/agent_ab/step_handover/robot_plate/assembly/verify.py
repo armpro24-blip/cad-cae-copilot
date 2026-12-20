@@ -80,7 +80,7 @@ def run(tmp, collar_id):
     names = [e["name"] for e in topo["entities"] if e["type"] == "solid" and not e.get("assembly")]
     clashes = intersections(step, names)
     results = {}
-    for limit in (None, 55):
+    for limit in (10, None, 55):
         start = perf_counter()
         report = diagnose(settings, pid, {} if limit is None else {"max_brep_interference_pairs": limit})
         if report["status"] != "ok":
@@ -104,16 +104,17 @@ if __name__ == "__main__":
             sys.exit("OCP results differ from the annular overlap calculation")
         for limit, d in case["diagnoses"].items():
             evidence = d["interference"]
-            expected_status = "collision" if truth else ("no_interference" if limit == "55" else "incomplete")
-            if evidence["status"] != expected_status or evidence["complete"] != (limit == "55"):
+            complete = limit != "10"
+            expected_status = "collision" if truth else ("no_interference" if complete else "incomplete")
+            if evidence["status"] != expected_status or evidence["complete"] != complete:
                 sys.exit(f"Contradictory assembly evidence: {evidence}")
             if not truth and d["structural"]["fail"]:
                 sys.exit(f"Unexpected failure after increasing the collar bore: {d}")
             if truth and not any("NE_stem" in b and "NE_collar" in b for b in d["blockers"]):
                 sys.exit(f"Missing component labels: {d['blockers']}")
-            if not truth and (d["verdict"] == "ready") != (limit == "55"):
+            if not truth and (d["verdict"] == "ready") != complete:
                 sys.exit(f"Incorrect clearance verdict: {d}")
             if (d["detected"] != bool(truth) or d["structural"]["unknown"]
                     or (truth and d["verdict"] != "needs_repair")
-                    or (limit == "55" and (d["error"] or d["coverage"]["capped"]))):
+                    or (complete and (d["error"] or d["coverage"]["capped"]))):
                 sys.exit(f"Assembly verification mismatch at {case['collar_id_mm']} mm, limit {limit}")

@@ -1515,7 +1515,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "max_brep_interference_pairs": {
                 "type": "integer", "minimum": 0, "maximum": 1000,
-                "description": "Exact STEP checks per diagnosis (default 10). Increase within budget if pairs remain unchecked.",
+                "description": "Hard limit on automatic STEP interference pairs, including zero. Omit for bounded adaptive checks. Inspect coverage before claiming the assembly is clear.",
             },
             "request_is_real_target": {
                 "type": "boolean",
