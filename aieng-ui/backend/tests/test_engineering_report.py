@@ -340,6 +340,89 @@ def test_report_generate_runtime_tool_returns_html_without_claim_advancement(tmp
     assert "Engineering Report" in report.read_text(encoding="utf-8")
     assert output["summary"]["claim_tier"] == "executed_solver_result"
     assert output["summary"]["run_comparison"] is None
+    assert "step_load_cases" not in output["summary"]
+    assert "STEP load cases" not in report.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("stress, verdict, label", [
+    (100, "unverified", "Within limits on this mesh"),
+    (125, "exceeds_limit", "Exceeds limit on this mesh"),
+])
+def test_named_screen_in_report_and_summary(tmp_path, monkeypatch, stress, verdict, label):
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings)
+    _write_report_package(package)
+    whole = {
+        "stress_mpa": stress, "stress_case": "<pull>", "stress_margin_mpa": 100 - stress,
+        "displacement_mm": 1.5, "displacement_case": "bend", "displacement_margin_mm": 0.5,
+        "governing_case": "<pull>", "governing_metric": "stress", "verdict": verdict,
+    }
+    region = dict(whole, name="A&B", stress_mpa=50, stress_margin_mpa=50,
+                  governing_case="bend", governing_metric="displacement", verdict="unverified")
+    loads = [{"force_n": 10, "at": "<tip>"}, {"force_n": 15, "at": "end"}]
+    reads = []
+
+    def read(path):
+        reads.append(path)
+        return {
+            "status": "ok", "verdict": verdict, "issues": [],
+            "expected_cases": ["bend", "<pull>"], "evaluated_cases": ["<pull>", "bend"],
+            "cases": {
+                "<pull>": {"run_id": "run_001", "simultaneous_loads": loads, "stress_peak_singular": True},
+                "bend": {"run_id": "run_002", "simultaneous_loads": loads[:1], "large_deformation": True},
+            },
+            "allowable_mpa": 100, "displacement_limit_mm": 2, "whole_part": whole, "regions": [region],
+            "thinning_allowed": False, "convergence": "unverified_single_mesh",
+            "units": {"stress": "MPa", "displacement": "mm"},
+        }
+
+    monkeypatch.setattr("app.engineering_report.read_case_screen", read)
+    out = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True})
+    assert reads == [package]
+    page = out["html"]
+    summary = out["summary"]["step_load_cases"]
+    assert summary["decision"] == f"{label}: stress governs in <pull>"
+    assert page.index(label + ": stress governs in &lt;pull&gt;") < page.index("Evidence Status")
+    assert summary["scope"] in page and "no strength verification or permission to thin" in summary["scope"]
+    assert "Historical named batch" in page and summary["thinning_allowed"] is False
+    assert "last extraction" in out["summary"]["results_scope"] in page
+    assert "Expected: bend, &lt;pull&gt;" in page and "Evaluated: &lt;pull&gt;, bend" in page
+    assert "<pull>" not in page and "<tip>" not in page
+    assert "&lt;pull&gt;: possible stress singularity" in page and "bend: large deformation" in page
+    assert "simultaneously" in page and "10 N at &lt;tip&gt;" in page and "15 N at end" in page
+    assert "A&amp;B" in page and "Governing: displacement in" in page
+    assert f"{stress} MPa / 100 MPa" in page and f"{100-stress:+d} MPa" in page
+    assert "1.5 mm / 2 mm" in page and "+0.5 mm" in page and ">75.0%<" in page
+    assert summary["whole_part"]["stress_ratio"] == stress / 100
+    assert summary["regions"][0]["displacement_ratio"] == 0.75
+    for i, name in enumerate(["<pull>", "bend"]):
+        run = summary["cases"][name]["run_id"]
+        assert f'href="#case-{i}"' in page and f'id="case-{i}"' in page
+        assert f"({run})</a>" in page and f"<code>{run}</code>" in page
+
+
+def test_incomplete_named_screen_without_limits_or_results(tmp_path, monkeypatch):
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings)
+    _write_report_package(package)
+    screen = {
+        "status": "incomplete", "verdict": "incomplete", "issues": ["Missing <record>"],
+        "expected_cases": ["pull"], "evaluated_cases": [],
+        "regions": [{"name": "tip", "missing_evidence": ["pull"]}],
+    }
+    monkeypatch.setattr("app.engineering_report.read_case_screen", lambda path: screen)
+    out = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True})
+    summary = out["summary"]["step_load_cases"]
+    assert summary["decision"] == "Incomplete" and summary["issues"] == ["Missing <record>"]
+    assert "STEP load cases: Incomplete" in out["html"]
+    assert "Missing &lt;record&gt;" in out["html"] and "Missing evidence: pull" in out["html"]
+    assert "Within limits" not in out["html"]
 
 
 def test_report_generate_returns_the_html_inline_when_asked(tmp_path: Path) -> None:

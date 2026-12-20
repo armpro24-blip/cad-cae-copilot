@@ -25,6 +25,7 @@ Every tool registered via `runtime.register_tool()` is surfaced. That includes:
 - `cae.run_solver` ⚠️ approval-gated
 - `cae.extract_solver_results`, `cae.extract_field_regions`
 - `postprocess.generate_computed_metrics`, `postprocess.refresh_cae_summary`
+- `report.generate` returns the report path and a summary. For [named STEP cases](../../scripts/bench/agent_ab/step_handover/package_audit/README.md#read-the-decision-in-the-engineering-report), inspect `summary.step_load_cases` for the governing loads and evidence gaps. A successful export alone says nothing about design acceptance.
 - `cad.edit_parameter` — executes inside an explicitly approved modeling plan
 - …and the remaining runtime tools listed by `python -c "from app import runtime; from app.app_factory import create_app; create_app(); print('\n'.join(runtime.registered_tool_names()))"`.
 

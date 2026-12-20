@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import re
 import zipfile
 from pathlib import Path
@@ -20,6 +21,7 @@ from aieng.cae_run_comparison import compare_runs
 
 from .config import Settings, now_iso
 from .project_io import get_project, resolve_project_path
+from .step_load_cases import read_case_screen
 
 REPORT_SCHEMA_VERSION = "0.1"
 CLAIM_ADVANCEMENT = "none"
@@ -644,6 +646,119 @@ def _format_number(value: Any) -> str:
     return f"{float(value):.6g}"
 
 
+_SCREEN_LABELS = {
+    "unverified": "Within limits on this mesh",
+    "exceeds_limit": "Exceeds limit on this mesh",
+    "incomplete": "Incomplete",
+}
+_SCREEN_METRICS = (
+    ("stress", "MPa", "allowable_mpa"),
+    ("displacement", "mm", "displacement_limit_mm"),
+)
+
+
+def _case_summary(screen: dict[str, Any]) -> dict[str, Any]:
+    """Share decision wording and unrounded utilization ratios between HTML and MCP."""
+    decision = _SCREEN_LABELS[screen["verdict"]]
+    whole = screen.get("whole_part") or {}
+    if screen["verdict"] != "incomplete":
+        decision += f": {whole['governing_metric']} governs in {whole['governing_case']}"
+    issues = list(screen.get("issues") or [])
+    for name, case in (screen.get("cases") or {}).items():
+        if case.get("stress_peak_singular"):
+            issues.append(f"{name}: possible stress singularity at the peak.")
+        if case.get("large_deformation"):
+            issues.append(f"{name}: large deformation may invalidate the linear analysis.")
+    for row in [whole, *(screen.get("regions") or [])]:
+        for metric, unit, limit_key in _SCREEN_METRICS:
+            actual = row.get(f"{metric}_{unit.lower()}")
+            limit = row.get(limit_key) or screen.get(limit_key)
+            if actual is not None and limit:
+                ratio = actual / limit
+                row[f"{metric}_ratio"] = ratio if math.isfinite(ratio) else "overflow"
+    return {
+        "decision": decision,
+        "scope": "Historical named batch. The current setup may differ. Mesh convergence is unverified. "
+                 "This screen provides no strength verification or permission to thin.",
+        **screen,
+        "issues": issues,
+    }
+
+
+def _case_screen_html(screen: dict[str, Any]) -> str:
+    def names(values: list[str] | None) -> str:
+        return ", ".join(html.escape(name) for name in values or []) or "none recorded"
+
+    parts = [
+        '<section class="section"><h2>STEP load cases: ' + html.escape(screen["decision"]) + "</h2>",
+        f'<p>{html.escape(screen["scope"])}</p>',
+    ]
+    if screen["issues"]:
+        parts.append(_html_list(screen["issues"]))
+    parts.append(
+        f'<p>Expected: {names(screen.get("expected_cases"))}<br>'
+        f'Evaluated: {names(screen.get("evaluated_cases"))}</p>'
+    )
+    links = {}
+    runs = []
+    for i, (name, case) in enumerate((screen.get("cases") or {}).items()):
+        run = html.escape(case.get("run_id") or "unavailable")
+        label = html.escape(name)
+        if case.get("run_id"):
+            links[name] = f'<a href="#case-{i}">{label} ({run})</a>'
+        loads = [
+            f"{load.get('force_n', '?')} N at {load.get('at', '?')}, direction {load.get('direction', '-Z')}"
+            for load in case.get("simultaneous_loads") or []
+        ]
+        runs.append(f'<li id="case-{i}">{label} · run <code>{run}</code>: '
+                    f'{html.escape("; ".join(loads) or "loads unavailable")}</li>')
+
+    def reference(name: str | None) -> str:
+        return links.get(name, html.escape(name or "unavailable"))
+
+    rows = []
+    for row in [screen.get("whole_part") or {}, *(screen.get("regions") or [])]:
+        area = html.escape(row.get("name") or "Whole part")
+        verdict = _SCREEN_LABELS.get(row.get("verdict"), "Incomplete")
+        if verdict == "Incomplete":
+            why = names(row.get("missing_evidence"))
+            rows.append(f'<tr><th>{area}</th><td colspan="5">Incomplete. Missing evidence: {why}</td></tr>')
+            continue
+        governs = html.escape(row.get("governing_metric") or "unavailable") + " in " + reference(row.get("governing_case"))
+        rows.append(f'<tr><th rowspan="3">{area}</th><td colspan="5">{verdict}. Governing: {governs}</td></tr>')
+        for metric, unit, limit_key in _SCREEN_METRICS:
+            actual = row.get(f"{metric}_{unit.lower()}")
+            margin = row.get(f"{metric}_margin_{unit.lower()}")
+            limit = row.get(limit_key) or screen.get(limit_key)
+            ratio = row.get(f"{metric}_ratio")
+            if None in (actual, margin, limit, ratio):
+                rows.append(f'<tr><td colspan="5">{metric}: incomplete evidence</td></tr>')
+                continue
+            # Keep the direction of a small margin visible even at display precision.
+            used = f"{ratio:.1%}" if isinstance(ratio, (float, int)) else "overflow"
+            if used == "100.0%" and margin != 0:
+                used = "&gt;100%" if margin < 0 else "&lt;100%"
+            value, bound = f"{actual:.5g}", f"{limit:.5g}"
+            if value == bound and margin != 0:
+                value, bound = str(actual), str(limit)
+            rows.append(
+                f'<tr><td>{metric}</td><td>{reference(row.get(metric + "_case"))}</td>'
+                f'<td>{value} {unit} / {bound} {unit}</td><td><strong>{used}</strong></td>'
+                f'<td>{margin:+.5g} {unit}</td></tr>'
+            )
+    parts.append(
+        '<p>The highest percentage of the stress or displacement limit determines the governing case.</p>'
+        '<div class="table-wrap"><table><thead><tr><th>Scope</th><th>Metric</th><th>Peak case (run)</th>'
+        '<th>Actual / limit</th><th>Limit used</th><th>Margin (limit − actual)</th></tr></thead><tbody>'
+        + "".join(rows) + "</tbody></table></div>"
+    )
+    if runs:
+        parts.append("<h3>Independent cases and runs</h3><p>Forces within each case act simultaneously.</p><ul>"
+                     + "".join(runs) + "</ul>")
+    parts.append("</section>")
+    return "\n".join(parts)
+
+
 def _run_comparison_html(comparison: dict[str, Any]) -> str:
     if not isinstance(comparison, dict) or comparison.get("status") != "ok":
         message = str((comparison or {}).get("message") or "No run comparison available.")
@@ -866,6 +981,7 @@ def _html_report(payload: dict[str, Any]) -> str:
     </div>
     {thumbnail_html}
   </header>
+  {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
 
   <section class="section boundary">
     <h2>Honesty Boundary</h2>
@@ -889,7 +1005,7 @@ def _html_report(payload: dict[str, Any]) -> str:
 
   <section class="section">
     <h2>Key Results</h2>
-    <p>{html.escape(RESULTS_SCOPE)}</p>
+    <p>{html.escape(payload.get("results_scope", RESULTS_SCOPE))}</p>
     {_key_results_html(result_evidence if isinstance(result_evidence, dict) else {})}
   </section>
 
@@ -982,6 +1098,13 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
         "provenance": _provenance(package_path, result_evidence if isinstance(result_evidence, dict) else {}),
         "review_packet": review_packet,
     }
+    screen = read_case_screen(package_path)
+    if screen is not None:
+        payload["step_load_cases"] = _case_summary(screen)
+        payload["results_scope"] = (
+            "The last extraction and its yield ratio are separate from the historical STEP screen. "
+            + RESULTS_SCOPE
+        )
     payload["html"] = _html_report(payload)
     return payload
 

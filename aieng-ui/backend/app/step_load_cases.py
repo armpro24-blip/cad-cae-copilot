@@ -4,8 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import tempfile
 import zipfile
+import zlib
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -41,7 +44,10 @@ def validate_cases(inp: dict) -> None:
     for key in ("allowable_mpa", "displacement_limit_mm"):
         if not _finite(inp.get(key)) or inp[key] <= 0:
             raise ValueError(f"Supply a finite positive {key}.")
-    regions = inp.get("regions")
+    _validate_regions(inp.get("regions"))
+
+
+def _validate_regions(regions: list) -> None:
     if not isinstance(regions, list) or not all(isinstance(r, dict) for r in regions):
         raise ValueError("Supply regions as named min_mm / max_mm boxes.")
     _names([r.get("name") for r in regions], "regions")
@@ -67,20 +73,22 @@ def _geometry(zf: zipfile.ZipFile) -> dict:
 _RUN_FILES = ("deck_provenance.json", "solver_run.json", "solver_input.inp", "outputs/result.frd")
 
 
-def _observations(package: Path, run_id: str, metrics: dict, regions: list) -> tuple[dict, dict, dict]:
+def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, regions: list) -> tuple[dict, dict, dict]:
     prefix = f"simulation/runs/{run_id}/"
-    with zipfile.ZipFile(package) as zf:
+    with nullcontext(package) if isinstance(package, zipfile.ZipFile) else zipfile.ZipFile(package) as zf:
         raw = {f: zf.read(prefix + f) for f in _RUN_FILES}
         provenance = json.loads(raw["deck_provenance.json"])
         state = "state/revalidation_status.json"
         current = json.loads(zf.read(state)) if state in zf.namelist() else {}
-        if (provenance["run_id"] != run_id or provenance["geometry_revision"] != current.get("current_geometry_revision", 0)
+        if (provenance["run_id"] != run_id or type(provenance["geometry_revision"]) is not int
+                or provenance["geometry_revision"] != current.get("current_geometry_revision", 0)
                 or provenance["solver_input"] != prefix + "solver_input.inp"
                 or current.get("requires_revalidation")):
             raise ValueError("Stale deck or pending revalidation")
         record = json.loads(raw["solver_run.json"])
         if (record["run_id"] != run_id or record["state"] != "completed" or record["solved"] is not True
                 or record["input_files"] != [prefix + "solver_input.inp"]
+                or not isinstance(record["output_files"], list)
                 or prefix + "outputs/result.frd" not in record["output_files"]):
             raise ValueError("Missing, failed or mismatched solve")
         deck = raw["solver_input.inp"].decode()
@@ -265,3 +273,173 @@ def analyze_cases(inp: dict, package: Path, setup_input: dict, pipeline_input: d
     record.update({k: v for k, v in result.items() if k != "cases"})
     write_json_artifact_to_package(package, path, record, result_resource="step_load_cases")
     return {**result, "evidence_path": path}
+
+
+_READ_ERRORS = (KeyError, ValueError, TypeError, IndexError, AttributeError, ArithmeticError,
+                OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error)
+_UNITS = {"stress": "MPa", "displacement": "mm"}
+
+
+def _unique_object(pairs: list) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return obj
+
+
+def _read_loads(loads: list) -> list:
+    from .cae_setup_intent import normalize_direction
+
+    if not isinstance(loads, list) or not loads:
+        raise ValueError("Missing simultaneous loads")
+    result = []
+    for load in loads:
+        at, force = load["at"], float(load["force_n"])
+        selectors = at if isinstance(at, list) else [at]
+        direction = load.get("direction", "-Z")
+        vector = normalize_direction(direction)
+        if (not selectors or not all(isinstance(s, str) and s.strip() for s in selectors)
+                or isinstance(load["force_n"], bool) or not math.isfinite(force) or not force
+                or not vector or not all(map(_finite, vector)) or not any(vector)
+                or isinstance(direction, list) and (len(direction) != 3 or not all(map(_finite, direction)))):
+            raise ValueError("Malformed load")
+        result.append({"at": at, "force_n": force, "direction": direction})
+    return result
+
+
+def _read_case(zf: zipfile.ZipFile, row: dict, loads: list, boxes: list, verified: dict) -> dict:
+    run = row["run_id"]
+    if row["status"] != "ok" or not re.fullmatch(r"run_(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})", run):
+        raise ValueError("Failed or invalid run")
+    case = {"run_id": run, "simultaneous_loads": loads,
+            "stress_peak_singular": row.get("stress_peak", {}).get("singular") is True,
+            "large_deformation": row.get("large_deformation", {}).get("large") is True}
+    if "reused_from" in row:
+        source = verified[row["reused_from"]]
+        if ("reused_from" in source or row["solver_execution_performed"] is not False
+                or any(case[k] != source[k] for k in case)):
+            raise ValueError("Unmatched reused evidence")
+        case["reused_from"] = row["reused_from"]
+        regions, whole, hashes = source["regions"], source["whole_part"], source["evidence_sha256"]
+    else:
+        if row["solver_execution_performed"] is not True:
+            raise ValueError("No executed run")
+        # The index stores unrounded observations, not the pipeline's summary metrics.
+        metrics = {"max_von_mises_stress": {"value": round(row["whole_part"]["stress_mpa"], 4), "unit": "MPa"},
+                   "max_displacement": {"value": round(row["whole_part"]["displacement_mm"], 6), "unit": "mm"}}
+        regions, whole, hashes = _observations(zf, run, metrics, boxes)
+    if (row["evidence_sha256"] != hashes or row["whole_part"] != whole or row["regions"] != regions
+            or any(not _finite(v) for sample in [row["whole_part"], *row["regions"].values()]
+                   for v in sample.values())
+            or any(type(sample["node_count"]) is not int for sample in row["regions"].values())):
+        raise ValueError("Changed evidence")
+    return {**case, "regions": regions, "whole_part": whole, "evidence_sha256": hashes}
+
+
+def _read_screen(zf: zipfile.ZipFile, record: dict, report: dict) -> None:
+    issues = report["issues"]
+    expected = record["expected_cases"]
+    _names(expected, "expected_cases")
+    report["expected_cases"] = expected
+    rows = record["cases"]
+    _names(list(rows.keys()), "cases")
+    # Keep authored loads visible for failed cases, never link an attempted or unverified run.
+    for name in sorted(rows):
+        try:
+            loads = _read_loads(rows[name]["simultaneous_loads"])
+        except _READ_ERRORS:
+            loads = []
+        report["cases"][name] = {"simultaneous_loads": loads}
+    if record.get("status") != "ok" or record.get("ok") is not True:
+        issues.append("The indexed screen is pending or failed.")
+        if record.get("status") != "error":
+            return
+    if (record["schema_version"] != "1.0" or record["tool"] != "cae.analyze_step"
+            or record["units"] != _UNITS or record["convergence"] != "unverified_single_mesh"
+            or record["thinning_allowed"] is not False):
+        raise ValueError("Invalid screen")
+    geometry = _geometry(zf)
+    state = "state/revalidation_status.json"
+    current = json.loads(zf.read(state)) if state in zf.namelist() else {}
+    if (type(record["geometry_revision"]) is not int or type(geometry["geometry_revision"]) is not int
+            or geometry["geometry_revision"] < 0 or current.get("requires_revalidation", False) is not False
+            or any(record[k] != v for k, v in geometry.items())):
+        issues.append("Geometry changed or requires revalidation.")
+        return
+    boxes = record.get("regions")
+    try:
+        _validate_regions(boxes)
+    except ValueError:
+        issues.append("Regional checks require named boxes with valid bounds in mm.")
+        return
+    for key, label in (("allowable_mpa", "stress allowable (MPa)"),
+                       ("displacement_limit_mm", "displacement limit (mm)")):
+        value = record.get(key)
+        if not _finite(value) or value <= 0:
+            issues.append(f"Missing or invalid {label}.")
+        else:
+            report[key] = value
+    allowable, limit = report["allowable_mpa"], report["displacement_limit_mm"]
+    if allowable is None or limit is None:
+        return
+    missing = [n for n in expected if n not in rows]
+    if missing:
+        issues.append("Missing cases: " + ", ".join(missing))
+
+    # Validate direct solves before aliases; one run cannot back two independent solves.
+    verified = {}
+    owners = {}
+    for name, row in rows.items():
+        if isinstance(row, dict) and "reused_from" not in row and isinstance(row.get("run_id"), str):
+            owners.setdefault(row["run_id"], []).append(name)
+    for name in sorted(rows, key=lambda n: isinstance(rows[n], dict) and "reused_from" in rows[n]):
+        row = rows[name]
+        try:
+            loads = report["cases"][name]["simultaneous_loads"]
+            if not loads or len(owners[row["run_id"]]) != 1:
+                raise ValueError("Invalid loads or ambiguous run")
+            verified[name] = _read_case(zf, row, loads, boxes, verified)
+        except _READ_ERRORS:
+            issues.append(f"{name}: failed, missing or inconsistent run evidence.")
+
+    # Insertion order breaks equal maxima in _envelope. Never use ZIP or solve order.
+    cases = {name: verified.get(name, {}) for name in sorted(rows)}
+    report["evaluated_cases"] = sorted(verified)
+    report["cases"].update(verified)
+    whole = _envelope(cases, missing, allowable, limit)
+    regions = [_envelope(cases, missing, allowable, limit, box) for box in boxes]
+    report.update(whole_part=whole, regions=regions)
+    for region in regions:
+        if region["missing_evidence"]:
+            issues.append(f"{region['name']}: missing regional evidence.")
+    if not issues:
+        report.update(status="ok", verdict=whole["verdict"])
+
+
+def read_case_screen(package: Path) -> dict | None:
+    """Rebuild the indexed screen only. Unverified means within limits on this mesh, never strength verification."""
+    report = {"status": "incomplete", "verdict": "incomplete", "issues": [], "evidence_path": None,
+              "expected_cases": [], "evaluated_cases": [], "cases": {}, "whole_part": {}, "regions": [],
+              "allowable_mpa": None, "displacement_limit_mm": None, "units": _UNITS.copy(),
+              "convergence": "unverified_single_mesh", "thinning_allowed": False}
+    try:
+        with zipfile.ZipFile(package) as zf:
+            if "manifest.json" not in zf.namelist():
+                return None
+            manifest = json.loads(zf.read("manifest.json"), object_pairs_hook=_unique_object)
+            results = manifest.get("resources", {}).get("results", {})
+            if "step_load_cases" not in results:
+                return None
+            path = results["step_load_cases"]
+            if not re.fullmatch(r"results/step_load_cases/[A-Za-z0-9_-]+\.json", path):
+                raise ValueError("Invalid index")
+            report["evidence_path"] = path
+            if len(set(zf.namelist())) != len(zf.namelist()):
+                raise ValueError("Ambiguous package members")
+            record = json.loads(zf.read(path), object_pairs_hook=_unique_object)
+            # Reject non-finite JSON and unpaired surrogates before projecting text into the report.
+            json.dumps(record, ensure_ascii=False, allow_nan=False).encode()
+            _read_screen(zf, record, report)
+    except _READ_ERRORS:
+        report["issues"].append("Missing or malformed STEP screen evidence.")
+    return report
