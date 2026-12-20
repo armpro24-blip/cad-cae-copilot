@@ -17,8 +17,11 @@ sys.path.insert(0, str(HERE.parents[4] / "aieng-ui/backend"))
 from app.brep_geometry_checks import run_brep_checks
 
 
+BORE_MM = 6.30
+
+
 def bar(t, x, y):
-    return b.Pos(80, 0, -t/2)*b.Box(160, 30, t) - b.Pos(x, y, -t/2)*b.Cylinder(3.15, t)
+    return b.Pos(80, 0, -t/2)*b.Box(160, 30, t) - b.Pos(x, y, -t/2)*b.Cylinder(BORE_MM/2, t)
 
 
 def inspect(path):
@@ -48,7 +51,7 @@ def inspect(path):
     mass = boom.volume * .0027
     passed = (6 <= t <= 14 and mass <= 165 and gap >= .1
               and checks["no_interference"]["status"] == "pass"
-              and abs(seat_area - (720 - math.pi*3.15**2)) < 1e-6)
+              and abs(seat_area - (720 - math.pi*(BORE_MM/2)**2)) < 1e-6)
     return head, dict(t_mm=t, bore_xy_mm=[x, y], volume_mm3=boom.volume, mass_g=mass,
                       seat_mm2=seat_area, radial_min_mm=gap, repo=checks, cad_pass=passed)
 
@@ -65,7 +68,7 @@ def mesh(cad, size):
         occ = gmsh.model.occ
         left = occ.addBox(0, -15, -t, 136, 30, t)
         right = occ.addBox(136, -15, -t, 24, 30, t)
-        hole = occ.addCylinder(x, y, -t, 0, 0, t, 3.15)
+        hole = occ.addCylinder(x, y, -t, 0, 0, t, cad.get("diameter_mm", BORE_MM)/2)
         tail, _ = occ.cut([(3, right)], [(3, hole)])
         occ.fragment([(3, left)], tail)
         occ.synchronize()
@@ -83,7 +86,8 @@ def mesh(cad, size):
         gmsh.finalize()
 
 
-def deck(path, xyz, elements):
+def deck(path, xyz, elements, *, diameter_mm=BORE_MM, force_N=30., modulus_MPa=69000.):
+    """Normalize downward pressure over the meshed seat and write the static case."""
     fixed = np.where(abs(xyz[:, 0]) < 1e-7)[0][1:]
     loaded = (abs(xyz[:, 2]) < 1e-7) & (xyz[:, 0] >= 136-1e-7)
     loads = []
@@ -101,8 +105,8 @@ def deck(path, xyz, elements):
                 total += u[0]*v[1] - u[1]*v[0]
             area += abs(total)/12
             loads.append((i+1, side))
-    assert abs(area - (720 - math.pi*3.15**2)) < .01
-    pressure = 30/area
+    assert abs(area - (720 - math.pi*(diameter_mm/2)**2)) < .01
+    pressure = force_N/area
     with path.open("w") as out:
         print("*NODE,NSET=ALL", file=out)
         for i, p in enumerate(xyz[1:], 1):
@@ -111,9 +115,9 @@ def deck(path, xyz, elements):
         for i, e in enumerate(elements, 1):
             print(i, *e, sep=",", file=out)
         print("*NSET,NSET=FIX", *fixed, sep="\n", file=out)
-        print("""*MATERIAL,NAME=AL
+        print(f"""*MATERIAL,NAME=AL
 *ELASTIC
-69000.,0.33
+{modulus_MPa},0.33
 *SOLID SECTION,ELSET=BAR,MATERIAL=AL
 *BOUNDARY
 FIX,1,3
@@ -133,11 +137,14 @@ S
                 pressure_MPa=pressure, applied_N=[0, 0, -pressure*area])
 
 
-def solve(cad, size):
+def solve(cad, size, *, force_N=30., modulus_MPa=69000.):
+    """Solve for a downward force; cad may override the nominal bore via diameter_mm."""
     start = time.perf_counter()
     xyz, elements = mesh(cad, size)
     with tempfile.TemporaryDirectory() as tmp:
-        load = deck(Path(tmp)/"boom.inp", xyz, elements)
+        load = deck(Path(tmp)/"boom.inp", xyz, elements,
+                    diameter_mm=cad.get("diameter_mm", BORE_MM),
+                    force_N=force_N, modulus_MPa=modulus_MPa)
         run = subprocess.run([os.environ["CONDA_EXE"], "run", "-n", "calculix-env", "ccx", "boom"],
                              cwd=tmp, capture_output=True, text=True, timeout=300,
                              env=dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1"))
@@ -154,7 +161,7 @@ def solve(cad, size):
     stress = table("stresses", 4*len(elements))
     assert np.array_equal(np.sort(u[:, 0]), np.arange(1, len(xyz)))
     assert np.array_equal(np.sort(stress[:, 0]), np.repeat(np.arange(1, len(elements)+1), 4))
-    assert np.linalg.norm(rf - [0,0,30]) < .001, rf
+    assert np.linalg.norm(rf - [0, 0, force_N]) < .001, rf
     norms = np.linalg.norm(u[:, 1:], axis=1)
     x, y, z, xy, xz, yz = stress[:, 2:].T
     vm = np.sqrt(.5*((x-y)**2+(y-z)**2+(x-z)**2)+3*(xy**2+xz**2+yz**2))
