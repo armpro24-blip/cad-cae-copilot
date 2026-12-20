@@ -221,16 +221,25 @@ def marginal_mesh(monkeypatch, tmp_path):
     mesh = gmsh.model.mesh
     mesh.getElements.return_value = ([11], [[42]], [list(range(1, 11))])
     mesh.getElementQualities.return_value = [0.09999999]
-    mesh.getNodes.return_value = ([1, 2], np.zeros(6), [])
+    coords = [(0, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1),
+              (1, 0, 0), (1.5, .5, 0), (.5, .5, 0),
+              (.5, 0, .5), (1.5, 0, .5), (1, .5, .5)]
+    mesh.getNodes.return_value = (list(range(1, 11)), np.array(coords).ravel(), [])
     repair = Mock(return_value={"status": "unresolved", "detected_ids": [42]})
     monkeypatch.setattr(local_tet_patch, "reconstruct", repair)
     monkeypatch.setitem(sys.modules, "gmsh", gmsh)
 
     def export(path):
-        # No free-facet information: the geometric bands would catch both
-        # added nodes if binding ran over the entire patched mesh.
-        extra = "3,0.1,0,0\n4,1.9,0,0\n" if repair.called else ""
-        Path(path).write_text("*NODE\n1,0,0,0\n2,2,0,0\n" + extra)
+        nodes = list(coords)
+        elements = "42,1,2,3,4,5,6,7,8,9,10\n"
+        if repair.called:
+            # Split edge 1-2 at node 5. New midsides 11 and 12 lie in the
+            # binding bands and on free facets, but must not enter the sets.
+            nodes.extend([(.5, 0, 0), (1.5, 0, 0), (1, .5, 0), (1, 0, .5)])
+            elements = ("43,1,5,3,4,11,13,7,8,14,10\n"
+                        "44,5,2,3,4,12,6,13,14,9,10\n")
+        rows = "".join(f"{i},{x},{y},{z}\n" for i, (x, y, z) in enumerate(nodes, 1))
+        Path(path).write_text("*NODE\n" + rows + "*ELEMENT,TYPE=C3D10\n" + elements)
 
     gmsh.write.side_effect = export
     deck = Mock(return_value=("fixture", 1, 1, []))
@@ -248,7 +257,7 @@ def test_sizing_patch_scope_and_fallback(marginal_mesh):
     pkg, gmsh, repair, deck, solver = marginal_mesh
     assert make_default_evaluate_size(pkg, timeout=1)(2)["solver_executed"]
     original = deck.call_args.args[2]
-    assert original == {"fixed": [1], "force": [2]}
+    assert original == {"fixed": [1, 7, 8], "force": [2, 6, 9]}
     mesh = gmsh.model.mesh
     mesh.getElementQualities.return_value = [0.1]
     assert sr.solve_package_static(pkg, repair_marginal_tets=True)["solver_executed"]
@@ -257,7 +266,8 @@ def test_sizing_patch_scope_and_fallback(marginal_mesh):
     mesh.getElementQualities.return_value = [0.05]
     repair.return_value = {"status": "repaired", "removed_ids": [42], "added_ids": [43, 44]}
     result = sr.solve_package_static(pkg, repair_marginal_tets=True)
-    assert result["solver_executed"] and result["node_count"] == 4
+    assert result["solver_executed"] and result["node_count"] == 14
+    assert result["element_count"] == 2 and result["element_order"] == 2
     assert deck.call_args.args[2] == original
     assert result["mesh_accuracy"]["local_tet_patch"]["added_ids"] == [43, 44]
     assert solver.call_count == 3

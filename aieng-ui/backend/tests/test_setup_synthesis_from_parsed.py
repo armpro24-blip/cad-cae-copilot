@@ -144,14 +144,15 @@ def solver_free_package(tmp_path, monkeypatch):
     def fake_solver(inp, work, timeout):
         captured.append(inp.read_text())
         # PIRA: metrics below are fixtures, not a physical solver result.
-        return 0, "synthetic solver boundary", work / "unused.frd", None
+        return 0, "synthetic solver boundary", work / "unused.frd"
 
     monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True, "missing": []})
     monkeypatch.setattr(sr, "_extract_step", lambda pkg, work: work / "unused.step")
     monkeypatch.setattr(sr, "_mesh_with_gmsh", fake_mesh)
     monkeypatch.setattr(sr, "_build_nsets", lambda *args, **kwargs: nsets)
     monkeypatch.setattr(sr, "judge_mesh_accuracy", lambda *args: {})
-    monkeypatch.setattr(sr, "_run_calculix_with_crash_retry", fake_solver)
+    # Default stress convergence bypasses crash retry; both paths call this boundary.
+    monkeypatch.setattr(sr, "_run_calculix", fake_solver)
     monkeypatch.setattr(sr, "_extract_metrics", lambda path: {
         "global_metrics": {"max_displacement": 1.0}, "warnings": ["synthetic extraction warning"]})
     return make_package, captured
@@ -230,8 +231,8 @@ def test_material_defaults_reach_convergence_user_on_success_and_failure(
             raise RuntimeError("synthetic mesh failure")
         monkeypatch.setattr(sr, "_mesh_with_gmsh", fail_mesh)
     elif failure == "solver_error":
-        monkeypatch.setattr(sr, "_run_calculix_with_crash_retry",
-                            lambda *args, **kwargs: (1, "synthetic failure", None, None))
+        monkeypatch.setattr(sr, "_run_calculix",
+                            lambda *args, **kwargs: (1, "*ERROR: synthetic failure", None))
     original = pkg.read_bytes()
     solve = sr.solve_package_static(pkg, mesh_size_mm=0.8)
     assert pkg.read_bytes() == original
@@ -247,6 +248,7 @@ def test_material_defaults_reach_convergence_user_on_success_and_failure(
     monkeypatch.setattr(project_io, "get_project", lambda *args: {"aieng_file": str(pkg)})
     monkeypatch.setattr(project_io, "resolve_project_path", lambda *args: pkg)
     report = run_mesh_convergence(None, "synthetic", mesh_sizes=[0.8, 0.4])
+    assert report["solved_count"] == (0 if failure else 2)
     for row in report["solves"]:
         assert row["warnings"] == solve["warnings"]
         assert row["assumed_properties"] == assumptions
