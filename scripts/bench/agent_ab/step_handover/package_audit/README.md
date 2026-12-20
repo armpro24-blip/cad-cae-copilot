@@ -21,6 +21,23 @@ hashes to the archive. They check file consistency, not whether the current
 design still matches the saved revision. Missing evidence leaves the decision
 incomplete. A saved screen alone never authorizes thinning.
 
+### Read the decision in the engineering report
+
+With [the named-case package](named_cases.aieng) open in the workbench, run
+`report.generate` with its `project_id`. Read the HTML report or
+`summary.step_load_cases` in the tool response. Generating the report uses
+the saved runs. It does not start a solver.
+
+The controlling case uses the largest fraction of either limit. For the
+whole post, X uses **82.6%** of the 20 MPa stress limit and **80.6%** of the
+0.040 mm displacement limit. Stress therefore controls. The north region
+instead reaches its highest fraction under Y. The forces act in separate
+runs. Their envelope does not describe the forces acting together.
+
+Both cases stay within the limits on this mesh. The peak near the restraint
+and the lack of a refinement study prevent a strength sign-off. For an
+incomplete screen, resolve the listed evidence gaps before judging the design.
+
 ### Second blind trial
 
 Three new reviewers received the same question below, one copy each.
