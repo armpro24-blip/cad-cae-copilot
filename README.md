@@ -66,6 +66,8 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 
 **[Explore three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md)**: Download the STEP models and see why one lighter part missed the convergence check.
 
+**[Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)** Compare separate X and Y loads with both forces acting together.
+
 **[Why reject a lighter pull fixture?](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)** Replay the stiffness and mesh checks without running a solver. Compare with [a lighter tie that passed review](scripts/bench/agent_ab/step_handover/edit_control/README.md).
 
 ## Quick start

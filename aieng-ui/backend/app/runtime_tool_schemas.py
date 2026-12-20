@@ -2294,10 +2294,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # ── simulation pipeline ──────────────────────────────────────────────────
     "cae.analyze_step": {
         "type": "object",
-        "required": ["step_path", "material", "fix", "load"],
+        "required": ["step_path", "material", "fix"],
         "description": (
             "[APPROVAL REQUIRED] Analyse an existing STEP part in one call: import, static setup "
-            "from engineering words, mesh, CalculiX solve, results."
+            "from engineering words, mesh, CalculiX solve, results. Supply exactly one of load or load_cases."
         ),
         "properties": {
             "step_path": {"type": "string", "description": "Absolute path of the .step/.stp file to analyse."},
@@ -2308,6 +2308,25 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "load": {"type": ["object", "array"], "items": {"type": "object"}, "minItems": 1,
                      "description": ("Where the load acts and how big it is, as in cae.setup_static: "
                                      "{at, force_n, direction}, or a non-empty list of them acting together.")},
+            "load_cases": {
+                "type": "array", "minItems": 1,
+                "description": ("Independent named cases. Each load uses the same object or simultaneous array "
+                                "as load. Requires expected_cases, regions, allowable_mpa and displacement_limit_mm."),
+                "items": {"type": "object", "required": ["name", "load"], "additionalProperties": False,
+                          "properties": {"name": {"type": "string", "minLength": 1},
+                                         "load": {"type": ["object", "array"], "minItems": 1,
+                                                  "items": {"type": "object"}}}},
+            },
+            "expected_cases": {"type": "array", "items": {"type": "string"}, "uniqueItems": True, "minItems": 1,
+                               "description": "All required case names, including any not supplied."},
+            "regions": {"type": "array", "minItems": 1,
+                        "description": "Closed axis-aligned boxes in undeformed STEP coordinates (mm).",
+                        "items": {"type": "object", "required": ["name", "min_mm", "max_mm"],
+                                  "properties": {"name": {"type": "string"},
+                                                 **{k: {"type": "array", "minItems": 3, "maxItems": 3,
+                                                        "items": {"type": "number"}} for k in ("min_mm", "max_mm")}}}},
+            "allowable_mpa": {"type": "number", "exclusiveMinimum": 0, "description": "Allowable von Mises stress."},
+            "displacement_limit_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Displacement magnitude limit."},
             "mesh_size_mm": {"type": "number", "description": "Target element size (mm); default as in cae.run_simulation_pipeline."},
             "name": {"type": "string", "description": "Project name for a new project (default: the STEP file name)."},
             "project_id": {"type": "string", "description": "Import into this existing project instead of creating one."},

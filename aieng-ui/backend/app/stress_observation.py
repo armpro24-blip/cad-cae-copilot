@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 
-def _nodal_stress(frd: Path, value: float | None, deck: str) -> dict[int, float]:
+def verified_static_fields(frd: Path, value: float | None, deck: str) -> tuple[dict[int, float], dict]:
+    """Return nodal von Mises and the matching static FRD fields, checked against deck and peak."""
     from aieng.simulation.field_derivation import stress_tensor_from_frd, von_mises
     from aieng.simulation.field_region_extractor import _deck_matches_frd_mesh, _extract_node_coords_from_frd
     from aieng.simulation.frd_result_extractor import parse_frd_steps
@@ -38,7 +39,7 @@ def _nodal_stress(frd: Path, value: float | None, deck: str) -> dict[int, float]
     # Match the metrics extractor's precision, not a second approximate maximum.
     if round(max(values.values()), 4) != value:
         raise ValueError("FRD peak disagrees with global metric")
-    return values
+    return values, fields
 
 
 def _restraints(model: list[str], surfaces: Any) -> tuple[set[int], set[int]]:
@@ -195,7 +196,7 @@ def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: st
     try:
         from aieng.simulation.deck_generator import _LoadSurfaces
 
-        values = _nodal_stress(frd, value_mpa, deck)
+        values, _ = verified_static_fields(frd, value_mpa, deck)
         surfaces = _LoadSurfaces(deck)
     except Exception as exc:
         result["reason"] = f"{type(exc).__name__}: {exc}"
