@@ -434,7 +434,7 @@ def test_missing_ocp_returns_graceful_error(tmp_path: Path, monkeypatch: pytest.
     assert report["results"]["t1"]["status"] == "unknown"
 
 
-def _diagnose_boxes(tmp_path, monkeypatch, positions, limit, *, include_step=True,
+def _diagnose_boxes(tmp_path, monkeypatch, positions, limit=None, *, include_step=True,
                     entities=None, brief=None, review=None):
     import zipfile
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
@@ -459,7 +459,71 @@ def _diagnose_boxes(tmp_path, monkeypatch, positions, limit, *, include_step=Tru
     monkeypatch.setattr(cad, "design_review", lambda *_: review or {"status": "ok", "summary": {}})
     monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
     monkeypatch.setattr(cad, "load_cad_brief", lambda *_: brief)
-    return cad.diagnose(None, "boxes", {"max_brep_interference_pairs": limit})
+    args = {} if limit is None else {"max_brep_interference_pairs": limit}
+    return cad.diagnose(None, "boxes", args)
+
+
+@pytest.mark.parametrize("limit,checked", [(None, 11), (10, 10), (0, 0)])
+def test_default_expands_only_without_explicit_cap(tmp_path, monkeypatch, limit, checked):
+    result = _diagnose_boxes(tmp_path, monkeypatch, range(0, 120, 10), limit)
+    coverage = result["snapshot"]["brep_pair_coverage"]
+    assert coverage["exact_pairs"] == checked
+    assert coverage["filtered_pairs"] == 55
+    assert coverage["unchecked_pairs"] == 11 - checked
+    assert result["verdict"] == ("ready" if checked == 11 else "needs_repair")
+
+
+def test_default_exhaustion_preserves_partial_evidence(tmp_path, monkeypatch):
+    # 17 distinct, mutually overlapping solids: 136 candidates.
+    result = _diagnose_boxes(tmp_path, monkeypatch, [i / 2 for i in range(17)])
+    coverage = result["snapshot"]["brep_pair_coverage"]
+    assert coverage["exact_pairs"] == 128
+    assert coverage["unchecked_pairs"] == 8
+    assert coverage["capped"]
+    assert not result["snapshot"]["interference"]["complete"]
+    assert result["snapshot"]["interference"]["collision_count"] == 128
+
+
+def test_default_stops_expansion_near_timeout(tmp_path, monkeypatch):
+    from app import brep_geometry_checks as brep
+
+    # Expire the soft deadline without timing a real Boolean.
+    monkeypatch.setattr(brep, "_BREP_RUNNER_TEMPLATE", brep._BREP_RUNNER_TEMPLATE.replace(
+        "deadline = json.load(f)", "deadline = json.load(f); deadline = 0"
+    ))
+    result = _diagnose_boxes(tmp_path, monkeypatch, range(0, 120, 10))
+    coverage = result["snapshot"]["brep_pair_coverage"]
+    assert coverage["exact_pairs"] == 10
+    assert coverage["unchecked_pairs"] == 1
+    assert result["snapshot"]["interference"]["status"] == "incomplete"
+    assert result["verdict"] == "needs_repair"
+
+
+def test_default_filters_rotated_gap_not_touch_or_containment(tmp_path):
+    from math import pi
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Ax1, gp_Pnt, gp_Trsf
+    from OCP.TopLoc import TopLoc_Location
+
+    rot = gp_Trsf()
+    rot.SetRotation(gp_Ax1(), pi / 4)
+
+    def bar(y, inset=0):
+        width = 2 - 2 * inset
+        shape = BRepPrimAPI_MakeBox(gp_Pnt(inset, y, inset), 18 + width, width, width).Shape()
+        return shape.Moved(TopLoc_Location(rot))
+
+    step = _make_compound_step(tmp_path, bar(0), bar(2), bar(6), bar(0.5, 0.5))
+    topology = {"entities": [{"type": "solid"}] * 4}
+    full = run_brep_checks(step, [], topology, assembly_pair_limit=6)
+    auto = run_brep_checks(step, [], topology, assembly_pair_limit="auto")
+    assert full["candidates"] == 6
+    assert auto["candidates"] == 2
+    assert len(auto["targets"]) == 2
+    assert {
+        tuple(sorted((t["part_a"], t["part_b"]))): auto["results"][t["id"]]["status"]
+        for t in auto["targets"]
+    } == {(0, 1): "pass", (0, 3): "fail"}
 
 
 @pytest.fixture
@@ -611,15 +675,15 @@ def test_touch_needs_boolean_but_separation_does_not(tmp_path, monkeypatch, gap,
     assert result["verdict"] == ("needs_repair" if unchecked else "ready")
 
 
-@pytest.mark.parametrize("failure", ["missing_step", "not_done"])
-def test_unavailable_intersection_is_not_clean(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure,limit", [("missing_step", 1), ("not_done", 1), ("not_done", None)])
+def test_unavailable_intersection_is_not_clean(tmp_path, monkeypatch, failure, limit):
     from app import brep_geometry_checks as brep
 
     if failure == "not_done":
         monkeypatch.setattr(brep, "_BREP_RUNNER_TEMPLATE", brep._BREP_RUNNER_TEMPLATE.replace(
             "if not op.IsDone()", "if True"
         ))
-    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10], 1, include_step=failure != "missing_step")
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10], limit, include_step=failure != "missing_step")
     coverage = result["snapshot"]["brep_pair_coverage"]
     assert coverage["exact_pairs"] == 0
     assert coverage["unknown_pairs"] == 1

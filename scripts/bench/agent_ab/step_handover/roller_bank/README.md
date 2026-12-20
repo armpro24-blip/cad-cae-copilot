@@ -10,6 +10,19 @@ The generator builds a temporary STEP and calculates reference distances and
 intersection volumes from dimensions. The check runs the B-Rep engine, not the
 entire desktop workflow.
 
+## How the default budget works
+
+Omit `max_brep_interference_pairs` in `cad.diagnose` for automatic checks.
+The checker excludes separated bounding boxes, then tests up to ten
+candidate pairs. It continues one pair at a time, up to 128, while the
+remaining time exceeds the slowest check so far plus one second. An explicit
+limit, including zero, stays fixed. Check coverage before declaring clearance.
+
+On this assembly, both automatic and full checks needed 62 exact tests to
+cover all four interferences. Neither reported an extra collision. The
+automatic run improved coverage over the old limit of ten, but did not
+reduce the number of exact tests here.
+
 ## What the blind run found
 
 The designer froze the reference before a separate reviewer ran the checker

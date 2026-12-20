@@ -5746,10 +5746,12 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
     if part_count >= 2:
         leaf_count = sum(s.get("assembly") is not True for s in solids)
         total_pairs = leaf_count * (leaf_count - 1) // 2
-        try:
-            max_pairs = max(0, int(inp.get("max_brep_interference_pairs", 10)))
-        except (TypeError, ValueError, OverflowError):
-            max_pairs = 10
+        max_pairs = "auto"
+        if "max_brep_interference_pairs" in inp:
+            try:
+                max_pairs = max(0, int(inp["max_brep_interference_pairs"]))
+            except (TypeError, ValueError, OverflowError):
+                max_pairs = 10
 
         filtered = unchecked = 0
         if total_pairs and step_bytes is not None:
@@ -5893,14 +5895,17 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         })
     if brep_honesty and brep_pair_coverage:
         required = brep_pair_coverage["total_possible_pairs"] - brep_pair_coverage["filtered_pairs"]
-        retry = brep_pair_coverage["unchecked_pairs"] and required <= 1000
+        fix = "Inspect unresolved STEP checks or split the assembly for further analysis."
+        if brep_pair_coverage["unchecked_pairs"] and required <= 1000:
+            if max_pairs == "auto":
+                # Fixed mode can have more candidates without oriented bounds.
+                fix = "If budget permits, increase brep_timeout or set max_brep_interference_pairs up to 1000."
+            else:
+                fix = f"Re-run cad.diagnose with max_brep_interference_pairs={required} if budget permits."
         repair_actions.append({
             "source": "brep_geometry_checks",
             "issue": brep_honesty,
-            "fix": (
-                f"Re-run cad.diagnose with max_brep_interference_pairs={required} if budget permits."
-                if retry else "Inspect unresolved STEP checks or split the assembly for further analysis."
-            ) + " Incomplete checks alone do not justify geometry changes.",
+            "fix": fix + " Incomplete checks alone do not justify geometry changes.",
         })
     if collisions:
         repair_actions.append({

@@ -45,7 +45,7 @@ def run(step):
     topo, names = topology(step)
     collisions = {pair for pair, volume in volumes.items() if volume}
     errors = []
-    for mode, budget in [("default", 10), ("full", len(volumes))]:
+    for mode, budget in [("fixed", 10), ("adaptive", "auto"), ("full", len(volumes))]:
         report = checks.run_brep_checks(step, [], topo, assembly_pair_limit=budget)
         assert not report.get("error"), report.get("error")
         seen = set()
@@ -56,14 +56,14 @@ def run(step):
             row = report["results"][target["id"]]
             if mismatch(row, volumes[pair] == 0, volumes[pair]):
                 errors.append(f"{mode} {pair}: expected {volumes[pair]:g} mm³, got {row}")
-        assert len(seen) == len(report["results"]) == min(budget, report["candidates"])
+        assert len(seen) == len(report["results"]) == (min(10, report["candidates"]) if mode == "fixed" else report["candidates"])
         missed = sorted(collisions - seen)
         print(
             f"{mode}: checked {len(seen)}/{report['candidates']} candidates from {len(volumes)} pairs; "
             f"covered {len(seen & collisions)}/{len(collisions)} collisions; untested {missed}"
         )
-        if mode == "full" and missed:
-            errors.append(f"full sweep missed {missed}")
+        if mode != "fixed" and missed:
+            errors.append(f"{mode} missed {missed}")
 
     report = checks.run_brep_checks(step, targets, topo)
     assert not report.get("error"), report.get("error")
