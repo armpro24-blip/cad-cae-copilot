@@ -1,4 +1,5 @@
 """Compare named MCP cases with separate reference solves from run.py."""
+import argparse
 import asyncio
 import json
 from pathlib import Path
@@ -33,7 +34,7 @@ def check(result, names, references):
                 verdict=result["verdict"], thinning_allowed=result["thinning_allowed"])
 
 
-async def compare():
+async def compare(groups):
     if not __debug__ or any(WORK.iterdir()):
         raise SystemExit("Run in an empty temporary directory with assertions enabled")
     args = prepare()
@@ -45,7 +46,7 @@ async def compare():
     limits = dict(allowable_mpa=20, displacement_limit_mm=0.04)
     boxes = [dict(name=k, min_mm=low, max_mm=high) for k, (low, high) in BOXES.items()]
     report = dict(limits=limits)
-    for group, names in (("independent", ["X", "Y"]), ("simultaneous", ["XY"])):
+    for group, names in groups:
         cases = [dict(name=n, load=LOADS[n]) for n in names]
         request = dict(**args, **limits, load_cases=cases, expected_cases=names, regions=boxes)
         response = await server.call_tool("cae_analyze_step", request)
@@ -58,4 +59,10 @@ async def compare():
 
 
 if __name__ == "__main__":
-    asyncio.run(compare())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--independent-only", action="store_true",
+                        help="Skip the combined load when preparing the two-run audit package.")
+    groups = [("independent", ["X", "Y"])]
+    if not parser.parse_args().independent_only:
+        groups.append(("simultaneous", ["XY"]))
+    asyncio.run(compare(groups))

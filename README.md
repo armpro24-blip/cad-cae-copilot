@@ -68,7 +68,7 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 
 **[Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)** Compare separate X and Y loads with both forces acting together.
 
-**[Can another engineer audit the post from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)** See what four blind reviewers recovered from the saved runs.
+**[Can another engineer audit the post from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)** Compare blind reviews before and after the package included named cases and design limits.
 
 **[Why reject a lighter pull fixture?](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)** Replay the stiffness and mesh checks without running a solver. Compare with [a lighter tie that passed review](scripts/bench/agent_ab/step_handover/edit_control/README.md).
 

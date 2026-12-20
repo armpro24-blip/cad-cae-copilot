@@ -1,5 +1,56 @@
 # Can another engineer audit a post from the package alone?
 
+## Repeat with a named-case export
+
+The [new package](named_cases.aieng) contains the original design criteria
+and both runs. A new reviewer recovered the decision from this file alone:
+X governs the whole post and east box, Y governs the north box. Both loads
+stay within the numerical limits on this mesh. The reviewer withheld
+approval and thinning because the stress peaks near the clamp may be singular
+and mesh convergence is unknown.
+
+Follow `manifest.json` at `resources.results.step_load_cases` to the latest
+named batch. Read `whole_part.governing_case` and each region's
+`governing_case` to find the corresponding entry in `cases`. In this trial
+the last run was Y, while X produced the highest whole-part stress.
+The two older summaries still refer to different runs.
+
+Before using a saved decision, check the expected cases, limits, batch status,
+geometry revision and revalidation state. Match the geometry and run file
+hashes to the archive. They check file consistency, not whether the current
+design still matches the saved revision. Missing evidence leaves the decision
+incomplete. A saved screen alone never authorizes thinning.
+
+### Second blind trial
+
+Three new reviewers received the same question below, one copy each.
+All three reported matching the ten geometry and run hashes and recalculating
+the nodal maxima from both raw result files. Their values agreed with the
+answer key below at the precision they reported.
+
+| Copy | Independent finding | Seconds |
+| --- | --- | ---: |
+| Native export | Recovered 20 MPa and 0.040 mm limits, both load cases and regional decisions. Flagged unresolved mesh sensitivity. | 64.6 |
+| Revision changed | Identified revision 0 results as stale for revision 1 despite matching file hashes. | 74.1 |
+| Allowable removed | Identified the missing stress criterion despite a saved governing label and 276 MPa yield strength. | 74.2 |
+
+The fresh export used two solves. Reviews and controls used none.
+The published copy replaces three local path strings. No criteria or
+answers were added by hand. To repeat from the supplied file, run this
+command in a new empty directory and give each reviewer one `post.aieng`:
+
+```text
+python -B <absolute-path-to-build.py> --export <absolute-path-to-named_cases.aieng>
+```
+
+The revision control changes the revision state alone. The missing-limit
+control removes the allowable and stress margins wherever the decision
+record stores them. To generate a fresh project instead, follow the
+[case trial setup](../case_trial/README.md) with `compare.py --independent-only`.
+Use the resulting project package as the input to `--export`.
+
+## Original trial with the legacy export
+
 Four fresh AI reviewers recovered both load cases from the same underlying
 [post](post.aieng). The original package preserved the solver evidence but
 omitted the design limits and regional definitions. The reviewer could find
@@ -69,7 +120,7 @@ was rebuilt.
 `analysis/computed_metrics.json` matches X numerically.
 `results/computed_metrics.json` identifies Y by run ID. Both use
 `load_case_001`. Reading just the latter misses the larger X response.
-The export needs a mapping from each named case to its run and revision,
+The legacy export lacks a mapping from each named case to its run and revision,
 along with its limits and region definitions. Also check `solver_log.txt`:
 both logs warn about the step name and minimum increment despite empty
 warning lists in the run records.

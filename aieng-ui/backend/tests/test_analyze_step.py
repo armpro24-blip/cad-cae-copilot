@@ -129,8 +129,10 @@ def _static_frd(stresses, displacements):
                       *(row(i, 0, -d, 0) for i, d in enumerate(displacements, 1)), " -3"])
 
 
-@pytest.mark.parametrize("scenario", ["complete", "outside", "missing", "failed", "stale", "empty_box", "legacy"])
+@pytest.mark.parametrize("scenario", ["complete", "outside", "missing", "failed", "stale", "empty_box", "legacy",
+                                      "no_frd", "changed", "wrong_deck"])
 def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
+    import hashlib
     import json
     import zipfile
     from app import project_io
@@ -138,6 +140,8 @@ def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
     inp = _case_input(tmp_path)
     package = tmp_path / "part.aieng"
     with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"resources": {"results": {"other": "results/other.txt"}}}))
+        zf.writestr("results/other.txt", "original")
         zf.writestr("geometry/source.step", Path(inp["step_path"]).read_bytes())
         zf.writestr("geometry/topology_map.json", json.dumps({
             "metadata": {"topology_backend": "occ", "extraction_backend": "occ", "real_step_parsing": True}}))
@@ -148,7 +152,10 @@ def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
     def invoke(tool, payload, ctx=None):
         if tool == "cae.setup_static":
             loads.append(payload["load"])
-            return {"status": "ok"}
+            if scenario == "retry":
+                return {"status": "error", "message": str(tmp_path)}
+            return {"status": "ok", "resolved": {"fix": {"face_pointers": ["@face:base"]},
+                                                 "material": {"elastic": {"youngs_modulus": 69000}}}}
         assert tool == "cae.run_simulation_pipeline"
         if scenario == "legacy":
             return {"status": "ok", "run_id": "legacy"}
@@ -160,10 +167,17 @@ def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
         prefix = f"simulation/runs/{run}/"
         with zipfile.ZipFile(package, "a") as zf:
             zf.writestr(prefix + "solver_input.inp", "*NODE\n1,0,0,0\n2,10,0,0\n")
-            zf.writestr(prefix + "outputs/result.frd", _static_frd(stress, disp))
+            if not (scenario == "no_frd" and second):
+                zf.writestr(prefix + "outputs/result.frd", _static_frd(stress, disp))
+            if scenario == "changed" and second:
+                zf.writestr("state/revalidation_status.json", '{"current_geometry_revision":1}')
             zf.writestr(prefix + "deck_provenance.json", json.dumps({
+                "solver_input": prefix + "solver_input.inp",
                 "run_id": run, "geometry_revision": 1 if scenario == "stale" and second else 0}))
-            zf.writestr(prefix + "solver_run.json", json.dumps({"run_id": run, "state": "completed", "solved": True}))
+            deck = "other.inp" if scenario == "wrong_deck" and second else prefix + "solver_input.inp"
+            zf.writestr(prefix + "solver_run.json", json.dumps({
+                "run_id": run, "state": "completed", "solved": True,
+                "input_files": [deck], "output_files": [prefix + "outputs/result.frd"]}))
         return {"status": "ok", "ok": True, "project_id": "p1", "run_id": run, "solver_execution_performed": True,
                 "metrics": {"load_case_001": {"max_displacement": {"value": max(disp), "unit": "mm"},
                                               "max_von_mises_stress": {"value": max(stress), "unit": "MPa"}}}}
@@ -174,6 +188,8 @@ def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
         del inp["load_cases"]
         out = _handler(runtime)({**inp, "load": combined}, {})
         assert loads == [combined] and out["run_id"] == "legacy"
+        with zipfile.ZipFile(package) as zf:
+            assert "step_load_cases" not in json.loads(zf.read("manifest.json"))["resources"]["results"]
         return
     if scenario == "complete":
         inp["load_cases"].append({"name": "alias", "load": axial})
@@ -184,6 +200,30 @@ def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
     if scenario == "outside":
         inp["regions"].pop(0)
     out = _handler(runtime)(inp, {})
+    with zipfile.ZipFile(package) as zf:
+        results = json.loads(zf.read("manifest.json"))["resources"]["results"]
+        assert zf.read(results["other"]) == b"original"
+        assert results["step_load_cases"] == out["evidence_path"]
+        record = json.loads(zf.read(out["evidence_path"]))
+        assert record["verdict"] == out["verdict"] and record["thinning_allowed"] is False
+        assert record["regions"] == out["regions"] and record["whole_part"] == out["whole_part"]
+        assert record["expected_cases"] == inp["expected_cases"]
+        assert record["geometry_revision"] == 0
+        source_hash = hashlib.sha256(Path(inp["step_path"]).read_bytes()).hexdigest()
+        assert record["geometry_sha256"] == {"geometry/source.step": source_hash}
+        for row in record["cases"].values():
+            if row["status"] == "ok":
+                prefix = "simulation/runs/" + row["run_id"] + "/"
+                assert row["evidence_sha256"] == {prefix + f: hashlib.sha256(zf.read(prefix + f)).hexdigest()
+                                                  for f in ("solver_input.inp", "outputs/result.frd",
+                                                            "solver_run.json", "deck_provenance.json")}
+            else:
+                assert "whole_part" not in row and "evidence_sha256" not in row
+        if scenario == "changed":
+            assert record["cases"]["axial"]["status"] == "error"
+        if scenario == "failed":
+            assert record["cases"]["combined"]["attempted_run_id"] == "run_002"
+            assert "run_id" not in record["cases"]["combined"]
     assert loads == ([axial] if scenario == "missing" else [axial, combined])
     assert out["solve_count"] == len(loads)
     assert not out["thinning_allowed"] and out["convergence"] == "unverified_single_mesh"
@@ -204,6 +244,25 @@ def test_step_case_screen(runtime, tmp_path, monkeypatch, scenario):
     assert tip["governing_case"] == "combined" and tip["stress_case"] == "axial"
     assert tip["stress_margin_mpa"] == 25 and tip["displacement_margin_mm"] == pytest.approx(0.1)
     assert tip["verdict"] == "unverified" and not tip["thinning_allowed"]
+    assert record["last_run_id"] == "run_002" and record["last_setup_case"] == "combined"
+    assert record["cases"]["alias"]["run_id"] == record["cases"]["axial"]["run_id"] == "run_001"
+    assert record["cases"]["combined"]["simultaneous_loads"] == combined
+    assert record["cases"]["axial"]["simultaneous_loads"] == [axial]
+    resolved = record["cases"]["axial"]["setup"]["resolved"]
+    assert resolved["fix"]["face_pointers"] == ["@face:base"]
+    assert resolved["material"]["elastic"]["youngs_modulus"] == 69000
+
+    scenario = "retry"
+    retry = _handler(runtime)(inp, {})
+    with zipfile.ZipFile(package) as zf:
+        latest = json.loads(zf.read("manifest.json"))["resources"]["results"]["step_load_cases"]
+        assert latest == retry["evidence_path"] != out["evidence_path"]
+        failed = json.loads(zf.read(latest))
+        assert failed["verdict"] == "incomplete" and failed["last_run_id"] is None
+        assert failed["whole_part"]["governing_case"] is None and not failed["thinning_allowed"]
+        assert str(tmp_path) not in json.dumps(failed).replace("\\\\", "\\")
+        assert json.loads(zf.read(out["evidence_path"])) == record
+        assert zf.read("simulation/runs/run_001/outputs/result.frd").decode() == _static_frd([110, 75], [0, 0.4])
 
 
 def _ccx_available() -> bool:

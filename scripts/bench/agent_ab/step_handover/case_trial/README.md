@@ -27,7 +27,9 @@ Each region reports the case closest to or furthest above its limit by ratio,
 plus separate stress and displacement maxima. Margins equal limit minus value.
 Missing cases, failed solves, stale evidence or empty regions block a complete
 screen. Exact duplicate loads can share a checked result within one request.
-The project keeps the last setup. Save the response for the full comparison.
+The active setup reflects the last case. For the full comparison, follow
+`resources.results.step_load_cases` in the package manifest.
+[Review the exported example](../package_audit/README.md#repeat-with-a-named-case-export).
 
 ## Reproduce
 
