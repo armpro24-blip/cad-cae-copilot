@@ -1,0 +1,192 @@
+{
+  "summary": {
+    "solves": 5,
+    "verified": false,
+    "baseline_mm": 0.001558,
+    "final_mm": 0.00315,
+    "baseline_g": 311.04,
+    "final_g": 242.61120000000003,
+    "cnc": "clear"
+  },
+  "cnc_screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 6.0,
+      "directions": [
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      ],
+      "tolerance_mm": 0.009000000000000001,
+      "samples": 44,
+      "samples_checked": 44
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "iterations": [
+    {
+      "part": "baseline",
+      "mesh_size_mm": 6,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 3976,
+      "inverted": 0,
+      "fixed_nodes": 84,
+      "loaded_nodes": 84,
+      "force_z_N": -3499.9999999999986,
+      "returncode": 0,
+      "metrics": {
+        "max_displacement": 0.001558
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 11,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 1476,
+      "inverted": 0,
+      "fixed_nodes": 50,
+      "loaded_nodes": 50,
+      "force_z_N": -3500.0000000000005,
+      "returncode": 0,
+      "metrics": {
+        "max_displacement": 0.002683
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 6.285714285714286,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 3457,
+      "inverted": 0,
+      "fixed_nodes": 84,
+      "loaded_nodes": 84,
+      "force_z_N": -3500.0000000000023,
+      "returncode": 0,
+      "metrics": {
+        "max_displacement": 0.002772
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 2.7257302864700623,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 34691,
+      "inverted": 0,
+      "fixed_nodes": 362,
+      "loaded_nodes": 361,
+      "force_z_N": -3500.000000000001,
+      "returncode": 0,
+      "metrics": {
+        "max_displacement": 0.00312
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 2.039421164109677,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 69112,
+      "inverted": 0,
+      "fixed_nodes": 607,
+      "loaded_nodes": 607,
+      "force_z_N": -3499.9999999999986,
+      "returncode": 0,
+      "metrics": {
+        "max_displacement": 0.00315
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    }
+  ],
+  "design": "48 x 40 x 60 mm stock; no bores specified. Two opposed full-width open slots from +/-Y, 5.5 mm deep at z=6..54. Flat D6 end mill, overrun in X, flip once. Symmetric compression path, short overhangs.",
+  "model": "Static linear elastic Al 69000 MPa, nu 0.33, mass density 2700 kg/m3. Fix z=0 XYZ; -3500 N uniform on z=60 by consistent triangle area loads. Project Gmsh/CalculiX C3D4 and nodal FRD displacement norm (mm).",
+  "limitations": "Single baseline mesh. Linear tets can underpredict motion; adaptive check only on final displacement, not local stresses. Displacement-only output; project rounds to 0.000001 mm.",
+  "convergence": {
+    "verified": false,
+    "reason": "insufficient_refinement",
+    "levels": [
+      {
+        "mesh_size_mm": 11,
+        "element_count": 1476,
+        "metrics": {
+          "max_displacement": 0.002683
+        }
+      },
+      {
+        "mesh_size_mm": 6.285714285714286,
+        "element_count": 3457,
+        "metrics": {
+          "max_displacement": 0.002772
+        }
+      },
+      {
+        "mesh_size_mm": 2.7257302864700623,
+        "element_count": 34691,
+        "metrics": {
+          "max_displacement": 0.00312
+        }
+      }
+    ],
+    "metrics": {
+      "max_displacement": {
+        "verdict": "diverging_not_converged",
+        "gci_fine_percent": null,
+        "asymptotic_range": false,
+        "finest": 0.00312,
+        "upper_bound": null,
+        "limit": 0.005,
+        "verified": false
+      }
+    },
+    "extra_solves": 3
+  }
+}

@@ -81,27 +81,20 @@ class WinnerConvergence:
         from .simulation_runner import solve_package_static
 
         previous = self.initial.get("element_count")
-        unreliable = False
         with TemporaryDirectory(prefix="aieng_verify_") as folder:
             package = Path(folder) / "variant.aieng"
             package.write_bytes(self.package)
 
             def evaluate(size: float) -> dict:
-                nonlocal previous, unreliable
+                nonlocal previous
                 result = solve_package_static(
                     package, mesh_size_mm=size, timeout=timeout, rebind_faces=True,
                     baseline_package_path=baseline, repair_marginal_tets=True,
                     refinement_counts=(previous, _MAX_ELEMENTS),
                 )
                 if result.get("solver_executed"):
-                    if (result.get("mesh_accuracy") or {}).get("band") == "unreliable":
-                        unreliable = True
-                        return {"solver_executed": False, "status": "unreliable_mesh"}
                     previous = result.get("element_count")
                 return result
 
-            evidence = assess(self.initial, evaluate, limits=limits,
-                              max_elements=_MAX_ELEMENTS, max_extra_solves=MAX_EXTRA_SOLVES)
-            if unreliable:
-                evidence["reason"] = "unreliable_mesh"
-            return evidence
+            return assess(self.initial, evaluate, limits=limits,
+                          max_elements=_MAX_ELEMENTS, max_extra_solves=MAX_EXTRA_SOLVES)

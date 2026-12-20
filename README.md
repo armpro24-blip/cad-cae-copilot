@@ -64,6 +64,8 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 
 **[Try a real STEP file](scripts/bench/agent_ab/step_handover/README.md)**: Can you cut 12.5% of the mass? Check the answer with one solve, or inspect the recorded results.
 
+**[Explore three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md)**: Download the STEP models and see why one lighter part missed the convergence check.
+
 ## Quick start
 
 You need an agent that can run commands and use MCP tools (Claude Code, Codex,

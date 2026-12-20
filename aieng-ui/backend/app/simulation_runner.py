@@ -3659,26 +3659,11 @@ def _solve_package_static_normalized(
                 # band, even if the free-facet filter is unavailable.
                 binding_nodes = {n: p for n, p in nodes.items() if n <= patch.original_max_node}
             if refinement_counts is not None:
-                from aieng.converters.mesh_convergence import MIN_RECOMMENDED_REFINEMENT_RATIO
+                from .adaptive_convergence import refinement_skip
 
-                previous, maximum = refinement_counts
-                # Solid mesh spacing scales as N^(-1/3).
-                ratio = (element_count / previous) ** (1 / 3)
-                if element_count > maximum or ratio < MIN_RECOMMENDED_REFINEMENT_RATIO:
-                    over_budget = element_count > maximum
-                    return {
-                        **setup_provenance,
-                        "solver_executed": False,
-                        "status": "mesh_budget" if over_budget else "insufficient_refinement",
-                        "element_count": element_count,
-                        "metrics": {},
-                        "warnings": setup_warnings,
-                        "error": (
-                            f"Mesh has {element_count} elements, exceeding the limit of {maximum}"
-                            if over_budget else
-                            f"Refinement ratio {ratio} is below {MIN_RECOMMENDED_REFINEMENT_RATIO}"
-                        ),
-                    }
+                skip = refinement_skip(element_count, *refinement_counts)
+                if skip:
+                    return {**setup_provenance, **skip, "warnings": setup_warnings}
             if solve_mesh.original_surfaces is not None or (patch and patch.original_max_node is not None):
                 _reject_element_targets(setup, cae_mapping, parsed_members)
             mesh_text = mesh_inp.read_text(errors="replace")

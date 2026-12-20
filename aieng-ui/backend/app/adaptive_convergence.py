@@ -52,6 +52,20 @@ def _metric(levels: list[dict], name: str, limit: float) -> dict:
     }
 
 
+def refinement_skip(count: int, previous: int | None, maximum: int) -> dict | None:
+    """Return a mesh-only rejection before spending a solid static solve."""
+    if count > maximum:
+        status = "mesh_budget"
+        error = f"Mesh has {count} elements, exceeding the limit of {maximum}"
+    elif previous is not None and (ratio := (count / previous) ** (1 / 3)) < MIN_RECOMMENDED_REFINEMENT_RATIO:
+        status = "insufficient_refinement"
+        error = f"Refinement ratio {ratio} is below {MIN_RECOMMENDED_REFINEMENT_RATIO}"
+    else:
+        return None
+    return {"solver_executed": False, "status": status, "element_count": count,
+            "metrics": {}, "error": error}
+
+
 def assess(
     initial: dict,
     evaluate: Callable[[float], dict],
@@ -87,6 +101,8 @@ def assess(
             return finish("solve_failed")
         if result.get("status") != "success":
             return finish("solve_failed")
+        if (result.get("mesh_accuracy") or {}).get("band") == "unreliable":
+            return finish("unreliable_mesh")
         size = result.get("mesh_size_mm")
         count = result.get("element_count")
         if not _positive(size) or not _positive(count) or not float(count).is_integer():

@@ -139,3 +139,14 @@ def test_bracket_skipped_sizes_without_spending_solve_budget():
     result = assess(grid(7, 1000, 9), evaluate, limits={D: 10}, max_elements=5000)
     assert requests[1] < requests[2] < requests[0]
     assert len(result["levels"]) == 2 and result["extra_solves"] == 1
+
+
+@pytest.mark.parametrize("bad_index", [0, 1, 2])
+def test_unreliable_grid_cannot_establish_convergence(bad_index):
+    levels = [grid(7, 1000, 6.25), grid(4, 8000, 9.25), grid(2, 64000, 10)]
+    levels[bad_index]["mesh_accuracy"] = {"band": "unreliable"}
+    pending = iter(levels[1:])
+    report = assess(levels[0], lambda _: next(pending), limits={D: 12})
+    assert not report["verified"] and report["reason"] == "unreliable_mesh"
+    assert report["extra_solves"] == bad_index
+    assert len(report["levels"]) == bad_index
