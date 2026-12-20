@@ -13,15 +13,15 @@ vi.mock("./useRuntimeSettings", () => ({ useRuntimeSettings: () => ({
 vi.mock("../api", async (original) => {
   const actual = await original<typeof import("../api")>();
   return { api: { ...actual.api, runtime: vi.fn(async () => ({})),
-    listProjects: vi.fn(), getProject: vi.fn(), getFieldDescriptor: vi.fn(),
+    listProjects: vi.fn(), getProject: vi.fn(), getFieldDescriptor: vi.fn(), listAgenticGrants: vi.fn(),
   } };
 });
 
 class FakeEventSource {
   static current: FakeEventSource;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onopen = null;
-  onerror = null;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
   constructor(_url: string) { FakeEventSource.current = this; }
   close() {}
 }
@@ -35,10 +35,10 @@ function descriptor(overrides: Partial<SolverFieldDescriptor> = {}): SolverField
   };
 }
 
-function deferred() {
-  let resolve!: (value: SolverFieldDescriptor) => void;
+function deferred<T = SolverFieldDescriptor>() {
+  let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<SolverFieldDescriptor>((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
 
@@ -51,6 +51,7 @@ function setup(loadCases: string[] = []) {
     id, name: id, status: "ready", created_at: "v0", updated_at: version,
   });
   vi.clearAllMocks();
+  vi.mocked(api.listAgenticGrants).mockResolvedValue({ grants: [] });
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
   vi.mocked(api.listProjects).mockImplementation(async () => hasProjects ? [project(), project("p2")] : []);
@@ -79,6 +80,83 @@ function setup(loadCases: string[] = []) {
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+async function activity(type: string, project_id?: string) {
+  await act(async () => FakeEventSource.current.onmessage?.({
+    data: JSON.stringify({ type, project_id, tool: "cae.run_solver", status: "completed" }),
+  }));
+}
+
+it("refreshes only active grants on consumption and only project data on solver change", async () => {
+  setup();
+  const grant = { project_id: "p1", id: "g1", tools: ["cae.run_solver"], expires_at: Date.now() / 1000 + 300 };
+  vi.mocked(api.listAgenticGrants).mockResolvedValueOnce({ grants: [{ ...grant, remaining_calls: 2 }] })
+    .mockResolvedValueOnce({ grants: [{ ...grant, remaining_calls: 1 }] });
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.grants[0]?.remaining_calls).toBe(2));
+  await activity("grant_consumed", "p2");
+  await activity("grant_consumed");
+  await activity("project_changed", "p2");
+  await activity("tool_completed", "p1");
+  expect(api.listAgenticGrants).toHaveBeenCalledTimes(1);
+  await activity("grant_consumed", "p1");
+  expect(result.current.grants[0]?.remaining_calls).toBe(1);
+  expect(api.getProject).toHaveBeenCalledTimes(1);
+  await activity("project_changed", "p1");
+  expect(api.getProject).toHaveBeenCalledTimes(2);
+  expect(api.listAgenticGrants).toHaveBeenCalledTimes(2);
+  await activity("grant_consumed", "p1");
+  expect(result.current.grants).toEqual([]);
+});
+
+it("does not select a project from a solver event when none is active", async () => {
+  const fixture = setup();
+  fixture.clearProjects();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(api.listProjects).toHaveBeenCalledOnce());
+  await activity("project_changed", "p1");
+  expect(api.getProject).not.toHaveBeenCalled();
+  expect(result.current.selectedId).toBeNull();
+});
+
+it("does not restore an old project's solver summary after switching", async () => {
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  const old = result.current.summary!;
+  const pending = deferred<ProjectSummary>();
+  vi.mocked(api.getProject).mockReturnValueOnce(pending.promise);
+  await activity("project_changed", "p1");
+  await act(async () => result.current.refreshProjects("p2"));
+  await act(async () => pending.resolve(old));
+  expect(result.current.selectedId).toBe("p2");
+  expect(result.current.summary?.project.id).toBe("p2");
+});
+
+it("ignores an old project event while the user switch is loading the list", async () => {
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  const pending = deferred<ProjectRecord[]>();
+  vi.mocked(api.listProjects).mockReturnValueOnce(pending.promise);
+  const switching = result.current.refreshProjects("p2");
+  await activity("project_changed", "p1");
+  expect(api.listProjects).toHaveBeenCalledTimes(2);
+  await act(async () => { pending.resolve(result.current.projects); await switching; });
+  expect(result.current.summary?.project.id).toBe("p2");
+});
+
+it("catches up on a short stream outage without refetching on initial open", async () => {
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  const stream = FakeEventSource.current;
+  await act(async () => stream.onopen?.());
+  expect(api.getProject).toHaveBeenCalledTimes(1);
+  await act(async () => stream.onerror?.());
+  await act(async () => stream.onopen?.());
+  expect(api.getProject).toHaveBeenCalledTimes(2);
+});
 
 it.each<[string, Partial<SolverFieldDescriptor>]>([
   ["values", { values: [0, 75, 100] }],

@@ -173,6 +173,23 @@ def test_invoke_tool_error_result_emits_structured_tool_failed(tmp_path: Path) -
         _rt._REGISTRY.pop("test.fixture_fail", None)
 
 
+@pytest.mark.parametrize("status,changed", [("completed", True), ("failed", False)])
+def test_solver_project_change(tmp_path: Path, status: str, changed: bool) -> None:
+    client = TestClient(create_app(_make_settings(tmp_path)))
+    result = {"ok": True, "status": status, "solver_execution_performed": True}
+    with patch.object(_rt, "invoke_tool", return_value=result):
+        response = client.post("/api/agent/invoke-tool", json={
+            "tool": "cae.run_solver", "input": {"project_id": "p1"},
+        })
+    assert response.json() == result
+    events = agent_activity.recent("p1")
+    assert [e["type"] for e in events] == ["tool_started", "tool_completed"] + (
+        ["project_changed"] if changed else []
+    )
+    assert events[-1]["status"] == status
+    assert events[-1]["tool"] == "cae.run_solver"
+
+
 def test_invoke_tool_read_only_tool(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))

@@ -207,6 +207,20 @@ def test_two_solves_of_the_same_geometry_say_so(tmp_path: Path) -> None:
     assert _row(result, "max_displacement")["percent_change"] == pytest.approx(0.0)
 
 
+def test_same_geometry_with_doubled_load_does_not_predict_small_change(tmp_path: Path) -> None:
+    pkg = _package(tmp_path / "load.aieng", current_revision=0,
+                   current_disp=4.8, current_stress=280.0)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        for run, force in (("run_001", 100), ("run_002", 200)):
+            zf.writestr(f"simulation/runs/{run}/solver_input.inp", f"*CLOAD\n1,1,{force}\n")
+
+    result = compare_runs(pkg)
+    assert result["geometry_changed"] is False
+    assert _row(result, "max_displacement")["percent_change"] == pytest.approx(100)
+    warning = next(w for w in result["warnings"] if "SAME geometry" in w)
+    assert "near-zero" not in warning and "loads" in warning
+
+
 def test_a_deck_with_no_recorded_revision_is_unknown_not_zero(tmp_path: Path) -> None:
     """`None` is "nothing recorded"; 0 is "recorded, and it is the first revision".
 

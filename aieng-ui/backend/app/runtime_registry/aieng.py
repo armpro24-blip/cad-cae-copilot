@@ -738,6 +738,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         include_html = bool(inp.get("include_html") or inp.get("includeHtml")) or written is None
         analysis = result.get("analysis") if isinstance(result.get("analysis"), dict) else {}
         margin = analysis.get("margin") if isinstance(analysis.get("margin"), dict) else None
+        comparison = result.get("run_comparison") or {}
         response: dict[str, Any] = {
             "ok": True,
             "tool": "report.generate",
@@ -759,6 +760,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 # Unrounded: 0.9996 rounded to 1.0 would read as passing a
                 # yield threshold it fails. Rounding is presentation's job.
                 "yield_margin": margin["ratio"] if margin else None,
+                "results_scope": engineering_report.RESULTS_SCOPE,
+                "run_comparison": {
+                    "baseline_run": comparison["baseline"]["run_id"],
+                    "current_run": comparison["current"]["run_id"],
+                } if comparison.get("status") == "ok" else None,
                 "key_results": (result.get("credibility", {}).get("result_evidence") or {}).get(
                     "key_results"
                 ),

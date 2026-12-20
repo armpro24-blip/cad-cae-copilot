@@ -1841,7 +1841,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "description": (
             "Generate a runnable CalculiX linear-static solver input deck from existing "
-            ".aieng setup artifacts. Typical input: {project_id, run_id: 'run_001', overwrite: true}."
+            ".aieng setup artifacts. Typical input: {project_id, run_id: 'run_001', overwrite: false}."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -1856,7 +1856,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "description": (
             "[APPROVAL REQUIRED] Execute an external CalculiX solver run on an existing input deck. "
             "Typical input: {project_id, run_id: 'run_001', load_case_id: 'load_case_001', "
-            "input_deck_path: 'simulation/runs/run_001/solver_input.inp', timeout_seconds: 120}."
+            "input_deck_path: 'simulation/runs/run_001/solver_input.inp', overwrite: false, timeout_seconds: 120}."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -1866,7 +1866,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "solver": {"type": "string", "description": "Solver name, default CalculiX."},
             "extract_results": {"type": "boolean", "description": "Extract metrics after a successful run."},
             "refresh_summary": {"type": "boolean", "description": "Refresh result summaries after a successful run."},
-            "overwrite": {"type": "boolean", "description": "Overwrite existing run artifacts."},
+            "overwrite": {"type": "boolean", "description": "Set false for a fresh run to protect existing run artifacts. Defaults to true."},
             "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Solver timeout in seconds."},
             "auto_import_evidence": {"type": "boolean", "description": "Import .dat evidence after a successful run."},
         },

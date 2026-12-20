@@ -55,8 +55,12 @@ export function useApprovalState({ setNotice, projectId }: { setNotice: SetNotic
   };
 
   const handleAgentEvent = useCallback((event: AgentTranscriptEvent) => {
+    if (event.type === "grant_consumed") {
+      if (projectId && event.project_id === projectId) refreshGrants();
+      return;
+    }
     setPendingApprovals((current) => applyApprovalEvent(current, event));
-  }, []);
+  }, [projectId]);
 
   const resolveApproval = useCallback(async (permissionId: string, approved: boolean, scope?: ApprovalScope) => {
     try {

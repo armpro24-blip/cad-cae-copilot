@@ -132,7 +132,11 @@ export function useAgentActivityStream({
   useEffect(() => {
     const url = `${api.base}/api/agent-activity/stream`;
     const source = new EventSource(url);
+    let disconnected = false;
     source.onopen = () => {
+      // The stream doesn't replay events missed before the first fallback poll.
+      if (disconnected && selectedIdRef.current) void refreshProjectsRef.current(selectedIdRef.current);
+      disconnected = false;
       setLiveSyncStatus("live");
       setLiveSyncDetail("Live updates connected");
     };
@@ -243,6 +247,7 @@ export function useAgentActivityStream({
         event.type === "tool_failed" ||
         event.type === "approval_requested" ||
         event.type === "approval_resolved" ||
+        event.type === "grant_consumed" ||
         event.type === "ask_user_requested" ||
         event.type === "agent_plan_created" ||
         event.type === "agent_plan_step_updated" ||
@@ -258,6 +263,7 @@ export function useAgentActivityStream({
       }
 
       if (!isForCurrent) return;
+      if (isProjectChange && event.tool === "cae.run_solver" && !current) return;
 
       if (isViewerAssetChange && event.project_id) {
         refreshViewerAssetRef.current(event.project_id, event.preview_url, event.preview_format);
@@ -269,6 +275,7 @@ export function useAgentActivityStream({
 
     };
     source.onerror = () => {
+      disconnected = true;
       setLiveSyncStatus((current) => nextStatusAfterStreamError(current));
       setLiveSyncDetail("Live stream disconnected; browser will auto-reconnect and polling fallback is active.");
     };
