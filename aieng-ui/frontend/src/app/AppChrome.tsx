@@ -174,10 +174,17 @@ export function AppChrome({ app }: AppChromeProps) {
               <span className="app-topbar-project">{app.selectedProject?.name || "Workbench"}</span>
               <span className="app-topbar-mcp">Live CAD/CAE workbench + MCP server</span>
               <div className="app-topbar-context" aria-label="Workbench project status">
-                <span className={`app-topbar-chip app-topbar-chip-${missionControl.packageStatus}`}>
-                  <span>Package</span>
-                  <strong>{missionControl.packageStatus}</strong>
-                </span>
+                {app.designReview ? (
+                  <span className={`app-topbar-chip app-topbar-chip-${app.designReview.status === "ready" ? "ready" : "blocked"}`}>
+                    <span>Review</span>
+                    <strong>{app.designReview.status === "ready" ? "saved" : "incomplete"}</strong>
+                  </span>
+                ) : (
+                  <span className={`app-topbar-chip app-topbar-chip-${missionControl.packageStatus}`}>
+                    <span>Package</span>
+                    <strong>{missionControl.packageStatus}</strong>
+                  </span>
+                )}
                 <span className={projectApprovals.length ? "app-topbar-chip app-topbar-chip-blocked" : "app-topbar-chip app-topbar-chip-ready"}>
                   <span>Approvals</span>
                   <strong>{projectApprovals.length ? `${projectApprovals.length} waiting` : "clear"}</strong>
@@ -261,6 +268,7 @@ export function AppChrome({ app }: AppChromeProps) {
         <div className={mainClass}>
           {!embed && (
             <SessionsSidebar
+              reviewIncomplete={app.designReview?.status === "incomplete"}
               collapsed={app.sidebarCollapsed}
               onCollapsedChange={app.setSidebarCollapsed}
               projectName={app.projectName}
@@ -283,6 +291,7 @@ export function AppChrome({ app }: AppChromeProps) {
             runtimeReady={app.runtimeReady}
             runtimeProvider={app.runtimeProvider}
             selectedProject={app.selectedProject}
+            designReview={app.designReview}
             effectiveViewerFormat={app.effectiveViewerFormat}
             activeFieldDescriptor={app.activeFieldDescriptor}
             selectedCaeField={app.selectedCaeField}
@@ -329,7 +338,7 @@ export function AppChrome({ app }: AppChromeProps) {
             of the grid flow. Each panel still self-hides when empty, so the rail
             is invisible (and does not block the viewer) in the common case.
           */}
-          <aside className="workspace-inspector" aria-label="Project inspector">
+          {!app.designReview && <aside className="workspace-inspector" aria-label="Project inspector">
             {!embed && app.selectedProject && (
               <MissionControlPanel
                 model={missionControl}
@@ -403,7 +412,7 @@ export function AppChrome({ app }: AppChromeProps) {
                 diagnostic that must not sit directly under (and contradict) the
                 Project status card. */}
             <ValueDemoCheckPanel check={app.valueDemoCheck} />
-          </aside>
+          </aside>}
 
           {libraryTab && !embed && (
             <aside className="library-pane" aria-label="Library panel">

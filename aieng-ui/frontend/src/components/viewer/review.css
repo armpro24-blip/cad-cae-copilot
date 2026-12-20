@@ -1,0 +1,29 @@
+.review-viewer {
+  flex-direction: column;
+}
+
+.review-viewer > .viewer-canvas {
+  position: relative;
+  height: auto;
+}
+
+.review-viewer > .viewer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  max-height: 45%;
+  overflow: auto;
+}
+
+/* Use normal flow instead of the standalone controls' inline overlay positions. */
+.review-viewer > .viewer-tools > * {
+  position: static !important;
+  transform: none !important;
+  max-width: 100%;
+}
+
+.review-viewer .viewer-tools input[type="range"] {
+  min-width: 0;
+}

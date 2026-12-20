@@ -1,10 +1,17 @@
 /** @vitest-environment happy-dom */
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "../api";
 import type { ProjectRecord, ProjectSummary, SolverFieldDescriptor } from "../types";
 import { useWorkbenchApp } from "./useWorkbenchApp";
+import { AppChrome } from "./AppChrome";
+import { I18nProvider } from "../i18n";
+
+vi.mock("../components/ModelViewer", () => ({
+  ModelViewer: ({ fieldDescriptor, caeSetupOverlay }: React.ComponentProps<typeof import("../components/ModelViewer").ModelViewer>) =>
+    <div data-testid="model">{fieldDescriptor?.field_name} {caeSetupOverlay?.setup_source}</div>,
+}));
 
 // Settings are outside this test's scope; do not hydrate credentials/storage.
 vi.mock("./useRuntimeSettings", () => ({ useRuntimeSettings: () => ({
@@ -42,7 +49,7 @@ function deferred<T = SolverFieldDescriptor>() {
   return { promise, resolve, reject };
 }
 
-function setup(loadCases: string[] = []) {
+function setup(loadCases: string[] = [], review?: ProjectSummary["design_review"]) {
   let version = "v1";
   let payload = descriptor();
   let hasResults = true;
@@ -58,6 +65,8 @@ function setup(loadCases: string[] = []) {
   vi.mocked(api.listProjects).mockImplementation(async () => hasProjects ? [project(), project("p2")] : []);
   vi.mocked(api.getProject).mockImplementation(async (id) => ({
     project: project(id), members: [],
+    design_review: id === "p1" ? review : undefined,
+    viewer_url: review ? "/preview.stl" : undefined,
     // Only the result-availability and load-case fields are used in this fixture.
     cae: { present: true, results_available: hasResults, result_summary: {
       status: { has_results: hasResults },
@@ -68,6 +77,7 @@ function setup(loadCases: string[] = []) {
     ...payload, project_id: id, field_name: field, load_case_id: loadCase ?? null,
   }));
   return {
+    setReview(next: ProjectSummary["design_review"]) { review = next; },
     async refresh(nextVersion: string, nextPayload = descriptor(), results = true) {
       version = nextVersion;
       payload = nextPayload;
@@ -81,6 +91,91 @@ function setup(loadCases: string[] = []) {
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const ready: ProjectSummary["design_review"] = {
+  status: "ready", schema_version: "1.0", title: "Plate check", decision: "Revise thickness",
+  details: ["Above target"], limitations: ["Static only"], peak_mm: 100,
+  field: "displacement", run_id: "run_002",
+};
+
+function TestViewer() {
+  return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
+}
+
+it("shows only the reviewed displacement, preserves geometry choice and withdraws incomplete evidence", async () => {
+  const fixture = setup(["legacy-step"], ready);
+  vi.mocked(api.getCaeSetupOverlay).mockResolvedValue({ available: true, setup_source: "saved-setup" });
+  const view = render(<TestViewer />);
+  await view.findByLabelText("Displacement scale");
+  expect(view.getByTestId("model").textContent).toBe("disp_magnitude saved-setup");
+  expect(view.queryByLabelText("Project inspector")).toBeNull();
+  expect(view.container.textContent).not.toMatch(/stress|Von Mises|demo evidence/i);
+  expect(view.getByText(/Revise thickness/)).toBeTruthy();
+  fireEvent.click(view.getByText(/Review details/));
+  expect(view.getByText("Static only").closest("details")?.open).toBe(true);
+  expect(view.getByText("Above target")).toBeTruthy();
+  fireEvent.click(view.getByLabelText("Displacement magnitude"));
+  await fixture.refresh("v2");
+  expect(view.queryByLabelText("Displacement scale")).toBeNull();
+  expect(api.getFieldDescriptor).toHaveBeenCalledTimes(1);
+  fireEvent.click(view.getByLabelText("Displacement magnitude"));
+  await view.findByLabelText("Displacement scale");
+  fixture.setReview({ status: "incomplete", reason: "Missing FRD" });
+  await fixture.refresh("v3");
+  expect(view.getByText(/Missing FRD/)).toBeTruthy();
+  expect(view.queryByLabelText("Project inspector")).toBeNull();
+  expect(view.getByText("Review incomplete")).toBeTruthy();
+  expect(view.getByText("Geometry only")).toBeTruthy();
+  expect(view.getByLabelText("Workbench project status").textContent).toContain("incomplete");
+  expect(view.container.querySelector(".viewer-pane")?.textContent).not.toMatch(/stress|verified|ready|result evidence/i);
+  expect(view.queryByText(/Revise thickness/)).toBeNull();
+  expect(view.getByTestId("model").textContent?.trim()).toBe("");
+  expect(vi.mocked(api.getFieldDescriptor).mock.calls).toEqual([
+    ["p1", "disp_magnitude", null], ["p1", "disp_magnitude", null],
+  ]);
+  fireEvent.click(view.getByText("p2"));
+  await view.findByLabelText("Project inspector");
+  expect(view.getByLabelText("Result field")).toBeTruthy();
+});
+
+it("replaces the package success toast with the saved review, but keeps it for legacy imports", async () => {
+  const fixture = setup([], { status: "incomplete", reason: "Missing FRD" });
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.selectedId).toBe("p1"));
+  await act(async () => result.current.setSelectedFile(new File([], "example.aieng")));
+  await act(async () => result.current.runWorkbenchImportFlow());
+  expect(result.current.notice).toBeNull();
+  fixture.setReview(ready);
+  await act(async () => result.current.runWorkbenchImportFlow());
+  expect(result.current.notice).toBeNull();
+  fixture.setReview(undefined);
+  await act(async () => result.current.runWorkbenchImportFlow());
+  expect(result.current.notice?.title).toBe(".aieng package ready");
+});
+
+it("keeps a legacy selection separate across project switches", async () => {
+  setup([], ready);
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.activeFieldDescriptor?.field_name).toBe("disp_magnitude"));
+  await act(async () => result.current.refreshProjects("p2"));
+  expect(result.current.designReview).toBeUndefined();
+  expect(result.current.activeFieldDescriptor?.field_name).toBe("von_mises");
+  await act(async () => result.current.setSelectedCaeField("sxx"));
+  await act(async () => result.current.refreshProjects("p1"));
+  expect(result.current.activeFieldDescriptor?.field_name).toBe("disp_magnitude");
+  await act(async () => result.current.refreshProjects("p2"));
+  expect(result.current.activeFieldDescriptor?.field_name).toBe("sxx");
+});
+
+it("rejects synthetic fallback instead of presenting it as saved evidence", async () => {
+  setup([], ready);
+  vi.mocked(api.getFieldDescriptor).mockResolvedValueOnce(descriptor({
+    field_name: "disp_magnitude", source: "synthetic", format: "vertex_synthetic",
+  }));
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.designReview?.status).toBe("incomplete"));
+  expect(result.current.activeFieldDescriptor).toBeNull();
+});
 
 async function activity(type: string, project_id?: string) {
   await act(async () => FakeEventSource.current.onmessage?.({

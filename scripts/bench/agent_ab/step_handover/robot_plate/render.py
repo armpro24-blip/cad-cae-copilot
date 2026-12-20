@@ -1,20 +1,21 @@
-"""Run in aieng311 with the parent of design/ as the sole argument."""
+"""Run render.py OUT, then optionally render.py OUT --loads FINE_JSON PNG BOLD_TTF."""
+import argparse
 import hashlib
 from io import StringIO
 import json
 from pathlib import Path
-import sys
 
 import cadquery as cq
 from matplotlib import colormaps
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 import pyvista as pv
 from scipy.ndimage import gaussian_filter, minimum_filter
 
 from aieng.simulation.frd_result_extractor import parse_frd
 
 SIZE = (1600, 928)
+HALF_HEIGHT = 62
 CENTER = np.array([0, 0, 6])
 EYE = np.array([0.28, -1, 0.9])
 PALETTE = colormaps["viridis"](np.linspace(.2, 1, 256), bytes=True)
@@ -29,7 +30,7 @@ def raster(mesh, colors):
         plot.add_mesh(mesh, scalars="rgb", rgb=True, lighting=False)
         plot.camera_position = [CENTER + 300*EYE, CENTER, (0, 0, 1)]
         plot.enable_parallel_projection()
-        plot.camera.parallel_scale = 62
+        plot.camera.parallel_scale = HALF_HEIGHT
         plot.reset_camera_clipping_range()
         return plot.screenshot(transparent_background=True), plot.get_image_depth()
     finally:
@@ -110,5 +111,65 @@ def render(out):
     Image.fromarray(PALETTE[None]).resize((1024, 32)).save(out / "scale.png")
 
 
+def loads(out, fine, output, bold):
+    """Annotate the registered, undeformed field with bore-wall resultants."""
+    report = json.loads(fine.read_text())
+    field = Image.open(out / "displacement.png")
+    assert field.size == SIZE
+    bg, white, teal = "#0c1729", "#f4f8ff", "#5bf1d5"
+    canvas = Image.new("RGB", (1600, 1568), bg)
+    offset = 268
+    canvas.paste(field, (0, offset), field)
+    draw = ImageDraw.Draw(canvas)
+
+    def label(x, y, text, size, color=white, anchor="mm"):
+        draw.text((x, y), text, color, ImageFont.truetype(str(bold), size), anchor=anchor)
+
+    total = -sum(w["Fz_N"] for w in report["walls"])
+    label(800, 72, f"Simultaneous loads   /   {total} N along −Z", 68, teal)
+    for y in (144, 1198):
+        draw.line((64, y, 1536, y), "#344762", 3)
+
+    # Match the orthographic camera's screen axes, with image Y increasing down.
+    right = np.cross([0, 0, 1], EYE)
+    right /= np.linalg.norm(right)
+    down = np.cross(right, EYE / np.linalg.norm(EYE))
+    for wall in report["walls"]:
+        delta = np.array([wall["x"], wall["y"], 12]) - CENTER
+        x, y = np.rint(np.array(SIZE)/2 + np.array([right, down]) @ delta
+                       * SIZE[1]/(2*HALF_HEIGHT)).astype(int)
+        y += offset
+        if not wall["x"]:
+            label(x+92, offset+126, "Fixed hub", 66)
+            draw.line((x+92, offset+184, x, y-28), white, 8)
+            draw.ellipse((x-15, y-43, x+15, y-13), white)
+            continue
+        force = -wall["Fz_N"]
+        # The near +X arm has only a narrow gap above it.
+        near_right = wall["x"] > 0 and wall["y"] < 0
+        label(x+180 if near_right else x, y-174, f"{force} N", 76)
+        tail = y-(194 if near_right else 116)
+        for pad, color in [(5, bg), (0, white)]:
+            draw.line((x, tail-pad, x, y-70), color, 14+2*pad)
+            draw.polygon([(x-31-2*pad, y-80-pad), (x+31+2*pad, y-80-pad),
+                          (x, y-40+pad)], color)
+
+    label(800, 1280, "Fine mesh   /   Displacement magnitude (mm)", 63, teal)
+    bar = Image.open(out / "scale.png").convert("RGB")
+    canvas.paste(bar.resize((1472, 54)), (64, 1358))
+    peak = report["peak_mm"]
+    label(64, 1474, "0", 65, anchor="lm")
+    label(800, 1474, f"{peak/2:.4f}", 65)
+    label(1536, 1474, f"{peak:.4f}", 65, anchor="rm")
+    canvas.save(output)
+
+
 if __name__ == "__main__":
-    render(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--loads", type=Path, nargs=3, metavar=("FINE_JSON", "PNG", "BOLD_TTF"))
+    args = parser.parse_args()
+    if args.loads:
+        loads(args.out, *args.loads)
+    else:
+        render(args.out)

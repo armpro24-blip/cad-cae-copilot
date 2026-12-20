@@ -3,12 +3,14 @@ import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetState
 import type { ChatHistoryItem } from "../appTypes";
 
 import { api } from "../api";
+import { canonicalResultField } from "../components/viewer/resultFields";
 import {
   projectViewerUrl,
   resolveAssetFormat,
   withAssetVersion,
 } from "../appUtils";
 import type {
+  DesignReview,
   FieldOverlayConfig,
   RuntimeConfigSnapshot,
   SolverFieldDescriptor,
@@ -278,6 +280,7 @@ export function useWorkbenchApp() {
       patchStage("semantic", "done", "Semantic validation complete");
 
       setNotice({
+        packageUploadId: isPackageUpload ? projectId : undefined,
         tone: previewStatus === "ok" ? "success" : "info",
         title: isPackageUpload ? ".aieng package ready" : "STEP import complete",
         detail: isPackageUpload
@@ -409,14 +412,22 @@ export function useWorkbenchApp() {
     }
   }
 
-  // Selected post-processing result field (canonical names from resultFields catalog;
-  // "" = no field overlay / plain geometry). Default to the most-used field.
-  const [selectedCaeField, setSelectedCaeField] = useState("von_mises");
-  const [fieldDescriptor, setFieldDescriptor] = useState<SolverFieldDescriptor | null>(null);
+  // Resolve the saved field before the fetch effect runs. Keep the legacy
+  // picker choice independent of the reviewed project's geometry toggle.
+  const review = summary?.design_review;
+  const reviewedField = review?.status === "ready" ? canonicalResultField(review.field) : "";
+  const [legacyField, setLegacyField] = useState("von_mises");
+  const [hideReviewField, setHideReviewField] = useState(false);
+  useEffect(() => setHideReviewField(false), [selectedId]);
+  const selectedCaeField = review ? (hideReviewField ? "" : reviewedField) : legacyField;
+  function setSelectedCaeField(field: string) {
+    if (review) setHideReviewField(!field);
+    else setLegacyField(field);
+  }
   const [fieldOverlayConfig, setFieldOverlayConfig] = useState<FieldOverlayConfig | null>(null);
 
   const caeSummary = summary?.cae ?? null;
-  const hasCaeResultArtifacts = Boolean(
+  const hasCaeResultArtifacts = review ? review.status === "ready" : Boolean(
     caeSummary?.results_available ||
       (caeSummary?.result_evidence_count ?? 0) > 0 ||
       caeSummary?.solver_fields?.some((field) => field.available && field.format === "vertex_json") ||
@@ -434,9 +445,11 @@ export function useWorkbenchApp() {
     () => caeSummary?.result_summary?.load_cases ?? [],
     [caeSummary?.result_summary?.load_cases],
   );
-  const [selectedLoadCaseId, setSelectedLoadCaseId] = useState<string | null>(null);
+  const [legacyLoadCaseId, setSelectedLoadCaseId] = useState<string | null>(null);
+  const selectedLoadCaseId = review ? null : legacyLoadCaseId;
 
   useEffect(() => {
+    if (review) return;
     if (loadCases.length === 0) {
       setSelectedLoadCaseId(null);
       return;
@@ -445,32 +458,49 @@ export function useWorkbenchApp() {
     if (!selectedLoadCaseId || !valid) {
       setSelectedLoadCaseId(loadCases[0].id);
     }
-  }, [loadCases]);
+  }, [loadCases, review]);
 
-  const activeFieldDescriptor = hasCaeResultArtifacts && solverRevision !== null ? fieldDescriptor : null;
+  const reviewRun = review?.status === "ready" ? review.run_id : null;
+  const fieldRequest = useMemo(() => {
+    if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField || solverRevision === null) return null;
+    return { selectedId, selectedCaeField, selectedLoadCaseId, reviewRun };
+  }, [selectedId, selectedCaeField, selectedLoadCaseId, reviewRun, hasCaeResultArtifacts, geometryVersion, solverRevision]);
+  const [fieldResult, setFieldResult] = useState<{
+    request: typeof fieldRequest;
+    descriptor: SolverFieldDescriptor | null;
+  } | null>(null);
+  const currentResult = fieldResult?.request === fieldRequest ? fieldResult : null;
+  const activeFieldDescriptor = currentResult?.descriptor ?? null;
+  const designReview: DesignReview | undefined = reviewRun && currentResult && !activeFieldDescriptor
+    ? { status: "incomplete", reason: "Saved displacement data unavailable." }
+    : review;
 
-  // Fetch the descriptor for the picked field + load case. The picker offers the
-  // full result-field catalog; the backend serves any of them from the FRD (or
-  // falls back to synthetic).
   useEffect(() => {
     // Reset manual legend controls when the project, field, or load case changes
     // so the user starts from the solver-derived range/colormap for the new result.
     setFieldOverlayConfig(null);
-  }, [selectedId, selectedCaeField, selectedLoadCaseId]);
+  }, [selectedId, selectedCaeField, selectedLoadCaseId, reviewRun]);
 
   useEffect(() => {
-    setFieldDescriptor(null);
-    if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField || solverRevision === null) return;
+    setFieldResult(null);
+    if (!fieldRequest) return;
+    const { selectedId, selectedCaeField, selectedLoadCaseId, reviewRun } = fieldRequest;
     let cancelled = false;
     void api.getFieldDescriptor(selectedId, selectedCaeField, selectedLoadCaseId)
       .then((desc) => {
         if (cancelled) return;
-        // A new result can change values/coordinates without changing its extrema or size.
-        setFieldDescriptor(desc);
+        // A synthetic fallback must never stand in for saved solver evidence.
+        if (reviewRun && (desc.project_id !== selectedId || canonicalResultField(desc.field_name) !== selectedCaeField ||
+          desc.source !== "frd" || desc.format !== "vertex_json" || desc.basis === "y_normalized" ||
+          !desc.values?.length || desc.node_coords?.length !== desc.values.length)) {
+          setFieldResult({ request: fieldRequest, descriptor: null });
+          return;
+        }
+        setFieldResult({ request: fieldRequest, descriptor: desc });
       })
-      .catch(() => { if (!cancelled) setFieldDescriptor(null); });
+      .catch(() => { if (!cancelled) setFieldResult({ request: fieldRequest, descriptor: null }); });
     return () => { cancelled = true; };
-  }, [selectedId, selectedCaeField, selectedLoadCaseId, hasCaeResultArtifacts, geometryVersion, solverRevision]);
+  }, [fieldRequest]);
 
   const copyPointerText = useCallback((text: string) => {
     if (!text.trim()) return;
@@ -480,7 +510,7 @@ export function useWorkbenchApp() {
 
   return {
     pointerContextValue,
-    notice,
+    notice: notice?.packageUploadId && (designReview || notice.packageUploadId !== selectedId) ? null : notice,
     runtimeNotice,
     setNotice,
     setRuntimeNotice,
@@ -523,9 +553,10 @@ export function useWorkbenchApp() {
     loadCases,
     fieldOverlayConfig,
     setFieldOverlayConfig,
-    caeResultsAvailable: hasCaeResultArtifacts,
+    designReview,
+    caeResultsAvailable: hasCaeResultArtifacts && designReview?.status !== "incomplete",
     caeSetupComplete,
-    resultsHero,
+    resultsHero: review ? null : resultsHero,
     effectiveViewerUrl,
     pickedFaces,
     addPickedFace,

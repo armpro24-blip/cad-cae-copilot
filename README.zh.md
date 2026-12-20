@@ -12,7 +12,9 @@
   <img src="docs/assets/gripper/carrier.gif" width="100%" alt="四吸盘抓手承载板由 698 克减到 399 克。600 牛顿偏载下，加密网格的峰值位移为 0.0843 毫米，低于 0.10 毫米上限。"/>
 </a>
 
-**[查看设计依据](scripts/bench/agent_ab/step_handover/robot_plate/README.md)** · **[原始 STEP](scripts/bench/agent_ab/step_handover/robot_plate/before.step)** · **[减重版 STEP](scripts/bench/agent_ab/step_handover/robot_plate/after.step)**
+**[下载已求解的抓手工程](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng)** · [查看载荷与位移云图](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
+
+[启动工作台](#从源码运行) → **New project** → 选择 `carrier.aieng` → **Import**。无需求解器或 AI 会话。
 
 [快速开始](#快速开始) · [安装](INSTALL.md) · [连接 AI 助手](aieng-ui/backend/MCP_SETUP.md) · [English](README.md)
 
@@ -82,13 +84,12 @@ Agent 建模前会先给出建模方案请你批准，每次建模都会返回�
 
 适用于贡献者，以及想用浏览器查看器（实时 3D 模型、应力云图、审批卡片）的情况。前提条件：
 一个**恰好命名为 `aieng311`** 的 conda 环境（Python ≥ 3.11）并安装了 **build123d**
-（MCP 配置和运行脚本假设此名称）、查看器需要的 Node.js，以及按
-[INSTALL.md 第 3 步](INSTALL.md#3-install-the-calculix-solver-ccx)安装的 CalculiX。
+（MCP 配置和运行脚本假设此名称）、查看器需要的 Node.js。查看已求解的抓手工程无需安装求解器；只有重新求解才需要 [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx)。
 
 ```bash
 conda create -n aieng311 python=3.11 -y
 conda activate aieng311
-cd aieng-ui/backend && pip install -e ".[cad]"
+python -m pip install -e ./aieng -e "./aieng-ui/backend[cad]"
 ```
 
 然后在一个终端中同时启动两个服务(Ctrl+C 停止两者):

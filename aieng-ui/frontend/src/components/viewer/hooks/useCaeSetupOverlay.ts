@@ -21,6 +21,7 @@ export function useCaeSetupOverlay(
   brepSnapshot: BrepGraphSnapshot | null,
   displayTransformRef: React.MutableRefObject<DisplayTransform>,
   objectReadyKey: number,
+  savedReview = false,
 ) {
   useEffect(() => {
     const group = caeSetupGroupRef.current;
@@ -43,10 +44,12 @@ export function useCaeSetupOverlay(
         object,
         brepSnapshot,
         displayTransformRef.current,
+        savedReview,
       ),
     );
   }, [
     showCaeSetup,
+    savedReview,
     caeSetupOverlay,
     objectReadyKey,
     caeSetupGroupRef,

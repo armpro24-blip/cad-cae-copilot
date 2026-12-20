@@ -13,7 +13,7 @@ export function useProjectState() {
   const [projectName, setProjectName] = useState("STEP workbench project");
   const [busy, setBusy] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<(Notice & { packageUploadId?: string }) | null>(null);
 
   const selectedProject = useMemo(
     () => projects.find((item) => item.id === selectedId) ?? null,
@@ -40,10 +40,14 @@ export function useProjectState() {
       throw error;
     }
     if (request !== revision.current) return;
-    setProjects(list);
     const candidate = nextSelectedId ?? list.find(item => item.id === preferredId)?.id ?? list[0]?.id ?? null;
     selectionTarget.current = candidate;
-    if (candidate !== selectedId) setSummary(null);
+    // Publish a changed asset version with its summary, not the previous
+    // package's field choice, when importing into the current project.
+    if (candidate !== selectedId) {
+      setProjects(list);
+      setSummary(null);
+    }
     setSelectedId(candidate);
     if (candidate) {
       try {
@@ -60,6 +64,7 @@ export function useProjectState() {
     } else {
       setSummary(null);
     }
+    if (request === revision.current) setProjects(list);
   }, [selectedId]);
 
   async function refreshFromActivity(projectId?: string | null, event?: AgentActivityEvent) {

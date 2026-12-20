@@ -4,7 +4,23 @@
 
 [Drilled blank](before.step) · [Crossed arms](after.step) · [Geometry checks](geometry.json) · [Coarse mesh](coarse.json) · [Fine mesh](fine.json)
 
-![The gripper before and after the cuts, followed by displacement magnitude on the finer mesh](../../../../../docs/assets/gripper/carrier.gif)
+![The fixed centre bore and four simultaneous loads on the finer displacement field](../../../../../docs/assets/gripper/loads.png)
+
+## Open the solved project
+
+[Download carrier.aieng](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng) and [start the workbench](../../../../../README.md#run-from-source) from this repository. In the sidebar, select **New project**, choose the downloaded file and click **Import**. Use an empty project to keep your work separate. The viewer reads the saved results without a solver or an AI session.
+
+Check the fixed hub and the four downward loads. The colours show displacement magnitude in mm on the finer mesh, not stress. Expand **Review details and limitations** for the design decision, mesh comparison and machining checks.
+
+To audit the evidence outside the viewer, open a copy of the package as a ZIP archive:
+
+| Question | Where to look |
+| :--- | :--- |
+| What changed? | Compare `geometry/blank.step` with `geometry/source.step`. The five protected rings are in `ai/protected_regions.json`. |
+| What was fixed and loaded? | `simulation/setup.json` lists the bore walls. Each run's `solver_input.inp` gives the nodal loads and hub restraint. |
+| Which result am I seeing? | `results/design_review.json` links to the finer `run_002`. Under `simulation/runs/`, both `run_001` and `run_002` contain the raw `outputs/result.frd`, reactions and peak locations. |
+
+If the viewer reports an incomplete review, check the missing or changed evidence before relying on the saved decision.
 
 ## The brief
 
@@ -37,6 +53,13 @@ A trial mesh at 4.8 mm contained an inverted element. The agent discarded it bef
 
 The reactions balance the applied 600 N. The finer mesh puts the peak at the outer edge on the more heavily loaded side. Its peak differs by **0.000213 mm** from the first result, compared with **0.015698 mm** left to the limit. That was enough to retain the shape for this stiffness study. The difference between meshes is not an error bound. Strength, fatigue and actual mount compliance remain open.
 
+## Repack the published evidence
+
+From this case directory, with the repository's `aieng` package installed, run
+`python package.py EXTRACTED_DIR OUTPUT.aieng` on an unpacked copy of the
+published archive. Use a new output path. The builder checks the original study
+inputs and results. A fresh simulation is a separate study.
+
 ## Reproduce the study
 
 This is a scripted reconstruction of an autonomous design trial, not a recording of viewer clicks. The agent used CadQuery for CAD, the project's CNC screen and FRD reader, Gmsh for meshing and CalculiX for solving. The colour map shows displacement magnitude on the undeformed mesh.
@@ -57,5 +80,6 @@ To rebuild the figure, install the dependencies in [render.py](render.py) and Pi
 
 ```bash
 python render.py "$OUT"
+python render.py "$OUT" --loads "$OUT/design/h3.2/result.json" "$OUT/loads.png" "$BOLD"
 python animate.py "$OUT" "$OUT/design/geometry.json" "$OUT/design/h3.2/result.json" "$OUT/carrier.gif" "$REGULAR" "$BOLD"
 ```
