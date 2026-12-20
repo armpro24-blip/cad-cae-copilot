@@ -66,10 +66,7 @@ def intersections(step, names):
     return clashes
 
 
-def run(tmp, collar_id):
-    settings = Settings(platform_root=tmp/"platform", workspace_root=tmp/"workspace",
-                        data_root=tmp/"data", aieng_root=ROOT/"aieng", sample_step=PLATE)
-    pid = save_project(settings, default_project("Gripper"))["id"]
+def run(tmp, settings, pid, collar_id):
     built = execute_build123d_code(settings, pid, {"code": build_code(collar_id), "thumbnail": False})
     if built["status"] != "ok":
         raise RuntimeError(built)
@@ -80,7 +77,7 @@ def run(tmp, collar_id):
     names = [e["name"] for e in topo["entities"] if e["type"] == "solid" and not e.get("assembly")]
     clashes = intersections(step, names)
     results = {}
-    for limit in (10, None, 55):
+    for limit in (None, 10, 55):
         start = perf_counter()
         report = diagnose(settings, pid, {} if limit is None else {"max_brep_interference_pairs": limit})
         if report["status"] != "ok":
@@ -96,10 +93,19 @@ def run(tmp, collar_id):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
-        cases = [run(Path(folder)/name, diameter) for name, diameter in [("wrong", 9.0), ("correct", 9.8)]]
+        tmp = Path(folder)
+        settings = Settings(platform_root=tmp/"platform", workspace_root=tmp/"workspace",
+                            data_root=tmp/"data", aieng_root=ROOT/"aieng", sample_step=PLATE)
+        pid = save_project(settings, default_project("Gripper"))["id"]
+        # Shrink one bore without changing the solid bounds.
+        cases = [run(tmp, settings, pid, diameter) for diameter in (9.8, 9.0)]
     print(json.dumps(dict(plate_sha256=hashlib.sha256(PLATE.read_bytes()).hexdigest(), cases=cases), indent=2))
     expected = {"NE_stem/NE_collar": round(math.pi*(4.8**2-4.5**2)*6, 6)}
-    for case, truth in zip(cases, [expected, {}]):
+    revised = cases[1]["diagnoses"]["default"]["coverage"]
+    if not (0 < revised["fresh_pairs"] < revised["exact_pairs"]
+            and revised["fresh_pairs"] + revised["reused_pairs"] == revised["exact_pairs"]):
+        sys.exit(f"Expected partial reuse after changing one bore: {revised}")
+    for case, truth in zip(cases, [{}, expected]):
         if case["ocp_common_mm3"] != truth:
             sys.exit("OCP results differ from the annular overlap calculation")
         for limit, d in case["diagnoses"].items():
@@ -109,7 +115,7 @@ if __name__ == "__main__":
             if evidence["status"] != expected_status or evidence["complete"] != complete:
                 sys.exit(f"Contradictory assembly evidence: {evidence}")
             if not truth and d["structural"]["fail"]:
-                sys.exit(f"Unexpected failure after increasing the collar bore: {d}")
+                sys.exit(f"Unexpected failure with the larger collar bore: {d}")
             if truth and not any("NE_stem" in b and "NE_collar" in b for b in d["blockers"]):
                 sys.exit(f"Missing component labels: {d['blockers']}")
             if not truth and (d["verdict"] == "ready") != complete:
