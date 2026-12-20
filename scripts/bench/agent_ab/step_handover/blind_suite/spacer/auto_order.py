@@ -95,10 +95,11 @@ def main():
 
     assert result["status"] == "ok" and result["auto_order"]
     assert result["solved_count"] == len(result["solves"]) > 0, result
+    assert result["initial_order"]["element_order"] == result["action_trace"][0]["element_order"]
     assert list(result["convergence"]) == [common.PEAK]
     report = dict(step_sha256=digest, model=reference["model"], cached_solves=0,
                   solver_attempts=attempts, solves=[])
-    for key in ("auto_order", "mesh_sizes", "solved_count", "action_trace", "overall_verdict", "convergence"):
+    for key in ("auto_order", "initial_order", "mesh_sizes", "solved_count", "action_trace", "overall_verdict", "convergence"):
         report[key] = result[key]
     for row in result["solves"]:
         accuracy = row["mesh_accuracy"]
@@ -106,8 +107,9 @@ def main():
         assert not row["assumed_properties"] and row["element_count"] <= 90000
         report["solves"].append(dict(size_mm=row["size"], element_type=accuracy["element_type"],
                                      band=accuracy["band"], element_count=row["element_count"],
+                                     node_count=row["node_count"],
                                      max_displacement_mm=row["metrics"][common.PEAK], warnings=row["warnings"]))
-    with Path("auto_order.json").open("x", encoding="utf-8") as out:
+    with Path("initial_order.json").open("x", encoding="utf-8") as out:
         json.dump(report, out, indent=2, allow_nan=False)
         out.write("\n")
     print(result["overall_verdict"], result["action_trace"])

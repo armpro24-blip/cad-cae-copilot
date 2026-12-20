@@ -47,11 +47,22 @@ To reproduce the follow-up in a separate empty directory, run `python -B SUITE/s
 
 ### Automatic order selection under a six-solve budget
 
-Set `auto_order: true` on `cae.mesh_convergence` to check maximum displacement alone. The tool starts with linear tetrahedra and uses actual element counts to check grid spacing. It stops on credible convergence, refines a promising series or restarts once with quadratic elements if at least three solves remain. A restart discards the linear grids from the GCI calculation. Each solve is capped at 90,000 tetrahedra. Automatic mode disables crash retries to respect the six-launch budget. The default study remains unchanged.
+Set `auto_order: true` on `cae.mesh_convergence` to check maximum displacement alone. Before meshing, the tool reads the solid, fixed face and force from the package. It compares the force line with the support, the end areas with the mean cross section and the coarse grid with the part thickness. The `initial_order` record explains the choice.
 
-For the [recorded run](spacer/auto_order.json), the tool received the same size menu as the quadratic follow-up: 8, 5, 3.3 and 2.1 mm. Three linear solves showed a diverging trend. The tool switched to quadratic elements and spent its last three solves at 8, 5 and 3.3 mm. The fine GCI was 32.1751%, above 5%. **It stopped without confirming convergence.** The earlier quadratic study used a fourth grid at 2.1 mm. Starting directly with quadratic elements took fewer solves on this part.
+For a well-resolved axial load on a straight bar, the study starts with linear tetrahedra. A bending load, a likely section change or too few layers favors quadratic tetrahedra. The selector estimates the third grid's element count from volume and target size. A high estimated quadratic footprint can favor a linear trial when the budget leaves room for a restart. These rules are heuristics. For incomplete or unsupported inputs such as multiple loads, the tool keeps the previous linear start and records why.
 
-To reproduce the automatic study, run `python -B SUITE/spacer/auto_order.py --solve` from an empty directory. It builds a temporary project from the frozen STEP, checks the applied load and writes `auto_order.json`. The two series use newly generated meshes. The report retains the missing mesh revision warning and material name normalization.
+The study checks actual grid spacing from element counts. It may refine, stop or restart once from linear to quadratic if at least three solves remain. A restart excludes the linear grids from the GCI calculation. Each solve is capped at 90,000 tetrahedra. Automatic mode disables crash retries to respect the six-launch budget. The default study remains unchanged.
+
+| Spacer study | Solves | Fine GCI | Displacement verdict |
+| --- | ---: | ---: | --- |
+| [Linear start at 3f098e2](spacer/auto_order.json) | 3 linear + 3 quadratic | 32.1751% | Budget exhausted |
+| [Pre-solve selection](spacer/initial_order.json) | 4 quadratic | 0.0686% | Converged at 0.003507 mm |
+
+Both runs used the same STEP, load, 5% threshold and size menu of 8, 5, 3.3 and 2.1 mm. The spacer's end area is 1.28 times its mean cross section. Starting with quadratic elements left room for the 2.1 mm grid. This required more nodes despite fewer solves: 144,629 summed across four meshes versus 52,339 reconstructed by remeshing the six earlier grids with matching element counts. Node counts indicate problem size. The comparison does not establish a runtime saving.
+
+**Does the load change the choice?** On a separate [80 × 16 × 16 mm bar](order_probe.json), a 100 N axial force selected linear elements. Turning the same force transverse to the bar selected quadratic elements. The two coarse grids each had 3,656 tetrahedra, with 852 and 5,827 nodes respectively. This probe checked selection and meshing only.
+
+From separate empty directories, run `python -B SUITE/spacer/auto_order.py --solve` for the spacer or `python -B SUITE/order_probe.py --probe` for the bar. They write `initial_order.json` and `order_probe.json`, respectively. The spacer script checks the STEP digest and applied loads on fresh meshes. The record retains warnings about missing mesh revision metadata and material name normalization.
 
 ## What was checked
 

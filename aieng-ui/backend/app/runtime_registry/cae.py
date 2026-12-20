@@ -4622,8 +4622,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Richardson-extrapolated mesh-independent value, and the Grid Convergence Index "
             "(ASME V&V-20 discretization uncertainty) with a converged / not-converged "
             "verdict + asymptotic-range check. Saves a report in the package. Default: one "
-            "solve per size. Set auto_order=true for displacement alone: start with linear "
-            "tetrahedra, refine, stop or restart with quadratic tetrahedra, up to six solves "
+            "solve per size. Set auto_order=true for displacement alone: choose the first "
+            "order from geometry, loading and cost, then refine, stop or switch from "
+            "linear to quadratic. The report explains the choice. Up to six solves "
             "total. The GCI is discretization uncertainty for these metrics on this "
             "geometry only — not model validity or certification."
         ),

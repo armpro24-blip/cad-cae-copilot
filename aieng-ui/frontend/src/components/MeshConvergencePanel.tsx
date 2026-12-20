@@ -55,6 +55,9 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
     >
       {autoOrder && (
         <div className="mesh-convergence-foot">
+          {report.initial_order && (
+            <div>Initial elements: {report.initial_order.element_order === 2 ? "quadratic" : "linear"}. {report.initial_order.reason}</div>
+          )}
           {report.solves?.length ? (
             <div>Element orders tried: {report.solves.map((solve) => solve.element_order).join(" → ")}</div>
           ) : null}

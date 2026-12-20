@@ -1598,6 +1598,7 @@ export type MeshConvergenceReport = {
   tool?: string;
   project_id?: string;
   auto_order?: boolean;
+  initial_order?: { element_order: 1 | 2; reason: string };
   mesh_sizes?: number[];
   solved_count?: number;
   solves?: Array<{

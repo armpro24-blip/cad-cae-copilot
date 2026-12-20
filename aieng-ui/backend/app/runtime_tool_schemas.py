@@ -244,7 +244,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "auto_order": {
                 "type": "boolean",
                 "default": False,
-                "description": "Displacement only. Use 3 to 6 mesh sizes. Start linear and decide whether to refine, stop or restart quadratic. At most 6 solves total and 90000 tetrahedra per solve.",
+                "description": "Displacement only. Use 3 to 6 mesh sizes. Choose the initial tetrahedron order from geometry, loading and cost before solving. Refine, stop or switch once from linear to quadratic. At most 6 solves total and 90000 tetrahedra per solve.",
             },
             "mesh_sizes": {
                 "type": "array",

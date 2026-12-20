@@ -168,11 +168,11 @@ def _decision(rep: dict, issue: str | None, levels: list[dict], order: int,
 
 
 def _auto_study(pkg: Path, sizes: list[float], timeout: int, safety: float,
-                threshold: float) -> tuple[list[dict], dict, list[dict]]:
+                threshold: float, initial_order: int) -> tuple[list[dict], dict, list[dict]]:
     solves: list[dict] = []
     trace: list[dict] = []
     levels: list[dict] = []
-    order, index = 1, 0
+    order, index = initial_order, 0
     while True:
         size = sizes[index]
         previous = levels[-1]["element_count"] if levels else None
@@ -227,7 +227,8 @@ def run_mesh_convergence(
     Returns per-metric GCI reports plus the raw per-size solves. Recommends
     refining further when the finest-grid GCI exceeds the threshold. Saves the report
     without changing geometry or setup. With auto_order, study
-    displacement only, starting linear and allowing one quadratic restart.
+    displacement only, selecting the first order before meshing. Only a
+    linear start may restart with quadratic tetrahedra.
     """
     from .project_io import get_project, resolve_project_path
 
@@ -273,8 +274,14 @@ def run_mesh_convergence(
 
     convergence: dict[str, Any] = {}
     if auto_order:
+        from .initial_order import choose_initial_order
+
+        initial = choose_initial_order(
+            Path(pkg), clean_sizes, max_elements=_MAX_ELEMENTS, max_solves=_MAX_LEVELS
+        )
         solves, convergence, trace = _auto_study(
-            Path(pkg), clean_sizes, timeout, safety_factor, converged_gci_percent
+            Path(pkg), clean_sizes, timeout, safety_factor, converged_gci_percent,
+            initial_order=initial["element_order"],
         )
     else:
         if evaluate_value is None:
@@ -351,7 +358,8 @@ def run_mesh_convergence(
     if auto_order:
         last = trace[-1]
         reason = last["reason"].replace("_", " ")
-        report.update(auto_order=True, action_trace=trace, element_order=last["element_order"])
+        report.update(auto_order=True, initial_order=initial, action_trace=trace,
+                      element_order=last["element_order"])
         report["next_step"] = (
             "Maximum displacement converged. Stress was not assessed."
             if overall == "converged" else

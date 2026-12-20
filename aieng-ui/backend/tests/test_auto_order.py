@@ -52,7 +52,31 @@ def test_stops_on_first_credible_linear_triple(study):
                                    baseline_package_path=pkg)
     with zipfile.ZipFile(pkg) as archive:
         saved = json.loads(archive.read(MESH_CONVERGENCE_REPORT_PATH))
+    assert saved["initial_order"]["element_order"] == 1
+    assert saved["initial_order"]["reason"]
     assert [a["action"] for a in saved["action_trace"]] == ["refine", "refine", "stop"]
+
+
+def test_initial_choice_precedes_any_solve_and_reaches_report(study, monkeypatch):
+    from app import initial_order
+
+    solver, pkg = study
+    decision = {"element_order": 2, "reason": "Bending load"}
+
+    def choose(path, sizes, *, max_elements, max_solves):
+        solver.assert_not_called()
+        assert path == pkg and sizes == [4, 3, 2, 1]
+        assert (max_elements, max_solves) == (90000, 6)
+        return decision
+
+    monkeypatch.setattr(initial_order, "choose_initial_order", choose)
+    solver.side_effect = triple(order=2)
+    report = run()
+    assert report["initial_order"] == decision
+    assert [c.kwargs["element_order"] for c in solver.call_args_list] == [2, 2, 2]
+    assert report["overall_verdict"] == "converged"
+    with zipfile.ZipFile(pkg) as archive:
+        assert json.loads(archive.read(MESH_CONVERGENCE_REPORT_PATH))["initial_order"] == decision
 
 
 def test_promising_linear_gets_fourth_grid(study):
