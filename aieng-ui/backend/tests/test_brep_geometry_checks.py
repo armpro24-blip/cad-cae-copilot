@@ -244,6 +244,35 @@ def test_coaxial_within_detects_offset_cylinders(tmp_path: Path) -> None:
     assert measured["axis_distance_mm"] >= 1.5
 
 
+def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    boxes = [
+        BRepPrimAPI_MakeBox(gp_Pnt(x, y, 0), 10, 10, 10).Shape()
+        for x, y in [(0, 0), (10, 100), (10, 10), (10, 5), (10.05, -5)]
+    ]
+    # Coplanar circular ends with overlapping bounding boxes but disjoint disks.
+    cylinders = [
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z), gp_Dir(0, 0, 1)), 5, 10).Shape()
+        for x, y, z in [(50, 0, 0), (58, 8, 10)]
+    ]
+    step_path = _make_compound_step(tmp_path, *boxes, *cylinders)
+    pairs = {"remote": (0, 1), "edge": (0, 2), "partial": (0, 3), "gap": (4, 0), "disks": (5, 6)}
+    report = run_brep_checks(step_path, [
+        {"id": name, "kind": "faces_flush_within", "part_a": a, "part_b": b, "tolerance_mm": 0.1}
+        for name, (a, b) in pairs.items()
+    ])
+    assert "error" not in report
+    results = report["results"]
+    for name in ("remote", "edge", "disks"):
+        assert results[name]["status"] == "unknown"
+        assert "overlapping area" in results[name]["detail"]
+    for name, distance in (("partial", 0), ("gap", 0.05)):
+        assert results[name]["status"] == "pass"
+        assert results[name]["measured"]["plane_distance_mm"] == distance
+
+
 def test_faces_flush_within_detects_gap(tmp_path: Path) -> None:
     """Two boxes whose adjacent faces are parallel but separated by 0.5mm."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
