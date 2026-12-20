@@ -1,0 +1,210 @@
+{
+  "summary": {
+    "solves": 4,
+    "verified": true,
+    "final_g": 242.61120000000003,
+    "final_mm": 0.003507
+  },
+  "iterations": [
+    {
+      "mesh_size_mm": 8,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 1546,
+      "min_scaled_jacobian": 0.9999999999999286,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "force_z_N": -3500.00000000002,
+      "fixed_area_mm2": 1920.0000000000005,
+      "loaded_area_mm2": 1919.9999999999993,
+      "fixed_nodes": 175,
+      "loaded_nodes": 128,
+      "element_type": "C3D10",
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.003333
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "mesh_size_mm": 5,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 5243,
+      "min_scaled_jacobian": 0.9999999999998854,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "force_z_N": -3499.999999999971,
+      "fixed_area_mm2": 1920.0000000000002,
+      "loaded_area_mm2": 1919.9999999999998,
+      "fixed_nodes": 441,
+      "loaded_nodes": 318,
+      "element_type": "C3D10",
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.003411
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "mesh_size_mm": 3.3,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 23479,
+      "min_scaled_jacobian": 0.9999999999996689,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "force_z_N": -3499.999999999998,
+      "fixed_area_mm2": 1920.0000000000005,
+      "loaded_area_mm2": 1919.9999999999986,
+      "fixed_nodes": 1005,
+      "loaded_nodes": 739,
+      "element_type": "C3D10",
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.003499
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    },
+    {
+      "mesh_size_mm": 2.1,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 68759,
+      "min_scaled_jacobian": 0.9999999999994341,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "force_z_N": -3500.000000000031,
+      "fixed_area_mm2": 1919.9999999999989,
+      "loaded_area_mm2": 1920.000000000001,
+      "fixed_nodes": 2227,
+      "loaded_nodes": 1648,
+      "element_type": "C3D10",
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.003507
+      },
+      "warnings": [
+        "S (stress tensor) field not found in FRD file; max_von_mises_stress not computed"
+      ]
+    }
+  ],
+  "schedule_mm": [
+    8,
+    5,
+    3.3,
+    2.1
+  ],
+  "max_elements": 90000,
+  "limit_mm": 0.005,
+  "step_sha256": "76e3e7372791beb448922a44562e3cecc92148cbac92f4b6961c17d1dd8742e2",
+  "model": "Independent final.step only. Linear static Al E=69000 MPa, nu=0.33. Fix z=0 XYZ; uniform -3500 N Z on z=60 by consistent face loads.",
+  "limitations": "Maximum nodal displacement norm only, rounded to 1e-6 mm. No stress verification or repeat stock solve.",
+  "cnc_screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 6.0,
+      "directions": [
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      ],
+      "tolerance_mm": 0.009000000000000001,
+      "samples": 44,
+      "samples_checked": 44
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "convergence": {
+    "verified": true,
+    "reason": "verified",
+    "levels": [
+      {
+        "mesh_size_mm": 8,
+        "element_count": 1546,
+        "metrics": {
+          "max_displacement": 0.003333
+        }
+      },
+      {
+        "mesh_size_mm": 5,
+        "element_count": 5243,
+        "metrics": {
+          "max_displacement": 0.003411
+        }
+      },
+      {
+        "mesh_size_mm": 3.3,
+        "element_count": 23479,
+        "metrics": {
+          "max_displacement": 0.003499
+        }
+      },
+      {
+        "mesh_size_mm": 2.1,
+        "element_count": 68759,
+        "metrics": {
+          "max_displacement": 0.003507
+        }
+      }
+    ],
+    "metrics": {
+      "max_displacement": {
+        "verdict": "converged",
+        "gci_fine_percent": 0.0686,
+        "asymptotic_range": true,
+        "finest": 0.003507,
+        "upper_bound": 0.003509405802,
+        "limit": 0.005,
+        "verified": true
+      }
+    },
+    "extra_solves": 3
+  }
+}

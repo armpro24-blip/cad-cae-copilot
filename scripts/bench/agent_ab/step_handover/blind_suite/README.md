@@ -1,6 +1,6 @@
 # Three blind design trials
 
-Can an agent remove at least 20% of the mass and still meet a displacement limit? Three agents each received one brief, without a suggested shape or feedback from the other trials. They wrote Python against the project's CAD, meshing, solver and screening tools. **Two designs passed the displacement check. The spacer remains unverified.**
+Can an agent remove at least 20% of the mass and still meet a displacement limit? Three agents each received one brief, without a suggested shape or feedback from the other trials. They wrote Python against the project's CAD, meshing, solver and screening tools. **Two designs passed the displacement check. The spacer passed in a separate follow-up with quadratic elements.**
 
 | Part | Mass, stock to design (g) | Saved | Peak displacement, stock to design (mm) | Limit (mm) | Solves |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -29,6 +29,21 @@ Start with a 96 × 52 × 10 mm plate. Keep the two 10 mm diameter through-bores 
 Keep both 6 mm end plates of a 48 × 40 × 60 mm block. Fix the base and distribute 3500 N downward over the top. Two 5.5 mm side cuts remove 22% of the mass. **Why withhold a pass at 0.003150 mm?** The first three meshes did not establish convergence. The last mesh increased the count from 34,691 to 69,112 tetrahedra, an effective spacing ratio of 1.258, below the required 1.3.
 
 The [guarded replay](spacer/guarded.json) reused the first four solves after checking mesh counts, boundary node counts and total force. It rejected that last grid and another closely spaced grid before solving. The next mesh exceeded 90,000 elements. The replay stopped with four solves in the record and no new solver calls. The original result above remains the blind score.
+
+### Follow-up: same spacer, quadratic elements
+
+The [independent C3D10 series](spacer/quadratic.json) used the same STEP file, fixed base, distributed 3500 N load and 0.005 mm limit. Mesh counts guided the choice of four target sizes before solving. The check used quadratic grids alone.
+
+| Tetrahedra | Peak displacement (mm) |
+| ---: | ---: |
+| 1,546 | 0.003333 |
+| 5,243 | 0.003411 |
+| 23,479 | 0.003499 |
+| 68,759 | 0.003507 |
+
+The last three grids passed the convergence check. The finest peak was 11.3% higher than the last linear result. Adding the estimated grid error (fine GCI 0.0686%) gives about 0.0035094 mm, below the limit. These four extra solves verify displacement for this model only. The table above the designs retains the original blind results.
+
+To reproduce the follow-up in a separate empty directory, run `python -B SUITE/spacer/quadratic.py --solve` with the environment below. It reads the supplied STEP and writes `quadratic.json`.
 
 ## What was checked
 
