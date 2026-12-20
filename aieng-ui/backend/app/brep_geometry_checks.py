@@ -363,6 +363,65 @@ def _overlap_after_translation(face_a, face_b, normal, gap):
     return props.Mass() > 0
 
 
+def _select_plane(shape, selector):
+    import re
+
+    match = re.fullmatch(r"(min|max)_([xyz])(?::([0-9]+))?", selector or "")
+    if not match:
+        raise ValueError(f"invalid flush face selector {selector!r}")
+    side, coordinate, rank = match.groups()
+    axis = "xyz".index(coordinate)
+    sign = 1 if side == "max" else -1
+    direction = OCP["gp_Dir"](*(sign if i == axis else 0 for i in range(3)))
+    candidates = [
+        (origin.Coord(axis + 1), face)
+        for face, origin, normal in _planar_faces(shape)
+        if normal.IsEqual(direction, 1e-10)
+    ]
+    # Group coplanar trims at kernel precision, never at the target tolerance.
+    planes = []
+    for level, face in sorted(candidates, key=lambda item: -sign * item[0]):
+        if not planes or abs(level - planes[-1][0]) > 1e-7:
+            planes.append((level, [face]))
+        else:
+            planes[-1][1].append(face)
+    index = int(rank or 0)
+    if index >= len(planes):
+        raise ValueError(f"no planar face for {selector}")
+    level, faces = planes[index]
+    if rank is None:
+        # A rounded protrusion can extend beyond the outermost flat.
+        box = OCP["Bnd_Box"]()
+        OCP["BRepBndLib"].AddOptimal_s(shape, box, False, False)
+        extreme = box.Get()[axis + (3 if sign > 0 else 0)]
+        if not abs(level - extreme) <= 1e-7:
+            raise ValueError(f"no planar face at solid extreme {selector}")
+    if len(faces) != 1:
+        raise ValueError(f"ambiguous planar face for {selector}")
+    return faces[0], axis, direction, level
+
+
+def _check_selected_flush(solid_a, solid_b, target, tol_dist):
+    face_a, axis_a, normal_a, level_a = _select_plane(solid_a, target.get("face_a"))
+    face_b, axis_b, normal_b, level_b = _select_plane(solid_b, target.get("face_b"))
+    if axis_a != axis_b:
+        raise ValueError("flush face selectors must use the same axis")
+    offset = level_b - level_a
+    if not math.isfinite(offset):
+        raise ValueError("invalid plane offset")
+    if normal_a.IsOpposite(normal_b, 1e-10):
+        gap = offset * normal_a.Coord(axis_a + 1)
+        if not _overlap_after_translation(face_a, face_b, normal_a, gap):
+            raise ValueError("selected opposing faces have no overlapping area")
+    distance = abs(offset)
+    return {
+        "status": "pass" if distance <= tol_dist else "fail",
+        "detail": f"selected plane pair distance {distance:.4f}mm",
+        "measured": {"plane_distance_mm": round(distance, 4), "plane_angle_deg": 0.0},
+        "expected": {"max_plane_distance_mm": tol_dist},
+    }
+
+
 def _check_faces_flush(solid_a, solid_b, tol_dist):
     from OCP.gp import gp_Vec
 
@@ -438,7 +497,12 @@ def _run_one(target, solids_info, topo_solids):
                 raise ValueError("coaxial tolerances must be finite nonnegative numbers")
         return _check_coaxial(shape_a, shape_b, float(tol), float(angle_tol))
     if kind == "faces_flush_within":
-        return _check_faces_flush(shape_a, shape_b, float(target.get("tolerance_mm", 1.0)))
+        tol = target.get("tolerance_mm", 1.0)
+        if type(tol) not in (int, float) or not math.isfinite(tol) or tol < 0:
+            raise ValueError("flush tolerance must be a finite nonnegative number")
+        if "face_a" in target or "face_b" in target:
+            return _check_selected_flush(shape_a, shape_b, target, tol)
+        return _check_faces_flush(shape_a, shape_b, tol)
     return {"status": "unknown", "detail": f"unsupported B-Rep target kind '{kind}'",
             "measured": None, "expected": None}
 
@@ -508,6 +572,9 @@ def run_brep_checks(
         step_path: path to the STEP file (e.g. geometry/generated.step).
         targets: list of target specs requiring exact geometry
             (no_interference, coaxial_within, faces_flush_within, clearance_within).
+            Flush targets may pair face_a and face_b using global min_x through
+            max_z. An optional :N selects the zero-based Nth distinct outward
+            plane inward from that side, e.g. max_z:1 for a recessed seat.
         topology_map: optional topology map used to map part names to STEP solids.
         timeout: subprocess timeout in seconds.
         assembly_pair_limit: automatic STEP pair budget instead of explicit
