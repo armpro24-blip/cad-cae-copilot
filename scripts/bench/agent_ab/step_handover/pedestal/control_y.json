@@ -1,0 +1,127 @@
+{
+  "step_path": "design.step",
+  "mass_g": 327.61818145123556,
+  "gmsh": "4.15.2",
+  "provenance": "Prior tapered Copilot run_001 +X deck, byte-identical except every CLOAD DOF 1 changed to 2. Mass and mesh metadata inherited. Fresh standalone CalculiX solve.",
+  "prior_x_inp_sha256": "e73b2806a12c865d8e7ec0945c20e063542ee774549709b3cb3e7c12bb119090",
+  "inp_sha256": "963949db346a43b5c175e730bba0b22338797caa83183e0683cb7302a5a0919c",
+  "frd_sha256": "ce10509dd27ecfea59f56c55f22a81b17df0985c45c2d4765eb619660486040f",
+  "analysis": "one linear static step",
+  "material": {
+    "name": "Al",
+    "youngs_modulus_mpa": 69000,
+    "poisson_ratio": 0.33,
+    "density_kg_m3": 2700
+  },
+  "fix": "all nodes at z=0 mm, DOF 1-3",
+  "load": "uniform traction on outermost +Z disk at z=100 mm",
+  "resultant_N": [
+    0,
+    1000.0000002608,
+    0
+  ],
+  "audit": {
+    "step_sha256": "6a4d8672d0449f502f50362ef71fdbf0df11265b50d73bff2c50cbf4a2738de8",
+    "bottom_nodes_fixed_123": 2273,
+    "top_nodes": 735,
+    "top_triangles": 346,
+    "top_mesh_area_mm2": 1256.635751042623,
+    "cload_count": 624,
+    "sum_fy_N": 1000.0000002608,
+    "min_fy_N": -0.0044342841,
+    "max_fy_N": 2.4846943,
+    "max_abs_error_vs_uniform_quadratic_traction_N": 4.986170076826113e-08,
+    "frd_peak_node": 452,
+    "xyz_mm": [
+      1.4547282649324e-14,
+      20.0,
+      100.0
+    ],
+    "u_mm": [
+      1.22558e-05,
+      0.0866259,
+      -0.0327517
+    ],
+    "norm_mm": 0.09261058553915225
+  },
+  "mesh_metadata": {
+    "schema_version": "0.1",
+    "geometry_revision": 0,
+    "generator": "gmsh",
+    "element_type": "C3D10",
+    "element_order": 2,
+    "node_count": 51084,
+    "element_count": 33969,
+    "target_size_mm": 3.0,
+    "size_basis": "given",
+    "min_size_mm": 0.75,
+    "algorithm_3d": "frontal_delaunay",
+    "quality": {
+      "element_count": 33969,
+      "tet_count": 33969,
+      "unsupported_element_count": 0,
+      "unsupported_element_types": [],
+      "thresholds": {
+        "degenerate_volume_ratio": 0.0001,
+        "poor_volume_ratio": 0.02,
+        "poor_aspect_ratio": 10.0
+      },
+      "metric": "tet edge-ratio aspect + normalized volume (heuristic)",
+      "note": "Element-quality heuristic for tetrahedra only; not a Jacobian quality measure and surface-set coverage is not validated.",
+      "verdict": "warning",
+      "degenerate_element_count": 0,
+      "poor_element_count": 2,
+      "broken_element_count": 0,
+      "degenerate_element_ids": [],
+      "poor_element_ids": [
+        37670,
+        39164
+      ],
+      "broken_element_ids": [],
+      "max_aspect_ratio": 4.6598,
+      "mean_aspect_ratio": 1.8745,
+      "worst_element_id": 39573,
+      "findings": [
+        {
+          "severity": "warning",
+          "code": "poor_tetrahedra",
+          "count": 2,
+          "element_ids": [
+            37670,
+            39164
+          ],
+          "thresholds": {
+            "poor_volume_ratio": 0.02,
+            "poor_aspect_ratio": 10.0
+          },
+          "max_aspect_ratio": 4.6598,
+          "worst_element_id": 39573,
+          "message": "Sliver or high-aspect tetrahedra detected; treat solver results as mesh-sensitive until the mesh is refined or regenerated."
+        }
+      ],
+      "jacobian": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 33969,
+        "min_scaled_jacobian": 0.865174,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0
+      }
+    },
+    "accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "band": null,
+      "reliable_for_bending": null,
+      "measured_on": "not_determined",
+      "governing_body": "body_001",
+      "thinnest_extent_mm": null,
+      "elements_through_thinnest": null,
+      "min_elements_required": null,
+      "wall_from_volume_mm": 11.233,
+      "bbox_thinnest_mm": 72.0,
+      "reason": "Cannot judge bending accuracy for body_001: its bounding box is 72 mm across the thin direction, but its volume implies a wall of about 11.2 mm \u2014 the box is the OUTER envelope of a hollow or highly non-convex body, not a wall. At this mesh size that wall would carry roughly 3.7 element(s). Treat the stress as unverified and run cae.mesh_convergence.",
+      "recommended_action": "cae.mesh_convergence"
+    }
+  },
+  "solver_log_summary": "CalculiX 2.23: Job finished, return code 0; NAME=STATIC unrecognized, minimum increment adjusted to 1e-6."
+}

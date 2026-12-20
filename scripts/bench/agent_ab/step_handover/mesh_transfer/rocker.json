@@ -1,0 +1,290 @@
+{
+  "gmsh": "4.15.2",
+  "threads": 1,
+  "attempts": [
+    {
+      "size": 4,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 5095,
+        "tets": 2497,
+        "minSJ": 0.5840819374752102,
+        "below": 0,
+        "minDetJac": 3.032072161084308
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 5,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 3933,
+        "tets": 1876,
+        "minSJ": 0.5123255605327719,
+        "below": 0,
+        "minDetJac": 2.4401570044186687
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 6,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 3200,
+        "tets": 1518,
+        "minSJ": -0.08208437837657516,
+        "below": 3,
+        "minDetJac": -3.6322901373792185
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 7,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 2579,
+        "tets": 1216,
+        "minSJ": -0.016229063692261403,
+        "below": 3,
+        "minDetJac": -0.7788325396668299
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 8,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 2260,
+        "tets": 1053,
+        "minSJ": -0.0004646348650496586,
+        "below": 3,
+        "minDetJac": -0.022830545391876456
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 9,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 1987,
+        "tets": 910,
+        "minSJ": -0.003843197731431543,
+        "below": 3,
+        "minDetJac": -0.18836115227909556
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 10,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 1991,
+        "tets": 914,
+        "minSJ": -6.79726270721863,
+        "below": 1,
+        "minDetJac": -30.96729355668876
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 11,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 1849,
+        "tets": 843,
+        "minSJ": 0.10739604662815018,
+        "below": 0,
+        "minDetJac": 1.0141217907709166
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 12,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 1867,
+        "tets": 857,
+        "minSJ": 0.1073960466281522,
+        "below": 0,
+        "minDetJac": 1.0141217907709361
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 14,
+      "algorithm2D": 6,
+      "before": {
+        "nodes": 1754,
+        "tets": 813,
+        "minSJ": -6.7972627072185965,
+        "below": 2,
+        "minDetJac": -30.96729355668864
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 4,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 5316,
+        "tets": 2612,
+        "minSJ": 0.5968271407201802,
+        "below": 0,
+        "minDetJac": 1.9306512136899638
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 5,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 4202,
+        "tets": 2033,
+        "minSJ": 0.45975517717832526,
+        "below": 0,
+        "minDetJac": 1.9356716893326127
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 6,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 3218,
+        "tets": 1525,
+        "minSJ": -0.06695595680744366,
+        "below": 2,
+        "minDetJac": -1.2532266575877191
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 7,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 2609,
+        "tets": 1228,
+        "minSJ": 0.02271845187580335,
+        "below": 1,
+        "minDetJac": 0.35958932222465745
+      },
+      "status": "not fully repaired",
+      "after": {
+        "nodes": 2609,
+        "tets": 1228,
+        "minSJ": 0.02271845187580335,
+        "below": 1,
+        "minDetJac": 0.35958932222465745
+      },
+      "repair": {
+        "detected_element_ids": [
+          2156
+        ],
+        "unresolved_element_ids": [
+          2156
+        ],
+        "moved_node_ids": [],
+        "moves": []
+      },
+      "sameConnectivity": true,
+      "moved": 0,
+      "incident": 0,
+      "protected": 113,
+      "protectedMoved": 0
+    },
+    {
+      "size": 8,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 2483,
+        "tets": 1172,
+        "minSJ": 0.01586250140905357,
+        "below": 1,
+        "minDetJac": 0.20481076251369296
+      },
+      "status": "not fully repaired",
+      "after": {
+        "nodes": 2483,
+        "tets": 1172,
+        "minSJ": 0.01586250140905357,
+        "below": 1,
+        "minDetJac": 0.20481076251369296
+      },
+      "repair": {
+        "detected_element_ids": [
+          2057
+        ],
+        "unresolved_element_ids": [
+          2057
+        ],
+        "moved_node_ids": [],
+        "moves": []
+      },
+      "sameConnectivity": true,
+      "moved": 0,
+      "incident": 0,
+      "protected": 103,
+      "protectedMoved": 0
+    },
+    {
+      "size": 9,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 2103,
+        "tets": 970,
+        "minSJ": 0.2545263840596879,
+        "below": 0,
+        "minDetJac": 4.8622650965222665
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 10,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 2129,
+        "tets": 990,
+        "minSJ": 0.254526384059688,
+        "below": 0,
+        "minDetJac": 4.862265096522149
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 11,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 1860,
+        "tets": 851,
+        "minSJ": 0.32125170200396014,
+        "below": 0,
+        "minDetJac": 2.156084400895824
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 12,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 1853,
+        "tets": 847,
+        "minSJ": 0.32125170200395803,
+        "below": 0,
+        "minDetJac": 2.156084400895824
+      },
+      "status": "not eligible"
+    },
+    {
+      "size": 14,
+      "algorithm2D": 5,
+      "before": {
+        "nodes": 1477,
+        "tets": 658,
+        "minSJ": -0.20009481133615986,
+        "below": 4,
+        "minDetJac": -4.058910527146812
+      },
+      "status": "not eligible"
+    }
+  ]
+}

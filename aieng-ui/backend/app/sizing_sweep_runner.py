@@ -27,10 +27,13 @@ import re
 import shutil
 import tempfile
 import zipfile
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
 from aieng.converters.sizing_sweep import estimate_constraint_boundary, rank_sizing_sweep
+
+from .winner_convergence import WinnerConvergence, validate_verification
 
 SIZING_SWEEP_REPORT_PATH = "analysis/sizing_sweep_report.json"
 MAX_SWEEP_VALUES = 25
@@ -345,6 +348,49 @@ def validate_density(density: Any) -> float | None:
     return float(density)
 
 
+def validate_sizing_access(config: dict[str, Any] | None, evaluator: Any) -> None:
+    """Require the production rebuild path whenever CNC screening is requested."""
+    if config is not None:
+        from .cnc_access import validate_cnc_access
+
+        validate_cnc_access(config)
+        if evaluator is not None:
+            raise ValueError("cnc_access requires the default evaluator")
+
+
+def _unknown_access(reason: str) -> dict[str, Any]:
+    return {"status": "unknown", "reason": reason, "limitations": ["No access result"], "evidence": {}}
+
+
+def failed_build(error: str, config: dict[str, Any] | None) -> dict[str, Any]:
+    """Record an edit/build failure without claiming any geometry was screened."""
+    record = {"metrics": {}, "solver_executed": False, "error": error}
+    if config is not None:
+        record["cnc_access"] = _unknown_access(error)
+    return record
+
+
+def screen_variant(stl_bytes: bytes | None, config: dict[str, Any] | None) -> dict[str, Any]:
+    """Return candidate diagnostics and a terminal error unless the screen clears."""
+    if config is None:
+        return {}
+    from .cnc_access import screen_cnc_access
+
+    if not stl_bytes:
+        result = _unknown_access("Rebuilt candidate has no STL")
+    else:
+        try:
+            result = screen_cnc_access(stl_bytes, config)
+        except Exception as exc:  # noqa: BLE001
+            result = _unknown_access(f"CNC screen failed: {type(exc).__name__}: {exc}")
+    if result["status"] == "clear":
+        return {"cnc_access": result}
+    return {
+        "cnc_access": result, "metrics": {}, "solver_executed": False,
+        "error": f"cnc_access {result['status']}: {result['reason']}",
+    }
+
+
 def make_default_evaluate_value(
     settings: Any,
     baseline_pkg: Path,
@@ -354,6 +400,9 @@ def make_default_evaluate_value(
     mesh_size_mm: float | None,
     timeout: int,
     density: float | None,
+    cnc_access: dict[str, Any] | None = None,
+    convergence: WinnerConvergence | None = None,
+    review_variant: Callable[[Path, float, dict], dict] | None = None,
 ) -> EvaluateValue:
     """Build the production per-variant evaluator: copy → edit → solve → metrics.
 
@@ -378,8 +427,8 @@ def make_default_evaluate_value(
                     tmp_pkg, feature_id, parameter_name, value
                 )
             except ValueError as exc:
-                return {"value": value, "metrics": {}, "solver_executed": False,
-                        "error": f"invalid edit: {exc}"}
+                error = f"invalid edit: {exc}"
+                return {"value": value, **failed_build(error, cnc_access)}
             cad_parameter_name = contract["parameter"].get("cad_parameter_name") or parameter_name
 
             # 2. Text-replace the UPPER_SNAKE_CASE constant (mirrors edit_build123d_parameter).
@@ -387,8 +436,8 @@ def make_default_evaluate_value(
                 source_code = zf.read("geometry/source.py").decode("utf-8")
             modified_source, missing = replace_constants(source_code, {cad_parameter_name: value})
             if missing:
-                return {"value": value, "metrics": {}, "solver_executed": False,
-                        "error": f"constant {cad_parameter_name} not found in source.py"}
+                error = f"constant {cad_parameter_name} not found in source.py"
+                return {"value": value, **failed_build(error, cnc_access)}
 
             # 3. Re-execute build123d and write the new geometry into the copy.
             try:
@@ -397,8 +446,11 @@ def make_default_evaluate_value(
                     model_kind=contract.get("model_kind", "auto"), timeout=timeout,
                 )
             except Exception as exc:  # noqa: BLE001  (DesignRuleViolation, build errors)
-                return {"value": value, "metrics": {}, "solver_executed": False,
-                        "error": f"build failed: {type(exc).__name__}: {exc}"}
+                error = f"build failed: {type(exc).__name__}: {exc}"
+                return {"value": value, **failed_build(error, cnc_access)}
+            access = screen_variant(built.get("stl_bytes"), cnc_access)
+            if "error" in access:
+                return {"value": value, **access}
             topo = built["topo"]
             _cg._write_cad_artifacts(
                 pkg_path=tmp_pkg,
@@ -412,14 +464,21 @@ def make_default_evaluate_value(
 
             # 4. Solve the variant geometry, rebinding baseline face references to the
             #    regenerated variant topology. The baseline package is never mutated.
+            if review_variant is not None:
+                # The review requires unchanged interfaces, not an approximate rebind.
+                return review_variant(tmp_pkg, value, access["cnc_access"])
             solve = solve_package_static(
                 tmp_pkg,
                 mesh_size_mm=mesh_size_mm,
                 timeout=timeout,
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
+                repair_marginal_tets=True,
             )
-            return {"value": value, **record_from_solve(solve, topo, density, mesh_size_mm)}
+            record = {"value": value, **access, **record_from_solve(solve, topo, density, mesh_size_mm)}
+            if convergence is not None:
+                convergence.consider(record, tmp_pkg, solve)
+            return record
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -454,6 +513,9 @@ def run_sizing_sweep(
     density: float | None = None,
     apply_winner: bool = False,
     refine_boundary: bool = False,
+    cnc_access: dict[str, Any] | None = None,
+    verify_convergence: bool = False,
+    verify_edits: bool = False,
     evaluate_value: EvaluateValue | None = None,
 ) -> dict[str, Any]:
     """Sweep one parameter across ``values`` or a ``range``, solve each variant, and rank them.
@@ -467,8 +529,33 @@ def run_sizing_sweep(
     any other variant, so it is recommended only if it actually solves feasible.
     By default the baseline is never modified; ``apply_winner=True`` applies a
     ``safe_to_apply`` recommendation through the audited ``cad.edit_parameter``.
+    With verify_convergence, only the screening winner's explicit constraints
+    are rechecked on finer meshes before recommendation.
+    With verify_edits, review mass savings against a freshly solved baseline
+    and return the evidence without writing to the project or applying an edit.
     """
     from .project_io import get_project, resolve_project_path
+
+    try:
+        validate_verification(verify_convergence, stress_limit, displacement_limit, evaluate_value)
+        validate_sizing_access(cnc_access, evaluate_value)
+        if not isinstance(verify_edits, bool):
+            raise ValueError("verify_edits must be a boolean")
+        if verify_edits:
+            if objective != "min_mass" or apply_winner or refine_boundary or verify_convergence:
+                raise ValueError(
+                    "verify_edits requires min_mass without apply_winner, refine_boundary or verify_convergence"
+                )
+            if cnc_access is None or any(
+                type(v) not in (int, float) or not math.isfinite(v) or v <= 0
+                for v in (stress_limit, displacement_limit, mesh_size_mm, density, safety_factor)
+            ) or not 0 < stress_limit / safety_factor < math.inf:
+                raise ValueError(
+                    "verify_edits requires cnc_access, positive stress_limit, displacement_limit, "
+                    "mesh_size_mm, density and safety_factor"
+                )
+    except ValueError as exc:
+        return {"status": "error", "code": "bad_input", "message": str(exc)}
 
     try:
         project = get_project(settings, project_id)
@@ -484,8 +571,12 @@ def run_sizing_sweep(
         )
         # Validate the ranking inputs BEFORE paying for N solves.
         density = validate_density(density)
-        rank_sizing_sweep([], objective=objective, stress_limit=stress_limit,
-                          safety_factor=safety_factor, displacement_limit=displacement_limit)
+        rank = partial(
+            rank_sizing_sweep, objective=objective, stress_limit=stress_limit,
+            safety_factor=safety_factor, displacement_limit=displacement_limit,
+            parameter_name=parameter_name,
+        )
+        rank([])
     except ValueError as exc:
         msg = str(exc)
         code = "bad_input"
@@ -496,25 +587,25 @@ def run_sizing_sweep(
             msg = msg.split(":", 1)[1].strip()
         return {"status": "error", "code": code, "message": msg}
 
+    if verify_edits:
+        from .edit_review import run_edit_review
+
+        return run_edit_review(
+            settings, Path(pkg), project_id, feature_id, parameter_name, clean_values,
+            range_metadata, density, rank([])["constraint"], cnc_access, mesh_size_mm, timeout,
+        )
+
+    convergence = WinnerConvergence(rank) if verify_convergence else None
     if evaluate_value is None:
         evaluate_value = make_default_evaluate_value(
             settings, Path(pkg), feature_id=feature_id, parameter_name=parameter_name,
-            mesh_size_mm=mesh_size_mm, timeout=timeout, density=density,
+            mesh_size_mm=mesh_size_mm, timeout=timeout, density=density, cnc_access=cnc_access,
+            convergence=convergence,
         )
 
     variants = [evaluate_value(v) for v in clean_values]
 
-    def _rank(vs: list[dict[str, Any]]) -> dict[str, Any]:
-        return rank_sizing_sweep(
-            vs,
-            objective=objective,
-            stress_limit=stress_limit,
-            safety_factor=safety_factor,
-            displacement_limit=displacement_limit,
-            parameter_name=parameter_name,
-        )
-
-    report = _rank(variants)
+    report = rank(variants)
     boundary = estimate_constraint_boundary(report)
     refinement: dict[str, Any] | None = None
     if refine_boundary and boundary.get("status") == "estimated":
@@ -525,7 +616,7 @@ def run_sizing_sweep(
         else:
             refined = {**evaluate_value(refine_value), "origin": "boundary_refinement"}
             variants.append(refined)
-            report = _rank(variants)
+            report = rank(variants)
             outcome = next(v for v in report["variants"] if v.get("value") == refine_value)
             refinement = {
                 "value": refine_value,
@@ -536,6 +627,7 @@ def run_sizing_sweep(
             }
     elif refine_boundary:
         refinement = {"status": "skipped", "reason": boundary.get("reason")}
+
 
     warnings: list[str] = []
     if objective == "min_mass" and stress_limit is None and displacement_limit is None:
@@ -557,6 +649,8 @@ def run_sizing_sweep(
     })
 
     # Optional: apply the winning value through the audited edit path.
+    if convergence is not None:
+        convergence.verify(report, Path(pkg), timeout)
     if apply_winner and report.get("recommended") is not None and report.get("safe_to_apply"):
         from .cad_generation import edit_build123d_parameter
 

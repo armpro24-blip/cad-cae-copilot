@@ -1,0 +1,143 @@
+{
+  "gmsh": "4.15.2",
+  "mass_g": 88.58246035849724,
+  "args": {
+    "step_path": "t7.step",
+    "material": {
+      "name": "Al",
+      "youngs_modulus_mpa": 69000,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700
+    },
+    "fix": "-X",
+    "load": {
+      "at": "+X",
+      "force_n": 100,
+      "direction": "-Z"
+    },
+    "mesh_size_mm": 3
+  },
+  "result": {
+    "status": "ok",
+    "tool": "cae.analyze_step",
+    "ok": true,
+    "project_id": "e777b7b986c1",
+    "run_id": "run_001",
+    "load_case_id": "load_case_001",
+    "solver_execution_performed": true,
+    "mesh_regenerated": {
+      "done": true,
+      "reason": "mesh_size_mm given"
+    },
+    "message": "Simulation pipeline completed.",
+    "phase_results": {
+      "generate_mesh": {
+        "ok": true,
+        "status": "completed",
+        "element_count": 11970
+      },
+      "generate_solver_input": {
+        "ok": true,
+        "status": "completed",
+        "warnings": [
+          "Renaming setup material 'Al' to 'AIENG_MATERIAL' so it matches the *SOLID SECTION reference in the source deck."
+        ]
+      },
+      "run_solver": {
+        "ok": true,
+        "status": "completed"
+      }
+    },
+    "setup": {
+      "summary": [
+        "material: Al (E=69 GPa, nu=0.33)",
+        "fixed (all DOF 1-3): @face:face_001  plane  280.0 mm²  normal=[-1.00, -0.00, 0.00]",
+        "load: 100 N along [0.00, 0.00, -1.00] on @face:face_006  plane  280.0 mm²  normal=[1.00, 0.00, -0.00]"
+      ],
+      "resolved": {
+        "fix": {
+          "face_pointers": [
+            "@face:face_001"
+          ],
+          "why": "-x: @face:face_001  plane  280.0 mm²  normal=[-1.00, -0.00, 0.00]",
+          "confidence": "high"
+        },
+        "load": {
+          "face_pointers": [
+            "@face:face_006"
+          ],
+          "why": "+x: @face:face_006  plane  280.0 mm²  normal=[1.00, 0.00, -0.00]",
+          "confidence": "high",
+          "total_force_n": 100.0,
+          "direction": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "material": {
+          "name": "Al",
+          "elastic": {
+            "youngs_modulus": 69000.0,
+            "poisson_ratio": 0.33
+          },
+          "density": 2.7e-09
+        }
+      },
+      "warnings": [],
+      "load_share_basis": "single_face"
+    },
+    "metrics": {
+      "load_case_001": {
+        "max_displacement": {
+          "value": 0.726434,
+          "unit": "mm"
+        },
+        "max_von_mises_stress": {
+          "value": 38.7383,
+          "unit": "MPa"
+        }
+      }
+    },
+    "mesh": {
+      "element_count": 11970,
+      "target_size_mm": 3.0,
+      "size_basis": "given",
+      "accuracy_band": "reliable",
+      "accuracy_reason": "~2.3 order-2 element(s) through body_001 (7 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run."
+    },
+    "stress_peak": {
+      "value_mpa": 38.7383,
+      "location": {
+        "x": 2.6038,
+        "y": 20.0622,
+        "z": 0.0
+      },
+      "singular": true,
+      "causes": [
+        "restrained_face"
+      ],
+      "distance_to_fixed_face_mm": 2.604,
+      "distance_basis": "face_bounding_box",
+      "note": "Do not quote this peak as a converged stress: it sits 2.60 mm (to its bounding box) from the fully fixed face of bc_001, where a rigid restraint can make the stress singular (it may also be finite there; withhold it and investigate). If it is singular, refining the mesh raises it without limit. Quote the displacement, a stress away from the singular point, or change the model (fillet, realistic support)."
+    },
+    "large_deformation": {
+      "large": false,
+      "max_displacement_mm": 0.726434,
+      "largest_dimension_mm": 120.0,
+      "wall_thickness_mm": 5.5244,
+      "thin_walled": true,
+      "reasons": []
+    },
+    "reused_import": false,
+    "imported": {
+      "declared_length_unit": "millimetre",
+      "size_mm": [
+        120.0,
+        40.0,
+        7.0
+      ],
+      "bodies": 1
+    }
+  }
+}

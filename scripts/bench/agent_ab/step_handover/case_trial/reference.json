@@ -1,0 +1,111 @@
+{
+  "gmsh": "4.15.2",
+  "setup": {
+    "material": "Al6061-T6",
+    "fix": "-Z",
+    "mesh_size_mm": 3
+  },
+  "loads": {
+    "X": {
+      "at": "+Z",
+      "force_n": 100,
+      "direction": "+X"
+    },
+    "Y": {
+      "at": "+Z",
+      "force_n": 80,
+      "direction": "+Y"
+    },
+    "XY": [
+      {
+        "at": "+Z",
+        "force_n": 100,
+        "direction": "+X"
+      },
+      {
+        "at": "+Z",
+        "force_n": 80,
+        "direction": "+Y"
+      }
+    ]
+  },
+  "boxes_mm": {
+    "east": [
+      [
+        5,
+        -1.5,
+        8
+      ],
+      [
+        6,
+        1.5,
+        16
+      ]
+    ],
+    "north": [
+      [
+        -1.5,
+        5,
+        8
+      ],
+      [
+        1.5,
+        6,
+        16
+      ]
+    ]
+  },
+  "reference": {
+    "X": {
+      "elements": 2007,
+      "peak_mpa": 16.5204,
+      "displacement_mm": 0.03225,
+      "regions": {
+        "east": {
+          "nodes": 16,
+          "peak_mpa": 13.8254,
+          "displacement_mm": 0.005907
+        },
+        "north": {
+          "nodes": 13,
+          "peak_mpa": 3.388,
+          "displacement_mm": 0.004682
+        }
+      }
+    },
+    "Y": {
+      "elements": 2007,
+      "peak_mpa": 13.0561,
+      "displacement_mm": 0.025795,
+      "regions": {
+        "east": {
+          "nodes": 16,
+          "peak_mpa": 2.6995,
+          "displacement_mm": 0.003772
+        },
+        "north": {
+          "nodes": 13,
+          "peak_mpa": 10.9629,
+          "displacement_mm": 0.004724
+        }
+      }
+    },
+    "XY": {
+      "elements": 2007,
+      "peak_mpa": 28.7399,
+      "displacement_mm": 0.041913,
+      "regions": {
+        "east": {
+          "nodes": 16,
+          "peak_mpa": 15.6228,
+          "displacement_mm": 0.00731
+        },
+        "north": {
+          "nodes": 13,
+          "peak_mpa": 13.1631,
+          "displacement_mm": 0.006735
+        }
+      }
+    }
+  }
+}

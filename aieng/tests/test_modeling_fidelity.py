@@ -108,11 +108,18 @@ def test_finished_boxy_model_is_designed_not_penalized_for_no_loft() -> None:
 
 def test_critique_geometry_includes_fidelity_block() -> None:
     topo = _topo([("body_001", "housing", [0, 0, 0, 120, 80, 60])])
-    out = critique_geometry(topo, _fg([("housing", 15, "body_001")]))
+    features = _fg([("housing", 15, "body_001")])
+    out = critique_geometry(topo, features)
     assert "fidelity" in out
     assert out["fidelity"]["level"] in {"designed", "basic", "crude"}
-    # DfM verdict stays a separate axis from fidelity (a crude box still "passes" DfM)
-    assert out["verdict"] in {"passes", "passes_with_notes", "passes_with_warnings", "fails_audit"}
+    # Automatic mode has no engineering label to audit. Fidelity is still available.
+    assert out["summary"]["engineering_audit_run"] is False
+    assert out["verdict"] == "skipped"
+
+    audited = critique_geometry(topo, features, mode="engineering")
+    assert audited["summary"]["engineering_audit_run"] is True
+    assert audited["verdict"] == "passes"
+    assert audited["fidelity"] == out["fidelity"]
 
 
 def test_mechanical_bracket_is_not_flagged_crude() -> None:

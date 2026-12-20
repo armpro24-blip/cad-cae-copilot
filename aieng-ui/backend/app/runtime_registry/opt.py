@@ -988,11 +988,12 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_opt_sizing_sweep(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Sweep ONE editable dimension across explicit values or a {min,max,steps/step}
-        range, solving EACH variant with the real static solver, and rank by objective
+        range, solving eligible variants with the real static solver, and rank by objective
         subject to a stress/displacement constraint. Baseline is never modified unless
         apply_winner=true, in which case the winning value is applied through the
-        audited cad.edit_parameter path. Runs N solver executions."""
+        audited cad.edit_parameter path."""
         from ..sizing_sweep_runner import run_sizing_sweep
+        from ..project_io import project_dir
 
         pid = str(inp.get("project_id") or "").strip()
         feature_id = str(inp.get("featureId") or "").strip()
@@ -1006,7 +1007,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"status": "error", "code": "bad_input",
                     "message": "provide either values or range"}
         try:
-            return run_sizing_sweep(
+            report = run_sizing_sweep(
                 active_settings,
                 pid,
                 feature_id=feature_id,
@@ -1020,9 +1021,17 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 mesh_size_mm=inp.get("mesh_size_mm"),
                 timeout=int(inp.get("timeout", 180)),
                 density=inp.get("density"),
+                cnc_access=inp.get("cnc_access"),
+                verify_convergence=inp.get("verify_convergence", False),
+                verify_edits=inp.get("verify_edits", False),
                 apply_winner=bool(inp.get("apply_winner", False)),
                 refine_boundary=bool(inp.get("refine_boundary", False)),
             )
+            if "edit_review" in report:
+                from ..edit_review import save_review
+
+                save_review(project_dir(active_settings, pid), report)
+            return report
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "code": "sweep_failed", "message": f"{type(exc).__name__}: {exc}"}
 
@@ -1033,14 +1042,17 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "[APPROVAL REQUIRED] Parametric sizing sweep that CLOSES the optimize→verify "
             "loop on static FEA: vary ONE editable dimension (an UPPER_SNAKE_CASE constant, "
             "see cad.list_editable_parameters) across explicit values OR a {min,max,steps/step} "
-            "range, solve EACH variant with the real static solver (Gmsh + CalculiX), and rank "
+            "range, solve eligible variants with the real static solver (Gmsh + CalculiX), and rank "
             "by objective (min_mass / min_displacement / min_stress) subject to a stress "
             "(yield / safety-factor) + optional displacement constraint. Range values are "
             "clamped to the parameter's declared min/max. The baseline is NEVER modified unless "
             "apply_winner=true, in which case the winning value is applied through the audited "
             "cad.edit_parameter path and the regression_diff is reported. A variant that fails "
             "to build or solve is reported honestly (solver_executed=false) and never recommended. "
-            "Runs N solver executions, so it is approval-gated as one operation."
+            "Optional cnc_access requires a clear sampled screen before solving. "
+            "For proposed mass reductions use verify_edits=true to check protected faces, CNC access, "
+            "stress and displacement against the baseline. This mode never applies an edit. "
+            "Use verify_convergence separately for winner-only checks."
         ),
         input_schema=_schema("opt.sizing_sweep"),
         requires_approval=True,
@@ -1049,7 +1061,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_opt_doe_sizing_study(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Multi-parameter DOE sizing study: jointly vary 2+ editable parameters,
-        solve each design point with the real static solver, and rank by objective +
+        solve eligible design points with the real static solver, and rank by objective +
         constraints. Budget-capped; baseline never mutated."""
         from ..doe_sizing_runner import run_doe_sizing_study
 
@@ -1074,6 +1086,8 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 mesh_size_mm=inp.get("mesh_size_mm"),
                 timeout=int(inp.get("timeout", 180)),
                 density=inp.get("density"),
+                cnc_access=inp.get("cnc_access"),
+                verify_convergence=inp.get("verify_convergence", False),
                 seed=inp.get("seed"),
             )
         except Exception as exc:  # noqa: BLE001
@@ -1085,11 +1099,12 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "[APPROVAL REQUIRED] Multi-parameter DOE sizing study: jointly vary 2+ editable "
             "parameters (each by explicit values or a {min,max,steps/step} range), generate a "
-            "full-factorial or Latin-hypercube design within the budget cap, solve EACH design "
-            "point with the real static solver (Gmsh + CalculiX), and rank by objective subject "
+            "full-factorial or Latin-hypercube design within the budget cap, solve eligible design "
+            "points with the real static solver (Gmsh + CalculiX), and rank by objective subject "
             "to stress/displacement constraints. The baseline is never modified; the recommended "
             "design point is applied through approval-gated cad.edit_parameter. Budget is capped "
-            "at 64 solver executions."
+            "at 64 solver executions. Optional cnc_access requires a clear sampled screen before solving. "
+            "Set verify_convergence to check the winner against specified limits before recommendation."
         ),
         input_schema=_schema("opt.doe_sizing_study"),
         requires_approval=True,

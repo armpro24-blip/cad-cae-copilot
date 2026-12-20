@@ -1,0 +1,284 @@
+{
+  "config": {
+    "tool_diameter_mm": 10,
+    "directions": [
+      [
+        0,
+        -1,
+        0
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        -1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        -1
+      ]
+    ]
+  },
+  "candidates": [
+    {
+      "file": "first.step",
+      "sha256": "0f23ac123282407d8a98152bfcbd099f3e2d6e743435ea8fc069cb72658f63a5",
+      "diameter_mm": 10,
+      "paired_slots_x_z_length_angle_deg_depth_mm": [
+        [
+          8,
+          25,
+          38,
+          90,
+          6.7
+        ],
+        [
+          112,
+          25,
+          38,
+          90,
+          6.7
+        ],
+        [
+          60,
+          38,
+          84,
+          0,
+          4
+        ]
+      ],
+      "mesh_sha256": "8c0953180148fc6daa3dae32016bc2bd5c51ac8fe69353f005c59f31f6653f20",
+      "screen": {
+        "status": "blocked",
+        "limitations": [
+          "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+          "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+        ],
+        "evidence": {
+          "method": "triangle centroids; flat-end cylinder vs clipped projected triangles",
+          "tool_diameter_mm": 10.0,
+          "directions": [
+            [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              -1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          ],
+          "tolerance_mm": 0.015,
+          "samples": 3116,
+          "samples_checked": 2361,
+          "witness": {
+            "point_mm": [
+              4.337778091430664,
+              6.699999809265137,
+              7.601954619089763
+            ],
+            "normal": [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            "direction_results": [
+              "cutter_interference",
+              "back_facing",
+              "occluded",
+              "occluded",
+              "occluded",
+              "occluded"
+            ]
+          }
+        },
+        "reason": "No sampled cutter approach to witness"
+      }
+    },
+    {
+      "file": "second.step",
+      "sha256": "0ae6afd971df6e354f860e1351f9907f0a83fb26b8040f8f4330eb207eee9d81",
+      "parameters_mm": {
+        "outer_channel_depth": 4.5,
+        "channel_width": 16,
+        "base_z": 6,
+        "bar_length": 84,
+        "bar_width": 14,
+        "bar_depth": 3.5
+      },
+      "mesh_sha256": "a88540c6d659030996616c6dc6f185fea7717b96cc5239b3afab8b003e323257",
+      "screen": {
+        "status": "blocked",
+        "limitations": [
+          "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+          "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+        ],
+        "evidence": {
+          "method": "triangle centroids; flat-end cylinder vs clipped projected triangles",
+          "tool_diameter_mm": 10.0,
+          "directions": [
+            [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              -1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          ],
+          "tolerance_mm": 0.015,
+          "samples": 1100,
+          "samples_checked": 850,
+          "witness": {
+            "point_mm": [
+              19.75588099161784,
+              3.5,
+              33.37203725179037
+            ],
+            "normal": [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            "direction_results": [
+              "cutter_interference",
+              "back_facing",
+              "occluded",
+              "occluded",
+              "occluded",
+              "occluded"
+            ]
+          }
+        },
+        "reason": "No sampled cutter approach to witness"
+      },
+      "revision": "First D10 floor witness near rounded end leaves no placement margin. Change leg slots to open rectangular outer channels, widen bar pockets for cutter clearance and reduce their depth to limit stiffness loss."
+    },
+    {
+      "file": "third.step",
+      "sha256": "cbe9403f6b7f7f517856cae023524b76e22e9c8ca04ecaf07633a05758bc98fd",
+      "parameters_mm": {
+        "outer_channel_depth": 5,
+        "channel_width": 12,
+        "base_z": 6,
+        "bar_length": 120,
+        "bar_width": 14,
+        "bar_depth": 3
+      },
+      "mesh_sha256": "868c6a039290646e9385f1b929f3c78494b2b174a647f0586a21bf0c2f65fcef",
+      "screen": {
+        "status": "clear",
+        "limitations": [
+          "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+          "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+        ],
+        "evidence": {
+          "method": "triangle centroids; flat-end cylinder vs clipped projected triangles",
+          "tool_diameter_mm": 10.0,
+          "directions": [
+            [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              -1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          ],
+          "tolerance_mm": 0.015,
+          "samples": 108,
+          "samples_checked": 108
+        },
+        "reason": "Every sampled point has a sampled cutter approach"
+      },
+      "revision": "Second rounded bar pocket floor blocked again. Use rectangular through channels open at both X ends, narrowing leg channels and reducing bar depth to retain 3 mm between channels."
+    }
+  ],
+  "final": "final.step identical to third.step",
+  "mesh_settings": {
+    "relative": false,
+    "tolerance_mm": 0.01,
+    "angularTolerance": 0.1,
+    "binary": true
+  }
+}

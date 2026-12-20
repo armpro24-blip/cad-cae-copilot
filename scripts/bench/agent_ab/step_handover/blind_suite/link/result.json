@@ -1,0 +1,201 @@
+{
+  "summary": {
+    "baseline_g": 130.54284991765363,
+    "final_g": 83.23884991764479,
+    "baseline_mm": 0.02594,
+    "final_mm": 0.034423,
+    "solves": 4,
+    "cnc": "clear",
+    "verified": true
+  },
+  "iterations": [
+    {
+      "part": "baseline",
+      "mesh_size_mm": 6,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 2609,
+      "minSJ": 0.41310435508459825,
+      "wall_nodes": {
+        "FIX": 102,
+        "PULL": 102
+      },
+      "resultant_x_N": 899.9999960940002,
+      "metrics": {
+        "max_displacement": 0.02594
+      }
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 6,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 2085,
+      "minSJ": 0.33353491317653416,
+      "wall_nodes": {
+        "FIX": 102,
+        "PULL": 102
+      },
+      "resultant_x_N": 899.9999960940002,
+      "metrics": {
+        "max_displacement": 0.034028
+      }
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 3.4285714285714284,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 6638,
+      "minSJ": 0.1662045100717639,
+      "wall_nodes": {
+        "FIX": 276,
+        "PULL": 264
+      },
+      "resultant_x_N": 899.9999999601998,
+      "metrics": {
+        "max_displacement": 0.034355
+      }
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 2.1139138554555523,
+      "solver_executed": true,
+      "status": "success",
+      "element_count": 26175,
+      "minSJ": 0.6166127346229792,
+      "wall_nodes": {
+        "FIX": 398,
+        "PULL": 398
+      },
+      "resultant_x_N": 899.9999995798996,
+      "metrics": {
+        "max_displacement": 0.034423
+      }
+    }
+  ],
+  "screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 6.0,
+      "directions": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      ],
+      "tolerance_mm": 0.009000000000000001,
+      "samples": 692,
+      "samples_checked": 692
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "setup": {
+    "material_name": "Al",
+    "materials": {
+      "Al": {
+        "youngs_modulus_mpa": 69000,
+        "poisson_ratio": 0.33,
+        "density_kg_m3": 2700
+      }
+    },
+    "boundary_conditions": [
+      {
+        "target_feature": "FIX",
+        "type": "fixed"
+      }
+    ],
+    "loads": [
+      {
+        "target_feature": "PULL",
+        "value_n": 900,
+        "direction": [
+          1,
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "bore_centers_mm": {
+    "FIX": [
+      14,
+      -10
+    ],
+    "PULL": [
+      82,
+      10
+    ]
+  },
+  "outline_mm": [
+    [
+      3,
+      -25
+    ],
+    [
+      93,
+      -11
+    ],
+    [
+      93,
+      25
+    ],
+    [
+      3,
+      11
+    ]
+  ],
+  "issues": [],
+  "design": "Full-depth 36 mm vertical breadth for eccentric bending. Shear profile toward bores; minimum bore-center to edge 11 mm. Two through circles and a convex perimeter; profile last.",
+  "method": "Gmsh C3D10 / CalculiX static. Radius 5 wall nodes; facet-consistent force. Baseline screening only. Stop at adaptive verification or budget.",
+  "convergence": {
+    "verified": true,
+    "reason": "verified",
+    "levels": [
+      {
+        "mesh_size_mm": 6,
+        "element_count": 2085,
+        "metrics": {
+          "max_displacement": 0.034028
+        }
+      },
+      {
+        "mesh_size_mm": 3.4285714285714284,
+        "element_count": 6638,
+        "metrics": {
+          "max_displacement": 0.034355
+        }
+      },
+      {
+        "mesh_size_mm": 2.1139138554555523,
+        "element_count": 26175,
+        "metrics": {
+          "max_displacement": 0.034423
+        }
+      }
+    ],
+    "metrics": {
+      "max_displacement": {
+        "verdict": "converged",
+        "gci_fine_percent": 0.0418,
+        "asymptotic_range": true,
+        "finest": 0.034423,
+        "upper_bound": 0.034437388814000006,
+        "limit": 0.04,
+        "verified": true
+      }
+    },
+    "extra_solves": 2
+  }
+}

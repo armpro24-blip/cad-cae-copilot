@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { registerAssetMaterial } from "./assetResources";
+import { assetDisplayTransforms, displayToModelPoint, IDENTITY_TRANSFORM } from "./coordinateFrames";
 
 // Field/solver color mapping: sample a colormap, paint a Y-normalized preview,
 // or map per-node solver values onto displayed mesh vertices via a spatial grid.
@@ -282,6 +283,14 @@ export function checkBboxAlignment(
 ): { status: "aligned" | "suspicious"; reason?: string } {
   const meshBox = new THREE.Box3().setFromObject(object);
   if (meshBox.isEmpty()) return { status: "suspicious", reason: "Mesh bbox empty" };
+  const transform = assetDisplayTransforms.get(object);
+  if (transform) {
+    // The Y-up conversion reverses one axis, so reorder the transformed corners.
+    meshBox.setFromPoints([
+      displayToModelPoint(meshBox.min, transform),
+      displayToModelPoint(meshBox.max, transform),
+    ]);
+  }
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -346,19 +355,25 @@ export function applyFieldColors(
   const maskColor = options?.maskColor ?? new THREE.Color(0x888888);
 
   const grid = buildUniformGrid(nodeCoords);
+  const transform = assetDisplayTransforms.get(object) ?? IDENTITY_TRANSFORM;
+  object.updateWorldMatrix(true, true);
   const bboxCheck = checkBboxAlignment(nodeCoords, object);
+  const painted = new Set<THREE.BufferGeometry>();
+  const world = new THREE.Vector3();
 
   object.traverse((node) => {
     if (!(node instanceof THREE.Mesh)) return;
+    // Separate placements of the same GLB primitive need independent colours.
+    if (painted.has(node.geometry)) node.geometry = node.geometry.clone();
+    painted.add(node.geometry);
     const geo = node.geometry as THREE.BufferGeometry;
     const pos = geo.attributes.position;
     if (!pos) return;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      const bestIdx = nearestNodeIndex(vx, vy, vz, grid, nodeCoords);
+      world.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld);
+      const { x, y, z } = displayToModelPoint(world, transform);
+      const bestIdx = nearestNodeIndex(x, y, z, grid, nodeCoords);
       const val = values[bestIdx] ?? minVal;
       const t = normalizeFieldValue(val, minVal, maxVal, options);
       const col = t === null ? maskColor : sampleColormap(t, colormap);

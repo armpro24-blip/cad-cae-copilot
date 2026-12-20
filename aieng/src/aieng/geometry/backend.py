@@ -246,8 +246,8 @@ def detect_occ_runtime() -> dict[str, Any]:
     }
 
 
-def _outward_normal(face: Any) -> list[float]:
-    """The face's outward unit normal at the middle of its UV range.
+def _face_sample(face: Any) -> tuple[Any, Any, float]:
+    """Return the UV midpoint's position, oriented unit normal and trimmed U span.
 
     `Plane().Axis().Direction()` is the plane's own axis and ignores the face's
     orientation, so the two end faces of a box both read +X and "the left face"
@@ -261,8 +261,7 @@ def _outward_normal(face: Any) -> list[float]:
     u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
     point, normal = gp_Pnt(), gp_Vec()
     BRepGProp_Face(face).Normal((u0 + u1) / 2, (v0 + v1) / 2, point, normal)
-    n = normal.Normalized()
-    return [n.X(), n.Y(), n.Z()]
+    return point, normal.Normalized(), u1 - u0
 
 
 def _extract_topology_ocp(normalized_step_bytes: bytes) -> dict[str, Any]:
@@ -362,6 +361,7 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
     from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder
     from OCP.GProp import GProp_GProps
     from OCP.BRepGProp import BRepGProp
+    from OCP.gp import gp_Vec
 
     entities: list[dict[str, Any]] = []
 
@@ -520,7 +520,8 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
                 if surf_type == GeomAbs_Plane:
                     entity["surface_type"] = "plane"
                     try:
-                        entity["normal"] = _outward_normal(face)
+                        _, n, _ = _face_sample(face)
+                        entity["normal"] = [n.X(), n.Y(), n.Z()]
                     except Exception:
                         pass
                 elif surf_type == GeomAbs_Cylinder:
@@ -528,8 +529,17 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
                     try:
                         cyl = adaptor.Cylinder()
                         entity["radius"] = cyl.Radius()
+                        origin = cyl.Location()
+                        entity["axis_point"] = [origin.X(), origin.Y(), origin.Z()]
                         ax = cyl.Axis().Direction()
                         entity["axis"] = [ax.X(), ax.Y(), ax.Z()]
+                        point, normal, sweep = _face_sample(face)
+                        entity["sweep_radians"] = sweep
+                        # The axial offset drops out: the cylinder normal is radial.
+                        # Its dot product is +radius on a boss, -radius in a bore.
+                        radial = gp_Vec(cyl.Location(), point).Dot(normal)
+                        if abs(radial) > 0.5 * cyl.Radius():
+                            entity["cylinder_facing"] = "outward" if radial > 0 else "inward"
                     except Exception:
                         pass
                 else:

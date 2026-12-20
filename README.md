@@ -62,6 +62,16 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 
 <sub>A real run of the request above: every number is from the tool responses (CalculiX, 18,716 quadratic tetrahedra).</sub>
 
+**[Try a real STEP file](scripts/bench/agent_ab/step_handover/README.md)**: Can you cut 12.5% of the mass? Check the answer with one solve, or inspect the recorded results.
+
+**[Explore three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md)**: Download the STEP models and see why one lighter part missed the convergence check.
+
+**[Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)** Compare separate X and Y loads with both forces acting together.
+
+**[Can another engineer audit the post from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)** Compare blind reviews before and after the package included named cases and design limits.
+
+**[Why reject a lighter pull fixture?](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)** Replay the stiffness and mesh checks without running a solver. Compare with [a lighter tie that passed review](scripts/bench/agent_ab/step_handover/edit_control/README.md).
+
 ## Quick start
 
 You need an agent that can run commands and use MCP tools (Claude Code, Codex,
@@ -364,7 +374,11 @@ AI-suggested change here is checked and explainable, not just rendered:
   tetrahedra (C3D10; linear tets under-predicted bending stress ~2× in
   calibration), and every mesh carries a measured `accuracy` verdict
   (reliable / marginal / unreliable) plus an optional GCI/Richardson
-  convergence study (`cae.mesh_convergence`).
+  convergence study (`cae.mesh_convergence`). For displacement, set
+  `auto_order: true` to let the tool refine, switch element order or stop
+  within six solves. [See the spacer trial](scripts/bench/agent_ab/step_handover/blind_suite/README.md#automatic-order-selection-under-a-six-solve-budget).
+  For stress, [compare sharp and rounded notches](scripts/bench/agent_ab/step_handover/stress_trial/README.md)
+  to see when the copilot withholds reinforcement advice.
 - **Surrogate error-band discipline** — a surrogate-predicted number is never shown
   without its uncertainty band + a leave-one-out validation error.
 - **Consistency-gated agency** — low cross-sample agreement on an LLM-judged step

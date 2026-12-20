@@ -47,7 +47,8 @@
             "type": "string",
             "enum": [
               "boundary_condition_target",
-              "load_target"
+              "load_target",
+              "analysis_region"
             ]
           },
           "maps_to": {
@@ -79,7 +80,8 @@
                     "type": "string",
                     "enum": [
                       "fixed_support",
-                      "load_application"
+                      "load_application",
+                      "analysis_region"
                     ]
                   },
                   "selection_source": {

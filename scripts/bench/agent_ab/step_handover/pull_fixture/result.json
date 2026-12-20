@@ -1,0 +1,852 @@
+{
+  "stock_mm": [
+    80,
+    32,
+    24
+  ],
+  "protected_end_mm": 5,
+  "tool_diameter_mm": 6,
+  "machining": "Open side profiles from +Z, through 24 mm; requires adequate flute length",
+  "setup": {
+    "material_name": "Al",
+    "materials": {
+      "Al": {
+        "youngs_modulus_mpa": 69000,
+        "poisson_ratio": 0.33,
+        "density_kg_m3": 2700
+      }
+    },
+    "boundary_conditions": [
+      {
+        "target_feature": "base",
+        "type": "fixed",
+        "dof_start": 1,
+        "dof_end": 3
+      }
+    ],
+    "loads": [
+      {
+        "target_feature": "tip",
+        "type": "force",
+        "value_n": 6000,
+        "direction": [
+          1,
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "limits": {
+    "max_displacement": 0.015,
+    "max_von_mises_stress": 60
+  },
+  "units": "mm, MPa",
+  "targets_mm": [
+    8,
+    5,
+    3.2
+  ],
+  "launch_cap": 10,
+  "attempts": [
+    {
+      "case": "stock",
+      "target_mm": 8,
+      "fixed_nodes": 83,
+      "loaded_nodes": 58,
+      "total_N": 6000.000034000002,
+      "elements": 1135,
+      "exit_code": 0
+    },
+    {
+      "case": "stock",
+      "target_mm": 5,
+      "fixed_nodes": 209,
+      "loaded_nodes": 150,
+      "total_N": 5999.999997999999,
+      "elements": 3332,
+      "exit_code": 0
+    },
+    {
+      "case": "stock",
+      "target_mm": 3.2,
+      "fixed_nodes": 421,
+      "loaded_nodes": 306,
+      "total_N": 5999.999998400003,
+      "elements": 11989,
+      "exit_code": 0
+    },
+    {
+      "case": "control",
+      "target_mm": 8,
+      "fixed_nodes": 83,
+      "loaded_nodes": 58,
+      "total_N": 6000.000034000002,
+      "elements": 648,
+      "exit_code": 0
+    },
+    {
+      "case": "deep",
+      "target_mm": 8,
+      "fixed_nodes": 83,
+      "loaded_nodes": 58,
+      "total_N": 6000.000034000002,
+      "elements": 1313,
+      "exit_code": 0
+    },
+    {
+      "case": "moderate",
+      "target_mm": 8,
+      "fixed_nodes": 83,
+      "loaded_nodes": 58,
+      "total_N": 6000.000034000002,
+      "elements": 946,
+      "exit_code": 0
+    },
+    {
+      "case": "moderate",
+      "target_mm": 5,
+      "fixed_nodes": 209,
+      "loaded_nodes": 150,
+      "total_N": 5999.999997999999,
+      "elements": 5040,
+      "exit_code": 0
+    },
+    {
+      "case": "moderate",
+      "target_mm": 3.2,
+      "fixed_nodes": 421,
+      "loaded_nodes": 306,
+      "total_N": 5999.999998400003,
+      "elements": 11431,
+      "exit_code": 0
+    }
+  ],
+  "cases": {
+    "stock": {
+      "depth_mm": 0,
+      "neck_mm": 32,
+      "mass_g": 165.888,
+      "R10_faces": 0,
+      "full_end_blocks": true,
+      "single_valid_solid": true,
+      "solves": [
+        {
+          "size": 8,
+          "metrics": {
+            "max_von_mises_stress": 9.3443,
+            "max_displacement": 0.00896
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 1984,
+          "element_count": 1135,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 9.3443,
+            "location_mm": [
+              0.0,
+              32.0,
+              0.0
+            ],
+            "causes": [
+              "restrained_face"
+            ],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~3.0 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 3.0,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 1135,
+              "min_scaled_jacobian": 0.9999999999999358,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        },
+        {
+          "size": 5,
+          "metrics": {
+            "max_von_mises_stress": 11.6361,
+            "max_displacement": 0.008968
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 5585,
+          "element_count": 3332,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 11.6361,
+            "location_mm": [
+              0.0,
+              0.0,
+              24.0
+            ],
+            "causes": [
+              "restrained_face"
+            ],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~4.8 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 4.8,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 3332,
+              "min_scaled_jacobian": 0.9999999999997625,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        },
+        {
+          "size": 3.2,
+          "metrics": {
+            "max_von_mises_stress": 13.5168,
+            "max_displacement": 0.00897
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 18374,
+          "element_count": 11989,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 13.5168,
+            "location_mm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "causes": [
+              "restrained_face"
+            ],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~7.5 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 7.5,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 11989,
+              "min_scaled_jacobian": 0.9999999999997569,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        }
+      ],
+      "overall_verdict": "not_converged",
+      "convergence": {
+        "max_von_mises_stress": {
+          "metric": "max_von_mises_stress",
+          "levels": [
+            {
+              "size": 3.2,
+              "value": 13.5168,
+              "node_count": 18374.0,
+              "element_count": 11989.0,
+              "h": 0.04369237776695956
+            },
+            {
+              "size": 5.0,
+              "value": 11.6361,
+              "node_count": 5585.0,
+              "element_count": 3332.0,
+              "h": 0.06695222316183153
+            },
+            {
+              "size": 8.0,
+              "value": 9.3443,
+              "node_count": 1984.0,
+              "element_count": 1135.0,
+              "h": 0.09586675919384868
+            }
+          ],
+          "level_count": 3,
+          "h_basis": "element_count",
+          "safety_factor": 1.25,
+          "converged_gci_percent": 5.0,
+          "honesty": {
+            "is_discretization_uncertainty_only": true,
+            "model_validated": false,
+            "production_ready": false,
+            "note": "GCI estimates numerical discretization uncertainty for this metric on this geometry/refinement only \u2014 not model validity or certification."
+          },
+          "warnings": [],
+          "qualifications": [
+            "GCI_coarse / (r21^p * GCI_fine) = 1.1616, not ~1: the grids may not be in the asymptotic range, where the GCI is a reliable error band"
+          ],
+          "relative_change_finest_pair_percent": 13.9138,
+          "refinement_ratio_finest_pair": 1.5324,
+          "pairs": [
+            {
+              "pair": "fine_medium",
+              "delta": -1.8807,
+              "r": 1.5324
+            },
+            {
+              "pair": "medium_coarse",
+              "delta": -2.2918,
+              "r": 1.4319
+            }
+          ],
+          "extrapolated_relative_error_percent": 21.7973,
+          "apparent_order": 0.9487,
+          "extrapolated_value": 17.284318,
+          "gci_fine_percent": 34.8411,
+          "gci_coarse_percent": 60.6756,
+          "asymptotic_range": false,
+          "asymptotic_ratio": 1.1616,
+          "non_monotonic": false,
+          "converged": false,
+          "verdict": "not_converged_refine_further",
+          "message": "finest-grid GCI 34.8411% > 5.0% \u2014 refine the mesh further; the reported value still carries this discretization uncertainty"
+        },
+        "max_displacement": {
+          "metric": "max_displacement",
+          "levels": [
+            {
+              "size": 3.2,
+              "value": 0.00897,
+              "node_count": 18374.0,
+              "element_count": 11989.0,
+              "h": 0.04369237776695956
+            },
+            {
+              "size": 5.0,
+              "value": 0.008968,
+              "node_count": 5585.0,
+              "element_count": 3332.0,
+              "h": 0.06695222316183153
+            },
+            {
+              "size": 8.0,
+              "value": 0.00896,
+              "node_count": 1984.0,
+              "element_count": 1135.0,
+              "h": 0.09586675919384868
+            }
+          ],
+          "level_count": 3,
+          "h_basis": "element_count",
+          "safety_factor": 1.25,
+          "converged_gci_percent": 5.0,
+          "honesty": {
+            "is_discretization_uncertainty_only": true,
+            "model_validated": false,
+            "production_ready": false,
+            "note": "GCI estimates numerical discretization uncertainty for this metric on this geometry/refinement only \u2014 not model validity or certification."
+          },
+          "warnings": [],
+          "qualifications": [],
+          "relative_change_finest_pair_percent": 0.0223,
+          "refinement_ratio_finest_pair": 1.5324,
+          "pairs": [
+            {
+              "pair": "fine_medium",
+              "delta": -2e-06,
+              "r": 1.5324
+            },
+            {
+              "pair": "medium_coarse",
+              "delta": -8e-06,
+              "r": 1.4319
+            }
+          ],
+          "extrapolated_relative_error_percent": 0.0048,
+          "apparent_order": 4.0583,
+          "extrapolated_value": 0.00897,
+          "gci_fine_percent": 0.006,
+          "gci_coarse_percent": 0.0339,
+          "asymptotic_range": true,
+          "asymptotic_ratio": 1.0002,
+          "non_monotonic": false,
+          "converged": true,
+          "verdict": "converged",
+          "message": "finest-grid GCI 0.006% \u2264 5.0% \u2014 the metric is mesh-converged within the discretization-uncertainty band"
+        }
+      },
+      "stress_diagnosis": {
+        "classification": "inconclusive",
+        "reason": "The peak moved or its nearby features changed during refinement.",
+        "guidance": "Check the peak location, geometry, loads and restraints. Track the same peak on three reliable, successively refined meshes before considering reinforcement.",
+        "withhold_reinforcement": true
+      },
+      "decision": "hold: grid sequence exhausted without joint convergence"
+    },
+    "control": {
+      "depth_mm": 12,
+      "neck_mm": 8,
+      "mass_g": 85.53128688318832,
+      "R10_faces": 8,
+      "full_end_blocks": true,
+      "single_valid_solid": true,
+      "solves": [
+        {
+          "size": 8,
+          "metrics": {
+            "max_von_mises_stress": 35.2425,
+            "max_displacement": 0.028428
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 1381,
+          "element_count": 648,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 35.2425,
+            "location_mm": [
+              23.330302779823,
+              12.0,
+              12.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~3.0 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 3.0,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 648,
+              "min_scaled_jacobian": 0.5821920954099722,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        }
+      ],
+      "decision": "reject: max_displacement"
+    },
+    "deep": {
+      "depth_mm": 7,
+      "neck_mm": 18,
+      "mass_g": 116.17224626410604,
+      "R10_faces": 8,
+      "full_end_blocks": true,
+      "single_valid_solid": true,
+      "solves": [
+        {
+          "size": 8,
+          "metrics": {
+            "max_von_mises_stress": 19.78,
+            "max_displacement": 0.015167
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 2397,
+          "element_count": 1313,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 19.78,
+            "location_mm": [
+              61.942623257006,
+              25.231949909352,
+              6.5229660053907
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~3.0 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 3.0,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 1313,
+              "min_scaled_jacobian": 0.6424065990375506,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        }
+      ],
+      "decision": "reject: max_displacement"
+    },
+    "moderate": {
+      "depth_mm": 4,
+      "neck_mm": 24,
+      "mass_g": 135.82079999999806,
+      "R10_faces": 8,
+      "full_end_blocks": true,
+      "single_valid_solid": true,
+      "solves": [
+        {
+          "size": 8,
+          "metrics": {
+            "max_von_mises_stress": 14.3779,
+            "max_displacement": 0.011862
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 1808,
+          "element_count": 946,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 14.3779,
+            "location_mm": [
+              64.601889693076,
+              28.129136339144,
+              10.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~3.0 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 3.0,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 946,
+              "min_scaled_jacobian": 0.00649822548717251,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        },
+        {
+          "size": 5,
+          "metrics": {
+            "max_von_mises_stress": 15.3299,
+            "max_displacement": 0.011874
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 8071,
+          "element_count": 5040,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 15.3299,
+            "location_mm": [
+              64.602505962676,
+              3.870763630013,
+              22.352116949897
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~4.8 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 4.8,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 5040,
+              "min_scaled_jacobian": 0.7190828600415026,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        },
+        {
+          "size": 3.2,
+          "metrics": {
+            "max_von_mises_stress": 16.2055,
+            "max_displacement": 0.01188
+          },
+          "solver_executed": true,
+          "solve_status": "success",
+          "warnings": [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+            "Renaming setup material 'Al' to 'AL' so it matches the *SOLID SECTION reference in the source deck."
+          ],
+          "assumed_properties": [],
+          "synthesized_from": null,
+          "node_count": 18070,
+          "element_count": 11431,
+          "error": null,
+          "stress_peak": {
+            "value_mpa": 16.2055,
+            "location_mm": [
+              64.955639234607,
+              3.8069095633673,
+              3.1055783700157
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~7.5 order-2 element(s) through body_001 (24 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "body_001",
+            "thinnest_extent_mm": 24.0,
+            "elements_through_thinnest": 7.5,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 11431,
+              "min_scaled_jacobian": 0.7049820909990776,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "region_peaks": {},
+          "element_order": 2
+        }
+      ],
+      "overall_verdict": "not_converged",
+      "convergence": {
+        "max_von_mises_stress": {
+          "metric": "max_von_mises_stress",
+          "levels": [
+            {
+              "size": 3.2,
+              "value": 16.2055,
+              "node_count": 18070.0,
+              "element_count": 11431.0,
+              "h": 0.04439205587254375
+            },
+            {
+              "size": 5.0,
+              "value": 15.3299,
+              "node_count": 8071.0,
+              "element_count": 5040.0,
+              "h": 0.058325233731266815
+            },
+            {
+              "size": 8.0,
+              "value": 14.3779,
+              "node_count": 1808.0,
+              "element_count": 946.0,
+              "h": 0.10186765009295273
+            }
+          ],
+          "level_count": 3,
+          "h_basis": "element_count",
+          "safety_factor": 1.25,
+          "converged_gci_percent": 5.0,
+          "honesty": {
+            "is_discretization_uncertainty_only": true,
+            "model_validated": false,
+            "production_ready": false,
+            "note": "GCI estimates numerical discretization uncertainty for this metric on this geometry/refinement only \u2014 not model validity or certification."
+          },
+          "warnings": [
+            "|eps32/eps21| = 1.087254 is too small for any positive order: the change between grids does not shrink under refinement, so the grids are not converging (or not in the asymptotic range)"
+          ],
+          "qualifications": [],
+          "relative_change_finest_pair_percent": 5.4031,
+          "refinement_ratio_finest_pair": 1.3139,
+          "pairs": [
+            {
+              "pair": "fine_medium",
+              "delta": -0.8756,
+              "r": 1.3139
+            },
+            {
+              "pair": "medium_coarse",
+              "delta": -0.952,
+              "r": 1.7465
+            }
+          ],
+          "apparent_order": null,
+          "extrapolated_value": null,
+          "gci_fine_percent": null,
+          "gci_coarse_percent": null,
+          "asymptotic_range": false,
+          "asymptotic_ratio": null,
+          "non_monotonic": false,
+          "converged": false,
+          "verdict": "diverging_not_converged",
+          "message": "the change between grids does not shrink under refinement \u2014 no positive order of accuracy exists; the metric is not converging on these grids"
+        },
+        "max_displacement": {
+          "metric": "max_displacement",
+          "levels": [
+            {
+              "size": 3.2,
+              "value": 0.01188,
+              "node_count": 18070.0,
+              "element_count": 11431.0,
+              "h": 0.04439205587254375
+            },
+            {
+              "size": 5.0,
+              "value": 0.011874,
+              "node_count": 8071.0,
+              "element_count": 5040.0,
+              "h": 0.058325233731266815
+            },
+            {
+              "size": 8.0,
+              "value": 0.011862,
+              "node_count": 1808.0,
+              "element_count": 946.0,
+              "h": 0.10186765009295273
+            }
+          ],
+          "level_count": 3,
+          "h_basis": "element_count",
+          "safety_factor": 1.25,
+          "converged_gci_percent": 5.0,
+          "honesty": {
+            "is_discretization_uncertainty_only": true,
+            "model_validated": false,
+            "production_ready": false,
+            "note": "GCI estimates numerical discretization uncertainty for this metric on this geometry/refinement only \u2014 not model validity or certification."
+          },
+          "warnings": [
+            "|eps32/eps21| = 2.0 is too small for any positive order: the change between grids does not shrink under refinement, so the grids are not converging (or not in the asymptotic range)"
+          ],
+          "qualifications": [],
+          "relative_change_finest_pair_percent": 0.0505,
+          "refinement_ratio_finest_pair": 1.3139,
+          "pairs": [
+            {
+              "pair": "fine_medium",
+              "delta": -6e-06,
+              "r": 1.3139
+            },
+            {
+              "pair": "medium_coarse",
+              "delta": -1.2e-05,
+              "r": 1.7465
+            }
+          ],
+          "apparent_order": null,
+          "extrapolated_value": null,
+          "gci_fine_percent": null,
+          "gci_coarse_percent": null,
+          "asymptotic_range": false,
+          "asymptotic_ratio": null,
+          "non_monotonic": false,
+          "converged": false,
+          "verdict": "diverging_not_converged",
+          "message": "the change between grids does not shrink under refinement \u2014 no positive order of accuracy exists; the metric is not converging on these grids"
+        }
+      },
+      "stress_diagnosis": {
+        "classification": "inconclusive",
+        "reason": "The peak moved or its nearby features changed during refinement.",
+        "guidance": "Check the peak location, geometry, loads and restraints. Track the same peak on three reliable, successively refined meshes before considering reinforcement.",
+        "withhold_reinforcement": true
+      },
+      "decision": "hold: grid sequence exhausted without joint convergence"
+    }
+  },
+  "selected": null
+}

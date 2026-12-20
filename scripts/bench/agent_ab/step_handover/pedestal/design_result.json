@@ -1,0 +1,164 @@
+{
+  "step_path": "design.step",
+  "mass_g": 327.61818145123556,
+  "gmsh": "4.15.2",
+  "setup_args": {
+    "material": {
+      "name": "Al",
+      "youngs_modulus_mpa": 69000,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700
+    },
+    "fix": "@face:face_003",
+    "load": {
+      "at": "@face:face_006",
+      "force_n": 1000,
+      "direction": "+X"
+    },
+    "mesh_size_mm": 3,
+    "project_id": "8783637e14da"
+  },
+  "setup": {
+    "status": "ok",
+    "tool": "cae.setup_static",
+    "analysis_type": "static",
+    "summary": [
+      "material: Al (E=69 GPa, nu=0.33)",
+      "fixed (all DOF 1-3): @face:face_003  plane  4071.5 mm\u00b2  normal=[-0.00, -0.00, -1.00]",
+      "load: 1000 N along [1.00, 0.00, 0.00] on @face:face_006  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00]"
+    ],
+    "load_share_basis": "single_face",
+    "warnings": [],
+    "resolved": {
+      "fix": {
+        "face_pointers": [
+          "@face:face_003"
+        ],
+        "why": "explicit pointer: @face:face_003  plane  4071.5 mm\u00b2  normal=[-0.00, -0.00, -1.00]",
+        "confidence": "high"
+      },
+      "load": {
+        "face_pointers": [
+          "@face:face_006"
+        ],
+        "why": "explicit pointer: @face:face_006  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00]",
+        "confidence": "high",
+        "total_force_n": 1000.0,
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "material": {
+        "name": "Al",
+        "elastic": {
+          "youngs_modulus": 69000.0,
+          "poisson_ratio": 0.33
+        },
+        "density": 2.7e-09
+      }
+    },
+    "written_artifacts": [
+      "simulation/solver_settings.json",
+      "simulation/cae_imports/parsed_materials.json",
+      "simulation/cae_imports/parsed_boundary_conditions.json",
+      "simulation/cae_imports/parsed_loads.json"
+    ],
+    "replaced_setup_yaml": null,
+    "next_actions": [
+      {
+        "tool": "cae.generate_mesh",
+        "input": {
+          "project_id": "8783637e14da"
+        },
+        "reason": "Mesh the geometry before generating the solver deck."
+      }
+    ],
+    "claim_boundary": "Setup authoring only. No mesh was generated, no solver was run, and no engineering claim is advanced by writing boundary conditions."
+  },
+  "pipeline_args": {
+    "project_id": "8783637e14da",
+    "mesh_size_mm": 3
+  },
+  "result": {
+    "status": "ok",
+    "tool": "cae.run_simulation_pipeline",
+    "ok": true,
+    "project_id": "8783637e14da",
+    "run_id": "run_001",
+    "load_case_id": "load_case_001",
+    "solver_execution_performed": true,
+    "mesh_regenerated": {
+      "done": true,
+      "reason": "mesh_size_mm given"
+    },
+    "message": "Simulation pipeline completed.",
+    "phase_results": {
+      "generate_mesh": {
+        "ok": true,
+        "status": "completed",
+        "element_count": 33969
+      },
+      "generate_solver_input": {
+        "ok": true,
+        "status": "completed",
+        "warnings": [
+          "Renaming setup material 'Al' to 'AIENG_MATERIAL' so it matches the *SOLID SECTION reference in the source deck."
+        ]
+      },
+      "run_solver": {
+        "ok": true,
+        "status": "completed"
+      }
+    },
+    "setup": [
+      "analysis: static",
+      "material: Al (E=69 GPa)",
+      "held (fixed, DOF 1-3): @face:face_003  plane  4071.5 mm\u00b2  normal=[-0.00, -0.00, -1.00]",
+      "load: 1000 N along [1.00, 0.00, 0.00] on @face:face_006  plane  1256.6 mm\u00b2  normal=[0.00, 0.00, 1.00]",
+      "mesh: present"
+    ],
+    "metrics": {
+      "load_case_001": {
+        "max_displacement": {
+          "value": 0.043758,
+          "unit": "mm"
+        },
+        "max_von_mises_stress": {
+          "value": 23.3518,
+          "unit": "MPa"
+        }
+      }
+    },
+    "mesh": {
+      "element_count": 33969,
+      "target_size_mm": 3.0,
+      "size_basis": "given",
+      "accuracy_band": null,
+      "accuracy_reason": "Cannot judge bending accuracy for body_001: its bounding box is 72 mm across the thin direction, but its volume implies a wall of about 11.2 mm \u2014 the box is the OUTER envelope of a hollow or highly non-convex body, not a wall. At this mesh size that wall would carry roughly 3.7 element(s). Treat the stress as unverified and run cae.mesh_convergence."
+    },
+    "stress_peak": {
+      "value_mpa": 23.3518,
+      "location": {
+        "x": 19.833,
+        "y": -2.5788,
+        "z": 11.0605
+      },
+      "singular": true,
+      "causes": [
+        "concave_edge"
+      ],
+      "distance_to_concave_edge_mm": 1.121,
+      "note": "Do not quote this peak as a converged stress: it sits 1.12 mm from a sharp concave edge (a re-entrant corner, within one 3 mm element), where linear-elastic stress has no finite value; a fillet there would make it converge. If it is singular, refining the mesh raises it without limit. Quote the displacement, a stress away from the singular point, or change the model (fillet, realistic support)."
+    },
+    "large_deformation": {
+      "large": false,
+      "max_displacement_mm": 0.043758,
+      "largest_dimension_mm": 100.0,
+      "wall_thickness_mm": 11.2328,
+      "thin_walled": true,
+      "reasons": []
+    }
+  }
+}

@@ -15,6 +15,9 @@ import type { BrepGraphSnapshot } from "../../appTypes";
 export type DisplayTransform = { scale: number; isGlb: boolean };
 export const IDENTITY_TRANSFORM: DisplayTransform = { scale: 1, isGlb: false };
 
+// Keep the loader's frame on the asset across legend-driven recolouring.
+export const assetDisplayTransforms = new WeakMap<THREE.Object3D, DisplayTransform>();
+
 export function displayToModelPoint(p: THREE.Vector3, t: DisplayTransform): THREE.Vector3 {
   if (!t.isGlb) return p.clone();
   return new THREE.Vector3(p.x / t.scale, -p.z / t.scale, p.y / t.scale);

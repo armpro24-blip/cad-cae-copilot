@@ -1,0 +1,483 @@
+{
+  "meshes": [
+    {
+      "target_mm": 6,
+      "walls": [
+        {
+          "center": [
+            0,
+            0
+          ],
+          "radius": 12,
+          "nodes": 182,
+          "max_node_mm": 4.725109192804666e-13,
+          "max_sample_mm": 0.001680212382719759,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.679101716144942e-13,
+          "max_sample_mm": 0.0009576750396522726,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 252,
+          "max_node_mm": 5.364597654988756e-13,
+          "max_sample_mm": 0.0008566057791554726
+        },
+        {
+          "center": [
+            59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 252,
+          "max_node_mm": 5.293543381412746e-13,
+          "max_sample_mm": 0.0007057121951916656
+        }
+      ],
+      "planes_mm": {
+        "x=-82": 0.0,
+        "x=82": 0.0,
+        "y=-54": 0.0,
+        "y=54": 0.0,
+        "z=0": 0.0,
+        "z=12": 0.0
+      },
+      "nodes": 16179,
+      "tets": 8965,
+      "quality": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 8965,
+        "min_scaled_jacobian": 0.28886336498480103,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0,
+        "curvature_retry": {
+          "initial_min_scaled_jacobian": -0.04729185059329022,
+          "initial_inverted_element_count": 8,
+          "initial_element_count": 5530,
+          "elements_per_circle": 12,
+          "min_size_mm": 0.75,
+          "target_size_mm": 6,
+          "status": "positive"
+        }
+      },
+      "patch": {}
+    },
+    {
+      "target_mm": 6.5,
+      "walls": [
+        {
+          "center": [
+            0,
+            0
+          ],
+          "radius": 12,
+          "nodes": 132,
+          "max_node_mm": 4.654054919228656e-13,
+          "max_sample_mm": 0.002097503628746722,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.679101716144942e-13,
+          "max_sample_mm": 0.0009576750396522726,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 172,
+          "max_node_mm": 4.725109192804666e-13,
+          "max_sample_mm": 0.0008563814208599752
+        },
+        {
+          "center": [
+            59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 172,
+          "max_node_mm": 5.151434834260726e-13,
+          "max_sample_mm": 0.0008779399948508626
+        }
+      ],
+      "planes_mm": {
+        "x=-82": 0.0,
+        "x=82": 0.0,
+        "y=-54": 0.0,
+        "y=54": 0.0,
+        "z=0": 0.0,
+        "z=12": 0.0
+      },
+      "nodes": 13620,
+      "tets": 7407,
+      "quality": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 7407,
+        "min_scaled_jacobian": 0.34199314576698536,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0,
+        "curvature_retry": {
+          "initial_min_scaled_jacobian": -0.04728565408715446,
+          "initial_inverted_element_count": 8,
+          "initial_element_count": 4681,
+          "elements_per_circle": 12,
+          "min_size_mm": 0.8125,
+          "target_size_mm": 6.5,
+          "status": "positive"
+        }
+      },
+      "patch": {}
+    },
+    {
+      "target_mm": 7,
+      "walls": [
+        {
+          "center": [
+            0,
+            0
+          ],
+          "radius": 12,
+          "nodes": 132,
+          "max_node_mm": 4.654054919228656e-13,
+          "max_sample_mm": 0.002097503628746722,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.679101716144942e-13,
+          "max_sample_mm": 0.0009576750396522726,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.554756737386924e-13,
+          "max_sample_mm": 0.0008254785858134994,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 320,
+          "max_node_mm": 6.679101716144942e-13,
+          "max_sample_mm": 0.0009576750396522726,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 158,
+          "max_node_mm": 4.760636329592671e-13,
+          "max_sample_mm": 0.0009805184352309482
+        },
+        {
+          "center": [
+            59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 162,
+          "max_node_mm": 5.861977570020827e-13,
+          "max_sample_mm": 0.0009919746480129277
+        }
+      ],
+      "planes_mm": {
+        "x=-82": 0.0,
+        "x=82": 0.0,
+        "y=-54": 0.0,
+        "y=54": 0.0,
+        "z=0": 0.0,
+        "z=12": 0.0
+      },
+      "nodes": 12496,
+      "tets": 6750,
+      "quality": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 6750,
+        "min_scaled_jacobian": 0.43097319052626404,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0,
+        "curvature_retry": {
+          "initial_min_scaled_jacobian": -0.047497465059130314,
+          "initial_inverted_element_count": 12,
+          "initial_element_count": 4098,
+          "elements_per_circle": 12,
+          "min_size_mm": 0.875,
+          "target_size_mm": 7,
+          "status": "positive"
+        }
+      },
+      "patch": {}
+    },
+    {
+      "target_mm": 5.25,
+      "walls": [
+        {
+          "center": [
+            0,
+            0
+          ],
+          "radius": 12,
+          "nodes": 230,
+          "max_node_mm": 4.263256414560601e-13,
+          "max_sample_mm": 0.001037576275725982,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 130,
+          "max_node_mm": 6.039613253960852e-13,
+          "max_sample_mm": 0.006037350065591696,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 130,
+          "max_node_mm": 6.039613253960852e-13,
+          "max_sample_mm": 0.006037350065591696,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            -42
+          ],
+          "radius": 5,
+          "nodes": 130,
+          "max_node_mm": 6.039613253960852e-13,
+          "max_sample_mm": 0.006037350065591696,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            70,
+            42
+          ],
+          "radius": 5,
+          "nodes": 130,
+          "max_node_mm": 6.039613253960852e-13,
+          "max_sample_mm": 0.006037350065591696,
+          "binding": "mesh_surface",
+          "exact_set": true
+        },
+        {
+          "center": [
+            -59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 296,
+          "max_node_mm": 6.323830348264892e-13,
+          "max_sample_mm": 0.00047407259601683904
+        },
+        {
+          "center": [
+            59,
+            0
+          ],
+          "radius": 16.5,
+          "nodes": 296,
+          "max_node_mm": 6.323830348264892e-13,
+          "max_sample_mm": 0.0004656640107079113
+        }
+      ],
+      "planes_mm": {
+        "x=-82": 0.0,
+        "x=82": 0.0,
+        "y=-54": 0.0,
+        "y=54": 0.0,
+        "z=0": 0.0,
+        "z=12": 0.0
+      },
+      "nodes": 16728,
+      "tets": 9263,
+      "quality": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 9263,
+        "min_scaled_jacobian": 0.27111612887665787,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0
+      },
+      "patch": {
+        "status": "repaired",
+        "min_scaled_jacobian_before": 0.06459935623416008,
+        "detected_ids": [
+          13263,
+          13264
+        ],
+        "removed_ids": [
+          4717,
+          5749,
+          13263,
+          13264
+        ],
+        "added_ids": [
+          37181,
+          37182,
+          37183,
+          37184,
+          37185,
+          37186,
+          37187,
+          37188
+        ]
+      }
+    }
+  ],
+  "solve": {
+    "target_mm": 7,
+    "peak_mm": 0.053382,
+    "limit_mm": 0.1,
+    "loads_N": [
+      0.0,
+      -100.00000000828007,
+      -99.99999999757001,
+      -200.00000016630003,
+      -200.00000004620009
+    ],
+    "moment_Nmm": [
+      -0.0010909580637132876,
+      14000.006873279139,
+      0.0
+    ]
+  }
+}

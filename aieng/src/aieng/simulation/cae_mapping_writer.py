@@ -54,6 +54,7 @@ _UNBOUND_STATUSES = {"unmapped", "unresolved"}
 _ROLE_TO_TYPE = {
     "fixed_support": "boundary_condition_target",
     "load_application": "load_target",
+    "analysis_region": "analysis_region",
 }
 #: Emitted by a legacy writer that used `confidence` to record provenance. It is
 #: a method, not a confidence, so it moves.

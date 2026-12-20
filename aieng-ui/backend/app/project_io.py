@@ -204,17 +204,20 @@ def write_json_artifact_to_package(
     overwrite: bool = True,
     indent: int | None = 2,
     sort_keys: bool = True,
+    result_resource: str | None = None,
 ) -> dict[str, Any]:
     """Write a JSON artifact into an existing `.aieng` package ZIP atomically.
 
     Mirrors :func:`write_artifact_to_package` but accepts an in-memory dict/list
-    instead of a source file path.
+    instead of a source file path. Optionally publish the path under
+    manifest.resources.results[result_resource] in the same replacement.
     """
     path = Path(package_path)
     if path.suffix != ".aieng":
         raise ValueError("package path must end with .aieng")
 
-    payload = json.dumps(data, indent=indent, sort_keys=sort_keys, default=str).encode("utf-8")
+    payload = json.dumps(data, indent=indent, sort_keys=sort_keys, default=str,
+                         allow_nan=result_resource is None).encode("utf-8")
 
     with zipfile.ZipFile(path, mode="r") as package:
         names = set(package.namelist())
@@ -225,6 +228,11 @@ def write_json_artifact_to_package(
                 f"{artifact_path} already exists in package; use overwrite=True to replace"
             )
         manifest = json.loads(package.read("manifest.json"))
+        if result_resource is not None:
+            results = manifest.setdefault("resources", {}).setdefault("results", {})
+            if not isinstance(results, dict):
+                raise ValueError("manifest resources.results must be an object")
+            results[result_resource] = artifact_path
         existing_members: list[tuple[zipfile.ZipInfo, bytes]] = []
         seen: set[str] = set()
         for info in package.infolist():
@@ -245,7 +253,7 @@ def write_json_artifact_to_package(
                 out_package.writestr(info, data_bytes)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(artifact_path, payload)
-        shutil.move(str(temp_path), path)
+        temp_path.replace(path)  # shutil.move may fall back to a non-atomic copy on Windows
     finally:
         if temp_path.exists():
             temp_path.unlink()

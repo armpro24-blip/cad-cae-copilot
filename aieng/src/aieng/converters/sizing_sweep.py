@@ -49,7 +49,7 @@ STATUS_UNRELIABLE_MESH = "unreliable_mesh"
 # Evaluator fields carried through ranking unchanged (diagnostics, not scores).
 _PASSTHROUGH_KEYS = (
     "parameters", "likely_cause", "suggested_retry", "mesh_accuracy", "solve_status",
-    "solver_diagnosis", "origin", "solver_retry",
+    "solver_diagnosis", "origin", "solver_retry", "cnc_access",
 )
 
 

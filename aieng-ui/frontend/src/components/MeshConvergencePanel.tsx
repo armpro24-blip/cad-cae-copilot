@@ -37,9 +37,12 @@ const VERDICT_CLASS: Record<string, string> = {
 export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePanelProps) {
   const rows = useMemo(() => (report ? meshConvergenceRows(report) : []), [report]);
   const refineDraft = useMemo(() => (report ? meshConvergenceRefineDraft(report) : null), [report]);
-  const allConverged = report?.overall_verdict === "converged";
+  const stress = report?.stress_diagnosis;
+  const regions = Object.entries(report?.region_strength?.regions ?? {});
+  const allConverged = report?.overall_verdict === "converged" && !stress?.withhold_reinforcement;
 
-  if (!isMeshConvergenceReportMeaningful(report)) return null;
+  if (!report || !isMeshConvergenceReportMeaningful(report)) return null;
+  const autoOrder = report.auto_order === true;
 
   return (
     <PanelShell
@@ -48,10 +51,51 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
       icon={<Grid3x3 className="h-4 w-4" aria-hidden="true" />}
       status={
         <span className={allConverged ? "mesh-convergence-ok" : "mesh-convergence-caution"}>
-          {meshConvergenceSummary(report!)}
+          {meshConvergenceSummary(report)}
         </span>
       }
     >
+      {stress && (
+        <div className="mesh-convergence-foot">
+          <strong>{stress.classification === "suspected_singularity"
+            ? "Possible stress singularity"
+            : stress.classification === "resolved_hotspot"
+              ? "Resolved stress concentration"
+              : "Inconclusive stress peak"}</strong>
+          <div>{stress.reason}</div>
+          <div>{stress.guidance}</div>
+        </div>
+      )}
+      {report.region_strength && (
+        <div className="mesh-convergence-foot">
+          <strong>Mapped regions</strong>
+          {report.region_strength.allowable_stress_mpa != null && (
+            <div>Allowable: {report.region_strength.allowable_stress_mpa.toPrecision(4)} MPa</div>
+          )}
+          {!regions.length && <div>{report.region_strength.reasons?.join(" ")}</div>}
+          {regions.map(([id, region]) => (
+            <div key={id}>
+              {id}: {region.action === "reinforce" ? "Review reinforcement"
+                : region.action === "reduce_candidate" ? "Consider mass reduction" : "Hold"}
+              {region.lower_mpa != null && region.upper_mpa != null &&
+                ` · ${region.lower_mpa.toPrecision(4)} to ${region.upper_mpa.toPrecision(4)} MPa`}
+              {region.reasons?.length ? ` · ${region.reasons.join(" ")}` : null}
+            </div>
+          ))}
+          <div>Recheck every proposed change by simulation.</div>
+        </div>
+      )}
+      {autoOrder && (
+        <div className="mesh-convergence-foot">
+          {report.initial_order && (
+            <div>Initial elements: {report.initial_order.element_order === 2 ? "quadratic" : "linear"}. {report.initial_order.reason}</div>
+          )}
+          {report.solves?.length ? (
+            <div>Element orders tried: {report.solves.map((solve) => solve.element_order).join(" → ")}</div>
+          ) : null}
+          <div>{report.next_step}</div>
+        </div>
+      )}
       {refineDraft && !allConverged ? (
         <div className="insp-panel-actions">
           <button
@@ -77,7 +121,7 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
                   GCI fine % <InfoTip text={glossaryText("gci")} label="What is GCI?" />
                 </span>
               </th>
-              <th>Order</th>
+              <th>{autoOrder ? "Apparent order" : "Order"}</th>
               <th>Extrapolated</th>
               <th>Change %</th>
               <th>Grids</th>

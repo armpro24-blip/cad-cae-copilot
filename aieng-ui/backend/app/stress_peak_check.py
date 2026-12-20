@@ -29,17 +29,27 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
     a plate is an edge of the result. A fillet meets its faces tangentially and
     a hole rim is convex: neither is returned.
     """
+    return concave_edge_evidence(step_path, spacing_mm)[0]
+
+
+def concave_edge_evidence(step_path: str | Path, spacing_mm: float,
+                          location: list[float] | None = None, within_mm: float = 0) -> tuple[list[Point], dict]:
+    """Return samples and, when unique, the nearby straight edge's canonical endpoints."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     from OCP.BRepOffset import BRepOffset_Analyse
     from OCP.ChFiDS import ChFiDS_Concave
     from OCP.GCPnts import GCPnts_AbscissaPoint
+    from OCP.GeomAbs import GeomAbs_Line
+    from OCP.gp import gp_Pnt
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_Reader
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
-    from OCP.TopTools import TopTools_ListOfShape
+    from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
 
     reader = STEPControl_Reader()
     if reader.ReadFile(str(step_path)) != IFSelect_RetDone:
@@ -67,15 +77,18 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
 
     analysis = BRepOffset_Analyse(shape, 0.01)  # radians: below this an edge is tangent
     samples: list[Point] = []
-    seen: set[int] = set()
+    seen = TopTools_IndexedMapOfShape()
+    vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(*location)).Vertex() if location is not None else None
+    nearby = []
     explorer = TopExp_Explorer(shape, TopAbs_EDGE)
     while explorer.More():
         edge = TopoDS.Edge_s(explorer.Current())
         explorer.Next()
-        if hash(edge) in seen:  # each edge is visited once per adjacent face
+        if seen.Contains(edge):  # each edge is visited once per adjacent face
             continue
-        seen.add(hash(edge))
-        if not any(interval.Type() == ChFiDS_Concave for interval in analysis.Type(edge)):
+        seen.Add(edge)
+        intervals = list(analysis.Type(edge))
+        if not any(interval.Type() == ChFiDS_Concave for interval in intervals):
             continue
         curve = BRepAdaptor_Curve(edge)
         first, last = curve.FirstParameter(), curve.LastParameter()
@@ -84,7 +97,22 @@ def concave_edge_samples(step_path: str | Path, spacing_mm: float) -> list[Point
         for i in range(count):
             p = curve.Value(first + (last - first) * i / (count - 1))
             samples.append((p.X(), p.Y(), p.Z()))
-    return samples
+        if vertex is not None:
+            # Include curved and mixed edges as competitors, never as straight witnesses.
+            distance = BRepExtrema_DistShapeShape(vertex, edge)
+            if not distance.IsDone() or not math.isfinite(distance.Value()):
+                nearby.append(None)
+            elif distance.Value() <= within_mm:
+                segment = None
+                if (curve.GetType() == GeomAbs_Line and length > 0
+                        and all(interval.Type() == ChFiDS_Concave for interval in intervals)):
+                    # Sampling counts vary by mesh. Read both actual trim parameters
+                    # so interpolation roundoff cannot change the identity.
+                    segment = sorted(list(curve.Value(t).Coord()) for t in (first, last))
+                nearby.append((segment, distance.Value()))
+    if len(nearby) == 1 and nearby[0] and nearby[0][0]:
+        return samples, {"concave_segment_mm": nearby[0][0], "edge_distance_mm": nearby[0][1]}
+    return samples, {"ambiguous_edge": True} if len(nearby) > 1 or None in nearby else {}
 
 
 def fully_fixed_restraints(restraint_dofs: dict[str, Any], bindings: dict[str, Any] | None,
@@ -200,8 +228,8 @@ def judge_stress_peak(
             causes.append("concave_edge")
             notes.append(
                 f"it sits {distance:.2f} mm from a sharp concave edge (a re-entrant corner, "
-                f"within one {element_size_mm:g} mm element), where linear-elastic stress has no "
-                "finite value; a fillet there would make it converge"
+                f"within one {element_size_mm:g} mm element), where the idealized corner can "
+                "produce a singular stress. Check the actual radius and the trend across meshes"
             )
     if restraint_id:
         causes.append("restrained_face")
@@ -234,8 +262,8 @@ def judge_stress_peak(
             ("the sharp edges", concave_samples is None),
             ("the fixed faces of the run that produced it", not restraints_examined)) if missing)
         verdict["note"] = (f"{unexamined[0].upper()}{unexamined[1:]} could not be examined, so whether "
-                           "this peak is a singularity is unknown; cae.mesh_convergence answers it.")
+                           "this peak is a singularity is unknown; inspect the setup and use cae.mesh_convergence.")
     else:
-        verdict["note"] = ("No sharp concave edge or fixed face at this peak, so it can converge; "
-                           "only cae.mesh_convergence establishes that it has.")
+        verdict["note"] = ("No sharp concave edge or fixed face at this peak. "
+                           "Check its location and trend with cae.mesh_convergence before using it.")
     return verdict

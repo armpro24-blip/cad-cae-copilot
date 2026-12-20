@@ -269,6 +269,28 @@ def test_feature_graph_excludes_adjacency_free_fillets_from_hole_pattern() -> No
     assert {"face_hole_1", "face_hole_2"} <= hole_faces
 
 
+def test_feature_graph_keeps_bore_not_equal_radius_integral_boss() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import _execute_build123d_code, _topology_to_feature_graph
+
+    code = """
+plate = Box(60, 30, 4)
+boss = Pos(-20, 0, 3) * Cylinder(3, 6)
+bore = Pos(20, 0, 0) * Cylinder(3, 10)
+result = Rot(3, 2, 0) * ((plate + boss) - bore)
+"""
+    _, _, _, topo, _ = _execute_build123d_code(code, timeout=60)
+    graph = _topology_to_feature_graph(topo, model_kind="mechanical")
+    holes = [f for f in graph["features"] if f["type"] in {"mounting_hole", "mounting_hole_pattern", "bore"}]
+    assert len(holes) == 1
+    cylinders = [e for e in topo["entities"] if e.get("surface_type") == "cylinder"]
+    boss, bore = sorted(cylinders, key=lambda e: e["center"][0])
+    assert holes[0]["geometry_refs"]["faces"] == [bore["id"]]
+    assert holes[0]["type"] == "mounting_hole" and holes[0]["parameters"]["count"] == 1
+    assert boss["cylinder_facing"] == "outward"
+    assert bore["cylinder_facing"] == "inward"
+
+
 def test_boss_outer_cylinders_are_not_classified_as_mounting_holes() -> None:
     """A boss/pin/shaft is a CONVEX cylinder whose body IS that cylinder (the body's
     cross-section perpendicular to the axis ~ the diameter). Its outer face must not be
@@ -2218,8 +2240,9 @@ def test_design_review_surfaces_modeling_fidelity_for_crude_build(tmp_path: Path
     assert rev["summary"]["modeling_fidelity"]["level"] in {"crude", "basic"}
     assert rev["fidelity"]["findings"]
     assert "fidelity" in rev["recommendation"].lower()
-    # fidelity is a separate axis: a bare box still passes the DfM critique
-    assert rev["critique_verdict"] in {"passes", "passes_with_notes", "passes_with_warnings"}
+    # Fidelity is separate: the bare block did not trigger an engineering audit.
+    assert rev["critique_verdict"] == rev["verdict"] == "skipped"
+    assert "audit skipped" in rev["recommendation"]
 
 
 def test_build_response_flags_literal_dimensions_as_not_editable(tmp_path: Path) -> None:
@@ -2615,6 +2638,32 @@ def test_diff_critique_clean_when_unchanged() -> None:
     assert diff["verdict"] == "clean"
     assert diff["delta"] == {"high": 0, "medium": 0, "low": 0}
     assert diff["introduced"] == []
+
+
+@pytest.mark.parametrize("missing_before", [True, False])
+@pytest.mark.parametrize("cause", ["no_solids", "exception"])
+def test_diff_critique_skips_one_unavailable_side(monkeypatch, missing_before, cause) -> None:
+    from app import cad_generation as cg
+
+    unavailable = {"entities": []}
+    if cause == "exception":
+        unavailable = _CLOSE_TWO_PART
+        critique = cg.critique_geometry
+
+        def fail_one(topo, *args, **kwargs):
+            if topo is unavailable:
+                raise ValueError("unavailable")
+            return critique(topo, *args, **kwargs)
+
+        monkeypatch.setattr(cg, "critique_geometry", fail_one)
+
+    before, after = (unavailable, _FAR_TWO_PART) if missing_before else (_FAR_TWO_PART, unavailable)
+    diff = cg._diff_critique(before, {}, after, {})
+    assert diff["verdict"] == "skipped"
+    assert diff["before_counts" if missing_before else "after_counts"] == {}
+    assert diff["after_counts" if missing_before else "before_counts"]["high"] > 0
+    assert not diff["delta"] and not diff["introduced"]
+    assert diff["introduced_count"] == diff["resolved_count"] == 0
 
 
 def test_diff_critique_skipped_without_solids() -> None:
@@ -3531,6 +3580,36 @@ def test_bind_finding_to_parameter_no_index_or_no_overlap_is_none() -> None:
     assert cg._bind_finding_to_parameter({"feature": "wall", "rule": "x"}, None) is None
     index = [_param_entry("BOLT_CIRCLE_DIA", {"bolt", "circle", "dia"})]
     assert cg._bind_finding_to_parameter({"feature": "rib_main", "rule": "min_wall_thickness"}, index) is None
+
+
+@pytest.mark.parametrize(("offset", "severity", "verdict"), [
+    (20, "medium", "skipped"),
+    (2, "high", "fails_audit"),
+])
+def test_design_review_keeps_structural_findings_without_audit(
+    tmp_path: Path, offset: int, severity: str, verdict: str,
+) -> None:
+    from app.cad_generation import design_review
+    from app.main import project_dir, save_project
+    from app.project_io import get_project
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "review-coverage")
+    project = get_project(settings, pid)
+    topo = _topo_from([
+        ("arm_L", [0, 0, 0, 10, 10, 10]),
+        ("block", [offset, 0, 0, offset + 10, 10, 10]),
+    ])
+    pkg = project_dir(settings, pid) / "coverage.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps(topo))
+    project["aieng_file"] = pkg.name
+    save_project(settings, project)
+
+    review = design_review(settings, pid, {})
+    assert review["critique_verdict"] == "skipped"
+    assert review["verdict"] == verdict
+    assert review["summary"]["by_severity"][severity] > 0
 
 
 def test_design_review_merges_critique_and_respects_detail(tmp_path: Path) -> None:

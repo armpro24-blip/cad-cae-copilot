@@ -49,4 +49,63 @@ describe("MeshConvergencePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finer mesh" }));
     expect(onUseInChat).toHaveBeenCalledWith("/simulate mesh_size_mm=0.125");
   });
+
+  it.each(["not_converged", "indeterminate"])("shows automatic order guidance for %s", (verdict) => {
+    const report: MeshConvergenceReport = {
+      ...makeReport(verdict),
+      auto_order: true,
+      initial_order: { element_order: 1, reason: "Direct axial loading." },
+      solves: [
+        { size: 1, element_order: 1 },
+        { size: 0.5, element_order: 1 },
+        { size: 0.5, element_order: 2 },
+      ],
+      next_step: "Review the solver budget.",
+    };
+    render(<MeshConvergencePanel report={report} onUseInChat={vi.fn()} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText("Element orders tried: 1 → 1 → 2")).toBeTruthy();
+    expect(screen.getByText("Initial elements: linear. Direct axial loading.")).toBeTruthy();
+    expect(screen.getByText("Apparent order")).toBeTruthy();
+    expect(screen.getByText(report.next_step!)).toBeTruthy();
+    expect(screen.queryByText(/finer mesh/i)).toBeNull();
+  });
+
+  it("separates candidate edits from protected regions", () => {
+    const report: MeshConvergenceReport = {
+      ...makeReport(),
+      region_strength: { regions: {
+        web: { action: "reduce_candidate" },
+        flange: { action: "hold", reasons: ["Protected interface"] },
+      } },
+    };
+    render(<MeshConvergencePanel report={report} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText("web: Consider mass reduction")).toBeTruthy();
+    expect(screen.getByText(/flange: Hold.*Protected interface/)).toBeTruthy();
+  });
+
+  it("shows a stress hold instead of recommending blind refinement", () => {
+    const report: MeshConvergenceReport = {
+      ...makeReport("not_converged"),
+      stress_diagnosis: {
+        classification: "suspected_singularity",
+        reason: "Peak rises at the same sharp corner.",
+        guidance: "Review the corner before adding material.",
+        withhold_reinforcement: true,
+      },
+    };
+    render(<MeshConvergencePanel report={report} onUseInChat={vi.fn()} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText("Possible stress singularity")).toBeTruthy();
+    expect(screen.getByText(report.stress_diagnosis!.guidance)).toBeTruthy();
+    expect(screen.queryByText(/finer mesh/i)).toBeNull();
+  });
+
+  it("shows automatic guidance even without successful solves", () => {
+    const report = { auto_order: true, solved_count: 0, overall_verdict: "no_solves", next_step: "Check setup." };
+    render(<MeshConvergencePanel report={report} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText(report.next_step)).toBeTruthy();
+  });
 });

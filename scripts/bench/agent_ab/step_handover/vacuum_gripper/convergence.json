@@ -1,0 +1,69 @@
+{
+  "verified": true,
+  "reason": "verified",
+  "levels": [
+    {
+      "mesh_size_mm": 7,
+      "element_count": 6750,
+      "metrics": {
+        "max_displacement": 0.053382
+      }
+    },
+    {
+      "mesh_size_mm": 4.0,
+      "element_count": 22071,
+      "metrics": {
+        "max_displacement": 0.05393
+      }
+    },
+    {
+      "mesh_size_mm": 2.485485646489315,
+      "element_count": 61704,
+      "metrics": {
+        "max_displacement": 0.054048
+      }
+    }
+  ],
+  "metrics": {
+    "max_displacement": {
+      "verdict": "converged",
+      "gci_fine_percent": 0.1058,
+      "asymptotic_range": true,
+      "finest": 0.054048,
+      "upper_bound": 0.054105182784,
+      "limit": 0.1,
+      "verified": true
+    }
+  },
+  "extra_solves": 2,
+  "attempts": [
+    {
+      "requested_mm": 4.0,
+      "status": "success",
+      "elements": 22071,
+      "metrics": {
+        "max_von_mises_stress": 17.8006,
+        "max_displacement": 0.05393
+      },
+      "error": null
+    },
+    {
+      "requested_mm": 2.775566041826669,
+      "status": "insufficient_refinement",
+      "elements": 47438,
+      "metrics": {},
+      "error": "Refinement ratio 1.290530045399486 is below 1.3"
+    },
+    {
+      "requested_mm": 2.485485646489315,
+      "status": "success",
+      "elements": 61704,
+      "metrics": {
+        "max_von_mises_stress": 22.6778,
+        "max_displacement": 0.054048
+      },
+      "error": null
+    }
+  ],
+  "baseline": "fidelity.json"
+}

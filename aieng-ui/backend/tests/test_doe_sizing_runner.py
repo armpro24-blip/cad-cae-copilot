@@ -189,6 +189,208 @@ def test_doe_missing_constant_is_an_error_not_the_baseline_value(monkeypatch, tm
     assert "RIB_THICKNESS" in out["error"]
 
 
+@pytest.fixture
+def marginal_mesh(monkeypatch, tmp_path):
+    """Run the batch path with a marginal Gmsh element and no real FEA."""
+    import sys
+    import zipfile
+    import numpy as np
+    from unittest.mock import Mock
+
+    from app import local_tet_patch, simulation_runner as sr
+
+    pkg = tmp_path / "proj.aieng"
+    _make_minimal_pkg(pkg)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("geometry/source.py", "WALL_THICKNESS = 2.5\nRIB_THICKNESS = 1.5\n")
+        zf.writestr("geometry/model.step", b"fixture")
+        zf.writestr("simulation/setup.yaml", "material_name: fixture")
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            {"id": name, "type": "face", "bounding_box": [x, 0, 0, x, 1, 1]}
+            for name, x in [("fixed", 0), ("force", 2)]
+        ]}))
+        zf.writestr("simulation/cae_mapping.json", json.dumps({"mappings": [
+            {"cae_entity": name, "face_ids": [name]} for name in ("fixed", "force")
+        ]}))
+    monkeypatch.setattr(sr, "normalize_cae_bindings", lambda path: None)
+    monkeypatch.setattr(sr, "validate_cae_topology_references", lambda path: {"valid": True})
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    gmsh = Mock()
+    gmsh.model.occ.getEntities.return_value = [(3, 1)]
+    gmsh.model.getEntities.side_effect = lambda dim: [(3, 1)] if dim == 3 else []
+    mesh = gmsh.model.mesh
+    mesh.getElements.return_value = ([11], [[42]], [list(range(1, 11))])
+    mesh.getElementQualities.return_value = [0.09999999]
+    coords = [(0, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1),
+              (1, 0, 0), (1.5, .5, 0), (.5, .5, 0),
+              (.5, 0, .5), (1.5, 0, .5), (1, .5, .5)]
+    mesh.getNodes.return_value = (list(range(1, 11)), np.array(coords).ravel(), [])
+    repair = Mock(return_value={"status": "unresolved", "detected_ids": [42]})
+    monkeypatch.setattr(local_tet_patch, "reconstruct", repair)
+    monkeypatch.setitem(sys.modules, "gmsh", gmsh)
+
+    def export(path):
+        nodes = list(coords)
+        elements = "42,1,2,3,4,5,6,7,8,9,10\n"
+        if repair.called:
+            # Split edge 1-2 at node 5. New midsides 11 and 12 lie in the
+            # binding bands and on free facets, but must not enter the sets.
+            nodes.extend([(.5, 0, 0), (1.5, 0, 0), (1, .5, 0), (1, 0, .5)])
+            elements = ("43,1,5,3,4,11,13,7,8,14,10\n"
+                        "44,5,2,3,4,12,6,13,14,9,10\n")
+        rows = "".join(f"{i},{x},{y},{z}\n" for i, (x, y, z) in enumerate(nodes, 1))
+        Path(path).write_text("*NODE\n" + rows + "*ELEMENT,TYPE=C3D10\n" + elements)
+
+    gmsh.write.side_effect = export
+    deck = Mock(return_value=("fixture", 1, 1, []))
+    solver = Mock(return_value=(0, "", tmp_path / "unused.frd", None))
+    monkeypatch.setattr(sr, "_build_core_solver_deck_from_mesh", deck)
+    monkeypatch.setattr(sr, "_run_calculix_with_crash_retry", solver)
+    monkeypatch.setattr(sr, "_extract_metrics", lambda path: {})
+    return pkg, gmsh, repair, deck, solver
+
+
+def test_sizing_patch_scope_and_fallback(marginal_mesh):
+    from app import simulation_runner as sr
+    from app.mesh_convergence_runner import make_default_evaluate_size
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    assert make_default_evaluate_size(pkg, timeout=1)(2)["solver_executed"]
+    original = deck.call_args.args[2]
+    assert original == {"fixed": [1, 7, 8], "force": [2, 6, 9]}
+    mesh = gmsh.model.mesh
+    mesh.getElementQualities.return_value = [0.1]
+    assert sr.solve_package_static(pkg, repair_marginal_tets=True)["solver_executed"]
+    repair.assert_not_called()
+    mesh.getNodes.assert_not_called()
+    mesh.getElementQualities.return_value = [0.05]
+    repair.return_value = {"status": "repaired", "removed_ids": [42], "added_ids": [43, 44]}
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    assert result["solver_executed"] and result["node_count"] == 14
+    assert result["element_count"] == 2 and result["element_order"] == 2
+    assert deck.call_args.args[2] == original
+    assert result["mesh_accuracy"]["local_tet_patch"]["added_ids"] == [43, 44]
+    assert solver.call_count == 3
+
+
+def test_inversion_refusal_precedes_patch(marginal_mesh):
+    from app import simulation_runner as sr
+
+    pkg, gmsh, repair, _, solver = marginal_mesh
+    mesh = gmsh.model.mesh
+    mesh.getElementQualities.return_value = [0.0]
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    assert result["status"] == "inverted_elements"
+    assert result["mesh_accuracy"]["jacobian"]["curvature_retry"]["status"] == "inverted"
+    assert mesh.generate.call_count == 2
+    mesh.setNode.assert_not_called()
+    repair.assert_not_called()
+    gmsh.write.assert_not_called()
+    solver.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["nonfinite", "missing", "partial", "band", "legacy"])
+def test_retry_refuses_invalid_candidate_before_solver(marginal_mesh, reason):
+    import zipfile
+    from app import simulation_runner as sr
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    mesh = gmsh.model.mesh
+    retry_quality = {"nonfinite": [float("nan")], "missing": []}.get(reason, [0.5])
+    mesh.getElementQualities.side_effect = [[-1e-10], retry_quality]
+    if reason == "partial":
+        gmsh.model.getEntities.side_effect = lambda dim: [(3, 1), (3, 2)] if dim == 3 else []
+        original = mesh.getElements.return_value
+        mesh.getElements.side_effect = lambda dim, tag=None: (
+            ([], [], []) if tag == 2 and mesh.generate.call_count == 2 else original
+        )
+    if reason == "legacy":
+        with zipfile.ZipFile(pkg, "a") as zf:
+            zf.writestr(sr._PARSED_LOADS_PATH, json.dumps({"loads": [{"element_ids": [42]}]}))
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    retry = result["mesh_accuracy"]["jacobian"]["curvature_retry"]
+    assert retry["initial_min_scaled_jacobian"] == -1e-10
+    assert not result["solver_executed"] and mesh.generate.call_count == 2
+    if reason in ("legacy", "band"):
+        assert retry["status"] == "positive"
+        assert ("element IDs" if reason == "legacy" else "CAD binding") in result["error"]
+    else:
+        assert retry["status"] == "failed"
+        assert ("volume 2" if reason == "partial" else "minSJ") in retry["error"]
+        gmsh.write.assert_not_called()
+    deck.assert_not_called()
+    repair.assert_not_called()
+    solver.assert_not_called()
+
+
+def test_patch_refuses_legacy_element_target(marginal_mesh):
+    import zipfile
+    from app import simulation_runner as sr
+
+    pkg, _, repair, _, solver = marginal_mesh
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr(sr._PARSED_LOADS_PATH, json.dumps({"loads": [{"element_ids": [42]}]}))
+    repair.return_value = {"status": "repaired"}
+    result = sr.solve_package_static(pkg, repair_marginal_tets=True)
+    assert not result["solver_executed"] and "element IDs" in result["error"]
+    solver.assert_not_called()
+
+
+@pytest.mark.parametrize("study", ["sweep", "doe"])
+@pytest.mark.parametrize("outcome", ["unresolved_patch", "inverted", "positive"])
+def test_mesh_evidence_and_refusal_in_variants(marginal_mesh, monkeypatch, study, outcome):
+    from app import cad_generation, simulation_runner as sr
+    from app.sizing_sweep_runner import run_sizing_sweep
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    if outcome == "inverted":
+        gmsh.model.mesh.getElementQualities.return_value = [-0.01]
+    if outcome == "positive":
+        from itertools import cycle
+
+        gmsh.model.mesh.getElementQualities.side_effect = cycle([[-0.01], [0.25]])
+        # Binding is tested on real STEP meshes; this fixture has no surface sets.
+        monkeypatch.setattr(sr, "_build_nsets", lambda *a, **kw: {"fixed": [1], "force": [2]})
+        monkeypatch.setattr(sr, "_extract_metrics", lambda path: {})
+    monkeypatch.setattr(project_io, "get_project", lambda settings, pid: {"aieng_file": str(pkg)})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda settings, pid, f: pkg)
+    monkeypatch.setattr(cad_generation, "_execute_build123d_cached", lambda *a, **kw: {
+        "topo": {"entities": [{"type": "solid", "volume": 100}]},
+        "step_bytes": b"", "feature_graph": {},
+    })
+    monkeypatch.setattr(cad_generation, "_write_cad_artifacts", lambda **kw: None)
+    if study == "sweep":
+        report = run_sizing_sweep(None, "p", feature_id="f_wall", parameter_name="thickness",
+                                  values=[2, 3], density=2700)
+    else:
+        report = run_doe_sizing_study(None, "p", density=2700, parameters=[
+            {"featureId": feature, "parameterName": "thickness", "values": [2, 3]}
+            for feature in ("f_wall", "f_rib")
+        ])
+    assert report["status"] == "ok" and report["variants"]
+    for variant in report["variants"]:
+        if outcome == "unresolved_patch":
+            assert variant["mesh_accuracy"]["local_tet_patch"]["detected_ids"] == [42]
+        else:
+            q = variant["mesh_accuracy"]["jacobian"]
+            assert q["curvature_retry"]["status"] == outcome
+            assert q["min_scaled_jacobian"] == (0.25 if outcome == "positive" else -0.01)
+            repair.assert_not_called()
+        if outcome == "positive":
+            assert variant["solver_executed"] and variant["solve_status"] == "success"
+        else:
+            assert variant["status"] == "error" and not variant["solver_executed"]
+    if outcome == "positive":
+        assert solver.call_count == len(report["variants"])
+        return
+    assert report["recommended"] is None
+    if outcome == "unresolved_patch":
+        assert repair.call_count == len(report["variants"])
+    gmsh.write.assert_not_called()
+    deck.assert_not_called()
+    solver.assert_not_called()
+
+
 def _fake_evaluator(expected: dict[tuple[float, float], dict[str, float]]) -> Any:
     def evaluate(point: dict[str, float]) -> dict[str, Any]:
         key = (point["f_wall#thickness"], point["f_rib#thickness"])
@@ -269,3 +471,102 @@ def test_doe_rejects_single_parameter() -> None:
     )
     assert report["status"] == "error"
     assert report["code"] == "bad_input"
+
+
+_ACCESS = {"tool_diameter_mm": 4, "directions": [[0, 0, 2]]}
+
+
+@pytest.mark.parametrize("tool", ["opt.sizing_sweep", "opt.doe_sizing_study"])
+def test_cnc_screen_gates_registered_sizing_tools(tool, monkeypatch, tmp_path: Path) -> None:
+    import zipfile
+
+    from app import cad_generation, cnc_access, runtime, simulation_runner
+    from app.app_factory import create_app
+    from app.config import Settings
+
+    monkeypatch.chdir(tmp_path)
+    create_app(Settings(
+        platform_root=tmp_path / "platform", workspace_root=tmp_path / "workspace",
+        data_root=tmp_path / "data", aieng_root=Path(__file__).resolve().parents[3] / "aieng",
+        sample_step=tmp_path / "sample.step",
+    ))
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["verify_convergence"]["default"] is False
+    assert set(schema["properties"]["cnc_access"]["required"]) == {"tool_diameter_mm", "directions"}
+
+    pkg = tmp_path / "proj.aieng"
+    _make_minimal_pkg(pkg)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("geometry/source.py", "WALL_THICKNESS = 2.5\nRIB_THICKNESS = 1.5\n")
+        zf.writestr("geometry/model.stl", b"baseline")
+    monkeypatch.setattr(project_io, "get_project", lambda *args: {"aieng_file": str(pkg)})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda *args: pkg)
+    solved, applied, screened = [], [], []
+
+    def build(settings, source, **kwargs):
+        wall = float(source.splitlines()[0].split("=")[1])
+        return {"topo": {"entities": [{"type": "solid", "volume": wall}]},
+                "stl_bytes": str(wall).encode() if wall != 2 else None,
+                "step_bytes": b"", "feature_graph": {}}
+
+    def screen(stl, config):
+        wall = float(stl)
+        screened.append((wall, config))
+        status = {1: "blocked", 3: "unknown", 5: "clear", 6: "clear"}.get(wall, "blocked")
+        return {"status": status, "reason": "sample", "limitations": ["sampled"], "evidence": {"wall": wall}}
+
+    def solve(pkg, **kwargs):
+        wall = screened[-1][0]
+        solved.append(wall)
+        return {"solver_executed": True, "metrics": {"max_von_mises_stress": 3000 / wall**2},
+                "mesh_accuracy": {"band": "reliable"}}
+
+    def apply(settings, pid, feature, parameter, value, **kwargs):
+        applied.append(value)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cad_generation, "_execute_build123d_cached", build)
+    monkeypatch.setattr(cad_generation, "_write_cad_artifacts", lambda **kwargs: None)
+    monkeypatch.setattr(cad_generation, "edit_build123d_parameter", apply)
+    monkeypatch.setattr(cnc_access, "screen_cnc_access", screen)
+    monkeypatch.setattr(simulation_runner, "solve_package_static", solve)
+    sweep = tool == "opt.sizing_sweep"
+    wall = {"featureId": "f_wall", "parameterName": "thickness", "values": [1, 2, 3]}
+    rib = {"featureId": "f_rib", "parameterName": "thickness", "values": [1]}
+    args = (dict(wall, refine_boundary=True, apply_winner=True) if sweep else {"parameters": [wall, rib]})
+    args.update(project_id="proj1", stress_limit=100)
+    assert runtime.invoke_tool(tool, dict(args, verify_convergence=True, stress_limit=None))["code"] == "bad_input"
+    assert runtime.invoke_tool(tool, dict(args, cnc_access={}))["code"] == "bad_input"
+    assert not solved and not screened
+
+    args["cnc_access"] = _ACCESS
+    rejected = runtime.invoke_tool(tool, args)
+    assert rejected["recommended"] is None and not rejected["safe_to_apply"]
+    assert not solved and not applied
+    assert screened == [(1, _ACCESS), (3, _ACCESS)]
+    assert [v["cnc_access"]["status"] for v in rejected["variants"]] == ["blocked", "unknown", "unknown"]
+    assert all(not v["solver_executed"] for v in rejected["variants"])
+
+    wall["values"].extend([5, 6])
+    report = runtime.invoke_tool(tool, args)
+    assert solved == [5, 6]
+    assert report["recommended"]["cnc_access"]["status"] == "clear"
+    assert report["recommended"]["cnc_access"]["evidence"] == {"wall": 6}
+    if sweep:
+        refined = next(v for v in report["variants"] if v.get("origin") == "boundary_refinement")
+        assert refined["cnc_access"]["status"] == "blocked" and not refined["solver_executed"]
+        assert applied == [6]
+
+
+def test_screen_cannot_be_bypassed_by_injected_evaluation() -> None:
+    from app.sizing_sweep_runner import run_sizing_sweep
+
+    def unexpected(*args):
+        pytest.fail("screen bypassed")
+
+    sweep = run_sizing_sweep(None, "proj", feature_id="f", parameter_name="t", values=[1],
+                             cnc_access=_ACCESS, evaluate_value=unexpected)
+    doe = run_doe_sizing_study(None, "proj", parameters=[{}, {}], cnc_access=_ACCESS,
+                               evaluate_design_point=unexpected)
+    for result in (sweep, doe):
+        assert result["code"] == "bad_input" and "cnc_access" in result["message"]

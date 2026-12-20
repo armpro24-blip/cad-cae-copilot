@@ -4389,8 +4389,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         """Solve the project's current static geometry at several mesh sizes and report,
         per metric, the apparent order of convergence, the Richardson-extrapolated
         mesh-independent value, and the Grid Convergence Index (ASME V&V-20) with a
-        converged / not-converged verdict. Read-only on the package; runs one solve per
-        mesh size."""
+        converged / not-converged verdict. Save a study report without changing geometry or setup."""
         from ..mesh_convergence_runner import run_mesh_convergence
 
         pid = str(inp.get("project_id") or "").strip()
@@ -4412,11 +4411,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"status": "error", "code": "bad_input",
                     "message": "mesh_sizes must be a non-empty array of element sizes (mm); "
                                "omit it only when a mesh exists, whose size then becomes the finest level"}
+        if inp.get("auto_order") is True:
+            for name in ("safety_factor", "converged_gci_percent", "timeout"):
+                if name in inp and type(inp[name]) not in ((int,) if name == "timeout" else (int, float)):
+                    return {"status": "error", "code": "bad_input", "message": f"Invalid {name}"}
         try:
             report = run_mesh_convergence(
                 active_settings,
                 pid,
                 mesh_sizes=sizes,
+                auto_order=inp.get("auto_order", False),
+                auto_local=inp.get("auto_local", True),
                 metrics=inp.get("metrics"),
                 safety_factor=float(inp.get("safety_factor", 1.25)),
                 converged_gci_percent=float(inp.get("converged_gci_percent", 5.0)),
@@ -4480,6 +4485,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if not step.is_absolute() or step.suffix.lower() not in (".step", ".stp") or not step.is_file():
             return {"status": "error", "code": "bad_input",
                     "message": "step_path must be the absolute path of an existing .step/.stp file."}
+        from ..step_load_cases import analyze_cases, validate_cases
+
+        named = "load_cases" in inp
+        if named == ("load" in inp):
+            return {"status": "error", "code": "bad_input", "message": "Supply exactly one of load or load_cases."}
+        if named:
+            try:
+                validate_cases(inp)
+            except (ValueError, OverflowError) as exc:
+                return {"status": "error", "code": "bad_input", "message": str(exc)}
         project_id = str(inp.get("project_id") or "").strip()
         if not project_id:
             project_id = _rt.invoke_tool("aieng.create_project", {"name": inp.get("name") or step.stem})["id"]
@@ -4526,14 +4541,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "next": ("Repair the OCP / OpenCASCADE runtime in the backend environment, then "
                                  "call cae.analyze_step without project_id.")}
             reused_import = True
-        stages: list[tuple[str, str, dict[str, Any]]] = [
-            *([] if reused_import else [
-                ("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)})]),
-            ("setup", "cae.setup_static", {"project_id": project_id, **{
-                k: inp[k] for k in ("material", "fix", "load", "mesh_size_mm") if k in inp}}),
-            ("analysis", "cae.run_simulation_pipeline", {"project_id": project_id, **{
-                k: inp[k] for k in ("mesh_size_mm",) if k in inp}}),
-        ]
+        stages: list[tuple[str, str, dict[str, Any]]] = []
+        if not reused_import:
+            stages.append(("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)}))
+        pipeline_input = {"project_id": project_id, **{k: inp[k] for k in ("mesh_size_mm",) if k in inp}}
+        setup_input = {**pipeline_input, **{k: inp[k] for k in ("material", "fix", "load") if k in inp}}
+        if not named:
+            stages.append(("setup", "cae.setup_static", setup_input))
+            stages.append(("analysis", "cae.run_simulation_pipeline", pipeline_input))
         results: dict[str, Any] = {}
 
         from ..step_import_summary import imported_summary as _imported_summary
@@ -4577,6 +4592,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return {**out, "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
                         **({"imported": imported} if imported else {}),
                         "next": f"Fix the {stage} input, or continue step by step from {tool}."}
+        if named:
+            package = resolve_project_path(
+                active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
+            return {"tool": "cae.analyze_step", "project_id": project_id, "reused_import": reused_import,
+                    "imported": imported, **analyze_cases(inp, package, setup_input, pipeline_input)}
         setup = results["setup"]
         return {
             **results["analysis"],
@@ -4596,7 +4616,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "[APPROVAL REQUIRED] STEP in, verdict out: analyse an existing part in ONE call. "
             "Give the absolute path of a .step file plus the same engineering words cae.setup_static "
             "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction} or a list "
-            "of them acting together). "
+            "of them acting together). Alternatively replace load with load_cases (independent named "
+            "loads), expected_cases, regions, allowable_mpa and displacement_limit_mm for a regional "
+            "single-mesh screen, never a pass or permission to thin. The project keeps the last setup. "
             "It creates a project (or uses project_id), imports the STEP, binds the setup, meshes with "
             "quadratic tets, solves with CalculiX and returns metrics, the mesh accuracy band, the "
             "stress-peak singularity check, the credibility of the result, what it bound, and `imported`: "
@@ -4617,9 +4639,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "and reports, per metric, the apparent order of convergence, the "
             "Richardson-extrapolated mesh-independent value, and the Grid Convergence Index "
             "(ASME V&V-20 discretization uncertainty) with a converged / not-converged "
-            "verdict + asymptotic-range check. Read-only on the package (mutates nothing); "
-            "runs ONE solver execution per mesh size, so it is approval-gated as one "
-            "operation. The GCI is discretization uncertainty for these metrics on this "
+            "verdict + asymptotic-range check. Saves a report in the package. "
+            "Unresolved stress may trigger up to two local solves within the six-solve budget. "
+            "Set auto_local=false to use only requested sizes. Check local_probe and stress_diagnosis before suggesting "
+            "reinforcement. Check region_strength for mapped face margins and proposed actions. "
+            "Re-solve every changed design. "
+            "Set auto_order=true for displacement alone: choose the first "
+            "order from geometry, loading and cost, then refine, stop or switch from "
+            "linear to quadratic. The report explains the choice. Up to six solves "
+            "total. The GCI is discretization uncertainty for these metrics on this "
             "geometry only — not model validity or certification."
         ),
         input_schema=_schema("cae.mesh_convergence"),

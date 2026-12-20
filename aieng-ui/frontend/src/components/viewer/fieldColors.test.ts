@@ -118,6 +118,16 @@ describe("applyFieldColors with legend controls", () => {
   ];
   const values = [0, 100];
 
+  it("colours separate placements of shared model-frame geometry independently", () => {
+    const first = makeMeshWithVertices([[0, 0, 0]]);
+    const second = first.clone();
+    second.position.x = 1;
+    const root = new THREE.Group().add(first, second);
+    applyFieldColors(root, values, nodeCoords, 0, 100, "grayscale");
+    expect(first.geometry.attributes.color.getX(0)).toBe(0);
+    expect(second.geometry.attributes.color.getX(0)).toBe(1);
+  });
+
   it("masks values below the threshold with the default mask colour", () => {
     const mesh = makeMeshWithVertices([
       [0, 0, 0],

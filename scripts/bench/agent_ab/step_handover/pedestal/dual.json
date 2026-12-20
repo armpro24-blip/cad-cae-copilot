@@ -1,0 +1,182 @@
+{
+  "gmsh": "4.15.2",
+  "mass_g": 312.01876468941845,
+  "handler_X": {
+    "step_path": "dual.step",
+    "material": {
+      "name": "Al",
+      "youngs_modulus_mpa": 69000,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700
+    },
+    "fix": "outermost bottom",
+    "load": {
+      "at": "outermost top",
+      "force_n": 1000,
+      "direction": "+X"
+    },
+    "mesh_size_mm": 3
+  },
+  "step_sha256": "c4eec1bdc9dbeb45420886acc1ad283c13bba5b25595bcae396d93e453094b98",
+  "geometry": {
+    "volume_mm3": 115562.505441,
+    "stock_volume_mm3": 153812.37632,
+    "removal_percent": 24.8679,
+    "check_removal": "PASS one valid solid, one shell, added and protected loss 0 mm3 (tol 1e-6)",
+    "core_z_r_mm": [
+      [
+        10,
+        8.5
+      ],
+      [
+        92,
+        15.5
+      ]
+    ],
+    "vent": "radial at 45 deg, z84, diameter 5 mm",
+    "min_radial_wall_mm": 4.5,
+    "vent_to_core_roof_mm": 5.5
+  },
+  "mesh": {
+    "schema_version": "0.1",
+    "geometry_revision": 0,
+    "generator": "gmsh",
+    "element_type": "C3D10",
+    "element_order": 2,
+    "node_count": 45731,
+    "element_count": 28414,
+    "target_size_mm": 3.0,
+    "size_basis": "given",
+    "min_size_mm": 0.75,
+    "algorithm_3d": "frontal_delaunay",
+    "quality": {
+      "element_count": 28414,
+      "tet_count": 28414,
+      "unsupported_element_count": 0,
+      "unsupported_element_types": [],
+      "thresholds": {
+        "degenerate_volume_ratio": 0.0001,
+        "poor_volume_ratio": 0.02,
+        "poor_aspect_ratio": 10.0
+      },
+      "metric": "tet edge-ratio aspect + normalized volume (heuristic)",
+      "note": "Element-quality heuristic for tetrahedra only; not a Jacobian quality measure and surface-set coverage is not validated.",
+      "verdict": "warning",
+      "degenerate_element_count": 0,
+      "poor_element_count": 1,
+      "broken_element_count": 0,
+      "degenerate_element_ids": [],
+      "poor_element_ids": [
+        35112
+      ],
+      "broken_element_ids": [],
+      "max_aspect_ratio": 4.761,
+      "mean_aspect_ratio": 1.8822,
+      "worst_element_id": 16853,
+      "findings": [
+        {
+          "severity": "warning",
+          "code": "poor_tetrahedra",
+          "count": 1,
+          "element_ids": [
+            35112
+          ],
+          "thresholds": {
+            "poor_volume_ratio": 0.02,
+            "poor_aspect_ratio": 10.0
+          },
+          "max_aspect_ratio": 4.761,
+          "worst_element_id": 16853,
+          "message": "Sliver or high-aspect tetrahedra detected; treat solver results as mesh-sensitive until the mesh is refined or regenerated."
+        }
+      ],
+      "jacobian": {
+        "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+        "element_count": 28414,
+        "min_scaled_jacobian": 0.500842,
+        "inverted_element_count": 0,
+        "straightened_element_count": 0
+      }
+    },
+    "accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "band": null,
+      "reliable_for_bending": null,
+      "measured_on": "not_determined",
+      "governing_body": "body_001",
+      "thinnest_extent_mm": null,
+      "elements_through_thinnest": null,
+      "min_elements_required": null,
+      "wall_from_volume_mm": 7.985,
+      "bbox_thinnest_mm": 72.0,
+      "reason": "Cannot judge bending accuracy for body_001: its bounding box is 72 mm across the thin direction, but its volume implies a wall of about 7.99 mm \u2014 the box is the OUTER envelope of a hollow or highly non-convex body, not a wall. At this mesh size that wall would carry roughly 2.7 element(s). Treat the stress as unverified and run cae.mesh_convergence.",
+      "recommended_action": "cae.mesh_convergence"
+    }
+  },
+  "limit_mm": 0.04651564,
+  "method": "Independent single linear static steps, no restart. Y deck byte-identical to handler X except CLOAD direction 1 to 2. Compared loads against degree-four integration of quadratic top face shape functions times surface Jacobian. FRD displacement norm over all nodes.",
+  "limitations": "Single mesh, bending accuracy unverified. X stress peak flagged singular near concave edge. No strength or convergence assessment.",
+  "X": {
+    "step_sha256": "c4eec1bdc9dbeb45420886acc1ad283c13bba5b25595bcae396d93e453094b98",
+    "bottom_nodes_fixed_123": 2273,
+    "top_nodes": 735,
+    "top_triangles": 346,
+    "top_mesh_area_mm2": 1256.6357510426226,
+    "cload_count": 624,
+    "sum_axial_load_N": 1000.0000002608,
+    "min_axial_load_N": -0.0044342841,
+    "max_axial_load_N": 2.4846943,
+    "max_abs_error_vs_uniform_quadratic_traction_N": 4.9861701878484155e-08,
+    "frd_peak_node": 480,
+    "xyz_mm": [
+      -20.0,
+      5.5739917889652e-14,
+      100.0
+    ],
+    "u_mm": [
+      0.0441366,
+      -7.46174e-07,
+      0.0119654
+    ],
+    "norm_mm": 0.04572975242964667,
+    "deck_sha256": "a9c4b48ba8114dbc7033d0feb139795d88ef8e272a5a791ef6e21d7ba190ef95",
+    "frd_sha256": "ef7438979de137ef64de7ffaa074ba4109ea19ce5daeffa2e634f4800368956b",
+    "direction_dof": 1,
+    "solver": "CalculiX 2.23 Job finished",
+    "return_code": 0,
+    "warnings": "NAME=STATIC unrecognized; minimum increment adjusted to 1e-6",
+    "margin_mm": 0.0007858875703533261
+  },
+  "Y": {
+    "step_sha256": "c4eec1bdc9dbeb45420886acc1ad283c13bba5b25595bcae396d93e453094b98",
+    "bottom_nodes_fixed_123": 2273,
+    "top_nodes": 735,
+    "top_triangles": 346,
+    "top_mesh_area_mm2": 1256.6357510426226,
+    "cload_count": 624,
+    "sum_axial_load_N": 1000.0000002608,
+    "min_axial_load_N": -0.0044342841,
+    "max_axial_load_N": 2.4846943,
+    "max_abs_error_vs_uniform_quadratic_traction_N": 4.9861701878484155e-08,
+    "frd_peak_node": 532,
+    "xyz_mm": [
+      -1.8130950300149e-13,
+      -20.0,
+      100.0
+    ],
+    "u_mm": [
+      -8.59181e-07,
+      0.0441119,
+      0.0119587
+    ],
+    "norm_mm": 0.045704159854855576,
+    "deck_sha256": "5e006ea9813936b59c914ddb490f18652b4cf354506a3cc9af5e47157b85afbc",
+    "frd_sha256": "36c544c23a283e7ff7d2af924fe79706d2c42ac2b74555c9270bdcd09fd3ff2b",
+    "direction_dof": 2,
+    "solver": "CalculiX 2.23 Job finished",
+    "return_code": 0,
+    "warnings": "NAME=STATIC unrecognized; minimum increment adjusted to 1e-6",
+    "margin_mm": 0.0008114801451444206
+  }
+}

@@ -37,6 +37,40 @@ def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return schema
 
 
+_VERIFY_CONVERGENCE = {
+    "type": "boolean",
+    "default": False,
+    "description": (
+        "Verify only the screening winner against each supplied stress or displacement "
+        "limit. Requires at least one limit. Up to three additional refinement solves "
+        "(90000 elements per refinement). Withhold recommendation and application "
+        "unless each constrained metric passes the mesh convergence and margin checks."
+    ),
+}
+
+
+_CNC_ACCESS = {
+    "type": ["object", "null"],
+    "description": (
+        "Optional sampled CNC access screen before meshing. Only clear candidates may "
+        "solve or win; clear is not proof of manufacturability. Null disables screening."
+    ),
+    "required": ["tool_diameter_mm", "directions"],
+    "additionalProperties": False,
+    "properties": {
+        "tool_diameter_mm": {"type": "number", "exclusiveMinimum": 0},
+        "directions": {
+            "type": "array", "minItems": 1, "maxItems": 16,
+            "description": "Finite nonzero model-space vectors from surface toward spindle; normalized internally.",
+            "items": {
+                "type": "array", "minItems": 3, "maxItems": 3,
+                "items": {"type": "number"}, "not": {"const": [0, 0, 0]},
+            },
+        },
+    },
+}
+
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # ── agent onboarding ──────────────────────────────────────────────────────
     "aieng.list_projects": {
@@ -207,6 +241,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "auto_local": {
+                "type": "boolean",
+                "default": True,
+                "description": "Allow up to two local solves for unresolved stress within the six-solve budget. Disable to solve only the requested grids in a standard study.",
+            },
+            "auto_order": {
+                "type": "boolean",
+                "default": False,
+                "description": "Displacement only. Use 3 to 6 mesh sizes. Choose the initial tetrahedron order from geometry, loading and cost before solving. Refine, stop or switch once from linear to quadratic. At most 6 solves total and 90000 tetrahedra per solve.",
+            },
             "mesh_sizes": {
                 "type": "array",
                 "items": {"type": "number"},
@@ -215,7 +259,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "metrics": {
                 "type": "array",
                 "items": {"type": "string", "enum": ["max_von_mises_stress", "max_displacement"]},
-                "description": "Metrics to assess (default both).",
+                "description": "Metrics to assess (default both, max_displacement only with auto_order).",
             },
             "safety_factor": {"type": "number", "description": "GCI factor of safety (default 1.25, per ASME V&V-20 for >=3 grids)."},
             "converged_gci_percent": {"type": "number", "description": "Finest-grid GCI threshold (%) for the converged verdict (default 5)."},
@@ -227,8 +271,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "geometry at each mesh size and report, per metric, the apparent order of "
             "convergence, the Richardson-extrapolated mesh-independent value, and the Grid "
             "Convergence Index (ASME V&V-20 discretization uncertainty) with a converged / "
-            "not-converged verdict. Read-only on the package (mutates nothing); runs one "
-            "solver execution per mesh size. The GCI is discretization uncertainty for these "
+            "not-converged verdict. Saves a report in the package. Stress studies may "
+            "compare local peak and surrounding stress changes separately from the global GCI. "
+            "Inspect local_probe, stress_diagnosis and region_strength before suggesting changes. "
+            "Map editable faces with role analysis_region and supply explicit material limits. "
+            "The GCI is discretization uncertainty for these "
             "metrics on this geometry only - not model validity or certification."
         ),
     },
@@ -236,6 +283,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "featureId", "parameterName"],
         "properties": {
+            "cnc_access": _CNC_ACCESS,
+            "verify_convergence": _VERIFY_CONVERGENCE,
+            "verify_edits": {
+                "type": "boolean",
+                "default": False,
+                "description": "Review mass-reduction edits against the baseline. Supply density, mesh_size_mm, stress_limit, displacement_limit and cnc_access. Leave apply_winner, verify_convergence and refine_boundary off. Never promotes a design.",
+            },
             "project_id": {"type": "string"},
             "featureId": {"type": "string", "description": "Feature id carrying the editable parameter (from cad.list_editable_parameters / feature_graph)."},
             "parameterName": {"type": "string", "description": "Parameter name on that feature (its UPPER_SNAKE_CASE constant is what gets swept)."},
@@ -273,10 +327,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "additionalProperties": False,
         "description": (
             "[APPROVAL REQUIRED] Parametric sizing sweep: vary ONE editable dimension across values "
-            "or a {min,max,steps/step} range, solve EACH variant with the real static solver "
+            "or a {min,max,steps/step} range, solve eligible variants with the real static solver "
             "(Gmsh + CalculiX), and rank by objective subject to a stress/displacement constraint. "
             "Baseline is never modified unless apply_winner=true, in which case the winning value "
-            "is applied through the approval-gated cad.edit_parameter path. Runs N solver executions."
+            "is applied through the approval-gated cad.edit_parameter path."
         ),
     },
 
@@ -284,6 +338,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "parameters"],
         "properties": {
+            "cnc_access": _CNC_ACCESS,
+            "verify_convergence": _VERIFY_CONVERGENCE,
             "project_id": {"type": "string"},
             "parameters": {
                 "type": "array",
@@ -322,7 +378,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "default": "full_factorial",
                 "description": "Design-point generation strategy. full_factorial enumerates the Cartesian product of each parameter's values (must fit inside budget). lhs draws a Latin hypercube of exactly `budget` points over each parameter's range {min, max} (one point per stratum in every parameter; steps/step unused; an explicit values list is refused for lhs).",
             },
-            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. Each point is one solver run."},
+            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. With verify_convergence, reserve three of 64 runs and screen at most 61 points."},
             "objective": {"type": "string", "enum": ["min_mass", "min_displacement", "min_stress"], "default": "min_mass"},
             "stress_limit": {"type": "number"},
             "safety_factor": {"type": "number", "default": 1.0},
@@ -335,7 +391,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "additionalProperties": False,
         "description": (
             "[APPROVAL REQUIRED] Multi-parameter DOE sizing study: jointly vary 2+ editable "
-            "parameters, solve each design point with the real static solver (Gmsh + CalculiX), "
+            "parameters, solve eligible design points with the real static solver (Gmsh + CalculiX), "
             "and rank by objective subject to stress/displacement constraints. Baseline is never "
             "modified; recommendation is applied through approval-gated cad.edit_parameter. "
             "Budget capped at 64 solver executions."
@@ -2238,10 +2294,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # ── simulation pipeline ──────────────────────────────────────────────────
     "cae.analyze_step": {
         "type": "object",
-        "required": ["step_path", "material", "fix", "load"],
+        "required": ["step_path", "material", "fix"],
         "description": (
             "[APPROVAL REQUIRED] Analyse an existing STEP part in one call: import, static setup "
-            "from engineering words, mesh, CalculiX solve, results."
+            "from engineering words, mesh, CalculiX solve, results. Supply exactly one of load or load_cases."
         ),
         "properties": {
             "step_path": {"type": "string", "description": "Absolute path of the .step/.stp file to analyse."},
@@ -2252,6 +2308,25 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "load": {"type": ["object", "array"], "items": {"type": "object"}, "minItems": 1,
                      "description": ("Where the load acts and how big it is, as in cae.setup_static: "
                                      "{at, force_n, direction}, or a non-empty list of them acting together.")},
+            "load_cases": {
+                "type": "array", "minItems": 1,
+                "description": ("Independent named cases. Each load uses the same object or simultaneous array "
+                                "as load. Requires expected_cases, regions, allowable_mpa and displacement_limit_mm."),
+                "items": {"type": "object", "required": ["name", "load"], "additionalProperties": False,
+                          "properties": {"name": {"type": "string", "minLength": 1},
+                                         "load": {"type": ["object", "array"], "minItems": 1,
+                                                  "items": {"type": "object"}}}},
+            },
+            "expected_cases": {"type": "array", "items": {"type": "string"}, "uniqueItems": True, "minItems": 1,
+                               "description": "All required case names, including any not supplied."},
+            "regions": {"type": "array", "minItems": 1,
+                        "description": "Closed axis-aligned boxes in undeformed STEP coordinates (mm).",
+                        "items": {"type": "object", "required": ["name", "min_mm", "max_mm"],
+                                  "properties": {"name": {"type": "string"},
+                                                 **{k: {"type": "array", "minItems": 3, "maxItems": 3,
+                                                        "items": {"type": "number"}} for k in ("min_mm", "max_mm")}}}},
+            "allowable_mpa": {"type": "number", "exclusiveMinimum": 0, "description": "Allowable von Mises stress."},
+            "displacement_limit_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Displacement magnitude limit."},
             "mesh_size_mm": {"type": "number", "description": "Target element size (mm); default as in cae.run_simulation_pipeline."},
             "name": {"type": "string", "description": "Project name for a new project (default: the STEP file name)."},
             "project_id": {"type": "string", "description": "Import into this existing project instead of creating one."},

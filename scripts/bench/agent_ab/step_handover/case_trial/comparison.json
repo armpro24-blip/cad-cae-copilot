@@ -1,0 +1,212 @@
+{
+  "limits": {
+    "allowable_mpa": 20,
+    "displacement_limit_mm": 0.04
+  },
+  "independent": {
+    "observed": {
+      "X": {
+        "peak_mpa": 16.5204,
+        "displacement_mm": 0.03225,
+        "regions": {
+          "east": {
+            "nodes": 16,
+            "peak_mpa": 13.8254,
+            "displacement_mm": 0.005907
+          },
+          "north": {
+            "nodes": 13,
+            "peak_mpa": 3.388,
+            "displacement_mm": 0.004682
+          }
+        }
+      },
+      "Y": {
+        "peak_mpa": 13.0561,
+        "displacement_mm": 0.025795,
+        "regions": {
+          "east": {
+            "nodes": 16,
+            "peak_mpa": 2.6995,
+            "displacement_mm": 0.003772
+          },
+          "north": {
+            "nodes": 13,
+            "peak_mpa": 10.9629,
+            "displacement_mm": 0.004724
+          }
+        }
+      }
+    },
+    "whole_part": {
+      "allowable_mpa": 20,
+      "displacement_limit_mm": 0.04,
+      "missing_evidence": [],
+      "convergence": "unverified_single_mesh",
+      "verdict": "unverified",
+      "thinning_allowed": false,
+      "governing_case": "X",
+      "governing_metric": "stress",
+      "stress_case": "X",
+      "stress_mpa": 16.520408632505426,
+      "stress_margin_mpa": 3.4795913674945744,
+      "displacement_case": "X",
+      "displacement_mm": 0.032249915122017525,
+      "displacement_margin_mm": 0.007750084877982476
+    },
+    "regions": [
+      {
+        "allowable_mpa": 20,
+        "displacement_limit_mm": 0.04,
+        "missing_evidence": [],
+        "convergence": "unverified_single_mesh",
+        "verdict": "unverified",
+        "thinning_allowed": false,
+        "governing_case": "X",
+        "name": "east",
+        "min_mm": [
+          5,
+          -1.5,
+          8
+        ],
+        "max_mm": [
+          6,
+          1.5,
+          16
+        ],
+        "governing_metric": "stress",
+        "stress_case": "X",
+        "stress_mpa": 13.825391566148182,
+        "stress_margin_mpa": 6.174608433851818,
+        "displacement_case": "X",
+        "displacement_mm": 0.0059068470725720575,
+        "displacement_margin_mm": 0.03409315292742794
+      },
+      {
+        "allowable_mpa": 20,
+        "displacement_limit_mm": 0.04,
+        "missing_evidence": [],
+        "convergence": "unverified_single_mesh",
+        "verdict": "unverified",
+        "thinning_allowed": false,
+        "governing_case": "Y",
+        "name": "north",
+        "min_mm": [
+          -1.5,
+          5,
+          8
+        ],
+        "max_mm": [
+          1.5,
+          6,
+          16
+        ],
+        "governing_metric": "stress",
+        "stress_case": "Y",
+        "stress_mpa": 10.962909944962918,
+        "stress_margin_mpa": 9.037090055037082,
+        "displacement_case": "Y",
+        "displacement_mm": 0.004723536616481041,
+        "displacement_margin_mm": 0.03527646338351896
+      }
+    ],
+    "solve_count": 2,
+    "verdict": "unverified",
+    "thinning_allowed": false
+  },
+  "simultaneous": {
+    "observed": {
+      "XY": {
+        "peak_mpa": 28.7399,
+        "displacement_mm": 0.041913,
+        "regions": {
+          "east": {
+            "nodes": 16,
+            "peak_mpa": 15.6228,
+            "displacement_mm": 0.00731
+          },
+          "north": {
+            "nodes": 13,
+            "peak_mpa": 13.1631,
+            "displacement_mm": 0.006735
+          }
+        }
+      }
+    },
+    "whole_part": {
+      "allowable_mpa": 20,
+      "displacement_limit_mm": 0.04,
+      "missing_evidence": [],
+      "convergence": "unverified_single_mesh",
+      "verdict": "exceeds_limit",
+      "thinning_allowed": false,
+      "governing_case": "XY",
+      "governing_metric": "stress",
+      "stress_case": "XY",
+      "stress_mpa": 28.73985341232535,
+      "stress_margin_mpa": -8.739853412325349,
+      "displacement_case": "XY",
+      "displacement_mm": 0.04191299936654498,
+      "displacement_margin_mm": -0.0019129993665449804
+    },
+    "regions": [
+      {
+        "allowable_mpa": 20,
+        "displacement_limit_mm": 0.04,
+        "missing_evidence": [],
+        "convergence": "unverified_single_mesh",
+        "verdict": "unverified",
+        "thinning_allowed": false,
+        "governing_case": "XY",
+        "name": "east",
+        "min_mm": [
+          5,
+          -1.5,
+          8
+        ],
+        "max_mm": [
+          6,
+          1.5,
+          16
+        ],
+        "governing_metric": "stress",
+        "stress_case": "XY",
+        "stress_mpa": 15.622760828520668,
+        "stress_margin_mpa": 4.3772391714793315,
+        "displacement_case": "XY",
+        "displacement_mm": 0.007310288640710433,
+        "displacement_margin_mm": 0.03268971135928957
+      },
+      {
+        "allowable_mpa": 20,
+        "displacement_limit_mm": 0.04,
+        "missing_evidence": [],
+        "convergence": "unverified_single_mesh",
+        "verdict": "unverified",
+        "thinning_allowed": false,
+        "governing_case": "XY",
+        "name": "north",
+        "min_mm": [
+          -1.5,
+          5,
+          8
+        ],
+        "max_mm": [
+          1.5,
+          6,
+          16
+        ],
+        "governing_metric": "stress",
+        "stress_case": "XY",
+        "stress_mpa": 13.163062835334157,
+        "stress_margin_mpa": 6.836937164665843,
+        "displacement_case": "XY",
+        "displacement_mm": 0.006734918693948725,
+        "displacement_margin_mm": 0.033265081306051276
+      }
+    ],
+    "solve_count": 1,
+    "verdict": "exceeds_limit",
+    "thinning_allowed": false
+  }
+}

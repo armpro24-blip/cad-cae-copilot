@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import pi
 from typing import Any
 
 from aieng import FORMAT_VERSION
@@ -177,6 +178,11 @@ class RuleBasedFeatureRecognizer:
                 face for face in faces
                 if face.get("surface_type") == "cylinder"
                 and isinstance(face.get("radius"), NUMERIC_TYPES)
+                and face.get("cylinder_facing") != "outward"
+                # Short arcs can be concave blends even when the bbox heuristic
+                # misses them. Keep half-cylinder split bores and legacy maps.
+                and (not isinstance(face.get("sweep_radians"), NUMERIC_TYPES)
+                     or face["sweep_radians"] >= pi - 1e-6)
                 and str(face.get("id")) not in excluded
             ],
             key=lambda face: str(face.get("id", "")),

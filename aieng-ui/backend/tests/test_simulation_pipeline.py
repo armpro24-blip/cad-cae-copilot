@@ -607,3 +607,80 @@ def test_mesh_convergence_without_sizes_studies_the_current_mesh(tmp_path: Path,
     else:
         assert seen["sizes"] == expected
         assert result["mesh_sizes_defaulted"] == expected
+
+
+def test_edit_review_reaches_sizing_tool_without_applying(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg = _make_project(settings, "edit-review")
+    original = pkg.read_bytes()
+    tool = "opt.sizing_sweep"
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["verify_edits"]["default"] is False
+    args = dict(project_id=project_id, featureId="rib", parameterName="height", values=[3, 4],
+                mesh_size_mm=2, stress_limit=120, safety_factor=2, displacement_limit=0.1,
+                density=2700, cnc_access={"tool_diameter_mm": 6, "directions": [[0, 0, 1]]})
+    with patch("app.sizing_sweep_runner.run_sizing_sweep", return_value={"status": "ok"}) as sweep:
+        runtime.invoke_tool(tool, args)
+        assert sweep.call_args.kwargs["verify_edits"] is False
+        sweep.return_value = {"status": "ok", "edit_review": {"verified": False, "solve_count": 1}}
+        result = runtime.invoke_tool(tool, {**args, "verify_edits": True})
+        saved = json.loads((pkg.parent / result["review_file"]).read_text(encoding="utf-8"))
+        assert saved["edit_review"] == result["edit_review"]
+        assert pkg.read_bytes() == original
+        assert sweep.call_args.kwargs["verify_edits"] is True
+        assert sweep.call_args.kwargs["apply_winner"] is False
+        assert sweep.call_args.kwargs["cnc_access"] == args["cnc_access"]
+
+
+def test_mesh_convergence_local_budget_option(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, _ = _make_project(settings, "local-budget")
+    tool = "cae.mesh_convergence"
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["auto_local"]["default"] is True
+    args = dict(project_id=project_id, mesh_sizes=[4, 2, 1])
+    with patch("app.mesh_convergence_runner.run_mesh_convergence", return_value={"status": "ok"}) as study:
+        runtime.invoke_tool(tool, args)
+        assert study.call_args.kwargs["auto_local"] is True
+        runtime.invoke_tool(tool, {**args, "auto_local": False})
+        assert study.call_args.kwargs["auto_local"] is False
+
+
+def test_auto_order_tool_uses_one_credible_series(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg = _make_project(settings, "auto-order")
+    tool = "cae.mesh_convergence"
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["auto_order"]["default"] is False
+    args = dict(project_id=project_id, mesh_sizes=[8, 4, 2, 1], auto_order=True)
+    calls = []
+
+    def solve(path, *, element_order, mesh_size_mm, **kwargs):
+        calls.append((element_order, mesh_size_mm))
+        i = [8, 4, 2, 1].index(mesh_size_mm)
+        return dict(status="success", solver_executed=True, mesh_size_mm=mesh_size_mm,
+                    element_order=element_order, element_count=1000 * 8**i,
+                    mesh_accuracy={"band": "reliable"},
+                    metrics={"max_displacement": [6.25, 9.25, 10, 10.1875][i]})
+
+    with patch("app.simulation_runner.solve_package_static", side_effect=solve):
+        for invalid in ({"auto_order": "false"}, {"metrics": ["max_von_mises_stress"]},
+                        {"timeout": 1.5}, {"safety_factor": True}):
+            assert runtime.invoke_tool(tool, {**args, **invalid})["code"] == "bad_input"
+        assert not calls
+        result = runtime.invoke_tool(tool, args)
+    assert calls == [(1, 8), (1, 4), (1, 2)]
+    assert result["overall_verdict"] == "converged"
+    assert set(result["convergence"]) == {"max_displacement"}
+    with zipfile.ZipFile(pkg) as zf:
+        saved = json.loads(zf.read("analysis/mesh_convergence_report.json"))
+    assert saved["solves"] == result["solves"]

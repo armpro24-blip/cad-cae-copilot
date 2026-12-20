@@ -776,9 +776,9 @@ the canonical types from `aieng/src/aieng/schemas/feature_graph.schema.json` —
 `flange` / `interface_face` / `wall` / `cover`. Then call **`cad.critique`** to
 get a deterministic engineering audit: minimum wall thickness (3mm CNC default),
 standard hole sizes, and floating-component detection. Returns a verdict
-(`passes` / `passes_with_notes` / `passes_with_warnings` / `fails_audit`) plus
+(`skipped` / `passes` / `passes_with_notes` / `passes_with_warnings` / `fails_audit`) plus
 structured findings (severity, rule, affected feature, observation, suggested
-fix) and a `fail_first_objections` list of the top blocking issues.
+fix) and a `fail_first_objections` list of the top blocking issues. In auto mode, check `summary.engineering_audit_run`. A skipped audit is not a pass. Re-extract old STEP topology and features to distinguish exterior cylinders from bores. For optional cutter screening during sizing, see the [optimization guide](../../docs/prompt-guide.md#5-optimize-the-size).
 
 ### Example session in Claude Code (incremental, named parts)
 

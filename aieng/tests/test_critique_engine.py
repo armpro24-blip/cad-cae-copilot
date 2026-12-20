@@ -43,8 +43,30 @@ def test_no_engineering_features_in_auto_mode():
     fg = _feature_graph(_named_part("arm_L", "b1"))
     result = critique_geometry(topo, fg, mode="auto")
     assert result["status"] == "ok"
-    assert result["verdict"] == "passes"
+    assert result["verdict"] == "skipped"
     assert result["summary"]["engineering_audit_run"] is False
+
+    geometry = critique_geometry(topo, fg, mode="geometry")
+    assert geometry["verdict"] == "passes"
+    assert geometry["summary"]["engineering_audit_run"] is False
+
+
+def test_auto_passes_clean_engineering_part():
+    topo = _topo(_body("b1", "rib_main", [0, 0, 0, 50, 5, 25]))
+    result = critique_geometry(topo, _feature_graph(_named_part("rib_main", "b1")))
+    assert result["summary"]["engineering_audit_run"] is True
+    assert result["verdict"] == "passes"
+
+
+def test_auto_still_fails_for_floating_parts_without_engineering_labels():
+    topo = _topo(
+        _body("b1", "arm", [0, 0, 0, 10, 10, 10]),
+        _body("b2", "leg", [500, 0, 0, 510, 10, 10]),
+    )
+    result = critique_geometry(topo, _feature_graph())
+    assert result["summary"]["engineering_audit_run"] is False
+    assert result["verdict"] == "fails_audit"
+    assert result["findings"][0]["rule"] == "floating_component"
 
 
 def test_thin_wall_fails_audit():

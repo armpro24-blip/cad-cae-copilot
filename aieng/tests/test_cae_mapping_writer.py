@@ -156,6 +156,13 @@ def test_the_finalized_document_satisfies_the_packaged_schema() -> None:
     for method in (METHOD_POINTER, METHOD_INTENT, METHOD_AI):
         jsonschema.validate(_finalized(method), schema)
 
+    region = finalize_cae_mapping({"mappings": [{
+        "cae_entity": "WEB", "face_ids": ["face_012"],
+        "maps_to": {"feature_id": "web", "role": "analysis_region"},
+    }]}, method=METHOD_POINTER)
+    assert region["mappings"][0]["cae_type"] == "analysis_region"
+    jsonschema.validate(region, schema)
+
 
 def test_partially_mapped_keeps_a_real_confidence() -> None:
     """`partially_mapped` + `confidence: "none"` is rejected by validate.py.

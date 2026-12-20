@@ -1,0 +1,186 @@
+{
+  "summary": {
+    "baseline_g": 209.952,
+    "final_g": 118.86785970355295,
+    "baseline_mm": 0.038106,
+    "final_mm": 0.076429,
+    "solves": 4,
+    "cnc": "clear",
+    "verified": true
+  },
+  "iterations": [
+    {
+      "part": "baseline",
+      "mesh_size_mm": 7,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 2350,
+      "min_scaled_jacobian": 0.9999999999998561,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "end_areas_mm2": [
+        648.0,
+        648.0000000000002
+      ],
+      "force_z_N": -80.00000000000007,
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.038106
+      }
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 7,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 1655,
+      "min_scaled_jacobian": 0.3894928771136482,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "end_areas_mm2": [
+        647.9999999999999,
+        647.9999999999999
+      ],
+      "force_z_N": -80.00000000000007,
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.076132
+      }
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 4.0,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 5057,
+      "min_scaled_jacobian": 0.3974461923596032,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "end_areas_mm2": [
+        648.0000000000002,
+        647.9999999999999
+      ],
+      "force_z_N": -80.00000000000006,
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.076265
+      }
+    },
+    {
+      "part": "final",
+      "mesh_size_mm": 1.895318546843049,
+      "solver_executed": true,
+      "status": "success",
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 39657,
+      "min_scaled_jacobian": 0.8154625683468255,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0,
+      "end_areas_mm2": [
+        647.9999999999997,
+        648.0000000000003
+      ],
+      "force_z_N": -80.00000000000001,
+      "exit_code": 0,
+      "solver_warnings": 0,
+      "metrics": {
+        "max_displacement": 0.076429
+      }
+    }
+  ],
+  "issues": [],
+  "design": "Centered 98 x 20 mm through slot from +Z, R10 ends, 11 mm solid ends. Two 8 mm rails keep full bending depth. No bores specified.",
+  "analysis": "Gmsh C3D10, CalculiX linear static. Al 69000 MPa, nu 0.33, 2700 kg/m3. Fixed x=0; consistent uniform -80 N Z over x=120. Single baseline grid; refine final only for peak displacement.",
+  "screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 6.0,
+      "directions": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0
+        ]
+      ],
+      "tolerance_mm": 0.009000000000000001,
+      "samples": 360,
+      "samples_checked": 360
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "convergence": {
+    "verified": true,
+    "reason": "verified",
+    "levels": [
+      {
+        "mesh_size_mm": 7,
+        "element_count": 1655,
+        "metrics": {
+          "max_displacement": 0.076132
+        }
+      },
+      {
+        "mesh_size_mm": 4.0,
+        "element_count": 5057,
+        "metrics": {
+          "max_displacement": 0.076265
+        }
+      },
+      {
+        "mesh_size_mm": 1.895318546843049,
+        "element_count": 39657,
+        "metrics": {
+          "max_displacement": 0.076429
+        }
+      }
+    ],
+    "metrics": {
+      "max_displacement": {
+        "verdict": "converged",
+        "gci_fine_percent": 0.3815,
+        "asymptotic_range": true,
+        "finest": 0.076429,
+        "upper_bound": 0.076720576635,
+        "limit": 0.1,
+        "verified": true
+      }
+    },
+    "extra_solves": 2
+  }
+}

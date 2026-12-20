@@ -1,0 +1,86 @@
+{
+  "candidate": "first",
+  "rib_start_x_mm": 12,
+  "wing_cut_x_mm": 66,
+  "inside_radius_mm": 7,
+  "stl": {
+    "relative": false,
+    "tolerance": 0.02,
+    "angularTolerance": 0.18
+  },
+  "sha256": {
+    "first.step": "38f292c3780bd42e9174884cea37bb127a1b0b1940f9d2121cc1ce2eeb650611",
+    "first.stl": "05f6cad8405c817562998d8651cdead43f92ffbb63b383351325c12a09c931f4",
+    "builder.py": "9ecfe3bce99fbab20100d546472b60c5fd2529d9662b169e88c552641046c22e",
+    "cnc_access.py": "29ee2df79aaf7bf8d00cbf1a7fd889ab5963c87cc8dbcca063617d13c5e801bb",
+    "final.step": "38f292c3780bd42e9174884cea37bb127a1b0b1940f9d2121cc1ce2eeb650611",
+    "final.stl": "05f6cad8405c817562998d8651cdead43f92ffbb63b383351325c12a09c931f4"
+  },
+  "screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 10.0,
+      "directions": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0
+        ]
+      ],
+      "tolerance_mm": 0.015,
+      "samples": 1340,
+      "samples_checked": 1340
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  },
+  "reason": "Retain both load-carrying ribs over supports and span; drop low-moment tails and free flanges away from the clamps.",
+  "revisions": [],
+  "selected": "first",
+  "dimensions": "Bounds (0,0,0)..(120,84,44), full pad and annuli, bores clear; valid single STEP solid and single shell; no added volume; builder symmetric difference <1e-6 mm3. Base/ribs 10, pad 4, minimum bore to edge 4, trim to bore >=12 mm. Removed volume matches two tail boxes plus two R7 flange trims.",
+  "access": "From +Z, face off rib tails from open left to z10 with centers x<=7 (end sweep x=12), across both ribs. Through-profile front flange from open edges: centers x=71 up to y=15, R2 arc about (73,15) to (73,17), then y=17 to beyond end. R5 disk offsets to x66, R7, y22 tangent to rib and pad; all remaining outward area clear for overlapping passes. Mirror about y42. No overhang. Nominal only, no fixturing or holder check.",
+  "volume_mm3": [
+    169236.10657883075,
+    138486.41637870067
+  ],
+  "mass_g": [
+    456.93748776284303,
+    373.91332422249184
+  ],
+  "saving_pct": 18.16969843004913,
+  "estimate": "Blank then first: common tip (120,22,44) transverse displacement proxy. Cantilever fixed x48, point resultant at x108, base width 84 then abrupt 40 from x66 on first. Integrate bending (unit tip load), shear (5/6 web or flange), twist about (42,20) yz with T=7800 Nmm, rectangular J sum. Ignores clamp and local plate flexibility, tails, pad stiffening, warping, axial motion; not peak verification. Retain first for blind FEA given savings and estimated margin.",
+  "proxy_mm": [
+    0.022146464189709326,
+    0.02702286193760093
+  ],
+  "ratio": 1.2201885459511632
+}

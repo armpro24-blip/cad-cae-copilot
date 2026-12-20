@@ -1,0 +1,68 @@
+{
+  "dimensions_xyz_mm": [
+    80,
+    16,
+    16
+  ],
+  "aluminum": {
+    "youngs_modulus_mpa": 69000,
+    "poisson_ratio": 0.33,
+    "density_kg_m3": 2700
+  },
+  "force_N": 100,
+  "support": "Fixed XYZ on x=0 centered at origin; force distributed on opposite face.",
+  "schedule_mm": [
+    4,
+    2.6,
+    1.65
+  ],
+  "max_elements": 90000,
+  "max_solves": 6,
+  "meshes": [
+    {
+      "size_mm": 4,
+      "element_type": "C3D4",
+      "elements": 3656,
+      "nodes": 852
+    },
+    {
+      "size_mm": 2.6,
+      "element_type": "C3D4",
+      "elements": 8262,
+      "nodes": 1892
+    },
+    {
+      "size_mm": 1.65,
+      "element_type": "C3D4",
+      "elements": 30098,
+      "nodes": 6141
+    },
+    {
+      "size_mm": 4,
+      "element_type": "C3D10",
+      "elements": 3656,
+      "nodes": 5827
+    }
+  ],
+  "cases": {
+    "axial": {
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "element_order": 1,
+      "reason": "Start linear: resolved direct axial path with similar sections."
+    },
+    "transverse": {
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "element_order": 2,
+      "reason": "Start quadratic for bending or eccentric loading; avoid spending solves on a restart."
+    }
+  },
+  "limitations": "Pre-solve only. Node counts proxy cost, not timings. No accuracy or convergence claim; only C3D4 refinement checked."
+}

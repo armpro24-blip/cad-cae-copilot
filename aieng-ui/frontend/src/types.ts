@@ -1597,10 +1597,29 @@ export type MeshConvergenceReport = {
   status?: string;
   tool?: string;
   project_id?: string;
+  auto_order?: boolean;
+  initial_order?: { element_order: 1 | 2; reason: string };
+  region_strength?: {
+    allowable_stress_mpa?: number | null;
+    reasons?: string[];
+    regions?: Record<string, {
+      action: "reinforce" | "reduce_candidate" | "hold";
+      reasons?: string[];
+      lower_mpa?: number | null;
+      upper_mpa?: number | null;
+    }>;
+  };
+  stress_diagnosis?: {
+    classification: "suspected_singularity" | "resolved_hotspot" | "inconclusive";
+    reason: string;
+    guidance: string;
+    withhold_reinforcement: boolean;
+  };
   mesh_sizes?: number[];
   solved_count?: number;
   solves?: Array<{
     size: number;
+    element_order?: 1 | 2;
     metrics?: Record<string, number | null>;
     solver_executed?: boolean;
     solve_status?: string;

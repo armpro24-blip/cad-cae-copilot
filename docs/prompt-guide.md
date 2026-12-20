@@ -132,16 +132,14 @@ still meet the spec?" stays answerable.
 
 ## 5. Optimize the size
 
-This is the payoff — it solves *every* candidate with the real solver, not a
-surrogate:
+The optimizer runs the real solver on eligible candidates:
 
 > 在满足强度的前提下，把这个梁做得更轻一点。
 
 > Sweep the thickness from 6 to 10 mm and find the lightest one that stays
 > under half of yield.
 
-You get a ranked table: each thickness with its real stress, displacement, and
-mass, marked feasible or not. **The baseline is not modified** unless you say
+The ranked table shows solver results for solved variants and reasons for skipped ones. **The baseline is not modified** unless you say
 so:
 
 > 把最优的那个应用上去。
@@ -154,6 +152,22 @@ build or solve is reported honestly and never recommended.
 **Two or more dimensions at once:**
 
 > 同时调壁厚和筋高，找最轻的组合。
+
+**Screen for three-axis access before solving.** Give the agent the cutter diameter and every permitted setup direction. For example:
+
+> 用直径 6 mm 的平底立铣刀，只允许从上面和下面进刀。优化孔径，跳过刀具受阻或无法判定的方案，并告诉我原因。
+
+Both `opt.sizing_sweep` and `opt.doe_sizing_study` accept this optional input:
+
+```json
+{"cnc_access": {"tool_diameter_mm": 6, "directions": [[0, 0, 1], [0, 0, -1]]}}
+```
+
+Vectors point from the surface toward the spindle in model coordinates. Each rebuilt candidate gets a sampled check on its entire STL surface. Only `clear` candidates proceed to simulation. Inspect `cnc_access` on each ranked row for a `blocked` witness or an `unknown` reason. Without this option the optimizer skips the access check.
+
+A clear result means the sampled surfaces admit the modeled cutter. Finite sampling can miss obstacles or reject feasible cuts. The screen assumes unlimited reach and omits the holder, fixtures, raw stock and toolpaths. It does not certify machining feasibility.
+
+**[Let the agent choose the shape](../scripts/bench/agent_ab/step_handover/redesign/README.md)**: protect mounting surfaces, screen edits before meshing and check a 48% lighter candidate.
 
 ## 6. Ask whether the number is actually converged
 
