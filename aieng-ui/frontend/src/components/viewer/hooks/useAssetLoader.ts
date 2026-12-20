@@ -10,6 +10,7 @@ import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
 import { fitCameraToObject } from "../../viewer/camera";
 import { applyFieldColors, applyYNormalizedColors } from "../../viewer/fieldColors";
 import { ownedAssetResources } from "../assetResources";
+import { assetDisplayTransforms, deriveGlbScale } from "../coordinateFrames";
 
 /**
  * Load a GLB or STL preview asset into the scene, apply optional field
@@ -66,6 +67,9 @@ export function useAssetLoader(
       object3d = nextObject;
       disposeObject = resources.dispose;
       objectRef.current = nextObject;
+      if (resolvedFormat === "glb") {
+        assetDisplayTransforms.set(nextObject, { isGlb: true, scale: deriveGlbScale(nextObject, null) });
+      }
 
       // Apply field colourmap if provided.
       if (fieldDescriptor?.basis === "y_normalized") {
