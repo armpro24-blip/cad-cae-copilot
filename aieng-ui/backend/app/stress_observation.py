@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
 
-def _peak(frd: Path, value: float | None, deck: str) -> tuple[int, bool]:
+def _nodal_stress(frd: Path, value: float | None, deck: str) -> dict[int, float]:
     from aieng.simulation.field_derivation import stress_tensor_from_frd, von_mises
     from aieng.simulation.field_region_extractor import _deck_matches_frd_mesh, _extract_node_coords_from_frd
     from aieng.simulation.frd_result_extractor import parse_frd_steps
@@ -28,23 +29,19 @@ def _peak(frd: Path, value: float | None, deck: str) -> tuple[int, bool]:
         deck, set(coords), coords
     ):
         raise ValueError("Unverified FRD/deck mesh")
-    highest = -1.0
-    tied = False
+    values = {}
     for node, row in stress["node_data"].items():
         tensor = stress_tensor_from_frd(stress["components"], row)
         if not tensor or None in tensor or not math.isfinite(vm := von_mises(tensor)):
             raise ValueError("Incomplete stress tensor")
-        if vm > highest:
-            highest, peak_node, tied = vm, node, False
-        elif vm == highest:
-            tied = True
+        values[node] = vm
     # Match the metrics extractor's precision, not a second approximate maximum.
-    if round(highest, 4) != value:
+    if round(max(values.values()), 4) != value:
         raise ValueError("FRD peak disagrees with global metric")
-    return peak_node, tied
+    return values
 
 
-def _fixed_nodes(model: list[str], surfaces: Any) -> set[int]:
+def _restraints(model: list[str], surfaces: Any) -> tuple[set[int], set[int]]:
     constrained: dict[int, set[int]] = {}
     card = ""
     for line in model:
@@ -67,11 +64,11 @@ def _fixed_nodes(model: list[str], surfaces: Any) -> set[int]:
                 constrained.setdefault(node, set()).update(range(int(start), int(end) + 1))
     if not constrained:
         raise ValueError("Missing restraints")
-    return {node for node, axes in constrained.items() if {1, 2, 3} <= axes}
+    return {node for node, axes in constrained.items() if {1, 2, 3} <= axes}, set(constrained)
 
 
-def _point_loads(step: list[str], surfaces: Any, setup: dict, mapping: dict,
-                 parsed: bytes | None) -> set[int]:
+def _load_nodes(step: list[str], surfaces: Any, setup: dict, mapping: dict,
+                parsed: bytes | None) -> tuple[set[int], set[int]]:
     from aieng.simulation.deck_generator import _resolve_loads, _step_block
 
     # A face traction is also emitted as numeric CLOAD rows (even omitting
@@ -84,46 +81,87 @@ def _point_loads(step: list[str], surfaces: Any, setup: dict, mapping: dict,
     loads = _resolve_loads(setup, source, mapping, [])
     if not loads or step != _step_block("static", None, loads, [], surfaces):
         raise ValueError("Unsupported step or load mismatch")
-    points = set()
+    points, loaded = set(), set()
     for load in loads:
         target = str(load["target"])
+        ids = [int(target)] if target.isdecimal() else surfaces.nsets.get(target)
+        loaded.update(ids or [])
         if "pressure" in load:
             continue  # generator requires covered facets for DLOAD pressures
         if int(load["dof"]) not in (1, 2, 3) or not math.isfinite(float(load["value"])):
             raise ValueError("Unsupported force")
         if not float(load["value"]) or surfaces.nodal_shares(target):
             continue
-        ids = [int(target)] if target.isdecimal() else surfaces.nsets.get(target)
         if not ids or len(ids) != 1 or ids[0] not in surfaces.nodes:
             raise ValueError("Ambiguous point or line load")
         points.add(ids[0])
-    return points
+    return points, loaded
 
 
-def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: str,
-                        size_mm: float, setup: dict, mapping: dict,
-                        parsed_loads: bytes | None) -> dict[str, Any]:
-    """Screen the unique maximum; never turn missing auxiliary evidence into a failed solve."""
-    result: dict[str, Any] = {"value_mpa": value_mpa, "location_mm": None, "causes": [], "examined": False}
+def _regions(graph: bytes, mapping: dict, methods: dict, surfaces: Any,
+             values: dict[int, float], interfaces: set[int]) -> dict[str, tuple[set[int], bool]]:
+    """Union exact NSETs by unique CAD face owner, not the legacy CAE target id."""
+    owners: dict[str, set[str]] = {}
+    seen = set()
+    for feature in json.loads(graph)["features"]:
+        key = feature["id"]
+        if not isinstance(key, str) or not key.strip() or key in seen:
+            return {}
+        seen.add(key)
+        refs = feature.get("geometry_refs")
+        faces = refs.get("faces") if isinstance(refs, dict) else refs
+        if isinstance(faces, list):
+            for face in faces:
+                owners.setdefault(face, set()).add(key)
+
+    nodes: dict[str, set[int]] = {}
+    invalid = set()
+    names = set()
+    for row in mapping["mappings"]:
+        name = row["cae_entity"]
+        canonical = name.replace(" ", "").upper()
+        if canonical in names or canonical == "NALL":
+            return {}
+        names.add(canonical)
+        members = set(surfaces.nsets.get(name, []))
+        target = row.get("maps_to") or {}
+        analysis = target.get("role") == "analysis_region"
+        if not analysis or target.get("interface_id") or row.get("cae_type") in (
+            "boundary_condition_target", "load_target"
+        ):
+            interfaces.update(members)
+        faces = row.get("face_ids")
+        if not isinstance(faces, list) or not faces:
+            continue
+        candidates = set().union(*(owners.get(face, set()) for face in faces))
+        if (len(candidates) != 1 or not all(face in owners for face in faces)
+                or row.get("mapping_status", "mapped") != "mapped"
+                or methods.get(name) != "mesh_surface" or not members or not members <= values.keys()):
+            invalid.update(candidates)
+            continue
+        key, = candidates
+        if analysis and target.get("feature_id") != key:
+            invalid.update((key, target.get("feature_id")))
+            continue
+        nodes.setdefault(key, set()).update(members)
+    return {key: (ids, not ids.isdisjoint(interfaces))
+            for key, ids in nodes.items() if key not in invalid}
+
+
+def _screen(result: dict, ids: Collection[int], values: dict[int, float], surfaces: Any,
+            step: Path, size_mm: float, fixed: set[int], points: set[int], error: str | None) -> None:
     try:
-        from aieng.simulation.deck_generator import _LoadSurfaces
         from .stress_peak_check import concave_edge_evidence, judge_stress_peak
 
-        node, tied = _peak(frd, value_mpa, deck)
-        surfaces = _LoadSurfaces(deck)
+        node = max(ids, key=values.__getitem__)
         # Use the matched deck node to avoid FRD coordinate rounding at large offsets.
         location = list(surfaces.nodes[node])
-        result["location_mm"] = location
-        if tied:
+        result.update(value_mpa=round(values[node], 4), location_mm=location, causes=[], examined=False)
+        if any(other != node and values[other] == values[node] for other in ids):
             raise ValueError("Tied stress peaks")
-        if not math.isfinite(size_mm) or size_mm <= 0:
-            raise ValueError("Invalid element size")
-        lines = [s for raw in deck.splitlines() if (s := raw.strip()) and not s.startswith("**")]
-        start = next(i for i, line in enumerate(lines) if line.startswith("*STEP"))
-        if not surfaces.free:
-            raise ValueError("Unverified deck surfaces")
-        fixed = _fixed_nodes(lines[:start], surfaces)
-        points = _point_loads(lines[start:], surfaces, setup, mapping, parsed_loads)
+        if error:
+            result["reason"] = error
+            return
 
         def nearby(nodes: set[int]) -> bool:
             return any(math.dist(location, surfaces.nodes[n]) <= size_mm for n in nodes)
@@ -146,4 +184,46 @@ def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: st
             result["reason"] = "Could not examine STEP edges"
     except Exception as exc:  # noqa: BLE001 - optional inspection only
         result["reason"] = f"{type(exc).__name__}: {exc}"
+
+
+def observe_stress_peak(value_mpa: float | None, frd: Path, step: Path, deck: str,
+                        size_mm: float, setup: dict, mapping: dict,
+                        parsed_loads: bytes | None, *, region_peaks: dict | None = None,
+                        methods: dict | None = None, graph: bytes | None = None) -> dict[str, Any]:
+    """Screen the global peak and optionally populate regional evidence from the same verified field."""
+    result: dict[str, Any] = {"value_mpa": value_mpa, "location_mm": None, "causes": [], "examined": False}
+    try:
+        from aieng.simulation.deck_generator import _LoadSurfaces
+
+        values = _nodal_stress(frd, value_mpa, deck)
+        surfaces = _LoadSurfaces(deck)
+    except Exception as exc:
+        result["reason"] = f"{type(exc).__name__}: {exc}"
+        return result
+
+    error = None
+    try:
+        if not math.isfinite(size_mm) or size_mm <= 0:
+            raise ValueError("Invalid element size")
+        lines = [s for raw in deck.splitlines() if (s := raw.strip()) and not s.startswith("**")]
+        start = next(i for i, line in enumerate(lines) if line.startswith("*STEP"))
+        if not surfaces.free:
+            raise ValueError("Unverified deck surfaces")
+        fixed, constrained = _restraints(lines[:start], surfaces)
+        points, loaded = _load_nodes(lines[start:], surfaces, setup, mapping, parsed_loads)
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        fixed, points = set(), set()
+        constrained, loaded = set(values), set()  # unknown interfaces: protect every region
+
+    _screen(result, values.keys(), values, surfaces, step, size_mm, fixed, points, error)
+    if region_peaks is not None and graph and methods:
+        try:
+            regions = _regions(graph, mapping, methods, surfaces, values, constrained | loaded)
+            for key, (ids, protected) in regions.items():
+                peak = {"protected": protected}
+                _screen(peak, ids, values, surfaces, step, size_mm, fixed, points, error)
+                region_peaks[key] = peak
+        except Exception:  # malformed optional CAD evidence must not invalidate the global observation
+            region_peaks.clear()
     return result

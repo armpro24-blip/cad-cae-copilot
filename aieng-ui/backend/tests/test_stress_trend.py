@@ -48,6 +48,43 @@ def study(tmp_path, monkeypatch):
     return run
 
 
+@pytest.mark.parametrize("strength, assumed, expected", [
+    (16, False, "thicken"), (30, False, "thin"), (30, True, None), (20.2, False, None),
+])
+def test_region_report_drives_recommendations(study, tmp_path, strength, assumed, expected):
+    from aieng.cae_recommendation import generate_cad_modification_recommendations as recommend
+
+    pkg = tmp_path / "model.aieng"
+    members = {
+        "simulation/setup.yaml": {"material_name": "A", "materials": {"A": {"yield_strength_mpa": strength}}},
+        "task/design_targets.yaml": {"targets": [
+            {"target_id": "floor", "target_type": "minimum_safety_factor", "threshold": 2},
+            {"target_id": "mass", "target_type": "mass_reduction_percent", "threshold": 5},
+        ]},
+        "graph/feature_graph.json": {"features": [{"id": "rib", "geometry_refs": {"faces": ["face_1"]}}]},
+        "simulation/cae_mapping.json": {"mappings": [
+            {"maps_to": {"feature_id": "rib", "role": "analysis_region"}, "face_ids": ["face_1"]},
+        ]},
+        "simulation/cae_imports/parsed_features.json": {"features": [
+            {"id": "rib", "kind": "rib", "parameters": {"thickness_mm": 4}, "mass_contribution_kg": 1}
+        ]},
+    }
+    with zipfile.ZipFile(pkg, "a") as archive:
+        for path, data in members.items():
+            archive.writestr(path, json.dumps(data))
+
+    def observe(size, row):
+        row["region_peaks"] = {"rib": dict(row["stress_peak"], protected=False)}
+        if assumed:
+            row["assumed_properties"] = ["youngs_modulus"]
+
+    result = study(edit=observe)
+    region = result["region_strength"]["regions"]["rib"]
+    assert region["action"] == {"thicken": "reinforce", "thin": "reduce_candidate", None: "hold"}[expected]
+    proposals = recommend(pkg)["proposals"]
+    assert [p["action_type"] for p in proposals] == ([expected] if expected else [])
+
+
 def test_displacement_cannot_erase_stress_veto(study, tmp_path):
     from aieng.cae_recommendation import generate_cad_modification_recommendations as recommend
     from app.package_inspection import _generate_cad_recommendations_fallback
@@ -76,8 +113,13 @@ def test_displacement_cannot_erase_stress_veto(study, tmp_path):
         assert report["prior_stress_study"]["stress_diagnosis"]["classification"] == "suspected_singularity"
         assert not recommend(pkg)["proposals"]
         assert not _generate_cad_recommendations_fallback(pkg)["ok"]
-    assert "artifact_path" in study()
-    assert recommend(pkg)["proposals"]
+    resolved = study()
+    assert resolved["stress_diagnosis"]["classification"] == "resolved_hotspot"
+    # A resolved global maximum cannot substitute for missing regional measurements.
+    assert not resolved["region_strength"]["regions"]
+    assert not recommend(pkg)["proposals"]
+    assert "region_strength" in study(metrics=[DISP])["prior_stress_study"]
+    assert not recommend(pkg)["proposals"]
 
 
 def test_resolved_peak_is_only_a_candidate(study):

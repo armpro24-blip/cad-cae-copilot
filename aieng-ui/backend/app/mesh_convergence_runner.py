@@ -69,6 +69,7 @@ def make_default_evaluate_size(
         row = _solve_row(size, solve)
         if inspect_stress_peak:
             row.update(stress_peak=solve.get("stress_peak"), mesh_accuracy=solve.get("mesh_accuracy"),
+                       region_peaks=solve.get("region_peaks") or {},
                        element_order=solve.get("element_order"))
         return row
 
@@ -287,6 +288,8 @@ def run_mesh_convergence(
 
     convergence: dict[str, Any] = {}
     probe_enabled = auto_local and evaluate_value is None and STRESS in metric_names and not auto_order
+    check_strength = evaluate_value is None and STRESS in metric_names and not auto_order
+    snapshot = _strength_inputs(pkg) if check_strength else None
     if auto_order:
         from .initial_order import choose_initial_order
 
@@ -389,6 +392,8 @@ def run_mesh_convergence(
             if probe["status"] != "skipped":
                 diagnosis["guidance"] += " " + probe["summary"]
         report["stress_diagnosis"] = diagnosis
+        if check_strength:
+            _attach_strength(pkg, report, snapshot)
         if diagnosis["withhold_reinforcement"]:
             report["next_step"] = diagnosis["guidance"]
     if auto_order:
@@ -413,6 +418,36 @@ def run_mesh_convergence(
     return report
 
 
+def _strength_inputs(pkg: Path) -> tuple | None:
+    """Snapshot the same explicit inputs used by the package recommender."""
+    import yaml
+    from aieng.region_strength import strength_inputs_digest
+
+    try:
+        with zipfile.ZipFile(pkg) as archive:
+            setup, targets, mapping, graph = (
+                (yaml.safe_load(archive.read(name)) if name.endswith(".yaml") else json.loads(archive.read(name)))
+                if name in archive.namelist() else None
+                for name in ("simulation/setup.yaml", "task/design_targets.yaml", "simulation/cae_mapping.json",
+                             "graph/feature_graph.json")
+            )
+        return strength_inputs_digest(setup, targets, mapping, graph), setup, targets, mapping
+    except (OSError, ValueError, TypeError, zipfile.BadZipFile, yaml.YAMLError):
+        return None
+
+
+def _attach_strength(pkg: Path, report: dict, snapshot: tuple | None) -> None:
+    from aieng.region_strength import assess_regions
+
+    report["strength_inputs_digest"] = None
+    report["region_strength"] = {"regions": {}, "reasons": ["Missing or changed strength inputs"]}
+    if snapshot is None or snapshot != _strength_inputs(pkg):
+        return
+    digest, setup, targets, mapping = snapshot
+    report["strength_inputs_digest"] = digest
+    report["region_strength"] = assess_regions(report, setup, targets, mapping)
+
+
 def _retain_stress_evidence(pkg: Path, report: dict) -> None:
     """A displacement study must not erase a stress veto or refresh its revision."""
     from .package_inspection import read_package_json
@@ -423,7 +458,8 @@ def _retain_stress_evidence(pkg: Path, report: dict) -> None:
         previous = read_package_json(archive, MESH_CONVERGENCE_REPORT_PATH)
     if isinstance(previous, dict):
         if "stress_diagnosis" in previous:
-            previous = {key: previous.get(key) for key in ("geometry_revision", "stress_diagnosis")}
+            previous = {key: previous[key] for key in ("geometry_revision", "stress_diagnosis", "region_strength")
+                        if key in previous}
         elif "prior_stress_study" in previous:
             previous = previous["prior_stress_study"]
         else:

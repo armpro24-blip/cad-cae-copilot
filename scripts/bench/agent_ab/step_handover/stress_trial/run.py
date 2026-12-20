@@ -29,7 +29,7 @@ from app import project_io, simulation_runner as sim
 METRIC = "max_von_mises_stress"
 
 
-def prepare(settings, cut, thickness, force_n):
+def prepare(settings, cut, thickness, force_n, *, strength=False):
     """Make one STEP solid and bind both full end faces in a fresh project."""
     plate = cq.Workplane("XY").moveTo(0, 0).lineTo(48, 0).lineTo(48, 22).lineTo(31, 22)
     if cut == "sharp":
@@ -56,16 +56,33 @@ def prepare(settings, cut, thickness, force_n):
                  materials=dict(Al=dict(youngs_modulus_mpa=69000, poisson_ratio=0.33, density_kg_m3=2700)),
                  boundary_conditions=[dict(target_feature="base", type="fixed", dof_start=1, dof_end=3)],
                  loads=[dict(target_feature="tip", type="force", value_n=force_n, direction=[1, 0, 0])])
+    if strength:
+        root, = [e for e in topology["entities"] if e.get("surface_type") == "cylinder"]
+        mappings.append(dict(cae_entity="ROOT", face_ids=[root["id"]],
+                             maps_to=dict(feature_id="notch", role="analysis_region")))
+        setup["materials"]["Al"]["yield_strength_mpa"] = 75  # Hypothetical test input.
     project = project_io.default_project(cut)
     project["aieng_file"] = "packages/plate.aieng"
     project_io.save_project(settings, project)
     package = project_io.project_dir(settings, project["id"]) / project["aieng_file"]
     with ZipFile(package, "x") as archive:
         archive.writestr("manifest.json", json.dumps({"name": cut}))
+        if strength:
+            archive.writestr("graph/feature_graph.json", json.dumps({"features": [
+                {"id": "notch", "geometry_refs": {"faces": [root["id"]]}},
+            ]}))
+            archive.writestr("task/design_targets.yaml", json.dumps({"targets": [
+                {"target_id": "floor", "target_type": "minimum_safety_factor", "threshold": 1.5},
+                {"target_id": "mass", "target_type": "mass_reduction_percent", "threshold": 5},
+            ]}))
         archive.writestr("geometry/model.step", step)
         archive.writestr("geometry/topology_map.json", json.dumps(topology))
         archive.writestr("simulation/setup.yaml", json.dumps(setup))
-        archive.writestr("simulation/cae_mapping.json", json.dumps(dict(mappings=mappings)))
+        mapping = dict(mappings=mappings)
+        if strength:
+            from aieng.simulation.cae_mapping_writer import finalize_cae_mapping, METHOD_POINTER
+            mapping = finalize_cae_mapping(mapping, method=METHOD_POINTER)
+        archive.writestr("simulation/cae_mapping.json", json.dumps(mapping))
     return project["id"], path, package
 
 

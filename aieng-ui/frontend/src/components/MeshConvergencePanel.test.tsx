@@ -71,6 +71,20 @@ describe("MeshConvergencePanel", () => {
     expect(screen.queryByText(/finer mesh/i)).toBeNull();
   });
 
+  it("separates candidate edits from protected regions", () => {
+    const report: MeshConvergenceReport = {
+      ...makeReport(),
+      region_strength: { regions: {
+        web: { action: "reduce_candidate" },
+        flange: { action: "hold", reasons: ["Protected interface"] },
+      } },
+    };
+    render(<MeshConvergencePanel report={report} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText("web: Consider mass reduction")).toBeTruthy();
+    expect(screen.getByText(/flange: Hold.*Protected interface/)).toBeTruthy();
+  });
+
   it("shows a stress hold instead of recommending blind refinement", () => {
     const report: MeshConvergenceReport = {
       ...makeReport("not_converged"),

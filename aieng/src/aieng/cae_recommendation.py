@@ -24,6 +24,8 @@ from typing import Any
 
 import yaml
 
+from .region_strength import assess_regions, strength_inputs_digest
+
 
 __all__ = [
     "RECOMMENDATIONS_SCHEMA",
@@ -73,6 +75,9 @@ def _read_json_member(zf: zipfile.ZipFile, name: str) -> Any | None:
 _OPTIONAL_INPUTS = {
     "study": "analysis/mesh_convergence_report.json",
     "status": "state/revalidation_status.json",
+    "setup": "simulation/setup.yaml",
+    "mapping": "simulation/cae_mapping.json",
+    "graph": "graph/feature_graph.json",
 }
 
 
@@ -149,9 +154,10 @@ def _stress_guard(inputs: dict[str, Any], warnings: list[str]) -> dict[str, Any]
     if "study" not in inputs:
         return None
     if isinstance(study, dict) and "stress_diagnosis" not in study:
-        if "prior_stress_study" not in study:
+        if "prior_stress_study" not in study and "region_strength" not in study:
             return None  # Legacy package without a diagnosis.
-        study = study["prior_stress_study"]
+        if "region_strength" not in study:
+            study = study["prior_stress_study"]
 
     status = inputs.get("status", {"current_geometry_revision": 0})
     current = status.get("current_geometry_revision") if isinstance(status, dict) else None
@@ -201,7 +207,8 @@ def _classify_targets(design_targets: Any) -> dict[str, Any]:
     if not isinstance(design_targets, dict):
         return out
 
-    for raw in design_targets.get("targets") or []:
+    targets = design_targets.get("targets")
+    for raw in targets if isinstance(targets, list) else []:
         if not isinstance(raw, dict):
             continue
         tid = raw.get("target_id") or raw.get("id")
@@ -233,10 +240,11 @@ def _classify_targets(design_targets: Any) -> dict[str, Any]:
                 if cur is None or threshold > cur:
                     out["min_required_sf"] = float(threshold)
         elif ttype in ("preserved_interface", "preserved_feature"):
-            for prot in raw.get("protected_features") or []:
+            protected = raw.get("protected_features")
+            for prot in protected if isinstance(protected, list) else []:
                 if isinstance(prot, dict):
                     fid = prot.get("feature_id")
-                    if fid:
+                    if isinstance(fid, str) and fid:
                         out["preserved_feature_ids"].add(fid)
                 elif isinstance(prot, str):
                     out["preserved_feature_ids"].add(prot)
@@ -529,6 +537,32 @@ def _llm_summary(
     }
 
 
+def _regional_evidence(inputs: dict, guard: dict | None, warnings: list[str]) -> dict | None:
+    study = inputs.get("study")
+    if not isinstance(study, dict):
+        return None
+    prior = study.get("prior_stress_study")
+    if "region_strength" not in study:
+        if not isinstance(prior, dict) or "region_strength" not in prior:
+            return None
+        issue = "A prior regional study cannot authorize edits; rerun stress and displacement together."
+    elif not guard or guard["withhold_reinforcement"]:
+        issue = "Regional edits require a resolved stress diagnosis on the current geometry."
+    else:
+        docs = (inputs.get("setup"), inputs.get("design_targets"), inputs.get("mapping"))
+        try:
+            digest = strength_inputs_digest(*docs, inputs.get("graph"))
+        except (ValueError, TypeError):
+            digest = None
+        if digest and digest == study.get("strength_inputs_digest"):
+            result = assess_regions(study, *docs)
+            warnings.extend(result["reasons"])
+            return result
+        issue = "Regional study inputs changed or are unverified; rerun mesh convergence."
+    warnings.append(issue)
+    return {"regions": {}, "reasons": [issue], "allowable_stress_mpa": None}
+
+
 def generate_cad_modification_recommendations(
     package_path: str | Path,
 ) -> dict[str, Any]:
@@ -546,11 +580,12 @@ def generate_cad_modification_recommendations(
     path = Path(package_path)
     inputs, warnings = _read_inputs(path)
     guard = _stress_guard(inputs, warnings)
+    regional = _regional_evidence(inputs, guard, warnings)
     withheld = guard is not None and guard["withhold_reinforcement"]
 
     classified = _classify_targets(inputs.get("design_targets"))
     feature_idx = _feature_index(inputs.get("features"))
-    stress_idx, stress_meta = _stress_index(inputs.get("stress_by_feature"))
+    stress_idx, stress_meta = _stress_index(inputs.get("stress_by_feature") if regional is None else None)
 
     # Use the stress_by_feature minimum_required_safety_factor if design targets
     # don't carry one; design targets win when both are present.
@@ -560,14 +595,22 @@ def generate_cad_modification_recommendations(
     # Resolve current safety state from computed metrics if available.
     current_min_sf: float | None = None
     cm = inputs.get("computed_metrics") or {}
-    if isinstance(cm, dict):
+    failed_metric = False
+    if isinstance(cm, dict) and isinstance(cm.get("load_cases"), list):
         for lc in cm.get("load_cases") or []:
-            if not isinstance(lc, dict):
+            if not isinstance(lc, dict) or not isinstance(lc.get("metrics"), dict):
                 continue
-            sf_metric = (lc.get("metrics") or {}).get("minimum_safety_factor")
+            metrics = lc["metrics"]
+            if regional is not None:
+                # An outstanding failure can veto thinning, never authorize an edit.
+                failed_metric |= any(isinstance(m, dict) and m.get("passed") is False for m in metrics.values())
+            sf_metric = metrics.get("minimum_safety_factor")
             if isinstance(sf_metric, dict):
                 val = sf_metric.get("value")
-                if isinstance(val, (int, float)):
+                if regional is not None:
+                    if type(val) in (float, int) and min_sf and val < min_sf:
+                        failed_metric = True
+                elif isinstance(val, (int, float)):
                     current_min_sf = float(val)
                     break
 
@@ -588,7 +631,47 @@ def generate_cad_modification_recommendations(
     skipped: list[dict[str, Any]] = []
     proposal_idx = 1
 
-    if guard and not withheld and wants_stress_rescue:
+    if regional is not None:
+        # Never populate these rankings from legacy safety factors on a regional study.
+        wants_stress_rescue = wants_mass_reduction = False
+        regions = regional["regions"]
+        if failed_metric:
+            warnings.append("Outstanding metric failure; mass reduction withheld.")
+            for region in regions.values():
+                if region["action"] == "reduce_candidate":
+                    region.update(action="hold", reasons=["Outstanding metric failure."])
+        def priority(item):
+            region = item[1]
+            return -region["lower_mpa"] if region["action"] == "reinforce" else (region["upper_mpa"] or math.inf)
+
+        for fid, region in sorted(regions.items(), key=priority):
+            feat = feature_idx.get(fid)
+            if not feat or fid in preserved or region["action"] == "hold":
+                reason = "missing_feature" if not feat else "; ".join(region["reasons"])
+                skipped.append({"feature_ref": fid, "reason": reason})
+                continue
+            proposal = None
+            if region["action"] == "reinforce" and len(proposals) < 3:
+                proposal = _propose_stress_rescue(
+                    feature_id=fid, feature=feat, stress=None, targets_addressed=rescue_target_ids,
+                    proposal_idx=len(proposals) + 1,
+                )
+            elif region["action"] == "reduce_candidate" and classified["mass_reduction"]:
+                mass = feat.get("mass_contribution_kg")
+                if type(mass) in (float, int) and math.isfinite(mass) and mass > 0:
+                    proposal = _propose_mass_reduction(
+                        feature_id=fid, feature=feat, stress=None, min_sf=None, targets_addressed=mass_target_ids,
+                        proposal_idx=len(proposals) + 1,
+                    )
+            if proposal:
+                proposal["rationale"] = (
+                    f"Regional stress GCI band [{region['lower_mpa']:.4g}, {region['upper_mpa']:.4g}] MPa; "
+                    f"allowable {regional['allowable_stress_mpa']:.4g} MPa. Re-simulate before acceptance."
+                )
+                proposals.append(proposal)
+            else:
+                skipped.append({"feature_ref": fid, "reason": "not_actionable"})
+    elif guard and not withheld and wants_stress_rescue:
         warnings.append(
             "The global safety factor remains below the required floor. A resolved "
             "peak does not identify a feature; verify local stress before reinforcement."
@@ -668,10 +751,13 @@ def generate_cad_modification_recommendations(
     evidence = _build_evidence_block(inputs, classified, feature_idx, stress_idx, stress_meta)
     if guard:
         evidence["mesh_convergence"] = guard
+    if regional is not None:
+        evidence["region_strength"] = regional
+        evidence["max_allowable_stress_mpa"] = regional["allowable_stress_mpa"]
 
     ok = (
         evidence["has_design_targets"]
-        and evidence["has_stress_by_feature"]
+        and (evidence["has_stress_by_feature"] if regional is None else bool(regional["regions"]))
         and evidence["has_parsed_features"]
     )
 

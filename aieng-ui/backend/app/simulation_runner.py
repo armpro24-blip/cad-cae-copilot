@@ -3001,6 +3001,8 @@ def _build_nsets(
                 ids, method = resolver.nodes_for_face(entity)
                 node_ids.update(ids)
                 used.add(method)
+            else:
+                used.add("missing_face")
         nsets[nset_name] = sorted(node_ids)
         if methods is not None and used:
             methods[nset_name] = used.pop() if len(used) == 1 else "mixed"
@@ -3712,8 +3714,9 @@ def _solve_package_static_normalized(
             if local_grid or solve_mesh.original_surfaces is not None or (patch and patch.original_max_node is not None):
                 _reject_element_targets(setup, cae_mapping, parsed_members)
             mesh_text = mesh_inp.read_text(errors="replace")
+            methods: dict[str, str] = {}
             nsets = _build_nsets(binding_nodes, topology, cae_mapping, mesh_text,
-                                 original_surfaces=solve_mesh.original_surfaces)
+                                 methods=methods, original_surfaces=solve_mesh.original_surfaces)
             unresolved = _unresolved_bc_load_faces(setup, cae_mapping, nsets)
             if unresolved:
                 return {
@@ -3782,9 +3785,12 @@ def _solve_package_static_normalized(
         if inspect_stress_peak:
             from .stress_observation import observe_stress_peak
 
+            regions = None if local_grid else setup_provenance.setdefault("region_peaks", {})
             setup_provenance["stress_peak"] = observe_stress_peak(
                 metrics["max_von_mises_stress"], frd_path, step_path, deck_text, size,
                 setup, cae_mapping, parsed_members.get(_PARSED_LOADS_PATH),
+                region_peaks=regions, methods=methods,
+                graph=_read_member(package_path, "graph/feature_graph.json") if regions is not None else None,
             )
             if local_grid and setup_provenance["stress_peak"]["examined"]:
                 try:

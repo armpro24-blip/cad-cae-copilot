@@ -273,7 +273,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "Convergence Index (ASME V&V-20 discretization uncertainty) with a converged / "
             "not-converged verdict. Saves a report in the package. Stress studies may "
             "compare local peak and surrounding stress changes separately from the global GCI. "
-            "Inspect local_probe and stress_diagnosis before suggesting reinforcement. "
+            "Inspect local_probe, stress_diagnosis and region_strength before suggesting changes. "
+            "Map editable faces with role analysis_region and supply explicit material limits. "
             "The GCI is discretization uncertainty for these "
             "metrics on this geometry only - not model validity or certification."
         ),

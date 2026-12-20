@@ -38,6 +38,7 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
   const rows = useMemo(() => (report ? meshConvergenceRows(report) : []), [report]);
   const refineDraft = useMemo(() => (report ? meshConvergenceRefineDraft(report) : null), [report]);
   const stress = report?.stress_diagnosis;
+  const regions = Object.entries(report?.region_strength?.regions ?? {});
   const allConverged = report?.overall_verdict === "converged" && !stress?.withhold_reinforcement;
 
   if (!report || !isMeshConvergenceReportMeaningful(report)) return null;
@@ -63,6 +64,25 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
               : "Inconclusive stress peak"}</strong>
           <div>{stress.reason}</div>
           <div>{stress.guidance}</div>
+        </div>
+      )}
+      {report.region_strength && (
+        <div className="mesh-convergence-foot">
+          <strong>Mapped regions</strong>
+          {report.region_strength.allowable_stress_mpa != null && (
+            <div>Allowable: {report.region_strength.allowable_stress_mpa.toPrecision(4)} MPa</div>
+          )}
+          {!regions.length && <div>{report.region_strength.reasons?.join(" ")}</div>}
+          {regions.map(([id, region]) => (
+            <div key={id}>
+              {id}: {region.action === "reinforce" ? "Review reinforcement"
+                : region.action === "reduce_candidate" ? "Consider mass reduction" : "Hold"}
+              {region.lower_mpa != null && region.upper_mpa != null &&
+                ` · ${region.lower_mpa.toPrecision(4)} to ${region.upper_mpa.toPrecision(4)} MPa`}
+              {region.reasons?.length ? ` · ${region.reasons.join(" ")}` : null}
+            </div>
+          ))}
+          <div>Recheck every proposed change by simulation.</div>
         </div>
       )}
       {autoOrder && (

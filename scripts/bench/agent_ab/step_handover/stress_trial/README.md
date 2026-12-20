@@ -87,6 +87,28 @@ An inconclusive or suspect diagnosis pauses automatic reinforcement and
 thinning. The measured stress and failed constraints remain visible.
 A displacement study cannot clear the hold.
 
+## Which regions need more material?
+
+For a strength screen, map a face set to its unique feature in the feature graph
+with `maps_to.role: analysis_region` and the matching `feature_id`. Supply the
+active material's `allowable_stress_mpa`, or its yield strength in MPa and a
+minimum safety factor. The strictest applicable limit governs.
+
+The standard study reuses the stress fields. It compares each mapped surface
+peak with the allowable using the regional GCI estimate. A lower estimate
+above the limit flags reinforcement. A reduction candidate needs an upper
+estimate at or below the allowable divided by 1.2, global stress clearance
+and converged displacement within any specified limit. This margin is a
+screening rule. Re-solve the modified design before accepting it.
+
+In the [rounded notch trial](strength.json), a hypothetical yield strength
+of 75 MPa and a safety factor of 1.5 gave a 50 MPa allowable. The measured
+peaks were 52.02, 53.64 and 52.47 MPa. Displacement converged, but the
+stress oscillated. The tool held both edits and left the exceedance unresolved.
+The reinforcement and reduction paths have been tested with synthetic
+converged fields. Run `python /path/to/strength.py` in the environment below
+for the three global solves. The trial disables the separate local probe.
+
 ## Reproduce
 
 From an empty temporary directory, use the backend Python environment with

@@ -1,0 +1,99 @@
+{
+  "stress_diagnosis": {
+    "classification": "inconclusive",
+    "reason": "The peak lacks monotone, asymptotic GCI convergence.",
+    "guidance": "Check the peak location, geometry, loads and restraints. Track the same peak on three reliable, successively refined meshes before considering reinforcement.",
+    "withhold_reinforcement": true
+  },
+  "overall_verdict": "not_converged",
+  "verdicts": {
+    "max_von_mises_stress": "oscillatory_not_converged",
+    "max_displacement": "converged"
+  },
+  "region_strength": {
+    "allowable_stress_mpa": 50.0,
+    "reasons": [
+      "Need resolved global stress on three matching reliable converged grids."
+    ],
+    "regions": {
+      "notch": {
+        "action": "hold",
+        "reasons": [
+          "Need resolved global stress on three matching reliable converged grids."
+        ],
+        "protected": false,
+        "stress_mpa": null,
+        "lower_mpa": null,
+        "upper_mpa": null,
+        "gci_fine_percent": null
+      }
+    }
+  },
+  "solves": [
+    {
+      "size": 2.9,
+      "element_count": 3168,
+      "metrics": {
+        "max_von_mises_stress": 52.0204,
+        "max_displacement": 0.022351
+      },
+      "region_peaks": {
+        "notch": {
+          "protected": false,
+          "value_mpa": 52.0204,
+          "location_mm": [
+            23.999951175215,
+            15.00000000017,
+            2.9535869360783
+          ],
+          "causes": [],
+          "examined": true
+        }
+      }
+    },
+    {
+      "size": 1.55,
+      "element_count": 9706,
+      "metrics": {
+        "max_von_mises_stress": 53.6377,
+        "max_displacement": 0.022425
+      },
+      "region_peaks": {
+        "notch": {
+          "protected": false,
+          "value_mpa": 53.6377,
+          "location_mm": [
+            24.371989349445,
+            15.009890993418,
+            2.8443434336251
+          ],
+          "causes": [],
+          "examined": true
+        }
+      }
+    },
+    {
+      "size": 1.0,
+      "element_count": 34676,
+      "metrics": {
+        "max_von_mises_stress": 52.4694,
+        "max_displacement": 0.02245
+      },
+      "region_peaks": {
+        "notch": {
+          "protected": false,
+          "value_mpa": 52.4694,
+          "location_mm": [
+            23.815503532713,
+            15.002431775712,
+            2.750564328739
+          ],
+          "causes": [],
+          "examined": true
+        }
+      }
+    }
+  ],
+  "assumed_yield_mpa": 75,
+  "required_safety_factor": 1.5
+}

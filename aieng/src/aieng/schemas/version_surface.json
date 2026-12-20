@@ -19,13 +19,13 @@
   "surfaces": {
     "artifact_schemas": {
       "policy": "unstable",
-      "sha256": "2dd8ce6b088c9fa42300580bfa979331961fa148f1227b618850d2644ab33970",
-      "version": "0.1.0-alpha.12"
+      "sha256": "b6c984caec9bb39b60c1a1795d25cacfcf283abbf7927b42aca0f7d05eb13196",
+      "version": "0.1.0-alpha.13"
     },
     "mcp_tool_surface": {
       "policy": "unstable",
-      "sha256": "d288cc514262392e3f68431a1dc23bfa7978f3ff27731f15a08dd1b679e82b7b",
-      "version": "0.1.0-alpha.36"
+      "sha256": "97326282685f11137067ad613ba6ebf94cbc323292e7a16d2763e628f880b112",
+      "version": "0.1.0-alpha.37"
     },
     "skill_prompts": {
       "policy": "unstable",

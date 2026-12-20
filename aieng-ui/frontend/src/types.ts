@@ -1599,6 +1599,16 @@ export type MeshConvergenceReport = {
   project_id?: string;
   auto_order?: boolean;
   initial_order?: { element_order: 1 | 2; reason: string };
+  region_strength?: {
+    allowable_stress_mpa?: number | null;
+    reasons?: string[];
+    regions?: Record<string, {
+      action: "reinforce" | "reduce_candidate" | "hold";
+      reasons?: string[];
+      lower_mpa?: number | null;
+      upper_mpa?: number | null;
+    }>;
+  };
   stress_diagnosis?: {
     classification: "suspected_singularity" | "resolved_hotspot" | "inconclusive";
     reason: string;

@@ -355,6 +355,10 @@ def test_occ_hole_excludes_equal_radius_boss_and_concave_rounds(tmp_path):
     hole = next(e for e in cylinders if e["id"] in holes[0]["geometry_refs"]["faces"])
     assert hole["radius"] == pytest.approx(3)
     assert hole["cylinder_facing"] == "inward"
+    # The translated, rotated bore axis passes through the rotated bore center.
+    center = cad.Rot(3, 2, 0) * cad.Pos(20, 0, 0)
+    offset = cad.Vector(*hole["axis_point"]) - center.position
+    assert offset.cross(cad.Vector(*hole["axis"])).length < 1e-6
     assert hole["bounding_box"][0] > 0  # bore, not boss
     assert [e["cylinder_facing"] for e in cylinders if e["bounding_box"][3] < -10] == ["outward"]
 

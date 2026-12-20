@@ -529,6 +529,8 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
                     try:
                         cyl = adaptor.Cylinder()
                         entity["radius"] = cyl.Radius()
+                        origin = cyl.Location()
+                        entity["axis_point"] = [origin.X(), origin.Y(), origin.Z()]
                         ax = cyl.Axis().Direction()
                         entity["axis"] = [ax.X(), ax.Y(), ax.Z()]
                         point, normal, sweep = _face_sample(face)
