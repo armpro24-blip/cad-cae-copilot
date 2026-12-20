@@ -44,6 +44,22 @@ test("duplicate approval_requested is deduped by permissionId", () => {
   expect(twice === once, "returns same array reference when no change");
 });
 
+const offer = { tools: ["cad.execute_build123d"], ttl_seconds: 1800, max_calls: 8 };
+test.each([
+  undefined, { ...offer, tools: ["other"] }, { ...offer, tools: [...offer.tools, null] },
+  { ...offer, max_calls: 9 }, { ...offer, max_calls: 0 }, { ...offer, ttl_seconds: 3600 },
+])("missing or invalid offer %j preserves single approval only", scope_offer => {
+  const [approval] = applyApprovalEvent([], requested("abc", { scope_offer }));
+  expect(approval.permissionId === "abc" && !approval.scopeOffer, "no scope");
+});
+
+test("scope requires an unambiguous project", () => {
+  const event = requested("abc", { scope_offer: offer });
+  expect(!applyApprovalEvent([], { ...event, project_id: null })[0].scopeOffer, "missing project");
+  const conflict = requested("abc", { scope_offer: offer, target_project_id: "other" });
+  expect(!applyApprovalEvent([], conflict)[0].scopeOffer, "conflicting project");
+});
+
 test("approval_resolved removes the matching pending approval", () => {
   const pending = applyApprovalEvent([], requested("abc"));
   const cleared = applyApprovalEvent(pending, resolved("abc"));

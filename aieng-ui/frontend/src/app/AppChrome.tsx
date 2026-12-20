@@ -312,6 +312,9 @@ export function AppChrome({ app }: AppChromeProps) {
 
           <PendingApprovals
             approvals={projectApprovals}
+            grants={app.grants}
+            grantsStale={app.grantsStale}
+            onRevoke={app.revokeGrant}
             onResolve={app.resolveApproval}
           />
 

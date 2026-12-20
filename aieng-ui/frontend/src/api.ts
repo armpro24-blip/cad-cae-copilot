@@ -4,6 +4,7 @@ import type { Material, MaterialComparison } from "./types/materials";
 import type { BOMData } from "./types/bom";
 import type { InsertResult, StandardPartCategory, StandardPartSpec } from "./types/standards";
 import type { AgentActivityEvent } from "./appUtils";
+import type { ApprovalScope, ActiveGrant } from "./app/pendingApprovals";
 import { resolveApiBase } from "./apiBase";
 
 // Production serves the SPA and API from the same backend origin. Keep the
@@ -148,16 +149,24 @@ export const api = {
   getAutopilotRun: (runId: string, signal?: AbortSignal) =>
     request<AutopilotRunState>(`/api/agent/autopilot/runs/${runId}`, { signal }),
   // Approach A: resolve a gated-tool approval for an agentic Claude session.
-  resolveAgenticPermission: (permissionId: string, approved: boolean, message?: string) =>
+  resolveAgenticPermission: (permissionId: string, approved: boolean, message?: string, scope?: ApprovalScope) =>
     request<{ status: string; approved: boolean; decision: Record<string, unknown> }>(
       `/api/agent/agentic/permission/${permissionId}/resolve`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approved, message: message || undefined }),
+        body: JSON.stringify({ approved, message: message || undefined, scope: approved ? scope : undefined }),
         timeoutMs: 60000,
       },
     ),
+  listAgenticGrants: (projectId: string, signal: AbortSignal) =>
+    request<{ grants: ActiveGrant[] }>(`/api/agent/agentic/grants?project_id=${encodeURIComponent(projectId)}`, { signal }),
+  revokeAgenticGrant: (id: string, projectId: string) =>
+    request<{ ok: true }>(`/api/agent/agentic/grants/${encodeURIComponent(id)}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: projectId }),
+    }),
   listProjects: (signal?: AbortSignal) => request<ProjectRecord[]>("/api/projects", { signal }),
   createProject: (name: string, signal?: AbortSignal) =>
     request<ProjectRecord>("/api/projects", {

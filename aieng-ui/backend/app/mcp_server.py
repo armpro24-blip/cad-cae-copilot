@@ -33,6 +33,7 @@ import io
 import json
 import logging
 import os
+import secrets
 import sys
 import threading
 import urllib.error
@@ -545,7 +546,9 @@ def _apply_cli_runtime_options(
         raise ValueError(f"unsupported approval mode: {approval_mode}")
 
 
-def _agentic_permission_decision(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+def _agentic_permission_decision(
+    tool_name: str, tool_input: dict[str, Any], *, managed_session: str | None = None,
+) -> dict[str, Any]:
     """Block on the backend approval broker for a gated tool; return the decision.
 
     Returns the Claude permission contract dict:
@@ -613,22 +616,34 @@ def _agentic_permission_decision(tool_name: str, tool_input: dict[str, Any]) -> 
         }
 
     try:
+        total_timeout = max(30, int(os.environ.get("AIENG_AGENTIC_APPROVAL_TIMEOUT_SECONDS", "900")))
+    except ValueError:
+        total_timeout = 900
+    deadline = _time.monotonic() + total_timeout
+    if managed_session and isinstance(surface, dict) and surface.get("available") is True:
+        body["managed_session"] = managed_session
+        body["approval_deadline"] = _time.time() + total_timeout
+
+    def _decision(response: dict[str, Any]) -> dict[str, Any]:
+        decision = response.get("decision") or deny
+        if response.get("scoped"):
+            if not body.get("managed_session") or _time.monotonic() >= deadline:
+                return deny
+            return {**decision, "scoped": True}
+        return decision
+
+    try:
         created = _post("/api/agent/agentic/permission", body)
     except Exception as exc:  # backend unreachable / error → fail safe
         logger.warning("approval bridge create failed for %s: %s", tool_name, exc)
         return deny
     if created.get("status") == "resolved":
-        return created.get("decision") or deny
+        return _decision(created)
     permission_id = created.get("permission_id")
     if not permission_id:
         return deny
-    try:
-        total_timeout = int(os.environ.get("AIENG_AGENTIC_APPROVAL_TIMEOUT_SECONDS", "900"))
-    except ValueError:
-        total_timeout = 900
     # Long-poll: each GET blocks up to ~20s server-side, so we wait quietly for
     # the user instead of spamming the endpoint every 1.5s.
-    deadline = _time.monotonic() + max(30, total_timeout)
     while _time.monotonic() < deadline:
         try:
             status = _get(f"/api/agent/agentic/permission/{permission_id}?wait=20", timeout=25)
@@ -637,7 +652,7 @@ def _agentic_permission_decision(tool_name: str, tool_input: dict[str, Any]) -> 
             _time.sleep(2.0)
             continue
         if status.get("status") == "resolved":
-            return status.get("decision") or deny
+            return _decision(status)
     return {
         "behavior": "deny",
         "message": (
@@ -826,6 +841,7 @@ def _build_mcp_server(
     *,
     compact_surface: bool | None = None,
     experimental_tools: bool | None = None,
+    managed_session: str | None = None,
 ) -> FastMCP:
     """Instantiate FastMCP and register runtime tools from the workbench.
 
@@ -949,7 +965,14 @@ def _build_mcp_server(
                         read_guide_topics.add(value["topic"])
                 return _finalize_result(value)
 
-            def _execute(args: dict[str, Any]) -> Any:
+            def _execute(args: dict[str, Any], scoped: bool) -> Any:
+                if scoped:
+                    # The backend may already have started the operation when
+                    # forwarding fails. Never retry under a different runtime.
+                    try:
+                        return _finish(_forward_to_backend(name_, args))
+                    except Exception as exc:
+                        return _coerce_result({"status": "error", "code": "forward_failed", "message": str(exc)})
                 # Prefer forwarding to the running backend so the UI sees live
                 # activity; fall back to in-process execution if it's down.
                 if _BACKEND_URL:
@@ -971,7 +994,7 @@ def _build_mcp_server(
                     return _coerce_result({"status": "error", "code": "tool_exception", "message": f"{type(exc).__name__}: {exc}"})
                 return _finish(result)
 
-            def _execute_serialized(args: dict[str, Any]) -> Any:
+            def _execute_serialized(args: dict[str, Any], scoped: bool) -> Any:
                 """Run the tool, serializing mutations that touch the same project.
 
                 Off the event loop every tool runs concurrently, so two writes to
@@ -981,7 +1004,7 @@ def _build_mcp_server(
                 projects still proceed in parallel.
                 """
                 if not is_mutation:
-                    return _execute(args)
+                    return _execute(args, scoped)
                 key = str(
                     args.get("project_id")
                     or args.get("packagePath")
@@ -989,11 +1012,11 @@ def _build_mcp_server(
                     or ""
                 ).strip()
                 if not key:
-                    return _execute(args)
+                    return _execute(args, scoped)
                 with _project_mutation_lock(key):
-                    return _execute(args)
+                    return _execute(args, scoped)
 
-            async def _execute_off_loop(args: dict[str, Any]) -> Any:
+            async def _execute_off_loop(args: dict[str, Any], scoped: bool = False) -> Any:
                 """Hand the (synchronous) tool body to a worker thread.
 
                 Tool bodies are blocking — a build123d subprocess, a CalculiX run,
@@ -1005,7 +1028,7 @@ def _build_mcp_server(
                 server had died.
                 """
                 return await anyio.to_thread.run_sync(
-                    _execute_serialized, args, limiter=_tool_thread_limiter()
+                    _execute_serialized, args, scoped, limiter=_tool_thread_limiter()
                 )
 
             # Approach A approval gate: a gated tool must pause for approval BEFORE
@@ -1016,11 +1039,16 @@ def _build_mcp_server(
                 early, args = _preflight(dict(kwargs))
                 if early is not None:
                     return early
+                decision = {}
                 if requires_approval and _broker_approval_mode():
-                    err, args = _apply_decision(_agentic_permission_decision(name_, args), args)
+                    if managed_session and _managed_approval_mode() and not _agentic_mode():
+                        decision = _agentic_permission_decision(name_, args, managed_session=managed_session)
+                    else:
+                        decision = _agentic_permission_decision(name_, args)
+                    err, args = _apply_decision(decision, args)
                     if err is not None:
                         return err
-                return await _execute_off_loop(args)
+                return await _execute_off_loop(args, decision.get("scoped", False))
 
             async def _handler_elicit(ctx: Context | None = None, **kwargs: Any) -> Any:
                 # Headless approval (#228): ask the connecting client to prompt the
@@ -1282,7 +1310,10 @@ def main(argv: list[str] | None = None) -> int:
         format="[mcp-server] %(levelname)s %(name)s: %(message)s",
     )
 
-    mcp = _build_mcp_server(compact_surface=args.compact_tool_surface)
+    # One private identity per stdio transport, never shared by SSE clients
+    # or sourced from the MCP tool arguments / public activity session.
+    session = secrets.token_hex(32) if not args.http and _managed_approval_mode() and not _agentic_mode() else None
+    mcp = _build_mcp_server(compact_surface=args.compact_tool_surface, managed_session=session)
     logger.info("registered %d tools", len(mcp._tool_manager._tools))  # type: ignore[attr-defined]
 
     if args.doctor:
@@ -1300,7 +1331,22 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(mcp.sse_app(), host=args.host, port=args.port, log_level=args.log_level.lower())
     else:
         # Default: stdio transport. FastMCP's blocking entry point.
-        mcp.run("stdio")
+        try:
+            mcp.run("stdio")
+        finally:
+            if session and _BACKEND_URL:
+                # Cleanup is best effort. Even after an abrupt exit the next
+                # transport has a different identity and cannot use old grants.
+                try:
+                    req = urllib.request.Request(
+                        f"{_BACKEND_URL}/api/agent/agentic/grants/close-session",
+                        data=json.dumps({"managed_session": session}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=2):
+                        pass
+                except Exception:
+                    logger.warning("Approval session cleanup unavailable; grants will expire.")
     return 0
 
 

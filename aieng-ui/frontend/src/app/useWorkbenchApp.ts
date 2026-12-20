@@ -70,9 +70,12 @@ export function useWorkbenchApp() {
 
   const {
     pendingApprovals,
+    grants,
+    grantsStale,
+    revokeGrant,
     handleAgentEvent,
     resolveApproval,
-  } = useApprovalState({ setNotice });
+  } = useApprovalState({ setNotice, projectId: selectedId });
 
   const {
     stages,
@@ -527,6 +530,9 @@ export function useWorkbenchApp() {
     liveSyncDetail,
     liveSyncLastEventAt,
     pendingApprovals,
+    grants,
+    grantsStale,
+    revokeGrant,
     resolveApproval,
     effectiveViewerFormat,
     activeFieldDescriptor,

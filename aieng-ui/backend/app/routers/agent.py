@@ -17,6 +17,9 @@ from fastapi import Body, FastAPI, HTTPException
 from .. import agent_activity, agent_engine, agent_workbench
 from .. import runtime as _rt
 from ..agent_autopilot.agentic_approval import (
+    MAX_CALLS,
+    SCOPE_SECONDS,
+    SCOPE_TOOLS,
     PermissionBroker,
     build_approval_name_set,
     format_decision,
@@ -184,7 +187,15 @@ def register_agent_routes(
             run_id=run_id,
             tool_name=tool_name,
             tool_input=tool_input,
+            project_id=data.get("project_id"),
+            session=data.get("managed_session") if (
+                not data.get("session_id") and tool_name == data.get("tool_name")
+                and agent_activity.subscriber_count() > 0
+            ) else None,
+            deadline=data.get("approval_deadline"),
         )
+        if entry.scoped:
+            return {"status": "resolved", "scoped": True, "decision": agentic_permission_broker.decision_for(entry)}
         dotted = _agentic_resolve_name(tool_name, _rt.list_tools_for_mcp())
         approval_payload = {
             "id": entry.permission_id,
@@ -196,6 +207,10 @@ def register_agent_routes(
             "code_preview": tool_input.get("code") if isinstance(tool_input.get("code"), str) else None,
             "target_project_id": data.get("project_id"),
         }
+        if entry.session:
+            approval_payload["scope_offer"] = {
+                "tools": list(SCOPE_TOOLS), "ttl_seconds": SCOPE_SECONDS, "max_calls": MAX_CALLS,
+            }
         publish_agent_event(
             {
                 "event_id": f"{run_id or 'agentic'}-approval-{entry.permission_id}",
@@ -222,7 +237,32 @@ def register_agent_routes(
             raise HTTPException(status_code=404, detail="unknown permission_id")
         if entry.status == "pending":
             return {"status": "pending", "permission_id": permission_id}
+        if entry.scoped:
+            if not agentic_permission_broker.take_scoped(permission_id):
+                raise HTTPException(status_code=404, detail="unknown permission_id")
+            return {"status": "resolved", "scoped": True, "decision": agentic_permission_broker.decision_for(entry)}
         return {"status": "resolved", "decision": agentic_permission_broker.decision_for(entry)}
+
+    @app.get("/api/agent/agentic/grants")
+    def list_grants(project_id: str) -> dict[str, Any]:
+        """List unspent managed approvals for a project."""
+        return {"grants": agentic_permission_broker.grants(project_id)}
+
+    @app.post("/api/agent/agentic/grants/close-session")
+    def close_session(payload: dict[str, Any]) -> dict[str, bool]:
+        """Forget a terminating stdio bridge without disclosing session membership."""
+        session = payload.get("managed_session")
+        if not isinstance(session, str) or not session:
+            raise HTTPException(status_code=400, detail="missing managed session")
+        agentic_permission_broker.close_session(session)
+        return {"ok": True}
+
+    @app.post("/api/agent/agentic/grants/{grant_id}/revoke")
+    def revoke_grant(grant_id: str, payload: dict[str, Any]) -> dict[str, bool]:
+        """Revoke one grant only within its project."""
+        if not agentic_permission_broker.revoke(grant_id, payload.get("project_id")):
+            raise HTTPException(status_code=404, detail="unknown grant")
+        return {"ok": True}
 
     @app.post("/api/agent/agentic/permission/{permission_id}/resolve")
     def resolve_agentic_permission(
@@ -231,15 +271,28 @@ def register_agent_routes(
     ) -> dict[str, Any]:
         """UI approve/deny for an agentic-session gated tool."""
         data = payload or {}
-        approved = bool(data.get("approved", False))
+        approved = data.get("approved", False)
+        if type(approved) is not bool:
+            raise HTTPException(status_code=400, detail="approved must be boolean")
+        if "scope" in data and (
+            not isinstance(data["scope"], dict) or "updated_input" in data
+            or ("project_id" in data and not isinstance(data["project_id"], str))
+            or not agent_activity.subscriber_count()
+        ):
+            raise HTTPException(status_code=400, detail="Invalid approval scope or no active viewer")
         message = data.get("message")
         updated_input = data.get("updated_input") if isinstance(data.get("updated_input"), dict) else None
-        entry = agentic_permission_broker.resolve(
-            permission_id,
-            approved=approved,
-            message=message,
-            updated_input=updated_input,
-        )
+        try:
+            entry = agentic_permission_broker.resolve(
+                permission_id,
+                approved=approved,
+                message=message,
+                updated_input=updated_input,
+                scope=data.get("scope"),
+                project_id=data.get("project_id"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if entry is None:
             raise HTTPException(status_code=404, detail="unknown permission_id")
         publish_agent_event(
