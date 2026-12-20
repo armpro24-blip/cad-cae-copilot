@@ -4,48 +4,36 @@
 
 # CAD/CAE Copilot
 
-### 让 AI 建模，看看零件受力后哪里变形最大。
+### 让 AI 改零件，也让它拿出验证结果。
 
-在同一个工作台里编辑 CAD、批准 CalculiX 求解、查看应力和位移。
+给出安装条件、载荷和位移上限。看 AI 如何重画抓手承载板，再用两套网格复核设计。
 
-<a href="docs/cad-cae-value-demo.md">
-  <img src="docs/assets/cantilever/walkthrough.gif" width="100%" alt="工作台等待审批后再求解。50 N 载荷下，自由端最大位移为 0.144 mm，应力峰值却在固定端附近。"/>
+<a href="scripts/bench/agent_ab/step_handover/robot_plate/README.md">
+  <img src="docs/assets/gripper/carrier.gif" width="100%" alt="四吸盘抓手承载板由 698 克减到 399 克。600 牛顿偏载下，加密网格的峰值位移为 0.0843 毫米，低于 0.10 毫米上限。"/>
 </a>
 
-**[64 秒演示分步详解（英文）](docs/cad-cae-value-demo.md)** · **[下载已求解的工程文件](docs/assets/cantilever/beam.aieng)**
+**[查看设计依据](scripts/bench/agent_ab/step_handover/robot_plate/README.md)** · **[原始 STEP](scripts/bench/agent_ab/step_handover/robot_plate/before.step)** · **[减重版 STEP](scripts/bench/agent_ab/step_handover/robot_plate/after.step)**
 
-通过 MCP 连接 Claude Code、Codex、Cursor 或 Copilot。工作台使用 build123d、OpenCASCADE 和 Gmsh，模型访问由你的 Agent 提供。
-
-![CAD](https://img.shields.io/badge/CAD-build123d%20%2F%20OpenCASCADE-1f6feb)
-![FEA](https://img.shields.io/badge/FEA-CalculiX-e36209)
-![Agent](https://img.shields.io/badge/agent-MCP%20server-8957e5)
-![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-
-[这是什么?](#这是什么--架构与信息流) ·
-[快速开始](#快速开始) ·
-[CAD 示例](#工业-cad-示例) ·
-[基准测试](#定量基准测试) ·
-[为什么选 aieng](#为什么选-aieng--超越-text-to-cad) ·
-[安装](INSTALL.md) ·
-[MCP 设置](aieng-ui/backend/MCP_SETUP.md) ·
-[Agent 指南](AGENTS.md)
-
-<sub><a href="README.md">English</a> | 中文</sub>
-
-<sub>真实 STEP/STL/GLB · 可编辑参数 · 命名零件 · 稳定拓扑指针 · 确定性评审 · CAD → CAE 产物 · 审批控制操作</sub>
+[快速开始](#快速开始) · [安装](INSTALL.md) · [连接 AI 助手](aieng-ui/backend/MCP_SETUP.md) · [English](README.md)
 
 </div>
 
-## 有什么不同
+## 为什么保留这个设计？
 
-- **真实几何，真实求解器。** Agent 编写 build123d 代码，导出带命名零件和可编辑
-  尺寸的 STEP/STL/GLB。分析用 gmsh 网格、由 CalculiX 求解。在一个 STEP 悬臂梁上，
-  一次调用的分析与梁理论相差在 5 % 以内，由真实 CalculiX 的 CI 检查把关。
-- **每个数字都说明可信到什么程度。** 每个结果都带可信度等级。尖锐内凹角处或
-  固定面上的峰值应力会被标为不可引用。网格过粗、早于最近一次修改、或求解器
-  根本没有运行的结果会被降级。
-- **同事可以复查的记录。** 用工程语言写的设置、它绑定到的面、每一次网格与求解、
-  以及每次修改前后的对比，都保存在同一个 `.aieng` 包里。
+> 四个吸盘中，一侧每个承受 200 N，另一侧每个承受 100 N。五处安装环都不能削薄，能否减重 40%，同时把最大位移控制在 0.10 mm 以内？
+
+| 设计决策 | 验证依据 |
+| :--- | :--- |
+| 沿四个吸盘到中心安装孔的方向保留材料 | 两条交叉臂把质量降至 **399.3 g**，比钻孔板轻 **42.8%**。五处安装环仍为 12 mm 厚。 |
+| 检查重载侧的变形 | CalculiX 加密前后算得的最大位移分别为 **0.0841 和 0.0843 mm**，均低于上限。 |
+| 保留三轴加工方案供后续评估 | 直径 6 mm 的刀具在 3,044 个采样点上均有可达方向。夹具、刀柄和实际刀路仍需验证。 |
+
+通过 MCP 连接 Codex、Claude Code、Cursor 或 Copilot。模型由你的 AI 客户端提供。
+
+<details>
+<summary>更多工程案例：应力奇异点、减重取舍与独立复核</summary>
+
+[求解后的悬臂梁](docs/assets/cantilever/beam.aieng) · [对比双向载荷](scripts/bench/agent_ab/step_handover/case_trial/README.md) · [查看被淘汰的轻量方案](scripts/bench/agent_ab/step_handover/pull_fixture/README.md) · [仅凭工程文件复核](scripts/bench/agent_ab/step_handover/package_audit/README.md)
 
 ```text
 你：    建一个 120 x 80 x 6 mm 的铝支架，带 25 mm 加强筋。底面用螺栓固定，
@@ -60,6 +48,8 @@ Agent： 建模 -> 绑定 "bottom" 和 "rib_main top" -> 划网格 -> CalculiX �
 <sub>上面这个请求的真实运行：所有数字都来自工具的返回（CalculiX，18,716 个二阶四面体单元）。</sub>
 
 **[拿一个真实 STEP 文件试试](scripts/bench/agent_ab/step_handover/README.md)**：这块板能减重 12.5% 吗？只需求解一次，也可以直接复查现成结果。
+
+</details>
 
 ## 快速开始
 

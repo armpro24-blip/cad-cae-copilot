@@ -1,0 +1,73 @@
+{
+  "bores_xy_r_keep_mm": [
+    [
+      0,
+      0,
+      12,
+      22
+    ],
+    [
+      -70,
+      -42,
+      5,
+      11
+    ],
+    [
+      -70,
+      42,
+      5,
+      11
+    ],
+    [
+      70,
+      -42,
+      5,
+      11
+    ],
+    [
+      70,
+      42,
+      5,
+      11
+    ]
+  ],
+  "density_kg_m3": 2700,
+  "before": {
+    "volume_mm3": 258641.41671028882,
+    "mass_g": 698.3318251177799,
+    "sha256": "052d6b398838ae0191c12087f1ba651a72df7759ee5262b5a1f60906471f364c"
+  },
+  "after": {
+    "volume_mm3": 147882.1950214105,
+    "mass_g": 399.2819265578084,
+    "sha256": "42858d9dee2f5b17489b852b33ec3c3dcce2418e8acc405bfaa994b24333e920"
+  },
+  "removed_fraction": 0.42823466982839287,
+  "screen": {
+    "status": "clear",
+    "limitations": [
+      "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+      "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+    ],
+    "evidence": {
+      "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+      "tool_diameter_mm": 6.0,
+      "directions": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      ],
+      "tolerance_mm": 0.009000000000000001,
+      "samples": 3044,
+      "samples_checked": 3044
+    },
+    "reason": "Every sampled point has a sampled cutter approach"
+  }
+}

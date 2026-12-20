@@ -4,53 +4,36 @@
 
 # CAD/CAE Copilot
 
-### Ask your agent to build a part. See where it bends.
+### Give your agent a design target. Check the result.
 
-Create editable CAD, approve a CalculiX solve and inspect the results in one workbench.
+An AI agent redesigns a vacuum gripper, then checks the deflection on two meshes.
 
-<a href="docs/cad-cae-value-demo.md">
-  <img src="docs/assets/cantilever/walkthrough.gif" width="100%" alt="A 50 N load moves the free tip 0.144 mm. Stress peaks near the clamp. The workbench waits for approval before solving."/>
+<a href="scripts/bench/agent_ab/step_handover/robot_plate/README.md">
+  <img src="docs/assets/gripper/carrier.gif" width="100%" alt="The four-cup gripper drops from 698 g to 399 g. Under an uneven 600 N load, peak displacement on the finer mesh is 0.0843 mm against a 0.10 mm limit."/>
 </a>
 
-**[64s walkthrough](docs/cad-cae-value-demo.md)** · **[Get the solved beam](docs/assets/cantilever/beam.aieng)**
+**[Inspect the calculations](scripts/bench/agent_ab/step_handover/robot_plate/README.md)** · **[Original STEP](scripts/bench/agent_ab/step_handover/robot_plate/before.step)** · **[Redesigned STEP](scripts/bench/agent_ab/step_handover/robot_plate/after.step)**
 
-Connect Claude Code, Codex, Cursor or Copilot over MCP. The workbench uses
-build123d, OpenCASCADE and Gmsh. Your agent supplies its own model access.
-
-![CAD](https://img.shields.io/badge/CAD-build123d%20%2F%20OpenCASCADE-1f6feb)
-![FEA](https://img.shields.io/badge/FEA-CalculiX-e36209)
-![Agent](https://img.shields.io/badge/agent-MCP%20server-8957e5)
-![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-
-[What is this?](#what-is-this--architecture--information-flow) ·
-[Quick Start](#quick-start) ·
-[CAD Examples](#industrial-cad-examples) ·
-[Benchmarks](#quantitative-benchmarking) ·
-[Why aieng](#why-aieng--beyond-text-to-cad) ·
-[Install](INSTALL.md) ·
-[MCP Setup](aieng-ui/backend/MCP_SETUP.md) ·
-[Agent Guide](AGENTS.md)
-
-<sub>English | <a href="README.zh.md">中文</a></sub>
-
-<sub>Real STEP/STL/GLB · Editable parameters · Named parts · Stable topology pointers · Deterministic critique · CAD → CAE artifacts · Approval-gated actions</sub>
+[Quick start](#quick-start) · [Install](INSTALL.md) · [Connect an agent](aieng-ui/backend/MCP_SETUP.md) · [中文](README.zh.md)
 
 </div>
 
-## Why it is different
+## Why keep this design?
 
-- **Real geometry, a real solver.** The agent writes build123d code that
-  exports STEP/STL/GLB with named parts and editable dimensions. The analysis
-  is a gmsh mesh solved by CalculiX. On a STEP cantilever, the one-call
-  analysis matches beam theory within 5 %, checked by the real-CalculiX CI
-  gate.
-- **Every number says how far to trust it.** Each result carries a
-  credibility tier. A peak stress at a sharp re-entrant corner or on a clamped
-  face is marked as not quotable. A result from a too-coarse mesh, from before
-  the last edit, or from a solver that never ran is downgraded.
-- **A record a colleague can review.** The setup in plain words, the faces it
-  bound, every mesh and solver run, and the before/after of each edit stay in
-  one `.aieng` package.
+> Two cups carry 200 N each. The other two carry 100 N each. Can you remove 40% of the mass without thinning the five mounting rings or exceeding 0.10 mm of displacement?
+
+| Design decision | Evidence |
+| :--- | :--- |
+| Keep material between each cup and the hub | Two crossed arms weigh **399.3 g**, **42.8% less** than the drilled blank. All five rings retain the full 12 mm thickness. |
+| Check the heavier side before accepting the cut | CalculiX predicts **0.0841 mm** peak displacement. A finer mesh gives **0.0843 mm**, still below the limit. |
+| Keep the profile for machining review | A 6 mm cutter could reach all 3,044 sampled points. The screen does not check fixtures, holders or actual toolpaths. |
+
+Connect Codex, Claude Code, Cursor or Copilot over MCP. Your client provides the model.
+
+<details>
+<summary>More engineering cases: stress singularities, rejected designs and independent review</summary>
+
+[Open a solved beam](docs/assets/cantilever/beam.aieng) · [Browse industrial CAD](#industrial-cad-examples) · [Compare benchmarks](#quantitative-benchmarking)
 
 ```text
 You:    Model a 120 x 80 x 6 mm aluminium bracket with a 25 mm rib. Bolt the
@@ -74,6 +57,8 @@ Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
 **[Can another engineer audit the post from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)** Compare blind reviews before and after the package included named cases and design limits.
 
 **[Why reject a lighter pull fixture?](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)** Replay the stiffness and mesh checks without running a solver. Compare with [a lighter tie that passed review](scripts/bench/agent_ab/step_handover/edit_control/README.md).
+
+</details>
 
 ## Quick start
 
