@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,19 +24,21 @@ from aieng.converters.mesh_convergence import (
     analyze_mesh_convergence,
 )
 
+from .stress_trend import STRESS, diagnose_stress
+
 MESH_CONVERGENCE_REPORT_PATH = "analysis/mesh_convergence_report.json"
 
 # size → {size, metrics:{...}, solver_executed, [node_count], [error]}
 EvaluateSize = Callable[[float], dict[str, Any]]
 
-_DEFAULT_METRICS = ("max_von_mises_stress", "max_displacement")
+_DEFAULT_METRICS = (STRESS, "max_displacement")
 _MAX_LEVELS = 6  # each level is a full solve; fine meshes are expensive
 _MAX_ELEMENTS = 90_000
 _DISPLACEMENT = "max_displacement"
 
 
 def make_default_evaluate_size(
-    baseline_pkg: Path, *, timeout: int
+    baseline_pkg: Path, *, timeout: int, inspect_stress_peak: bool = False
 ) -> EvaluateSize:
     """Production per-size evaluator: solve the package at a given mesh size.
 
@@ -61,8 +64,13 @@ def make_default_evaluate_size(
             timeout=timeout,
             rebind_faces=True,
             baseline_package_path=baseline_pkg,
+            **({"inspect_stress_peak": True} if inspect_stress_peak else {}),
         )
-        return _solve_row(size, solve)
+        row = _solve_row(size, solve)
+        if inspect_stress_peak:
+            row.update(stress_peak=solve.get("stress_peak"), mesh_accuracy=solve.get("mesh_accuracy"),
+                       element_order=solve.get("element_order"))
+        return row
 
     return _evaluate
 
@@ -285,7 +293,9 @@ def run_mesh_convergence(
         )
     else:
         if evaluate_value is None:
-            evaluate_value = make_default_evaluate_size(Path(pkg), timeout=timeout)
+            evaluate_value = make_default_evaluate_size(
+                Path(pkg), timeout=timeout, inspect_stress_peak=STRESS in metric_names
+            )
         solves = [evaluate_value(s) for s in clean_sizes]
     solved = [s for s in solves if s.get("solver_executed")]
 
@@ -306,6 +316,15 @@ def run_mesh_convergence(
             safety_factor=safety_factor,
             converged_gci_percent=converged_gci_percent,
         )
+
+    diagnosis = None
+    # Production always supplies the key, even when inspection failed. Legacy
+    # injected evaluators without peak evidence retain the scalar-only study.
+    if STRESS in convergence and any("stress_peak" in row for row in solves):
+        stress = convergence[STRESS]
+        diagnosis = diagnose_stress(solves, stress)
+        if diagnosis["withhold_reinforcement"] and stress.get("converged") is True:
+            stress.update(converged=None, verdict="indeterminate", message=diagnosis["reason"])
 
     verdicts = {m: rep.get("verdict") for m, rep in convergence.items()}
     all_converged = bool(convergence) and all(
@@ -355,6 +374,10 @@ def run_mesh_convergence(
         },
     }
 
+    if diagnosis:
+        report["stress_diagnosis"] = diagnosis
+        if diagnosis["withhold_reinforcement"]:
+            report["next_step"] = diagnosis["guidance"]
     if auto_order:
         last = trace[-1]
         reason = last["reason"].replace("_", " ")
@@ -366,6 +389,8 @@ def run_mesh_convergence(
             f"Stopped: {reason}. Displacement convergence is unverified. Review the order trace."
         )
     try:
+        if not diagnosis:
+            _retain_stress_evidence(pkg, report)
         from .project_io import write_json_artifact_to_package
         write_json_artifact_to_package(pkg, MESH_CONVERGENCE_REPORT_PATH, report)
         report["artifact_path"] = MESH_CONVERGENCE_REPORT_PATH
@@ -373,6 +398,25 @@ def run_mesh_convergence(
         report["artifact_write_error"] = str(exc)
 
     return report
+
+
+def _retain_stress_evidence(pkg: Path, report: dict) -> None:
+    """A displacement study must not erase a stress veto or refresh its revision."""
+    from .package_inspection import read_package_json
+
+    with zipfile.ZipFile(pkg) as archive:
+        if MESH_CONVERGENCE_REPORT_PATH not in archive.namelist():
+            return
+        previous = read_package_json(archive, MESH_CONVERGENCE_REPORT_PATH)
+    if isinstance(previous, dict):
+        if "stress_diagnosis" in previous:
+            previous = {key: previous.get(key) for key in ("geometry_revision", "stress_diagnosis")}
+        elif "prior_stress_study" in previous:
+            previous = previous["prior_stress_study"]
+        else:
+            return
+    report["prior_stress_study"] = previous if isinstance(previous, dict) else None
+    report["next_step"] += " Check the prior stress study before changing the design."
 
 
 def _geometry_revision(pkg: Path) -> int | None:

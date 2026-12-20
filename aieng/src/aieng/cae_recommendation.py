@@ -17,6 +17,7 @@ Boundary rules (Phase 36 honesty):
 from __future__ import annotations
 
 import json
+import math
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -69,8 +70,14 @@ def _read_json_member(zf: zipfile.ZipFile, name: str) -> Any | None:
         return None
 
 
+_OPTIONAL_INPUTS = {
+    "study": "analysis/mesh_convergence_report.json",
+    "status": "state/revalidation_status.json",
+}
+
+
 def _read_inputs(package_path: Path) -> tuple[dict[str, Any], list[str]]:
-    """Read the four input artifacts; missing files surface as warnings."""
+    """Keep absent optional inputs distinct from present but unreadable ones."""
     warnings: list[str] = []
     inputs: dict[str, Any] = {
         "design_targets": None,
@@ -89,10 +96,12 @@ def _read_inputs(package_path: Path) -> tuple[dict[str, Any], list[str]]:
             "computed_metrics": package_path / "results" / "computed_metrics.json",
             "stress_by_feature": package_path / "results" / "stress_by_feature.json",
             "features": package_path / "simulation" / "cae_imports" / "parsed_features.json",
+            **{key: package_path / member for key, member in _OPTIONAL_INPUTS.items()},
         }
         for key, path in candidates.items():
             if not path.exists():
-                warnings.append(f"Missing input: {path.relative_to(package_path)}")
+                if key not in _OPTIONAL_INPUTS:
+                    warnings.append(f"Missing input: {path.relative_to(package_path)}")
                 continue
             try:
                 if path.suffix == ".yaml":
@@ -100,6 +109,7 @@ def _read_inputs(package_path: Path) -> tuple[dict[str, Any], list[str]]:
                 else:
                     inputs[key] = json.loads(path.read_text(encoding="utf-8"))
             except Exception as exc:
+                inputs[key] = None
                 warnings.append(f"Failed to parse {path.name}: {type(exc).__name__}: {exc}")
         return inputs, warnings
 
@@ -114,10 +124,12 @@ def _read_inputs(package_path: Path) -> tuple[dict[str, Any], list[str]]:
                 "computed_metrics": "results/computed_metrics.json",
                 "stress_by_feature": "results/stress_by_feature.json",
                 "features": "simulation/cae_imports/parsed_features.json",
+                **_OPTIONAL_INPUTS,
             }
             for key, member in members.items():
                 if member not in zf.namelist():
-                    warnings.append(f"Missing input: {member}")
+                    if key not in _OPTIONAL_INPUTS:
+                        warnings.append(f"Missing input: {member}")
                     continue
                 if member.endswith(".yaml"):
                     inputs[key] = _read_yaml_member(zf, member)
@@ -129,6 +141,50 @@ def _read_inputs(package_path: Path) -> tuple[dict[str, Any], list[str]]:
         warnings.append(f"Malformed .aieng zip: {exc}")
 
     return inputs, warnings
+
+
+def _stress_guard(inputs: dict[str, Any], warnings: list[str]) -> dict[str, Any] | None:
+    """A global diagnosis can veto edits, never identify a feature or certify safety."""
+    study = inputs.get("study")
+    if "study" not in inputs:
+        return None
+    if isinstance(study, dict) and "stress_diagnosis" not in study:
+        if "prior_stress_study" not in study:
+            return None  # Legacy package without a diagnosis.
+        study = study["prior_stress_study"]
+
+    status = inputs.get("status", {"current_geometry_revision": 0})
+    current = status.get("current_geometry_revision") if isinstance(status, dict) else None
+    revision = study.get("geometry_revision") if isinstance(study, dict) else None
+    diagnosis = study.get("stress_diagnosis") if isinstance(study, dict) else None
+    data = diagnosis if isinstance(diagnosis, dict) else {}
+    classification = data.get("classification")
+    reason = data.get("reason")
+    withheld = True
+    if type(current) is not int or type(revision) is not int or current < 0 or current != revision:
+        issue = "stale or unverified geometry revision"
+    elif (
+        classification not in ("resolved_hotspot", "suspected_singularity", "inconclusive")
+        or not isinstance(reason, str)
+        or not reason.strip()
+        or type(data.get("withhold_reinforcement")) is not bool
+    ):
+        issue = "malformed stress diagnosis"
+    else:
+        issue = f"{classification}: {reason}"
+        withheld = classification != "resolved_hotspot" or data["withhold_reinforcement"]
+    if withheld:
+        warnings.append(
+            f"Automated reinforcement and mass reduction withheld ({issue}). "
+            "Review loads and supports, refine the mesh on the current geometry and "
+            "verify local stress before editing. Failed constraints remain unresolved."
+        )
+    return {
+        "stress_diagnosis": diagnosis,
+        "geometry_revision": revision,
+        "current_geometry_revision": current,
+        "withhold_reinforcement": withheld,
+    }
 
 
 def _classify_targets(design_targets: Any) -> dict[str, Any]:
@@ -489,6 +545,8 @@ def generate_cad_modification_recommendations(
     """
     path = Path(package_path)
     inputs, warnings = _read_inputs(path)
+    guard = _stress_guard(inputs, warnings)
+    withheld = guard is not None and guard["withhold_reinforcement"]
 
     classified = _classify_targets(inputs.get("design_targets"))
     feature_idx = _feature_index(inputs.get("features"))
@@ -530,7 +588,14 @@ def generate_cad_modification_recommendations(
     skipped: list[dict[str, Any]] = []
     proposal_idx = 1
 
-    if wants_mass_reduction:
+    if guard and not withheld and wants_stress_rescue:
+        warnings.append(
+            "The global safety factor remains below the required floor. A resolved "
+            "peak does not identify a feature; verify local stress before reinforcement."
+        )
+        wants_mass_reduction = False
+
+    if wants_mass_reduction and not withheld:
         # Rank features by (safety_factor / min_sf) * mass_contribution.
         ranked: list[tuple[float, str, dict[str, Any]]] = []
         for fid, feat in feature_idx.items():
@@ -548,6 +613,9 @@ def generate_cad_modification_recommendations(
                     skipped.append({"feature_ref": fid, "reason": "no_mass_data"})
                 continue
             sf_ratio = _sf_ratio(sf, min_sf) or 0.0
+            if guard and (type(sf) not in (int, float) or not math.isfinite(sf_ratio) or sf_ratio <= 0):
+                skipped.append({"feature_ref": fid, "reason": "insufficient_local_safety_margin"})
+                continue
             score = sf_ratio * float(mass)
             ranked.append((score, fid, feat))
         ranked.sort(key=lambda t: t[0], reverse=True)
@@ -567,7 +635,7 @@ def generate_cad_modification_recommendations(
             else:
                 skipped.append({"feature_ref": fid, "reason": "not_actionable_for_mass_reduction"})
 
-    if wants_stress_rescue:
+    if wants_stress_rescue and not withheld:
         # Rank features by lowest SF first.
         ranked_stress: list[tuple[float, str, dict[str, Any]]] = []
         for fid, feat in feature_idx.items():
@@ -576,6 +644,8 @@ def generate_cad_modification_recommendations(
             stress = stress_idx.get(fid)
             sf = stress.get("safety_factor") if isinstance(stress, dict) else None
             if not isinstance(sf, (int, float)):
+                continue
+            if guard and (isinstance(sf, bool) or not 0 < sf < min_sf):
                 continue
             ranked_stress.append((sf, fid, feat))
         ranked_stress.sort(key=lambda t: t[0])
@@ -596,6 +666,8 @@ def generate_cad_modification_recommendations(
         p["rank"] = i
 
     evidence = _build_evidence_block(inputs, classified, feature_idx, stress_idx, stress_meta)
+    if guard:
+        evidence["mesh_convergence"] = guard
 
     ok = (
         evidence["has_design_targets"]

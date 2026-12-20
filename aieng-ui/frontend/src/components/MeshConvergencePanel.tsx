@@ -37,7 +37,8 @@ const VERDICT_CLASS: Record<string, string> = {
 export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePanelProps) {
   const rows = useMemo(() => (report ? meshConvergenceRows(report) : []), [report]);
   const refineDraft = useMemo(() => (report ? meshConvergenceRefineDraft(report) : null), [report]);
-  const allConverged = report?.overall_verdict === "converged";
+  const stress = report?.stress_diagnosis;
+  const allConverged = report?.overall_verdict === "converged" && !stress?.withhold_reinforcement;
 
   if (!report || !isMeshConvergenceReportMeaningful(report)) return null;
   const autoOrder = report.auto_order === true;
@@ -53,6 +54,17 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
         </span>
       }
     >
+      {stress && (
+        <div className="mesh-convergence-foot">
+          <strong>{stress.classification === "suspected_singularity"
+            ? "Possible stress singularity"
+            : stress.classification === "resolved_hotspot"
+              ? "Resolved stress concentration"
+              : "Inconclusive stress peak"}</strong>
+          <div>{stress.reason}</div>
+          <div>{stress.guidance}</div>
+        </div>
+      )}
       {autoOrder && (
         <div className="mesh-convergence-foot">
           {report.initial_order && (

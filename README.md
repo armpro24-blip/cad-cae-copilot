@@ -371,6 +371,8 @@ AI-suggested change here is checked and explainable, not just rendered:
   convergence study (`cae.mesh_convergence`). For displacement, set
   `auto_order: true` to let the tool refine, switch element order or stop
   within six solves. [See the spacer trial](scripts/bench/agent_ab/step_handover/blind_suite/README.md#automatic-order-selection-under-a-six-solve-budget).
+  For stress, [compare sharp and rounded notches](scripts/bench/agent_ab/step_handover/stress_trial/README.md)
+  to see when the copilot withholds reinforcement advice.
 - **Surrogate error-band discipline** — a surrogate-predicted number is never shown
   without its uncertainty band + a leave-one-out validation error.
 - **Consistency-gated agency** — low cross-sample agreement on an LLM-judged step

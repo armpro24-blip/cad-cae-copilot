@@ -71,6 +71,23 @@ describe("MeshConvergencePanel", () => {
     expect(screen.queryByText(/finer mesh/i)).toBeNull();
   });
 
+  it("shows a stress hold instead of recommending blind refinement", () => {
+    const report: MeshConvergenceReport = {
+      ...makeReport("not_converged"),
+      stress_diagnosis: {
+        classification: "suspected_singularity",
+        reason: "Peak rises at the same sharp corner.",
+        guidance: "Review the corner before adding material.",
+        withhold_reinforcement: true,
+      },
+    };
+    render(<MeshConvergencePanel report={report} onUseInChat={vi.fn()} />);
+    openPanel(/Mesh convergence/i);
+    expect(screen.getByText("Possible stress singularity")).toBeTruthy();
+    expect(screen.getByText(report.stress_diagnosis!.guidance)).toBeTruthy();
+    expect(screen.queryByText(/finer mesh/i)).toBeNull();
+  });
+
   it("shows automatic guidance even without successful solves", () => {
     const report = { auto_order: true, solved_count: 0, overall_verdict: "no_solves", next_step: "Check setup." };
     render(<MeshConvergencePanel report={report} />);

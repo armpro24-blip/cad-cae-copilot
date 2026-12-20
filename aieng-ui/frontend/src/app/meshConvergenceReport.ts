@@ -13,7 +13,7 @@ export type MeshConvergenceRow = {
 
 export function isMeshConvergenceReportMeaningful(report: MeshConvergenceReport | null | undefined): boolean {
   if (!report) return false;
-  return report.auto_order === true || (report.solved_count ?? 0) >= 2;
+  return !!report.stress_diagnosis || report.auto_order === true || (report.solved_count ?? 0) >= 2;
 }
 
 export function meshConvergenceRows(report: MeshConvergenceReport): MeshConvergenceRow[] {
@@ -35,7 +35,7 @@ export function meshConvergenceRow(metric: string, item: MeshConvergenceMetricRe
 }
 
 export function meshConvergenceRefineDraft(report: MeshConvergenceReport): string | null {
-  if (report.auto_order === true) return null;
+  if (report.auto_order === true || report.stress_diagnosis?.withhold_reinforcement) return null;
   const sizes = report.mesh_sizes ?? [];
   if (sizes.length === 0) return null;
   const finest = Math.min(...sizes);
@@ -44,6 +44,7 @@ export function meshConvergenceRefineDraft(report: MeshConvergenceReport): strin
 }
 
 export function meshConvergenceSummary(report: MeshConvergenceReport): string {
+  if (report.stress_diagnosis?.withhold_reinforcement) return "Stress peak needs review";
   const verdict = report.overall_verdict ?? "unknown";
   switch (verdict) {
     case "converged":

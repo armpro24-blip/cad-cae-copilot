@@ -1599,6 +1599,12 @@ export type MeshConvergenceReport = {
   project_id?: string;
   auto_order?: boolean;
   initial_order?: { element_order: 1 | 2; reason: string };
+  stress_diagnosis?: {
+    classification: "suspected_singularity" | "resolved_hotspot" | "inconclusive";
+    reason: string;
+    guidance: string;
+    withhold_reinforcement: boolean;
+  };
   mesh_sizes?: number[];
   solved_count?: number;
   solves?: Array<{

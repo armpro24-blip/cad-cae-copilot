@@ -200,8 +200,8 @@ def judge_stress_peak(
             causes.append("concave_edge")
             notes.append(
                 f"it sits {distance:.2f} mm from a sharp concave edge (a re-entrant corner, "
-                f"within one {element_size_mm:g} mm element), where linear-elastic stress has no "
-                "finite value; a fillet there would make it converge"
+                f"within one {element_size_mm:g} mm element), where the idealized corner can "
+                "produce a singular stress. Check the actual radius and the trend across meshes"
             )
     if restraint_id:
         causes.append("restrained_face")
@@ -234,8 +234,8 @@ def judge_stress_peak(
             ("the sharp edges", concave_samples is None),
             ("the fixed faces of the run that produced it", not restraints_examined)) if missing)
         verdict["note"] = (f"{unexamined[0].upper()}{unexamined[1:]} could not be examined, so whether "
-                           "this peak is a singularity is unknown; cae.mesh_convergence answers it.")
+                           "this peak is a singularity is unknown; inspect the setup and use cae.mesh_convergence.")
     else:
-        verdict["note"] = ("No sharp concave edge or fixed face at this peak, so it can converge; "
-                           "only cae.mesh_convergence establishes that it has.")
+        verdict["note"] = ("No sharp concave edge or fixed face at this peak. "
+                           "Check its location and trend with cae.mesh_convergence before using it.")
     return verdict

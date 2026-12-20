@@ -811,6 +811,17 @@ def _generate_cad_recommendations_fallback(
 
     try:
         with zipfile.ZipFile(package_path, "r") as archive:
+            # This fallback cannot validate peak provenance or feature-level holds.
+            study_path = "analysis/mesh_convergence_report.json"
+            if study_path in archive.namelist():
+                study = read_package_json(archive, study_path)
+                if (not isinstance(study, dict) or "stress_diagnosis" in study
+                        or "prior_stress_study" in study):
+                    return {
+                        "ok": False, "package_path": str(package_path), "strictness": strictness,
+                        "recommendations": None, "verification": None,
+                        "errors": ["Review stress evidence with the primary recommender before thinning."],
+                    }
             parsed_features = read_package_json(archive, "simulation/cae_imports/parsed_features.json")
             feature_graph = read_package_json(archive, "graph/feature_graph.json")
             stress_by_feature = read_package_json(archive, "results/stress_by_feature.json")

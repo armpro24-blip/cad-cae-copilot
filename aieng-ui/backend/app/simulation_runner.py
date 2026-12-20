@@ -3467,6 +3467,7 @@ def solve_package_static(
     refinement_counts: tuple[int | None, int] | None = None,
     element_order: int | None = None,
     allow_crash_retry: bool = True,
+    inspect_stress_peak: bool = False,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
 
@@ -3477,6 +3478,8 @@ def solve_package_static(
     FRD. Never mutates the package.
 
     Args:
+        inspect_stress_peak: Attach a stress_peak observation from this solve's
+            FRD, STEP and emitted deck. Incomplete evidence leaves examined false.
         allow_crash_retry: Disable the extra launch for strictly budgeted studies.
         element_order: Request C3D4 (1) or C3D10 (2). None keeps the mesher default.
         refinement_counts: Optional (previous solid element count, maximum new
@@ -3543,6 +3546,7 @@ def solve_package_static(
             refinement_counts=refinement_counts,
             element_order=element_order,
             allow_crash_retry=allow_crash_retry,
+            inspect_stress_peak=inspect_stress_peak,
         )
 
 
@@ -3557,6 +3561,7 @@ def _solve_package_static_normalized(
     refinement_counts: tuple[int | None, int] | None = None,
     element_order: int | None = None,
     allow_crash_retry: bool = True,
+    inspect_stress_peak: bool = False,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
     if error := _invalid_static_order(element_order):
@@ -3757,13 +3762,22 @@ def _solve_package_static_normalized(
             }
         extracted = _extract_metrics(frd_path)
 
-    from aieng.converters.sizing_sweep import extract_static_metrics
+        from aieng.converters.sizing_sweep import extract_static_metrics
+
+        metrics = extract_static_metrics(extracted)
+        if inspect_stress_peak:
+            from .stress_observation import observe_stress_peak
+
+            setup_provenance["stress_peak"] = observe_stress_peak(
+                metrics["max_von_mises_stress"], frd_path, step_path, deck_text, size,
+                setup, cae_mapping, parsed_members.get(_PARSED_LOADS_PATH),
+            )
 
     return {
         **setup_provenance,
         "solver_executed": True,
         "status": "success",
-        "metrics": extract_static_metrics(extracted),
+        "metrics": metrics,
         # Full computed_metrics doc (carries metrics_source.software=CalculiX) — used
         # by the design-study candidate solver to write candidate-local results.
         "computed_metrics": extracted,

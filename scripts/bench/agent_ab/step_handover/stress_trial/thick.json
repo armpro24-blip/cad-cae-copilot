@@ -1,0 +1,214 @@
+{
+  "sharp": {
+    "attempts": [
+      {
+        "c3d10": 870,
+        "loaded_nodes": 47,
+        "force_x_N": 1319.9999969999992,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 3310,
+        "loaded_nodes": 95,
+        "force_x_N": 1319.9999962999996,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 9374,
+        "loaded_nodes": 256,
+        "force_x_N": 1319.9999999999989,
+        "exit_code": 0
+      }
+    ],
+    "solves": [
+      {
+        "size": 3.8,
+        "solve_status": "success",
+        "node_count": 1779,
+        "element_count": 870,
+        "assumed_properties": [],
+        "peak_mpa": 55.5512,
+        "stress_peak": {
+          "value_mpa": 55.5512,
+          "location_mm": [
+            24.0,
+            15.0,
+            1.5
+          ],
+          "causes": [
+            "concave_edge"
+          ],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      },
+      {
+        "size": 2.9,
+        "solve_status": "success",
+        "node_count": 5471,
+        "element_count": 3310,
+        "assumed_properties": [],
+        "peak_mpa": 50.1598,
+        "stress_peak": {
+          "value_mpa": 50.1598,
+          "location_mm": [
+            24.0,
+            15.0,
+            0.0
+          ],
+          "causes": [
+            "concave_edge"
+          ],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      },
+      {
+        "size": 1.55,
+        "solve_status": "success",
+        "node_count": 15603,
+        "element_count": 9374,
+        "assumed_properties": [],
+        "peak_mpa": 65.106,
+        "stress_peak": {
+          "value_mpa": 65.106,
+          "location_mm": [
+            24.0,
+            15.0,
+            2.25
+          ],
+          "causes": [
+            "concave_edge"
+          ],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      }
+    ],
+    "overall_verdict": "not_converged",
+    "convergence": {
+      "verdict": "diverging_not_converged",
+      "asymptotic_range": false,
+      "non_monotonic": true,
+      "gci_fine_percent": null
+    },
+    "stress_diagnosis": {
+      "classification": "inconclusive",
+      "reason": "The peak moved or its nearby features changed during refinement.",
+      "guidance": "Check the peak location, geometry, loads and restraints. Track the same peak on three reliable, successively refined meshes before considering reinforcement.",
+      "withhold_reinforcement": true
+    }
+  },
+  "round": {
+    "attempts": [
+      {
+        "c3d10": 810,
+        "loaded_nodes": 47,
+        "force_x_N": 1319.9999969999992,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 3168,
+        "loaded_nodes": 95,
+        "force_x_N": 1319.9999975,
+        "exit_code": 0
+      },
+      {
+        "c3d10": 9706,
+        "loaded_nodes": 256,
+        "force_x_N": 1319.9999999999989,
+        "exit_code": 0
+      }
+    ],
+    "solves": [
+      {
+        "size": 3.8,
+        "solve_status": "success",
+        "node_count": 1694,
+        "element_count": 810,
+        "assumed_properties": [],
+        "peak_mpa": 49.0319,
+        "stress_peak": {
+          "value_mpa": 49.0319,
+          "location_mm": [
+            24.0,
+            15.0,
+            3.0
+          ],
+          "causes": [],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.0,
+        "matches_metric": true
+      },
+      {
+        "size": 2.9,
+        "solve_status": "success",
+        "node_count": 5265,
+        "element_count": 3168,
+        "assumed_properties": [],
+        "peak_mpa": 52.0204,
+        "stress_peak": {
+          "value_mpa": 52.0204,
+          "location_mm": [
+            23.999951175215,
+            15.00000000017,
+            2.9535869360783
+          ],
+          "causes": [],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 4.8824785001085415e-05,
+        "matches_metric": true
+      },
+      {
+        "size": 1.55,
+        "solve_status": "success",
+        "node_count": 15966,
+        "element_count": 9706,
+        "assumed_properties": [],
+        "peak_mpa": 53.6377,
+        "stress_peak": {
+          "value_mpa": 53.6377,
+          "location_mm": [
+            24.371989349445,
+            15.009890993418,
+            2.8443434336251
+          ],
+          "causes": [],
+          "examined": true
+        },
+        "warning_count": 2,
+        "band": "reliable",
+        "distance_to_root_line_mm": 0.3721208242645231,
+        "matches_metric": true
+      }
+    ],
+    "overall_verdict": "not_converged",
+    "convergence": {
+      "verdict": "not_converged_refine_further",
+      "asymptotic_range": true,
+      "non_monotonic": false,
+      "gci_fine_percent": 8.3307
+    },
+    "stress_diagnosis": {
+      "classification": "inconclusive",
+      "reason": "The peak lacks monotone, asymptotic GCI convergence.",
+      "guidance": "Check the peak location, geometry, loads and restraints. Track the same peak on three reliable, successively refined meshes before considering reinforcement.",
+      "withhold_reinforcement": true
+    }
+  }
+}

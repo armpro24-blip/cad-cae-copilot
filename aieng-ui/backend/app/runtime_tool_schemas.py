@@ -267,7 +267,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "convergence, the Richardson-extrapolated mesh-independent value, and the Grid "
             "Convergence Index (ASME V&V-20 discretization uncertainty) with a converged / "
             "not-converged verdict. Saves a report in the package. By default, runs one "
-            "solver execution per mesh size. The GCI is discretization uncertainty for these "
+            "solver execution per mesh size. Stress studies check peak location and trend "
+            "across meshes. Inspect stress_diagnosis before suggesting reinforcement. "
+            "The GCI is discretization uncertainty for these "
             "metrics on this geometry only - not model validity or certification."
         ),
     },
