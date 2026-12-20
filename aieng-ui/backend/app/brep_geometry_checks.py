@@ -22,6 +22,7 @@ _BREP_RUNNER_TEMPLATE = r'''"""Isolated OCP runner for exact B-Rep validation ta
 import json
 import math
 import heapq
+from functools import lru_cache
 import sys
 
 
@@ -295,6 +296,7 @@ def _planar_faces(shape):
     return faces
 
 
+@lru_cache()
 def _check_no_interference(solid_a, solid_b):
     op = OCP["BRepAlgoAPI_Common"](solid_a, solid_b)
     if not op.IsDone() or (hasattr(op, "HasErrors") and op.HasErrors()):
@@ -315,27 +317,37 @@ def _check_no_interference(solid_a, solid_b):
             "expected": {"intersection_volume_mm3": 0}}
 
 
-def _check_clearance(solid_a, solid_b, lo, hi):
-    dist_tool = OCP["BRepExtrema_DistShapeShape"](solid_a, solid_b)
-    dist_tool.Perform()
-    min_dist = dist_tool.Value()
-    status = "unknown"
-    detail = f"minimum distance {min_dist:.4f}mm"
-    measured = round(min_dist, 4)
+def _check_clearance(a, b, lo, hi):
     expected = {"min_clearance_mm": lo, "max_clearance_mm": hi}
-    try:
-        val = float(min_dist)
-        lo_ok = lo is None or val >= float(lo) - 1e-9
-        hi_ok = hi is None or val <= float(hi) + 1e-9
-        status = "pass" if lo_ok and hi_ok else "fail"
-        detail = (
-            f"clearance {val:.4f}mm within [{lo}, {hi}]mm"
-            if status == "pass"
-            else f"clearance {val:.4f}mm outside [{lo}, {hi}]mm"
-        )
-    except (TypeError, ValueError):
-        pass
-    return {"status": status, "detail": detail, "measured": measured, "expected": expected}
+    for bound in (lo, hi):
+        if bound is not None and (isinstance(bound, bool) or not math.isfinite(float(bound))
+                                  or float(bound) < 0):
+            raise ValueError("clearance bounds must be finite nonnegative numbers")
+    if lo is None and hi is None:
+        raise ValueError("clearance requires a minimum or maximum")
+    if lo is not None and hi is not None and float(lo) > float(hi):
+        raise ValueError("minimum clearance exceeds maximum")
+
+    # Unsigned distance cannot distinguish contact from penetration. Only
+    # disjoint STEP bounds let us skip the common-volume test.
+    x, y = a["bbox"], b["bbox"]
+    if not (x and y and any(x[i+3] < y[i] or y[i+3] < x[i] for i in range(3))):
+        check = _check_no_interference(a["shape"], b["shape"])
+        if check["status"] == "fail":
+            return {"status": "fail", "detail": "clearance invalid: " + check["detail"],
+                    "measured": 0.0, "expected": expected}
+
+    dist_tool = OCP["BRepExtrema_DistShapeShape"](a["shape"], b["shape"])
+    if not dist_tool.IsDone() or dist_tool.NbSolution() < 1:
+        raise RuntimeError("clearance distance calculation failed")
+    val = dist_tool.Value()
+    if not math.isfinite(val) or val < 0:
+        raise RuntimeError("invalid clearance distance")
+    within = ((lo is None or val >= float(lo) - 1e-9)
+              and (hi is None or val <= float(hi) + 1e-9))
+    detail = f"clearance {val:.4f}mm {'within' if within else 'outside'} [{lo}, {hi}]mm"
+    return {"status": "pass" if within else "fail", "detail": detail,
+            "measured": round(val, 4), "expected": expected}
 
 
 def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
@@ -440,13 +452,13 @@ def _run_one(target, solids_info, topo_solids):
     shape_a = solids_info[idx_a]["shape"]
     shape_b = solids_info[idx_b]["shape"]
 
-    tol = float(target.get("tolerance_mm", 1.0))
     if kind == "no_interference":
         return _check_no_interference(shape_a, shape_b)
     if kind == "clearance_within":
         lo = target.get("min_clearance_mm")
         hi = target.get("max_clearance_mm")
-        return _check_clearance(shape_a, shape_b, lo, hi)
+        return _check_clearance(solids_info[idx_a], solids_info[idx_b], lo, hi)
+    tol = float(target.get("tolerance_mm", 1.0))
     if kind == "coaxial_within":
         angle_tol = float(target.get("angle_tolerance_deg", 1.0))
         return _check_coaxial(shape_a, shape_b, tol, angle_tol)
@@ -477,8 +489,10 @@ def main():
 
     results = {}
     for idx, target in enumerate(targets):
-        tid = target.get("id") or f"target_{idx:03d}"
+        tid = str(target.get("id") or f"target_{idx:03d}")
         try:
+            if tid in results:
+                raise ValueError(f"duplicate B-Rep target id: {tid}")
             result = _run_one(target, solids_info, topo_solids)
             if limit is not None and result["status"] == "fail":
                 def label(index):

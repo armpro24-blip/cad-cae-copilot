@@ -5805,9 +5805,17 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
 
     brief = load_cad_brief(settings, project_id)
     tv = None
+    brief_results = []
+    unresolved_kinds = []
     if brief and isinstance(brief.get("validation_targets"), list) and brief["validation_targets"]:
         tv = validate_targets(settings, project_id, {})
-    target_fail = [t for t in (tv.get("targets") if isinstance(tv, dict) else []) if t.get("status") == "fail"]
+        brief_results = tv.get("targets") or []
+        if brief_results:
+            unresolved_kinds = [t.get("kind") for t in brief_results if t.get("status") == "unknown"]
+        else:
+            # Validation can fail before producing any per-target evidence.
+            unresolved_kinds = [t.get("kind") for t in brief["validation_targets"] if isinstance(t, dict)]
+    target_fail = [t for t in brief_results if t.get("status") == "fail"]
 
     fidelity = dr.get("fidelity") or {}
     fid_level = fidelity.get("level")
@@ -5842,12 +5850,12 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         blocking.append(f"broken symmetry: {broken_sym}")
     if brep_honesty:
         blocking.append(brep_honesty)
-    unresolved_brief = tv and any(
-        t.get("kind") == "no_interference" and t.get("status") == "unknown"
-        for t in tv.get("targets", [])
-    )
-    if unresolved_brief:
-        blocking.append("brief interference check unresolved")
+    unresolved_brief = [
+        f"brief {label} check unresolved"
+        for kind, label in (("no_interference", "interference"), ("clearance_within", "clearance"))
+        if kind in unresolved_kinds
+    ]
+    blocking.extend(unresolved_brief)
     if collisions:
         blocking.append(f"exact B-Rep interference detected: {collisions[:3]}")
     if target_fail:
@@ -5867,11 +5875,11 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
         action for action in (dr.get("actions") or [])
         if action.get("finding_id") not in spatial_ids
     ]
-    if unresolved_brief:
+    for issue in unresolved_brief:
         repair_actions.append({
             "source": "validate_targets",
-            "issue": "brief interference check unresolved",
-            "fix": "Inspect STEP availability and brief part references, then re-run cad.validate_targets.",
+            "issue": issue,
+            "fix": "Check topology and STEP availability, target IDs, part references and bounds, then re-run cad.validate_targets.",
         })
     for t in target_fail:
         repair_actions.append({
@@ -5944,8 +5952,9 @@ def diagnose(settings: Any, project_id: str, inp: dict[str, Any] | None = None) 
             "through the approval-gated edit path; cad.diagnose itself mutates nothing."
         ),
         "honesty": (
-            "Disjoint STEP bounds establish separation for filtered pairs. Exact B-Rep checks "
-            "test common volume, not minimum clearance. Unchecked or unknown pairs are unresolved. "
+            "Disjoint STEP bounds establish separation for filtered pairs. Automatic interference "
+            "checks test common volume, not minimum clearance. Use clearance_within for explicit gaps. "
+            "Unchecked or unknown pairs are unresolved. "
             "Topology bounding-box overlap alone does not justify geometry changes."
         ),
     }
