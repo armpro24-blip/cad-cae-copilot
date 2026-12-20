@@ -7,10 +7,11 @@ import { ResultsHero } from "./ResultsHero";
 import { FieldPicker } from "./FieldPicker";
 import { LoadCasePicker } from "./LoadCasePicker";
 import { FieldLegend } from "./FieldLegend";
-import { resultFieldLabel } from "./viewer/resultFields";
+import { colormapCssStops } from "./viewer/fieldColors";
+import { canonicalResultField, formatFieldValue, resultFieldLabel } from "./viewer/resultFields";
 import { useElementBottomVar } from "../app/useElementBottomVar";
 import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace } from "../appTypes";
-import type { CaeSetupOverlayResponse, FieldOverlayConfig, ProjectRecord, SolverFieldDescriptor } from "../types";
+import type { CaeSetupOverlayResponse, DesignReview, FieldOverlayConfig, ProjectRecord, SolverFieldDescriptor } from "../types";
 import type { ResultsHeroView } from "../app/resultsHero";
 
 type LoadCaseOption = {
@@ -20,6 +21,7 @@ type LoadCaseOption = {
 };
 
 type ViewerPaneProps = {
+  designReview?: DesignReview;
   runtimeReady: boolean;
   runtimeProvider: string;
   selectedProject: ProjectRecord | null;
@@ -51,6 +53,7 @@ type ViewerPaneProps = {
 };
 
 export function ViewerPane({
+  designReview,
   runtimeReady,
   runtimeProvider,
   selectedProject,
@@ -90,23 +93,31 @@ export function ViewerPane({
     <section className="viewer-pane">
       <div className="viewer-header" ref={headerRef}>
         <div className="viewer-heading">
-          <h1>Workbench</h1>
+          <h1>{designReview ? "Design review" : "Workbench"}</h1>
           <div className="viewer-header-status" aria-label="Model status">
             <span>{selectedProject?.name ?? "No project"}</span>
-            {runtimeReady ? (
+            {designReview ? null : runtimeReady ? (
               <span className="status-ready">{runtimeProvider} ready</span>
             ) : (
               <span>Waiting for model</span>
             )}
           </div>
         </div>
-        <WorkflowStepper
+        {!designReview && <WorkflowStepper
           hasProject={Boolean(selectedProject)}
           hasGeometry={Boolean(effectiveViewerUrl)}
           hasCaeSetup={caeSetupComplete}
           hasResults={caeResultsAvailable}
-        />
-        <ResultsHero hero={resultsHero} />
+        />}
+        {designReview ? (
+          <SavedReview
+            key={selectedProject?.id}
+            review={designReview}
+            field={activeFieldDescriptor}
+            enabled={Boolean(selectedCaeField)}
+            onSelect={onSelectCaeField}
+          />
+        ) : <ResultsHero hero={resultsHero} />}
       </div>
 
       <div className="viewer-stage-shell">
@@ -116,31 +127,34 @@ export function ViewerPane({
             <span>{effectiveViewerFormat ? `${effectiveViewerFormat.toUpperCase()} preview` : "Import a model to preview it here"}</span>
           </div>
           <div className="viewer-stage-badge">
-            {activeFieldDescriptor ? `${resultFieldLabel(activeFieldDescriptor.field_name)} field` : effectiveViewerUrl ? "Ready" : "Waiting"}
+            {activeFieldDescriptor
+              ? `${resultFieldLabel(activeFieldDescriptor.field_name)} field`
+              : !effectiveViewerUrl ? "Waiting" : designReview ? "Geometry only" : "Ready"}
           </div>
         </div>
         <div className="viewer-canvas-shell" style={{ position: "relative" }}>
-          {caeResultsAvailable ? (
+          {!designReview && caeResultsAvailable ? (
             <FieldPicker value={selectedCaeField} onChange={onSelectCaeField} />
           ) : null}
-          {caeResultsAvailable && loadCases.length > 0 ? (
+          {!designReview && caeResultsAvailable && loadCases.length > 0 ? (
             <LoadCasePicker
               value={selectedLoadCaseId}
               loadCases={loadCases}
               onChange={onSelectLoadCase}
             />
           ) : null}
-          <FieldLegend
+          {!designReview && <FieldLegend
             descriptor={activeFieldDescriptor}
             config={fieldOverlayConfig}
             onChange={onFieldOverlayConfigChange}
-          />
+          />}
           <ModelViewer
+            savedReview={Boolean(designReview)}
             assetUrl={effectiveViewerUrl}
             assetFormat={effectiveViewerFormat}
             fieldDescriptor={activeFieldDescriptor}
             fieldOverlayConfig={fieldOverlayConfig}
-            caeSetupOverlay={caeSetupOverlay}
+            caeSetupOverlay={designReview?.status === "incomplete" ? null : caeSetupOverlay}
             projectId={selectedProject?.id ?? null}
             pickedFaces={pickedFaces}
             onAddPickedFace={onAddPickedFace}
@@ -151,16 +165,58 @@ export function ViewerPane({
             brepSnapshot={brepSnapshot}
             onClearHighlightedFaces={onClearHighlightedFaces}
           />
-          <OnboardingGuide
+          {!designReview && <OnboardingGuide
             hasProjects={hasProjects}
             hasViewerAsset={Boolean(effectiveViewerUrl)}
             selectedProjectName={selectedProject?.name ?? null}
             welcomeDismissed={welcomeDismissed}
             onDismissWelcome={onDismissWelcome}
-          />
+          />}
         </div>
       </div>
 
+    </section>
+  );
+}
+
+function SavedReview({ review, field, enabled, onSelect }: {
+  review: DesignReview;
+  field: SolverFieldDescriptor | null;
+  enabled: boolean;
+  onSelect(name: string): void;
+}) {
+  if (review.status === "incomplete") {
+    return (
+      <div className="saved-review" role="status">
+        <strong>Incomplete design review</strong> · {review.reason}
+      </div>
+    );
+  }
+  return (
+    <section className="saved-review" aria-label="Saved design review">
+      <strong>{review.title}</strong> · {review.decision}
+      <div className="review-scale">
+        <label>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => onSelect(event.target.checked ? canonicalResultField(review.field) : "")}
+          /> Displacement magnitude
+        </label>
+        {field ? (
+          <span className="field-legend" aria-label="Displacement scale">
+            {formatFieldValue(field.min_value)}
+            <span style={{ background: `linear-gradient(to right, ${colormapCssStops(field.colormap, 64).join(",")})` }} />
+            {formatFieldValue(field.max_value, "mm")}
+          </span>
+        ) : enabled ? "Loading field…" : `Peak ${formatFieldValue(review.peak_mm, "mm")}`}
+      </div>
+      <details>
+        <summary>Review details and limitations · {review.run_id}</summary>
+        <ul>{review.details.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        <strong>Limitations</strong>
+        <ul>{review.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      </details>
     </section>
   );
 }

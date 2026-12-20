@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app import aieng_bridge
+from app.design_review import read_design_review
 
 
 def sync_main_symbols() -> None:
@@ -820,13 +821,25 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
 
         # Check whether a real FRD exists so solver_fields can advertise the
         # correct format upfront.
-        _has_frd = False
+        review = displacement = None
         if package_path and package_path.exists():
-            _has_frd = _resolve_frd_in_package(package_path) is not None
+            review, displacement, _ = read_design_review(package_path, settings.aieng_root)
+        if review is not None:
+            summary["design_review"] = review
+            if displacement is None:
+                _cae.update(results_available=False, available_fields=[], solver_fields=[])
+                return summary
 
         _available_fields = list(_cae.get("available_fields") or [])
         _real_field_cache: dict[str, dict[str, Any]] = {}
-        if _has_frd and package_path and package_path.exists():
+        _has_frd = displacement is not None
+        if displacement is not None:
+            # Saved reviews advertise only the verified field; do not reparse
+            # a potentially large result once per catalog entry.
+            _available_fields = ["disp_magnitude"]
+            _real_field_cache["disp_magnitude"] = displacement
+        elif package_path and package_path.exists() and _resolve_frd_in_package(package_path):
+            _has_frd = True
             for candidate in _SELECTABLE_FIELD_NAMES:
                 try:
                     real_field = _extract_frd_field_data(package_path, candidate, settings.aieng_root)
@@ -1140,6 +1153,12 @@ def _extract_frd_field_data(
     except (KeyError, zipfile.BadZipFile):
         return None
 
+    return _extract_frd_bytes(package_path, field_name, aieng_root, load_case_id, frd_bytes)
+
+
+def _extract_frd_bytes(
+    package_path: Path, field_name: str, aieng_root: Path, load_case_id: str | None, frd_bytes: bytes
+) -> dict[str, Any] | None:
     with tempfile.NamedTemporaryFile(mode="wb", suffix=".frd", delete=False) as fh:
         fh.write(frd_bytes)
         temp_frd = Path(fh.name)

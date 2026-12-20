@@ -12,7 +12,9 @@ An AI agent redesigns a vacuum gripper, then checks the deflection on two meshes
   <img src="docs/assets/gripper/carrier.gif" width="100%" alt="The four-cup gripper drops from 698 g to 399 g. Under an uneven 600 N load, peak displacement on the finer mesh is 0.0843 mm against a 0.10 mm limit."/>
 </a>
 
-**[Inspect the calculations](scripts/bench/agent_ab/step_handover/robot_plate/README.md)** · **[Original STEP](scripts/bench/agent_ab/step_handover/robot_plate/before.step)** · **[Redesigned STEP](scripts/bench/agent_ab/step_handover/robot_plate/after.step)**
+**[Download the solved gripper](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng)** · [View loads and displacement](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
+
+[Open the workbench](#run-from-source) → **New project** → choose `carrier.aieng` → **Import**. No solver or AI session needed.
 
 [Quick start](#quick-start) · [Install](INSTALL.md) · [Connect an agent](aieng-ui/backend/MCP_SETUP.md) · [中文](README.zh.md)
 
@@ -95,13 +97,12 @@ build comes back with a four-view picture of the part. The latest pre-release is
 For contributors, and for the browser viewer (live 3D model, stress colours,
 approval cards). Prerequisites: a conda env named **exactly `aieng311`**
 (Python ≥ 3.11) with **build123d** — the MCP configs and run scripts assume this
-name — Node.js for the viewer, and CalculiX as in
-[INSTALL.md step 3](INSTALL.md#3-install-the-calculix-solver-ccx).
+name — Node.js for the viewer, and [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx) only for new solves. You can inspect the saved gripper without it.
 
 ```bash
 conda create -n aieng311 python=3.11 -y
 conda activate aieng311
-cd aieng-ui/backend && pip install -e ".[cad]"
+python -m pip install -e ./aieng -e "./aieng-ui/backend[cad]"
 ```
 
 Then start both services in one terminal (Ctrl+C stops both):

@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from ..cad_generation import load_cad_brief
 from ..computed_metrics import get_computed_metrics
 from ..config import now_iso
+from ..design_review import read_design_review
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 
@@ -406,9 +407,10 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
         pkg = resolve_project_path(active_settings, project_id, project.get("aieng_file"))
         frd_data: dict[str, Any] | None = None
         if pkg is not None and pkg.exists():
-            from ..services.platform_logic import FrdFieldNotInStep, _field_frd_source
+            from ..services.platform_logic import FrdFieldNotInStep, _extract_frd_bytes, _field_frd_source
 
-            member, error = _field_frd_source(pkg)
+            review, displacement, raw = read_design_review(pkg, active_settings.aieng_root)
+            member, error = (None, review.get("reason")) if review else _field_frd_source(pkg)
             unsupported_frd = error or (member and _unsupported_frd_reason(pkg, member))
             if unsupported_frd:
                 raise HTTPException(
@@ -421,9 +423,14 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
                     },
                 )
             try:
-                frd_data = _extract_frd_field_data(
-                    pkg, field_name, active_settings.aieng_root, load_case_id=load_case_id
-                )
+                if raw is None:
+                    frd_data = _extract_frd_field_data(
+                        pkg, field_name, active_settings.aieng_root, load_case_id=load_case_id
+                    )
+                elif not load_case_id and field_name in ("disp_magnitude", "displacement"):
+                    frd_data = displacement
+                else:
+                    frd_data = _extract_frd_bytes(pkg, field_name, active_settings.aieng_root, load_case_id, raw)
             except FrdFieldNotInStep as exc:
                 # Falling through to the synthetic descriptor would answer a
                 # question about step N with invented data.
@@ -445,6 +452,8 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
                     context={"project_id": project_id, "field_name": field_name},
                 )
                 frd_data = None
+            if review and frd_data is None:
+                raise HTTPException(status_code=404, detail="Field unavailable in reviewed FRD.")
 
         if frd_data is not None:
             return {
@@ -515,6 +524,43 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
             "credibility": _field_credibility("synthetic", active_settings.aieng_root),
         }
 
+    def _compact_review(project_id: str, package: Path, field_name: str | None = None) -> dict | None:
+        """Only legacy packages may infer field availability from computed metrics."""
+        review, data, _ = read_design_review(package, active_settings.aieng_root)
+        if review is None:
+            return None
+        member = f"simulation/runs/{review['run_id']}/outputs/result.frd" if data else None
+        common = {
+            "schema_version": "0.1",
+            "claim_advancement": "none",
+            "revalidation_status": _build_revalidation_response(_read_revalidation_status(package)),
+            "warnings": data["warnings"] if data else [review["reason"]],
+        }
+        if field_name is None:
+            return {
+                **common, "project_id": project_id, "frd_source": member,
+                "available_fields": [{
+                    "field_name": "disp_magnitude", "unit": data["unit"], "max_value": data["max_value"],
+                    "source_type": "frd", "source_artifact": member,
+                }] if data else [],
+            }
+        if not data:
+            raise HTTPException(status_code=422, detail={
+                "code": "invalid_frd_provenance", "message": review["reason"],
+                "field_name": field_name, "source": "frd",
+            })
+        if field_name not in ("displacement", "disp_magnitude"):
+            raise HTTPException(status_code=404, detail="Field not verified by saved review.")
+        return {
+            **common, "field_name": field_name, "unit": data["unit"],
+            "source": {"frd_path": member, "source_type": "frd", "computed_metrics_path": None},
+            "stats": {
+                "min_value": data["min_value"], "max_value": data["max_value"],
+                "node_count": len(data["values"]), "values_finite": True,
+            },
+            "evidence_role": _CAE_RESULT_FIELDS[field_name]["evidence_role"],
+        }
+
     @app.get("/api/projects/{project_id}/cae-result-fields")
     def list_cae_result_fields(project_id: str) -> dict[str, Any]:
         """List available CAE result fields from computed_metrics.json.
@@ -527,6 +573,9 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
         if package_path is None or not package_path.exists():
             raise HTTPException(status_code=404, detail=".aieng package not found")
 
+        reviewed = _compact_review(project_id, package_path)
+        if reviewed is not None:
+            return reviewed
         frd_source: str | None = _resolve_frd_in_package(package_path)
         unsupported_frd = _unsupported_frd_reason(package_path, frd_source) if frd_source else None
         available_fields: list[dict[str, Any]] = []
@@ -606,6 +655,9 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
         if package_path is None or not package_path.exists():
             raise HTTPException(status_code=404, detail=".aieng package not found")
 
+        reviewed = _compact_review(project_id, package_path, field_name)
+        if reviewed is not None:
+            return reviewed
         _fmeta = _CAE_RESULT_FIELDS[field_name]
         frd_path_in_pkg = _resolve_frd_in_package(package_path)
         unsupported_frd = _unsupported_frd_reason(package_path, frd_path_in_pkg) if frd_path_in_pkg else None

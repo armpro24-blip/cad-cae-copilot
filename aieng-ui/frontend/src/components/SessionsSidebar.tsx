@@ -8,6 +8,7 @@ import type { Notice, StageItem } from "../appTypes";
 import type { ProjectRecord } from "../types";
 
 type SessionsSidebarProps = {
+  reviewIncomplete?: boolean;
   collapsed: boolean;
   onCollapsedChange(value: boolean): void;
   projectName: string;
@@ -26,6 +27,7 @@ type SessionsSidebarProps = {
 };
 
 export function SessionsSidebar({
+  reviewIncomplete,
   collapsed,
   onCollapsedChange,
   projectName,
@@ -120,7 +122,9 @@ export function SessionsSidebar({
           </p>
         ) : null}
         {projects.map((project) => {
-          const statusInfo = projectStatusInfo(project.status, project.last_error);
+          const statusInfo = project.id === selectedId && reviewIncomplete
+            ? { label: "Review incomplete", tone: "error" }
+            : projectStatusInfo(project.status, project.last_error);
           const updated = formatRelativeTime(project.updated_at);
           return (
           <div key={project.id} className="session-item-wrap">
@@ -132,7 +136,7 @@ export function SessionsSidebar({
                 <Folder className="h-4 w-4" />
                 <span className="session-item-name">{project.name}</span>
               </span>
-              <span className="session-item-meta" title={`Status: ${project.status}`}>
+              <span className="session-item-meta" title={project.id === selectedId && reviewIncomplete ? statusInfo.label : `Status: ${project.status}`}>
                 <span className={`session-status-dot session-status-${statusInfo.tone}`} aria-hidden="true" />
                 <span className="session-item-status">{statusInfo.label}</span>
                 {updated ? <span className="session-item-updated">· {updated}</span> : null}
@@ -175,7 +179,7 @@ export function SessionsSidebar({
             accept=".step,.stp,.aieng"
             onChange={(event) => onSelectedFileChange(event.target.files?.[0] ?? null)}
           />
-          <span>{selectedFile ? selectedFile.name : "Drop or click to import STEP"}</span>
+          <span>{selectedFile ? selectedFile.name : "Drop or click to import STEP or .aieng"}</span>
         </label>
         <button
           className="sessions-import-btn"

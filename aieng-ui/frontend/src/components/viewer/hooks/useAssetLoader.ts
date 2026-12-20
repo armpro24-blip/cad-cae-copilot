@@ -30,6 +30,7 @@ export function useAssetLoader(
   onObjectReady: () => void,
   setViewerState: (state: { status: ViewerLoadState; detail: string }) => void,
   fieldOverlayConfig?: FieldOverlayConfig | null,
+  savedReview = false,
 ) {
   // Stable callback refs so the effect can read the latest callbacks
   // without adding them to the dependency array.
@@ -102,7 +103,7 @@ export function useAssetLoader(
       resources.capture();
       scene.add(nextObject);
 
-      if (!fitCameraToObject(camera, controls, nextObject)) {
+      if (!fitCameraToObject(camera, controls, nextObject, savedReview)) {
         setSafeViewerState("error", "Preview asset missing valid geometry bounds, cannot position camera");
         return;
       }
@@ -184,5 +185,5 @@ export function useAssetLoader(
       objectRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assetFormat, assetUrl, fieldDescriptor, sceneRef, cameraRef, controlsRef, objectRef]);
+  }, [assetFormat, assetUrl, fieldDescriptor, sceneRef, cameraRef, controlsRef, objectRef, savedReview]);
 }

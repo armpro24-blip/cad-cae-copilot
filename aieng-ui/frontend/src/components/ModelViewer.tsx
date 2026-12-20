@@ -12,6 +12,7 @@ import { resolveAssetFormat } from "../appUtils";
 import type { CaeSetupOverlayResponse, FieldOverlayConfig, FieldProbe, FieldRegionCluster, SolverFieldDescriptor } from "../types";
 import { modelToDisplayVec } from "./viewer/coordinateFrames";
 import { ViewerOverlays } from "./viewer/ViewerOverlays";
+import "./viewer/review.css";
 import { DeformationControls } from "./viewer/DeformationControls";
 import { ClippingPlaneControls } from "./viewer/ClippingPlaneControls";
 import type { ClipAxis } from "./viewer/clippingPlane";
@@ -34,6 +35,7 @@ import {
 } from "./viewer/hooks";
 
 export function ModelViewer({
+  savedReview = false,
   assetUrl,
   assetFormat,
   fieldDescriptor,
@@ -49,6 +51,7 @@ export function ModelViewer({
   brepSnapshot,
   onClearHighlightedFaces,
 }: {
+  savedReview?: boolean;
   assetUrl?: string | null;
   assetFormat?: string | null;
   fieldDescriptor?: SolverFieldDescriptor | null;
@@ -152,6 +155,7 @@ export function ModelViewer({
     () => setObjectReadyKey((k) => k + 1),
     setViewerState,
     fieldOverlayConfig,
+    savedReview,
   );
 
   // 8. Re-apply field colormap when legend controls change.
@@ -241,6 +245,7 @@ export function ModelViewer({
     brepSnapshot,
     displayTransformRef,
     objectReadyKey,
+    savedReview,
   );
 
   // 11. FE mesh preview overlay
@@ -334,8 +339,9 @@ export function ModelViewer({
   }, [selectedCluster, controlsRef, cameraRef, displayTransformRef]);
 
   return (
-    <div className="viewer-canvas-shell">
+    <div className={savedReview ? "viewer-canvas-shell review-viewer" : "viewer-canvas-shell"}>
       <div className="viewer-canvas" ref={hostRef} />
+      <div className="viewer-tools" style={savedReview ? undefined : { display: "contents" }}>
       {assemblyAlerts.total > 0 && (
         <button
           type="button"
@@ -557,6 +563,7 @@ export function ModelViewer({
         flip={clipFlip}
         onFlipChange={setClipFlip}
       />
+      </div>
       <ViewerOverlays
         viewerState={viewerState}
         tooltipFace={tooltipFace}

@@ -71,25 +71,30 @@ function createLoadArrow(
   load: CaeSetupOverlayLoad,
   transform: DisplayTransform,
   scaleHint: number,
+  savedReview: boolean,
 ): THREE.Object3D {
   const group = new THREE.Group();
   const origin = displayCenter(face, transform) ?? new THREE.Vector3();
   const dir = displayDirection(load.direction, transform);
   const magnitude = typeof load.value_n === "number" ? load.value_n : 0;
-  const length = magnitude > 0 ? Math.min(Math.max(magnitude * scaleHint * 0.05, scaleHint * 0.04), scaleHint * 0.35) : scaleHint * 0.12;
+  const maxLength = scaleHint * (savedReview ? 0.18 : 0.35);
+  const length = magnitude > 0 ? Math.min(Math.max(magnitude * scaleHint * 0.05, scaleHint * 0.04), maxLength) : scaleHint * 0.12;
   const headLength = Math.min(length * 0.25, scaleHint * 0.05);
   const headWidth = headLength * 0.6;
 
   if (dir && dir.length() > 0.001) {
+    // Point into the loaded face, leaving the tail clear for the callout.
+    if (savedReview) origin.addScaledVector(dir, -length);
     const arrow = new THREE.ArrowHelper(dir, origin, length, LOAD_COLOR, headLength, headWidth);
     arrow.renderOrder = 1100;
     group.add(arrow);
   }
 
   if (magnitude > 0) {
-    const label = createLabelSprite(`${magnitude.toPrecision(3)} N`, scaleHint * 0.045);
+    const label = createLabelSprite(`${magnitude.toPrecision(3)} N`, scaleHint * 0.045, savedReview);
     const tipOffset = dir ? dir.clone().multiplyScalar(length + headLength) : new THREE.Vector3(0, length, 0);
-    label.position.copy(origin).add(tipOffset);
+    label.position.copy(origin);
+    if (!savedReview || !dir) label.position.add(tipOffset);
     group.add(label);
   }
 
@@ -130,7 +135,7 @@ function createStaleMarker(center: THREE.Vector3, scaleHint: number): THREE.Obje
   return mesh;
 }
 
-function createLabelSprite(text: string, scale: number): THREE.Sprite {
+function createLabelSprite(text: string, scale: number, savedReview: boolean): THREE.Sprite {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) {
@@ -141,19 +146,29 @@ function createLabelSprite(text: string, scale: number): THREE.Sprite {
     sprite.renderOrder = 1200;
     return sprite;
   }
-  canvas.width = 256;
+  canvas.width = savedReview ? 192 : 256;
   canvas.height = 64;
   ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#e2e8f0";
-  ctx.font = "bold 28px sans-serif";
+  ctx.font = savedReview ? "bold 36px sans-serif" : "bold 28px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2, savedReview ? canvas.width - 12 : undefined);
   const texture = new THREE.CanvasTexture(canvas);
   const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(material);
   sprite.scale.set(scale * 4, scale, 1);
+  if (savedReview) {
+    material.sizeAttenuation = false;
+    sprite.center.set(0.5, -0.1);
+    // Constant 22 CSS pixels, independent of model units, zoom and pixel ratio.
+    sprite.onBeforeRender = (renderer, _scene, camera) => {
+      const height = 44 / (Math.max(1, renderer.domElement.clientHeight) * camera.projectionMatrix.elements[5]);
+      sprite.scale.set(3 * height, height, 1);
+      sprite.updateMatrixWorld();
+    };
+  }
   sprite.renderOrder = 1200;
   return sprite;
 }
@@ -184,6 +199,7 @@ export function buildCaeSetupGroup(
   object: THREE.Object3D,
   brepSnapshot: BrepGraphSnapshot | null,
   transform: DisplayTransform,
+  savedReview = false,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "cae-setup-overlay";
@@ -213,7 +229,7 @@ export function buildCaeSetupGroup(
         const center = displayCenter(face, transform);
         if (center) group.add(createStaleMarker(center, scaleHint));
       } else {
-        group.add(createLoadArrow(face, load, transform, scaleHint));
+        group.add(createLoadArrow(face, load, transform, scaleHint, savedReview));
       }
     }
   }

@@ -637,7 +637,22 @@ export type RuntimeConfigSnapshot = {
   persisted_exists: boolean;
 };
 
+export type DesignReview =
+  | { status: "incomplete"; reason: string }
+  | {
+      status: "ready";
+      schema_version: "1.0";
+      title: string;
+      decision: string;
+      details: string[];
+      limitations: string[];
+      run_id: string;
+      field: "displacement";
+      peak_mm: number;
+    };
+
 export type ProjectSummary = {
+  design_review?: DesignReview;
   project: ProjectRecord;
   files?: Record<string, unknown>;
   members: string[];

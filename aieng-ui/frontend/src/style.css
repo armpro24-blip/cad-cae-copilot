@@ -13498,6 +13498,33 @@ textarea:focus,
   white-space: nowrap;
 }
 
+.saved-review {
+  flex: 1 1 380px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-left: 3px solid #65c7e9;
+  border-radius: var(--radius-md);
+  background: var(--glass-panel);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.saved-review[role="status"] { border-color: #eabe6a; }
+.saved-review summary, .review-scale label { cursor: pointer; }
+.saved-review summary { color: #87d6f5; }
+.saved-review ul { margin: 4px 0; padding-left: 18px; }
+.review-scale, .review-scale .field-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.review-scale { flex-wrap: wrap; margin: 4px 0; }
+.review-scale .field-legend span { width: 90px; height: 8px; border-radius: 4px; }
+
 /* Results hero (#400) — the simulation verdict, stated prominently with its
    credibility tier and an honest "not modeled" line. */
 .results-hero {

@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 
 import { buildCaeSetupGroup } from "./caeSetupOverlay";
+import { fitCameraToObject } from "./camera";
 import { IDENTITY_TRANSFORM } from "./coordinateFrames";
 import type { CaeSetupOverlayResponse } from "../../types";
 
@@ -57,6 +58,26 @@ function makeCubeObject(): THREE.Object3D {
 }
 
 describe("buildCaeSetupGroup", () => {
+  it("points down at a reviewed plate with the label above the load, clear of the center", () => {
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(180, 120, 10));
+    const camera = new THREE.PerspectiveCamera(45, 1.8);
+    fitCameraToObject(camera, { target: new THREE.Vector3(), update() {} }, plate, true);
+    camera.updateMatrixWorld();
+    for (const y of [-42, 42]) {
+      const setup = makeOverlay();
+      const face = [-70, y, 0];
+      setup.loads![0].faces![0].center_mm = face;
+      const group = buildCaeSetupGroup(setup, new Map(), plate, null, IDENTITY_TRANSFORM, true);
+      const label = group.getObjectByProperty("type", "Sprite")!;
+      const anchor = label.position.clone().project(camera);
+      const tip = new THREE.Vector3(...face).project(camera);
+      expect(anchor.y).toBeGreaterThan(tip.y + 0.1);
+      expect(anchor.y).toBeLessThan(0.9);
+      expect(anchor.x).toBeLessThan(-0.2);
+      expect(anchor.x).toBeGreaterThan(-0.9);
+    }
+  });
+
   it("creates load arrows and constraint glyphs", () => {
     const object = makeCubeObject();
     const group = buildCaeSetupGroup(makeOverlay(), new Map(), object, null, IDENTITY_TRANSFORM);
