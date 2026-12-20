@@ -244,6 +244,47 @@ def test_coaxial_within_detects_offset_cylinders(tmp_path: Path) -> None:
     assert measured["axis_distance_mm"] >= 1.5
 
 
+def test_coaxial_finite_axes_and_tolerances(tmp_path: Path) -> None:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    def cylinder(x, z, dx, dz, radius):
+        axis = gp_Ax2(gp_Pnt(x, 0, z), gp_Dir(dx, 0, dz))
+        return BRepPrimAPI_MakeCylinder(axis, radius, 20).Shape()
+
+    step = _make_compound_step(
+        tmp_path,
+        cylinder(0, 0, 0, 1, 5),
+        cylinder(0, 0, 0, 1, 4),
+        cylinder(0, 60, 0, -1, 3),
+        cylinder(2, 0, 0.005, 1, 2),  # intersects the reference axis at z=-400
+        cylinder(0, 0, 0.005, 1, 1),
+    )
+    base = {"kind": "coaxial_within", "part_a": 0, "part_b": 1,
+            "tolerance_mm": 0, "angle_tolerance_deg": 0}
+    targets = [
+        dict(base, id="aligned"),
+        dict(base, id="separated", part_b=2),
+        dict(base, id="remote", part_b=3, tolerance_mm=0.1, angle_tolerance_deg=1),
+        dict(base, id="tilt", part_b=4, tolerance_mm=0.2, angle_tolerance_deg=0.2),
+        dict(base, id="allowed", part_b=4, tolerance_mm=0.2, angle_tolerance_deg=0.3),
+        dict(base, id="drift", part_b=4, tolerance_mm=0.05, angle_tolerance_deg=0.3),
+    ]
+    invalid = [
+        dict(base, id=f"{key}_{i}", **{key: value})
+        for key in ("tolerance_mm", "angle_tolerance_deg")
+        for i, value in enumerate((True, -1, float("inf"), float("nan"), None, "bad"))
+    ]
+    results = run_brep_checks(step, targets + invalid)["results"]
+    for tid in ("aligned", "separated", "allowed"):
+        assert results[tid]["status"] == "pass", results[tid]
+    for tid in ("remote", "tilt", "drift"):
+        assert results[tid]["status"] == "fail", results[tid]
+    assert results["remote"]["measured"]["axis_distance_mm"] == pytest.approx(2.1, abs=1e-4)
+    for target in invalid:
+        assert results[target["id"]]["status"] == "unknown", target
+
+
 def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt

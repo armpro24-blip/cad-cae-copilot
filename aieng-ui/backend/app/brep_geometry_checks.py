@@ -202,62 +202,24 @@ def _assembly_targets(solids_info, limit):
     return targets, candidates
 
 
-def _vec_sub(a, b):
-    return [a[i] - b[i] for i in range(3)]
-
-
-def _vec_dot(a, b):
-    return sum(a[i] * b[i] for i in range(3))
-
-
-def _vec_norm(a):
-    return math.sqrt(sum(x * x for x in a))
-
-
-def _vec_cross(a, b):
-    return [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-
-
-def _axis_distance(origin_a, dir_a, origin_b, dir_b):
-    """Shortest distance between two infinite lines in 3D."""
-    cross = _vec_cross(dir_a, dir_b)
-    cross_norm = _vec_norm(cross)
-    if cross_norm < 1e-9:
-        # parallel
-        return _vec_norm(_vec_cross(_vec_sub(origin_b, origin_a), dir_a))
-    return abs(_vec_dot(_vec_sub(origin_b, origin_a), cross)) / cross_norm
-
-
-def _axis_angle(dir_a, dir_b):
-    dot = abs(_vec_dot(dir_a, dir_b))
-    dot = min(1.0, max(0.0, dot))
-    return math.degrees(math.acos(dot))
-
-
 def _cylindrical_faces(shape):
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.gp import gp_Lin, gp_Vec
+
     faces = []
     exp = OCP["TopExp_Explorer"](shape, OCP["TopAbs_FACE"])
     while exp.More():
-        face = _cast_face(exp.Current())
-        surf = _surface_of(face)
-        adaptor = OCP["GeomAdaptor_Surface"](surf)
-        if adaptor.GetType() == OCP["GeomAbs_Cylinder"]:
-            try:
-                cyl = adaptor.Cylinder()
-                ax = cyl.Axis()
-                origin = [ax.Location().X(), ax.Location().Y(), ax.Location().Z()]
-                direction = [ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()]
-                # normalize direction
-                dn = _vec_norm(direction)
-                if dn > 0:
-                    direction = [d / dn for d in direction]
-                faces.append({"face": face, "origin": origin, "direction": direction, "radius": cyl.Radius()})
-            except Exception:
-                pass
+        surface = BRepAdaptor_Surface(_cast_face(exp.Current()), True)
+        if surface.GetType() == OCP["GeomAbs_Cylinder"]:
+            cyl = surface.Cylinder()
+            axis = gp_Lin(cyl.Axis())
+            # On a cylinder V is signed axial distance, bounded by the face trims.
+            bounds = surface.FirstVParameter(), surface.LastVParameter()
+            if not all(map(math.isfinite, bounds)) or bounds[0] >= bounds[1]:
+                raise ValueError("invalid cylinder extent")
+            direction = gp_Vec(axis.Direction())
+            ends = [axis.Location().Translated(direction.Multiplied(v)) for v in bounds]
+            faces.append((axis, ends, cyl.Radius()))
         exp.Next()
     return faces
 
@@ -346,23 +308,29 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
             "expected": {"max_axis_distance_mm": tol_dist, "max_axis_angle_deg": tol_angle},
         }
     best = None
-    for ca in cyls_a:
-        for cb in cyls_b:
-            dist = _axis_distance(ca["origin"], ca["direction"], cb["origin"], cb["direction"])
-            angle = _axis_angle(ca["direction"], cb["direction"])
+    for axis_a, ends_a, radius_a in cyls_a:
+        for axis_b, ends_b, radius_b in cyls_b:
+            # Distance to a line is convex along a segment. Check both spans
+            # against the opposite line without penalizing axial separation.
+            offsets = [axis_b.Distance(p) for p in ends_a] + [axis_a.Distance(p) for p in ends_b]
+            angle = axis_a.Angle(axis_b)
+            if not all(map(math.isfinite, [angle, *offsets])):
+                raise ValueError("invalid cylinder axis measurement")
+            dist = max(offsets)
+            angle = math.degrees(min(angle, math.pi - angle))
             score = max(dist / max(tol_dist, 1e-9), angle / max(tol_angle, 1e-9))
             if best is None or score < best["score"]:
                 best = {
                     "score": score,
                     "distance": dist,
                     "angle": angle,
-                    "radius_a": ca["radius"],
-                    "radius_b": cb["radius"],
+                    "radius_a": radius_a,
+                    "radius_b": radius_b,
                 }
     assert best is not None
     status = "pass" if best["distance"] <= tol_dist and best["angle"] <= tol_angle else "fail"
     detail = (
-        f"best cylinder pair axis distance {best['distance']:.4f}mm, angle {best['angle']:.4f}deg"
+        f"best cylinder pair maximum axis offset {best['distance']:.4f}mm, angle {best['angle']:.4f}deg"
         + ("" if status == "pass" else " exceeds tolerance")
     )
     return {
@@ -462,12 +430,15 @@ def _run_one(target, solids_info, topo_solids):
         lo = target.get("min_clearance_mm")
         hi = target.get("max_clearance_mm")
         return _check_clearance(solids_info[idx_a], solids_info[idx_b], lo, hi)
-    tol = float(target.get("tolerance_mm", 1.0))
     if kind == "coaxial_within":
-        angle_tol = float(target.get("angle_tolerance_deg", 1.0))
-        return _check_coaxial(shape_a, shape_b, tol, angle_tol)
+        tol = target.get("tolerance_mm", 1.0)
+        angle_tol = target.get("angle_tolerance_deg", 1.0)
+        for value in (tol, angle_tol):
+            if isinstance(value, bool) or not math.isfinite(float(value)) or float(value) < 0:
+                raise ValueError("coaxial tolerances must be finite nonnegative numbers")
+        return _check_coaxial(shape_a, shape_b, float(tol), float(angle_tol))
     if kind == "faces_flush_within":
-        return _check_faces_flush(shape_a, shape_b, tol)
+        return _check_faces_flush(shape_a, shape_b, float(target.get("tolerance_mm", 1.0)))
     return {"status": "unknown", "detail": f"unsupported B-Rep target kind '{kind}'",
             "measured": None, "expected": None}
 
