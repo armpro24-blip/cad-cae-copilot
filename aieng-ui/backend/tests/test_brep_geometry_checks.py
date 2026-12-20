@@ -155,6 +155,67 @@ def test_clearance_within_band(tmp_path: Path) -> None:
     assert report["results"]["t1"]["measured"] == pytest.approx(0.3, abs=1e-3)
 
 
+@pytest.mark.parametrize("gap,interference,zero_min,positive_min", [
+    (-2, "fail", "fail", "fail"),
+    (0, "pass", "pass", "fail"),
+    (0.3, "pass", "pass", "pass"),
+])
+def test_clearance_distinguishes_contact_from_collision(
+    tmp_path, gap, interference, zero_min, positive_min,
+):
+    pair = {"kind": "clearance_within", "part_a": 0, "part_b": 1}
+    results = run_brep_checks(_two_boxes_step(tmp_path, gap), [
+        dict(pair, id="volume", kind="no_interference"),
+        dict(pair, id="zero", min_clearance_mm=0),
+        dict(pair, id="upper", max_clearance_mm=0.3),
+        dict(pair, id="positive", min_clearance_mm=0.3),
+    ])["results"]
+    assert results["volume"]["status"] == interference
+    assert results["zero"]["status"] == results["upper"]["status"] == zero_min
+    assert results["positive"]["status"] == positive_min
+    assert results["zero"]["measured"] == max(gap, 0)
+    if gap < 0:
+        assert "interfere" in results["zero"]["detail"]
+
+
+def test_clearance_inside_bore_with_overlapping_bounds(tmp_path):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+
+    shaft = BRepPrimAPI_MakeCylinder(4.75, 12).Shape()
+    sleeve = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(8, 10).Shape(),
+                             BRepPrimAPI_MakeCylinder(5, 10).Shape()).Shape()
+    result = run_brep_checks(_make_compound_step(tmp_path, shaft, sleeve), [
+        {"kind": "clearance_within", "part_a": 0, "part_b": 1,
+         "min_clearance_mm": 0.25, "max_clearance_mm": 0.25},
+    ])["results"]["target_000"]
+    assert result["status"] == "pass" and result["measured"] == 0.25
+
+
+def test_clearance_needs_a_valid_band(tmp_path):
+    pair = {"kind": "clearance_within", "part_a": 0, "part_b": 1}
+    results = run_brep_checks(_two_boxes_step(tmp_path, 0.3), [
+        pair, dict(pair, min_clearance_mm="nan"), dict(pair, max_clearance_mm=True),
+        dict(pair, min_clearance_mm=1, max_clearance_mm=0),
+    ])["results"]
+    assert len(results) == 4
+    for r in results.values():
+        assert r["status"] == "unknown" and r["measured"] is None
+
+
+@pytest.mark.parametrize("condition", ["not op.IsDone()", "not dist_tool.IsDone()"])
+def test_unverified_contact_cannot_pass_clearance(tmp_path, monkeypatch, condition):
+    from app import brep_geometry_checks as brep
+
+    monkeypatch.setattr(brep, "_BREP_RUNNER_TEMPLATE", brep._BREP_RUNNER_TEMPLATE.replace(
+        condition, "True"
+    ))
+    result = run_brep_checks(_two_boxes_step(tmp_path, 0), [
+        {"kind": "clearance_within", "part_a": 0, "part_b": 1, "min_clearance_mm": 0},
+    ])["results"]["target_000"]
+    assert result["status"] == "unknown" and result["measured"] is None
+
+
 def test_coaxial_within_detects_offset_cylinders(tmp_path: Path) -> None:
     """Two coaxial cylinders, one offset by 2mm in X."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
@@ -345,6 +406,41 @@ def test_unresolved_brief_pair_needs_verification_even_after_complete_sweep(tmp_
     action, = result["repair_actions"]
     assert action["source"] == "validate_targets"
     assert "cad.validate_targets" in action["fix"]
+
+
+@pytest.mark.parametrize("part,status", [(1, "fail"), ("missing", "unknown")])
+def test_brief_clearance_independent_of_disjoint_sweep(tmp_path, monkeypatch, part, status):
+    result = _diagnose_boxes(
+        tmp_path, monkeypatch, [0, 10.2], 0,
+        brief={"validation_targets": [
+            {"kind": "no_interference", "part_a": 0, "part_b": 1},
+            {"kind": "clearance_within", "part_a": 0, "part_b": part, "min_clearance_mm": 0.5},
+        ]},
+    )
+    snapshot = result["snapshot"]
+    assert snapshot["interference"]["status"] == "no_interference"
+    assert snapshot["brep_pair_coverage"]["filtered_pairs"] == 1
+    assert snapshot["brief_targets"]["pass"] == snapshot["brief_targets"][status] == 1
+    assert result["verdict"] == "needs_repair"
+    action, = result["repair_actions"]
+    assert action["source"] == "validate_targets" and "clearance" in action["issue"]
+
+
+def test_brief_clearance_without_topology_is_unverified(tmp_path, monkeypatch):
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10], 1, entities=[], brief={"validation_targets": [
+        {"kind": "clearance_within", "part_a": 0, "part_b": 1, "min_clearance_mm": 0.5},
+    ]})
+    assert result["verdict"] == "needs_repair"
+    assert "clearance" in result["blocking_issues"][0]
+
+
+def test_reused_brief_id_cannot_overwrite_clearance_failure(tmp_path, monkeypatch):
+    pair = {"id": "fit", "part_a": 0, "part_b": 1}
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10.2], 0, brief={"validation_targets": [
+        dict(pair, kind="clearance_within", min_clearance_mm=0.5),
+        dict(pair, kind="no_interference"),
+    ]})
+    assert result["verdict"] == "needs_repair"
 
 
 def test_late_collision_beats_touch_and_disjoint_pairs(tmp_path, monkeypatch):
