@@ -229,7 +229,8 @@ def test_missing_ocp_returns_graceful_error(tmp_path: Path, monkeypatch: pytest.
     assert report["results"]["t1"]["status"] == "unknown"
 
 
-def _diagnose_boxes(tmp_path, monkeypatch, positions, limit, *, include_step=True):
+def _diagnose_boxes(tmp_path, monkeypatch, positions, limit, *, include_step=True,
+                    entities=None, brief=None, review=None):
     import zipfile
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
@@ -238,26 +239,120 @@ def _diagnose_boxes(tmp_path, monkeypatch, positions, limit, *, include_step=Tru
     boxes = [BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 10, 10, 10).Shape() for x in positions]
     # Assembly wrapper, duplicate names, stale disjoint boxes and missing bounds
     # must not change which STEP solids are physically checked.
-    entities = [{"type": "solid", "assembly": True}]
-    for i in range(len(boxes)):
-        leaf = {"type": "solid", "name": "box"}
-        if i:
-            leaf["bounding_box"] = [100 * i, 0, 0, 100 * i + 10, 10, 10]
-        entities.append(leaf)
+    if entities is None:
+        entities = [{"type": "solid", "assembly": True}]
+        for i in range(len(boxes)):
+            leaf = {"type": "solid", "name": "box"}
+            if i:
+                leaf["bounding_box"] = [100 * i, 0, 0, 100 * i + 10, 10, 10]
+            entities.append(leaf)
     package = tmp_path / "boxes.aieng"
     with zipfile.ZipFile(package, "w") as archive:
         archive.writestr("geometry/topology_map.json", json.dumps({"entities": entities}))
         if include_step:
             archive.write(_make_compound_step(tmp_path, *boxes), "geometry/generated.step")
-    monkeypatch.setattr(cad, "design_review", lambda *_: {"status": "ok", "summary": {}})
+    monkeypatch.setattr(cad, "design_review", lambda *_: review or {"status": "ok", "summary": {}})
     monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
-    monkeypatch.setattr(cad, "load_cad_brief", lambda *_: None)
+    monkeypatch.setattr(cad, "load_cad_brief", lambda *_: brief)
     return cad.diagnose(None, "boxes", {"max_brep_interference_pairs": limit})
+
+
+@pytest.fixture
+def overlapping_bounds():
+    return [
+        {"type": "solid", "name": "left", "bounding_box": [0, 0, 0, 10, 10, 10]},
+        {"type": "solid", "name": "right", "bounding_box": [2, 0, 0, 12, 10, 10]},
+    ]
+
+
+@pytest.mark.parametrize("offset,limit,verdict,failures", [
+    (12, 0, "ready", 0),  # STEP bounds prove separation despite stale topology
+    (10, 1, "ready", 0),  # exact touch
+    (10, 0, "needs_repair", 0),  # no Boolean budget
+    (2, 1, "needs_repair", 1),  # only the exact collision fails
+])
+def test_automatic_overlap_is_not_a_structural_failure(
+    tmp_path, monkeypatch, overlapping_bounds, offset, limit, verdict, failures,
+):
+    review = {
+        "status": "ok", "summary": {"spatial_summary": {"deep_overlaps": 1}},
+        "findings": [{"id": "bbox", "rule": "bbox_interference"}],
+        "actions": [{"finding_id": "bbox"}],
+    }
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, offset], limit, entities=overlapping_bounds, review=review)
+    assert result["verdict"] == verdict
+    assert result["snapshot"]["structural"]["fail"] == failures
+    assert result["snapshot"]["bbox_advisory"]["deep_overlaps"] == 1
+    evidence = result["snapshot"]["interference"]
+    assert evidence["collision_count"] == failures
+    assert "spatial_overlap" not in result["triggers"]
+    actions = result["repair_actions"]
+    if failures:
+        assert evidence["status"] == "collision"
+        assert len(actions) == 1
+        assert all(word in actions[0]["issue"] for word in ("left", "right", "800"))
+    elif verdict == "ready":
+        assert evidence["status"] == "no_interference"
+        assert not actions
+    else:
+        assert evidence["status"] == "incomplete"
+        assert len(actions) == 1 and "max_brep_interference_pairs=1" in actions[0]["fix"]
+
+
+def test_ready_marks_review_and_fidelity_suggestions_optional(tmp_path, monkeypatch):
+    review = {
+        "status": "ok", "summary": {},
+        "actions": [{"finding_id": "hole", "suggested_fix": "round it"}],
+        "fidelity": {"level": "basic", "findings": [{"rule": "featureless_box", "suggested_fix": "detail"}]},
+    }
+    result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10], 1, review=review)
+    assert result["verdict"] == "ready"
+    assert result["repair_actions"] == [
+        {"finding_id": "hole", "suggested_fix": "round it", "optional": True},
+        {"source": "fidelity", "issue": "featureless_box", "fix": "detail", "optional": True},
+    ]
+    assert "optional" not in review["actions"][0]
+
+
+def test_clean_step_does_not_override_brief_overlap_or_symmetry(tmp_path, monkeypatch, overlapping_bounds):
+    result = _diagnose_boxes(
+        tmp_path, monkeypatch, [0, 10], 1, entities=overlapping_bounds,
+        brief={"validation_targets": [{"kind": "no_deep_overlap"}]},
+        review={
+            "status": "ok", "summary": {"broken_symmetry": ["arms"]},
+            "findings": [{"id": "a", "rule": "contained_part"}, {"id": "b", "rule": "broken_symmetry"}],
+            "actions": [{"finding_id": "a"}, {"finding_id": "b"}],
+        },
+    )
+    assert result["verdict"] == "needs_repair"
+    assert result["snapshot"]["brief_targets"]["fail"] == 1
+    assert result["snapshot"]["structural"]["fail"] == 0
+    assert {"brief_targets_failing", "broken_symmetry"} <= set(result["triggers"])
+    assert any("arms" in issue for issue in result["blocking_issues"])
+    symmetry, brief = result["repair_actions"]
+    assert symmetry == {"finding_id": "b"}
+    assert brief["source"] == "validate_targets" and "overlap" in brief["issue"]
+
+
+def test_unresolved_brief_pair_needs_verification_even_after_complete_sweep(tmp_path, monkeypatch):
+    result = _diagnose_boxes(
+        tmp_path, monkeypatch, [0, 10], 1,
+        brief={"validation_targets": [{"kind": "no_interference", "part_a": "missing", "part_b": 1}]},
+    )
+    assert result["snapshot"]["interference"]["status"] == "no_interference"
+    assert result["snapshot"]["brief_targets"]["unknown"] == 1
+    assert result["verdict"] == "needs_repair"
+    action, = result["repair_actions"]
+    assert action["source"] == "validate_targets"
+    assert "cad.validate_targets" in action["fix"]
 
 
 def test_late_collision_beats_touch_and_disjoint_pairs(tmp_path, monkeypatch):
     result = _diagnose_boxes(tmp_path, monkeypatch, [0, 10, 30, 50, 70, 78], 1)
     assert "brep_interference" in result["triggers"]
+    assert result["snapshot"]["interference"]["status"] == "collision"
+    assert not result["snapshot"]["interference"]["complete"]
+    assert len(result["repair_actions"]) == 2
     assert result["verdict"] == "needs_repair"
     assert result["snapshot"]["brep_pair_coverage"] == {
         "leaf_parts": 6, "total_possible_pairs": 15, "filtered_pairs": 13,
@@ -288,6 +383,7 @@ def test_unavailable_intersection_is_not_clean(tmp_path, monkeypatch, failure):
     coverage = result["snapshot"]["brep_pair_coverage"]
     assert coverage["exact_pairs"] == 0
     assert coverage["unknown_pairs"] == 1
+    assert result["snapshot"]["interference"]["status"] == "incomplete"
     assert not coverage["capped"]
     assert result["verdict"] == "needs_repair"
 
