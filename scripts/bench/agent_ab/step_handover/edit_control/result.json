@@ -1,0 +1,1284 @@
+{
+  "args": {
+    "featureId": "trim",
+    "parameterName": "RELIEF",
+    "values": [
+      3.0
+    ],
+    "objective": "min_mass",
+    "mesh_size_mm": 4.8,
+    "stress_limit": 200,
+    "safety_factor": 2,
+    "displacement_limit": 0.05,
+    "density": 2700,
+    "cnc_access": {
+      "tool_diameter_mm": 6,
+      "directions": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          -1
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          -1,
+          0
+        ]
+      ]
+    },
+    "verify_edits": true,
+    "timeout": 300,
+    "project_id": "86de7a7651b2"
+  },
+  "package_sha256": "d531e498bd8140cd75efa373023d4a4174c07ebee57c99670869da47f8784128",
+  "attempts": [
+    {
+      "elements": 1358,
+      "fixed_nodes": 105,
+      "loaded_nodes": 74,
+      "total_N": 1199.9999995,
+      "exit_code": 0,
+      "seconds": 1.3225406999699771,
+      "warnings": [
+        "*WARNING reading *STEP: parameter not recognized:            NAME=LOADSTEP",
+        "*WARNING reading *STEP. Card image:            *STEP,NAME=LOADSTEP",
+        "*WARNING reading *STATIC:            the minimum increment    0.0000000000000000"
+      ]
+    },
+    {
+      "elements": 5615,
+      "fixed_nodes": 265,
+      "loaded_nodes": 191,
+      "total_N": 1200.0000002999996,
+      "exit_code": 0,
+      "seconds": 2.2880139000480995,
+      "warnings": [
+        "*WARNING reading *STEP: parameter not recognized:            NAME=LOADSTEP",
+        "*WARNING reading *STEP. Card image:            *STEP,NAME=LOADSTEP",
+        "*WARNING reading *STATIC:            the minimum increment    0.0000000000000000"
+      ]
+    },
+    {
+      "elements": 51259,
+      "fixed_nodes": 969,
+      "loaded_nodes": 712,
+      "total_N": 1200.0000004300007,
+      "exit_code": 0,
+      "seconds": 44.43531630001962,
+      "warnings": [
+        "*WARNING reading *STEP: parameter not recognized:            NAME=LOADSTEP",
+        "*WARNING reading *STEP. Card image:            *STEP,NAME=LOADSTEP",
+        "*WARNING reading *STATIC:            the minimum increment    0.0000000000000000"
+      ]
+    },
+    {
+      "elements": 1187,
+      "fixed_nodes": 105,
+      "loaded_nodes": 74,
+      "total_N": 1199.9999995,
+      "exit_code": 0,
+      "seconds": 1.297770400007721,
+      "warnings": [
+        "*WARNING reading *STEP: parameter not recognized:            NAME=LOADSTEP",
+        "*WARNING reading *STEP. Card image:            *STEP,NAME=LOADSTEP",
+        "*WARNING reading *STATIC:            the minimum increment    0.0000000000000000"
+      ]
+    },
+    {
+      "elements": 5447,
+      "fixed_nodes": 265,
+      "loaded_nodes": 191,
+      "total_N": 1200.0000004999995,
+      "exit_code": 0,
+      "seconds": 2.300649799988605,
+      "warnings": [
+        "*WARNING reading *STEP: parameter not recognized:            NAME=LOADSTEP",
+        "*WARNING reading *STEP. Card image:            *STEP,NAME=LOADSTEP",
+        "*WARNING reading *STATIC:            the minimum increment    0.0000000000000000"
+      ]
+    },
+    {
+      "elements": 48916,
+      "fixed_nodes": 969,
+      "loaded_nodes": 718,
+      "total_N": 1200.0000007900007,
+      "exit_code": 0,
+      "seconds": 38.54104489996098,
+      "warnings": [
+        "*WARNING reading *STEP: parameter not recognized:            NAME=LOADSTEP",
+        "*WARNING reading *STEP. Card image:            *STEP,NAME=LOADSTEP",
+        "*WARNING reading *STATIC:            the minimum increment    0.0000000000000000"
+      ]
+    }
+  ],
+  "mcp_seconds": 113.83813489996828,
+  "package_unchanged": true,
+  "edit_review": {
+    "baseline": {
+      "value": 1.0,
+      "verified": true,
+      "solve_count": 3,
+      "cnc_access": {
+        "status": "clear",
+        "limitations": [
+          "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+          "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+        ],
+        "evidence": {
+          "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+          "tool_diameter_mm": 6.0,
+          "directions": [
+            [
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              -1.0,
+              0.0
+            ]
+          ],
+          "tolerance_mm": 0.009000000000000001,
+          "samples": 310,
+          "samples_checked": 310
+        },
+        "reason": "Every sampled point has a sampled cutter approach"
+      },
+      "levels": [
+        {
+          "element_count": 1358,
+          "element_order": 2,
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~3.3 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "tie",
+            "thinnest_extent_mm": 16.0,
+            "elements_through_thinnest": 3.33,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 1358,
+              "min_scaled_jacobian": 0.652128990977205,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "stress_peak": {
+            "value_mpa": 47.4585,
+            "location_mm": [
+              22.0,
+              11.0,
+              11.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "solver_executed": true,
+          "size": 4.8,
+          "solve_status": "success",
+          "metrics": {
+            "max_von_mises_stress": 47.4585,
+            "max_displacement": 0.033749
+          }
+        },
+        {
+          "element_count": 5615,
+          "element_order": 2,
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~6.7 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "tie",
+            "thinnest_extent_mm": 16.0,
+            "elements_through_thinnest": 6.67,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 5615,
+              "min_scaled_jacobian": 0.802363409015234,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "stress_peak": {
+            "value_mpa": 49.6537,
+            "location_mm": [
+              22.0,
+              11.0,
+              11.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "solver_executed": true,
+          "size": 2.4,
+          "solve_status": "success",
+          "metrics": {
+            "max_von_mises_stress": 49.6537,
+            "max_displacement": 0.034078
+          }
+        },
+        {
+          "element_count": 51259,
+          "element_order": 2,
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~13.3 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "tie",
+            "thinnest_extent_mm": 16.0,
+            "elements_through_thinnest": 13.33,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 51259,
+              "min_scaled_jacobian": 0.8522244688435322,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "stress_peak": {
+            "value_mpa": 50.204,
+            "location_mm": [
+              22.0,
+              11.0,
+              11.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "solver_executed": true,
+          "size": 1.2,
+          "solve_status": "success",
+          "metrics": {
+            "max_von_mises_stress": 50.204,
+            "max_displacement": 0.034182
+          }
+        }
+      ],
+      "solver_executed": true,
+      "metrics": {
+        "volume": 14101.1215,
+        "mass": 0.03807302805,
+        "mass_unit": "kg",
+        "max_von_mises_stress": 50.204,
+        "max_displacement": 0.034182
+      },
+      "mass_kg": 0.03807302805,
+      "setup": {
+        "material_name": "Al",
+        "materials": {
+          "Al": {
+            "youngs_modulus_mpa": 69000,
+            "poisson_ratio": 0.33,
+            "density_kg_m3": 2700
+          }
+        },
+        "boundary_conditions": [
+          {
+            "target_feature": "base",
+            "type": "fixed",
+            "dof_start": 1,
+            "dof_end": 3
+          }
+        ],
+        "loads": [
+          {
+            "target_feature": "tip",
+            "type": "force",
+            "value_n": 1200,
+            "direction": [
+              1,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "interfaces": {
+        "targets": {
+          "base": [
+            "BASE",
+            [
+              "face_001"
+            ]
+          ],
+          "tip": [
+            "TIP",
+            [
+              "face_006"
+            ]
+          ]
+        },
+        "faces": {
+          "face_001": {
+            "surface_type": "plane",
+            "area": 256.0,
+            "bounding_box": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              16.0,
+              16.0
+            ],
+            "normal": [
+              -1.0,
+              -0.0,
+              0.0
+            ],
+            "center": [
+              0.0,
+              8.0,
+              8.0
+            ],
+            "body_id": "body_001"
+          },
+          "face_006": {
+            "surface_type": "plane",
+            "area": 256.0,
+            "bounding_box": [
+              64.0,
+              0.0,
+              0.0,
+              64.0,
+              16.0,
+              16.0
+            ],
+            "normal": [
+              1.0,
+              0.0,
+              -0.0
+            ],
+            "center": [
+              64.0,
+              8.0,
+              8.0
+            ],
+            "body_id": "body_001"
+          }
+        }
+      },
+      "margins": {
+        "max_von_mises_stress": 49.796,
+        "max_displacement": 0.015818000000000006
+      },
+      "convergence": {
+        "verified": true,
+        "reason": "verified",
+        "levels": [
+          {
+            "mesh_size_mm": 4.8,
+            "element_count": 1358,
+            "metrics": {
+              "max_von_mises_stress": 47.4585,
+              "max_displacement": 0.033749
+            }
+          },
+          {
+            "mesh_size_mm": 2.4,
+            "element_count": 5615,
+            "metrics": {
+              "max_von_mises_stress": 49.6537,
+              "max_displacement": 0.034078
+            }
+          },
+          {
+            "mesh_size_mm": 1.2,
+            "element_count": 51259,
+            "metrics": {
+              "max_von_mises_stress": 50.204,
+              "max_displacement": 0.034182
+            }
+          }
+        ],
+        "metrics": {
+          "max_von_mises_stress": {
+            "verdict": "converged",
+            "gci_fine_percent": 0.139,
+            "asymptotic_range": true,
+            "finest": 50.204,
+            "upper_bound": 50.27378356,
+            "limit": 100.0,
+            "verified": true
+          },
+          "max_displacement": {
+            "verdict": "converged",
+            "gci_fine_percent": 0.0553,
+            "asymptotic_range": true,
+            "finest": 0.034182,
+            "upper_bound": 0.034200902645999995,
+            "limit": 0.05,
+            "verified": true
+          }
+        },
+        "extra_solves": 2
+      },
+      "stress_diagnosis": {
+        "classification": "resolved_hotspot",
+        "reason": "The same peak away from suspect features shows monotone, asymptotic GCI convergence.",
+        "guidance": "Compare this candidate with the applicable allowable and account for uncertainty. A resolved peak alone does not establish weakness.",
+        "withhold_reinforcement": false
+      },
+      "bounded_margins": {
+        "max_von_mises_stress": 49.72621644,
+        "max_displacement": 0.015799097354000008
+      },
+      "reason": "verified"
+    },
+    "proposals": [
+      {
+        "value": 3.0,
+        "verified": true,
+        "solve_count": 3,
+        "cnc_access": {
+          "status": "clear",
+          "limitations": [
+            "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+            "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+          ],
+          "evidence": {
+            "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+            "tool_diameter_mm": 6.0,
+            "directions": [
+              [
+                0.0,
+                0.0,
+                1.0
+              ],
+              [
+                0.0,
+                0.0,
+                -1.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                -1.0,
+                0.0
+              ]
+            ],
+            "tolerance_mm": 0.009000000000000001,
+            "samples": 350,
+            "samples_checked": 350
+          },
+          "reason": "Every sampled point has a sampled cutter approach"
+        },
+        "levels": [
+          {
+            "element_count": 1187,
+            "element_order": 2,
+            "mesh_accuracy": {
+              "element_order": 2,
+              "element_type": "C3D10",
+              "reliable_for_bending": true,
+              "reason": "~3.3 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+              "recommended_action": null,
+              "measured_on": "thinnest_body",
+              "governing_body": "tie",
+              "thinnest_extent_mm": 16.0,
+              "elements_through_thinnest": 3.33,
+              "min_elements_required": 1.5,
+              "band": "reliable",
+              "jacobian": {
+                "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+                "element_count": 1187,
+                "min_scaled_jacobian": 0.5011020846367233,
+                "inverted_element_count": 0,
+                "straightened_element_count": 0
+              }
+            },
+            "stress_peak": {
+              "value_mpa": 47.4346,
+              "location_mm": [
+                22.0,
+                11.0,
+                11.0
+              ],
+              "causes": [],
+              "examined": true
+            },
+            "solver_executed": true,
+            "size": 4.8,
+            "solve_status": "success",
+            "metrics": {
+              "max_von_mises_stress": 47.4346,
+              "max_displacement": 0.035346
+            }
+          },
+          {
+            "element_count": 5447,
+            "element_order": 2,
+            "mesh_accuracy": {
+              "element_order": 2,
+              "element_type": "C3D10",
+              "reliable_for_bending": true,
+              "reason": "~6.7 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+              "recommended_action": null,
+              "measured_on": "thinnest_body",
+              "governing_body": "tie",
+              "thinnest_extent_mm": 16.0,
+              "elements_through_thinnest": 6.67,
+              "min_elements_required": 1.5,
+              "band": "reliable",
+              "jacobian": {
+                "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+                "element_count": 5447,
+                "min_scaled_jacobian": 0.7802545013539212,
+                "inverted_element_count": 0,
+                "straightened_element_count": 0
+              }
+            },
+            "stress_peak": {
+              "value_mpa": 49.5736,
+              "location_mm": [
+                22.0,
+                11.0,
+                11.0
+              ],
+              "causes": [],
+              "examined": true
+            },
+            "solver_executed": true,
+            "size": 2.4,
+            "solve_status": "success",
+            "metrics": {
+              "max_von_mises_stress": 49.5736,
+              "max_displacement": 0.035701
+            }
+          },
+          {
+            "element_count": 48916,
+            "element_order": 2,
+            "mesh_accuracy": {
+              "element_order": 2,
+              "element_type": "C3D10",
+              "reliable_for_bending": true,
+              "reason": "~13.3 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+              "recommended_action": null,
+              "measured_on": "thinnest_body",
+              "governing_body": "tie",
+              "thinnest_extent_mm": 16.0,
+              "elements_through_thinnest": 13.33,
+              "min_elements_required": 1.5,
+              "band": "reliable",
+              "jacobian": {
+                "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+                "element_count": 48916,
+                "min_scaled_jacobian": 0.8705245457624861,
+                "inverted_element_count": 0,
+                "straightened_element_count": 0
+              }
+            },
+            "stress_peak": {
+              "value_mpa": 50.2096,
+              "location_mm": [
+                22.0,
+                11.0,
+                11.0
+              ],
+              "causes": [],
+              "examined": true
+            },
+            "solver_executed": true,
+            "size": 1.2,
+            "solve_status": "success",
+            "metrics": {
+              "max_von_mises_stress": 50.2096,
+              "max_displacement": 0.035819
+            }
+          }
+        ],
+        "solver_executed": true,
+        "metrics": {
+          "volume": 13611.5368,
+          "mass": 0.036751149360000006,
+          "mass_unit": "kg",
+          "max_von_mises_stress": 50.2096,
+          "max_displacement": 0.035819
+        },
+        "mass_kg": 0.036751149360000006,
+        "setup": {
+          "material_name": "Al",
+          "materials": {
+            "Al": {
+              "youngs_modulus_mpa": 69000,
+              "poisson_ratio": 0.33,
+              "density_kg_m3": 2700
+            }
+          },
+          "boundary_conditions": [
+            {
+              "target_feature": "base",
+              "type": "fixed",
+              "dof_start": 1,
+              "dof_end": 3
+            }
+          ],
+          "loads": [
+            {
+              "target_feature": "tip",
+              "type": "force",
+              "value_n": 1200,
+              "direction": [
+                1,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "interfaces": {
+          "targets": {
+            "base": [
+              "BASE",
+              [
+                "face_001"
+              ]
+            ],
+            "tip": [
+              "TIP",
+              [
+                "face_006"
+              ]
+            ]
+          },
+          "faces": {
+            "face_001": {
+              "surface_type": "plane",
+              "area": 256.0,
+              "bounding_box": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                16.0,
+                16.0
+              ],
+              "normal": [
+                -1.0,
+                -0.0,
+                0.0
+              ],
+              "center": [
+                0.0,
+                8.0,
+                8.0
+              ],
+              "body_id": "body_001"
+            },
+            "face_006": {
+              "surface_type": "plane",
+              "area": 256.0,
+              "bounding_box": [
+                64.0,
+                0.0,
+                0.0,
+                64.0,
+                16.0,
+                16.0
+              ],
+              "normal": [
+                1.0,
+                0.0,
+                -0.0
+              ],
+              "center": [
+                64.0,
+                8.0,
+                8.0
+              ],
+              "body_id": "body_001"
+            }
+          }
+        },
+        "margins": {
+          "max_von_mises_stress": 49.7904,
+          "max_displacement": 0.014181000000000006
+        },
+        "convergence": {
+          "verified": true,
+          "reason": "verified",
+          "levels": [
+            {
+              "mesh_size_mm": 4.8,
+              "element_count": 1187,
+              "metrics": {
+                "max_von_mises_stress": 47.4346,
+                "max_displacement": 0.035346
+              }
+            },
+            {
+              "mesh_size_mm": 2.4,
+              "element_count": 5447,
+              "metrics": {
+                "max_von_mises_stress": 49.5736,
+                "max_displacement": 0.035701
+              }
+            },
+            {
+              "mesh_size_mm": 1.2,
+              "element_count": 48916,
+              "metrics": {
+                "max_von_mises_stress": 50.2096,
+                "max_displacement": 0.035819
+              }
+            }
+          ],
+          "metrics": {
+            "max_von_mises_stress": {
+              "verdict": "converged",
+              "gci_fine_percent": 0.2608,
+              "asymptotic_range": true,
+              "finest": 50.2096,
+              "upper_bound": 50.3405466368,
+              "limit": 100.0,
+              "verified": true
+            },
+            "max_displacement": {
+              "verdict": "converged",
+              "gci_fine_percent": 0.0804,
+              "asymptotic_range": true,
+              "finest": 0.035819,
+              "upper_bound": 0.035847798475999997,
+              "limit": 0.05,
+              "verified": true
+            }
+          },
+          "extra_solves": 2
+        },
+        "stress_diagnosis": {
+          "classification": "resolved_hotspot",
+          "reason": "The same peak away from suspect features shows monotone, asymptotic GCI convergence.",
+          "guidance": "Compare this candidate with the applicable allowable and account for uncertainty. A resolved peak alone does not establish weakness.",
+          "withhold_reinforcement": false
+        },
+        "bounded_margins": {
+          "max_von_mises_stress": 49.6594533632,
+          "max_displacement": 0.014152201524000006
+        },
+        "reason": "verified",
+        "saved_kg": 0.0013218786899999932,
+        "saved_percent": 3.471955758979862
+      }
+    ],
+    "verified": true,
+    "recommended": {
+      "value": 3.0,
+      "verified": true,
+      "solve_count": 3,
+      "cnc_access": {
+        "status": "clear",
+        "limitations": [
+          "Sampled STL screen only, not manufacturing proof. Faceting and finite contact samples can miss obstacles or reject feasible cuts.",
+          "Assumes infinite straight reach, no holder, fixture, stock or toolpath checks."
+        ],
+        "evidence": {
+          "method": "triangle centroids and concave corners; flat-end cylinder vs clipped projected triangles",
+          "tool_diameter_mm": 6.0,
+          "directions": [
+            [
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              -1.0,
+              0.0
+            ]
+          ],
+          "tolerance_mm": 0.009000000000000001,
+          "samples": 350,
+          "samples_checked": 350
+        },
+        "reason": "Every sampled point has a sampled cutter approach"
+      },
+      "levels": [
+        {
+          "element_count": 1187,
+          "element_order": 2,
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~3.3 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "tie",
+            "thinnest_extent_mm": 16.0,
+            "elements_through_thinnest": 3.33,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 1187,
+              "min_scaled_jacobian": 0.5011020846367233,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "stress_peak": {
+            "value_mpa": 47.4346,
+            "location_mm": [
+              22.0,
+              11.0,
+              11.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "solver_executed": true,
+          "size": 4.8,
+          "solve_status": "success",
+          "metrics": {
+            "max_von_mises_stress": 47.4346,
+            "max_displacement": 0.035346
+          }
+        },
+        {
+          "element_count": 5447,
+          "element_order": 2,
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~6.7 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "tie",
+            "thinnest_extent_mm": 16.0,
+            "elements_through_thinnest": 6.67,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 5447,
+              "min_scaled_jacobian": 0.7802545013539212,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "stress_peak": {
+            "value_mpa": 49.5736,
+            "location_mm": [
+              22.0,
+              11.0,
+              11.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "solver_executed": true,
+          "size": 2.4,
+          "solve_status": "success",
+          "metrics": {
+            "max_von_mises_stress": 49.5736,
+            "max_displacement": 0.035701
+          }
+        },
+        {
+          "element_count": 48916,
+          "element_order": 2,
+          "mesh_accuracy": {
+            "element_order": 2,
+            "element_type": "C3D10",
+            "reliable_for_bending": true,
+            "reason": "~13.3 order-2 element(s) through tie (16 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+            "recommended_action": null,
+            "measured_on": "thinnest_body",
+            "governing_body": "tie",
+            "thinnest_extent_mm": 16.0,
+            "elements_through_thinnest": 13.33,
+            "min_elements_required": 1.5,
+            "band": "reliable",
+            "jacobian": {
+              "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+              "element_count": 48916,
+              "min_scaled_jacobian": 0.8705245457624861,
+              "inverted_element_count": 0,
+              "straightened_element_count": 0
+            }
+          },
+          "stress_peak": {
+            "value_mpa": 50.2096,
+            "location_mm": [
+              22.0,
+              11.0,
+              11.0
+            ],
+            "causes": [],
+            "examined": true
+          },
+          "solver_executed": true,
+          "size": 1.2,
+          "solve_status": "success",
+          "metrics": {
+            "max_von_mises_stress": 50.2096,
+            "max_displacement": 0.035819
+          }
+        }
+      ],
+      "solver_executed": true,
+      "metrics": {
+        "volume": 13611.5368,
+        "mass": 0.036751149360000006,
+        "mass_unit": "kg",
+        "max_von_mises_stress": 50.2096,
+        "max_displacement": 0.035819
+      },
+      "mass_kg": 0.036751149360000006,
+      "setup": {
+        "material_name": "Al",
+        "materials": {
+          "Al": {
+            "youngs_modulus_mpa": 69000,
+            "poisson_ratio": 0.33,
+            "density_kg_m3": 2700
+          }
+        },
+        "boundary_conditions": [
+          {
+            "target_feature": "base",
+            "type": "fixed",
+            "dof_start": 1,
+            "dof_end": 3
+          }
+        ],
+        "loads": [
+          {
+            "target_feature": "tip",
+            "type": "force",
+            "value_n": 1200,
+            "direction": [
+              1,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "interfaces": {
+        "targets": {
+          "base": [
+            "BASE",
+            [
+              "face_001"
+            ]
+          ],
+          "tip": [
+            "TIP",
+            [
+              "face_006"
+            ]
+          ]
+        },
+        "faces": {
+          "face_001": {
+            "surface_type": "plane",
+            "area": 256.0,
+            "bounding_box": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              16.0,
+              16.0
+            ],
+            "normal": [
+              -1.0,
+              -0.0,
+              0.0
+            ],
+            "center": [
+              0.0,
+              8.0,
+              8.0
+            ],
+            "body_id": "body_001"
+          },
+          "face_006": {
+            "surface_type": "plane",
+            "area": 256.0,
+            "bounding_box": [
+              64.0,
+              0.0,
+              0.0,
+              64.0,
+              16.0,
+              16.0
+            ],
+            "normal": [
+              1.0,
+              0.0,
+              -0.0
+            ],
+            "center": [
+              64.0,
+              8.0,
+              8.0
+            ],
+            "body_id": "body_001"
+          }
+        }
+      },
+      "margins": {
+        "max_von_mises_stress": 49.7904,
+        "max_displacement": 0.014181000000000006
+      },
+      "convergence": {
+        "verified": true,
+        "reason": "verified",
+        "levels": [
+          {
+            "mesh_size_mm": 4.8,
+            "element_count": 1187,
+            "metrics": {
+              "max_von_mises_stress": 47.4346,
+              "max_displacement": 0.035346
+            }
+          },
+          {
+            "mesh_size_mm": 2.4,
+            "element_count": 5447,
+            "metrics": {
+              "max_von_mises_stress": 49.5736,
+              "max_displacement": 0.035701
+            }
+          },
+          {
+            "mesh_size_mm": 1.2,
+            "element_count": 48916,
+            "metrics": {
+              "max_von_mises_stress": 50.2096,
+              "max_displacement": 0.035819
+            }
+          }
+        ],
+        "metrics": {
+          "max_von_mises_stress": {
+            "verdict": "converged",
+            "gci_fine_percent": 0.2608,
+            "asymptotic_range": true,
+            "finest": 50.2096,
+            "upper_bound": 50.3405466368,
+            "limit": 100.0,
+            "verified": true
+          },
+          "max_displacement": {
+            "verdict": "converged",
+            "gci_fine_percent": 0.0804,
+            "asymptotic_range": true,
+            "finest": 0.035819,
+            "upper_bound": 0.035847798475999997,
+            "limit": 0.05,
+            "verified": true
+          }
+        },
+        "extra_solves": 2
+      },
+      "stress_diagnosis": {
+        "classification": "resolved_hotspot",
+        "reason": "The same peak away from suspect features shows monotone, asymptotic GCI convergence.",
+        "guidance": "Compare this candidate with the applicable allowable and account for uncertainty. A resolved peak alone does not establish weakness.",
+        "withhold_reinforcement": false
+      },
+      "bounded_margins": {
+        "max_von_mises_stress": 49.6594533632,
+        "max_displacement": 0.014152201524000006
+      },
+      "reason": "verified",
+      "saved_kg": 0.0013218786899999932,
+      "saved_percent": 3.471955758979862
+    },
+    "solve_count": 6,
+    "solve_budget": 12,
+    "limits": {
+      "max_von_mises_stress": 100.0,
+      "max_displacement": 0.05
+    },
+    "density_kg_m3": 2700.0,
+    "verified_count": 1,
+    "rejected_count": 0,
+    "regional": {},
+    "cnc_config": {
+      "tool_diameter_mm": 6,
+      "directions": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          -1
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          -1,
+          0
+        ]
+      ]
+    },
+    "mesh_size_mm": 4.8
+  },
+  "review_readback_matches": true,
+  "initial_run": {
+    "args": {
+      "featureId": "trim",
+      "parameterName": "RELIEF",
+      "values": [
+        3.0
+      ],
+      "objective": "min_mass",
+      "mesh_size_mm": 4.8,
+      "stress_limit": 200,
+      "safety_factor": 2,
+      "displacement_limit": 0.05,
+      "density": 2700,
+      "cnc_access": {
+        "tool_diameter_mm": 6,
+        "directions": [
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            -1
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            -1,
+            0
+          ]
+        ]
+      },
+      "verify_edits": true,
+      "timeout": 300,
+      "project_id": "ae5674064f33"
+    },
+    "package_sha256": "d8cd2f1b7cb62753caa190f66cab6be8d558091012bc87088dd20f1e4c321fc8",
+    "attempts": [
+      {
+        "elements": 1358,
+        "fixed_nodes": 105,
+        "loaded_nodes": 74,
+        "total_N": 1199.9999995,
+        "exit_code": 0,
+        "seconds": 1.3392483000061475,
+        "warnings": 3
+      },
+      {
+        "elements": 5615,
+        "fixed_nodes": 265,
+        "loaded_nodes": 191,
+        "total_N": 1200.0000002999996,
+        "exit_code": 0,
+        "seconds": 2.2766864000004716,
+        "warnings": 3
+      },
+      {
+        "elements": 51259,
+        "fixed_nodes": 969,
+        "loaded_nodes": 712,
+        "total_N": 1200.0000004300007,
+        "exit_code": 0,
+        "seconds": 44.32452399999602,
+        "warnings": 3
+      },
+      {
+        "elements": 1187,
+        "fixed_nodes": 105,
+        "loaded_nodes": 74,
+        "total_N": 1199.9999995,
+        "exit_code": 0,
+        "seconds": 1.287915900000371,
+        "warnings": 3
+      },
+      {
+        "elements": 5447,
+        "fixed_nodes": 265,
+        "loaded_nodes": 191,
+        "total_N": 1200.0000004999995,
+        "exit_code": 0,
+        "seconds": 2.2806644000229426,
+        "warnings": 3
+      },
+      {
+        "elements": 48916,
+        "fixed_nodes": 969,
+        "loaded_nodes": 718,
+        "total_N": 1200.0000007900007,
+        "exit_code": 0,
+        "seconds": 38.260421599959955,
+        "warnings": 3
+      }
+    ],
+    "mcp_seconds": 113.21860349999042,
+    "package_unchanged": true,
+    "note": "Initial script looked under packages instead of project root for saved review. Independent project readback exactly matched the repeated edit_review below. Initial warnings are counts; repeat records warning excerpts."
+  },
+  "total_launches": 12
+}

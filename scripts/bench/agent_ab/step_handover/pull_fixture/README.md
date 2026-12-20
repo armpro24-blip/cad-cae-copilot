@@ -53,8 +53,8 @@ the estimated grid error. Review the rejection reasons and margins in
 
 A separate live MCP check stopped after one stock solve and preserved the
 package byte for byte. The blind trial explored alternatives independently
-to test the rejection cases. The passing recommendation path has synthetic
-test coverage. A successful real edit remains to be demonstrated.
+to test the rejection cases. The [axial tie control](../edit_control/README.md)
+shows when the same review recommends a lighter design.
 
 ## Reproduce
 
