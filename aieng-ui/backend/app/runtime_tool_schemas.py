@@ -285,6 +285,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "cnc_access": _CNC_ACCESS,
             "verify_convergence": _VERIFY_CONVERGENCE,
+            "verify_edits": {
+                "type": "boolean",
+                "default": False,
+                "description": "Review mass-reduction edits against the baseline. Supply density, mesh_size_mm, stress_limit, displacement_limit and cnc_access. Leave apply_winner, verify_convergence and refine_boundary off. Never promotes a design.",
+            },
             "project_id": {"type": "string"},
             "featureId": {"type": "string", "description": "Feature id carrying the editable parameter (from cad.list_editable_parameters / feature_graph)."},
             "parameterName": {"type": "string", "description": "Parameter name on that feature (its UPPER_SNAKE_CASE constant is what gets swept)."},

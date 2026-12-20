@@ -402,6 +402,7 @@ def make_default_evaluate_value(
     density: float | None,
     cnc_access: dict[str, Any] | None = None,
     convergence: WinnerConvergence | None = None,
+    review_variant: Callable[[Path, float, dict], dict] | None = None,
 ) -> EvaluateValue:
     """Build the production per-variant evaluator: copy → edit → solve → metrics.
 
@@ -463,6 +464,9 @@ def make_default_evaluate_value(
 
             # 4. Solve the variant geometry, rebinding baseline face references to the
             #    regenerated variant topology. The baseline package is never mutated.
+            if review_variant is not None:
+                # The review requires unchanged interfaces, not an approximate rebind.
+                return review_variant(tmp_pkg, value, access["cnc_access"])
             solve = solve_package_static(
                 tmp_pkg,
                 mesh_size_mm=mesh_size_mm,
@@ -511,6 +515,7 @@ def run_sizing_sweep(
     refine_boundary: bool = False,
     cnc_access: dict[str, Any] | None = None,
     verify_convergence: bool = False,
+    verify_edits: bool = False,
     evaluate_value: EvaluateValue | None = None,
 ) -> dict[str, Any]:
     """Sweep one parameter across ``values`` or a ``range``, solve each variant, and rank them.
@@ -526,12 +531,29 @@ def run_sizing_sweep(
     ``safe_to_apply`` recommendation through the audited ``cad.edit_parameter``.
     With verify_convergence, only the screening winner's explicit constraints
     are rechecked on finer meshes before recommendation.
+    With verify_edits, review mass savings against a freshly solved baseline
+    and return the evidence without writing to the project or applying an edit.
     """
     from .project_io import get_project, resolve_project_path
 
     try:
         validate_verification(verify_convergence, stress_limit, displacement_limit, evaluate_value)
         validate_sizing_access(cnc_access, evaluate_value)
+        if not isinstance(verify_edits, bool):
+            raise ValueError("verify_edits must be a boolean")
+        if verify_edits:
+            if objective != "min_mass" or apply_winner or refine_boundary or verify_convergence:
+                raise ValueError(
+                    "verify_edits requires min_mass without apply_winner, refine_boundary or verify_convergence"
+                )
+            if cnc_access is None or any(
+                type(v) not in (int, float) or not math.isfinite(v) or v <= 0
+                for v in (stress_limit, displacement_limit, mesh_size_mm, density, safety_factor)
+            ) or not 0 < stress_limit / safety_factor < math.inf:
+                raise ValueError(
+                    "verify_edits requires cnc_access, positive stress_limit, displacement_limit, "
+                    "mesh_size_mm, density and safety_factor"
+                )
     except ValueError as exc:
         return {"status": "error", "code": "bad_input", "message": str(exc)}
 
@@ -564,6 +586,14 @@ def run_sizing_sweep(
         elif msg.startswith("bad_input:"):
             msg = msg.split(":", 1)[1].strip()
         return {"status": "error", "code": code, "message": msg}
+
+    if verify_edits:
+        from .edit_review import run_edit_review
+
+        return run_edit_review(
+            settings, Path(pkg), project_id, feature_id, parameter_name, clean_values,
+            range_metadata, density, rank([])["constraint"], cnc_access, mesh_size_mm, timeout,
+        )
 
     convergence = WinnerConvergence(rank) if verify_convergence else None
     if evaluate_value is None:

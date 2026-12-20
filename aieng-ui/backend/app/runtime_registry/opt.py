@@ -993,6 +993,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         apply_winner=true, in which case the winning value is applied through the
         audited cad.edit_parameter path."""
         from ..sizing_sweep_runner import run_sizing_sweep
+        from ..project_io import project_dir
 
         pid = str(inp.get("project_id") or "").strip()
         feature_id = str(inp.get("featureId") or "").strip()
@@ -1006,7 +1007,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"status": "error", "code": "bad_input",
                     "message": "provide either values or range"}
         try:
-            return run_sizing_sweep(
+            report = run_sizing_sweep(
                 active_settings,
                 pid,
                 feature_id=feature_id,
@@ -1022,9 +1023,15 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 density=inp.get("density"),
                 cnc_access=inp.get("cnc_access"),
                 verify_convergence=inp.get("verify_convergence", False),
+                verify_edits=inp.get("verify_edits", False),
                 apply_winner=bool(inp.get("apply_winner", False)),
                 refine_boundary=bool(inp.get("refine_boundary", False)),
             )
+            if "edit_review" in report:
+                from ..edit_review import save_review
+
+                save_review(project_dir(active_settings, pid), report)
+            return report
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "code": "sweep_failed", "message": f"{type(exc).__name__}: {exc}"}
 
@@ -1043,7 +1050,9 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "cad.edit_parameter path and the regression_diff is reported. A variant that fails "
             "to build or solve is reported honestly (solver_executed=false) and never recommended. "
             "Optional cnc_access requires a clear sampled screen before solving. "
-            "Set verify_convergence to check the winner against specified limits before recommendation."
+            "For proposed mass reductions use verify_edits=true to check protected faces, CNC access, "
+            "stress and displacement against the baseline. This mode never applies an edit. "
+            "Use verify_convergence separately for winner-only checks."
         ),
         input_schema=_schema("opt.sizing_sweep"),
         requires_approval=True,

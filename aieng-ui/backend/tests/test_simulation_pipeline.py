@@ -609,6 +609,32 @@ def test_mesh_convergence_without_sizes_studies_the_current_mesh(tmp_path: Path,
         assert result["mesh_sizes_defaulted"] == expected
 
 
+def test_edit_review_reaches_sizing_tool_without_applying(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg = _make_project(settings, "edit-review")
+    original = pkg.read_bytes()
+    tool = "opt.sizing_sweep"
+    schema = next(t["input_schema"] for t in runtime.list_tools_for_mcp() if t["name"] == tool)
+    assert schema["properties"]["verify_edits"]["default"] is False
+    args = dict(project_id=project_id, featureId="rib", parameterName="height", values=[3, 4],
+                mesh_size_mm=2, stress_limit=120, safety_factor=2, displacement_limit=0.1,
+                density=2700, cnc_access={"tool_diameter_mm": 6, "directions": [[0, 0, 1]]})
+    with patch("app.sizing_sweep_runner.run_sizing_sweep", return_value={"status": "ok"}) as sweep:
+        runtime.invoke_tool(tool, args)
+        assert sweep.call_args.kwargs["verify_edits"] is False
+        sweep.return_value = {"status": "ok", "edit_review": {"verified": False, "solve_count": 1}}
+        result = runtime.invoke_tool(tool, {**args, "verify_edits": True})
+        saved = json.loads((pkg.parent / result["review_file"]).read_text(encoding="utf-8"))
+        assert saved["edit_review"] == result["edit_review"]
+        assert pkg.read_bytes() == original
+        assert sweep.call_args.kwargs["verify_edits"] is True
+        assert sweep.call_args.kwargs["apply_winner"] is False
+        assert sweep.call_args.kwargs["cnc_access"] == args["cnc_access"]
+
+
 def test_mesh_convergence_local_budget_option(tmp_path: Path) -> None:
     from app import runtime
 
