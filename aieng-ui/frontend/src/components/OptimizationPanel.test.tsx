@@ -50,6 +50,56 @@ function makeConvergence(
 }
 
 describe("OptimizationPanel", () => {
+  const metrics = { max_displacement: 0.3, max_von_mises_stress: 90 };
+  const baseline = { outcome: "baseline", verified: true,
+    setup: { loads: [{ value_n: 500, direction: [0, 0, -1], target_feature: "pad" }] }, value: 5, mass_kg: 2, solve_count: 3, reason: "verified", metrics };
+  const comparison = {
+    status: "current", reason: "Manual review required", review_file: "edit_review_test.json",
+    feature_id: "rib", parameter_name: "width", unit: "mm", case_name: null,
+    solve_count: 7, solve_budget: 12, limits: { max_displacement: 1, max_von_mises_stress: 100 },
+    baseline, proposals: [
+      { ...baseline, outcome: "retained", value: 4, mass_kg: 1.8, saved_kg: 0.2, saved_percent: 10,
+        metrics: { ...metrics, max_displacement: 0.33, max_von_mises_stress: 95 },
+        bounded_margins: { max_von_mises_stress: 4.05 },
+        convergence: { metrics: { max_von_mises_stress: { gci_fine_percent: 1 } } },
+        levels: [{ size: 2, element_count: 1500, element_order: 2, metrics }] },
+      { outcome: "rejected", reason: "limit exceeded", margins: { max_displacement: -0.5 }, solve_count: 1 },
+      { outcome: "inconclusive", reason: "missing grids", solve_count: 0 },
+    ],
+  };
+
+  it("compares edits without ranking artifacts or promotion controls and discloses indexed grids", () => {
+    render(<OptimizationPanel study={null} editComparison={comparison} onRunCandidates={vi.fn()} />);
+    openPanel(/Optimization study/);
+    const region = screen.getByRole("region", { name: "Edit comparison" });
+    for (const text of ["rib · width", "Governing case: unknown", "pad: 500 N [0, 0, -1]", "Displacement change: +10%", "7 / 12", "Retained for review only",
+      "5 mm", "4 mm", "0.2 kg (10%)", "Limit 1 mm", "Limit 100 MPa", "90 MPa", "95 MPa", "4.05 MPa bounded",
+      "1%", "Rejected", "limit exceeded", "-0.5 mm raw", "Inconclusive", "missing grids"]) {
+      expect(region.textContent).toContain(text);
+    }
+    expect(screen.queryByRole("button", { name: /Accept|Run candidates/ })).toBeNull();
+    const summary = screen.getByText("Exact evidence · proposals[0]");
+    fireEvent.click(summary);
+    const details = summary.closest("details");
+    expect(details?.open).toBe(true);
+    expect(details?.textContent).toContain("edit_review_test.json → edit_review.proposals[0]");
+    expect(details?.textContent).toContain("levels[0] · 2 mm · 1500 elements");
+    expect(details?.textContent).toContain('"element_order": 2');
+  });
+
+  it("never presents past or incomplete evidence as a current recommendation", () => {
+    const view = render(<OptimizationPanel study={null} editComparison={{ ...comparison, status: "historical",
+      proposals: [{ ...comparison.proposals[0], outcome: "previously_retained" }], reason: "Changed package" }} />);
+    openPanel(/Optimization study/);
+    expect(screen.getByText(/Historical — not a current recommendation/)).toBeTruthy();
+    expect(screen.getByText(/Previously retained/)).toBeTruthy();
+    expect(screen.queryByText(/Retained for review only/)).toBeNull();
+    view.rerender(<OptimizationPanel study={null} editComparison={{ status: "incomplete", reason: "Unreadable audit" }} />);
+    expect(screen.getByText(/Insufficient evidence/)).toBeTruthy();
+    expect(screen.getByText("Unreadable audit")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
   it("returns null when study is not meaningful", () => {
     const { container } = render(<OptimizationPanel study={makeStudy({ has_study: false })} />);
     expect(container.firstChild).toBeNull();

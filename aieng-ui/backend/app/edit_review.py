@@ -1,6 +1,7 @@
 """Read-only, bounded min-mass edit review; the same gates drive live and replay runs."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -316,6 +317,26 @@ def _protection(pkg: Path, contract: dict, evidence: dict) -> list:
     return faces
 
 
+def package_sha256(path: Path) -> str:
+    """Fingerprint the exact package bytes, before any normalization or solve."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _label(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _case_name(setup: dict) -> str | None:
+    for key in ("case_name", "load_case_name", "load_case_id"):
+        if name := _label(setup.get(key)):
+            return name
+    loads = setup.get("loads")
+    if isinstance(loads, list) and len(loads) == 1 and isinstance(loads[0], dict):
+        return _label(loads[0].get("name")) or _label(loads[0].get("id"))
+    return None
+
+
 def save_review(directory: Path, report: dict) -> None:
     """Save an independent audit record next to the project, leaving its package intact."""
     from uuid import uuid4
@@ -369,9 +390,12 @@ def run_edit_review(settings: Any, source: Path, project_id: str, feature_id: st
     with TemporaryDirectory(prefix="aieng_edit_review_") as folder:
         pkg = Path(folder) / "baseline.aieng"
         shutil.copyfile(source, pkg)
+        snapshot = package_sha256(pkg)
+        unit = None
         baseline = {}
         try:
             contract = _validate_cad_parameter_edit_contract(pkg, feature_id, parameter, None)
+            unit = _label(contract["parameter"].get("unit"))
             baseline["value"] = contract["parameter"]["current_value"]
             protected_faces = _protection(pkg, contract, regional)
             with zipfile.ZipFile(pkg) as z:
@@ -407,7 +431,9 @@ def run_edit_review(settings: Any, source: Path, project_id: str, feature_id: st
         baseline, proposals, density=density, stress_limit=constraint["stress_limit"],
         displacement_limit=constraint["displacement_limit"], safety_factor=constraint["safety_factor"],
     )
-    review.update(regional=regional, cnc_config=cnc_access, mesh_size_mm=mesh_size_mm)
+    review.update(baseline_sha256=snapshot, unit=unit,
+                  case_name=_case_name(review["baseline"].get("setup", {})),
+                  regional=regional, cnc_config=cnc_access, mesh_size_mm=mesh_size_mm)
     reason = "Verified mass reduction; manual review required" if review["verified"] else "No verified mass reduction"
     return dict(status="ok", tool="opt.sizing_sweep", project_id=project_id, feature_id=feature_id,
                 parameter_name=parameter, objective="min_mass", constraint=constraint, swept_values=values,

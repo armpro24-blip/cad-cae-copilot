@@ -13,10 +13,12 @@ import {
 import { isConvergenceMeaningful, type OptimizationConvergence } from "../app/optimizationConvergence";
 import { ConvergenceChart } from "./ConvergenceChart";
 import { PanelShell } from "./PanelShell";
+import { EditComparison, readComparison } from "./EditComparison";
 import { Sigma } from "lucide-react";
 
 type OptimizationPanelProps = {
   study: OptimizationStudy | null;
+  editComparison?: unknown;
   /** Iterative-loop convergence history; rendered as a chart when available. */
   convergence?: OptimizationConvergence | null;
   /** Execute candidate patches into derived workspaces; never accepts/promotes. */
@@ -45,14 +47,32 @@ type OptimizationPanelProps = {
  * - Missing-stages transparency.
  * - Failed-candidates transparency.
  */
-export function OptimizationPanel({
+export function OptimizationPanel(props: OptimizationPanelProps) {
+  const comparison = readComparison(props.editComparison);
+  const study = props.study && isStudyMeaningful(props.study) ? props.study : null;
+  if (!study && !comparison) return null;
+  const count = study?.candidates.length ?? 0;
+  return (
+    <PanelShell
+      storageKey="optimization"
+      title="Optimization study"
+      icon={<Sigma className="h-4 w-4" aria-hidden="true" />}
+      summary={comparison ? `Edit comparison · ${comparison.status}` : `${count} candidate${count !== 1 ? "s" : ""}`}
+    >
+      {comparison && <EditComparison review={comparison} />}
+      {study && <StudyDetails {...props} study={study} />}
+    </PanelShell>
+  );
+}
+
+function StudyDetails({
   study,
   convergence,
   onRunCandidates,
   running = false,
   onUseInChat,
-}: OptimizationPanelProps) {
-  const candidates = study?.candidates ?? [];
+}: OptimizationPanelProps & { study: OptimizationStudy }) {
+  const candidates = study.candidates;
   const groups = useMemo(() => groupCandidatesByFeasibility(candidates), [candidates]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
@@ -65,8 +85,6 @@ export function OptimizationPanel({
     });
   };
 
-  if (!study || !isStudyMeaningful(study)) return null;
-
   const hasDeepData =
     study.problem != null ||
     study.ranking != null ||
@@ -74,12 +92,7 @@ export function OptimizationPanel({
     study.report?.feasibility_summary != null;
 
   return (
-    <PanelShell
-      storageKey="optimization"
-      title="Optimization study"
-      icon={<Sigma className="h-4 w-4" aria-hidden="true" />}
-      summary={`${study.candidates.length} candidate${study.candidates.length !== 1 ? "s" : ""}`}
-    >
+    <>
       {onRunCandidates && (
         <div className="insp-panel-actions">
           <button
@@ -326,7 +339,7 @@ export function OptimizationPanel({
         <strong>Run candidates</strong> writes derived evidence only.{" "}
         Click <strong>Accept</strong> to draft a <code>/design-study</code> — acceptance stays approval-gated.
       </div>
-    </PanelShell>
+    </>
   );
 }
 

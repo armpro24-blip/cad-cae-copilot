@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import { shapeOptimizationStudy, type OptimizationStudy } from "./optimizationStudy";
@@ -8,6 +8,7 @@ type UseOptimizationStudyArgs = {
   selectedId: string | null;
   /** Re-fetch when the project's geometry or study state may have changed. */
   geometryVersion?: string | null;
+  reviewRevision?: number;
 };
 
 function reportFromSummary(summary: unknown, key: string): unknown {
@@ -23,7 +24,10 @@ function reportFromSummary(summary: unknown, key: string): unknown {
  * Loads study and convergence models from one design-study summary.
  * Missing or malformed artifacts retain the panel's empty-model fallbacks.
  */
-export function useOptimizationStudy({ selectedId, geometryVersion = null }: UseOptimizationStudyArgs) {
+export function useOptimizationStudy({ selectedId, geometryVersion = null, reviewRevision = 0 }: UseOptimizationStudyArgs) {
+  // Unlike legacy charts, a decision must disappear immediately during refresh.
+  const request = useMemo(() => ({ selectedId, geometryVersion, reviewRevision }), [selectedId, geometryVersion, reviewRevision]);
+  const [comparison, setComparison] = useState<{ request: typeof request; data: unknown } | null>(null);
   const [study, setStudy] = useState<OptimizationStudy | null>(null);
   const [convergence, setConvergence] = useState<OptimizationConvergence | null>(null);
   const [projectId, setProjectId] = useState(selectedId);
@@ -40,7 +44,7 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
     if (!selectedId) return;
 
     void (async () => {
-      let summary: unknown = null;
+      let summary: Record<string, unknown> | null = null;
       try {
         summary = await api.getDesignStudySummary(selectedId, controller.signal);
       } catch {
@@ -48,6 +52,7 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
       }
 
       if (controller.signal.aborted) return;
+      setComparison({ request, data: summary?.edit_comparison ?? null });
 
       try {
         const ranking = reportFromSummary(summary, "ranking");
@@ -71,7 +76,11 @@ export function useOptimizationStudy({ selectedId, geometryVersion = null }: Use
     return () => {
       controller.abort();
     };
-  }, [selectedId, geometryVersion]);
+  }, [selectedId, request]);
 
-  return { optimizationStudy: study, optimizationConvergence: convergence };
+  return {
+    optimizationStudy: study,
+    optimizationConvergence: convergence,
+    editComparison: comparison?.request === request ? comparison.data : null,
+  };
 }

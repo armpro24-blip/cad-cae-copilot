@@ -23,10 +23,12 @@ const artifacts = {
 };
 const summary = { artifacts };
 const emptyModels = {
+  editComparison: null,
   optimizationStudy: null,
   optimizationConvergence: null,
 };
 const fullModels = {
+  editComparison: null,
   optimizationStudy: shapeOptimizationStudy(ranking, recommendation, report),
   optimizationConvergence: convergenceProjection.shapeOptimizationConvergence(convergence),
 };
@@ -122,6 +124,7 @@ it.each(["ranking", "recommendation", "report", "convergence"] as const)(
     );
     const { result } = renderHook(() => useOptimizationStudy({ selectedId: "project-a" }));
     await waitFor(() => expect(result.current).toEqual({
+      editComparison: null,
       optimizationStudy: expectedStudy,
       optimizationConvergence: key === "convergence" ? null : fullModels.optimizationConvergence,
     }));
@@ -143,6 +146,25 @@ it("retains convergence when malformed study metrics throw during projection", a
     ...emptyModels,
     optimizationConvergence: fullModels.optimizationConvergence,
   }));
+});
+
+it("withdraws edit decisions immediately on refresh and never restores a late previous project", async () => {
+  const fetchMock = mockFetch();
+  const data = { ...summary, edit_comparison: { status: "current", reason: "first" } };
+  fetchMock.mockResolvedValueOnce(response(data));
+  const { result, rerender } = renderHook(useOptimizationStudy, {
+    initialProps: { selectedId: "a", geometryVersion: "1" },
+  });
+  await waitFor(() => expect(result.current.editComparison).toEqual(data.edit_comparison));
+  const pending = deferredResponse();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  rerender({ selectedId: "a", geometryVersion: "2" });
+  expect(result.current).toEqual(fullModels);
+  rerender({ selectedId: "b", geometryVersion: "1" });
+  expect(result.current).toEqual(emptyModels);
+  await waitFor(() => expect(result.current).toEqual(fullModels));
+  await act(async () => pending.resolve(response(data)));
+  expect(result.current.editComparison).toBeNull();
 });
 
 it("retains models during geometry refresh and ignores a late superseded version", async () => {

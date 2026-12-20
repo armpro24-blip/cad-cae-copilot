@@ -502,6 +502,8 @@ def register_project_workflow_routes(
         degrade honestly instead of guessing which stage has run.
         """
 
+        from ..edit_comparison import latest_edit_comparison
+
         def _artifact(path: str) -> dict[str, Any]:
             loaded = _load_latest_json_artifact(project_id, path)
             return {"path": path, **loaded}
@@ -516,6 +518,7 @@ def register_project_workflow_routes(
         return {
             "project_id": project_id,
             "available": bool(available),
+            "edit_comparison": latest_edit_comparison(active_settings, project_id),
             "artifacts": artifacts,
             "available_artifacts": sorted(available),
             "honesty": (

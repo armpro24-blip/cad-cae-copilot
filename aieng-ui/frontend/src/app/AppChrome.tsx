@@ -361,6 +361,7 @@ export function AppChrome({ app }: AppChromeProps) {
 
             <OptimizationPanel
               study={app.optimizationStudy}
+              editComparison={app.editComparison}
               convergence={app.optimizationConvergence}
               onRunCandidates={app.runDesignStudyCandidates}
               running={app.busy}
