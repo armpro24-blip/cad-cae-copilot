@@ -102,6 +102,31 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it("refreshes the selected project's edit sidecar on sweep completion without a timestamp change", async () => {
+  setup();
+  const first = { edit_comparison: { status: "incomplete", reason: "Old evidence" } };
+  const summary = vi.spyOn(api, "getDesignStudySummary").mockResolvedValue(first);
+  const view = render(<TestViewer />);
+  fireEvent.click(await view.findByText("Optimization study"));
+  expect(view.getByText("Old evidence")).toBeTruthy();
+  const pending = deferred<Record<string, unknown>>();
+  summary.mockReturnValueOnce(pending.promise);
+  const sweep = (project_id: string) => act(async () => FakeEventSource.current.onmessage?.({
+    data: JSON.stringify({ type: "tool_completed", project_id, tool: "opt.sizing_sweep", status: "ok" }),
+  }));
+  await sweep("p2");
+  expect(summary).toHaveBeenCalledTimes(1);
+  await sweep("p1");
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(view.queryByText("Old evidence")).toBeNull();
+  await act(async () => pending.resolve({ edit_comparison: { status: "incomplete", reason: "New evidence" } }));
+  expect(view.getByText("New evidence")).toBeTruthy();
+  summary.mockResolvedValueOnce({ edit_comparison: null });
+  await activity("project_changed", "p1");
+  expect(summary).toHaveBeenCalledTimes(3);
+  expect(view.queryByText("New evidence")).toBeNull();
+});
+
 it("shows only the reviewed displacement, preserves geometry choice and withdraws incomplete evidence", async () => {
   const fixture = setup(["legacy-step"], ready);
   vi.mocked(api.getCaeSetupOverlay).mockResolvedValue({ available: true, setup_source: "saved-setup" });

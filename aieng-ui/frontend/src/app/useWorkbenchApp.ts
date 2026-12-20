@@ -136,7 +136,10 @@ export function useWorkbenchApp() {
   const geometryVersion = projects.find((item) => item.id === selectedId)?.updated_at ?? null;
   const [timelineRefreshKey, setTimelineRefreshKey] = useState(0);
 
-  const { optimizationStudy, optimizationConvergence } = useOptimizationStudy({ selectedId, geometryVersion });
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const { optimizationStudy, optimizationConvergence, editComparison } = useOptimizationStudy({
+    selectedId, geometryVersion, reviewRevision,
+  });
   const { editDiff } = useEditDiff({ selectedId, geometryVersion });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
@@ -173,14 +176,27 @@ export function useWorkbenchApp() {
     activeRunId: null,
     agentBusy: false,
     cadGenerationProgress,
-    refreshProjects: refreshFromActivity,
+    refreshProjects: (projectId, event) => {
+      // Package writes (including solver results) can invalidate the review fingerprint.
+      if (selectedId && projectId === selectedId && event?.type === "project_changed") {
+        setReviewRevision(value => value + 1);
+      }
+      return refreshFromActivity(projectId, event);
+    },
     refreshViewerAsset,
     stopAutopilotPoll: () => undefined,
     onAutopilotRunUpdate: () => undefined,
     onChatMessage: () => undefined,
     onChatSessionChange: () => undefined,
     onChatSessionDelete: () => undefined,
-    onAgentEvent: handleAgentEvent,
+    onAgentEvent: (event) => {
+      handleAgentEvent(event);
+      // Saving the review sidecar doesn't change the project timestamp.
+      if (selectedId && event.project_id === selectedId && event.type === "tool_completed"
+          && event.tool === "opt.sizing_sweep" && event.status === "ok") {
+        setReviewRevision(value => value + 1);
+      }
+    },
     setAgentBusy: (() => undefined) as Dispatch<SetStateAction<boolean>>,
     setNotice,
     setChatHistory: (() => undefined) as Dispatch<SetStateAction<ChatHistoryItem[]>>,
@@ -587,6 +603,7 @@ export function useWorkbenchApp() {
     globalSettingsOpen,
     setGlobalSettingsOpen,
     optimizationStudy,
+    editComparison,
     optimizationConvergence,
     editDiff,
     sizingSweepReport,

@@ -6365,6 +6365,38 @@ textarea {
 }
 
 /* Optimization panel */
+.edit-comparison {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.edit-comparison strong { color: var(--text-primary); }
+.edit-comparison article {
+  margin-top: 6px;
+  padding: 8px;
+  background: var(--glass-panel-soft);
+  border-radius: var(--radius-md);
+}
+.edit-comparison table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.edit-comparison :is(th, td) {
+  text-align: right;
+  vertical-align: top;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--glass-panel-strong);
+}
+.edit-comparison tr th:first-child { text-align: left; width: 40%; }
+.edit-comparison summary { color: var(--accent); cursor: pointer; padding: 4px 0; }
+.edit-comparison pre { white-space: pre-wrap; font-size: 11px; }
+
 .optimization-card {
   display: flex;
   flex-direction: column;

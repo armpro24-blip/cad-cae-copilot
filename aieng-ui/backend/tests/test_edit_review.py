@@ -96,9 +96,12 @@ def test_required_inputs(override):
     ("stale", 0), ("protected", 0), ("budget", 12), ("stale_region", 0), ("stale_parameter", 0),
 ])
 def test_live_sweep(tmp_path, monkeypatch, issue, calls):
+    import hashlib
+
     pkg = tmp_path / "model.aieng"
     base = record(4)
-    graph = {"features": [{"id": "web", "parameters": [{"name": "T", "current_value": 4}]}]}
+    base["setup"]["loads"][0]["name"] = "bend"
+    graph = {"features": [{"id": "web", "parameters": [{"name": "T", "current_value": 4, "unit": "mm"}]}]}
     members = {"geometry/topology_map.json": base["topology"], "graph/feature_graph.json": graph,
                "simulation/setup.yaml": base["setup"], "simulation/cae_mapping.json": base["mapping"]}
     if issue == "stale":
@@ -145,6 +148,10 @@ def test_live_sweep(tmp_path, monkeypatch, issue, calls):
                               values=[3, 2, 1, .5] if issue == "budget" else [3],
                               verify_edits=True, mesh_size_mm=4, cnc_access=ACCESS, **LIMITS)
     review = result["edit_review"]
+    assert review["baseline_sha256"] == hashlib.sha256(original).hexdigest()
+    assert review["unit"] == "mm"
+    if issue == "clear":
+        assert review["case_name"] == "bend"
     assert pkg.read_bytes() == original and result["safe_to_apply"] is False
     assert review["solve_count"] == len(attempts) == calls, review["proposals"][0]["reason"]
     assert all(path != pkg and not opts["allow_crash_retry"] and opts["inspect_stress_peak"]
@@ -155,3 +162,83 @@ def test_live_sweep(tmp_path, monkeypatch, issue, calls):
             assert "budget" in review["proposals"][-1]["reason"]
     else:
         assert not review["verified"] and review["proposals"][0]["reason"]
+
+
+def test_summary_edit_comparison(tmp_path):
+    import hashlib
+    import os
+
+    from fastapi.testclient import TestClient
+    from _api_support import _make_patch_settings
+    from app.edit_review import save_review
+    from app.main import create_app, default_project, project_dir, save_project
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = default_project("comparison")
+    project["aieng_file"] = "model.aieng"
+    pid = save_project(settings, project)["id"]
+    directory = project_dir(settings, pid)
+    pkg = directory / "model.aieng"
+    with zipfile.ZipFile(pkg, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+    original = pkg.read_bytes()
+
+    def summary():
+        response = client.get(f"/api/projects/{pid}/design-study/summary")
+        assert response.status_code == 200
+        return response.json()["edit_comparison"]
+
+    assert summary() is None
+    blocked, failed, unknown = record(3.1), record(2.5), record(1.5)
+    blocked.update(cnc_access={"status": "blocked"}, error="cnc_access blocked: interference", solves=[])
+    failed["solves"] = [dict(failed["solves"][0], metrics={DISP: 2, STRESS: 11})]
+    unknown.update(cnc_access={"status": "unknown"}, solves=[])
+    review = review_edits(record(4), [
+        record(3), blocked, failed, record(2), unknown, {"value": 1, "error": "solve budget exhausted"},
+    ], **LIMITS)
+    review.update(baseline_sha256=hashlib.sha256(original).hexdigest(), unit="mm", case_name="bend")
+    report = dict(project_id=pid, feature_id="web", parameter_name="T",
+                  edit_review=review, recommended=review["recommended"])
+    save_review(directory, report)
+    comparison = summary()
+    assert comparison["status"] == "current"
+    assert comparison["review_file"] == report["review_file"]
+    assert comparison["unit"] == "mm" and comparison["case_name"] == "bend"
+    assert comparison["baseline"]["outcome"] == "baseline"
+    assert [r["outcome"] for r in comparison["proposals"]] == [
+        "alternative", "rejected", "rejected", "retained", "inconclusive", "inconclusive",
+    ]
+    assert comparison["proposals"][3]["levels"] == review["proposals"][3]["levels"]
+    assert pkg.read_bytes() == original
+
+    with zipfile.ZipFile(pkg, "a") as archive:
+        archive.writestr("changed", "yes")
+    stale = summary()
+    assert stale["status"] == "historical"
+    assert all(r["outcome"] != "retained" for r in stale["proposals"])
+    pkg.write_bytes(original)
+
+    first = directory / report["review_file"]
+    os.utime(first, (1, 1))
+    review.pop("baseline_sha256")
+    save_review(directory, report)
+    latest = directory / report["review_file"]
+    legacy = summary()
+    assert legacy["status"] == "historical" and legacy["review_file"] == latest.name
+    assert legacy["proposals"][3]["outcome"] == "previously_retained"
+    assert legacy["proposals"][0]["outcome"] == "alternative"
+
+    baseline_failed = review_edits({"error": "missing setup"}, [{"value": 2}], **LIMITS)
+    baseline_failed["baseline_sha256"] = hashlib.sha256(original).hexdigest()
+    latest.write_text(json.dumps(dict(report, edit_review=baseline_failed, recommended=None)))
+    assert summary()["proposals"][0]["outcome"] == "inconclusive"
+
+    review["baseline_sha256"] = hashlib.sha256(original).hexdigest()
+    inconsistent = json.loads(json.dumps(report))
+    inconsistent["edit_review"]["proposals"][2]["margins"][DISP] = 100
+    for data in (json.dumps(inconsistent), json.dumps(dict(report, recommended=None)), json.dumps(dict(report, project_id="other")),
+                 "{", " " * (4 * 1024 * 1024) + json.dumps(report)):
+        latest.write_text(data)
+        assert summary()["status"] == "incomplete"
+    assert pkg.read_bytes() == original
