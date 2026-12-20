@@ -4,15 +4,17 @@
 
 # CAD/CAE Copilot
 
-### 让你的 AI Agent 建一个零件、算一下强度。你得到真实的 CAD、真实的 CalculiX 求解，以及一个会告诉你哪些数字不可信的结果。
+### 让 AI 建模，看看零件受力后哪里变形最大。
 
-一个 MCP 服务器：Claude Code、Codex、Cursor 或 Copilot 通过它用
-build123d / OpenCASCADE 建模、用 gmsh 划分网格、用 CalculiX 求解。模型访问由你的
-Agent 自带，工作台本身无需 API 密钥。
+在同一个工作台里编辑 CAD、批准 CalculiX 求解、查看应力和位移。
 
-<a href="docs/assets/images/hero.webp">
-  <img src="docs/assets/images/hero.webp" width="100%" alt="使用 aieng 建模并检验的工业电机安装夹具全规格模型">
+<a href="docs/cad-cae-value-demo.md">
+  <img src="docs/assets/cantilever/walkthrough.gif" width="100%" alt="工作台等待审批后再求解。50 N 载荷下，自由端最大位移为 0.144 mm，应力峰值却在固定端附近。"/>
 </a>
+
+**[64 秒演示分步详解（英文）](docs/cad-cae-value-demo.md)** · **[下载已求解的工程文件](docs/assets/cantilever/beam.aieng)**
+
+通过 MCP 连接 Claude Code、Codex、Cursor 或 Copilot。工作台使用 build123d、OpenCASCADE 和 Gmsh，模型访问由你的 Agent 提供。
 
 ![CAD](https://img.shields.io/badge/CAD-build123d%20%2F%20OpenCASCADE-1f6feb)
 ![FEA](https://img.shields.io/badge/FEA-CalculiX-e36209)
@@ -195,6 +197,10 @@ Modeling requirements:
 </details>
 
 ## 工业 CAD 示例
+
+<a href="docs/assets/images/hero.webp">
+  <img src="docs/assets/images/hero.webp" width="100%" alt="使用 aieng 建模并检验的工业电机安装夹具全规格模型">
+</a>
 
 每个示例都从明确的尺寸、特征位置和建模约束出发 —— Agent 执行并验证规格,
 而不是编造工程需求。

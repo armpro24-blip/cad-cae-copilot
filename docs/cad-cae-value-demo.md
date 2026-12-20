@@ -1,5 +1,65 @@
 # CAD->CAE Value Demo Runbook
 
+## What moves most under 50 N?
+
+**The free end moves 0.144 mm. The highest stress is near the other end.**
+The workbench used the same CalculiX run for both views. [Download the solved beam](assets/cantilever/beam.aieng)
+or [watch the 64-second walkthrough](assets/cantilever/walkthrough.gif).
+
+> Make an editable 100 × 20 × 10 mm aluminium beam. Clamp the left end and
+> spread 50 N downward across the right end. Ask before solving. Where does
+> it move most, and where should I check the mesh before making it thinner?
+
+**1. Check the faces.** This run fixed `@face:face_001` and loaded
+`@face:face_002`. The 39 nodal loads add up to 50 N. A new model can have
+different face IDs.
+
+<img src="assets/cantilever/load.png" width="420" alt="The beam with its free end highlighted and a downward 50 N arrow"/>
+
+**2. Approve the solve.** The solver waited for the workbench approval
+shown below. The automated demonstration clicked Approve after checking
+that the project had no solver record or result file yet.
+
+<img src="assets/cantilever/approval.png" width="620" alt="Workbench approval card for cae.run_solver, with Approve and Deny controls"/>
+
+**3. Compare the two ends.** The free tip on the right moves most.
+The stress peak is about 3.94 mm from the clamp on the left. The viewer
+interpolates colours across CAD vertices. Use the mesh plot and nodal
+values to locate the peak.
+
+| Displacement magnitude | von Mises stress |
+| --- | --- |
+| ![Displacement increases toward the right tip](assets/cantilever/motion.png) | ![Stress is higher near the left support](assets/cantilever/stress.png) |
+| 0.14376 mm at the tip | 14.4948 MPa near the clamp |
+
+**4. Decide what to do next.** Refine near the support and compare the peak
+on successive meshes before reducing thickness. The material yield strength
+of 276 MPa divided by the peak gives about 19. That ratio uses a single
+linear static mesh and an ideal clamp. It does not establish a design safety
+factor or a permissible weight reduction.
+
+<img src="assets/cantilever/report.png" width="600" alt="Engineering report: nodal stress on the solved mesh, with the highest values near the left support and the scale in MPa"/>
+
+### Verify the recording
+
+The captured run used the deterministic setup below with Al6061-T6,
+a 6 mm mesh target, 1,102 quadratic tetrahedra and CalculiX 2.23.
+In `results/computed_metrics.json`, look for `load_case_001` and
+`value_demo_run_001`. Both viewer fields reported `source: frd` and
+`executed_solver_result`. All 1,995 nodal positions and values per field
+matched the solver output. This tier establishes execution, not convergence.
+
+The [package](assets/cantilever/beam.aieng) replaces three local path strings.
+Its solver input and raw output are unchanged. Run the package checker below
+without a solver to inspect it. All six required checks passed. The optional
+HTML check warns because `report.generate` saved the report outside the package.
+
+The GIF uses timed crops of the actual workbench and report. Durations are
+for reading. To rebuild it from the included captures, run
+`python docs/assets/cantilever/compose.py` with Pillow and Segoe UI installed.
+
+## Run it yourself
+
 This is the canonical reproducible value demo for issue #368. It turns one
 small, editable CAD model into a real CalculiX solve, real FRD-derived viewer
 fields, and a short engineering report.

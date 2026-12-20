@@ -4,15 +4,18 @@
 
 # CAD/CAE Copilot
 
-### Ask your AI agent for a part and a stress check. You get real CAD, a real CalculiX solve, and a result that says when its own numbers should not be trusted.
+### Ask your agent to build a part. See where it bends.
 
-An MCP server that lets Claude Code, Codex, Cursor or Copilot model parts in
-build123d / OpenCASCADE, mesh them with gmsh and solve them with CalculiX. Your
-agent brings its own model access; the workbench needs no API key.
+Create editable CAD, approve a CalculiX solve and inspect the results in one workbench.
 
-<a href="docs/assets/images/hero.webp">
-  <img src="docs/assets/images/hero.webp" width="100%" alt="A fully specified industrial motor mounting fixture modeled and inspected with aieng"/>
+<a href="docs/cad-cae-value-demo.md">
+  <img src="docs/assets/cantilever/walkthrough.gif" width="100%" alt="A 50 N load moves the free tip 0.144 mm. Stress peaks near the clamp. The workbench waits for approval before solving."/>
 </a>
+
+**[64s walkthrough](docs/cad-cae-value-demo.md)** · **[Get the solved beam](docs/assets/cantilever/beam.aieng)**
+
+Connect Claude Code, Codex, Cursor or Copilot over MCP. The workbench uses
+build123d, OpenCASCADE and Gmsh. Your agent supplies its own model access.
 
 ![CAD](https://img.shields.io/badge/CAD-build123d%20%2F%20OpenCASCADE-1f6feb)
 ![FEA](https://img.shields.io/badge/FEA-CalculiX-e36209)
@@ -212,6 +215,10 @@ Modeling requirements:
 </details>
 
 ## Industrial CAD examples
+
+<a href="docs/assets/images/hero.webp">
+  <img src="docs/assets/images/hero.webp" width="100%" alt="A fully specified industrial motor mounting fixture modeled and inspected with aieng"/>
+</a>
 
 Each example starts from explicit dimensions, feature locations, and modeling
 constraints — the agent executes and verifies the specification rather than
