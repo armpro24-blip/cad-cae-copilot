@@ -89,7 +89,7 @@ def pressure(x, faces):
     return area, -4000*weights/area
 
 
-def mesh(h):
+def mesh(h, *, size_field=None):
     gmsh.initialize(readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0)
@@ -101,6 +101,8 @@ def mesh(h):
         for key, value in [("MeshSizeMax", h), ("MeshSizeMin", h/8),
                            ("MeshSizeFromCurvature", 36/h), ("Algorithm3D", 1)]:
             gmsh.option.setNumber("Mesh."+key, value)
+        if size_field is not None:
+            size_field(m.mesh.field)
         m.mesh.generate(3)
         m.mesh.setOrder(2)
         types, (ids,), (nodes,) = m.mesh.getElements(3)
@@ -173,7 +175,12 @@ def extract(path, x, tet, faces):
 
 
 def solve(ccx, h):
-    x, tet, faces, fixed, quality = mesh(h)
+    return solve_mesh(ccx, h, mesh(h))
+
+
+def solve_mesh(ccx, h, grid):
+    """Solve an already inspected mesh using the original brief and outputs."""
+    x, tet, faces, fixed, quality = grid
     area, force = pressure(x, faces)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
