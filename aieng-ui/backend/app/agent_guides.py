@@ -55,6 +55,14 @@ so no separate `cae.compare_runs` call is needed. Driving the steps yourself als
 an old mesh or the pre-edit deck is then refused (`stale_mesh`, `stale_deck`)
 rather than silently reporting the old numbers.
 
+If no preset fits a repeatable check, offer **Draft with my agent**. For one
+solid, `cae.preview_recipe` checks minimum clamp or load face areas in order
+before a static global displacement magnitude limit. Ask only for missing
+inputs that affect the outcome. Stop on unsupported measurements or unclear
+units. Show bindings and limits before requesting `cae.run_recipe` approval.
+Trial and replay each cost at most one solve on a copy. Review the evidence
+before saving. Preview without a draft on each new revision before replay.
+
 Long tools (CAD builds, solves) keep running; do not repeat a call that has not
 returned. CAD responses are compact over MCP; pass `response_detail: "full"` for
 the full geometry report and feature graph.
