@@ -112,6 +112,8 @@ it("hands off the setup draft from the active step and keeps it selectable if co
   const view = render(<TestViewer />);
   const button = await view.findByRole("button", { description: /Paste into your connected MCP agent/ });
   expect(button.closest(".workflow-stepper")?.querySelector('[aria-current="step"]')?.textContent).toContain("Setup");
+  expect(view.getAllByRole("button", { name: "Copy prompt" })).toHaveLength(1);
+  expect(view.queryByText("Recommended next step")).toBeNull();
   fireEvent.click(button);
   await view.findByText("Copied.");
   expect(write).toHaveBeenCalledWith(expect.stringMatching(/material, loads, constraints.*Do not run the solver/));

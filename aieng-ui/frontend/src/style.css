@@ -10046,7 +10046,7 @@ textarea:focus,
 
 .app-shell {
   display: grid;
-  grid-template-rows: 56px 1fr;
+  grid-template-rows: 46px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background: var(--bg-root);
@@ -10077,6 +10077,7 @@ textarea:focus,
 }
 
 .app-logo {
+  margin: 0;
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -10109,63 +10110,14 @@ textarea:focus,
   border-left: 1px solid var(--border-subtle);
 }
 
-.app-topbar-chip,
-.app-topbar-next {
-  display: inline-grid;
-  align-content: center;
-  min-height: 32px;
-  max-width: 190px;
-  padding: 3px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.025);
-}
-
-.app-topbar-chip span,
-.app-topbar-next span {
-  color: var(--text-tertiary);
-  font-size: 10px;
-  line-height: 1.1;
-  text-transform: uppercase;
-}
-
-.app-topbar-chip strong,
-.app-topbar-next strong {
-  min-width: 0;
+.app-topbar-chip {
+  display: inline-flex;
+  gap: 5px;
   color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.2;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px;
 }
-
-.app-topbar-chip-ready {
-  border-color: rgba(74, 222, 128, 0.24);
-  background: rgba(22, 101, 52, 0.12);
-}
-
-.app-topbar-chip-ready strong {
-  color: #bbf7d0;
-}
-
 .app-topbar-chip-blocked {
-  border-color: rgba(250, 204, 21, 0.26);
-  background: rgba(113, 63, 18, 0.16);
-}
-
-.app-topbar-chip-blocked strong {
-  color: #fde68a;
-}
-
-.app-topbar-chip-missing,
-.app-topbar-chip-unknown {
-  border-color: rgba(148, 163, 184, 0.18);
-}
-
-.app-topbar-next {
-  width: clamp(160px, 18vw, 240px);
+  color: var(--warning);
 }
 
 .app-topbar-actions {
@@ -10430,47 +10382,22 @@ textarea:focus,
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.sessions-sidebar-header div {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .sessions-sidebar-header strong {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.sessions-sidebar-header span {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sessions-sidebar-actions {
-  padding: 4px;
 }
 
 .sessions-new-btn {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 10px;
   width: 100%;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px dashed var(--border-medium);
+  border: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 500;
-  cursor: pointer;
-  text-align: left;
 }
 
 .sessions-icon-btn,
@@ -10506,7 +10433,7 @@ textarea:focus,
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
-  flex: 0 1 38%;
+  flex: 1 1 auto;
   min-height: 96px;
   padding: 4px;
 }
@@ -11632,19 +11559,12 @@ textarea:focus,
 }
 
 .pending-approval-head {
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.pending-approval-badge {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #0f1115;
-  background: #fbbf24;
-  border-radius: 4px;
-  padding: 1px 6px;
 }
 
 .pending-approval-text {
@@ -11918,63 +11838,23 @@ textarea:focus,
 
 /* Mission Control */
 .mission-control-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 14px;
+  font-size: 13px;
   overflow-wrap: anywhere;
-  gap: 12px;
-  /* No own margin — the primary status card fills the rail width and aligns
-     with the collapsible panels below; the rail's gap handles vertical spacing.
-     (Previously a 12px horizontal margin made the dominant card 24px narrower
-     and misaligned with the secondary cards.) */
-  margin: 0;
-  padding: 13px;
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-md);
-  background: var(--glass-panel-strong);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(10px);
 }
-
-.mission-control-head,
-.mission-tile-head,
-.mission-action,
-.mission-control-title {
+.mission-control-card > :is(.mission-lifecycle, .mission-detail) {
+  flex-basis: 100%;
+}
+.mission-review { color: var(--warning); }
+.mission-tile-head {
   display: flex;
   align-items: center;
 }
 
-.mission-control-head {
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.mission-control-title {
-  min-width: 0;
-  gap: 8px;
-  color: var(--text-primary);
-}
-
-.mission-control-title > svg {
-  flex: 0 0 auto;
-  color: var(--accent);
-}
-
-.mission-control-title div {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-
-/* The primary status card's title leads the inspector — at least as prominent
-   as the (secondary) collapsible panel titles below it (13.5px). */
-.mission-control-title strong {
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 650;
-  line-height: 1.2;
-}
-
-.mission-control-title span,
 .mission-package span,
 .mission-headline span,
 .mission-action-hint,
@@ -12114,23 +11994,17 @@ textarea:focus,
   overflow: hidden;
 }
 
-/* Compact-by-default disclosure: status + headline + next action stay visible,
-   the full evidence catalogue collapses behind this toggle so the card never
-   towers over the viewer / results hero. */
 .mission-detail-toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--glass-panel-soft);
+  gap: 6px;
+  padding: 7px;
+  margin-left: auto;
+  border: none;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
 }
 .mission-detail-toggle:hover {
   border-color: var(--border-medium);
@@ -12145,19 +12019,6 @@ textarea:focus,
 }
 .mission-detail-toggle span {
   white-space: nowrap;
-}
-.mission-detail-toggle em {
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-style: normal;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 55%;
 }
 .mission-detail {
   display: grid;
@@ -12479,21 +12340,6 @@ textarea:focus,
   background: rgba(127, 29, 29, 0.16);
 }
 
-.mission-action {
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px;
-  border: 1px solid rgba(125, 211, 252, 0.22);
-  border-radius: 8px;
-  background: rgba(8, 47, 73, 0.18);
-}
-
-.mission-action div {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
 .mission-copy {
   display: inline-flex;
   align-items: center;
@@ -12579,39 +12425,6 @@ textarea:focus,
   color: var(--text-tertiary);
 }
 
-/* Primary-action area — one clear call to action. */
-.mission-action {
-  flex-direction: column;
-  align-items: stretch;
-}
-.mission-action .mission-action-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.mission-action-text > span {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 700;
-  color: var(--text-tertiary);
-}
-.mission-action-text strong {
-  font-size: 13px;
-  color: var(--text-primary);
-}
-.mission-action-text p {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
-.mission-action .mission-action-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 9px;
-}
 .mission-action-primary {
   display: inline-flex;
   align-items: center;
@@ -13025,69 +12838,39 @@ textarea:focus,
 }
 
 /* ── Onboarding / empty-state guidance (#395) ─────────────────────────────── */
-.onboarding-overlay {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  place-items: center;
-  padding: 16px;
-  pointer-events: none;
-  z-index: 6;
-}
-
-.onboarding-card {
-  pointer-events: auto;
-  width: min(100%, 400px);
-  max-height: 100%;
-  overflow: auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-xl);
-  padding: 22px;
-  color: var(--text-primary);
-  box-shadow: var(--shadow-panel);
-}
-
-.onboarding-head {
+.onboarding-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  max-height: 45vh;
+  overflow: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
-
-.onboarding-head h2 {
-  flex: 1;
-  margin: 0;
-  font-size: 18px;
-  overflow-wrap: anywhere;
+.onboarding-bar .sessions-import {
+  border: none;
+  padding: 0;
+  flex-flow: row wrap;
+  align-items: center;
 }
-
-.onboarding-card .sessions-import {
-  border: 0;
-  padding: 18px 0;
-}
-
-.onboarding-card .sessions-dropzone,
-.onboarding-card .sessions-import-btn {
+.onboarding-bar .sessions-dropzone,
+.onboarding-bar .sessions-import-btn {
+  padding: 8px 14px;
   color: var(--btn-primary-fg);
   background: var(--btn-primary-bg);
+  width: auto;
   border: none;
   font-weight: 600;
 }
-
-.onboarding-card .sessions-dropzone:has(+ button) {
-  color: var(--text-primary);
+.onboarding-bar .sessions-dropzone:has(+ button) {
   background: var(--bg-hover);
 }
-
-.onboarding-card details {
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.onboarding-card summary {
-  cursor: pointer;
-}
+.onboarding-bar summary { cursor: pointer; }
+.onboarding-bar .sessions-icon-btn { margin-left: auto; }
 
 .onboarding-cmd {
   display: flex;
@@ -13115,85 +12898,20 @@ textarea:focus,
   color: var(--accent);
 }
 
-.viewer-canvas-shell:has(.onboarding-card) .viewer-overlay.state-idle,
-.viewer-pane:has(.onboarding-card):not(:has(.workflow-stepper)) .viewer-header {
+.viewer-stage-shell:has(.onboarding-bar) .viewer-overlay.state-idle,
+.viewer-header:empty {
   display: none;
 }
 
-/* Workflow stepper (#397) — Model → Setup → Solve → Results progress strip.
-   Scoped --ws-* tokens, blue-cyan accent matching the onboarding guide. */
 .workflow-stepper {
-  --ws-accent: #4cc4f0;
-  --ws-done: #3fae7a;
-  --ws-muted: rgba(148, 163, 184, 0.55);
-  --ws-line: rgba(148, 163, 184, 0.28);
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.workflow-stepper-track {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
-.workflow-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--ws-muted);
-}
-.workflow-step:not(:last-child)::after {
-  content: "";
-  width: 18px;
-  height: 1px;
-  background: var(--ws-line);
-  margin-left: 6px;
-}
-.workflow-step-marker {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  border: 1px solid var(--ws-line);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--ws-muted);
-  background: transparent;
-}
-.workflow-step-label {
-  font-weight: 500;
-  letter-spacing: 0.01em;
-}
-.workflow-step.is-done {
-  color: var(--ws-done);
-}
-.workflow-step.is-done .workflow-step-marker {
-  border-color: var(--ws-done);
-  color: #fff;
-  background: var(--ws-done);
-}
-.workflow-step.is-active {
-  color: var(--ws-accent);
-}
-.workflow-step.is-active .workflow-step-marker {
-  border-color: var(--ws-accent);
-  color: var(--ws-accent);
-  box-shadow: 0 0 0 3px rgba(76, 196, 240, 0.16);
-}
-/* Setup shows the same primary draft in the viewer. Keep the inspector's
-   recommendation and warnings, but present only one copy button. */
-.app-main:has(.workflow-handoff) .mission-action .mission-action-buttons {
-  display: none;
-}
+.workflow-stepper strong { color: var(--text-primary); }
 .workflow-handoff {
   display: flex;
   align-items: center;
@@ -13208,13 +12926,6 @@ textarea:focus,
   overflow-wrap: anywhere;
   user-select: all;
 }
-.workflow-step-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ws-accent);
-  opacity: 0.92;
-}
-
 /* Command handoff (#398) — reusable copy chip + command reference cheat-sheet.
    Blue-cyan accent matching onboarding (#395) / workflow stepper (#397). */
 .command-chip {
@@ -13819,21 +13530,39 @@ textarea:focus,
   overflow-x: hidden;
 }
 
-/* Give the inspector its own track so it cannot cover model controls. */
-.workspace-inspector:empty {
-  display: none;
+/* Keep the viewport full-width. Evidence expands below it, never over it. */
+.app-shell {
+  --radius-sm: 4px;
+  --radius-md: 4px;
 }
-
+.mission-action-primary { border-radius: 4px; }
+:is(.app-topbar, .sessions-sidebar, .mission-control-card) button svg { width: 16px; height: 16px; }
+.app-topbar, .app-topbar-brand { flex-wrap: nowrap; }
+.app-topbar-brand { overflow: hidden; }
+.app-topbar-context { flex: none; }
+.sessions-sidebar .sessions-dropzone { padding: 8px 4px; font-size: 12px; }
+.session-item { padding-right: 22px; }
+.pending-approval-code { min-width: 0; }
+.command-reference { top: 52px; z-index: 45; }
+.app-main:not(.embed-main) .viewer-stage-shell {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.workspace-inspector:empty { display: none; }
 .app-main:not(.embed-main) .workspace-inspector:not(:empty) {
   position: static;
-  width: clamp(300px, 24vw, 380px);
-  max-height: none;
-  padding: 16px 12px 16px 0;
+  width: 100%;
+  max-width: none;
+  max-height: 40dvh;
+  padding: 0;
+  gap: 0;
   flex-direction: column;
   overflow: auto;
   pointer-events: auto;
-  background: none;
-  border: 0;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-medium);
 }
 .app-main:not(.embed-main) .workspace-inspector > * {
   margin-top: 0;
@@ -13841,75 +13570,75 @@ textarea:focus,
   max-width: none;
   flex: none;
 }
+.app-main:not(.embed-main) .insp-panel {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.app-main:not(.embed-main) .pending-approvals {
+  position: static;
+  max-width: none;
+  max-height: 30dvh;
+  gap: 0;
+}
+.app-main:not(.embed-main) .pending-approval-card {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  gap: 8px 16px;
+  border: none;
+  border-bottom: 1px solid var(--border-medium);
+  border-radius: 0;
+  box-shadow: none;
+}
+.pending-approval-actions { flex-wrap: wrap; }
+.pending-approval-actions button { padding: 6px 10px; font-size: 13px; }
+.approval-scope { min-width: 0; flex-basis: 100%; }
+
+@media (min-width: 769px) {
+  .app-shell:has(.sessions-sidebar:not(.collapsed)) .app-topbar-project { display: none; }
+  .app-main:not(.embed-main) {
+    --sidebar-width: clamp(196px, 16vw, 232px);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .app-main.sidebar-collapsed:not(.embed-main) { --sidebar-width: 50px; }
+  .app-main.library-open:not(.embed-main) {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) clamp(280px, 28vw, 380px);
+  }
+  .sessions-sidebar { grid-area: 1 / 1 / -1; overflow: auto; }
+  .app-main:not(.embed-main) .viewer-pane { grid-area: 2 / 2; }
+  .app-main:not(.embed-main) .pending-approvals { grid-area: 1 / 2; }
+  .app-main:not(.embed-main) .workspace-inspector { grid-area: 3 / 2; }
+  .library-pane { grid-area: 1 / 3 / -1; }
+}
 
 @media (max-width: 768px) {
   .app-main:not(.embed-main) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: max-content max-content max-content;
+    grid-template-rows: max-content max-content max-content max-content;
     min-height: 0;
     overflow: auto;
   }
-  .app-main:not(.embed-main) .viewer-header {
-    display: block;
-    flex: none;
-    max-height: none;
-  }
-  .app-main:not(.embed-main) .viewer-stage-shell {
-    min-height: 320px;
+  .app-main:not(.embed-main) .pending-approvals {
+    grid-row: 1;
+    position: sticky;
+    top: 0;
+    bottom: auto;
   }
   .app-main:not(.embed-main) .viewer-pane {
-    grid-row: 1;
-    min-height: max(480px, 68dvh);
-  }
-  .app-main:not(.embed-main) .workspace-inspector:not(:empty) {
     grid-row: 2;
-    width: 100%;
-    padding: 8px 10px;
+    min-height: max(440px, 60dvh);
   }
-  .app-main.library-open:not(.embed-main) {
-    padding-bottom: 45vh;
-  }
-  .sessions-sidebar {
+  .app-main:not(.embed-main) .viewer-stage-shell { min-height: 320px; }
+  .app-main:not(.embed-main) .workspace-inspector:not(:empty) {
     grid-row: 3;
+    max-height: none;
   }
-  .sessions-list:empty {
-    display: none;
-  }
-}
-
-@media (min-width: 769px) {
-  .app-main:not(.embed-main) {
-    --sidebar-width: clamp(190px, 17vw, 240px);
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto;
-    grid-template-rows: minmax(0, 1fr);
-  }
-  .app-main.sidebar-collapsed:not(.embed-main) {
-    --sidebar-width: 56px;
-  }
-  .app-main.library-open:not(.embed-main) {
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto min(27vw, 380px);
-  }
-  .library-pane {
-    grid-column: 4;
-  }
-}
-
-@media (min-width: 769px) and (max-width: 1280px) {
-  .app-main.library-open:not(.embed-main) {
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) 320px;
-  }
-  .library-pane {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .app-main.library-open:has(.workspace-inspector:not(:empty)) {
-    grid-template-rows: 1fr 1fr;
-  }
-  .app-main.library-open > :is(.sessions-sidebar, .viewer-pane) {
-    grid-row: 1 / -1;
-  }
-  .app-main.library-open .workspace-inspector:not(:empty) {
-    width: 100%;
-    grid-area: 2 / 3;
-  }
+  .app-main.library-open:not(.embed-main) { padding-bottom: 45vh; }
+  .sessions-sidebar { grid-row: 4; }
+  .sessions-list:empty { display: none; }
 }

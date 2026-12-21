@@ -7,7 +7,7 @@ import { FieldPicker } from "./FieldPicker";
 import { LoadCasePicker } from "./LoadCasePicker";
 import { FieldLegend } from "./FieldLegend";
 import { colormapCssStops } from "./viewer/fieldColors";
-import { canonicalResultField, formatFieldValue, resultFieldLabel } from "./viewer/resultFields";
+import { canonicalResultField, formatFieldValue } from "./viewer/resultFields";
 import { isEmbedMode } from "../app/embed";
 import { useElementBottomVar } from "../app/useElementBottomVar";
 import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace } from "../appTypes";
@@ -22,8 +22,6 @@ type LoadCaseOption = {
 
 type ViewerPaneProps = {
   designReview?: DesignReview;
-  runtimeReady: boolean;
-  runtimeProvider: string;
   selectedProject: ProjectRecord | null;
   effectiveViewerFormat: string | null;
   activeFieldDescriptor: SolverFieldDescriptor | null;
@@ -35,7 +33,6 @@ type ViewerPaneProps = {
   caeSetupOverlay?: CaeSetupOverlayResponse | null;
   caeResultsAvailable: boolean;
   caeSetupComplete: boolean;
-  setupPrompt?: string | null;
   resultsHero: ResultsHeroView | null;
   effectiveViewerUrl?: string | null;
   pickedFaces: PickedFace[];
@@ -53,8 +50,6 @@ type ViewerPaneProps = {
 
 export function ViewerPane({
   designReview,
-  runtimeReady,
-  runtimeProvider,
   selectedProject,
   effectiveViewerFormat,
   activeFieldDescriptor,
@@ -66,7 +61,6 @@ export function ViewerPane({
   caeSetupOverlay,
   caeResultsAvailable,
   caeSetupComplete,
-  setupPrompt,
   resultsHero,
   effectiveViewerUrl,
   pickedFaces,
@@ -87,32 +81,19 @@ export function ViewerPane({
   const headerRef = useRef<HTMLDivElement>(null);
   useElementBottomVar(headerRef, "--viewer-header-bottom");
 
-  const modelPreview = !isEmbedMode() && !designReview && !activeFieldDescriptor && Boolean(effectiveViewerUrl);
+  const embed = isEmbedMode();
 
   return (
     <section className="viewer-pane">
       <div className="viewer-header" ref={headerRef}>
-        <div className="viewer-heading">
-          <h1>{designReview ? "Design review" : modelPreview ? "Model Preview" : "Workbench"}</h1>
-          <div className="viewer-header-status" aria-label="Model status">
-            <span>{modelPreview && effectiveViewerFormat
-              ? `${effectiveViewerFormat.toUpperCase()} preview`
-              : selectedProject?.name ?? "No project"}</span>
-            {designReview ? null : runtimeReady ? (
-              <span className="status-ready">{runtimeProvider} ready</span>
-            ) : (
-              <span>Waiting for model</span>
-            )}
-          </div>
-        </div>
-        {!designReview && <WorkflowStepper
+        {embed && !designReview && <WorkflowStepper
           key={selectedProject?.id}
           hasProject={Boolean(selectedProject)}
           hasGeometry={Boolean(effectiveViewerUrl)}
           hasCaeSetup={caeSetupComplete}
-          setupPrompt={setupPrompt}
           hasResults={caeResultsAvailable}
         />}
+        {designReview && !activeFieldDescriptor && effectiveViewerUrl && <span>Geometry only</span>}
         {designReview ? (
           <SavedReview
             key={selectedProject?.id}
@@ -125,19 +106,7 @@ export function ViewerPane({
       </div>
 
       <div className="viewer-stage-shell">
-        {!modelPreview && !onboarding && (
-          <div className="viewer-stage-head">
-            <div>
-              <strong>Model Preview</strong>
-              <span>{effectiveViewerFormat ? `${effectiveViewerFormat.toUpperCase()} preview` : "Import a model to preview it here"}</span>
-            </div>
-            <div className="viewer-stage-badge">
-              {activeFieldDescriptor
-                ? `${resultFieldLabel(activeFieldDescriptor.field_name)} field`
-                : !effectiveViewerUrl ? "Waiting" : designReview ? "Geometry only" : "Ready"}
-            </div>
-          </div>
-        )}
+        {onboarding}
         <div className="viewer-canvas-shell" style={{ position: "relative" }}>
           {!designReview && caeResultsAvailable ? (
             <FieldPicker value={selectedCaeField} onChange={onSelectCaeField} />
@@ -171,7 +140,6 @@ export function ViewerPane({
             brepSnapshot={brepSnapshot}
             onClearHighlightedFaces={onClearHighlightedFaces}
           />
-          {onboarding}
         </div>
       </div>
 

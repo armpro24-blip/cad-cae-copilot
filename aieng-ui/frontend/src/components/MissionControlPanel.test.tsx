@@ -76,14 +76,14 @@ describe("MissionControlPanel", () => {
     status.lifecycle[1].status = "blocked";
     render(<MissionControlPanel model={status} />);
 
-    expect(screen.getByText("Project status")).toBeTruthy();
-    expect(screen.getByText("CAD evidence loaded; CAE setup not complete")).toBeTruthy();
     expect(screen.getByText("Simulation setup")).toBeTruthy();
     expect(screen.queryByText("Model")).toBeNull();
     expect(screen.queryByText(".aieng evidence package")).toBeNull();
     expect(screen.queryByText("Package passport")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Advanced details/i }));
+    expect(screen.getByText("Project status")).toBeTruthy();
+    expect(screen.getByText("CAD evidence loaded; CAE setup not complete")).toBeTruthy();
     expect(screen.getByText("Model")).toBeTruthy();
     expect(screen.getByText(/A CAD model is available/)).toBeTruthy();
   });
@@ -146,7 +146,7 @@ describe("MissionControlPanel", () => {
     );
 
     expect(screen.queryByRole("button", { name: /Copy prompt/i })).toBeNull();
-    expect(screen.getByText(/Review the pending approval shown below/i)).toBeTruthy();
+    expect(screen.getByText("Review pending approval")).toBeTruthy();
   });
 
   it("copies step-level prompts without executing the workflow (Advanced details)", () => {
