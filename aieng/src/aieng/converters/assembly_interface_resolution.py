@@ -475,12 +475,18 @@ def evaluate_mate_predicate(
         if not (ca and cb):
             return _insufficient("clearance needs a centroid on both interfaces")
         dist = round(_dist(ca, cb), 4)
-        if not isinstance(expected_clearance_mm, (int, float)):
-            return {**base, "measured_mm": dist,
-                    "detail": f"measured centroid gap {dist}mm (pass expected_clearance_mm to check it)"}
-        exp = round(float(expected_clearance_mm), 4)
-        return {**base, "satisfied": bool(abs(dist - exp) <= tol), "measured_mm": dist, "expected_mm": exp,
-                "detail": f"gap {dist}mm vs expected {exp}mm (tol {tol})"}
+        detail = f"Unloaded centroid distance {dist}mm"
+        if isinstance(expected_clearance_mm, (int, float)):
+            exp = round(float(expected_clearance_mm), 4)
+            base.update(satisfied=abs(dist - exp) <= tol, expected_mm=exp)
+            detail += f" vs expected {exp}mm (tol {tol})"
+        else:
+            detail += " (pass expected_clearance_mm to check it)"
+        return {**base, "measured_mm": dist, "detail": (
+            f"{detail}. This is not a minimum surface gap. The proxy does not model gap closure. "
+            "Before assuming no contact, show that worst-case relative motion under load stays "
+            "below the minimum gap including tolerances, or escalate to nonlinear contact analysis."
+        )}
 
     return {**base, "detail": f"unknown predicate '{pred}' (expected one of {list(_MATE_PREDICATES)})"}
 
@@ -569,6 +575,8 @@ def validate_connection_geometry(assembly: Any, resolution: dict[str, Any]) -> d
                         expected_clearance_mm=conn.get("expected_clearance_mm"),
                     )
                     metrics["mate_predicate"] = mate
+                    if mate["predicate"] == "clearance":
+                        reasons.append("loaded_clearance_unverified")
                     if mate.get("satisfied") is False:
                         reasons.append("mate_predicate_violated")
 
