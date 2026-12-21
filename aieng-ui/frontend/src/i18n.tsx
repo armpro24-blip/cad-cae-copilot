@@ -6,6 +6,29 @@ export type Language = "en" | "zh-CN";
 const LANGUAGE_STORAGE_KEY = "aieng-ui.language";
 const SUPPORTED_LANGUAGES: Language[] = ["en", "zh-CN"];
 
+const workbenchLabels: Record<string, string> = {
+  "Projects": "项目列表",
+  "Advanced details": "高级详情",
+  "Hide advanced details": "收起高级详情",
+  "Section plane": "剖切平面",
+  "Setup": "设置仿真",
+  "Solve": "求解",
+  "Commands": "命令",
+  "Report": "报告",
+  "Packet": "证据包",
+  "Model ready": "模型已就绪",
+  "Review pending approval": "审查待批准请求",
+  "Expand sidebar": "展开侧栏",
+  "Collapse sidebar": "收起侧栏",
+  "Results": "结果",
+  "Package": "证据包",
+  "ready": "就绪",
+  "Approvals": "审批",
+  "Settings": "设置",
+  "Ready": "就绪",
+  "missing": "缺失"
+};
+
 const zhToEn: Record<string, string> = {
   "已完成": "Completed",
   "等待审批": "Awaiting approval",
@@ -439,6 +462,7 @@ function toGbkMojibake(text: string) {
 }
 
 export function translateText(text: string, language = activeLanguage): string {
+  if (language !== "en" && Object.hasOwn(workbenchLabels, text)) return workbenchLabels[text];
   if (language !== "en") return applyDictionary(text, enToZh);
 
   const translated = applyDictionary(text, zhToEn);

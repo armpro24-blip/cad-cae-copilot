@@ -11,78 +11,58 @@
 <body>
 <main>
   <header>
-    <svg aria-hidden="true" width="32" height="34" viewBox="0 0 32 34" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round">
-      <path d="M16 2 30 10 16 18 2 10Z M2 10V24L16 32V18 M30 10V24L16 32 M9 14V21L16 25L30 17"/>
-    </svg>
-    <a href="https://github.com/armpro24-blip/cad-cae-copilot" style="color:inherit;text-decoration:none">CAD/CAE Copilot</a>
+    <a href="https://github.com/armpro24-blip/cad-cae-copilot">← CAD/CAE Copilot</a>
     <span>Recorded AI redesign</span>
   </header>
   <h1>Vacuum gripper</h1>
-  <div class="workspace">
-    <section aria-label="Interactive gripper study">
-      <div class="views" role="radiogroup" aria-label="View">
-        <label><input type="radio" name="view" value="before">Before</label>
-        <label><input type="radio" name="view" value="after" checked>After</label>
-        <label><input type="radio" name="view" value="compare">Compare</label>
-        <label><input type="radio" name="view" value="loads">Loads</label>
-        <label><input type="radio" name="view" value="field">Displacement</label>
-      </div>
-      <figure aria-live="polite">
-        <div class="stage">
-          <img id="blank" hidden src="before.webp" alt="Rectangular aluminium plate drilled for four cups and a central hub.">
-          <img id="arms" src="after.webp" alt="Two diagonal arms connect opposite cup bores through the central hub.">
-          <img id="map" hidden src="field.webp" alt="Displacement rises from zero at the fixed hub to a peak on the outer edge of the near right arm.">
-          <div id="forces" hidden>
-            <span style="left:14%;top:57%">100 N</span>
-            <span style="left:24.3%;top:16.9%">100 N</span>
-            <span style="left:75.7%;top:76.2%">200 N</span>
-            <span style="left:86.1%;top:35.7%">200 N</span>
-            <b>Fixed hub</b>
-          </div>
-          <div id="divider" hidden></div>
+  <p class="result">Two crossed arms cut mass by <strong>42.8%</strong>, beating the 40% target. Under 600&nbsp;N, peak displacement reaches <strong>0.0843 mm</strong>, below the 0.10&nbsp;mm limit.</p>
+  <section aria-label="Interactive gripper study">
+    <div class="views" role="radiogroup" aria-label="View">
+      <label><input type="radio" name="view" value="before">Before</label>
+      <label><input type="radio" name="view" value="after">After</label>
+      <label><input type="radio" name="view" value="compare" checked>Compare</label>
+      <label><input type="radio" name="view" value="loads">Loads</label>
+      <label><input type="radio" name="view" value="field">Displacement</label>
+    </div>
+    <figure aria-live="polite">
+      <div class="stage compare">
+        <img id="blank" src="before.webp" alt="Rectangular aluminium plate drilled for four cups and a central hub.">
+        <img id="arms" src="after.webp" alt="Two diagonal arms connect opposite cup bores through the central hub.">
+        <img id="map" hidden src="field.webp" alt="Displacement rises from zero at the fixed hub to a peak on the outer edge of the near right arm.">
+        <div id="forces" hidden>
+          <span style="left:14%;top:57%">100 N</span>
+          <span style="left:24.3%;top:16.9%">100 N</span>
+          <span style="left:75.7%;top:76.2%">200 N</span>
+          <span style="left:86.1%;top:35.7%">200 N</span>
+          <b>Fixed hub</b>
         </div>
-        <div class="controls">
-          <div id="wipe" hidden>
-            Before <input type="range" min="0" max="100" value="50" aria-label="Reveal original plate from left"> After
-          </div>
-          <div id="scale" hidden>0 <span></span> 0.0843 mm</div>
+        <div id="wipe">
+          <input type="range" min="0" max="100" value="50" aria-label="Reveal original plate from left">
+          <div id="divider" aria-hidden="true"></div>
         </div>
-        <figcaption>
-          <p hidden data-view="before"><strong>Drilled blank · 698 g</strong> Start with a 180 × 124 × 12 mm aluminium plate.</p>
-          <p data-view="after"><strong>Crossed arms · 399 g</strong> The agent cut two 38 mm wide arms and kept all five mounting rings intact.</p>
-          <p hidden data-view="compare"><strong>Same mounting points</strong> Slide to see where the agent removed 299 g.</p>
-          <p hidden data-view="loads"><strong>600 N downward</strong> All four loads act together on the bore walls. The centre bore is fixed.</p>
-          <p hidden data-view="field"><strong>Displacement magnitude</strong> The peak lies on the heavily loaded right edge. Colours interpolate fine mesh results on the undeformed part.</p>
-        </figcaption>
-      </figure>
-    </section>
-    <aside aria-label="Design decision">
-      <div class="metric">
-        <div class="eyebrow">Mass reduction</div>
-        <strong>42.8%</strong>
-        <div class="bar">Before <span></span>698 g</div>
-        <div class="bar">After <span></span>399 g</div>
-        <p>Target: remove at least 40%.</p>
       </div>
-      <div class="decision">
-        <div class="eyebrow">Stiffness review</div>
-        <h2>Keep the crossed arms</h2>
-        <p>Under 600 N, peak displacement stays below the <b>0.10 mm</b> limit on both meshes.</p>
-        <table>
-          <thead><tr><th>Mesh</th><th>Peak</th></tr></thead>
-          <tbody>
-            <tr><td>4.5 mm</td><td>0.084089 mm</td></tr>
-            <tr><td>3.2 mm</td><td>0.084302 mm</td></tr>
-          </tbody>
-        </table>
-        <details>
-          <summary>How close are the results?</summary>
-          <p>The peaks differ by 0.000213 mm. The finer result leaves 0.015698 mm to the limit. The difference does not bound the simulation error.</p>
-        </details>
-      </div>
-    </aside>
-  </div>
-  <footer>Recorded CalculiX study with a rigid hub. Mount flexibility, strength and fatigue still need review.</footer>
+      <div id="scale" hidden>0 <span></span> 0.0843 mm</div>
+      <figcaption>
+        <p hidden data-view="before"><strong>698 g</strong> · The drilled aluminium blank measures 180 × 124 × 12 mm.</p>
+        <p hidden data-view="after"><strong>399 g</strong> · Two 38 mm wide arms connect the four cup mounts to the hub. All five rings retain their full thickness.</p>
+        <p data-view="compare"><strong>Before · 698 g</strong> <span>Drag the divider</span> <strong>After · 399 g</strong></p>
+        <p hidden data-view="loads">All four loads act downward on the bore walls at once. The centre bore is fixed.</p>
+        <p hidden data-view="field">Displacement peaks on the heavily loaded right edge. Colours interpolate fine mesh results on the undeformed part.</p>
+      </figcaption>
+    </figure>
+  </section>
+  <details>
+    <summary>CalculiX mesh results</summary>
+    <table>
+      <thead><tr><th>Mesh</th><th>Peak displacement</th></tr></thead>
+      <tbody>
+        <tr><td>4.5 mm</td><td>0.084089 mm</td></tr>
+        <tr><td>3.2 mm</td><td>0.084302 mm</td></tr>
+      </tbody>
+    </table>
+    <p>The finer mesh leaves 0.015698 mm to the limit. The peaks differ by 0.000213 mm. This difference does not bound the simulation error.</p>
+  </details>
+  <footer>The model assumes a rigid hub. Mount flexibility, strength and fatigue still need review.</footer>
 </main>
 </body>
 </html>

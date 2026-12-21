@@ -4,7 +4,7 @@ import { ChevronsLeft, ChevronsRight, Folder, Plus, Trash2 } from "lucide-react"
 import { api } from "../api";
 import { projectStatusInfo, formatRelativeTime } from "../app/projectStatus";
 import { ConfirmDialog } from "./common";
-import type { Notice, StageItem } from "../appTypes";
+import type { Notice } from "../appTypes";
 import type { ProjectRecord } from "../types";
 
 type SessionsSidebarProps = {
@@ -12,13 +12,10 @@ type SessionsSidebarProps = {
   collapsed: boolean;
   onCollapsedChange(value: boolean): void;
   projectName: string;
-  onProjectNameChange(value: string): void;
   busy: boolean;
   importControls: ReactNode;
   selectedId: string | null;
-  selectedProject: ProjectRecord | null;
   projects: ProjectRecord[];
-  stages: StageItem[];
   runBusyTask(task: () => Promise<void>): Promise<void>;
   refreshProjects(nextSelectedId?: string | null): Promise<void>;
   setNotice(notice: Notice | null): void;
@@ -29,11 +26,9 @@ export function SessionsSidebar({
   collapsed,
   onCollapsedChange,
   projectName,
-  onProjectNameChange,
   busy,
   importControls,
   selectedId,
-  selectedProject,
   projects,
   runBusyTask,
   refreshProjects,
@@ -79,10 +74,7 @@ export function SessionsSidebar({
   return (
     <aside className="sessions-sidebar">
       <div className="sessions-sidebar-header">
-        <div>
-          <strong>Projects</strong>
-          <span>{selectedProject?.name ?? "No project selected"}</span>
-        </div>
+        <strong>Projects</strong>
         <button
           type="button"
           className="sessions-icon-btn"
@@ -120,17 +112,21 @@ export function SessionsSidebar({
           <div key={project.id} className="session-item-wrap">
             <button
               className={project.id === selectedId ? "session-item active" : "session-item"}
+              title={project.id === selectedId && reviewIncomplete ? statusInfo.label : `Status: ${project.status}`}
+              aria-current={project.id === selectedId ? "true" : undefined}
               onClick={() => void refreshProjects(project.id)}
             >
               <span className="session-item-row">
                 <Folder className="h-4 w-4" />
-                <span className="session-item-name">{project.name}</span>
+                <span className="session-item-name" data-i18n-skip title={project.name}>{project.name}</span>
               </span>
-              <span className="session-item-meta" title={project.id === selectedId && reviewIncomplete ? statusInfo.label : `Status: ${project.status}`}>
-                <span className={`session-status-dot session-status-${statusInfo.tone}`} aria-hidden="true" />
-                <span className="session-item-status">{statusInfo.label}</span>
-                {updated ? <span className="session-item-updated">· {updated}</span> : null}
-              </span>
+              {(project.id !== selectedId || statusInfo.tone === "error" || statusInfo.tone === "processing") && (
+                <span className="session-item-meta">
+                  <span className={`session-status-dot session-status-${statusInfo.tone}`} aria-hidden="true" />
+                  <span className="session-item-status">{statusInfo.label}</span>
+                  {updated ? <span className="session-item-updated">· {updated}</span> : null}
+                </span>
+              )}
             </button>
             <button
               type="button"

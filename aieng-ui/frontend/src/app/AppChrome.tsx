@@ -9,6 +9,7 @@ import { ProjectTimelinePanel } from "../components/ProjectTimelinePanel";
 import { SessionsSidebar } from "../components/SessionsSidebar";
 import { resolveOnboarding } from "./onboarding";
 import { OnboardingGuide } from "../components/OnboardingGuide";
+import { WorkflowStepper } from "../components/WorkflowStepper";
 import { ViewerPane } from "../components/ViewerPane";
 import { CommandReference } from "../components/CommandReference";
 import { MaterialLibraryPanel } from "../components/MaterialLibraryPanel";
@@ -80,7 +81,7 @@ export function AppChrome({ app }: AppChromeProps) {
           disabled={app.busy}
           onChange={(event) => app.setSelectedFile(event.target.files?.[0] ?? null)}
         />
-        <span>{app.selectedFile?.name ?? "Choose a STEP or .aieng file"}</span>
+        <span data-i18n-skip={app.selectedFile ? true : undefined}>{app.selectedFile?.name ?? "Choose a STEP or .aieng file"}</span>
       </label>
       {app.selectedFile && (
         <button
@@ -201,9 +202,10 @@ export function AppChrome({ app }: AppChromeProps) {
         {!embed && (
           <header className="app-topbar">
             <div className="app-topbar-brand">
-              <span className="app-logo">AIENG</span>
-              <span className="app-topbar-divider" />
-              <span className="app-topbar-project">{app.selectedProject?.name || "Workbench"}</span>
+              <h1 className="app-logo">AIENG</h1>
+              {app.selectedProject && (
+                <span className="app-topbar-project" data-i18n-skip>{app.selectedProject.name}</span>
+              )}
               {(app.selectedId || projectApprovals.length > 0) && (
                 <div className="app-topbar-context" aria-label="Workbench project status">
                   {app.designReview ? (
@@ -217,10 +219,12 @@ export function AppChrome({ app }: AppChromeProps) {
                       <strong>{missionControl.packageStatus}</strong>
                     </span>
                   )}
-                  <span className={projectApprovals.length ? "app-topbar-chip app-topbar-chip-blocked" : "app-topbar-chip app-topbar-chip-ready"}>
-                    <span>Approvals</span>
-                    <strong>{projectApprovals.length ? `${projectApprovals.length} waiting` : "clear"}</strong>
-                  </span>
+                  {projectApprovals.length > 0 && (
+                    <span className="app-topbar-chip app-topbar-chip-blocked">
+                      <span>Approvals</span>
+                      <strong>{projectApprovals.length} waiting</strong>
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -286,13 +290,10 @@ export function AppChrome({ app }: AppChromeProps) {
               collapsed={app.sidebarCollapsed}
               onCollapsedChange={app.setSidebarCollapsed}
               projectName={app.projectName}
-              onProjectNameChange={app.setProjectName}
               busy={app.busy}
               importControls={guide.kind === "none" && importControls}
               selectedId={app.selectedId}
-              selectedProject={app.selectedProject}
               projects={app.projects}
-              stages={app.stages}
               runBusyTask={app.runBusyTask}
               refreshProjects={app.refreshProjects}
               setNotice={app.setNotice}
@@ -300,8 +301,6 @@ export function AppChrome({ app }: AppChromeProps) {
           )}
 
           <ViewerPane
-            runtimeReady={app.runtimeReady}
-            runtimeProvider={app.runtimeProvider}
             selectedProject={app.selectedProject}
             designReview={app.designReview}
             effectiveViewerFormat={app.effectiveViewerFormat}
@@ -314,9 +313,6 @@ export function AppChrome({ app }: AppChromeProps) {
             caeSetupOverlay={app.caeSetupOverlay}
             caeResultsAvailable={app.caeResultsAvailable}
             caeSetupComplete={app.caeSetupComplete}
-            setupPrompt={!embed && missionControl.packageStatus === "ready" && missionControl.primaryAction.kind === "draft"
-              ? missionControl.primaryAction.draft
-              : null}
             resultsHero={app.resultsHero}
             effectiveViewerUrl={app.effectiveViewerUrl}
             fieldOverlayConfig={app.fieldOverlayConfig}
@@ -350,10 +346,20 @@ export function AppChrome({ app }: AppChromeProps) {
             {!embed && app.selectedProject && (
               <MissionControlPanel
                 model={missionControl}
+                liveApproval={projectApprovals.length > 0}
+                importing={guide.kind === "empty-project" && missionControl.packageStatus === "missing"}
+                workflow={guide.kind === "none" && missionControl.primaryAction.kind !== "review_approval" && (
+                  <WorkflowStepper
+                    key={app.selectedId}
+                    hasProject
+                    hasGeometry={Boolean(app.effectiveViewerUrl)}
+                    hasCaeSetup={app.caeSetupComplete}
+                    hasResults={app.caeResultsAvailable}
+                    action={missionControl.primaryAction}
+                  />
+                )}
                 onCopyDraft={app.copyPointerText}
                 onOpenReport={openEngineeringReport}
-                onExportPacket={() => void exportReviewSupportPacket()}
-                packetExporting={reviewPacketExporting}
               />
             )}
 

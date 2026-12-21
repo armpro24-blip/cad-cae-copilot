@@ -55,7 +55,7 @@ export function PendingApprovals({ approvals, grants, grantsStale, onRevoke, onR
       {approvals.map((approval) => (
         <div key={approval.permissionId} className="pending-approval-card">
           <div className="pending-approval-head">
-            <span className="pending-approval-badge">approval</span>
+            <strong className="mission-review">Review pending approval</strong>
             <code>{approval.toolName}</code>
           </div>
           {approval.explanation ? <p className="pending-approval-text">{approval.explanation}</p> : null}

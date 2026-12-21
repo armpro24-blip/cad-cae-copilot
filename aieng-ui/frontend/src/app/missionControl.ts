@@ -744,7 +744,7 @@ export function buildMissionControl(input: MissionControlInput): MissionControlM
   } else if (!caeSetup) {
     nextAction = {
       label: "Define CAE setup",
-      detail: "Ask the agent to inspect package evidence and propose materials, loads, constraints, and design targets.",
+      detail: "Define material, loads and constraints.",
       draft: "Inspect the current .aieng package evidence, then propose the missing CAE setup: material, loads, constraints, and design targets. Do not run the solver and do not advance claims.",
     };
   } else if (missingRequired.length) {
@@ -849,7 +849,7 @@ export function buildMissionControl(input: MissionControlInput): MissionControlM
     primaryAction = {
       kind: nextAction.draft ? "draft" : "none",
       label: nextAction.label,
-      detail: nextAction.detail,
+      detail: nextAction === timelineAction ? `${nextAction.label}: ${nextAction.detail}` : nextAction.detail,
       draft: nextAction.draft,
     };
   }

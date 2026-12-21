@@ -8,7 +8,7 @@ function showView() {
   get('arms').hidden = !['after', 'compare', 'loads'].includes(view);
   get('map').hidden = get('scale').hidden = view !== 'field';
   get('forces').hidden = view !== 'loads';
-  get('divider').hidden = get('wipe').hidden = view !== 'compare';
+  get('wipe').hidden = view !== 'compare';
   document.querySelector('.stage').classList.toggle('compare', view === 'compare');
   for (const caption of document.querySelectorAll('[data-view]')) {
     caption.hidden = view !== caption.dataset.view;
@@ -16,6 +16,7 @@ function showView() {
 }
 
 function compare() {
+  slider.setAttribute('aria-valuetext', slider.value + '% before, ' + (100 - slider.value) + '% after');
   document.querySelector('.stage').style.setProperty('--split', slider.value + '%');
 }
 
