@@ -39,6 +39,7 @@ from aieng.converters.assembly_ir import (
     build_assembly_cae_setup_draft,
     build_connection_graph,
     build_part_registry,
+    define_assembly_mate,
 )
 
 
@@ -197,7 +198,85 @@ def test_bolted_clearance_needs_loaded_gap_evidence(target, satisfied, status) -
         interface_resolution=resolution, connection_geometry=geometry, setup_draft=draft)
     conn = model["connections"][0]
     assert "loaded_clearance_unverified" in conn["geometry_reasons"]
+    assert conn["loaded_clearance"]["status"] == "unverified"
     assert conn["enabled_for_solver"] is (status != "invalid")
+
+
+def test_loaded_clearance_against_bolted_contact_archive(tmp_path: Path) -> None:
+    archive = Path(__file__).resolve().parents[2] / "scripts/bench/agent_ab/step_handover/bolted_contact/results.json"
+    cases = json.loads(archive.read_text(encoding="utf-8"))["cases"]
+    assert {(c["gap_mm"], c["load_N"]) for c in cases} == {
+        (gap, force) for gap in (0.08, 0.13, 0.25) for force in (200, 600)
+    }
+    expected = {
+        "simplified": ("separated_within_bounds", "assume_open"),
+        "bearing_expected": ("predicted_closure", "nonlinear_contact"),
+        "inconclusive": ("uncertain", "nonlinear_contact"),
+    }
+    for case in cases:
+        gap = case["gap_mm"]
+        low, high = case["wall_band_mm"]
+        evidence = {
+            "minimum_surface_gap_mm": gap, "gap_tolerance_mm": 0.01,
+            "relative_closing_min_mm": low, "relative_closing_max_mm": high,
+            "load_envelope": f"{case['load_N']} N axial ±5%, ±25% model allowance",
+            "source": f"bolted_contact/results.json {gap} mm, {case['load_N']} N",
+        }
+        asm = _assembly("bolted_proxy")
+        asm["parts"][1]["transform"]["translation"][2] += gap
+        pkg = tmp_path / "mate.aieng"
+        with zipfile.ZipFile(pkg, "w") as zf:
+            zf.writestr(ASSEMBLY_IR_PATH, json.dumps(asm))
+            for pid, ents in _topology().items():
+                zf.writestr(f"parts/{pid}/topology_map.json", json.dumps({"entities": list(ents.values())}))
+        mate = dict(
+            connection_id="c1", connection_type="bolted_proxy", behavior=["load_transfer"],
+            part_a="a", part_b="b", interface_a="if_a", interface_b="if_b", mate_predicate="clearance")
+        define_assembly_mate(pkg, **mate)
+        with zipfile.ZipFile(pkg) as zf:
+            baseline = json.loads(zf.read(ASSEMBLY_CAE_MODEL_PATH))["connections"][0]
+        assert baseline["loaded_clearance"]["status"] == "unverified"
+        result = define_assembly_mate(pkg, **mate, parameters={"loaded_clearance": evidence})
+        screen = result["connection_geometry"]["metrics"]["loaded_clearance"]
+        assert (screen["status"], screen["route"]) == expected[case["route"]], evidence
+        assert screen["evidence"] == evidence
+        assert case["audit_ok"]
+        if screen["route"] == "assume_open":
+            assert case["contact_1mm"]["bolt_N"] == 0
+        elif screen["status"] == "predicted_closure":
+            assert case["contact_1mm"]["bolt_N"] > 0
+        with zipfile.ZipFile(pkg) as zf:
+            conn = json.loads(zf.read(ASSEMBLY_CAE_MODEL_PATH))["connections"][0]
+        assert conn["loaded_clearance"] == screen
+        assert conn["enabled_for_solver"] == baseline["enabled_for_solver"]
+        assert conn["disabled_reason"] == baseline["disabled_reason"]
+        assert "loaded_clearance_unverified" not in conn["geometry_reasons"]
+
+
+@pytest.mark.parametrize("changes, status", [
+    ({"relative_closing_max_mm": 0.07}, "uncertain"),
+    ({"relative_closing_min_mm": 0.09, "relative_closing_max_mm": 0.1}, "uncertain"),
+    ({"relative_closing_max_mm": 0.069999}, "separated_within_bounds"),
+    ({"minimum_surface_gap_mm": None}, "unverified"),
+    ({"gap_tolerance_mm": -0.01}, "unverified"),
+    ({"relative_closing_min_mm": False}, "unverified"),
+    ({"relative_closing_max_mm": float("inf")}, "unverified"),
+    ({"relative_closing_max_mm": float("nan")}, "unverified"),
+    ({"relative_closing_min_mm": 0.11}, "unverified"),
+    ({"source": " "}, "unverified"),
+    ({"load_envelope": 600}, "unverified"),
+])
+def test_loaded_clearance_requires_strict_bounds_not_centroids(changes, status) -> None:
+    asm = _assembly("bolted_proxy")  # coincident centroids, independent of declared bounds
+    asm["connections"][0].update(mate_predicate="clearance", parameters={"loaded_clearance": {
+        "minimum_surface_gap_mm": 0.08, "gap_tolerance_mm": 0.01,
+        "relative_closing_min_mm": 0.03, "relative_closing_max_mm": 0.06,
+        "source": "test fixture", "load_envelope": "200 N axial", **changes,
+    }})
+    check = _docs(asm)[3]["connections"][0]
+    screen = check["metrics"]["loaded_clearance"]
+    assert screen["status"] == status
+    assert (screen["route"] == "assume_open") == (status == "separated_within_bounds")
 
 
 def test_contact_proxy_is_unsupported_and_not_solver_enabled() -> None:

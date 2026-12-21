@@ -365,6 +365,10 @@ def build_assembly_cae_model(
             "bolt_preload": _bolt_preload_intent(conn) if ctype == "bolted_proxy" else None,
         })
 
+        metrics = geo.get("metrics") or gedge.get("geometry_metrics")
+        if isinstance(metrics, dict) and "loaded_clearance" in metrics:
+            conns[-1]["loaded_clearance"] = metrics["loaded_clearance"]
+
     loads = []
     for item in _as_list(setup_draft.get("loads")):
         if isinstance(item, dict):
