@@ -7,6 +7,8 @@ more importantly, the refusals — a wrong face silently becomes a wrong answer.
 """
 from __future__ import annotations
 
+import math
+
 from app.cae_setup_intent import describe_face, normalize_direction, resolve_face_intent
 
 
@@ -61,6 +63,44 @@ def test_bolt_holes_return_the_whole_pattern() -> None:
     assert hit["status"] == "ok"
     assert sorted(hit["face_ids"]) == ["face_010", "face_011"]
     assert "r=2.50" in hit["reason"]
+
+
+def _cylinder(fid, radius, facing="inward", sweep=math.tau):
+    return _face(fid, surface="cylinder", radius=radius, cylinder_facing=facing,
+                 sweep_radians=sweep, roles=["mounting_candidate"])
+
+
+def test_holes_exclude_rounds_boss_and_spindle_even_with_misleading_roles() -> None:
+    part = {"entities": [
+        _cylinder("face_001", 3, "outward", math.pi / 2),
+        _cylinder("face_002", 3, "inward", math.pi / 2),
+        _cylinder("face_003", 3, "outward"),
+        _cylinder("face_004", 11),
+        _cylinder("face_005", 3), _cylinder("face_006", 3),
+    ]}
+    for phrase in ("bolt holes", "3 mm radius holes"):
+        assert resolve_face_intent(part, phrase)["face_ids"] == ["face_005", "face_006"]
+    assert resolve_face_intent(part, "11 mm radius holes")["face_ids"] == ["face_004"]
+    assert resolve_face_intent(part, "@face:face_001")["face_ids"] == ["face_001"]
+    for phrase in ("holes", "3.5 mm radius holes", "6 mm holes", "3 or 11 mm radius holes"):
+        assert resolve_face_intent(part, phrase)["face_ids"] == []
+
+
+def test_competing_bolt_sizes_require_clarification_even_when_counts_differ() -> None:
+    part = {"entities": [_cylinder("face_001", 2.75), _cylinder("face_002", 2.75),
+                         _cylinder("face_003", 5)]}
+    hit = resolve_face_intent(part, "bolt holes")
+    assert hit["status"] == "ambiguous" and hit["candidates"] and not hit["face_ids"]
+    assert resolve_face_intent(part, "5 mm radius holes")["face_ids"] == ["face_003"]
+
+
+def test_legacy_round_and_unclassified_cylinder_are_not_holes() -> None:
+    part = {"entities": [
+        _face("face_001", surface="cylinder", radius=4, axis=[0, 0, 1],
+              bounding_box=[0, 0, 0, 4, 4, 12], roles=["mounting_candidate"]),
+        _face("face_002", surface="cylinder", radius=4),
+    ]}
+    assert resolve_face_intent(part, "bolt holes")["status"] == "not_found"
 
 
 def test_explicit_pointer_is_taken_verbatim() -> None:

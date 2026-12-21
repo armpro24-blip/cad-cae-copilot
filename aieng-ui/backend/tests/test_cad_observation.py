@@ -17,6 +17,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from app.cad_observation import (
     observe_cad_state,
 )
@@ -157,6 +159,31 @@ def test_exported_geometry_via_step_binary_lifts_evidence(tmp_path: Path) -> Non
     assert obs["geometry_evidence_level"] == "exported_geometry"
     assert obs["status"] == "available"
     assert "geometry/source.step" in obs["source_artifacts"]
+    assert "topology face data" in obs["missing_information"]
+
+
+@pytest.mark.parametrize(("topology", "expected"), [
+    ({"metadata": {"extraction_backend": "occ", "real_step_parsing": True},
+      "entities": [{"type": "face", "id": "f1"}, {"type": "face", "id": "f2"},
+                   {"type": "edge", "id": "e1"}, {"type": "solid", "id": "s1"}]},
+     {"faces": 2, "edges": 1, "solids": 1}),
+    ({"faces": ["f1"], "vertices": {"v1": {}, "v2": {}}}, {"faces": 1, "vertices": 2}),
+    ({"metadata": {"extraction_backend": "mock", "real_step_parsing": False},
+      "entities": [{"type": "face", "id": "f1"}]}, {}),
+    ({"metadata": {"extraction_backend": "occ", "real_step_parsing": True},
+      "entities": [{"type": "face"}, {"type": "solid", "id": "s1"}]}, {"solids": 1}),
+])
+def test_step_topology_evidence(tmp_path: Path, topology: dict, expected: dict) -> None:
+    settings = _make_settings(tmp_path)
+    project_id, pkg = _make_project(settings, "step-topology", "p.aieng")
+    _make_minimal_package(pkg, extra_members={
+        "geometry/source.step": b"ISO-10303-21;\nEND;\n",
+        "geometry/topology_map.json": json.dumps(topology).encode(),
+    })
+    obs = observe_cad_state(settings, project_id)
+    refs = obs["topology_references"]
+    assert {k: v for k, v in refs.items() if not k.startswith("feature_")} == expected
+    assert ("topology face data" in obs["missing_information"]) == ("faces" not in expected)
 
 
 # ── extra: invalid fixture json surfaces honestly ────────────────────────────

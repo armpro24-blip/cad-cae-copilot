@@ -314,6 +314,9 @@ export function AppChrome({ app }: AppChromeProps) {
             caeSetupOverlay={app.caeSetupOverlay}
             caeResultsAvailable={app.caeResultsAvailable}
             caeSetupComplete={app.caeSetupComplete}
+            setupPrompt={!embed && missionControl.packageStatus === "ready" && missionControl.primaryAction.kind === "draft"
+              ? missionControl.primaryAction.draft
+              : null}
             resultsHero={app.resultsHero}
             effectiveViewerUrl={app.effectiveViewerUrl}
             fieldOverlayConfig={app.fieldOverlayConfig}
