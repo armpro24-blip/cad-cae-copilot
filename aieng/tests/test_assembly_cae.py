@@ -5,6 +5,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from aieng.converters.assembly_cae import (
     ASSEMBLY_CAE_MODEL_DIAGNOSTICS_PATH,
     ASSEMBLY_CAE_MODEL_PATH,
@@ -167,6 +169,35 @@ def test_bolted_proxy_is_connector_proxy_with_no_preload_limitation() -> None:
     assert conn["proxy_model_type"] == "bolted_connector_proxy"
     assert conn["enabled_for_solver"] is True
     assert any("preload" in item.lower() for item in conn["limitations"])
+
+
+@pytest.mark.parametrize("target, satisfied, status", [
+    (0.08, True, "warning"),
+    (None, None, "warning"),
+    (0.25, False, "invalid"),
+])
+def test_bolted_clearance_needs_loaded_gap_evidence(target, satisfied, status) -> None:
+    asm = _assembly("bolted_proxy")
+    asm["parts"][1]["transform"]["translation"][2] = 10.08
+    mate = asm["connections"][0]
+    mate.update(mate_predicate="clearance", mate_tolerance_mm=0.01)
+    if target is not None:
+        mate["expected_clearance_mm"] = target
+    reg, graph, resolution, geometry, draft = _docs(asm)
+    check = geometry["connections"][0]
+    result = check["metrics"]["mate_predicate"]
+    assert result["measured_mm"] == 0.08
+    assert result["satisfied"] is satisfied
+    assert check["geometry_status"] == status
+    assert "centroid" in result["detail"]
+    assert "relative motion" in result["detail"]
+    assert "contact analysis" in result["detail"]
+    model, _ = build_assembly_cae_model(
+        assembly=asm, part_registry=reg, connection_graph=graph,
+        interface_resolution=resolution, connection_geometry=geometry, setup_draft=draft)
+    conn = model["connections"][0]
+    assert "loaded_clearance_unverified" in conn["geometry_reasons"]
+    assert conn["enabled_for_solver"] is (status != "invalid")
 
 
 def test_contact_proxy_is_unsupported_and_not_solver_enabled() -> None:
