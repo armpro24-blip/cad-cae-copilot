@@ -17,6 +17,7 @@ stay with the caller.
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -220,6 +221,30 @@ def match_face_signature(
     return matches[0] if len(matches) == 1 else None
 
 
+def _hole_wall(face: dict[str, Any]) -> bool:
+    if face.get("surface_type") != "cylinder":
+        return False
+    radius = face.get("radius")
+    if not isinstance(radius, (int, float)) or not 0 < radius < math.inf:
+        return False
+    facing = face.get("cylinder_facing")
+    sweep = face.get("sweep_radians")
+    if facing is not None or sweep is not None:
+        # Like feature recognition, keep split half-bores but not concave
+        # quarter-rounds. A complete outward cylinder is still a boss.
+        return (facing == "inward" and isinstance(sweep, (int, float))
+                and math.pi - 1e-6 <= sweep <= math.tau + 1e-6)
+    # Legacy maps lack oriented normals. Don't promote a radius alone, or
+    # override a partial cross-section with a mounting-candidate label.
+    if face.get("bounding_box"):
+        from .cad_generation import _is_quarter_round_fillet
+
+        if _is_quarter_round_fillet(face):
+            return False
+    return ("mounting_candidate" in (face.get("roles") or [])
+            or bool(face.get("axis") and face.get("centroid")))
+
+
 def _fail(reason: str, candidates: list[dict[str, Any]], body_names: dict[str, str]) -> dict[str, Any]:
     return {
         "status": "ambiguous" if candidates else "not_found",
@@ -292,32 +317,37 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         return {"status": "not_found", "face_ids": [], "confidence": "none",
                 "reason": f"no faces{scope_note}", "candidates": []}
 
-    # 2. Bolt / mounting holes → the cylindrical group.
+    # 2. Hole walls. Never break ties by topology order or pattern size.
     if any(word in lowered for word in _HOLE_WORDS):
-        holes = [
-            f for f in pool
-            if f.get("surface_type") == "cylinder"
-            and ("mounting_candidate" in (f.get("roles") or []) or f.get("radius"))
-        ]
-        if holes:
-            # Group by radius so "the bolt holes" means one consistent pattern.
-            by_radius: dict[float, list[dict[str, Any]]] = {}
-            for f in holes:
-                by_radius.setdefault(round(float(f.get("radius") or 0.0), 3), []).append(f)
-            largest_group = max(by_radius.values(), key=len)
-            radius = float(largest_group[0].get("radius") or 0.0)
-            return {
-                "status": "ok",
-                "face_ids": [str(f["id"]) for f in largest_group],
-                "confidence": "high" if len(by_radius) == 1 else "medium",
-                "reason": (
-                    f"{len(largest_group)} cylindrical face(s) of r={radius:.2f} mm{scope_note}"
-                    + ("" if len(by_radius) == 1 else
-                       f" (the largest of {len(by_radius)} hole sizes present)")
-                ),
-                "candidates": [],
-            }
-        return _fail(f"no cylindrical hole faces found{scope_note}", [], body_names)
+        holes = [f for f in pool if _hole_wall(f)]
+        phrase = lowered.replace(body_names[scoped_body].lower(), "") if scoped_body else lowered
+        size = re.search(r"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*mm\s+radius\b", phrase)
+        rest = phrase[:size.start()] + phrase[size.end():] if size else phrase
+        if re.search(r"\d|radius|diameter", rest):
+            return _fail("specify one radius as 'N mm radius holes' or use @face: pointers",
+                         holes, body_names)
+        if size:
+            requested = float(size.group(1))
+            holes = [f for f in holes if math.isclose(f["radius"], requested, abs_tol=1e-6)]
+        elif any(word in phrase for word in ("bolt", "mounting", "螺栓孔", "安装孔")):
+            from .brep_graph import _MOUNTING_HOLE_MAX_RADIUS_MM
+
+            holes = [f for f in holes if f["radius"] <= _MOUNTING_HOLE_MAX_RADIUS_MM
+                     and "bore" not in (f.get("roles") or [])]
+        if not holes:
+            return _fail(f"no matching hole walls{scope_note}; use @face: pointers", [], body_names)
+        radius = holes[0]["radius"]
+        if any(not math.isclose(f["radius"], radius, abs_tol=1e-6)
+               or f.get("body_id") != holes[0].get("body_id") for f in holes):
+            return _fail("multiple hole sizes or parts; specify a part and radius or @face: pointers",
+                         holes, body_names)
+        return {
+            "status": "ok",
+            "face_ids": [str(f["id"]) for f in holes],
+            "confidence": "high" if all(f.get("cylinder_facing") for f in holes) else "medium",
+            "reason": f"{len(holes)} hole wall(s) of r={radius:.2f} mm{scope_note}",
+            "candidates": [],
+        }
 
     # 3. Largest flat face.
     if any(word in lowered for word in _LARGEST_FLAT_WORDS):
@@ -472,8 +502,6 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
 
     note = ""
     if inclined:
-        import math
-
         tilt = math.degrees(math.acos(max(-1.0, min(1.0, component))))
         note = f" (inclined {tilt:.0f}° from {matched_word}; the most {matched_word}-facing surface)"
     elif len(aligned) > 1:

@@ -29,6 +29,7 @@ Honesty rules (enforced by ``observe_cad_state``):
 from __future__ import annotations
 
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable, Literal
 
@@ -181,12 +182,29 @@ def _binary_cad_members(names: set[str]) -> list[str]:
 def _topology_count_summary(topology: Any) -> dict[str, int]:
     counts: dict[str, int] = {}
     if isinstance(topology, dict):
-        for key in ("faces", "edges", "vertices", "shells", "solids"):
+        # STEP imports store typed entities. Mock extraction also supplies
+        # entities, but they are not evidence about the imported geometry.
+        metadata = topology.get("metadata")
+        entities = topology.get("entities")
+        by_type: Counter[str] = Counter()
+        if (
+            isinstance(metadata, dict)
+            and metadata.get("extraction_backend") == "occ"
+            and metadata.get("real_step_parsing") is True
+            and isinstance(entities, list)
+        ):
+            by_type = Counter(
+                entity["type"] for entity in entities
+                if isinstance(entity, dict) and isinstance(entity.get("type"), str)
+                and isinstance(entity.get("id"), str) and entity["id"].strip()
+            )
+        for kind in ("face", "edge", "vertex", "shell", "solid"):
+            key = "vertices" if kind == "vertex" else kind + "s"
             value = topology.get(key)
-            if isinstance(value, list):
+            if isinstance(value, (list, dict)):
                 counts[key] = len(value)
-            elif isinstance(value, dict):
-                counts[key] = len(value)
+            elif by_type[kind]:
+                counts[key] = by_type[kind]
     return counts
 
 

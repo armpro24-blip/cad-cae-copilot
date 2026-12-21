@@ -35,6 +35,7 @@ type ViewerPaneProps = {
   caeSetupOverlay?: CaeSetupOverlayResponse | null;
   caeResultsAvailable: boolean;
   caeSetupComplete: boolean;
+  setupPrompt?: string | null;
   resultsHero: ResultsHeroView | null;
   effectiveViewerUrl?: string | null;
   pickedFaces: PickedFace[];
@@ -65,6 +66,7 @@ export function ViewerPane({
   caeSetupOverlay,
   caeResultsAvailable,
   caeSetupComplete,
+  setupPrompt,
   resultsHero,
   effectiveViewerUrl,
   pickedFaces,
@@ -104,9 +106,11 @@ export function ViewerPane({
           </div>
         </div>
         {!designReview && <WorkflowStepper
+          key={selectedProject?.id}
           hasProject={Boolean(selectedProject)}
           hasGeometry={Boolean(effectiveViewerUrl)}
           hasCaeSetup={caeSetupComplete}
+          setupPrompt={setupPrompt}
           hasResults={caeResultsAvailable}
         />}
         {designReview ? (

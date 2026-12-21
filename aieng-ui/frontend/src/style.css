@@ -13189,6 +13189,25 @@ textarea:focus,
   color: var(--ws-accent);
   box-shadow: 0 0 0 3px rgba(76, 196, 240, 0.16);
 }
+/* Setup shows the same primary draft in the viewer. Keep the inspector's
+   recommendation and warnings, but present only one copy button. */
+.app-main:has(.workflow-handoff) .mission-action .mission-action-buttons {
+  display: none;
+}
+.workflow-handoff {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.workflow-handoff code {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .workflow-step-hint {
   margin: 0;
   font-size: 12px;

@@ -102,6 +102,33 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it("hands off the setup draft from the active step and keeps it selectable if copying fails", async () => {
+  setup();
+  vi.mocked(api.getProject).mockResolvedValue({
+    project: { id: "p1", name: "plate", status: "ready", created_at: "v0", updated_at: "v1" },
+    members: ["manifest.json"], viewer_url: "/preview.stl",
+  } as ProjectSummary);
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValueOnce().mockRejectedValueOnce(new Error("denied"));
+  const view = render(<TestViewer />);
+  const button = await view.findByRole("button", { description: /Paste into your connected MCP agent/ });
+  expect(button.closest(".workflow-stepper")?.querySelector('[aria-current="step"]')?.textContent).toContain("Setup");
+  fireEvent.click(button);
+  await view.findByText("Copied.");
+  expect(write).toHaveBeenCalledWith(expect.stringMatching(/material, loads, constraints.*Do not run the solver/));
+  fireEvent.click(button);
+  await view.findByText("Copy the text below manually.");
+  expect(view.getByText(write.mock.calls[0][0]).tagName).toBe("CODE");
+
+  await act(async () => FakeEventSource.current.onmessage?.({
+    data: JSON.stringify({
+      type: "approval_requested", project_id: "p1",
+      payload: { agentic_permission_id: "perm", tool_name: "cae.solve" },
+    }),
+  }));
+  await view.findByText("Review pending approval");
+  expect(view.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+});
+
 it("offers one file picker in the empty viewer and waits for import confirmation", async () => {
   setup().clearProjects();
   const create = vi.spyOn(api, "createProject").mockResolvedValue({
