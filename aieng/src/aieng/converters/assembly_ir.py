@@ -895,6 +895,20 @@ def define_assembly_mate(
     Refuses dangling connections (both parts must exist — call ``define_assembly_part``
     first) and never records a proxy connection without ``limitations`` (auto-fills an
     honest default for the proxy type when none is supplied).
+
+    For mate_predicate="clearance", optionally screen the nominal minimum surface
+    gap ± manufacturing tolerance against bounds on peak free relative closing
+    motion over the mating surfaces, including load and model uncertainty::
+
+        parameters={"loaded_clearance": {
+            "minimum_surface_gap_mm": 0.08, "gap_tolerance_mm": 0.01,
+            "relative_closing_min_mm": 0.1018688, "relative_closing_max_mm": 0.187653,
+            "load_envelope": "600 N axial ±5%, ±25% model allowance",
+            "source": "bolted_contact/results.json, 0.08 mm, 600 N wall band"}}
+
+    See connection_geometry.metrics.loaded_clearance. Only strict separation
+    within the declared evidence permits assuming open. This does not verify
+    the evidence, solve contact or change proxy eligibility.
     """
     package_path = Path(package_path)
     if not package_path.exists():

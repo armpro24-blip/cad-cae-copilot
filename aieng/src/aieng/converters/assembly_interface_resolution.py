@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import zipfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -491,6 +492,40 @@ def evaluate_mate_predicate(
     return {**base, "detail": f"unknown predicate '{pred}' (expected one of {list(_MATE_PREDICATES)})"}
 
 
+def _screen_loaded_clearance(parameters: Any) -> dict[str, Any]:
+    """Compare declared free relative closing bounds with the toleranced surface gap."""
+    evidence = parameters.get("loaded_clearance") if isinstance(parameters, dict) else None
+    unresolved = {
+        "status": "unverified", "route": "provide_evidence_or_nonlinear_contact",
+        "detail": "Need a source, load envelope and ordered nonnegative surface-gap and motion evidence.",
+    }
+    if not isinstance(evidence, dict):
+        return unresolved
+    for key in ("source", "load_envelope"):
+        if not isinstance(evidence.get(key), str) or not evidence[key].strip():
+            return unresolved
+    fields = ("minimum_surface_gap_mm", "gap_tolerance_mm",
+              "relative_closing_min_mm", "relative_closing_max_mm")
+    values = [evidence.get(key) for key in fields]
+    if any(type(x) not in (int, float) or not 0 <= x < math.inf for x in values):
+        return unresolved
+    # Compare decimal inputs exactly: e.g. float(0.08 - 0.01) can exceed 0.07.
+    gap, tolerance, low, high = (Fraction(str(x)) for x in values)
+    if low > high:
+        return unresolved
+    if high < gap - tolerance:
+        status, route = "separated_within_bounds", "assume_open"
+    elif low > gap + tolerance:
+        status, route = "predicted_closure", "nonlinear_contact"
+    else:
+        status, route = "uncertain", "nonlinear_contact"
+    return {
+        "status": status, "route": route,
+        "detail": "Conditional on the declared evidence and load envelope only; not a verified current solve.",
+        "evidence": {key: evidence[key] for key in (*fields, "source", "load_envelope")},
+    }
+
+
 def validate_connection_geometry(assembly: Any, resolution: dict[str, Any]) -> dict[str, Any]:
     """Validate each connection's geometry from resolved interface records."""
     assembly = assembly if isinstance(assembly, dict) else {}
@@ -575,10 +610,14 @@ def validate_connection_geometry(assembly: Any, resolution: dict[str, Any]) -> d
                         expected_clearance_mm=conn.get("expected_clearance_mm"),
                     )
                     metrics["mate_predicate"] = mate
-                    if mate["predicate"] == "clearance":
-                        reasons.append("loaded_clearance_unverified")
                     if mate.get("satisfied") is False:
                         reasons.append("mate_predicate_violated")
+
+        if str(conn.get("mate_predicate")).strip().lower() == "clearance":
+            screen = _screen_loaded_clearance(conn.get("parameters"))
+            metrics["loaded_clearance"] = screen
+            if screen["status"] != "separated_within_bounds":
+                reasons.append("loaded_clearance_" + screen["status"])
 
         status = _status_from_reasons(reasons, insufficient)
         # spring/contact proxies never claim better than "warning"
