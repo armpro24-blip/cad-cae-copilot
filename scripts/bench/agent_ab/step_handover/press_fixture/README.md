@@ -45,3 +45,21 @@ python convergence.py /absolute/path/to/ccx
 ```
 
 The tests replay the decisions without solving. The runner prints JSON and returns 0 for verification or 2 for an unresolved study. Check the trace to distinguish an exhausted budget from invalid evidence.
+
+## Can targeted refinement settle the stress peak for less work?
+
+**Less work by element count, but stress stability remains unresolved.** The [targeted runner](targeted.py) uses the 6 and 4 mm stress peaks and their symmetric counterparts to select 5 mm radius cores. It keeps a 4 mm background target and grades the mesh over an 8 mm transition. Before solving, it checks mesh quality, actual core resolution and far-field changes. A mesh-only screen rejected a 2 mm target for insufficient refinement and 0.65 mm for poor element quality.
+
+| Core target (mm) | Loaded-face upper bound (mm, rounded) | Eligible peak (MPa) | Solve and I/O (s) |
+| ---: | ---: | ---: | ---: |
+| 1.65 | 0.033220 | 37.11 | 9.08 |
+| 1.15 | 0.033230 | 38.36 | 14.89 |
+| 0.85 | 0.033227 | 39.29 | 26.89 |
+
+All three peaks fell inside the selected cores. The displacement range relative to the final value was 0.0294% (limit 1%). Stress varied by 5.55% (limit 5%), and peak drift after symmetry mapping reached 1.50 mm (limit 0.85 mm). This tests local sensitivity, not global mesh convergence. Outside 17 mm of the selected centers, the final element count changed by +4.9% and the median longest edge by -1.7% relative to the background mesh. Connectivity was not frozen.
+
+Including the two seed solves, the targeted path accumulated 123,491 elements and 568,659 free degrees of freedom versus 181,364 and 815,475 for the global path. These totals compare alternative paths, not elapsed speed. The three additional solves used 95,596 elements in total. The runner took 53.42 seconds excluding seed solves and exploratory screening. No comparable global timing was recorded.
+
+[Results and stop decisions](targeted_results.json) · [Tests](test_targeted.py)
+
+Use the same environment as above. Run `python -m pytest -q test_convergence.py test_targeted.py` to replay the checks or `python targeted.py /absolute/path/to/ccx` to solve. Exit 2 means unresolved; 0 means both local checks passed.
