@@ -3836,6 +3836,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"status": "error", "code": "map_failed", "message": f"{type(exc).__name__}: {exc}"}
         return {"status": "ok", "tool": "cae.map_results", "cae_result_map": result_map}
 
+    from ..cae_recipe import register_recipe_tools
+
+    register_recipe_tools(rt, active_settings, _tool_cae_setup_static)
+
     rt.register_tool(
         "cae.map_results",
         _tool_cae_map_results,
