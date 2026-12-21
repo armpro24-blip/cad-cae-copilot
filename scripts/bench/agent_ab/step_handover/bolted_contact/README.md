@@ -78,3 +78,25 @@ error; expected bearing must exceed 0.1%. Failed checks invalidate the run.
 Costs reuse fine jobs: adaptive = screens plus escalations, all_fine =
 six references, audit_extra = additional jobs beyond adaptive. Seconds sum
 per-job elapsed times including launcher overhead, not parallel wall time.
+
+## Screen a gap in your own solved project
+
+For two opposing planar faces, the Python API reads both displacement fields from a trusted, current `.aieng` project. Run a single linear static CalculiX case with proportional loading, free of contact, using `cae.run_solver` with metrics extraction. The preliminary model must be stable without contact. Use millimetres and global XYZ coordinates.
+
+Here is a separate check with two bars moving toward one another. Supply the actual run and load case IDs, all mesh node IDs on each face, and a normal pointing from A to B. The two example planes lie at z = 10 and 10.15 mm.
+
+```python
+from aieng.assembly.clearance import screen_loaded_clearance
+
+result = screen_loaded_clearance(
+    package, run_id="run_001", load_case_id="load_case_001",
+    surface_a=lower_face_ids, surface_b=upper_face_ids, normal=(0, 0, 1),
+    gap_mm=0.15, gap_tolerance_mm=0.01, load_fraction=0.05, model_fraction=0.25,
+)
+screen = result["loaded_clearance"]
+print(result["free_closing_mm"], screen["status"], screen["route"])
+```
+
+The two ends moved 0.08 and 0.12 mm, giving 0.20 mm of relative approach. The assumed load and model allowances give 0.1425 to 0.2625 mm. This overlaps the 0.14 to 0.16 mm gap range, so the screen recommends nonlinear contact analysis.
+
+Use `parameters={"loaded_clearance": screen["evidence"]}` on the corresponding clearance mate. Recompute after changes. The caller must verify the face selection and model allowances. The two extreme projected motions can occur at different locations. Treat a closure prediction as a reason to run contact analysis, never as a contact force.
