@@ -6,15 +6,13 @@
 
 ### Give your agent a design target. Check the result.
 
-An AI agent redesigns a vacuum gripper, then checks the deflection on two meshes.
+**[Try the interactive gripper demo](https://armpro24-blip.github.io/cad-cae-copilot/)** · No installation or sign-in
 
-<a href="scripts/bench/agent_ab/step_handover/robot_plate/README.md">
+<a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/gripper/carrier.gif" width="100%" alt="The four-cup gripper drops from 698 g to 399 g. Under an uneven 600 N load, peak displacement on the finer mesh is 0.0843 mm against a 0.10 mm limit."/>
 </a>
 
-**[Download the solved gripper](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng)** · [View loads and displacement](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
-
-[Open the workbench](#run-from-source) → **New project** → choose `carrier.aieng` → **Import**. No solver or AI session needed.
+[Download the solved project](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng) · [Check the simulation results](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
 
 [Quick start](#quick-start) · [Install](INSTALL.md) · [Connect an agent](aieng-ui/backend/MCP_SETUP.md) · [中文](README.zh.md)
 

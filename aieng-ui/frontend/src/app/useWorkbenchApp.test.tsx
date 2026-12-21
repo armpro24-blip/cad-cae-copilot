@@ -102,6 +102,26 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it("offers one file picker in the empty viewer and waits for import confirmation", async () => {
+  setup().clearProjects();
+  const create = vi.spyOn(api, "createProject").mockResolvedValue({
+    id: "p1", name: "plate", status: "ready", created_at: "v0", updated_at: "v1",
+  });
+  const upload = vi.spyOn(api, "uploadFile");
+  const view = render(<TestViewer />);
+  const picker = await view.findByLabelText("Choose a STEP or .aieng file");
+  expect(picker.closest(".viewer-pane")).toBeTruthy();
+  expect(view.queryByText("Import model")).toBeNull();
+  expect(view.queryByText("Packet")).toBeNull();
+  const file = new File(["fixture"], "plate.step");
+  fireEvent.change(picker, { target: { files: [file] } });
+  expect(create).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole("button", { name: "Import model" }));
+  await waitFor(() => expect(upload).toHaveBeenCalledWith("p1", file));
+  expect(create).toHaveBeenCalledWith("plate");
+});
+
 it("refreshes the selected project's edit sidecar on sweep completion without a timestamp change", async () => {
   setup();
   const first = { edit_comparison: { status: "incomplete", reason: "Old evidence" } };

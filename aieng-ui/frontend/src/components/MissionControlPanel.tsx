@@ -74,9 +74,8 @@ function LifecycleRow({ item }: { item: LifecycleItem }) {
 /**
  * Mission Control — the at-a-glance project status surface. The default view
  * answers, in plain engineering language: where the project is (status line),
- * what is done vs missing (lifecycle checklist), and the one recommended next
- * action. The full evidence catalogue (package passport, trust badges, raw
- * checks, workflow, file references) is preserved under "Advanced details" so
+ * what is blocked and the recommended next action. The full lifecycle
+ * checklist and evidence catalogue are under "Advanced details" so
  * traceability is intact but not dominant.
  */
 export function MissionControlPanel({
@@ -89,6 +88,7 @@ export function MissionControlPanel({
   const [detailOpen, setDetailOpen] = useState(false);
   const detailCount = model.cards.length + model.workflowSteps.length;
   const action = model.primaryAction;
+  const blockers = model.lifecycle.filter((item) => item.status === "blocked");
 
   return (
     <section className="mission-control-card" aria-label="Project status">
@@ -107,11 +107,13 @@ export function MissionControlPanel({
 
       <p className="mission-headline-line">{model.headline}</p>
 
-      <ul className="mission-lifecycle" aria-label="Project lifecycle checklist">
-        {model.lifecycle.map((item) => (
-          <LifecycleRow key={item.key} item={item} />
-        ))}
-      </ul>
+      {blockers.length > 0 && (
+        <ul className="mission-lifecycle" aria-label="Project lifecycle checklist">
+          {blockers.map((item) => (
+            <LifecycleRow key={item.key} item={item} />
+          ))}
+        </ul>
+      )}
 
       <div className="mission-action">
         <div className="mission-action-text">
@@ -191,6 +193,11 @@ export function MissionControlPanel({
 
       {detailOpen ? (
         <div className="mission-detail">
+          <ul className="mission-lifecycle" aria-label="Project lifecycle details">
+            {model.lifecycle.filter((item) => item.status !== "blocked").map((item) => (
+              <LifecycleRow key={item.key} item={item} />
+            ))}
+          </ul>
           <div className="mission-package">
             <div>
               <span>.aieng evidence package</span>

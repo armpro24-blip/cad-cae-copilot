@@ -6,15 +6,13 @@
 
 ### 让 AI 改零件，也让它拿出验证结果。
 
-给出安装条件、载荷和位移上限。看 AI 如何重画抓手承载板，再用两套网格复核设计。
+**[打开抓手交互演示](https://armpro24-blip.github.io/cad-cae-copilot/)** · 无需安装或登录
 
-<a href="scripts/bench/agent_ab/step_handover/robot_plate/README.md">
+<a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/gripper/carrier.gif" width="100%" alt="四吸盘抓手承载板由 698 克减到 399 克。600 牛顿偏载下，加密网格的峰值位移为 0.0843 毫米，低于 0.10 毫米上限。"/>
 </a>
 
-**[下载已求解的抓手工程](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng)** · [查看载荷与位移云图](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
-
-[启动工作台](#从源码运行) → **New project** → 选择 `carrier.aieng` → **Import**。无需求解器或 AI 会话。
+[下载已求解的工程](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng) · [复核仿真结果](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
 
 [快速开始](#快速开始) · [安装](INSTALL.md) · [连接 AI 助手](aieng-ui/backend/MCP_SETUP.md) · [English](README.md)
 
