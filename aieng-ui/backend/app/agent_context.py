@@ -115,6 +115,7 @@ def build_agent_context(
             diagnostics=diagnostics,
         )
         raw_members = fallback.get("members", []) if isinstance(fallback, dict) else []
+        impact = _edit_impact_block(package_path if package_exists else None, package_reader=reader)
 
         context = {
             "schema_version": SCHEMA_VERSION,
@@ -134,8 +135,8 @@ def build_agent_context(
             "cad": cad,
             "brep_graph": _brep_graph_block(package_path if package_exists else None, package_reader=reader),
             "assembly": _assembly_block(package_path if package_exists else None, package_reader=reader),
-            "edit_impact": _edit_impact_block(package_path if package_exists else None, package_reader=reader),
-            "cae": _cae_block(fallback, cae_summaries),
+            "edit_impact": impact,
+            "cae": _cae_block(fallback, cae_summaries, impact),
             "design_targets": _design_targets_block(design_targets),
             "computed_metrics": _computed_metrics_block(computed_metrics),
             "target_comparison": _target_comparison_block(comparison),
@@ -159,7 +160,6 @@ def build_agent_context(
                 f"assembly connection '{conn.get('connection_id')}' is geometrically invalid "
                 f"({', '.join(conn.get('reasons') or [])}) and is NOT solver-enabled."
             )
-        impact = context["edit_impact"]
         if impact.get("stale"):
             names = ", ".join(impact.get("affected_artifacts") or []) or "downstream evidence"
             context["warnings"].append(
@@ -478,13 +478,35 @@ def _project_block(project: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _current_solve_completed(summary: dict[str, Any], impact: dict[str, Any]) -> bool:
+    # A historical success can coexist with a newer failed run or a geometry edit.
+    run_id = impact.get("validated_by_run_id")
+    revision = impact.get("geometry_revision")
+    if not run_id or impact.get("stale") or revision is None or revision != impact.get("last_validated_geometry_revision"):
+        return False
+    if (summary.get("status") or {}).get("latest_run_id") != run_id:
+        return False
+    return any(
+        run.get("run_id") == run_id and run.get("state") == "completed"
+        and run.get("solved") is True and not run.get("errors")
+        for run in summary.get("runs") or []
+    )
+
+
 def _cae_block(
     fallback: dict[str, Any] | None,
     summaries: dict[str, Any],
+    impact: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cae = fallback.get("cae") if isinstance(fallback, dict) else None
     if not isinstance(cae, dict):
         cae = {}
+    # validation/status.yaml is a conversion snapshot, not updated by solver runs.
+    solver_status = cae.get("solver_status") or {}
+    if solver_status.get("solver_execution") == "not_run" and _current_solve_completed(
+        summaries.get("simulation_run") or {}, impact or {},
+    ):
+        solver_status = {**solver_status, "solver_execution": "completed"}
     block = {
         "present": bool(cae.get("present")),
         "materials": cae.get("materials") or [],
@@ -506,7 +528,7 @@ def _cae_block(
         "parsed_metric_names": cae.get("parsed_metric_names") or [],
         "evidence_index_shape": cae.get("evidence_index_shape"),
         "available_fields": cae.get("available_fields") or [],
-        "solver_status": cae.get("solver_status") or {},
+        "solver_status": solver_status,
         "mapping": cae.get("mapping"),
         "artifact_detection": summaries.get("artifact_detection"),
         "preprocessing_summary": _compact_summary(summaries.get("preprocessing")),

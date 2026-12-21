@@ -20,6 +20,7 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.app_factory import create_app
@@ -39,7 +40,9 @@ def _make_settings(tmp_path: Path) -> Settings:
     )
 
 
-def _project_with_status(tmp_path: Path, status: dict | None) -> tuple[TestClient, str]:
+def _project_with_status(
+    tmp_path: Path, status: dict | None, *, runs: tuple[dict, ...] = (),
+) -> tuple[TestClient, str]:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))
     from app.main import default_project, project_dir, save_project
@@ -52,6 +55,12 @@ def _project_with_status(tmp_path: Path, status: dict | None) -> tuple[TestClien
     pkg.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(pkg, "w") as zf:
         zf.writestr("manifest.json", json.dumps({"model_id": "edit-impact-test"}))
+        zf.writestr(
+            "validation/status.yaml",
+            "solver_mesh_status: {solver_execution: not_run, stress_validation: not_validated}",
+        )
+        for run in runs:
+            zf.writestr(f"simulation/runs/{run['run_id']}/solver_run.json", json.dumps(run))
         if status is not None:
             zf.writestr("state/revalidation_status.json", json.dumps(status))
     return client, project["id"]
@@ -86,6 +95,28 @@ _CLEAN = {
     "validated_by_run_id": "run_007",
     "affected_artifacts": [],
 }
+
+
+_SOLVED = {"run_id": "run_007", "state": "completed", "solved": True}
+
+
+@pytest.mark.parametrize(("status", "runs", "expected"), [
+    (_CLEAN, (_SOLVED,), "completed"),
+    (_STALE, (_SOLVED,), "not_run"),
+    ({**_CLEAN, "current_geometry_revision": 3}, (_SOLVED,), "not_run"),
+    (_CLEAN, (_SOLVED, {"run_id": "run_008", "state": "failed", "solved": False}), "not_run"),
+    (_CLEAN, ({**_SOLVED, "solved": False},), "not_run"),
+    (_CLEAN, (), "not_run"),
+    (None, (_SOLVED,), "not_run"),
+])
+def test_solver_execution_requires_current_success(
+    tmp_path: Path, status: dict | None, runs: tuple[dict, ...], expected: str,
+) -> None:
+    client, pid = _project_with_status(tmp_path, status, runs=runs)
+    assert _context(client, pid)["cae"]["solver_status"] == {
+        "solver_execution": expected,
+        "stress_validation": "not_validated",
+    }
 
 
 def test_stale_evidence_is_reported_with_its_artifacts(tmp_path: Path) -> None:
