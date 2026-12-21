@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_PROJECT_COMMAND,
   resolveOnboarding,
-  STARTER_STEPS,
 } from "./onboarding";
 
 describe("resolveOnboarding", () => {
@@ -52,14 +51,6 @@ describe("resolveOnboarding", () => {
   });
 });
 
-describe("onboarding content", () => {
-  it("offers a copy-able starter command on the first step and for empty projects", () => {
-    expect(STARTER_STEPS[0]?.command).toBeTruthy();
-    expect(EMPTY_PROJECT_COMMAND).toContain("/build");
-    // every step has a title + detail; commands are optional
-    for (const step of STARTER_STEPS) {
-      expect(step.title.length).toBeGreaterThan(0);
-      expect(step.detail.length).toBeGreaterThan(0);
-    }
-  });
+it("provides a build command for an empty project", () => {
+  expect(EMPTY_PROJECT_COMMAND).toContain("/build");
 });

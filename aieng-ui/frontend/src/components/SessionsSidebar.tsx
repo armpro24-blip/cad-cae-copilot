@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronsLeft, ChevronsRight, Folder, Plus, Trash2 } from "lucide-react";
 
 import { api } from "../api";
@@ -14,8 +14,7 @@ type SessionsSidebarProps = {
   projectName: string;
   onProjectNameChange(value: string): void;
   busy: boolean;
-  selectedFile: File | null;
-  onSelectedFileChange(file: File | null): void;
+  importControls: ReactNode;
   selectedId: string | null;
   selectedProject: ProjectRecord | null;
   projects: ProjectRecord[];
@@ -23,7 +22,6 @@ type SessionsSidebarProps = {
   runBusyTask(task: () => Promise<void>): Promise<void>;
   refreshProjects(nextSelectedId?: string | null): Promise<void>;
   setNotice(notice: Notice | null): void;
-  runWorkbenchImportFlow(): Promise<void>;
 };
 
 export function SessionsSidebar({
@@ -33,15 +31,13 @@ export function SessionsSidebar({
   projectName,
   onProjectNameChange,
   busy,
-  selectedFile,
-  onSelectedFileChange,
+  importControls,
   selectedId,
   selectedProject,
   projects,
   runBusyTask,
   refreshProjects,
   setNotice,
-  runWorkbenchImportFlow,
 }: SessionsSidebarProps) {
   const [confirmDialog, setConfirmDialog] = useState<{
     open: boolean;
@@ -115,12 +111,6 @@ export function SessionsSidebar({
       </div>
 
       <div className="sessions-list">
-        {projects.length === 0 ? (
-          <p className="sessions-empty-hint">
-            No projects yet. Import a STEP file below, or ask your agent to build
-            one — e.g. <code>/build a 80×60×8 mm bracket</code>.
-          </p>
-        ) : null}
         {projects.map((project) => {
           const statusInfo = project.id === selectedId && reviewIncomplete
             ? { label: "Review incomplete", tone: "error" }
@@ -171,24 +161,7 @@ export function SessionsSidebar({
         })}
       </div>
 
-      <div className="sessions-import">
-        <label className="sessions-dropzone"
-        >
-          <input
-            type="file"
-            accept=".step,.stp,.aieng"
-            onChange={(event) => onSelectedFileChange(event.target.files?.[0] ?? null)}
-          />
-          <span>{selectedFile ? selectedFile.name : "Drop or click to import STEP or .aieng"}</span>
-        </label>
-        <button
-          className="sessions-import-btn"
-          disabled={busy || !selectedFile}
-          onClick={() => void runWorkbenchImportFlow()}
-        >
-          Import
-        </button>
-      </div>
+      {importControls}
 
       {confirmDialog ? (
         <ConfirmDialog

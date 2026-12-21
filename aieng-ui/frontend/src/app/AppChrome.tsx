@@ -7,6 +7,8 @@ import { PointerProvider } from "../components/PointerText";
 import { PendingApprovals } from "../components/PendingApprovals";
 import { ProjectTimelinePanel } from "../components/ProjectTimelinePanel";
 import { SessionsSidebar } from "../components/SessionsSidebar";
+import { resolveOnboarding } from "./onboarding";
+import { OnboardingGuide } from "../components/OnboardingGuide";
 import { ViewerPane } from "../components/ViewerPane";
 import { CommandReference } from "../components/CommandReference";
 import { MaterialLibraryPanel } from "../components/MaterialLibraryPanel";
@@ -62,6 +64,36 @@ export function AppChrome({ app }: AppChromeProps) {
       "*",
     );
   }, [embed, app.pickedFaces]);
+
+  const guide = resolveOnboarding({
+    hasProjects: app.projects.length > 0,
+    hasViewerAsset: Boolean(app.effectiveViewerUrl || app.designReview || app.activeFieldDescriptor),
+    selectedProjectName: app.selectedProject?.name,
+    welcomeDismissed,
+  });
+  const importControls = !embed && (
+    <div className="sessions-import">
+      <label className="sessions-dropzone">
+        <input
+          type="file"
+          accept=".step,.stp,.aieng"
+          disabled={app.busy}
+          onChange={(event) => app.setSelectedFile(event.target.files?.[0] ?? null)}
+        />
+        <span>{app.selectedFile?.name ?? "Choose a STEP or .aieng file"}</span>
+      </label>
+      {app.selectedFile && (
+        <button
+          type="button"
+          className="sessions-import-btn"
+          disabled={app.busy}
+          onClick={() => void app.runWorkbenchImportFlow()}
+        >
+          Import model
+        </button>
+      )}
+    </div>
+  );
 
   const mainClass = embed
     ? "app-main embed-main"
@@ -172,77 +204,59 @@ export function AppChrome({ app }: AppChromeProps) {
               <span className="app-logo">AIENG</span>
               <span className="app-topbar-divider" />
               <span className="app-topbar-project">{app.selectedProject?.name || "Workbench"}</span>
-              <span className="app-topbar-mcp">Live CAD/CAE workbench + MCP server</span>
-              <div className="app-topbar-context" aria-label="Workbench project status">
-                {app.designReview ? (
-                  <span className={`app-topbar-chip app-topbar-chip-${app.designReview.status === "ready" ? "ready" : "blocked"}`}>
-                    <span>Review</span>
-                    <strong>{app.designReview.status === "ready" ? "saved" : "incomplete"}</strong>
+              {(app.selectedId || projectApprovals.length > 0) && (
+                <div className="app-topbar-context" aria-label="Workbench project status">
+                  {app.designReview ? (
+                    <span className={`app-topbar-chip app-topbar-chip-${app.designReview.status === "ready" ? "ready" : "blocked"}`}>
+                      <span>Review</span>
+                      <strong>{app.designReview.status === "ready" ? "saved" : "incomplete"}</strong>
+                    </span>
+                  ) : (
+                    <span className={`app-topbar-chip app-topbar-chip-${missionControl.packageStatus}`}>
+                      <span>Package</span>
+                      <strong>{missionControl.packageStatus}</strong>
+                    </span>
+                  )}
+                  <span className={projectApprovals.length ? "app-topbar-chip app-topbar-chip-blocked" : "app-topbar-chip app-topbar-chip-ready"}>
+                    <span>Approvals</span>
+                    <strong>{projectApprovals.length ? `${projectApprovals.length} waiting` : "clear"}</strong>
                   </span>
-                ) : (
-                  <span className={`app-topbar-chip app-topbar-chip-${missionControl.packageStatus}`}>
-                    <span>Package</span>
-                    <strong>{missionControl.packageStatus}</strong>
-                  </span>
-                )}
-                <span className={projectApprovals.length ? "app-topbar-chip app-topbar-chip-blocked" : "app-topbar-chip app-topbar-chip-ready"}>
-                  <span>Approvals</span>
-                  <strong>{projectApprovals.length ? `${projectApprovals.length} waiting` : "clear"}</strong>
-                </span>
-                {/* The "Next action" lives in the inspector's Recommended next
-                    step (with its actual button) — the single source of truth.
-                    A duplicate topbar chip restated it verbatim, so it's gone;
-                    Package + Approvals stay as a compact global glance. */}
-              </div>
+                </div>
+              )}
             </div>
             <div className="app-topbar-actions">
               <button
                 type="button"
-                className={libraryTab === "materials" ? "app-topbar-btn active" : "app-topbar-btn"}
-                onClick={() => setLibraryTab((t) => (t === "materials" ? null : "materials"))}
-                title="Materials"
+                className={libraryTab ? "app-topbar-btn active" : "app-topbar-btn"}
+                onClick={() => setLibraryTab((tab) => tab ? null : "materials")}
+                aria-expanded={Boolean(libraryTab)}
+                title="Materials, standard parts and BOM"
               >
                 <Database className="h-4 w-4" />
-                <span className="app-topbar-btn-label">Materials</span>
+                <span className="app-topbar-btn-label">Library</span>
               </button>
-              <button
-                type="button"
-                className={libraryTab === "standards" ? "app-topbar-btn active" : "app-topbar-btn"}
-                onClick={() => setLibraryTab((t) => (t === "standards" ? null : "standards"))}
-                title="Standard Parts"
-              >
-                <Puzzle className="h-4 w-4" />
-                <span className="app-topbar-btn-label">Parts</span>
-              </button>
-              <button
-                type="button"
-                className={libraryTab === "bom" ? "app-topbar-btn active" : "app-topbar-btn"}
-                onClick={() => setLibraryTab((t) => (t === "bom" ? null : "bom"))}
-                title="Bill of materials"
-              >
-                <List className="h-4 w-4" />
-                <span className="app-topbar-btn-label">BOM</span>
-              </button>
-              <button
-                type="button"
-                className="app-topbar-btn"
-                onClick={openEngineeringReport}
-                disabled={!reportUrl}
-                title="Report — a human-readable engineering summary of the results (opens in a new tab)"
-              >
-                <FileText className="h-4 w-4" />
-                <span className="app-topbar-btn-label">Report</span>
-              </button>
-              <button
-                type="button"
-                className="app-topbar-btn"
-                onClick={() => void exportReviewSupportPacket()}
-                disabled={!app.selectedId || reviewPacketExporting}
-                title="Evidence packet — the raw traceability artifacts (review markdown + manifest) behind the report"
-              >
-                <Download className="h-4 w-4" />
-                <span className="app-topbar-btn-label">{reviewPacketExporting ? "Exporting" : "Packet"}</span>
-              </button>
+              {app.selectedId && <>
+                <button
+                  type="button"
+                  className="app-topbar-btn"
+                  onClick={openEngineeringReport}
+                  disabled={!reportUrl}
+                  title="Report — a human-readable engineering summary of the results (opens in a new tab)"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span className="app-topbar-btn-label">Report</span>
+                </button>
+                <button
+                  type="button"
+                  className="app-topbar-btn"
+                  onClick={() => void exportReviewSupportPacket()}
+                  disabled={!app.selectedId || reviewPacketExporting}
+                  title="Evidence packet — the raw traceability artifacts (review markdown + manifest) behind the report"
+                >
+                  <Download className="h-4 w-4" />
+                  <span className="app-topbar-btn-label">{reviewPacketExporting ? "Exporting" : "Packet"}</span>
+                </button>
+              </>}
               <button
                 type="button"
                 className={commandRefOpen ? "app-topbar-btn active" : "app-topbar-btn"}
@@ -274,8 +288,7 @@ export function AppChrome({ app }: AppChromeProps) {
               projectName={app.projectName}
               onProjectNameChange={app.setProjectName}
               busy={app.busy}
-              selectedFile={app.selectedFile}
-              onSelectedFileChange={app.setSelectedFile}
+              importControls={guide.kind === "none" && importControls}
               selectedId={app.selectedId}
               selectedProject={app.selectedProject}
               projects={app.projects}
@@ -283,7 +296,6 @@ export function AppChrome({ app }: AppChromeProps) {
               runBusyTask={app.runBusyTask}
               refreshProjects={app.refreshProjects}
               setNotice={app.setNotice}
-              runWorkbenchImportFlow={app.runWorkbenchImportFlow}
             />
           )}
 
@@ -314,9 +326,11 @@ export function AppChrome({ app }: AppChromeProps) {
             highlightedFaceIds={app.highlightedFaceIds}
             brepSnapshot={app.brepSnapshot}
             onClearHighlightedFaces={app.clearHighlightedFaces}
-            hasProjects={app.projects.length > 0}
-            welcomeDismissed={welcomeDismissed}
-            onDismissWelcome={() => setWelcomeDismissed(true)}
+            onboarding={guide.kind !== "none" && (
+              <OnboardingGuide guide={guide} onDismissWelcome={() => setWelcomeDismissed(true)}>
+                {importControls}
+              </OnboardingGuide>
+            )}
           />
 
           <PendingApprovals
@@ -329,15 +343,6 @@ export function AppChrome({ app }: AppChromeProps) {
 
           {!embed && <CommandReference open={commandRefOpen} onClose={() => setCommandRefOpen(false)} />}
 
-          {/*
-            Inspector rail (#396): these data-driven panels used to render as
-            in-flow children of the `.app-main` grid with no column assignment —
-            grid orphans that auto-flowed into clipped extra rows when they had
-            data. Wrapping them in one absolutely-positioned, scrollable,
-            click-through rail gives them a predictable home and takes them out
-            of the grid flow. Each panel still self-hides when empty, so the rail
-            is invisible (and does not block the viewer) in the common case.
-          */}
           {!app.designReview && <aside className="workspace-inspector" aria-label="Project inspector">
             {!embed && app.selectedProject && (
               <MissionControlPanel

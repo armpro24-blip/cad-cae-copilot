@@ -10099,12 +10099,6 @@ textarea:focus,
   white-space: nowrap;
 }
 
-.app-topbar-mcp {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-
 .app-topbar-context {
   display: flex;
   align-items: center;
@@ -10282,9 +10276,6 @@ textarea:focus,
     max-width: min(180px, 35vw);
     font-size: 12px;
   }
-  .app-topbar-mcp {
-    display: none;
-  }
   .app-topbar-actions {
     gap: 4px;
   }
@@ -10305,57 +10296,7 @@ textarea:focus,
   min-height: 0;
 }
 
-.app-main.sidebar-collapsed {
-  grid-template-columns: 56px 1fr;
-}
-
-.app-main.library-open {
-  grid-template-columns: 240px 1fr 380px;
-}
-
-.app-main.sidebar-collapsed.library-open {
-  grid-template-columns: 56px 1fr 380px;
-}
-
-@media (max-width: 1280px) {
-  .app-main {
-    grid-template-columns: 200px 1fr;
-  }
-
-  .app-main.sidebar-collapsed {
-    grid-template-columns: 56px 1fr;
-  }
-
-  .app-main.library-open {
-    grid-template-columns: 200px 1fr 340px;
-  }
-
-  .app-main.sidebar-collapsed.library-open {
-    grid-template-columns: 56px 1fr 340px;
-  }
-}
-
 @media (max-width: 1024px) {
-  .app-main {
-    grid-template-columns: 0 1fr;
-  }
-
-  .app-main.sidebar-collapsed {
-    grid-template-columns: 0 1fr;
-  }
-
-  .app-main.library-open {
-    grid-template-columns: 0 1fr 320px;
-  }
-
-  .app-main.sidebar-collapsed.library-open {
-    grid-template-columns: 0 1fr 320px;
-  }
-
-  .sessions-sidebar {
-    display: none;
-  }
-
   .library-pane {
     padding: 10px;
     gap: 10px;
@@ -10730,23 +10671,6 @@ textarea:focus,
   color: var(--text-primary);
 }
 
-/* First-run guidance when no projects exist yet. */
-.sessions-empty-hint {
-  margin: 4px 6px;
-  padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-  border: 1px dashed var(--border-medium);
-  border-radius: var(--radius-sm);
-  background: var(--surface-nested);
-}
-.sessions-empty-hint code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--accent-strong);
-}
-
 .sessions-thread-panel {
   display: flex;
   min-height: 128px;
@@ -10858,28 +10782,31 @@ textarea:focus,
   border-top: 1px solid var(--border-subtle);
 }
 
+/* Let the native file input handle keyboard selection and drops. */
 .sessions-dropzone {
-  display: block;
+  position: relative;
   padding: 10px;
   border-radius: var(--radius-sm);
   border: 1px dashed var(--border-medium);
-  background: transparent;
-  cursor: pointer;
   text-align: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
-.sessions-dropzone:hover {
-  border-color: var(--text-secondary);
+.sessions-dropzone:hover,
+.sessions-dropzone:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .sessions-dropzone input {
-  display: none;
-}
-
-.sessions-dropzone span {
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.4;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .sessions-import-btn {
@@ -11791,66 +11718,9 @@ textarea:focus,
   padding: 12px 16px;
 }
 
-/* ── Responsive ── */
-@media (max-width: 1280px) {
-  .app-main {
-    grid-template-columns: 200px 1fr;
-  }
-
-  .app-main.sidebar-collapsed {
-    grid-template-columns: 56px 1fr;
-  }
-
-  .app-main.library-open {
-    grid-template-columns: 200px 1fr 340px;
-  }
-
-  .app-main.sidebar-collapsed.library-open {
-    grid-template-columns: 56px 1fr 340px;
-  }
-}
-
 @media (max-width: 1180px) {
   .app-topbar-context {
     display: none;
-  }
-}
-
-@media (max-width: 1024px) {
-  .app-main {
-    grid-template-columns: 0 1fr;
-  }
-
-  .app-main.sidebar-collapsed {
-    grid-template-columns: 0 1fr;
-  }
-
-  .app-main.library-open {
-    grid-template-columns: 0 1fr 320px;
-  }
-
-  .app-main.sidebar-collapsed.library-open {
-    grid-template-columns: 0 1fr 320px;
-  }
-
-  .sessions-sidebar {
-    display: none;
-  }
-}
-
-@media (max-width: 768px) {
-  .app-main,
-  .app-main.sidebar-collapsed,
-  .app-main.library-open,
-  .app-main.sidebar-collapsed.library-open {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto;
-    overflow: visible;
-    min-height: 100dvh;
-  }
-
-  .viewer-pane {
-    min-height: 100%;
   }
 }
 
@@ -12049,6 +11919,8 @@ textarea:focus,
 /* Mission Control */
 .mission-control-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 12px;
   /* No own margin — the primary status card fills the rail width and aligns
      with the collapsible panels below; the rail's gap handles vertical spacing.
@@ -12105,7 +11977,7 @@ textarea:focus,
 .mission-control-title span,
 .mission-package span,
 .mission-headline span,
-.mission-action span,
+.mission-action-hint,
 .mission-notes span {
   color: var(--text-secondary);
   font-size: 11px;
@@ -12271,6 +12143,9 @@ textarea:focus,
 .mission-detail-toggle svg.is-open {
   transform: rotate(180deg);
 }
+.mission-detail-toggle span {
+  white-space: nowrap;
+}
 .mission-detail-toggle em {
   margin-left: auto;
   color: var(--text-tertiary);
@@ -12286,6 +12161,7 @@ textarea:focus,
 }
 .mission-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .mission-detail-toggle:focus-visible {
@@ -13149,60 +13025,100 @@ textarea:focus,
 }
 
 /* ── Onboarding / empty-state guidance (#395) ─────────────────────────────── */
-.onboarding-overlay{
-  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-  padding:24px; pointer-events:none; z-index:6;
+.onboarding-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: 16px;
+  pointer-events: none;
+  z-index: 6;
 }
-.onboarding-card{
-  --ob-accent:var(--accent); --ob-surface:var(--bg-elevated); --ob-elevated:var(--bg-hover);
-  --ob-line:var(--border-medium); --ob-t1:var(--text-primary); --ob-t2:var(--text-secondary); --ob-t3:var(--text-tertiary);
-  pointer-events:auto; max-width:520px; width:100%;
-  background:linear-gradient(180deg,var(--accent-soft),transparent 62%), var(--ob-surface);
-  border:1px solid var(--ob-line); border-radius:var(--radius-xl);
-  padding:24px 26px; color:var(--ob-t1);
-  box-shadow:var(--shadow-panel); backdrop-filter:blur(10px);
+
+.onboarding-card {
+  pointer-events: auto;
+  width: min(100%, 400px);
+  max-height: 100%;
+  overflow: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-xl);
+  padding: 22px;
+  color: var(--text-primary);
+  box-shadow: var(--shadow-panel);
 }
-.onboarding-card--compact{max-width:460px}
-.onboarding-head{display:flex; align-items:center; gap:10px; margin-bottom:10px}
-.onboarding-spark{color:var(--ob-accent); flex:none}
-.onboarding-head h2{margin:0; font-size:18px; font-weight:640; letter-spacing:-.01em; line-height:1.2}
-.onboarding-project{color:var(--ob-accent)}
-.onboarding-lede{margin:0 0 16px; color:var(--ob-t2); font-size:14px; line-height:1.5}
-.onboarding-steps{list-style:none; margin:0 0 18px; padding:0; display:grid; gap:14px}
-.onboarding-steps li{display:grid; grid-template-columns:auto 1fr; gap:12px; align-items:start}
-.onboarding-step-num{
-  width:24px; height:24px; border-radius:50%; display:grid; place-items:center;
-  font-size:12px; font-weight:700; color:#06121c; background:var(--ob-accent); margin-top:1px;
+
+.onboarding-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.onboarding-step-body{display:flex; flex-direction:column; gap:3px; min-width:0}
-.onboarding-step-body strong{font-size:14px; font-weight:600}
-.onboarding-step-body span{color:var(--ob-t2); font-size:13px; line-height:1.45}
-.onboarding-cmd{
-  margin-top:6px; display:inline-flex; align-items:center; gap:10px; justify-content:space-between;
-  width:100%; text-align:left; cursor:pointer;
-  background:var(--ob-elevated); border:1px solid var(--ob-line); border-radius:10px;
-  padding:8px 10px; color:var(--ob-t1); font:inherit;
+
+.onboarding-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  overflow-wrap: anywhere;
 }
-.onboarding-cmd:hover{border-color:var(--accent); background:var(--bg-hover)}
-.onboarding-cmd code{
-  font-family:ui-monospace,"Cascadia Code",Consolas,monospace; font-size:12.5px;
-  color:var(--ob-t1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+
+.onboarding-card .sessions-import {
+  border: 0;
+  padding: 18px 0;
 }
-.onboarding-cmd-icon{
-  flex:none; display:inline-flex; align-items:center; gap:5px;
-  font-size:11.5px; color:var(--ob-accent); font-family:ui-monospace,monospace;
+
+.onboarding-card .sessions-dropzone,
+.onboarding-card .sessions-import-btn {
+  color: var(--btn-primary-fg);
+  background: var(--btn-primary-bg);
+  border: none;
+  font-weight: 600;
 }
-.onboarding-alt{margin:12px 0 0; color:var(--ob-t2); font-size:12.5px; display:flex; align-items:center; gap:6px}
-.onboarding-alt svg{opacity:.8}
-.onboarding-agent-hint{margin:0; color:var(--ob-t3); font-size:12px; font-family:ui-monospace,monospace}
-.onboarding-foot{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:4px}
-.onboarding-dismiss{
-  cursor:pointer; background:var(--btn-primary-bg); color:var(--btn-primary-fg); border:0; border-radius:9px;
-  padding:8px 18px; font-size:13px; font-weight:650; white-space:nowrap; align-self:center;
-  transition:background .14s ease;
+
+.onboarding-card .sessions-dropzone:has(+ button) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
-.onboarding-dismiss:hover{background:var(--btn-primary-bg-hover)}
-.onboarding-cmd:focus-visible,.onboarding-dismiss:focus-visible{outline:2px solid var(--ob-accent); outline-offset:2px}
+
+.onboarding-card details {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.onboarding-card summary {
+  cursor: pointer;
+}
+
+.onboarding-cmd {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  color: var(--text-primary);
+}
+
+.onboarding-cmd code {
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.onboarding-cmd-icon {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+}
+
+.viewer-canvas-shell:has(.onboarding-card) .viewer-overlay.state-idle,
+.viewer-pane:has(.onboarding-card):not(:has(.workflow-stepper)) .viewer-header {
+  display: none;
+}
 
 /* Workflow stepper (#397) — Model → Setup → Solve → Results progress strip.
    Scoped --ws-* tokens, blue-cyan accent matching the onboarding guide. */
@@ -13763,13 +13679,6 @@ textarea:focus,
     min-width: 260px;
     max-width: min(300px, 85vw);
   }
-  /* When the library drawer is also a fixed bottom sheet it would cover the
-     inspector (z-index 40 vs 35). Shift the inspector above the drawer so both
-     remain reachable; the viewer still occupies the remaining top band. */
-  .app-main.library-open .workspace-inspector {
-    bottom: 45vh;
-    max-height: calc(55vh - 16px);
-  }
 }
 
 @media (max-width: 480px) {
@@ -13880,26 +13789,6 @@ textarea:focus,
   gap: 8px;
 }
 
-/* When the library drawer occupies the right grid column, float the inspector
-   rail to the LEFT of it so the two right-side surfaces never overlap. On very
-   narrow viewports there isn't room for both, so the rail becomes a bottom sheet
-   that shares the viewport with the library drawer rather than fighting for the
-   same horizontal band. */
-.app-main.library-open .workspace-inspector {
-  right: calc(380px + 16px);
-}
-@media (max-width: 1280px) {
-  .app-main.library-open .workspace-inspector {
-    right: calc(340px + 16px);
-  }
-}
-@media (max-width: 1024px) {
-  .app-main.library-open .workspace-inspector {
-    right: 0;
-    display: flex;
-  }
-}
-
 /* Keep the 3D viewer (the product's hero) from being crowded out by a tall
    header (#401). On narrow/short viewports the workflow stepper + results hero
    can wrap tall enough to starve the flex:1 stage below it; cap the header and
@@ -13911,28 +13800,97 @@ textarea:focus,
   overflow-x: hidden;
 }
 
-/* Name the inspector rail so it reads as a deliberate surface (#396). The
-   `:not(:empty)` guard means the label only appears when at least one panel has
-   rendered (each self-hides when empty), so the empty rail stays invisible and
-   click-through. ::before is generated content, not a child, so it doesn't
-   affect the :empty check. */
-.workspace-inspector:not(:empty)::before {
-  content: "Inspector";
-  align-self: flex-end;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--glass-muted, #9ca8b7);
-  background: rgba(13, 18, 27, 0.92);
-  border: 1px solid var(--glass-line, rgba(180, 196, 218, 0.16));
-  border-radius: 999px;
-  padding: 3px 10px;
-  pointer-events: none;
+/* Give the inspector its own track so it cannot cover model controls. */
+.workspace-inspector:empty {
+  display: none;
 }
 
-@media (max-width: 1024px) {
-  .workspace-inspector:not(:empty)::before {
+.app-main:not(.embed-main) .workspace-inspector:not(:empty) {
+  position: static;
+  width: clamp(300px, 24vw, 380px);
+  max-height: none;
+  padding: 16px 12px 16px 0;
+  flex-direction: column;
+  overflow: auto;
+  pointer-events: auto;
+  background: none;
+  border: 0;
+}
+.app-main:not(.embed-main) .workspace-inspector > * {
+  margin-top: 0;
+  min-width: 0;
+  max-width: none;
+  flex: none;
+}
+
+@media (max-width: 768px) {
+  .app-main:not(.embed-main) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: max-content max-content max-content;
+    min-height: 0;
+    overflow: auto;
+  }
+  .app-main:not(.embed-main) .viewer-header {
+    display: block;
+    flex: none;
+    max-height: none;
+  }
+  .app-main:not(.embed-main) .viewer-stage-shell {
+    min-height: 320px;
+  }
+  .app-main:not(.embed-main) .viewer-pane {
+    grid-row: 1;
+    min-height: max(480px, 68dvh);
+  }
+  .app-main:not(.embed-main) .workspace-inspector:not(:empty) {
+    grid-row: 2;
+    width: 100%;
+    padding: 8px 10px;
+  }
+  .app-main.library-open:not(.embed-main) {
+    padding-bottom: 45vh;
+  }
+  .sessions-sidebar {
+    grid-row: 3;
+  }
+  .sessions-list:empty {
     display: none;
+  }
+}
+
+@media (min-width: 769px) {
+  .app-main:not(.embed-main) {
+    --sidebar-width: clamp(190px, 17vw, 240px);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .app-main.sidebar-collapsed:not(.embed-main) {
+    --sidebar-width: 56px;
+  }
+  .app-main.library-open:not(.embed-main) {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto min(27vw, 380px);
+  }
+  .library-pane {
+    grid-column: 4;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1280px) {
+  .app-main.library-open:not(.embed-main) {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) 320px;
+  }
+  .library-pane {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .app-main.library-open:has(.workspace-inspector:not(:empty)) {
+    grid-template-rows: 1fr 1fr;
+  }
+  .app-main.library-open > :is(.sessions-sidebar, .viewer-pane) {
+    grid-row: 1 / -1;
+  }
+  .app-main.library-open .workspace-inspector:not(:empty) {
+    width: 100%;
+    grid-area: 2 / 3;
   }
 }

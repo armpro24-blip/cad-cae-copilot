@@ -71,18 +71,21 @@ function model(overrides: Partial<MissionControlModel> = {}): MissionControlMode
 }
 
 describe("MissionControlPanel", () => {
-  it("leads with a plain-language status and lifecycle checklist, advanced detail collapsed", () => {
-    render(<MissionControlPanel model={model()} />);
+  it("keeps blockers visible while deferring the full checklist to advanced details", () => {
+    const status = model();
+    status.lifecycle[1].status = "blocked";
+    render(<MissionControlPanel model={status} />);
 
-    // The at-a-glance answer is visible without expanding anything.
     expect(screen.getByText("Project status")).toBeTruthy();
     expect(screen.getByText("CAD evidence loaded; CAE setup not complete")).toBeTruthy();
-    expect(screen.getByText("Model")).toBeTruthy();
     expect(screen.getByText("Simulation setup")).toBeTruthy();
-    expect(screen.getByText(/A CAD model is available/)).toBeTruthy();
-    // The technical evidence catalogue stays behind Advanced details.
+    expect(screen.queryByText("Model")).toBeNull();
     expect(screen.queryByText(".aieng evidence package")).toBeNull();
     expect(screen.queryByText("Package passport")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Advanced details/i }));
+    expect(screen.getByText("Model")).toBeTruthy();
+    expect(screen.getByText(/A CAD model is available/)).toBeTruthy();
   });
 
   it("renders package identity, evidence cards, and claim boundary text under Advanced details", () => {
