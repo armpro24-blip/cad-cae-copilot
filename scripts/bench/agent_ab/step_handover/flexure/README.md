@@ -54,6 +54,24 @@ Analytic pure bending and uniform tension on curved elements checked the recover
 
 The earlier archive lacked displacements. Three serial solves reproduced the archived stress prints byte for byte in 13.11 seconds of level time. Surface analysis took 1.84 seconds including startup.
 
+## Does an independent mesh confirm the surface exceedance?
+
+Both shoulders again exceed 150 MPa. The [brick check](bricks.py) rebuilds the R13 profile from its dimensions, models both sides and uses symmetry at mid-thickness. The bonded base and 120 MPa tensile traction give a measured axial reaction of −4,800 N on the half model at every level. CalculiX 2.23 solves the same elastic law with structured quadratic bricks (C3D20R).
+
+For each shoulder face, trilinear extrapolation from eight integration points gives six stress components at each corner. The von Mises norm of this bilinear face field reaches its maximum at a corner by convexity along each coordinate. Adjacent elements retain separate traces.
+
+| Bricks | Through half thickness | Outer shoulder layer IP peak, both sides (MPa) | +x surface (MPa) | −x surface (MPa) | Traction magnitude at either peak (MPa) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,160 | 3 | 145.878 | 150.032 | 150.032 | 0.295 |
+| 5,440 | 5 | 147.631 | 150.236 | 150.236 | 0.114 |
+| 9,450 | 7 | 148.404 | 150.306 | 150.306 | 0.061 |
+
+Near the peak, thickness spacing fell from 0.667 to 0.286 mm and axial spacing from 0.583 to 0.250 mm. All grids share the winning location at y = 0, z = 20.498 mm. The mirrored meshes explain the matching sides. At each peak the lower adjacent trace rose from 149.993 to 150.304 MPa.
+
+The last peak change fell to 0.070 MPa from 0.204 MPa. This supports a small exceedance, but the finest tetrahedral and brick estimates differ by 0.46–0.61 MPa, more than the brick margin. Neither the increments nor the traction residuals bound the true error. Keep release on hold. The original integration-point screen and drift requirement remain unchanged.
+
+To reproduce the three solves, run `python /path/to/flexure/bricks.py` from empty scratch with NumPy and `ccx` on PATH. Run `python -m pytest -q /path/to/flexure/test_bricks.py` for the extrapolation controls.
+
 ## Earlier blind assessment
 
 A fresh reviewer recommended widening the waist and blending the shoulders from the [brief](brief.md), [STEP](spring.step) and [first workflow result](blind.json) after automated refinement stopped.
