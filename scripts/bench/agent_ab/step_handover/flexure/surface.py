@@ -1,0 +1,119 @@
+"""Recover unaveraged R13 face stresses from verified C3D10 nodal displacements."""
+import hashlib
+from itertools import combinations
+import json
+import math
+from pathlib import Path
+import sys
+
+import numpy as np
+from skfem import Basis, ElementTetP2, ElementVector, FacetBasis, MeshTet2
+from skfem.helpers import sym_grad
+from skfem.models.elasticity import lame_parameters, linear_stress
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "aieng/src"))
+from aieng.simulation.field_region_extractor import _extract_node_coords_from_frd
+from aieng.simulation.frd_result_extractor import parse_frd_steps
+from aieng.simulation.scoped_measurements import _printed_fields
+from aieng.simulation.surface_loads import parse_mesh
+
+
+def stress_tensor(basis, displacement, young, poisson):
+    """Return small-strain stress at the basis evaluation points, MPa."""
+    strain = sym_grad(basis.interpolate(displacement))
+    return linear_stress(*lame_parameters(young, poisson))(strain)
+
+
+def _shoulder(mesh, sign):
+    # R13 arcs run from the 32 mm base at z=12 to the tangent 22 mm web.
+    x, _, z = mesh.p
+    end = 12 + math.sqrt(105)
+    on = ((np.abs(np.hypot(sign*x - 24, z - end) - 13) < 1e-6)
+          & (z >= 12 - 1e-6) & (z <= end + 1e-6))
+    free = mesh.boundary_facets()
+    nodes = np.vstack([mesh.facets[:, free], mesh.dofs.edge_dofs[0, mesh.f2e[:, free]]])
+    selected = on[nodes].all(axis=0)
+    assert selected.any() and np.array_equal(np.unique(nodes[:, selected]), np.flatnonzero(on))
+    return free[selected]
+
+
+def face_samples(mesh, facets, displacement, young, poisson, divisions):
+    """Evaluate every incident face separately, including edges and vertices."""
+    grid = np.array([(i, j) for i in range(divisions+1) for j in range(divisions+1-i)]).T / divisions
+    # Custom evaluation grid only. The weights are never used for integration.
+    fb = FacetBasis(mesh, ElementVector(ElementTetP2()), facets=facets,
+                    quadrature=(grid, np.ones(grid.shape[1])))
+    stress = stress_tensor(fb, displacement, young, poisson)
+    mean = np.trace(stress, axis1=0, axis2=1) / 3
+    dev = stress - np.eye(3)[:, :, None, None] * mean
+    mises = np.sqrt(1.5 * (dev**2).sum(axis=(0, 1)))
+    traction = np.linalg.norm(np.einsum("ijfq,jfq->ifq", stress, fb.normals), axis=0)
+    return fb.global_coordinates().transpose(1, 2, 0), mises, traction
+
+
+def _level(index, level, material):
+    deck = Path(f"{index}.inp").read_text()
+    assert level["deck_verified"] and hashlib.sha256(deck.encode()).hexdigest() == level["stress"]["deck_sha256"]
+    elastic = deck.split("*ELASTIC\n")
+    assert len(elastic) == 2 and tuple(map(float, elastic[1].splitlines()[0].split(","))) == material
+    nodes, elements, _ = parse_mesh(deck)
+    assert len(elements) == level["elements"] and all(kind == "C3D10" for _, kind, _ in elements)
+    ids = np.array(sorted(nodes))
+    coords = np.array([nodes[n] for n in ids])
+    conn = np.searchsorted(ids, [e[2] for e in elements]).T
+    mesh = MeshTet2(coords.T, conn)
+    # scikit-fem renumbers shared midside DOFs. Check the full curved map.
+    dofs = mesh.dofs.element_dofs
+    np.testing.assert_allclose(mesh.p[:, dofs], coords[conn].transpose(2, 0, 1), atol=1e-10, rtol=0)
+    frd = Path(f"{index}.frd")
+    printed_nodes = _extract_node_coords_from_frd(frd)
+    np.testing.assert_allclose([printed_nodes[n] for n in ids], coords, rtol=6e-6, atol=1e-9)
+    disp, = parse_frd_steps(frd)["DISP"]
+    assert disp["components"][:3] == ["D1", "D2", "D3"] and disp["step"]["value"] == 1
+    nodal = np.array([disp["node_data"][n][:3] for n in ids])
+    assert np.isfinite(nodal).all()
+    u = np.empty_like(mesh.p.T)
+    u[dofs] = nodal[conn]
+    np.testing.assert_array_equal(u[dofs], nodal[conn])
+    u = u.ravel()  # ElementVector interleaves D1,D2,D3.
+
+    # Check all six components at the four CCX integration points, in print order.
+    printed, points = _printed_fields(Path(f"{index}.dat").read_bytes(),
+                                      [e[0] for e in elements], coords[conn.T])
+    bary = np.eye(4) * math.sqrt(.2) + (1 - math.sqrt(.2)) / 4
+    basis = Basis(mesh, ElementVector(ElementTetP2()), quadrature=(bary[:, 1:].T, np.ones(4)))
+    stress = stress_tensor(basis, u, *material)
+    recovered = stress[[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]].reshape(6, -1).T
+    error = np.abs(recovered - printed)
+    row = dict(ip_count=len(printed), max_component_error_mpa=float(error.max()),
+               max_component_error_at_mm=points[error.argmax() // 6].tolist(),
+               rms_component_error_mpa=float(np.sqrt(np.mean(error**2))))
+    for side, sign in [("positive_x", 1), ("negative_x", -1)]:
+        facets = _shoulder(mesh, sign)
+        xyz, vm, traction = face_samples(mesh, facets, u, *material, divisions=8)
+        i, j = np.unravel_index(vm.argmax(), vm.shape)
+        traces = vm[np.linalg.norm(xyz - xyz[i, j], axis=2) < 1e-8]
+        local_error = error.reshape(-1, 4, 6)[mesh.f2t[0, facets]]
+        row[side] = dict(facets=len(facets), samples=vm.size, peak_mpa=float(vm[i, j]),
+                         max_ip_component_error_mpa=float(local_error.max()),
+                         incident_traces_mpa=sorted(traces.tolist()),
+                         peak_mm=xyz[i, j].tolist(), traction_at_peak_mpa=float(traction[i, j]),
+                         max_traction_mpa=float(traction.max()))
+    return row
+
+
+def main():
+    """Read the three retained R13 levels and print diagnostic evidence only."""
+    result = json.loads(Path("result.json").read_text())
+    assert result["status"] == "completed" and result["solver_calls"] == 3
+    assert hashlib.sha256(Path(__file__).with_name("tapered.step").read_bytes()).hexdigest() == result["step_sha256"]
+    props = result["properties"]
+    material = props["youngs_modulus_mpa"], props["poisson_ratio"]
+    levels = [_level(i, level, material) for i, level in enumerate(result["evidence"]["levels"])]
+    drift = {s: max(math.dist(a[s]["peak_mm"], b[s]["peak_mm"]) for a, b in combinations(levels, 2))
+             for s in ("positive_x", "negative_x")}
+    print(json.dumps(dict(levels=levels, drift_mm=drift), indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

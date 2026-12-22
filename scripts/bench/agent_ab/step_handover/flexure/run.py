@@ -77,7 +77,11 @@ def main():
 
         @wraps(measure_verified_static)
         def archive(deck, frd, dat, *args, **kwargs):
-            copyfile(dat, base / f"{next(levels)}.dat")
+            level = next(levels)
+            copyfile(dat, base / f"{level}.dat")
+            if options.tapered:
+                (base / f"{level}.inp").write_bytes(deck.encode())
+                copyfile(frd, base / f"{level}.frd")
             return measure_verified_static(deck, frd, dat, *args, **kwargs)
 
         with patch("aieng.simulation.scoped_measurements.measure_verified_static", archive):

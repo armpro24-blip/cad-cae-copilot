@@ -1,6 +1,6 @@
 # Where should a compressor suspension flexure gain stock?
 
-**Advance the [R13 taper](tapered.step) for verification. Hold release.** It meets both measured limits on all three meshes with less stock than the [first revision](edited.step). The maximum changes shoulders, and peak locations within each shoulder still move too far.
+**Hold release of the [R13 taper](tapered.step).** It meets the integration-point and displacement limits on all three meshes with less stock than the [first revision](edited.step). Peak locations still move too far, and an independent surface check puts both shoulders just above 150 MPa.
 
 ## Adaptive comparison
 
@@ -36,7 +36,23 @@ The [fixed profiles](fixed_profiles.json) support a broad near-tie. All 30 seed 
 
 The recipe selects seed integration points within 5% of each site's maximum, strongest first, skipping points within the drift limit of a previous selection. On each refined mesh it uses an exact match or linearly interpolates von Mises stress inside a local Delaunay tetrahedron of same-site samples within one target mesh size. Missing support stays unresolved. The moving-load control was unstable at the original peak, where stress fell to 1/17 of the moving maximum.
 
-**Keep the drift hold.** These interior samples do not bound the surface stress. Verify the shoulder surface peaks independently before release. To replay both diagnostics, run `audit.py` beside the saved result.json and three DAT files. Checking the probe ratios and recomputing interpolation weights by direct linear solves took 1.33 seconds including startup, with no additional CalculiX calls.
+These interior samples do not bound the surface stress. To replay both diagnostics, run `audit.py` beside the saved result.json and three DAT files. Checking the probe ratios and recomputing interpolation weights by direct linear solves took 1.33 seconds including startup, with no additional CalculiX calls.
+
+## What happens at the R13 free surfaces?
+
+The [surface check](surface.json) differentiates the solved quadratic displacement field on each shoulder face using scikit-fem 11.0.0. It applies the deck's linear elastic law to the symmetric gradient and computes von Mises stress at 45 points per face, including edges and vertices. Each element contributes its own value at shared points. The recovery uses neither integration-point stress interpolation nor nodal stress averaging.
+
+| Target (mm) | Highest integration-point stress (MPa) | +x surface peak (MPa) | −x surface peak (MPa) |
+| --- | ---: | ---: | ---: |
+| 2.65 | 143.43 | 151.31 | 150.53 |
+| 1.113 | 146.72 | 151.42 | 150.86 |
+| 0.6625 | 147.76 | 150.92 | 150.77 |
+
+Both surface peaks moved up to 1.09 mm across meshes. At the final +x peak, six adjacent faces gave 149.48–150.92 MPa at the same vertex. At the −x peak all six gave 150.51–150.77 MPa. Traction magnitudes at the two maxima were 0.89 and 0.18 MPa on nominally traction-free faces. These discrepancies indicate discretization sensitivity. They are not error bounds. The measured exceedances warrant checking both shoulders on an independently refined mesh before release. The original 150 MPa test still applies to integration points, and the drift hold remains.
+
+Analytic pure bending and uniform tension on curved elements checked the recovery. Across all three meshes, the largest component discrepancy against CalculiX at integration points in shoulder-face elements was 0.0471 MPa or less. The whole-model maximum was 2.37 MPa on the seed at z = 96.56 mm, away from the shoulders. The check uses rounded displacement output.
+
+The earlier archive lacked displacements. Three serial solves reproduced the archived stress prints byte for byte in 13.11 seconds of level time. Surface analysis took 1.84 seconds including startup.
 
 ## Earlier blind assessment
 
@@ -83,5 +99,7 @@ python /path/to/flexure/audit.py
 ```
 
 For the recommended geometry use `run.py --tapered` instead, or `run.py --edited` for the first revision. Use a separate empty directory for each run and audit. Each run allows up to three solver attempts and saves result.json plus the raw stress prints. To regenerate both revisions, run redesign.py separately in empty scratch. For a fresh blind assessment supply only the brief, original STEP and blind.json, which omits the preview token and temporary paths.
+
+For the surface check use the backend verification extra. After `run.py --tapered`, run `python /path/to/flexure/surface.py` in the same directory with the retained INP, FRD and DAT files. Run `python -m pytest -q /path/to/flexure/test_surface.py` for the analytic controls.
 
 The earlier blind study used the pre-adaptive workflow at 8dc31f8. A 3.5 mm mesh failed the thickness gate before solving (0.30 s). At 2.65 mm the initial trial, discarded recentering trial and diagnostic rerun each used one solve with 4,294 C3D10 elements and 26,025 free degrees of freedom. Their level times were 3.84, 3.48 and 3.38 s respectively. The fourth solve used 18,775 elements on the uniform mesh (`run.py --uniform`).
