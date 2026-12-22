@@ -447,7 +447,9 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
             preview["stop"] += " Stop on weak core refinement, far density change or peak outside core."
             if draft.local_hotspot == "competing_peaks":
                 preview["scope"] += (" Track up to four disjoint seed regions formed by unions of up to "
-                                     f"{record['local_rules']['max_seed_balls']} balls total. Check refinement "
+                                     f"{record['local_rules']['max_seed_balls']} balls total. "
+                                     "Spare balls guard exposed seed points at a fixed offset of one "
+                                     "drift limit toward them without joining regions. Check refinement "
                                      "per ball. Regions must cover all eligible points at "
                                      "90% or more of each level's peak. Compare peaks with volume-weighted "
                                      "mean stress in each fixed core. Diagnostic only.")

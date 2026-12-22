@@ -7,7 +7,7 @@ import numpy as np
 
 def competition_rules() -> dict:
     """Empirical evidence thresholds bound into the recipe preview."""
-    return dict(max_cores=4, max_seed_balls=16, competitor_fraction=.9, min_ips=16,
+    return dict(max_cores=4, max_seed_balls=16, competitor_fraction=.9, min_ips=16, seed_guard="one_drift",
                 extend_seed_boundary_sizes=False, extend_refined_boundary_sizes=False,
                 volume_relative_span=.10, min_peak_growth=.10)
 
@@ -15,7 +15,8 @@ def competition_rules() -> dict:
 def _seed_regions(points, stress, rules):
     """Cover strongest samples first. Touching balls form one disjoint sampling region."""
     radius = rules["core_radius_mm"]
-    available = stress >= rules["competitor_fraction"] * stress.max()
+    competitors = stress >= rules["competitor_fraction"] * stress.max()
+    available = competitors.copy()
     regions = []
     for _ in range(rules["max_seed_balls"]):
         if not available.any():
@@ -32,7 +33,32 @@ def _seed_regions(points, stress, rules):
             regions.append(group)
         group.append(point.tolist())
         available &= np.linalg.norm(points - point, axis=1) > radius
+    if not available.any() and len(regions) <= rules["max_cores"]:
+        _guard_edges(points[competitors], regions, rules)
     return regions[:rules["max_cores"]]
+
+
+def _guard_edges(points, regions, rules):
+    """Use spare balls for exposed seed samples. Never move or join existing sites."""
+    radius = rules["core_radius_mm"]
+    drift = rules["max_peak_drift_mm"]
+    seeds = [(group, center) for group in regions for center in group]
+    remaining = rules["max_seed_balls"] - len(seeds)
+    distances = np.array([np.linalg.norm(points - c, axis=1) for _, c in seeds])
+    nearest = distances.min(axis=0)
+    # Start with the least margin. Each offset is from an original center.
+    for i in np.argsort(-nearest, kind="stable"):
+        if not remaining:
+            break
+        if nearest[i] <= radius - drift:
+            continue
+        group, center = seeds[distances[:, i].argmin()]
+        guard = center + drift * (points[i] - center) / distances[:, i].min()
+        if any(math.dist(guard, c) <= 2 * radius for other in regions if other is not group for c in other):
+            continue
+        group.append(guard.tolist())
+        remaining -= 1
+        nearest = np.minimum(nearest, np.linalg.norm(points - guard, axis=1))
 
 
 def observe(local, evidence, points, stress, volume):
