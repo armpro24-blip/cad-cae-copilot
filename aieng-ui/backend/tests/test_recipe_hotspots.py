@@ -137,6 +137,34 @@ def test_unresolved_when_sampling_or_trend_is_inadequate(change):
     assert result["diagnosis"] == "inconclusive" and not result["stable"]
 
 
+def test_edge_competitor_gets_fixed_guard_without_hiding_drift_or_escape():
+    local = dict(rules=RULES)
+    points = np.array([[x, 0., 0.] for x in (0, 2.9, 3.3, 10)])
+    levels = []
+    for level, stress in enumerate(([100, 90, 89, 80], [95, 98, 100, 80], [95, 98, 100, 102])):
+        local["level"] = level
+        row = {}
+        hs.observe(local, row, points, np.array(stress), np.ones(4))
+        levels.append(row)
+        assert row["hotspots"][0]["center_mm"] == [0, 0, 0]
+        if level == 0:
+            centers = list(local["centers_mm"])
+        assert local["centers_mm"] == centers
+    assert [row["competitors_covered"] for row in levels] == [True, True, False]
+    assert levels[-1]["uncovered_competitors"]["peak_mm"] == [10, 0, 0]
+    trend, = hs.summarize(levels[:2], RULES, 150)
+    assert trend["max_drift_mm"] == 3.3 and not trend["stable"]
+
+
+def test_guard_cannot_bridge_two_seed_sites():
+    points = np.array([[x, 0., 0.] for x in (0, 6.5, 2.9)])
+    local = dict(rules=RULES, level=0)
+    row = {}
+    hs.observe(local, row, points, np.array([100, 99, 90]), np.ones(3))
+    assert local["regions_mm"] == [[[0, 0, 0]], [[6.5, 0, 0]]]
+    assert [site["ips"] for site in row["hotspots"]] == [2, 1]
+
+
 def test_missed_extent_within_seed_separation():
     local = dict(level=0, rules=RULES)
     points = np.array([[x, 0., 0.] for x in (0, 3, 4, -5, 6)])

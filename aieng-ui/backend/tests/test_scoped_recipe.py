@@ -131,7 +131,8 @@ def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monk
     assert calls == [0, 1, 2, 0, 1]
 
 
-def test_competing_plateau_explains_but_does_not_clear_drift(bridge, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_competing_plateau_explains_but_does_not_clear_drift(bridge, monkeypatch, tmp_path, legacy):
     import numpy as np
     from app.recipe_hotspots import observe
 
@@ -154,8 +155,15 @@ def test_competing_plateau_explains_but_does_not_clear_drift(bridge, monkeypatch
 
     monkeypatch.setattr(sr, "solve_package_static", solve)
     trial = dict(args, draft=draft, solver_budget=3, total_solver_budget=3)
-    preview = runtime.invoke_tool("cae.preview_recipe", trial)
-    result = runtime.invoke_tool("cae.run_recipe", dict(trial, action="trial", token=preview["token"]))
+    from app import recipe_hotspots
+
+    with monkeypatch.context() as policy:
+        if legacy:
+            old = recipe_hotspots.competition_rules()
+            old.pop("seed_guard")
+            policy.setattr(recipe_hotspots, "competition_rules", lambda: old)
+        preview = runtime.invoke_tool("cae.preview_recipe", trial)
+        result = runtime.invoke_tool("cae.run_recipe", dict(trial, action="trial", token=preview["token"]))
     assert result["design_limits_met"] and not result["passed"]
     evidence = result["evidence"]
     assert evidence["sensitivity"]["drift"] == "unstable"
@@ -164,6 +172,21 @@ def test_competing_plateau_explains_but_does_not_clear_drift(bridge, monkeypatch
     profile, = evidence["fixed_profiles"]
     assert profile["persistent_near_peak_count"] == len(profile["samples"]) > 1
     assert all(s["pattern"] == "stable" for s in profile["samples"])
+
+    saved = runtime.invoke_tool("cae.run_recipe", dict(project_id=args["project_id"], action="save",
+                                                       token=result["tested_token"], solver_budget=0))
+    assert saved["status"] == "saved"
+    path, = tmp_path.rglob("static_recipe.json")
+    before = path.read_bytes()
+    replay = dict(args, solver_budget=3, total_solver_budget=6)
+    check = runtime.invoke_tool("cae.preview_recipe", replay)
+    if legacy:
+        assert check["status"] == "blocked" and "Local rules changed" in check["message"]
+        blocked = runtime.invoke_tool("cae.run_recipe", dict(replay, action="replay", token=result["token"]))
+        assert blocked["status"] == "blocked" and blocked["solver_calls"] == 0
+    else:
+        assert check["status"] == "ready" and check["local_rules"]["seed_guard"] == "one_drift"
+    assert path.read_bytes() == before
 
 
 def test_unreliable_local_mesh_never_launches(bridge, monkeypatch):

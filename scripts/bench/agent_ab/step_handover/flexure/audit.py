@@ -111,10 +111,16 @@ def _check(data, result, level):
     active = eligible & (stress >= peak * rules["competitor_fraction"])
     missed = active.copy()
     fields = []
-    for site in level["hotspots"]:
+    assigned = np.zeros_like(active)
+    seed = result["evidence"]["levels"][0]["hotspots"]
+    for original, site in zip(seed, level["hotspots"], strict=True):
+        assert original["site"] == site["site"]
         centers = site.get("ball_centers_mm", [site["center_mm"]])
+        assert centers == original.get("ball_centers_mm", [original["center_mm"]])
         distance = np.minimum.reduce([np.linalg.norm(xyz - c, axis=1) for c in centers])
         inside = eligible & (distance <= rules["core_radius_mm"])
+        assert not (assigned & inside).any()
+        assigned |= inside
         assert inside.sum() == site["ips"]
         np.testing.assert_allclose(stress[inside].max(), site["peak_mpa"])
         np.testing.assert_allclose(xyz[inside][stress[inside].argmax()], site["peak_mm"])

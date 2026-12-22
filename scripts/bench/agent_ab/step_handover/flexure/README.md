@@ -1,8 +1,24 @@
 # Where should a compressor suspension flexure gain stock?
 
-**Keep R22 on hold.** Lengthening the shoulder transition gives about 12.5 MPa of surface margin for 0.143 g of added stock over R13. The refined mesh missed one competitor in the local coverage check, and integration-point peaks moved too far.
+**Keep R22 on hold.** Fixed guards closed the coverage gap. Both shoulders still exceed the integration-point drift limit.
 
-## R22 transition after the R13 surface check
+## R22 with fixed guards
+
+The planner first covers seed points at or above 90% of peak. For points within one drift limit of the core boundary, it uses spare balls to extend coverage. Starting with the least margin, it offsets a new center one drift limit from the nearest original center toward the exposed point. It skips points already protected and guards that would touch another site. The 16-ball and four-site caps still apply. All centers stay fixed for both refinements. Older competing recipes require a fresh trial.
+
+The [tensor audit](audit.py) reproduced the earlier miss. That point lies 4.039 mm from its seed center and 3.378 mm from a new guard, inside the unchanged 3.975 mm radius. A new three-solve trial reproduced the seed stress print byte for byte. Across five balls on +x and three on −x, the median longest edge fell at least 40% per refinement. The audit checked fixed centers, disjoint sample ownership and every eligible integration point.
+
+| Target (mm) | Missed / competing | +x / −x peak (MPa) | Loaded-face bound (mm) |
+| ---: | ---: | ---: | ---: |
+| 2.65 | 0 / 116 | 132.72 / 132.52 | 0.218359 |
+| 1.113 | 0 / 768 | 135.21 / 134.91 | 0.218358 |
+| 0.6625 | 0 / 2,908 | 135.74 / 135.92 | 0.218360 |
+
+The 150 MPa and 0.4 mm checks passed on every mesh. The global stress span was 2.35% against 5% allowed. The displacement span stayed below 0.001% against 1% allowed. Recovered surface peaks on the finest mesh were 137.37 and 137.52 MPa.
+
+The 22.05 mm global jump reflects a switch from +x to −x. Within the shoulders, peak drift reached 1.055 and 0.687 mm against 0.6625 mm allowed. All three over-limit paths retained at least 99.23% of each mesh's site peak at every probe. All 38 fixed locations had support and stress spans below 0.85%. Ten per side stayed near peak. This supports hopping between near ties. The moving-load control instead showed reciprocal losses. The drift gate remains failed, so local convergence is unresolved.
+
+## Earlier R22 transition after the R13 surface check
 
 Increasing the shoulder radius from 13 to 22 mm spreads the 5 mm change in half-width over 13.96 mm instead of 10.25 mm. Both arcs start at z = 12 mm and meet the 22 mm web tangentially. Screening with two brick layers through half the thickness reduced the estimated peak on each shoulder from 149.71 to 136.97 MPa. This warranted fresh tetrahedral meshes and three finer brick solves.
 
