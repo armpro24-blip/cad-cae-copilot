@@ -55,22 +55,14 @@ so no separate `cae.compare_runs` call is needed. Driving the steps yourself als
 an old mesh or the pre-edit deck is then refused (`stale_mesh`, `stale_deck`)
 rather than silently reporting the old numbers.
 
-If no preset fits a repeatable check, offer **Draft with my agent**. For one
-solid, `cae.preview_recipe` checks minimum clamp or load face areas in order
-before a static global displacement magnitude limit. Alternatively use
-`loaded_face_abs_uz_bound_mm` then `peak_ip_mises_mpa` with `exclusion_mm`
-(shortest 3D distance from fixed patches, inclusive). This checks one mesh,
-not convergence. Use `two_bottom` for exactly two lowest planar supports and
-`highest_top` for a single highest horizontal pad. Review the actual footprints.
-For this scoped pair, pass the explicitly authorized project lifetime
-`total_solver_budget` on preview and repeat it for trial or replay. Show
-consumed and remaining calls. Failed launches count. Never raise the ceiling
-without explicit approval and a fresh preview. Omit it on save or global checks.
-Ask only for missing
-inputs that affect the outcome. Stop on unsupported measurements or unclear
-units. Show bindings and limits before requesting `cae.run_recipe` approval.
-Trial and replay each cost at most one solve on a copy. Review the evidence
-before saving. Preview without a draft on each new revision before replay.
+If no preset fits, offer **Draft with my agent**. Use `cae.preview_recipe`
+for one solid: face areas and global displacement, or loaded-face Uz bound
+and scoped stress. Check footprints, units and limits. Stop on unsupported
+metrics. Show bindings and budget before requesting `cae.run_recipe` approval.
+Scoped checks require the authorized project lifetime `total_solver_budget`.
+Show used and remaining calls. Failed launches count. Never raise the cap
+without explicit approval and a new preview. Review evidence before saving.
+Preview each edit before replay. One mesh cannot establish convergence.
 
 Long tools (CAD builds, solves) keep running; do not repeat a call that has not
 returned. CAD responses are compact over MCP; pass `response_detail: "full"` for
