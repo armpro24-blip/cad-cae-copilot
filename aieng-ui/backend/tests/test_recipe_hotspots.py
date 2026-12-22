@@ -63,7 +63,44 @@ def test_moving_normal_line_load_shifts_localization():
     assert all(row["pattern"] == "localization_shift" for row in drift["comparisons"])
     assert drift["comparisons"][0]["earlier_ratios"][-1] == pytest.approx(.5)
     assert drift["comparisons"][1]["distance_mm"] == 2
+    profile, = hs.fixed_profiles(local["_site_fields"], RULES)
+    sample, = profile["samples"]
+    assert sample["point_mm"] == [0, h, 0]
+    assert sample["pattern"] == "unstable"
+    assert sample["min_peak_fraction"] == pytest.approx(1/17)
     assert not hs.summarize(levels, RULES, 150)[0]["stable"]
+
+
+def test_fixed_profile_interpolates_affine_stress_instead_of_chasing_maximum():
+    fields = [[(np.zeros((1, 3)), np.array([100.]))]]
+    for scale in (.4, .2):
+        points = scale * np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, -1, -1]])
+        fields.append([(points, 100 + points @ [12, 4, 3])])
+    profile, = hs.fixed_profiles(fields, RULES)
+    sample, = profile["samples"]
+    assert sample["stress_mpa"] == pytest.approx([100]*3)
+    assert sample["pattern"] == "stable"
+
+
+def test_fixed_profile_detects_growth_even_when_peak_ratios_are_constant():
+    fields = [[(np.zeros((1, 3)), np.array([s]))] for s in (100, 110, 125)]
+    profile, = hs.fixed_profiles(fields, RULES)
+    sample, = profile["samples"]
+    assert sample["min_peak_fraction"] == 1
+    assert sample["relative_span"] == pytest.approx(.2)
+    assert sample["pattern"] == "unstable"
+    assert profile["persistent_near_peak_count"] == 0
+
+
+@pytest.mark.parametrize("base_z,tip_z", [(.05, .1), (0, 0), (-.05, 1)])
+def test_fixed_profile_does_not_extrapolate_or_span_sparse_gaps(base_z, tip_z):
+    seed = (np.zeros((1, 3)), np.array([100.]))
+    points = np.array([[.1, 0, base_z], [0, .1, base_z], [-.1, -.1, base_z], [.01, 0, tip_z]])
+    profile, = hs.fixed_profiles([[seed], [seed], [(points, np.full(4, 100.))]], RULES)
+    sample, = profile["samples"]
+    assert sample["stress_mpa"] == [100, 100, None]
+    assert sample["pattern"] == "insufficient_support"
+    assert profile["unsupported_count"] == 1
 
 
 @pytest.mark.parametrize("middle,pattern", [
@@ -82,6 +119,9 @@ def test_plateau_needs_intervening_support_and_never_clears_drift(middle, patter
         hs.observe(local, levels[-1], points, stress, np.ones(len(points)))
     drift = hs.localization(levels, local["_site_fields"], RULES)
     assert drift["comparisons"][0]["pattern"] == pattern
+    fixed, = hs.fixed_profiles(local["_site_fields"], RULES)
+    assert len(fixed["samples"]) == (3 if middle == 95 else 2)
+    assert all(s["pattern"] == "stable" for s in fixed["samples"])
     assert not hs.summarize(levels, RULES, 150)[0]["stable"]
 
 

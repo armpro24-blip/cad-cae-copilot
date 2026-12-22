@@ -28,7 +28,15 @@ Within each shoulder, the diagnostic compares every pair of meshes. When the sam
 
 Four of six comparisons exceeded the drift limit. All four retained at least 95.44% at every probe on both meshes, consistent with sampling a broad near-tie. The diagnostic uses the existing 5% stress band. A localization shift requires each mesh to fall below 95% at the other peak. Missing samples and mixed patterns remain unresolved. A moving normal line load in the Flamant half-plane solution produced reciprocal losses in all three pairs.
 
-The probes can overlap, so they cannot establish a continuous plateau or convergence. Keep the drift hold and verify both shoulder profiles at fixed physical locations before release. Run `audit.py` beside the saved result.json and three DAT files to replay the diagnostic without solving. It independently checks the probe ratios against raw stresses.
+Those probes can overlap and select different integration points on each mesh. The next check holds the physical locations fixed.
+
+## Does stress change at fixed shoulder locations?
+
+The [fixed profiles](fixed_profiles.json) support a broad near-tie. All 30 seed locations had support on both refined meshes. The largest three-mesh stress range divided by the final value was 1.57% on the positive-x shoulder and 1.63% on the negative-x shoulder. Six of 15 locations on the first shoulder and four of 15 on the second stayed within 5% of their own shoulder peak on every mesh. On each shoulder these locations spanned 3.45 mm of the 4 mm thickness.
+
+The recipe selects seed integration points within 5% of each site's maximum, strongest first, skipping points within the drift limit of a previous selection. On each refined mesh it uses an exact match or linearly interpolates von Mises stress inside a local Delaunay tetrahedron of same-site samples within one target mesh size. Missing support stays unresolved. The moving-load control was unstable at the original peak, where stress fell to 1/17 of the moving maximum.
+
+**Keep the drift hold.** These interior samples do not bound the surface stress. Verify the shoulder surface peaks independently before release. To replay both diagnostics, run `audit.py` beside the saved result.json and three DAT files. Checking the probe ratios and recomputing interpolation weights by direct linear solves took 1.33 seconds including startup, with no additional CalculiX calls.
 
 ## Earlier blind assessment
 

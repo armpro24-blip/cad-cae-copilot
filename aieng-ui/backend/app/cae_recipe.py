@@ -352,11 +352,12 @@ def _study(setup, draft, step, topo, intent, preview):
                 if not current["competitors_covered"]:
                     raise ValueError("Competing stress outside the selected cores. Review hotspot coverage.")
                 if level == 2:
-                    from .recipe_hotspots import localization, summarize
+                    from .recipe_hotspots import fixed_profiles, localization, summarize
 
                     evidence["hotspot_trends"] = summarize(evidence["levels"], rules, draft.checks[-1].limit)
-                    evidence["peak_localization"] = localization(
-                        evidence["levels"], intent["local"]["_site_fields"], rules)
+                    fields = intent["local"]["_site_fields"]
+                    evidence["peak_localization"] = localization(evidence["levels"], fields, rules)
+                    evidence["fixed_profiles"] = fixed_profiles(fields, rules)
             elif level == 0:
                 intent["local"]["center_mm"] = peak
             elif math.dist(peak, intent["local"]["center_mm"]) > rules["core_radius_mm"]:

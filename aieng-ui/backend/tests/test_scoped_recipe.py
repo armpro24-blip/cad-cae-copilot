@@ -161,6 +161,9 @@ def test_competing_plateau_explains_but_does_not_clear_drift(bridge, monkeypatch
     assert evidence["sensitivity"]["drift"] == "unstable"
     assert not evidence["hotspot_trends"][0]["stable"]
     assert [p["pattern"] for p in evidence["peak_localization"]["comparisons"]] == ["near_tied_path"] * 3
+    profile, = evidence["fixed_profiles"]
+    assert profile["persistent_near_peak_count"] == len(profile["samples"]) > 1
+    assert all(s["pattern"] == "stable" for s in profile["samples"])
 
 
 def test_unreliable_local_mesh_never_launches(bridge, monkeypatch):
