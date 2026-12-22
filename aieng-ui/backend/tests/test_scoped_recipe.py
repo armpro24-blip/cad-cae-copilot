@@ -67,6 +67,23 @@ def test_scoped_preview(bridge, monkeypatch):
     assert result["solver_calls"] == 0 and "two_bottom" in result["message"]
 
 
+def test_competing_requires_ip_observer_before_launch(bridge, monkeypatch):
+    from aieng.simulation import scoped_measurements
+
+    args, draft, _ = bridge
+    draft["local_hotspot"] = "competing_peaks"
+    request = dict(args, draft=draft, solver_budget=3, total_solver_budget=3)
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: {"version": 1})
+    monkeypatch.setattr(sr, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+    preview = runtime.invoke_tool("cae.preview_recipe", request)
+    assert preview["local_rules"]["max_cores"] == 4
+    monkeypatch.setattr(scoped_measurements, "measure_verified_static", lambda *a: {})
+    result = runtime.invoke_tool("cae.run_recipe", dict(request, action="trial", token=preview["token"]))
+    assert result["status"] == "blocked" and "Update scoped measurements" in result["message"]
+    assert result["solver_calls"] == result["budget"]["consumed"] == 0
+
+
 def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monkeypatch):
     args, draft, _ = bridge
     draft["local_hotspot"] = "seed_plus_two"

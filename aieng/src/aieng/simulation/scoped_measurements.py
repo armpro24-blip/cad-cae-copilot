@@ -30,12 +30,29 @@ def bounds(u):
     return lower, max(lower, abs(controls).max())
 
 
+# CalculiX C3D10: one point toward each vertex, including curved edges.
+_BARY = np.eye(4) * np.sqrt(0.2) + (1 - np.sqrt(0.2)) / 4
+_EDGES = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+
+
 def _gauss_points(x):
-    # CalculiX C3D10: one point toward each vertex, including curved edges.
-    t = np.eye(4) * np.sqrt(0.2) + (1 - np.sqrt(0.2)) / 4
-    edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
-    weights = np.column_stack([t * (2 * t - 1), *[4 * t[:, i] * t[:, j] for i, j in edges]])
+    t = _BARY
+    weights = np.column_stack([t * (2 * t - 1), *[4 * t[:, i] * t[:, j] for i, j in _EDGES]])
     return (weights @ x).reshape(-1, 3)
+
+
+def _gauss_volumes(x):
+    # Differentiate the same quadratic shape functions in reference coordinates.
+    dt = np.vstack([-np.ones(3), np.eye(3)])
+    gradients = np.array([
+        [*((4 * t[:, None] - 1) * dt),
+         *[4 * (t[i] * dt[j] + t[j] * dt[i]) for i, j in _EDGES]]
+        for t in _BARY
+    ])
+    jac = gradients.transpose(0, 2, 1) @ x[:, None]  # elements x 4 IPs x 3 x 3
+    volume = np.linalg.det(jac).ravel() / 24
+    _require(np.isfinite(volume).all() and (volume > 0).all(), "invalid IP volume")
+    return volume
 
 
 def _printed_fields(data: bytes, element_ids, xyz):
@@ -138,7 +155,7 @@ class _StaticResults:
             facets=len(faces),
         )
 
-    def _peak_stress(self, data, source, fixed, distance_mm, exclusion_mm):
+    def _peak_stress(self, data, source, fixed, distance_mm, exclusion_mm, observe_ips=None):
         xyz = np.array([[self._nodes[i] for i in conn] for _, _, conn in self._elements])
         stress, points = _printed_fields(data, [i for i, _, _ in self._elements], xyz)
         distance = np.asarray(distance_mm(points))
@@ -152,6 +169,8 @@ class _StaticResults:
         vm = np.sqrt(((a - b) ** 2 + (b - c) ** 2 + (c - a) ** 2) / 2 + 3 * (d * d + e * e + f * f))
         _require(np.isfinite(vm).all(), "invalid stress")
         i = int(np.where(eligible, vm, -1).argmax())
+        if observe_ips is not None:
+            observe_ips(points[eligible], vm[eligible], _gauss_volumes(xyz)[eligible])
         return dict(
             self._evidence,
             source=source,
@@ -179,12 +198,15 @@ def measure_verified_static(
     fixed_faces: set[str],
     distance_mm: Callable,
     exclusion_mm: float,
+    *,
+    observe_ips: Callable | None = None,
 ) -> dict:
     """Measure LOAD_001 |Uz| and EALL IP stress from a verified live static run.
 
     Caller verifies deck, face bindings, mm/N/MPa units and solver success.
     distance_mm maps global (N, 3) points to distances from the fixed patches.
     Reaction prints after S,COORD are not part of either measurement.
+    Optional observe_ips receives eligible XYZ, von Mises and quadrature volumes in deck order.
     """
     run = _StaticResults(deck)
     _require(run._printed, "missing EALL EL PRINT S,COORD request")
@@ -196,7 +218,7 @@ def measure_verified_static(
             frd, str(frd), ids, "load_001", [load_face], "Uz"
         ),
         "stress": run._peak_stress(
-            dat.read_bytes(), str(dat), fixed_faces, distance_mm, exclusion_mm
+            dat.read_bytes(), str(dat), fixed_faces, distance_mm, exclusion_mm, observe_ips
         ),
     }
 

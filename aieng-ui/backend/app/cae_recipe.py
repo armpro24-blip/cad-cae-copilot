@@ -38,8 +38,8 @@ class _Draft(_Input):
     force_n: float = Field(gt=0)
     direction: Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
     mesh_size_mm: float = Field(ge=1)
-    local_hotspot: Literal["seed_plus_two"] | None = Field(
-        default=None, description="Scoped pair only. Seed then two local refinements, not global convergence.")
+    local_hotspot: Literal["seed_plus_two", "competing_peaks"] | None = Field(
+        default=None, description="Scoped pair only. Seed then two refinements of one peak or up to four competing peaks.")
     checks: list[_Check] = Field(min_length=2, max_length=4)
 
 
@@ -208,6 +208,10 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
         from .recipe_mesh import local_rules
 
         record["local_rules"] = local_rules(draft.mesh_size_mm)
+        if draft.local_hotspot == "competing_peaks":
+            from .recipe_hotspots import competition_rules
+
+            record["local_rules"].update(competition_rules())
     record["intent_digest"] = _digest(record)
     evidence = []
     for check in areas:
@@ -304,7 +308,7 @@ def _study(setup, draft, step, topo, intent, preview):
     rows = []
     rules = preview.get("local_rules")
     if rules:
-        intent["local"] = {}
+        intent["local"] = {"rules": rules}
         evidence.update(levels=[], sensitivity=_local_decision(rows, rules))
     for level in range(preview["solver_budget"]):
         if rules:
@@ -344,9 +348,16 @@ def _study(setup, draft, step, topo, intent, preview):
             peak = current["stress"]["sampled_location_mm"]
             if len(peak) != 3 or not all(map(math.isfinite, peak)) or min(values) <= 0:
                 raise ValueError("Invalid local sensitivity evidence.")
-            if level == 0:
+            if draft.local_hotspot == "competing_peaks":
+                if not current["competitors_covered"]:
+                    raise ValueError("Competing stress outside the selected cores. Review hotspot coverage.")
+                if level == 2:
+                    from .recipe_hotspots import summarize
+
+                    evidence["hotspot_trends"] = summarize(evidence["levels"], rules, draft.checks[-1].limit)
+            elif level == 0:
                 intent["local"]["center_mm"] = peak
-            if math.dist(peak, intent["local"]["center_mm"]) > rules["core_radius_mm"]:
+            elif math.dist(peak, intent["local"]["center_mm"]) > rules["core_radius_mm"]:
                 evidence["sensitivity"]["drift"] = "unstable"
                 raise ValueError("Peak left the refined core. Stop; local sensitivity unresolved.")
             rows.append(dict(displacement=values[0], stress=values[1], peak_mm=peak))
@@ -405,7 +416,18 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
             return {**preview, "status": "blocked",
                     "message": "Scoped budget exhausted. Obtain explicit authorization to raise "
                                "total_solver_budget, then preview again."}
-        identity = _scoped_tools()
+
+        def scoped_tools():
+            identity = _scoped_tools()
+            if draft.local_hotspot == "competing_peaks":
+                from inspect import signature
+                from aieng.simulation.scoped_measurements import measure_verified_static
+
+                if "observe_ips" not in signature(measure_verified_static).parameters:
+                    raise ValueError("Update scoped measurements for competing hotspot support.")
+            return identity
+
+        identity = scoped_tools()
         if previous is not None and previous.get("tools") != identity:
             raise ValueError("Scoped measurement, mesher or solver changed. Run a fresh trial before replay.")
         preview["tools"] = record["tools"] = identity
@@ -416,10 +438,15 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         preview.update(scope="Whole loaded FE face |Uz| Bernstein upper bound and unaveraged EALL von Mises "
                        "at IPs at least exclusion_mm from fixed trims. Global convergence not established.")
         if draft.local_hotspot:
-            preview["scope"] += (" Local sensitivity only: seed peak, two Ball refinements, remeshed far field "
+            preview["scope"] += (" Local sensitivity only: two Ball refinements, remeshed far field "
                                  "(density checked, not frozen connectivity). Three-level range / final, "
                                  "maximum pairwise peak drift. Design limits checked separately at each level.")
             preview["stop"] += " Stop on weak core refinement, far density change or peak outside core."
+            if draft.local_hotspot == "competing_peaks":
+                preview["scope"] += (" Track up to four disjoint seed cores covering all eligible points at "
+                                     "90% or more of each level's peak. Compare peaks with volume-weighted "
+                                     "mean stress in each fixed core. Diagnostic only.")
+                preview["stop"] += " Stop on uncovered competitors."
     elif request.total_solver_budget is not None:
         raise ValueError("total_solver_budget applies only to scoped measurements.")
     if action == "preview":
@@ -433,7 +460,7 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         intent["distance_mm"] = distance
 
         def reserve():
-            if _scoped_tools() != identity:
+            if scoped_tools() != identity:
                 raise ValueError("Solver tools changed during preparation. Preview again.")
             _reserve(base, budget, evidence["run_id"])
 
@@ -451,6 +478,8 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     if draft.local_hotspot:
         preview["design_limits_met"] = within_limits
         within_limits &= all(evidence["sensitivity"][key] == "stable" for key in ("displacement", "stress", "drift"))
+        if draft.local_hotspot == "competing_peaks":
+            within_limits &= all(site["stable"] for site in evidence["hotspot_trends"])
     return {**preview, "status": "completed", "passed": within_limits}
 
 
@@ -495,7 +524,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "
-                     "For local sensitivity set draft.local_hotspot=seed_plus_two and solver_budget=3. "
+                     "Use draft.local_hotspot=seed_plus_two or competing_peaks and solver_budget=3 for local sensitivity. "
                      "two_bottom = both lowest planar patches, highest_top = unique highest plane. Omit draft for saved recipe. No writes or solve.")
     rt.register_tool("cae.run_recipe", handler(_Run), requires_approval=True,
                      input_schema=_Run.model_json_schema(),

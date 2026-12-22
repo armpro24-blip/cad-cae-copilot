@@ -20,29 +20,49 @@ def local_rules(size: float) -> dict:
                 stress_relative_span=.05, max_peak_drift_mm=_TARGET[-1] * size)
 
 
+def _centers(local: dict) -> list:
+    if "centers_mm" not in local:
+        return [local["center_mm"]]
+    centers = local["centers_mm"]
+    if not isinstance(centers, list) or not 1 <= len(centers) <= 4 or any(
+        not isinstance(c, list) or len(c) != 3 for c in centers
+    ):
+        raise ValueError("centers_mm must contain 1 to 4 xyz lists")
+    return centers
+
+
 def install_field(field, local: dict, size: float) -> None:
-    """Keep the seed unchanged; refine around its measured peak thereafter."""
+    """Keep the seed unchanged; refine all measured peaks simultaneously."""
     level = local["level"]
     if level == 0:
         return
-    ball = field.add("Ball")
-    for axis, value in zip("XYZ", local["center_mm"], strict=True):
-        field.setNumber(ball, axis + "Center", value)
-    field.setNumber(ball, "Radius", _CORE * size)
-    field.setNumber(ball, "Thickness", _CORE * size)
-    field.setNumber(ball, "VIn", _TARGET[level] * size)
-    field.setNumber(ball, "VOut", size)
-    field.setAsBackgroundMesh(ball)
+    balls = []
+    for center in _centers(local):
+        ball = field.add("Ball")
+        balls.append(ball)
+        for axis, value in zip("XYZ", center, strict=True):
+            field.setNumber(ball, axis + "Center", value)
+        field.setNumber(ball, "Radius", _CORE * size)
+        field.setNumber(ball, "Thickness", _CORE * size)
+        field.setNumber(ball, "VIn", _TARGET[level] * size)
+        field.setNumber(ball, "VOut", size)
+    background = balls[0]
+    if "centers_mm" in local:
+        background = field.add("Min")
+        field.setNumbers(background, "FieldsList", balls)
+    field.setAsBackgroundMesh(background)
 
 
-def _resolution(center, size, centroids, longest) -> dict:
-    distance = np.linalg.norm(centroids - center, axis=1)
-    stats = {}
-    for region, mask in (("core", distance <= _CORE * size), ("far", distance > _FAR * size)):
-        edges = longest[mask]
-        stats[region + "_count"] = len(edges)
-        stats[region + "_h_mm"] = float(np.median(edges)) if len(edges) else None
-    return stats
+def _resolution(centers, size, centroids, longest) -> dict:
+    far = np.ones(len(centroids), dtype=bool)
+    cores = []
+    for center in centers:
+        distance = np.linalg.norm(centroids - center, axis=1)
+        edges = longest[distance <= _CORE * size]
+        cores.append(dict(core_count=len(edges), core_h_mm=float(np.median(edges)) if len(edges) else None))
+        far &= distance > _FAR * size
+    edges = longest[far]
+    return dict(cores=cores, far_count=len(edges), far_h_mm=float(np.median(edges)) if len(edges) else None)
 
 
 def probe_mesh(local: dict, evidence: dict, size: float, coordinates: np.ndarray) -> None:
@@ -58,19 +78,31 @@ def probe_mesh(local: dict, evidence: dict, size: float, coordinates: np.ndarray
         local["_seed_probe"] = probe
         return
 
-    center = local["center_mm"]
+    centers = _centers(local)
+    multi = "centers_mm" in local
+    location = dict(centers_mm=centers) if multi else dict(center_mm=centers[0])
+
+    def report(stats):
+        if multi:
+            return stats
+        return dict(**stats["cores"][0], far_count=stats["far_count"], far_h_mm=stats["far_h_mm"])
+
     if level == 1:
-        baseline = _resolution(center, size, *local.pop("_seed"))
-        local.pop("_seed_probe").update(center_mm=center, baseline=baseline, current=baseline)
+        baseline = _resolution(centers, size, *local.pop("_seed"))
+        seed_stats = report(baseline)
+        local.pop("_seed_probe").update(**location, baseline=seed_stats, current=seed_stats)
         local["_baseline"] = local["_previous"] = baseline
     baseline, previous = local["_baseline"], local["_previous"]
-    current = _resolution(center, size, *geometry)
-    probe.update(center_mm=center, target_mm=_TARGET[level] * size, baseline=baseline, current=current)
-    if any(not stats["core_count"] or not stats["far_count"] for stats in (baseline, current)):
+    current = _resolution(centers, size, *geometry)
+    probe.update(**location, target_mm=_TARGET[level] * size,
+                 baseline=report(baseline), current=report(current))
+    if any(not stats["far_count"] or any(not c["core_count"] for c in stats["cores"])
+           for stats in (baseline, current)):
         raise ValueError("Empty core or far mesh sampling region")
     for key in ("far_count", "far_h_mm"):
         if not 1 - _FAR_CHANGE <= current[key] / baseline[key] <= 1 + _FAR_CHANGE:
             raise ValueError(f"{key} changed by more than 10% from the seed")
-    if current["core_h_mm"] > (1 - _MIN_REDUCTION) * previous["core_h_mm"]:
-        raise ValueError("Core median longest edge did not decrease by at least 15%")
+    for core, prior in zip(current["cores"], previous["cores"], strict=True):
+        if core["core_h_mm"] > (1 - _MIN_REDUCTION) * prior["core_h_mm"]:
+            raise ValueError("Core median longest edge did not decrease by at least 15%")
     local["_previous"] = current

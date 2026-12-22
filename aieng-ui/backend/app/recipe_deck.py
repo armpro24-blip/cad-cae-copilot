@@ -196,6 +196,12 @@ def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
     if "distance_mm" in intent:
         from aieng.simulation.scoped_measurements import measure_verified_static
 
+        options = {}
+        if intent["draft"].get("local_hotspot") == "competing_peaks":
+            from functools import partial
+            from .recipe_hotspots import observe
+
+            options["observe_ips"] = partial(observe, intent["local"], evidence)
         evidence.update(measure_verified_static(
             deck, frd, dat, bindings["load"]["id"], fixed, intent["distance_mm"],
-            intent["draft"]["checks"][-1]["exclusion_mm"]))
+            intent["draft"]["checks"][-1]["exclusion_mm"], **options))
