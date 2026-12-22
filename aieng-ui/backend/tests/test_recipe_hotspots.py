@@ -32,6 +32,57 @@ def test_fixed_sites_survive_rank_switch_and_distinguish_distributed_overload():
     results = hs.summarize(levels, RULES, 100)
     assert [r["diagnosis"] for r in results] == ["sustained_overlimit", "suspected_singularity"]
     assert [r["stable"] for r in results] == [True, False]
+    drift = hs.localization(levels, local["_site_fields"], RULES)
+    assert [winner["site"] for winner in drift["winners"]] == [1, 2, 2]
+    assert [winner["runner_up_gap_mpa"] for winner in drift["winners"]] == [6, 15, 55]
+    assert all(row["pattern"] == "within_drift" for row in drift["comparisons"])
+
+
+def test_exact_tie_has_no_unique_winner():
+    local = dict(rules=RULES, level=0)
+    row = {}
+    hs.observe(local, row, np.array([[0, 0, 0], [8, 0, 0]]), np.ones(2), np.ones(2))
+    report = hs.localization([row], local["_site_fields"], RULES)
+    assert report["winners"] == [dict(site=None, runner_up_gap_mpa=0)]
+
+
+def test_moving_normal_line_load_shifts_localization():
+    # Flamant half-plane solution at depth h. Only radial stress is nonzero
+    # in plane stress: |sigma_rr| = 2 P h / (pi ((x-load_x)^2 + h^2)).
+    x = np.linspace(-1, 3, 81)
+    h = .5
+    points = np.column_stack((x, np.full_like(x, h), np.zeros_like(x)))
+    local, levels = dict(rules=RULES), []
+    for level in range(3):
+        local["level"] = level
+        levels.append({})
+        stress = 2 * 100 * h / (np.pi * ((x - level)**2 + h**2))
+        hs.observe(local, levels[-1], points, stress, np.ones_like(x))
+        assert levels[-1]["competitors_covered"]
+    drift = hs.localization(levels, local["_site_fields"], RULES)
+    assert all(row["pattern"] == "localization_shift" for row in drift["comparisons"])
+    assert drift["comparisons"][0]["earlier_ratios"][-1] == pytest.approx(.5)
+    assert drift["comparisons"][1]["distance_mm"] == 2
+    assert not hs.summarize(levels, RULES, 150)[0]["stable"]
+
+
+@pytest.mark.parametrize("middle,pattern", [
+    (95, "near_tied_path"), (94, "unresolved"), (None, "unresolved"),
+])
+def test_plateau_needs_intervening_support_and_never_clears_drift(middle, pattern):
+    local, levels = dict(rules=RULES), []
+    for level in range(3):
+        local["level"] = level
+        levels.append({})
+        points = np.repeat([[0., 0, 0], [2., 0, 0]], 10, axis=0)
+        stress = np.repeat([100, 99] if level == 0 else [99, 100], 10)
+        if middle is not None:
+            points = np.vstack([points, [1., 0, 0]])
+            stress = np.append(stress, middle)
+        hs.observe(local, levels[-1], points, stress, np.ones(len(points)))
+    drift = hs.localization(levels, local["_site_fields"], RULES)
+    assert drift["comparisons"][0]["pattern"] == pattern
+    assert not hs.summarize(levels, RULES, 150)[0]["stable"]
 
 
 @pytest.mark.parametrize("change", [

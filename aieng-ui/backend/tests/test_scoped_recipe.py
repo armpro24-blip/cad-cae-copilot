@@ -131,6 +131,38 @@ def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monk
     assert calls == [0, 1, 2, 0, 1]
 
 
+def test_competing_plateau_explains_but_does_not_clear_drift(bridge, monkeypatch):
+    import numpy as np
+    from app.recipe_hotspots import observe
+
+    args, draft, _ = bridge
+    draft["local_hotspot"] = "competing_peaks"
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: {"version": 1})
+
+    def solve(path, *, recipe_intent, **options):
+        state = recipe_intent["local"]
+        row = recipe_intent["evidence"]
+        recipe_intent["reserve"]()
+        points = np.column_stack((np.linspace(0, 4, 17), np.zeros(17), np.full(17, 8)))
+        stress = np.full(17, 98.)
+        stress[state["level"] * 8] = 99
+        observe(state, row, points, stress, np.ones(17))
+        row.update(displacement=dict(bernstein_upper_bound=.1),
+                   stress=dict(sampled_max=99, sampled_location_mm=points[stress.argmax()].tolist()))
+        return dict(status="success", solver_executed=True, mesh_accuracy=dict(band="reliable"))
+
+    monkeypatch.setattr(sr, "solve_package_static", solve)
+    trial = dict(args, draft=draft, solver_budget=3, total_solver_budget=3)
+    preview = runtime.invoke_tool("cae.preview_recipe", trial)
+    result = runtime.invoke_tool("cae.run_recipe", dict(trial, action="trial", token=preview["token"]))
+    assert result["design_limits_met"] and not result["passed"]
+    evidence = result["evidence"]
+    assert evidence["sensitivity"]["drift"] == "unstable"
+    assert not evidence["hotspot_trends"][0]["stable"]
+    assert [p["pattern"] for p in evidence["peak_localization"]["comparisons"]] == ["near_tied_path"] * 3
+
+
 def test_unreliable_local_mesh_never_launches(bridge, monkeypatch):
     pytest.importorskip("gmsh")
     args, draft, _ = bridge

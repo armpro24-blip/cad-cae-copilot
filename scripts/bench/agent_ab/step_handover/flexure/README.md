@@ -20,6 +20,16 @@ The competing recipe places a ball on the strongest uncovered seed sample until 
 
 The [recorded studies](adaptive.json) used 151,596, 106,467 and 99,795 cumulative free degrees of freedom in 19.39, 13.98 and 12.99 seconds respectively. Two preliminary attempts brought the total to eleven. One launcher returned code 16 without results. The other seed stopped before the next solve when the far count dropped 11.4%. Disabling boundary size propagation on all three competing meshes kept the far counts within 2% of each seed. The 10% gate stayed fixed. Earlier saved competing recipes require a fresh trial.
 
+## Why did the R13 peak move?
+
+The [replay of three saved fields](localization.json) shows a rank switch. The positive-x shoulder led by 1.017 MPa on the seed. The negative-x shoulder then led by 0.405 and 0.176 MPa. This explains the 21.89 mm global jump. An exact tie has no unique winner.
+
+Within each shoulder, the diagnostic compares every pair of meshes. When the sampled peaks differ by more than the 0.6625 mm drift limit, it probes both endpoints and the straight line between them at equal intervals no longer than that limit. At each probe it takes the highest stress within one drift limit on each mesh and divides by that mesh's shoulder peak.
+
+Four of six comparisons exceeded the drift limit. All four retained at least 95.44% at every probe on both meshes, consistent with sampling a broad near-tie. The diagnostic uses the existing 5% stress band. A localization shift requires each mesh to fall below 95% at the other peak. Missing samples and mixed patterns remain unresolved. A moving normal line load in the Flamant half-plane solution produced reciprocal losses in all three pairs.
+
+The probes can overlap, so they cannot establish a continuous plateau or convergence. Keep the drift hold and verify both shoulder profiles at fixed physical locations before release. Run `audit.py` beside the saved result.json and three DAT files to replay the diagnostic without solving. It independently checks the probe ratios against raw stresses.
+
 ## Earlier blind assessment
 
 A fresh reviewer recommended widening the waist and blending the shoulders from the [brief](brief.md), [STEP](spring.step) and [first workflow result](blind.json) after automated refinement stopped.

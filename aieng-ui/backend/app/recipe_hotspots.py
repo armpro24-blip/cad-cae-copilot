@@ -46,6 +46,7 @@ def observe(local, evidence, points, stress, volume):
 
     covered = np.zeros(len(points), dtype=bool)
     rows = evidence["hotspots"] = []
+    fields = local.setdefault("_site_fields", {})[local["level"]] = []
     for site, region in enumerate(local["regions_mm"], 1):
         inside = np.zeros(len(points), dtype=bool)
         for center in region:
@@ -53,6 +54,7 @@ def observe(local, evidence, points, stress, volume):
         if not inside.any():
             raise ValueError(f"No eligible integration points in hotspot {site}.")
         covered |= inside
+        fields.append((points[inside], stress[inside]))
         peak = np.where(inside, stress, -1).argmax()
         rows.append(dict(site=site, center_mm=region[0], ball_centers_mm=region, peak_mm=points[peak].tolist(),
                          peak_mpa=float(stress[peak]), ips=int(inside.sum()),
@@ -71,6 +73,52 @@ def observe(local, evidence, points, stress, volume):
             min_mm=points[missed].min(axis=0).tolist(), max_mm=points[missed].max(axis=0).tolist())
     else:
         evidence.pop("uncovered_competitors", None)
+
+
+def _compare_positions(a, b, earlier, later, rules):
+    """Cross-probe both fields along the line between their sampled maxima."""
+    radius = rules["max_peak_drift_mm"]
+    distance = math.dist(a["peak_mm"], b["peak_mm"])
+    result = dict(distance_mm=distance, pattern="within_drift")
+    if distance <= radius:
+        return result
+    probes = np.linspace(a["peak_mm"], b["peak_mm"], math.ceil(distance / radius) + 1)
+
+    def profile(field, peak):
+        points, stress = field
+        ratios = []
+        for probe in probes:
+            samples = stress[np.linalg.norm(points - probe, axis=1) <= radius]
+            ratios.append(float(samples.max() / peak) if samples.size else None)
+        return ratios
+
+    first = profile(earlier, a["peak_mpa"])
+    second = profile(later, b["peak_mpa"])
+    cutoff = 1 - rules["stress_relative_span"]
+    pattern = "unresolved"
+    if None not in first + second:
+        if min(first + second) >= cutoff:
+            pattern = "near_tied_path"
+        elif first[-1] < cutoff and second[0] < cutoff:
+            pattern = "localization_shift"
+    result.update(pattern=pattern, earlier_ratios=first, later_ratios=second)
+    return result
+
+
+def localization(levels, fields, rules):
+    """Separate global winner changes from within-site movement. No acceptance effect."""
+    winners = []
+    for level in levels:
+        sites = sorted(level["hotspots"], key=lambda row: row["rank"])
+        gap = sites[0]["peak_mpa"] - sites[1]["peak_mpa"] if len(sites) > 1 else None
+        winners.append(dict(site=None if gap == 0 else sites[0]["site"], runner_up_gap_mpa=gap))
+    pairs = []
+    for i, j in combinations(range(len(levels)), 2):
+        for a, b, first, second in zip(levels[i]["hotspots"], levels[j]["hotspots"],
+                                       fields[i], fields[j], strict=True):
+            pairs.append(dict(site=a["site"], levels=[i, j],
+                              **_compare_positions(a, b, first, second, rules)))
+    return dict(winners=winners, comparisons=pairs)
 
 
 def summarize(levels, rules, limit):

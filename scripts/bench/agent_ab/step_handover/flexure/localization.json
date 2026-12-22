@@ -1,0 +1,116 @@
+{
+  "winners": [
+    {
+      "site": 1,
+      "runner_up_gap_mpa": 1.0168630249910677
+    },
+    {
+      "site": 2,
+      "runner_up_gap_mpa": 0.4052201490164009
+    },
+    {
+      "site": 2,
+      "runner_up_gap_mpa": 0.17551256129291914
+    }
+  ],
+  "comparisons": [
+    {
+      "site": 1,
+      "levels": [
+        0,
+        1
+      ],
+      "distance_mm": 0.6367144801496585,
+      "pattern": "within_drift"
+    },
+    {
+      "site": 2,
+      "levels": [
+        0,
+        1
+      ],
+      "distance_mm": 2.1854123057222523,
+      "pattern": "near_tied_path",
+      "earlier_ratios": [
+        1.0,
+        1.0,
+        0.9986244907739144,
+        0.9986244907739144,
+        0.9986244907739144
+      ],
+      "later_ratios": [
+        0.9957969707567788,
+        0.9893947375566936,
+        0.994550621759455,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "site": 1,
+      "levels": [
+        0,
+        2
+      ],
+      "distance_mm": 0.4408442713702878,
+      "pattern": "within_drift"
+    },
+    {
+      "site": 2,
+      "levels": [
+        0,
+        2
+      ],
+      "distance_mm": 1.0122411954034676,
+      "pattern": "near_tied_path",
+      "earlier_ratios": [
+        1.0,
+        1.0,
+        0.9543955551200048
+      ],
+      "later_ratios": [
+        0.9974973552976384,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "site": 1,
+      "levels": [
+        1,
+        2
+      ],
+      "distance_mm": 1.036228555759901,
+      "pattern": "near_tied_path",
+      "earlier_ratios": [
+        1.0,
+        1.0,
+        0.9880402940845137
+      ],
+      "later_ratios": [
+        0.9984698340563842,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "site": 2,
+      "levels": [
+        1,
+        2
+      ],
+      "distance_mm": 1.2030282449492573,
+      "pattern": "near_tied_path",
+      "earlier_ratios": [
+        1.0,
+        1.0,
+        0.994550621759455
+      ],
+      "later_ratios": [
+        0.9998253028152071,
+        1.0,
+        1.0
+      ]
+    }
+  ]
+}
