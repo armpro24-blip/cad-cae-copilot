@@ -2,6 +2,26 @@
 
 **Keep R22 on hold.** Fixed guards closed the coverage gap. Both shoulders still exceed the integration-point drift limit.
 
+## Do the R22 high-stress regions move?
+
+The broad regions stabilize as the mesh refines. The peak jumps are consistent with near ties. **The hottest core remains mesh sensitive.** On the densest sampling grid, each shoulder retained at least 99.24% of its peak stress at every other mesh’s winning grid location. The +x peak moved 0.818 mm from seed to final while the centroid above 130 MPa moved 0.058 mm.
+
+For each fixed stress cutoff, overlap is the volume common to both meshes divided by their union. The columns give +x / −x. Mesh targets are 2.65, 1.113 and 0.6625 mm.
+
+| Cutoff (MPa) | Seed to middle overlap | Middle to final overlap | Middle to final centroid shift (mm) | Final volume (mm³) |
+| ---: | ---: | ---: | ---: | ---: |
+| 123 | 91.5% / 90.7% | 96.5% / 96.7% | 0.004 / 0.005 | 17.428 / 17.410 |
+| 130 | 83.7% / 84.5% | 94.1% / 93.5% | 0.004 / 0.014 | 5.248 / 5.254 |
+| 135 | 54.5% / 56.2% | 84.2% / 81.3% | 0.028 / 0.057 | 0.727 / 0.736 |
+
+[Region replay](regions.py) evaluates von Mises stress from the curved quadratic displacement gradient at fixed cell centers. Each shoulder spans z = 19–28 mm, the full 4 mm thickness and 1.6 mm horizontally inward from the exact profile. This change of coordinates preserves volume. Both boxes together contain all 116, 768 and 2,908 eligible competitors. Every grid point had element support. The outermost samples along the artificial cuts stayed below 119 MPa. At competing integration points, recovered tensor components differed from solver prints by at most 0.073 MPa.
+
+The cutoffs probe roughly 90%, 95% and 99% of the 137 MPa surface peak. Starting at 0.1 × 0.25 × 0.25 mm in depth, y and z, we halved each spacing twice (9,216, 73,728 and 589,824 points per shoulder). Across all mesh pairs at 135 MPa, the largest overlap change fell from 5.99 to 2.03 percentage points. The last halving changed volumes by up to 1.46% relative to the densest estimate. At 123 and 130 MPa the last changes stayed below 0.29 points and 0.20%. These differences measure sampling sensitivity. They do not bound field error. Peak positions are particularly sensitive: the +x seed-to-final jump was 0.281 mm on the middle sampling grid.
+
+In [controls](test_regions.py) with the same 4 mm peak jump, translation gave zero overlap, 4 mm centroid motion and 60% reciprocal peak retention. Switching between near ties gave full overlap, zero centroid motion and 99% retention. Sparse probes outside the translating region saw no change. The original integration-point drift gate still fails.
+
+Run `python /path/to/flexure/regions.py` beside the guarded R22 result, INP, DAT and FRD files with the surface verification environment. JSON rows compare zero-based mesh levels. The winner stress array indexes evaluation mesh, source mesh and shoulder. Run `python -m pytest -q /path/to/flexure` for controls. Replay used no new solves.
+
 ## R22 with fixed guards
 
 The planner first covers seed points at or above 90% of peak. For points within one drift limit of the core boundary, it uses spare balls to extend coverage. Starting with the least margin, it offsets a new center one drift limit from the nearest original center toward the exposed point. It skips points already protected and guards that would touch another site. The 16-ball and four-site caps still apply. All centers stay fixed for both refinements. Older competing recipes require a fresh trial.

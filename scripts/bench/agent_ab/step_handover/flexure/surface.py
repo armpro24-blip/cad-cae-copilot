@@ -52,7 +52,8 @@ def face_samples(mesh, facets, displacement, young, poisson, divisions):
     return fb.global_coordinates().transpose(1, 2, 0), mises, traction
 
 
-def _level(index, level, material, radius):
+def verified_field(index, level, material):
+    """Load the curved displacement field and compare with printed integration stresses."""
     deck = Path(f"{index}.inp").read_text()
     assert level["deck_verified"] and hashlib.sha256(deck.encode()).hexdigest() == level["stress"]["deck_sha256"]
     elastic = deck.split("*ELASTIC\n")
@@ -86,6 +87,11 @@ def _level(index, level, material, radius):
     stress = stress_tensor(basis, u, *material)
     recovered = stress[[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]].reshape(6, -1).T
     error = np.abs(recovered - printed)
+    return mesh, u, printed, points, error
+
+
+def _level(index, level, material, radius):
+    mesh, u, printed, points, error = verified_field(index, level, material)
     row = dict(ip_count=len(printed), max_component_error_mpa=float(error.max()),
                max_component_error_at_mm=points[error.argmax() // 6].tolist(),
                rms_component_error_mpa=float(np.sqrt(np.mean(error**2))))
