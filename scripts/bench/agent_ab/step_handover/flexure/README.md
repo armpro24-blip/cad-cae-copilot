@@ -1,6 +1,24 @@
 # Where should a compressor suspension flexure gain stock?
 
-**Keep R22 on hold.** Fixed guards closed the coverage gap. Both shoulders still exceed the integration-point drift limit.
+**Keep R22 on hold.** The two new meshes pass the stress and displacement limits. The negative shoulder still fails the location criterion and the global winner switches shoulders.
+
+## Does adaptive refinement resolve the R22 cores?
+
+[Extend the guarded trial](extend.py) from its last solved field. On each shoulder, center a Gmsh ball at the arithmetic mean of eligible integration points at or above 135 MPa. Cover the farthest such point plus 0.5 mm, with a 2 mm transition. Recompute both balls after the first solve. Take the minimum size across these balls and the eight original guards. The guards remain fixed for measurement.
+
+| Guard / inner target (mm) | C3D10 | Free DOFs | Level time (s) | Covered / competing IPs | Peak +x / −x (MPa) | Loaded face bound (mm) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.6625 (reused) | 11,138 | 57,939 | 6.78 | 2,908 / 2,908 | 135.74 / 135.92 | 0.218360 |
+| 0.535 / 0.425 | 18,214 | 89,178 | 12.50 | 8,449 / 8,449 | 136.34 / 136.34 | 0.218359 |
+| 0.440 / 0.345 | 29,777 | 138,933 | 23.30 | 15,855 / 15,855 | 136.56 / 136.51 | 0.218360 |
+
+Before solving, we checked the STEP against regenerated R22, solid validity, bindings, material and tools. Both meshes passed the thickness screen with no inversions and minimum scaled Jacobians above 0.92. All eight guards passed the 15% median longest-edge reduction per step. In the first pair of inner balls, the same edge statistic by corner centroid fell from 1.085 / 1.071 to 0.697 / 0.703 and 0.569 / 0.563 mm. Far counts and median edges stayed within 4% of the original seed. A uniform Gmsh screen at even the reused 0.6625 mm target produced 211,094 tetrahedra before quadratic elevation (algorithm 1, equal minimum and maximum sizes, boundary extension off). This exceeds the 30,000 cap by sevenfold. We skipped the global solve.
+
+**Mesh sensitivity.** Across this three-mesh window the peak stress span was 0.474% against 5% allowed and displacement spanned 0.00046% against 1%. Both fixed regions passed peak, mean, volume and sample-count checks. The last two winners moved 0.184 / 0.344 mm locally. The required maximum pairwise drifts were 0.571 / 0.736 mm against 0.6625 mm allowed, and 22.162 mm globally. The original seed-inclusive failures below stand.
+
+**Sampling sensitivity.** On the same physical lattices defined below, the densest 135 MPa overlap rose from 91.60% / 90.66% on the first pair to 95.01% / 94.78% on the last. Final volumes were 0.738 / 0.744 mm³. Centroids moved 0.008 / 0.002 mm on the last pair, whose 123 and 130 MPa overlaps reached 99.02% and 98.4% on both shoulders. Halving all grid spacings changed last-pair 135 MPa overlap by up to 4.30 then 0.81 percentage points. Across all pairs the last change reached 3.22 points. The artificial cuts stayed below 117.5 MPa. Maximum recovered component discrepancies at competitors were 0.072, 0.196 and 0.209 MPa. The last exceeds the benchmark’s 0.2 MPa check for sizing another mesh. These grid estimates are diagnostic. The original gates use solver prints.
+
+In empty scratch run `python /path/to/flexure/extend.py /path/to/guarded-r22` with the environment below. Use the completed original guarded trial with its STEP, result and level 2 fields. Run `regions.py` in the new directory to replay the three fields without another solve.
 
 ## Do the R22 high-stress regions move?
 
