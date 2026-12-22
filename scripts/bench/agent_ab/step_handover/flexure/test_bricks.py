@@ -1,7 +1,15 @@
 """Controls for the independent brick diagnostic."""
 import numpy as np
 
-from bricks import corners, mises
+from bricks import corners, mises, width
+
+
+def test_taper_profiles():
+    for radius, end in [(13, 12 + np.sqrt(105)), (22, 12 + np.sqrt(195))]:
+        np.testing.assert_allclose([width(z, radius) for z in [0, 12, end, 45, 140]],
+                                   [16, 16, 11, 11, 10])
+        # A point on the fillet, 1 mm wider per side than the straight web.
+        np.testing.assert_allclose(width(end - np.sqrt(2*radius - 1), radius), 12)
 
 
 def test_both_faces_from_gauss_stresses():

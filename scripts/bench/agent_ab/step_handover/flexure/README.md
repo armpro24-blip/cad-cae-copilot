@@ -1,5 +1,29 @@
 # Where should a compressor suspension flexure gain stock?
 
+**Keep R22 on hold.** Lengthening the shoulder transition gives about 12.5 MPa of surface margin for 0.143 g of added stock over R13. The refined mesh missed one competitor in the local coverage check, and integration-point peaks moved too far.
+
+## R22 transition after the R13 surface check
+
+Increasing the shoulder radius from 13 to 22 mm spreads the 5 mm change in half-width over 13.96 mm instead of 10.25 mm. Both arcs start at z = 12 mm and meet the 22 mm web tangentially. Screening with two brick layers through half the thickness reduced the estimated peak on each shoulder from 149.71 to 136.97 MPa. This warranted fresh tetrahedral meshes and three finer brick solves.
+
+The reimported STEP is one valid 32 × 4 × 140 mm solid by bounding box. Mass rose from 34.211 to 34.353 g at 2,700 kg/m³. All three verified Al6061-T6 decks held the 128 mm² base fixed and applied 9,600 N uniformly in +Z over the 80 mm² end. Reaction imbalance stayed below 0.000007 N.
+
+| C3D10 target (mm) | Elements | Loaded-face displacement bound (mm) | Peak integration stress at z ≥ 8 mm (MPa) | +x surface (MPa) | −x surface (MPa) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.65 | 3,782 | 0.218359 | 132.72 | 137.45 | 137.52 |
+| 1.113 | 5,428 | 0.218359 | 134.85 | 137.77 | 137.65 |
+| 0.6625 | 10,630 | 0.218360 | 135.99 | 137.52 | 137.50 |
+
+Compared with R13, the final displacement bound fell from 0.219291 mm and the integration peak from 147.76 MPa. All measured values clear the 0.4 mm and 150 MPa limits. The displacement and stress spans divided by final values were below 0.001% and 2.41%, within the 1% and 5% thresholds.
+
+The raw tensor audit found 0/116, 0/769 and 1/2,926 competitors outside the fixed cores. The missed point reached 123.22 MPa near (−11.68, 1.90, 20.22) mm. This blocked the trial, so the spans are diagnostic only. The leading integration point switched shoulders and moved 22.05 mm. Even separately, +x and −x peaks moved 2.00 and 1.79 mm against 0.6625 mm allowed. Recheck coverage and localization on both shoulders before release, along with clearance and compliance.
+
+Surface peaks moved 0.98 and 0.36 mm. Recovered integration-point components differed from solver prints by at most 0.052 MPa in shoulder-face elements and 6.43 MPa overall on the seed near z = 89.4 mm. The independent C3D20R half models balanced 4,800 N each. With 3, 5 and 7 layers, both surface peaks reached 137.150, 137.314 and 137.263 MPa. The finest brick estimate fell from 150.306 MPa on R13. Its agreement within 0.26 MPa of both tetrahedral estimates supports the improvement without bounding discretization error.
+
+Using the environment below, run `run.py --r22`, `audit.py` and `surface.py --r22` in one empty scratch directory. The last command reports the trial status alongside the diagnostic. Run `bricks.py --radius 22` in another empty directory.
+
+## R13 baseline
+
 **Hold release of the [R13 taper](tapered.step).** It meets the integration-point and displacement limits on all three meshes with less stock than the [first revision](edited.step). Peak locations still move too far, and an independent surface check puts both shoulders just above 150 MPa.
 
 ## Adaptive comparison
@@ -116,7 +140,7 @@ python /path/to/flexure/run.py
 python /path/to/flexure/audit.py
 ```
 
-For the recommended geometry use `run.py --tapered` instead, or `run.py --edited` for the first revision. Use a separate empty directory for each run and audit. Each run allows up to three solver attempts and saves result.json plus the raw stress prints. To regenerate both revisions, run redesign.py separately in empty scratch. For a fresh blind assessment supply only the brief, original STEP and blind.json, which omits the preview token and temporary paths.
+For the R13 baseline use `run.py --tapered` instead, or `run.py --edited` for the first revision. Use a separate empty directory for each run and audit. Each run allows up to three solver attempts and saves result.json plus the raw stress prints. To regenerate both revisions, run redesign.py separately in empty scratch. For a fresh blind assessment supply only the brief, original STEP and blind.json, which omits the preview token and temporary paths.
 
 For the surface check use the backend verification extra. After `run.py --tapered`, run `python /path/to/flexure/surface.py` in the same directory with the retained INP, FRD and DAT files. Run `python -m pytest -q /path/to/flexure/test_surface.py` for the analytic controls.
 

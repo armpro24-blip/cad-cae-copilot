@@ -45,13 +45,18 @@ def main():
     revision = parser.add_mutually_exclusive_group()
     revision.add_argument("--edited", action="store_true", help="Use the first widened flexure STEP")
     revision.add_argument("--tapered", action="store_true", help="Use the lighter R13 revision")
+    revision.add_argument("--r22", action="store_true", help="Generate the longer R22 shoulder")
     options = parser.parse_args()
     uniform = options.uniform
     base = Path.cwd()
     if any(base.iterdir()):
         raise SystemExit("Run in an empty directory")
     step = base / "spring.step"
-    if options.edited or options.tapered:
+    if options.r22:
+        from redesign import build_tapered
+
+        build_tapered(step, 22)
+    elif options.edited or options.tapered:
         copyfile(Path(__file__).with_name("edited.step" if options.edited else "tapered.step"), step)
     else:
         build(step)
@@ -79,7 +84,7 @@ def main():
         def archive(deck, frd, dat, *args, **kwargs):
             level = next(levels)
             copyfile(dat, base / f"{level}.dat")
-            if options.tapered:
+            if options.tapered or options.r22:
                 (base / f"{level}.inp").write_bytes(deck.encode())
                 copyfile(frd, base / f"{level}.frd")
             return measure_verified_static(deck, frd, dat, *args, **kwargs)

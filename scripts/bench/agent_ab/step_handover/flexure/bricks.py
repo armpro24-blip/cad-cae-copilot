@@ -1,4 +1,5 @@
-"""Independent R13 convergence diagnostic. Run in empty scratch with ccx on PATH."""
+"""Independent tapered flexure convergence diagnostic. Run in empty scratch with ccx on PATH."""
+import argparse
 from itertools import product
 from math import sqrt
 from pathlib import Path
@@ -7,15 +8,18 @@ import subprocess
 import numpy as np
 
 
-END = 12 + sqrt(105)
+def shoulder_end(radius):
+    """Axial station where the circular shoulder meets the web."""
+    return 12 + sqrt(10*radius - 25)
 
 
-def width(z):
+def width(z, radius):
     """Half-width in mm from build_tapered's two circular arcs."""
+    end = shoulder_end(radius)
     if z <= 12:
         return 16
-    if z <= END:
-        return 24 - sqrt(169 - (z - END)**2)
+    if z <= end:
+        return 11 + radius - sqrt(radius**2 - (z - end)**2)
     if z <= 45:
         return 11
     return 11 - 4513 + sqrt(4513**2 - (z - 45)**2)
@@ -34,20 +38,21 @@ def _quadratic(points):
     return np.interp(np.arange(2*len(points)-1)/2, np.arange(len(points)), points)
 
 
-def deck(n):
+def deck(n, radius=13):
     """Mesh both shoulders, using symmetry only at mid-thickness."""
+    end = shoulder_end(radius)
     h = 2/n
     half = 11 - _graded(11, h)
     x = _quadratic(np.r_[-half[:-1], half[::-1]] / 11)
     y = np.linspace(0, 2, 2*n+1)
-    z = _quadratic(np.r_[0:12:2, 12, 14, 16, np.linspace(17, END, 3*n+1),
-                          END + _graded(45-END, h)[1:], np.linspace(45, 140, 33)[1:]])
+    z = _quadratic(np.r_[0:12:2, 12, 14, 16, np.linspace(17, end, 3*n+1),
+                          end + _graded(45-end, h)[1:], np.linspace(45, 140, 33)[1:]])
     lines = ["*NODE"]
     nodes = {}
     for i, j, k in np.ndindex(len(x), len(y), len(z)):
         if i%2 + j%2 + k%2 <= 1:
             nodes[i, j, k] = tag = len(nodes)+1
-            lines.append(f"{tag},{x[i]*width(z[k]):.12f},{y[j]:.12f},{z[k]:.12f}")
+            lines.append(f"{tag},{x[i]*width(z[k], radius):.12f},{y[j]:.12f},{z[k]:.12f}")
 
     lines.append("*ELEMENT,TYPE=C3D20R,ELSET=ALL")
     ring = [(0, 0), (2, 0), (2, 2), (0, 2)]
@@ -62,7 +67,7 @@ def deck(n):
         lines.extend([f"{count}," + ",".join(conn[:12]) + ",", ",".join(conn[12:])])
         if k == len(z)-3:
             lines_top.append(count)
-        if i in (0, len(x)-3) and 12 <= z[k] < END:
+        if i in (0, len(x)-3) and 12 <= z[k] < end:
             faces[1 if i else -1][count] = (y[j:j+3:2], z[k:k+3:2])
 
     for name, ids in [
@@ -99,7 +104,7 @@ def mises(stress):
                    + 3*(stress[..., 3:]**2).sum(axis=-1))
 
 
-def report(dat, faces):
+def report(dat, faces, radius=13):
     """Validate equilibrium and point ordering and report each shoulder separately."""
     blocks = dat.split("\n\n")
 
@@ -132,7 +137,7 @@ def report(dat, faces):
         y, z = yz[peak]
         incident = vm[np.linalg.norm(yz - yz[peak], axis=2) < 1e-8]
         xx, yy, zz, xy, xz, yz_shear = traces[peak]
-        normal = np.array([sign*(24-width(z)), 0, END-z])/13
+        normal = np.array([sign*(11 + radius - width(z, radius)), 0, shoulder_end(radius)-z])/radius
         traction = np.linalg.norm(np.array([[xx, xy, xz], [xy, yy, yz_shear], [xz, yz_shear, zz]]) @ normal)
         print(f"x sign {sign}: {len(side)} faces, outer layer IP {mises(ip).max():.5f}, "
               f"surface {vm[peak]:.5f} MPa at y={y:.5f}, z={z:.5f} mm, "
@@ -140,12 +145,15 @@ def report(dat, faces):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--radius", type=int, choices=(13, 22), default=13)
+    radius = parser.parse_args().radius
     if any(Path.cwd().iterdir()):
         raise SystemExit("Run in an empty directory")
     for n in (3, 5, 7):
-        model, faces, count = deck(n)
+        model, faces, count = deck(n, radius)
         job = f"b{n}"
         print(job, count, "elements")
         Path(job + ".inp").write_text(model)
         subprocess.run(["ccx", job], check=True)
-        report(Path(job + ".dat").read_text(), faces)
+        report(Path(job + ".dat").read_text(), faces, radius)

@@ -1,4 +1,5 @@
-"""Recover unaveraged R13 face stresses from verified C3D10 nodal displacements."""
+"""Recover unaveraged tapered flexure face stresses from verified C3D10 nodal displacements."""
+import argparse
 import hashlib
 from itertools import combinations
 import json
@@ -24,11 +25,11 @@ def stress_tensor(basis, displacement, young, poisson):
     return linear_stress(*lame_parameters(young, poisson))(strain)
 
 
-def _shoulder(mesh, sign):
-    # R13 arcs run from the 32 mm base at z=12 to the tangent 22 mm web.
+def _shoulder(mesh, sign, radius):
+    # Shoulder arcs run from the 32 mm base at z=12 to the tangent 22 mm web.
     x, _, z = mesh.p
-    end = 12 + math.sqrt(105)
-    on = ((np.abs(np.hypot(sign*x - 24, z - end) - 13) < 1e-6)
+    end = 12 + math.sqrt(10*radius - 25)
+    on = ((np.abs(np.hypot(sign*x - (11 + radius), z - end) - radius) < 1e-6)
           & (z >= 12 - 1e-6) & (z <= end + 1e-6))
     free = mesh.boundary_facets()
     nodes = np.vstack([mesh.facets[:, free], mesh.dofs.edge_dofs[0, mesh.f2e[:, free]]])
@@ -51,7 +52,7 @@ def face_samples(mesh, facets, displacement, young, poisson, divisions):
     return fb.global_coordinates().transpose(1, 2, 0), mises, traction
 
 
-def _level(index, level, material):
+def _level(index, level, material, radius):
     deck = Path(f"{index}.inp").read_text()
     assert level["deck_verified"] and hashlib.sha256(deck.encode()).hexdigest() == level["stress"]["deck_sha256"]
     elastic = deck.split("*ELASTIC\n")
@@ -89,7 +90,7 @@ def _level(index, level, material):
                max_component_error_at_mm=points[error.argmax() // 6].tolist(),
                rms_component_error_mpa=float(np.sqrt(np.mean(error**2))))
     for side, sign in [("positive_x", 1), ("negative_x", -1)]:
-        facets = _shoulder(mesh, sign)
+        facets = _shoulder(mesh, sign, radius)
         xyz, vm, traction = face_samples(mesh, facets, u, *material, divisions=8)
         i, j = np.unravel_index(vm.argmax(), vm.shape)
         traces = vm[np.linalg.norm(xyz - xyz[i, j], axis=2) < 1e-8]
@@ -103,16 +104,28 @@ def _level(index, level, material):
 
 
 def main():
-    """Read the three retained R13 levels and print diagnostic evidence only."""
+    """Read the three retained tapered flexure levels and print diagnostic evidence only."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--r22", action="store_true", help="Diagnose R22 even if final core coverage failed")
+    radius = 22 if parser.parse_args().r22 else 13
     result = json.loads(Path("result.json").read_text())
-    assert result["status"] == "completed" and result["solver_calls"] == 3
-    assert hashlib.sha256(Path(__file__).with_name("tapered.step").read_bytes()).hexdigest() == result["step_sha256"]
+    evidence = result["evidence"]
+    assert result["solver_calls"] == len(evidence["levels"]) == 3
+    if result["status"] != "completed":
+        assert radius == 22 and result["status"] == "blocked"
+        assert evidence["levels"][-1]["uncovered_competitors"]["ips"] > 0
+    step_hash = result["step_sha256"]
+    step = Path("spring.step") if radius == 22 else Path(__file__).with_name("tapered.step")
+    assert hashlib.sha256(step.read_bytes()).hexdigest() == step_hash
     props = result["properties"]
     material = props["youngs_modulus_mpa"], props["poisson_ratio"]
-    levels = [_level(i, level, material) for i, level in enumerate(result["evidence"]["levels"])]
+    levels = [_level(i, level, material, radius) for i, level in enumerate(evidence["levels"])]
     drift = {s: max(math.dist(a[s]["peak_mm"], b[s]["peak_mm"]) for a, b in combinations(levels, 2))
              for s in ("positive_x", "negative_x")}
-    print(json.dumps(dict(levels=levels, drift_mm=drift), indent=2, allow_nan=False))
+    report = dict(levels=levels, drift_mm=drift)
+    if radius == 22:
+        report["trial_status"] = result["status"]
+    print(json.dumps(report, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
