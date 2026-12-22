@@ -1,4 +1,4 @@
-"""Cross-check the blocked seed directly from the CalculiX stress tensors."""
+"""Cross-check peak stress and regional coverage from CalculiX stress tensors."""
 from io import StringIO
 import json
 from pathlib import Path
@@ -8,10 +8,15 @@ import numpy as np
 
 def main():
     """Run beside result.json and 0.dat after run.py."""
-    data = Path("0.dat").read_text()
     result = json.loads(Path("result.json").read_text())
     evidence = result["evidence"]
-    level = evidence["levels"][0] if "levels" in evidence else evidence
+    for i, level in enumerate(evidence.get("levels", [evidence])):
+        if "stress" in level:
+            print("Level", i)
+            _check(Path(f"{i}.dat").read_text(), result, level)
+
+
+def _check(data, result, level):
 
     def field(name):
         block = data.split(name)[1].split("\n", 1)[1].strip().split("\n\n")[0]
@@ -36,12 +41,17 @@ def main():
     active = eligible & (stress >= peak * rules["competitor_fraction"])
     missed = active.copy()
     for site in level["hotspots"]:
-        inside = eligible & (np.linalg.norm(xyz - site["center_mm"], axis=1) <= rules["core_radius_mm"])
+        centers = site.get("ball_centers_mm", [site["center_mm"]])
+        distance = np.minimum.reduce([np.linalg.norm(xyz - c, axis=1) for c in centers])
+        inside = eligible & (distance <= rules["core_radius_mm"])
+        assert inside.sum() == site["ips"]
         np.testing.assert_allclose(stress[inside].max(), site["peak_mpa"])
         missed &= ~inside
-    report = level["uncovered_competitors"]
-    assert missed.sum() == report["ips"] and active.sum() == report["total_competitor_ips"]
-    np.testing.assert_allclose(stress[missed].max(), report["peak_mpa"])
+    assert level["competitors_covered"] == (not missed.any())
+    if missed.any():
+        report = level["uncovered_competitors"]
+        assert missed.sum() == report["ips"] and active.sum() == report["total_competitor_ips"]
+        np.testing.assert_allclose(stress[missed].max(), report["peak_mpa"])
     print("Missed / competing:", missed.sum(), active.sum())
 
 

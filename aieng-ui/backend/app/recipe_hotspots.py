@@ -7,8 +7,32 @@ import numpy as np
 
 def competition_rules() -> dict:
     """Empirical evidence thresholds bound into the recipe preview."""
-    return dict(max_cores=4, competitor_fraction=.9, min_ips=16, extend_refined_boundary_sizes=False,
+    return dict(max_cores=4, max_seed_balls=16, competitor_fraction=.9, min_ips=16,
+                extend_seed_boundary_sizes=False, extend_refined_boundary_sizes=False,
                 volume_relative_span=.10, min_peak_growth=.10)
+
+
+def _seed_regions(points, stress, rules):
+    """Cover strongest samples first. Touching balls form one disjoint sampling region."""
+    radius = rules["core_radius_mm"]
+    available = stress >= rules["competitor_fraction"] * stress.max()
+    regions = []
+    for _ in range(rules["max_seed_balls"]):
+        if not available.any():
+            break
+        point = points[np.where(available, stress, -1).argmax()]
+        touching = [group for group in regions if any(math.dist(point, c) <= 2 * radius for c in group)]
+        if touching:
+            group = touching[0]
+            for other in touching[1:]:
+                group.extend(other)
+                regions.remove(other)
+        else:
+            group = []
+            regions.append(group)
+        group.append(point.tolist())
+        available &= np.linalg.norm(points - point, axis=1) > radius
+    return regions[:rules["max_cores"]]
 
 
 def observe(local, evidence, points, stress, volume):
@@ -17,22 +41,20 @@ def observe(local, evidence, points, stress, volume):
     radius = rules["core_radius_mm"]
     threshold = rules["competitor_fraction"] * stress.max()
     if local["level"] == 0:
-        available = stress >= threshold
-        centers = local["centers_mm"] = []
-        while available.any() and len(centers) < rules["max_cores"]:
-            point = points[np.where(available, stress, -1).argmax()]
-            centers.append(point.tolist())
-            available &= np.linalg.norm(points - point, axis=1) > 2 * radius
+        regions = local["regions_mm"] = _seed_regions(points, stress, rules)
+        local["centers_mm"] = [c for region in regions for c in region]
 
     covered = np.zeros(len(points), dtype=bool)
     rows = evidence["hotspots"] = []
-    for site, center in enumerate(local["centers_mm"], 1):
-        inside = np.linalg.norm(points - center, axis=1) <= radius
+    for site, region in enumerate(local["regions_mm"], 1):
+        inside = np.zeros(len(points), dtype=bool)
+        for center in region:
+            inside |= np.linalg.norm(points - center, axis=1) <= radius
         if not inside.any():
             raise ValueError(f"No eligible integration points in hotspot {site}.")
         covered |= inside
         peak = np.where(inside, stress, -1).argmax()
-        rows.append(dict(site=site, center_mm=center, peak_mm=points[peak].tolist(),
+        rows.append(dict(site=site, center_mm=region[0], ball_centers_mm=region, peak_mm=points[peak].tolist(),
                          peak_mpa=float(stress[peak]), ips=int(inside.sum()),
                          volume_mm3=float(volume[inside].sum()),
                          mean_mpa=float(np.average(stress[inside], weights=volume[inside]))))

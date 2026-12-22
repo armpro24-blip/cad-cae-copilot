@@ -50,11 +50,62 @@ def test_missed_extent_within_seed_separation():
     local = dict(level=0, rules=RULES)
     points = np.array([[x, 0., 0.] for x in (0, 3, 4, -5, 6)])
     row = {}
+    hs.observe(local, row, points, np.array([100, 99, 89, 89, 89]), np.ones(5))
+    local["level"] = 1
     hs.observe(local, row, points, np.array([100, 99, 90, 95, 89]), np.ones(5))
     assert not row["competitors_covered"]
     assert row["uncovered_competitors"] == dict(
         ips=2, total_competitor_ips=4, peak_mm=[-5, 0, 0], peak_mpa=95,
         min_mm=[-5, 0, 0], max_mm=[4, 0, 0])
+
+
+def test_bent_ridge_merges_without_double_counting_or_filling_the_gap():
+    points = np.array([[0, 0, 0], [8, 0, 0], [4, 0, 0], [8, 4, 0], [8, 8, 0],
+                       [2, 0, 0], [0, 8, 0]])
+    local = dict(level=0, rules=RULES)
+    row = {}
+    hs.observe(local, row, points, np.array([100, 99, 98, 97, 96, 95, 10]), np.ones(7))
+    site, = row["hotspots"]
+    assert row["competitors_covered"] and len(site["ball_centers_mm"]) == 5
+    assert site["ips"] == site["volume_mm3"] == 6
+    assert site["mean_mpa"] == pytest.approx(97.5)
+    local["level"] = 1
+    hs.observe(local, row, points, np.array([100, 99, 98, 97, 96, 95, 90]), np.ones(7))
+    assert not row["competitors_covered"]
+    assert row["uncovered_competitors"]["peak_mm"] == [0, 8, 0]
+
+
+def test_extended_ridge_stops_at_field_budget():
+    count = RULES["max_seed_balls"] + 1
+    points = np.array([[4*i, 0, 0] for i in range(count)])
+    row = {}
+    hs.observe(dict(level=0, rules=RULES), row, points, np.ones(count), np.ones(count))
+    assert not row["competitors_covered"] and row["uncovered_competitors"]["ips"] == 1
+
+
+def test_gmsh_refines_each_arm_on_rectangular_plate(tmp_path):
+    cq = pytest.importorskip("cadquery")
+    pytest.importorskip("gmsh")
+    from aieng.simulation.surface_loads import parse_mesh
+    from app.simulation_runner import _mesh_with_gmsh, _SolveMesh
+
+    step = tmp_path / "plate.step"
+    cq.exporters.export(cq.Workplane("XY").box(50, 36, 5), str(step))
+    local = dict(level=0, rules=RULES)
+    points = np.array([[-4, -4, 2], [0, -4, 2], [4, -4, 2], [4, 0, 2], [4, 4, 2]])
+    for level in range(3):
+        local["level"] = level
+        setup = _SolveMesh({}, {}, scoped_recipe=True, recipe_local=local)
+        path = _mesh_with_gmsh(step, tmp_path, 2, element_order=2, solve_mesh=setup)
+        nodes, elements, _ = parse_mesh(path.read_text())
+        coords = np.array([[nodes[n] for n in conn] for _, _, conn in elements])
+        row = {}
+        recipe_mesh.probe_mesh(local, row, 2, coords)
+        if level == 0:
+            hs.observe(local, row, points, np.ones(5), np.ones(5))
+            assert len(row["hotspots"]) == 1
+        else:
+            assert len(row["mesh_probe"]["current"]["cores"]) == 5
 
 
 def test_uncovered_competitor_at_threshold_and_site_cap():

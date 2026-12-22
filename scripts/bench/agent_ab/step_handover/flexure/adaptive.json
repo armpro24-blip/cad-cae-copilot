@@ -1,0 +1,847 @@
+{
+  "draft": {
+    "material": "Al6061-T6",
+    "fix": "bottom",
+    "load_at": "highest_top",
+    "force_n": 9600.0,
+    "direction": "+Z",
+    "mesh_size_mm": 2.65,
+    "local_hotspot": "competing_peaks",
+    "checks": [
+      {
+        "metric": "loaded_face_abs_uz_bound_mm",
+        "limit": 0.4
+      },
+      {
+        "metric": "peak_ip_mises_mpa",
+        "exclusion_mm": 8.0,
+        "limit": 150.0
+      }
+    ]
+  },
+  "rules": {
+    "targets_mm": [
+      2.65,
+      1.113,
+      0.6625
+    ],
+    "core_radius_mm": 3.9749999999999996,
+    "transition_mm": 3.9749999999999996,
+    "far_beyond_mm": 10.6,
+    "min_core_edge_reduction": 0.15,
+    "max_far_count_and_edge_change": 0.1,
+    "displacement_relative_span": 0.01,
+    "stress_relative_span": 0.05,
+    "max_peak_drift_mm": 0.6625,
+    "max_cores": 4,
+    "max_seed_balls": 16,
+    "competitor_fraction": 0.9,
+    "min_ips": 16,
+    "extend_seed_boundary_sizes": false,
+    "extend_refined_boundary_sizes": false,
+    "volume_relative_span": 0.1,
+    "min_peak_growth": 0.1
+  },
+  "properties": {
+    "youngs_modulus_mpa": 69000,
+    "poisson_ratio": 0.33,
+    "density_kg_m3": 2700,
+    "yield_strength_mpa": 276,
+    "ultimate_strength_mpa": 310,
+    "thermal_expansion_um_mK": 23.6
+  },
+  "original": {
+    "mass_g": 31.476308746623694,
+    "passed": false,
+    "design_limits_met": false,
+    "regions_mm": [
+      [
+        [
+          -5.718126,
+          0.5530497,
+          84.62211
+        ],
+        [
+          -6.019118,
+          -1.723654,
+          88.33437
+        ]
+      ],
+      [
+        [
+          5.690894,
+          0.552839,
+          84.58248
+        ],
+        [
+          6.052969,
+          -1.723537,
+          88.41384
+        ],
+        [
+          6.28526,
+          -1.723654,
+          80.56549
+        ]
+      ],
+      [
+        [
+          -9.716477,
+          -1.423271,
+          20.45645
+        ]
+      ],
+      [
+        [
+          9.716477,
+          -1.423271,
+          20.45645
+        ]
+      ]
+    ],
+    "levels": [
+      {
+        "target_mm": 2.65,
+        "elements": 3673,
+        "free_dofs": 22830,
+        "elapsed_s": 3.437,
+        "residual_n": 6.000000217375506e-06,
+        "uz_bound_mm": 0.2542455,
+        "peak_mpa": 236.90675826257754,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 34,
+              "core_h_mm": 4.040120947881662
+            },
+            {
+              "core_count": 29,
+              "core_h_mm": 4.0
+            },
+            {
+              "core_count": 37,
+              "core_h_mm": 4.0
+            },
+            {
+              "core_count": 34,
+              "core_h_mm": 4.0
+            },
+            {
+              "core_count": 34,
+              "core_h_mm": 4.162445674673684
+            },
+            {
+              "core_count": 51,
+              "core_h_mm": 4.0
+            },
+            {
+              "core_count": 60,
+              "core_h_mm": 4.397791677377004
+            }
+          ],
+          "far_count": 2539,
+          "far_h_mm": 4.786994274040012
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              -5.718126,
+              0.5530497,
+              84.62211
+            ],
+            "peak_mpa": 236.90675826257754,
+            "mean_mpa": 195.5871138586784,
+            "volume_mm3": 151.38504209179726,
+            "ips": 192
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              5.690894,
+              0.552839,
+              84.58248
+            ],
+            "peak_mpa": 236.04301822866893,
+            "mean_mpa": 190.2207906149505,
+            "volume_mm3": 207.50905469191133,
+            "ips": 316
+          },
+          {
+            "site": 3,
+            "peak_mm": [
+              -9.716477,
+              -1.423271,
+              20.45645
+            ],
+            "peak_mpa": 231.20310699516392,
+            "mean_mpa": 109.37890054529983,
+            "volume_mm3": 113.60629158757602,
+            "ips": 201
+          },
+          {
+            "site": 4,
+            "peak_mm": [
+              9.716477,
+              -1.423271,
+              20.45645
+            ],
+            "peak_mpa": 226.8869495500021,
+            "mean_mpa": 110.02526323817155,
+            "volume_mm3": 111.40924298819922,
+            "ips": 204
+          }
+        ]
+      },
+      {
+        "target_mm": 1.113,
+        "elements": 7058,
+        "free_dofs": 39693,
+        "elapsed_s": 4.875,
+        "residual_n": 6.000000225338505e-06,
+        "uz_bound_mm": 0.254288,
+        "peak_mpa": 311.32928775069047,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 360,
+              "core_h_mm": 1.8180209982333841
+            },
+            {
+              "core_count": 288,
+              "core_h_mm": 1.8179360167530767
+            },
+            {
+              "core_count": 364,
+              "core_h_mm": 1.850910991683772
+            },
+            {
+              "core_count": 286,
+              "core_h_mm": 1.854796404777118
+            },
+            {
+              "core_count": 292,
+              "core_h_mm": 1.813074630482693
+            },
+            {
+              "core_count": 437,
+              "core_h_mm": 1.7973159250744812
+            },
+            {
+              "core_count": 450,
+              "core_h_mm": 1.7766553833386283
+            }
+          ],
+          "far_count": 2502,
+          "far_h_mm": 4.598102500292102
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              -5.880547,
+              1.331752,
+              85.18997
+            ],
+            "peak_mpa": 240.9211447032064,
+            "mean_mpa": 195.4578996466624,
+            "volume_mm3": 152.11295167785076,
+            "ips": 2099
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              5.884935,
+              1.311552,
+              85.50588
+            ],
+            "peak_mpa": 240.69654350870266,
+            "mean_mpa": 189.88566535237658,
+            "volume_mm3": 210.7744020976511,
+            "ips": 2958
+          },
+          {
+            "site": 3,
+            "peak_mm": [
+              -9.854593,
+              0.7782055,
+              20.21909
+            ],
+            "peak_mpa": 311.32928775069047,
+            "mean_mpa": 108.77461502050669,
+            "volume_mm3": 115.51989764813567,
+            "ips": 1753
+          },
+          {
+            "site": 4,
+            "peak_mm": [
+              9.86894,
+              -1.763038,
+              20.17845
+            ],
+            "peak_mpa": 310.9710823124033,
+            "mean_mpa": 108.4053261919609,
+            "volume_mm3": 115.1404878578184,
+            "ips": 1786
+          }
+        ]
+      },
+      {
+        "target_mm": 0.6625,
+        "elements": 17862,
+        "free_dofs": 89073,
+        "elapsed_s": 11.078,
+        "residual_n": 6.000000213547343e-06,
+        "uz_bound_mm": 0.2543095,
+        "peak_mpa": 371.5422718026089,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 1687,
+              "core_h_mm": 1.065303691476148
+            },
+            {
+              "core_count": 1417,
+              "core_h_mm": 1.0628694138974313
+            },
+            {
+              "core_count": 1681,
+              "core_h_mm": 1.0707137419383523
+            },
+            {
+              "core_count": 1370,
+              "core_h_mm": 1.070620919736925
+            },
+            {
+              "core_count": 1378,
+              "core_h_mm": 1.0769068816366107
+            },
+            {
+              "core_count": 1909,
+              "core_h_mm": 1.0661600348242963
+            },
+            {
+              "core_count": 1909,
+              "core_h_mm": 1.0810713300666106
+            }
+          ],
+          "far_count": 2506,
+          "far_h_mm": 4.6137039719762765
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              -5.910926,
+              0.2833928,
+              85.12763
+            ],
+            "peak_mpa": 242.57336666288717,
+            "mean_mpa": 195.4143982621303,
+            "volume_mm3": 152.85978746218296,
+            "ips": 10295
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              5.921187,
+              0.1602044,
+              84.68399
+            ],
+            "peak_mpa": 242.81209661332153,
+            "mean_mpa": 189.96897592799937,
+            "volume_mm3": 209.27803282599987,
+            "ips": 13870
+          },
+          {
+            "site": 3,
+            "peak_mm": [
+              -9.912954,
+              0.4387361,
+              20.07914
+            ],
+            "peak_mpa": 359.0606270528349,
+            "mean_mpa": 108.55597868549432,
+            "volume_mm3": 115.25292244914014,
+            "ips": 7573
+          },
+          {
+            "site": 4,
+            "peak_mm": [
+              9.922213,
+              -1.865223,
+              20.1037
+            ],
+            "peak_mpa": 371.5422718026089,
+            "mean_mpa": 108.54330107505945,
+            "volume_mm3": 115.6765220441481,
+            "ips": 7642
+          }
+        ]
+      }
+    ],
+    "trends": [
+      {
+        "site": 1,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 1.050650356429598,
+        "peak_relative_span": 0.0233603897998609,
+        "mean_relative_span": 0.0008838427366872926,
+        "volume_relative_span": 0.009647699992717524,
+        "stable": false
+      },
+      {
+        "site": 2,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 1.415068434963404,
+        "peak_relative_span": 0.027877846610881024,
+        "mean_relative_span": 0.0017641052226387082,
+        "volume_relative_span": 0.015602915230260547,
+        "stable": false
+      },
+      {
+        "site": 3,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 2.218538838764886,
+        "peak_relative_span": 0.3560889454996051,
+        "mean_relative_span": 0.007580622180098001,
+        "volume_relative_span": 0.01660353611774224,
+        "stable": false
+      },
+      {
+        "site": 4,
+        "diagnosis": "suspected_singularity",
+        "max_drift_mm": 0.6017320288134913,
+        "peak_relative_span": 0.38933745425731414,
+        "mean_relative_span": 0.014924339228364161,
+        "volume_relative_span": 0.036889759309328675,
+        "stable": false
+      }
+    ],
+    "sensitivity": {
+      "displacement": "stable",
+      "stress": "unstable",
+      "drift": "unstable",
+      "displacement_relative_span": 0.00025166185297839243,
+      "stress_relative_span": 0.3623693015785828,
+      "max_peak_drift_mm": 66.43111827912116
+    },
+    "final_mesh": {
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 17862,
+      "min_scaled_jacobian": 0.9184181820830076,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0
+    }
+  },
+  "edited": {
+    "mass_g": 36.70801010179992,
+    "passed": false,
+    "design_limits_met": false,
+    "regions_mm": [
+      [
+        [
+          -12.35919,
+          1.05944,
+          23.82109
+        ]
+      ],
+      [
+        [
+          12.43366,
+          -1.338407,
+          23.40115
+        ]
+      ]
+    ],
+    "levels": [
+      {
+        "target_mm": 2.65,
+        "elements": 4150,
+        "free_dofs": 25479,
+        "elapsed_s": 3.391,
+        "residual_n": 6.000000236042227e-06,
+        "uz_bound_mm": 0.205583,
+        "peak_mpa": 145.46471722735302,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 48,
+              "core_h_mm": 3.5743437711760073
+            },
+            {
+              "core_count": 50,
+              "core_h_mm": 3.8288026664972303
+            }
+          ],
+          "far_count": 3627,
+          "far_h_mm": 4.627234414834462
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              -12.35919,
+              1.05944,
+              23.82109
+            ],
+            "peak_mpa": 145.46471722735302,
+            "mean_mpa": 98.20618432344904,
+            "volume_mm3": 102.2896290204767,
+            "ips": 193
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              12.43366,
+              -1.338407,
+              23.40115
+            ],
+            "peak_mpa": 144.13504926419864,
+            "mean_mpa": 96.92024741815418,
+            "volume_mm3": 96.40961035511245,
+            "ips": 196
+          }
+        ]
+      },
+      {
+        "target_mm": 1.113,
+        "elements": 5368,
+        "free_dofs": 31809,
+        "elapsed_s": 4.281,
+        "residual_n": 6.000000223837335e-06,
+        "uz_bound_mm": 0.205592,
+        "peak_mpa": 152.34772758944908,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 357,
+              "core_h_mm": 1.8532778585719256
+            },
+            {
+              "core_count": 357,
+              "core_h_mm": 1.8338215306355687
+            }
+          ],
+          "far_count": 3594,
+          "far_h_mm": 4.611950266801098
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              -12.48607,
+              -1.486801,
+              23.79518
+            ],
+            "peak_mpa": 152.34772758944908,
+            "mean_mpa": 98.68046561891963,
+            "volume_mm3": 101.09599617586835,
+            "ips": 1438
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              12.48073,
+              1.477321,
+              23.795
+            ],
+            "peak_mpa": 152.03617532105977,
+            "mean_mpa": 96.69158191003363,
+            "volume_mm3": 96.91002224454152,
+            "ips": 1420
+          }
+        ]
+      },
+      {
+        "target_mm": 0.6625,
+        "elements": 9168,
+        "free_dofs": 49179,
+        "elapsed_s": 6.312,
+        "residual_n": 6.000000233486255e-06,
+        "uz_bound_mm": 0.205589,
+        "peak_mpa": 156.28059152316595,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 1616,
+              "core_h_mm": 1.0950771163744148
+            },
+            {
+              "core_count": 1649,
+              "core_h_mm": 1.0715802421131702
+            }
+          ],
+          "far_count": 3575,
+          "far_h_mm": 4.63056990191502
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              -12.50644,
+              0.4916555,
+              23.80726
+            ],
+            "peak_mpa": 156.28059152316595,
+            "mean_mpa": 98.62430950056488,
+            "volume_mm3": 101.22617907387809,
+            "ips": 6490
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              12.50761,
+              0.2744032,
+              23.78049
+            ],
+            "peak_mpa": 156.1380511223689,
+            "mean_mpa": 96.77603488387336,
+            "volume_mm3": 97.18919013262669,
+            "ips": 6572
+          }
+        ]
+      }
+    ],
+    "trends": [
+      {
+        "site": 1,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 2.5495319359798185,
+        "peak_relative_span": 0.06920804554422014,
+        "mean_relative_span": 0.0048089694911159124,
+        "volume_relative_span": 0.011791740590516549,
+        "stable": false
+      },
+      {
+        "site": 2,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 2.843529070958129,
+        "peak_relative_span": 0.07687429023155432,
+        "mean_relative_span": 0.002362831959326812,
+        "volume_relative_span": 0.008021260146837421,
+        "stable": false
+      }
+    ],
+    "sensitivity": {
+      "displacement": "stable",
+      "stress": "unstable",
+      "drift": "unstable",
+      "displacement_relative_span": 4.377666120273459e-05,
+      "stress_relative_span": 0.06920804554422014,
+      "max_peak_drift_mm": 2.5495319359798185
+    },
+    "final_mesh": {
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 9168,
+      "min_scaled_jacobian": 0.8457789286128311,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0
+    }
+  },
+  "tapered": {
+    "mass_g": 34.210897391470795,
+    "passed": false,
+    "design_limits_met": true,
+    "regions_mm": [
+      [
+        [
+          10.84872,
+          0.8103235,
+          20.72163
+        ]
+      ],
+      [
+        [
+          -10.81661,
+          -0.8103235,
+          20.71908
+        ]
+      ]
+    ],
+    "levels": [
+      {
+        "target_mm": 2.65,
+        "elements": 3782,
+        "free_dofs": 23391,
+        "elapsed_s": 3.688,
+        "residual_n": 6.000000225324759e-06,
+        "uz_bound_mm": 0.21929,
+        "peak_mpa": 143.43071358673873,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 40,
+              "core_h_mm": 4.0
+            },
+            {
+              "core_count": 40,
+              "core_h_mm": 4.0
+            }
+          ],
+          "far_count": 3299,
+          "far_h_mm": 4.797521791699673
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              10.84872,
+              0.8103235,
+              20.72163
+            ],
+            "peak_mpa": 143.43071358673873,
+            "mean_mpa": 115.8953640757706,
+            "volume_mm3": 97.94130850301146,
+            "ips": 154
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              -10.81661,
+              -0.8103235,
+              20.71908
+            ],
+            "peak_mpa": 142.41385056174767,
+            "mean_mpa": 115.20388378616182,
+            "volume_mm3": 103.44619053286824,
+            "ips": 162
+          }
+        ]
+      },
+      {
+        "target_mm": 1.113,
+        "elements": 5056,
+        "free_dofs": 29892,
+        "elapsed_s": 3.656,
+        "residual_n": 6.0000002169351406e-06,
+        "uz_bound_mm": 0.21929300000000002,
+        "peak_mpa": 146.7212805663978,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 376,
+              "core_h_mm": 1.7946643467735741
+            },
+            {
+              "core_count": 365,
+              "core_h_mm": 1.8444351236692542
+            }
+          ],
+          "far_count": 3292,
+          "far_h_mm": 4.609418623628921
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              10.97007,
+              1.43536,
+              20.72461
+            ],
+            "peak_mpa": 146.3160604173814,
+            "mean_mpa": 115.64728160376671,
+            "volume_mm3": 98.87680356991766,
+            "ips": 1521
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              -11.01549,
+              1.353175,
+              20.48297
+            ],
+            "peak_mpa": 146.7212805663978,
+            "mean_mpa": 115.69700536743646,
+            "volume_mm3": 98.44958140695022,
+            "ips": 1459
+          }
+        ]
+      },
+      {
+        "target_mm": 0.6625,
+        "elements": 8669,
+        "free_dofs": 46512,
+        "elapsed_s": 5.641,
+        "residual_n": 6.000000231036956e-06,
+        "uz_bound_mm": 0.219291,
+        "peak_mpa": 147.756339130453,
+        "mesh": {
+          "cores": [
+            {
+              "core_count": 1584,
+              "core_h_mm": 1.087397136470026
+            },
+            {
+              "core_count": 1655,
+              "core_h_mm": 1.076554963495021
+            }
+          ],
+          "far_count": 3268,
+          "far_h_mm": 4.642679064321423
+        },
+        "sites": [
+          {
+            "site": 1,
+            "peak_mm": [
+              11.00626,
+              0.4007435,
+              20.67957
+            ],
+            "peak_mpa": 147.58082656916008,
+            "mean_mpa": 115.72741789823749,
+            "volume_mm3": 98.35642688453055,
+            "ips": 6319
+          },
+          {
+            "site": 2,
+            "peak_mm": [
+              -11.02987,
+              0.1502337,
+              20.48142
+            ],
+            "peak_mpa": 147.756339130453,
+            "mean_mpa": 115.62558728040176,
+            "volume_mm3": 99.37444647054511,
+            "ips": 6606
+          }
+        ]
+      }
+    ],
+    "trends": [
+      {
+        "site": 1,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 1.036228555759901,
+        "peak_relative_span": 0.028120949576579995,
+        "mean_relative_span": 0.0021436793156659984,
+        "volume_relative_span": 0.009511275435050736,
+        "stable": false
+      },
+      {
+        "site": 2,
+        "diagnosis": "inconclusive",
+        "max_drift_mm": 2.1854123057222523,
+        "peak_relative_span": 0.03615742377041766,
+        "mean_relative_span": 0.004264813635746339,
+        "volume_relative_span": 0.05028062347395351,
+        "stable": false
+      }
+    ],
+    "sensitivity": {
+      "displacement": "stable",
+      "stress": "stable",
+      "drift": "unstable",
+      "displacement_relative_span": 1.368045200214783e-05,
+      "stress_relative_span": 0.029275397381734014,
+      "max_peak_drift_mm": 21.889863402412182
+    },
+    "final_mesh": {
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 8669,
+      "min_scaled_jacobian": 0.9289678419197397,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0
+    }
+  }
+}

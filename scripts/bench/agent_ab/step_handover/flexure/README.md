@@ -1,6 +1,28 @@
 # Where should a compressor suspension flexure gain stock?
 
-**Hold release and widen the waist first.** A fresh reviewer reached that decision from the [brief](brief.md), [STEP](spring.step) and [first workflow result](blind.json) after automated refinement stopped. The reviewer also recommended blending the square shoulders and modeling the minimum manufactured radius before sizing from the spikes.
+**Advance the [R13 taper](tapered.step) for verification. Hold release.** It meets both measured limits on all three meshes with less stock than the [first revision](edited.step). The maximum changes shoulders, and peak locations within each shoulder still move too far.
+
+## Adaptive comparison
+
+Both [revisions](redesign.py) preserve the end faces, 4 mm thickness, material, support, load and [limits](brief.md). The first replaced the 12 mm waist with a 25 mm web and 5 mm shoulder radii, adding 16.6% mass. Its coarse stress passed but both shoulders exceeded 150 MPa under refinement. The second uses a 13 mm radius to spread the transition, shortens the full-width base to 12 mm and tapers a 22 mm web to the 20 mm end. Mass rises 8.7% over the original. Check clearance and suspension compliance before adopting the stiffer profile.
+
+| Design | Mass (g) | Peak MPa at 2.65, 1.113, 0.6625 mm targets | Final loaded-face displacement bound (mm) | Peak span / final | Peak drift (mm) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Original | 31.476 | 236.91 → 311.33 → 371.54 | 0.254310 | 36.24% | 66.43 |
+| First (R5) | 36.708 | 145.46 → 152.35 → 156.28 | 0.205589 | 6.92% | 2.55 |
+| Tapered (R13) | 34.211 | 143.43 → 146.72 → 147.76 | 0.219291 | 2.93% | 21.89 |
+
+All displacement bounds stayed stable below 0.4 mm. Only R13 met the 5% stress-span gate. Its two shoulder peaks reached 147.58 and 147.76 MPa. Even tracking each separately, drift reached 1.04 and 2.19 mm against 0.6625 mm allowed. Both trends remain inconclusive.
+
+The original maximum moved from waist to shoulder. Automation flagged the positive-x sharp shoulder as a suspected singularity and left the other three sites inconclusive because of drift. The two waist means stayed above 189 MPa. The final waist-band maximum fell from 242.81 to 107.33 MPa on R5 and 111.57 MPa on R13.
+
+The competing recipe places a ball on the strongest uncovered seed sample until it covers all points at or above 90% of peak or uses 16 balls. Touching balls form one region. Up to four disjoint regions stay fixed for the two local meshes. Overlaps count once in each volume-weighted mean. Every ball must refine, and every mesh must cover all competitors. The original used seven balls and each revision two. Raw tensor checks reproduced all regional maxima and found zero missed competitors.
+
+The [recorded studies](adaptive.json) used 151,596, 106,467 and 99,795 cumulative free degrees of freedom in 19.39, 13.98 and 12.99 seconds respectively. Two preliminary attempts brought the total to eleven. One launcher returned code 16 without results. The other seed stopped before the next solve when the far count dropped 11.4%. Disabling boundary size propagation on all three competing meshes kept the far counts within 2% of each seed. The 10% gate stayed fixed. Earlier saved competing recipes require a fresh trial.
+
+## Earlier blind assessment
+
+A fresh reviewer recommended widening the waist and blending the shoulders from the [brief](brief.md), [STEP](spring.step) and [first workflow result](blind.json) after automated refinement stopped.
 
 ## Independent reference
 
@@ -19,7 +41,7 @@ The reviewer independently computed 200 and 120 MPa, distinguished the two featu
 | Waist | 237.50 / 236.81 | 201.48 / 200.78 |
 | Shoulders | 231.62 / 225.41 | 109.24 / 107.83 |
 
-The original coverage error gave no location. The revised diagnostic located 11 of 129 competing samples outside the four balls, all at z = 80.54 to 89.46 mm. The largest missed stress was 224.08 MPa at (−6.06, 1.72, 88.33) mm. Each waist side spanned 8.32 mm axially among samples at or above 90% of peak, exceeding the 7.95 mm ball diameter. Recentring failed and was discarded. Coverage still blocks refinement.
+The original coverage error gave no location. The revised diagnostic located 11 of 129 competing samples outside the four balls, all at z = 80.54 to 89.46 mm. The largest missed stress was 224.08 MPa at (−6.06, 1.72, 88.33) mm. Each waist side spanned 8.32 mm axially among samples at or above 90% of peak, exceeding the 7.95 mm ball diameter. Recentring failed and was discarded.
 
 ## Separate uniform comparison after the verdict
 
@@ -42,6 +64,6 @@ python /path/to/flexure/run.py
 python /path/to/flexure/audit.py
 ```
 
-The runner regenerates STEP, allows up to three solver attempts and saves result.json plus the raw stress prints for the audit. Expect a coverage block on level zero. Repeat in another empty directory with `run.py --uniform` for one separate solve. For a fresh blind assessment supply only the brief, STEP and blind.json, which omits the preview token and temporary paths.
+For the recommended geometry use `run.py --tapered` instead, or `run.py --edited` for the first revision. Use a separate empty directory for each run and audit. Each run allows up to three solver attempts and saves result.json plus the raw stress prints. To regenerate both revisions, run redesign.py separately in empty scratch. For a fresh blind assessment supply only the brief, original STEP and blind.json, which omits the preview token and temporary paths.
 
-A 3.5 mm mesh failed the thickness gate before solving (0.30 s). At 2.65 mm the initial trial, discarded recentering trial and diagnostic rerun each used one solve with 4,294 C3D10 elements and 26,025 free degrees of freedom. Their level times were 3.84, 3.48 and 3.38 s respectively. The fourth solve used 18,775 elements on the uniform mesh.
+The earlier blind study used the pre-adaptive workflow at 8dc31f8. A 3.5 mm mesh failed the thickness gate before solving (0.30 s). At 2.65 mm the initial trial, discarded recentering trial and diagnostic rerun each used one solve with 4,294 C3D10 elements and 26,025 free degrees of freedom. Their level times were 3.84, 3.48 and 3.38 s respectively. The fourth solve used 18,775 elements on the uniform mesh (`run.py --uniform`).

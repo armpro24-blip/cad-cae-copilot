@@ -319,10 +319,11 @@ def _mesh_with_gmsh(
             if solve_mesh.recipe_local is not None:
                 from .recipe_mesh import install_field
 
-                if "centers_mm" in solve_mesh.recipe_local:
-                    # Several boundary refinements can otherwise densify the entire solid.
-                    gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
-                install_field(gmsh.model.mesh.field, solve_mesh.recipe_local, mesh_size_mm)
+                local = solve_mesh.recipe_local
+                key = "extend_refined_boundary_sizes" if local["level"] else "extend_seed_boundary_sizes"
+                if key in local["rules"]:
+                    gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", int(local["rules"][key]))
+                install_field(gmsh.model.mesh.field, local, mesh_size_mm)
         if local_grid:
             local_grid.configure(gmsh, volumes, mesh_size_mm)
         gmsh.model.mesh.generate(3)
