@@ -19,13 +19,49 @@ def main():
             fields.append(_check(Path(f"{i}.dat").read_text(), result, level))
     if "hotspot_trends" in evidence:
         sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "aieng-ui/backend"))
-        from app.recipe_hotspots import localization
+        from app.recipe_hotspots import fixed_profiles, localization
 
         report = localization(evidence["levels"], fields, result["local_rules"])
         _verify_profiles(fields, report, result["local_rules"]["max_peak_drift_mm"])
         if "peak_localization" in evidence:
             assert report == evidence["peak_localization"]
+        fixed = fixed_profiles(fields, result["local_rules"])
+        _verify_fixed(fields, fixed, result["local_rules"])
+        if "fixed_profiles" in evidence:
+            assert fixed == evidence["fixed_profiles"]
+        report["fixed_profiles"] = fixed
         print(json.dumps(report, indent=2))
+
+
+def _verify_fixed(fields, profiles, rules):
+    from scipy.spatial import Delaunay, QhullError
+
+    for profile in profiles:
+        site = profile["site"] - 1
+        for sample in profile["samples"]:
+            point = np.array(sample["point_mm"])
+            for level, actual in enumerate(sample["stress_mpa"]):
+                xyz, stress = fields[level][site]
+                dist = np.linalg.norm(xyz - point, axis=1)
+                if dist.min() == 0:
+                    assert math.isclose(stress[dist.argmin()], actual)
+                    continue
+                nearby = dist <= rules["targets_mm"][level]
+                offsets = xyz[nearby] - point
+                try:
+                    cells = Delaunay(offsets).simplices if len(offsets) >= 4 else []
+                except QhullError:
+                    cells = []
+                for cell in cells:
+                    matrix = np.vstack([offsets[cell].T, np.ones(4)])
+                    if np.linalg.matrix_rank(matrix) < 4:
+                        continue
+                    weights = np.linalg.solve(matrix, [0, 0, 0, 1])
+                    if weights.min() >= 0:
+                        assert math.isclose(weights @ stress[nearby][cell], actual)
+                        break
+                else:
+                    assert actual is None
 
 
 def _verify_profiles(fields, report, radius):

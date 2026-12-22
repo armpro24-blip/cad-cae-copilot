@@ -121,6 +121,66 @@ def localization(levels, fields, rules):
     return dict(winners=winners, comparisons=pairs)
 
 
+def _interpolate(points, stress, tree, point, radius):
+    """Interpolate scalar IP stress inside a local tetrahedron. Never extrapolate."""
+    from scipy.spatial import Delaunay, QhullError
+
+    indices = tree.query_ball_point(point, radius)
+    offsets = points[indices] - point
+    values = stress[indices]
+    exact = values[np.all(offsets == 0, axis=1)]
+    if exact.size:
+        return float(exact[0]) if np.all(exact == exact[0]) else None
+    if len(indices) < 4:
+        return None
+    try:
+        mesh = Delaunay(offsets)
+        simplex = int(mesh.find_simplex(np.zeros(3)))
+    except QhullError:
+        return None
+    if simplex < 0:
+        return None
+    transform = mesh.transform[simplex]
+    weights = transform[:3] @ -transform[3]
+    weights = np.append(weights, 1 - weights.sum())
+    if not np.isfinite(weights).all() or weights.min() < 0:
+        return None
+    return float(weights @ values[mesh.simplices[simplex]])
+
+
+def fixed_profiles(fields, rules):
+    """Compare MPa at seed-defined physical positions without changing acceptance."""
+    from scipy.spatial import cKDTree
+
+    profiles = []
+    tolerance = rules["stress_relative_span"]
+    for site, track in enumerate(zip(*(fields[i] for i in range(3)), strict=True), 1):
+        seed, stress = track[0]
+        peaks = np.array([s.max() for _, s in track])
+        available = stress >= (1 - tolerance) * peaks[0]
+        trees = [cKDTree(x) for x, _ in track[1:]]
+        samples = []
+        while available.any():
+            idx = np.where(available, stress, -1).argmax()
+            point = seed[idx]
+            available &= np.linalg.norm(seed - point, axis=1) > rules["max_peak_drift_mm"]
+            values = [float(stress[idx])]
+            for i, tree in enumerate(trees, 1):
+                values.append(_interpolate(*track[i], tree, point, rules["targets_mm"][i]))
+            sample = dict(point_mm=point.tolist(), stress_mpa=values, pattern="insufficient_support")
+            if None not in values:
+                span = (max(values) - min(values)) / values[-1] if values[-1] else None
+                retention = float(np.min(values / peaks))
+                pattern = "unstable" if span is None or span > tolerance else "stable"
+                sample.update(pattern=pattern, relative_span=span, min_peak_fraction=retention)
+            samples.append(sample)
+        persistent = sum(s["pattern"] == "stable" and s["min_peak_fraction"] >= 1 - tolerance
+                         for s in samples)
+        profiles.append(dict(site=site, samples=samples, persistent_near_peak_count=persistent,
+                             unsupported_count=sum(s["pattern"] == "insufficient_support" for s in samples)))
+    return profiles
+
+
 def summarize(levels, rules, limit):
     """Screen trends only. The peak design check still applies to every mesh."""
     results = []
