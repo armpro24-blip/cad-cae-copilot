@@ -199,9 +199,14 @@ def test_verified_static(tmp_path, second_bc):
         data += f"\n total force (fx,fy,fz) for set BC_{bc:03} and time 1\n\n 0 0 1\n"
     dat.write_text(data, encoding="ascii")
 
+    observed = []
     result = measure_verified_static(
-        deck, frd, dat, "vertical", fixed, lambda p: np.abs(p[:, 1]), 0.5854102
+        deck, frd, dat, "vertical", fixed, lambda p: np.abs(p[:, 1]), 0.5854102,
+        observe_ips=lambda *args: observed.append(args),
     )
+    (points, vm, volumes), = observed
+    assert points.shape == (1, 3) and vm.tolist() == [7]
+    assert volumes == pytest.approx([1 / 24])
     for key, expected in (("displacement", u), ("stress", stress)):
         for field in ("run_id", "geometry_revision", "deck", "deck_sha256", "source"):
             expected.pop(field)
