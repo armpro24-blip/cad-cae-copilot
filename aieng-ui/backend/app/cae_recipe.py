@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import tempfile
 import zipfile
+from uuid import uuid4
 from pathlib import Path
 from typing import Literal
 
@@ -21,28 +23,35 @@ class _Input(BaseModel):
 
 
 class _Check(_Input):
-    metric: Literal["fix_area_mm2", "load_area_mm2", "max_displacement_mm"]
-    limit: float = Field(gt=0, description="Minimum area or maximum global displacement magnitude.")
+    metric: Literal["fix_area_mm2", "load_area_mm2", "max_displacement_mm",
+                    "loaded_face_abs_uz_bound_mm", "peak_ip_mises_mpa"]
+    exclusion_mm: float | None = Field(default=None, ge=0, description="Required only for IP stress: minimum 3D distance to fixed patches.")
+    limit: float = Field(gt=0, description="Minimum area or maximum metric value.")
 
 
 class _Draft(_Input):
     material: str
-    fix: Literal["left", "right", "top", "bottom", "front", "back"]
-    load_at: Literal["left", "right", "top", "bottom", "front", "back"]
+    fix: Literal["two_bottom", "left", "right", "top", "bottom", "front", "back"]
+    load_at: Literal["highest_top", "left", "right", "top", "bottom", "front", "back"]
     force_n: float = Field(gt=0)
     direction: Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
     mesh_size_mm: float = Field(ge=1)
-    checks: list[_Check] = Field(min_length=2, max_length=3)
+    checks: list[_Check] = Field(min_length=2, max_length=4)
 
 
-class _Preview(_Input):
+class _Request(_Input):
     project_id: str
+    total_solver_budget: int | None = Field(
+        default=None, ge=0, description="Required for scoped preview/trial/replay only. Project lifetime "
+        "ceiling including failed launches. Obtain explicit authorization before raising it.")
+
+
+class _Preview(_Request):
     draft: _Draft | None = Field(default=None, description="Omit to preview the saved recipe.")
     solver_budget: int = Field(ge=0, le=1, description="One solver call per trial or replay.")
 
 
-class _Run(_Input):
-    project_id: str
+class _Run(_Request):
     action: Literal["trial", "save", "replay"]
     token: str = Field(description="Preview token for trial/replay, tested token for save.")
     draft: _Draft | None = Field(default=None, description="Required only for trial.")
@@ -80,7 +89,22 @@ def _bind(topology: dict, draft: _Draft) -> tuple[dict, list]:
     body = next(e for e in entities if e["type"] == "solid")
     bounds = _coordinates(body, "bounding_box", 6)
     bound = {}
+    selections = {}
     for role, selector in (("fix", draft.fix), ("load", draft.load_at)):
+        if selector in ("two_bottom", "highest_top"):
+            bottom = selector == "two_bottom"
+            index = 2 if bottom else 5
+            hits = sorted((f for f in faces.values() if f.get("surface_type") == "plane"
+                           and f.get("normal") == [0, 0, -1 if bottom else 1]
+                           and _coordinates(f, "bounding_box", 6)[index] == bounds[index]),
+                          key=lambda f: f["bounding_box"])
+            if len(hits) != (2 if bottom else 1):
+                raise ValueError(f"Topology: {role} selector {selector} found {len(hits)} faces. Check extremal planes.")
+            for i, face in enumerate(hits):
+                selections[role if not i else "fix2"] = "@face:" + face["id"]
+        else:
+            selections[role] = selector
+    for role, selector in selections.items():
         hit = cae_setup_intent.resolve_face_intent(topology, selector)
         if hit["status"] != "ok" or hit["confidence"] != "high" or len(hit["face_ids"]) != 1:
             raise ValueError(f"Choose one unambiguous {role} face: {hit['reason']}")
@@ -97,7 +121,7 @@ def _bind(topology: dict, draft: _Draft) -> tuple[dict, list]:
         bound[role] = {"id": face["id"], "area_mm2": face["area"], "reason": hit["reason"],
                        "normal": normal, "bbox": bbox, "axial_end": end,
                        "boundary": sorted(_coordinates(edges[i], "bounding_box", 6) for i in edge_ids)}
-    if bound["fix"]["id"] == bound["load"]["id"]:
+    if len({f["id"] for f in bound.values()}) != len(bound):
         raise ValueError("Select distinct fix and load faces.")
     # OCC traversal IDs can change. Compare neighbouring surfaces, not their numbers.
     surfaces = {key: [face.get("surface_type", ""), face.get("normal", [])] for key, face in faces.items()}
@@ -124,7 +148,7 @@ def _revalidate(previous: dict, current: dict) -> dict:
     normal = before["fix"]["normal"]
     opposed = before["load"]["normal"] == [-x for x in normal]
     ends = all(face["axial_end"] for pair in (before, after) for face in pair.values())
-    axis = normal.index(1 if 1 in normal else -1) if opposed and ends else None
+    axis = normal.index(1 if 1 in normal else -1) if opposed and ends and "fix2" not in before else None
     shifts = {}
     for role, face in after.items():
         old = before[role]
@@ -146,8 +170,13 @@ def _revalidate(previous: dict, current: dict) -> dict:
 
 def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict, bytes, bytes]:
     metrics = [c.metric for c in draft.checks]
-    if metrics[-1] != "max_displacement_mm" or len(metrics) != len(set(metrics)):
-        raise ValueError("Use distinct area gates first, then max_displacement_mm once.")
+    scoped = metrics[-2:] == ["loaded_face_abs_uz_bound_mm", "peak_ip_mises_mpa"]
+    areas = draft.checks[:-2 if scoped else -1]
+    if (len(metrics) != len(set(metrics)) or any(not c.metric.endswith("_area_mm2") for c in areas)
+            or not scoped and metrics[-1] != "max_displacement_mm"
+            or any((c.metric == "peak_ip_mises_mpa") != (c.exclusion_mm is not None) for c in draft.checks)):
+        raise ValueError("Use distinct area gates first, then max_displacement_mm or the loaded face bound "
+                         "and IP stress pair with explicit stress exclusion_mm.")
     material = materials_bridge.get_material_details(draft.material)
     if material.get("status") != "ok":
         raise ValueError("Choose a material from aieng.list_materials.")
@@ -165,15 +194,15 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
             raise ValueError(f"Topology: {role} face does not match the current STEP. Reimport the part.")
     if inventory != actual_inventory:
         raise ValueError("Topology: face inventory does not match the current STEP.")
-    record = {"version": 2, "project_id": project_id, "draft": draft.model_dump(),
+    record = {"version": 2, "project_id": project_id, "draft": draft.model_dump(exclude_none=True),
               "inventory": inventory, "bindings": bound, "units": "mm-N-MPa-tonne",
               "frame": "global", "fixed_dofs": [1, 2, 3],
               "properties": material["properties"]}
     record["intent_digest"] = _digest(record)
     evidence = []
-    for check in draft.checks[:-1]:
-        area = bound[check.metric.split("_")[0]]["area_mm2"]
-        evidence.append({**check.model_dump(), "actual": area, "passed": area >= check.limit})
+    for check in areas:
+        area = sum(f["area_mm2"] for role, f in bound.items() if role.startswith(check.metric.split("_")[0]))
+        evidence.append({**check.model_dump(exclude_none=True), "actual": area, "passed": area >= check.limit})
         if area < check.limit:
             break
     preview = {"draft": record["draft"], "bindings": bound, "checks": evidence, "solver_budget": 1,
@@ -181,6 +210,8 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
                        "mesh band other than reliable, missing result.",
                "token": _digest({"recipe": record, "geometry": hashlib.sha256(step).hexdigest(),
                                  "topology": hashlib.sha256(topo).hexdigest()})}
+    preview.update(properties=record["properties"], units=record["units"], frame=record["frame"],
+                   fixed_dofs=record["fixed_dofs"], step_sha256=hashlib.sha256(step).hexdigest())
     return preview, record, step, topo
 
 
@@ -191,12 +222,55 @@ def _solve(setup, draft: _Draft, step: bytes, topo: bytes, intent: dict) -> dict
         with zipfile.ZipFile(path, "w") as clean:
             clean.writestr("geometry/generated.step", step)
             clean.writestr("geometry/topology_map.json", topo)
-        result = setup({"package_path": str(path), "material": draft.material, "fix": draft.fix,
-                        "load": {"at": draft.load_at, "force_n": draft.force_n, "direction": draft.direction}}, {})
+        from .recipe_deck import selectors
+
+        fix, load = selectors(intent["draft"], intent["bindings"])
+        result = setup({"package_path": str(path), "material": draft.material, "fix": fix,
+                        "load": {"at": load, "force_n": draft.force_n, "direction": draft.direction}}, {})
         if result["status"] != "ok":
             raise ValueError(f"Static setup failed: {result.get('message')}")
         return simulation_runner.solve_package_static(path, mesh_size_mm=draft.mesh_size_mm, recipe_intent=intent,
-                                                       allow_crash_retry=False, refinement_counts=(None, 30000))
+                                                       allow_crash_retry=False, refinement_counts=(None, 30000),
+                                                       element_order=2 if "distance_mm" in intent else None)
+
+
+def _scoped_tools() -> dict:
+    import gmsh
+    import OCP
+    from aieng.simulation.scoped_measurements import measure_verified_static
+
+    command = simulation_runner._find_ccx()
+    if not command or not callable(measure_verified_static):
+        raise ValueError("Missing scoped measurements or CalculiX.")
+    return {"measurement_version": 1, "gmsh": gmsh.__version__, "occ": OCP.__version__,
+            "command_digest": _digest({"argv": command}),
+            "launcher_sha256": hashlib.sha256(Path(command[0]).read_bytes()).hexdigest()}
+
+
+def _budget(base: Path, ceiling: int) -> dict:
+    # Each slot is permanent, even after a crash. Never reuse a previous
+    # slot if a reservation or audit write was interrupted.
+    consumed = 0
+    for path in base.iterdir():
+        if path.name.startswith("scoped_attempt_"):
+            consumed = max(consumed, int(path.name.removeprefix("scoped_attempt_")))
+    return {"total_solver_budget": ceiling, "consumed": consumed, "remaining": max(0, ceiling - consumed)}
+
+
+def _reserve(base: Path, budget: dict, run_id: str) -> None:
+    slot = budget["consumed"] + 1
+    if slot > budget["total_solver_budget"]:
+        raise ValueError("Scoped budget exhausted.")
+    try:
+        # Atomic exclusive creation arbitrates even across workbench processes.
+        with (base / f"scoped_attempt_{slot}").open("x", encoding="ascii") as out:
+            budget.update(consumed=slot, remaining=budget["remaining"] - 1)
+            out.write(run_id)
+            out.flush()
+            os.fsync(out.fileno())
+    except FileExistsError:
+        budget.update(_budget(base, budget["total_solver_budget"]))
+        raise ValueError("Another scoped attempt consumed this slot. Preview again.") from None
 
 
 def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
@@ -208,8 +282,8 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     action = request.action if isinstance(request, _Run) else "preview"
     draft = request.draft
     if action == "save":
-        if draft or request.solver_budget or not pending.is_file():
-            raise ValueError("Save a tested trial with its token, budget 0 and no draft.")
+        if draft or request.solver_budget or request.total_solver_budget is not None or not pending.is_file():
+            raise ValueError("Save a tested trial with its token, budget 0, no total_solver_budget and no draft.")
         if _digest(_read_tested(pending)) != request.token:
             raise ValueError("Trial changed. Review the latest trial before saving.")
         pending.replace(saved)
@@ -228,17 +302,51 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     if previous is not None:
         preview["revalidation"] = _revalidate(previous, record)
         preview["token"] = _digest({"approved": previous["intent_digest"], "current": preview["token"]})
-    if not preview["checks"][-1]["passed"]:
+    if preview["checks"] and not preview["checks"][-1]["passed"]:
         return {**preview, "status": "blocked", "message": "Area below minimum. Revise geometry before solving."}
     tools = simulation_runner.check_simulation_tools()
     if not tools["ready"]:
         raise ValueError("Configure missing simulation tools: " + ", ".join(tools["missing"]))
+    distance = None
+    if draft.checks[-1].metric == "peak_ip_mises_mpa":
+        from .recipe_distance import support_distance
+
+        if request.total_solver_budget is None:
+            raise ValueError("Supply the explicitly authorized project lifetime total_solver_budget.")
+        budget = _budget(base, request.total_solver_budget)
+        evidence["budget"] = preview["budget"] = budget
+        if not budget["remaining"]:
+            return {**preview, "status": "blocked",
+                    "message": "Scoped budget exhausted. Obtain explicit authorization to raise "
+                               "total_solver_budget, then preview again."}
+        identity = _scoped_tools()
+        if previous is not None and previous.get("tools") != identity:
+            raise ValueError("Scoped measurement, mesher or solver changed. Run a fresh trial before replay.")
+        preview["tools"] = record["tools"] = identity
+        preview["token"] = _digest({"preview": preview["token"], "tools": identity, "budget": budget})
+        record.pop("intent_digest")
+        record["intent_digest"] = _digest(record)
+        distance = support_distance(step, [f for k, f in record["bindings"].items() if k.startswith("fix")])
+        preview.update(scope="Whole loaded FE face |Uz| Bernstein upper bound and unaveraged EALL von Mises "
+                       "at IPs at least exclusion_mm from fixed trims. Single mesh only; convergence not established.")
+    elif request.total_solver_budget is not None:
+        raise ValueError("total_solver_budget applies only to scoped measurements.")
     if action == "preview":
         return {**preview, "status": "ready", "solver_calls": 0}
     if request.token != preview["token"]:
         raise ValueError("Preview changed. Preview the current revision and review bindings again.")
     intent = {"draft": record["draft"], "properties": record["properties"],
               "bindings": preview["bindings"], "evidence": evidence}
+    if distance:
+        evidence.update(run_id=uuid4().hex, step_sha256=preview["step_sha256"])
+        intent["distance_mm"] = distance
+
+        def reserve():
+            if _scoped_tools() != identity:
+                raise ValueError("Solver tools changed during preparation. Preview again.")
+            _reserve(base, budget, evidence["run_id"])
+
+        intent["reserve"] = reserve
     solve = _solve(setup, draft, step, topo, intent)
     if solve.get("solver_executed"):
         evidence["solver_calls"] = 1
@@ -246,17 +354,22 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     preview.update(mesh_accuracy=accuracy, warnings=solve.get("warnings", []))
     if not solve.get("solver_executed") or solve["status"] != "success":
         return {**preview, "status": "blocked", "message": solve.get("error") or solve["status"]}
-    value = solve["metrics"].get("max_displacement")
-    if accuracy.get("band") != "reliable" or value is None or not math.isfinite(value) or value < 0:
-        return {**preview, "status": "blocked", "message": "Check mesh and displacement evidence before retrying."}
-    check = draft.checks[-1]
-    preview["checks"].append({**check.model_dump(), "actual": value, "passed": value <= check.limit})
+    if accuracy.get("band") != "reliable":
+        raise ValueError("Check mesh evidence before retrying.")
+    if distance:
+        values = [evidence["displacement"]["bernstein_upper_bound"], evidence["stress"]["sampled_max"]]
+    else:
+        values = [solve["metrics"].get("max_displacement")]
+    for check, value in zip(draft.checks[-len(values):], values):
+        if value is None or not math.isfinite(value) or value < 0:
+            raise ValueError(f"Invalid evidence for {check.metric}")
+        preview["checks"].append({**check.model_dump(exclude_none=True), "actual": value, "passed": value <= check.limit})
     if action == "trial":
         with tempfile.NamedTemporaryFile(dir=base, delete=False) as out:
             out.write(json.dumps(record, allow_nan=False).encode())
         Path(out.name).replace(pending)
         preview["tested_token"] = _digest(record)
-    return {**preview, "status": "completed", "passed": value <= check.limit, "solver_calls": 1}
+    return {**preview, "status": "completed", "passed": all(c["passed"] for c in preview["checks"]), "solver_calls": 1}
 
 
 def register_recipe_tools(rt, settings, setup) -> None:
@@ -275,11 +388,12 @@ def register_recipe_tools(rt, settings, setup) -> None:
                     if error["loc"][-1:] == ("metric",) and isinstance(value, str):
                         error["requested"] = value
                 result = {"status": "blocked", "code": "unsupported_recipe",
-                          "message": "Check steps and units. Only face area in mm² and global maximum "
-                                     "displacement magnitude in mm are supported. Do not substitute metrics.",
+                          "message": "Check steps and units. Use supported area, displacement and stress checks. Do not substitute metrics.",
                           "errors": errors}
-            except (ValueError, KeyError, TypeError, OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError, zipfile.BadZipFile) as exc:
                 result = {"status": "blocked", "message": str(exc)}
+            if "budget" in evidence:
+                result["budget"] = evidence["budget"]
             result["solver_calls"] = evidence["solver_calls"]
             if isinstance(request, _Run):
                 result["evidence"] = evidence
@@ -295,10 +409,14 @@ def register_recipe_tools(rt, settings, setup) -> None:
 
     rt.register_tool("cae.preview_recipe", handler(_Preview), read_only=True,
                      input_schema=_Preview.model_json_schema(),
-                     description="Draft with my agent when no preset fits. Preview ordered minimum face area "
-                     "checks then a static global displacement limit. Omit draft for saved recipe. No writes or solve.")
+                     description="Draft with my agent when no preset fits. Preview static uniform traction. "
+                     "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
+                     "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
+                     "Scoped pair requires total_solver_budget including all prior project scoped attempts. "
+                     "two_bottom = both lowest planar patches, highest_top = unique highest plane. Omit draft for saved recipe. No writes or solve.")
     rt.register_tool("cae.run_recipe", handler(_Run), requires_approval=True,
                      input_schema=_Run.model_json_schema(),
                      description="Trial on isolated geometry with preview token and draft, or replay with fresh "
-                     "preview token only. One solve. Save with tested_token as token and budget 0 to replace "
+                     "preview token. Repeat the preview total_solver_budget for scoped trial/replay. "
+                     "One solve. Save with tested_token as token and budget 0 to replace "
                      "the project recipe after review. Each successful trial replaces the pending draft.")

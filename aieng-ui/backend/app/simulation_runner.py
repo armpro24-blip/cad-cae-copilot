@@ -234,6 +234,7 @@ class _SolveMesh:
     mapping: dict[str, Any]
     quality: dict[str, Any] = field(default_factory=dict)
     original_surfaces: dict[str, set[str]] | None = None
+    scoped_recipe: bool = False
 
 
 def _mesh_with_gmsh(
@@ -308,6 +309,12 @@ def _mesh_with_gmsh(
         for surf_dim, surf_tag in surfaces:
             gmsh.model.addPhysicalGroup(2, [surf_tag], tag=1000 + surf_tag, name=f"SURF{surf_tag}")
 
+        # Resolve curved support trims on the first mesh rather than trying
+        # to bind a folded, coarse hole mesh before the curvature retry.
+        if solve_mesh and solve_mesh.scoped_recipe:
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 12)
+            gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size_mm / 8)
+            gmsh.option.setNumber("Mesh.Algorithm3D", 1)
         if local_grid:
             local_grid.configure(gmsh, volumes, mesh_size_mm)
         gmsh.model.mesh.generate(3)
@@ -3745,7 +3752,7 @@ def _solve_package_static_normalized(
                 "error": "no STEP geometry in package",
             }
         patch = _SizingPatch() if repair_marginal_tets else None
-        solve_mesh = _SolveMesh(topology, cae_mapping)
+        solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent))
         try:
             options = {} if element_order is None else {"element_order": element_order}
             if local_grid:
@@ -3807,7 +3814,7 @@ def _solve_package_static_normalized(
                 local_grid.verify(deck_text, element_count, mesh_accuracy)
             deck_inp = work / "aieng_run.inp"
             if recipe_intent is not None:
-                from .recipe_deck import verify_deck, read_reaction
+                from .recipe_deck import verify_deck, read_results
 
                 deck_text = verify_deck(recipe_intent, deck_text, mesh_text, setup, cae_mapping, nsets, methods, size)
             deck_inp.write_text(deck_text)
@@ -3815,6 +3822,8 @@ def _solve_package_static_normalized(
                 if deck_inp.read_text() != deck_text:
                     raise ValueError("Written recipe deck differs from verified input")
                 evidence = recipe_intent["evidence"]
+                if "distance_mm" in recipe_intent:
+                    recipe_intent["reserve"]()
                 evidence.update(deck_verified=True, solver_calls=1)
             if allow_crash_retry and not local_grid:
                 returncode, solver_log, frd_path, solver_retry = _run_calculix_with_crash_retry(
@@ -3824,7 +3833,9 @@ def _solve_package_static_normalized(
                 returncode, solver_log, frd_path = _run_calculix(deck_inp, work, timeout=timeout)
                 solver_retry = None
                 if recipe_intent is not None and returncode == 0 and frd_path:
-                    evidence["reaction_n"] = read_reaction(deck_inp.with_suffix(".dat"))
+                    if error := _solver_log_error_line(solver_log):
+                        raise ValueError(f"CalculiX reported an error: {error}")
+                    read_results(recipe_intent, deck_text, frd_path, deck_inp.with_suffix(".dat"))
         except InvertedElementsError as exc:
             return {
                 **setup_provenance,

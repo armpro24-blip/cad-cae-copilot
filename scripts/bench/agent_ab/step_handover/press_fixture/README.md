@@ -35,7 +35,7 @@ The runner checks the latest three meshes after each refinement. It stops early 
 
 The first three meshes passed for displacement but not stress, triggering the fourth solve. The displacement bound then changed by just 0.000020 mm, but the apparent order of 5.87 exceeded the preset ceiling. The stress change grew from 0.36 to 2.14 MPa. Peak locations near the load pad differed by up to 3.94 mm after symmetry mapping, beyond the 2.2 mm tolerance. The next useful check is local refinement at that transition before changing the design.
 
-[Recorded values and decisions](convergence_results.json) · [Runner](convergence.py) · [Tests](test_convergence.py)
+[Recorded values and decisions](convergence_results.json) Â· [Runner](convergence.py) Â· [Tests](test_convergence.py)
 
 From this directory with an editable aieng installation, NumPy, Gmsh 4.15.2 and CalculiX 2.23:
 
@@ -60,6 +60,19 @@ All three peaks fell inside the selected cores. The displacement range relative 
 
 Including the two seed solves, the targeted path accumulated 123,491 elements and 568,659 free degrees of freedom versus 181,364 and 815,475 for the global path. These totals compare alternative paths, not elapsed speed. The three additional solves used 95,596 elements in total. The runner took 53.42 seconds excluding seed solves and exploratory screening. No comparable global timing was recorded.
 
-[Results and stop decisions](targeted_results.json) · [Tests](test_targeted.py)
+[Results and stop decisions](targeted_results.json) Â· [Tests](test_targeted.py)
 
 Use the same environment as above. Run `python -m pytest -q test_convergence.py test_targeted.py` to replay the checks or `python targeted.py /absolute/path/to/ccx` to solve. Exit 2 means unresolved; 0 means both local checks passed.
+
+## Can the workbench repeat the brief after an edit?
+
+Ask your agent to import [the bridge](bridge.step), apply [the load case](brief.md) and check both simulation limits on a 6 mm quadratic mesh. Authorize two scoped attempts in the project for a trial and an edited replay. Review the two support patches and the top pad before running.
+
+The [executable example](../../../../../aieng-ui/backend/tests/test_scoped_recipe.py) uses `cae.preview_recipe` and `cae.run_recipe`. It saves the tested checks, deepens the underside recess and previews the saved recipe again. A new preview binds the current geometry, tools and remaining budget. A failed launch consumes one attempt. Invalid setup stops before launch.
+
+| Recess depth | Elements | Loaded-face absolute Uz upper bound | Eligible peak von Mises |
+| ---: | ---: | ---: | ---: |
+| 7.3 mm | 20,492 | 0.0332787 mm | 36.59 MPa |
+| 7.8 mm | 20,418 | 0.0356348 mm | 38.07 MPa |
+
+The [independent checker](check_recipe.py) verified the support nodes, pressure and both measurements from each run. The workflow checked support reactions. Both designs met the two limits on these meshes. These runs used different meshing settings from the global refinement study. They do not settle convergence or verify the edited mass.

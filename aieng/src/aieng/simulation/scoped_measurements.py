@@ -67,7 +67,141 @@ def _printed_fields(data: bytes, element_ids, xyz):
     return stress, points
 
 
-class SolvedProject:
+class _StaticResults:
+    def __init__(self, deck):
+        self._printed = re.search(r"(?im)^\*EL PRINT, *ELSET=EALL\s*\nS, *COORD\s*$", deck)
+        cards = [
+            s.strip().upper().replace(" ", "") for s in deck.splitlines() if s.strip().startswith("*")
+        ]
+        _require(
+            sum(c.split(",")[0] == "*STEP" for c in cards) == 1
+            and "*STATIC" in cards
+            and not any(c.startswith(("*TRANSFORM", "*SYSTEM", "*INCLUDE")) for c in cards),
+            "unsupported frame or load case",
+        )
+        self._nodes, self._elements, self._sets = parse_mesh(deck)
+        _require(
+            self._elements
+            and all(t == "C3D10" for _, t, _ in self._elements)
+            and len({i for i, _, _ in self._elements}) == len(self._elements),
+            "missing or unsupported C3D10 mesh",
+        )
+        self._evidence = dict(
+            frame="global",
+            load_case="static:step=1,time=1",
+            deck_sha256=hashlib.sha256(deck.encode()).hexdigest(),
+            element_count=len(self._elements),
+        )
+
+    def _face_displacement(self, frd, path, ids, target, face_ids, component):
+        facets = facets_within(free_facets(self._elements), ids)
+        faces = [f.corners + f.midsides for f in facets]
+        _require(faces and set().union(*faces) == ids, "incomplete face region")
+        coords = _extract_node_coords_from_frd(frd)
+        fields = parse_frd_steps(frd).get("DISP", [])
+        _require(
+            coords.keys() == self._nodes.keys()
+            and np.allclose(
+                [coords[i] for i in self._nodes], list(self._nodes.values()), rtol=6e-6, atol=1e-9
+            ),
+            "FRD mesh or frame mismatch",
+        )
+        _require(
+            len(fields) == 1 and fields[0]["components"][:3] == ["D1", "D2", "D3"],
+            "missing or ambiguous displacement field",
+        )
+        step = fields[0]["step"] or {}
+        _require(
+            step.get("analysis_code") == 0 and step.get("step_number") == step.get("value") == 1,
+            "wrong load case",
+        )
+        values = fields[0]["node_data"]
+        axis = ("Ux", "Uy", "Uz").index(component)
+        _require(all(len(values.get(i, [])) > axis for i in ids), "missing face displacement")
+        u = np.array([[values[i][axis] for i in face] for face in faces], dtype=float)
+        _require(np.isfinite(u).all(), "missing face displacement")
+        lower, upper = bounds(u)
+        node = int(np.asarray(faces).flat[abs(u).argmax()])
+        return dict(
+            self._evidence,
+            source=path,
+            target=target,
+            face_ids=face_ids,
+            component=component,
+            unit="mm",
+            reduction="max_abs",
+            sampling="nodes",
+            sampled_max=float(lower),
+            node=node,
+            sampled_location_mm=self._nodes[node],
+            bernstein_upper_bound=float(upper),
+            facets=len(faces),
+        )
+
+    def _peak_stress(self, data, source, fixed, distance_mm, exclusion_mm):
+        xyz = np.array([[self._nodes[i] for i in conn] for _, _, conn in self._elements])
+        stress, points = _printed_fields(data, [i for i, _, _ in self._elements], xyz)
+        distance = np.asarray(distance_mm(points))
+        _require(
+            distance.shape == (len(points),) and np.isfinite(distance).all() and (distance >= 0).all(),
+            "invalid distances",
+        )
+        eligible = distance >= exclusion_mm
+        _require(eligible.any(), "no eligible points")
+        a, b, c, d, e, f = stress.T
+        vm = np.sqrt(((a - b) ** 2 + (b - c) ** 2 + (c - a) ** 2) / 2 + 3 * (d * d + e * e + f * f))
+        _require(np.isfinite(vm).all(), "invalid stress")
+        i = int(np.where(eligible, vm, -1).argmax())
+        return dict(
+            self._evidence,
+            source=source,
+            region="EALL",
+            component="von_mises",
+            unit="MPa",
+            reduction="max",
+            sampling="unaveraged_integration_points",
+            fixed_faces=sorted(fixed),
+            exclusion_mm=exclusion_mm,
+            eligible=int(eligible.sum()),
+            sampled_max=float(vm[i]),
+            sampled_location_mm=points[i].tolist(),
+            distance_mm=float(distance[i]),
+            element=self._elements[i // 4][0],
+            ip=i % 4 + 1,
+        )
+
+
+def measure_verified_static(
+    deck: str,
+    frd: Path,
+    dat: Path,
+    load_face: str,
+    fixed_faces: set[str],
+    distance_mm: Callable,
+    exclusion_mm: float,
+) -> dict:
+    """Measure LOAD_001 |Uz| and EALL IP stress from a verified live static run.
+
+    Caller verifies deck, face bindings, mm/N/MPa units and solver success.
+    distance_mm maps global (N, 3) points to distances from the fixed patches.
+    Reaction prints after S,COORD are not part of either measurement.
+    """
+    run = _StaticResults(deck)
+    _require(run._printed, "missing EALL EL PRINT S,COORD request")
+    _require(load_face and fixed_faces and run._sets.get("BC_001"), "missing face bindings")
+    _require(np.isfinite(exclusion_mm) and exclusion_mm >= 0, "invalid exclusion")
+    ids = set(run._sets.get("LOAD_001", []))
+    return {
+        "displacement": run._face_displacement(
+            frd, str(frd), ids, "load_001", [load_face], "Uz"
+        ),
+        "stress": run._peak_stress(
+            dat.read_bytes(), str(dat), fixed_faces, distance_mm, exclusion_mm
+        ),
+    }
+
+
+class SolvedProject(_StaticResults):
     """Read-only snapshot. Use inside a ZipFile context; do not modify the archive."""
 
     def __init__(self, package: zipfile.ZipFile, run_id: str, *, frame: str):
@@ -132,34 +266,13 @@ class SolvedProject:
         self._fixed = provenance.get("restraint_dofs", {})
         raw = package.read(deck_path)
         deck = raw.decode()
-        self._printed = re.search(r"(?im)^\*EL PRINT, *ELSET=EALL\s*\nS, *COORD\s*$", deck)
-        cards = [
-            s.strip().upper().replace(" ", "") for s in deck.splitlines() if s.strip().startswith("*")
-        ]
-        _require(
-            sum(c.split(",")[0] == "*STEP" for c in cards) == 1
-            and "*STATIC" in cards
-            and not any(c.startswith(("*TRANSFORM", "*SYSTEM", "*INCLUDE")) for c in cards),
-            "unsupported frame or load case",
-        )
-        self._nodes, self._elements, self._sets = parse_mesh(deck)
+        super().__init__(deck)
         _require(
             len(self._nodes) == mesh.get("node_count")
-            and self._elements
-            and len(self._elements) == mesh.get("element_count")
-            and all(t == "C3D10" for _, t, _ in self._elements)
-            and len({i for i, _, _ in self._elements}) == len(self._elements),
+            and len(self._elements) == mesh.get("element_count"),
             "missing or unsupported C3D10 mesh",
         )
-        self._evidence = dict(
-            run_id=run_id,
-            geometry_revision=revision,
-            frame=frame,
-            load_case="static:step=1,time=1",
-            deck=deck_path,
-            deck_sha256=hashlib.sha256(raw).hexdigest(),
-            element_count=len(self._elements),
-        )
+        self._evidence.update(run_id=run_id, geometry_revision=revision, deck=deck_path)
 
     def _output(self, extension):
         path = self._prefix + "outputs/result." + extension
@@ -172,52 +285,10 @@ class SolvedProject:
         sets = [name for name, ids in self._nsets.items() if target in ids]
         _require(len(sets) == 1 and self._bindings.get(target), "ambiguous face region")
         ids = set(self._sets.get(sets[0], []))
-        facets = facets_within(free_facets(self._elements), ids)
-        faces = [f.corners + f.midsides for f in facets]
-        _require(faces and set().union(*faces) == ids, "incomplete face region")
         path = self._output("frd")
         with tempfile.TemporaryDirectory() as tmp:
             frd = _stage_frd(self._package, path, Path(tmp))
-            coords = _extract_node_coords_from_frd(frd)
-            fields = parse_frd_steps(frd).get("DISP", [])
-        _require(
-            coords.keys() == self._nodes.keys()
-            and np.allclose(
-                [coords[i] for i in self._nodes], list(self._nodes.values()), rtol=6e-6, atol=1e-9
-            ),
-            "FRD mesh or frame mismatch",
-        )
-        _require(
-            len(fields) == 1 and fields[0]["components"][:3] == ["D1", "D2", "D3"],
-            "missing or ambiguous displacement field",
-        )
-        step = fields[0]["step"] or {}
-        _require(
-            step.get("analysis_code") == 0 and step.get("step_number") == step.get("value") == 1,
-            "wrong load case",
-        )
-        values = fields[0]["node_data"]
-        axis = ("Ux", "Uy", "Uz").index(component)
-        _require(all(len(values.get(i, [])) > axis for i in ids), "missing face displacement")
-        u = np.array([[values[i][axis] for i in face] for face in faces], dtype=float)
-        _require(np.isfinite(u).all(), "missing face displacement")
-        lower, upper = bounds(u)
-        node = int(np.asarray(faces).flat[abs(u).argmax()])
-        return dict(
-            self._evidence,
-            source=path,
-            target=target,
-            face_ids=self._bindings[target],
-            component=component,
-            unit=unit,
-            reduction="max_abs",
-            sampling="nodes",
-            sampled_max=float(lower),
-            node=node,
-            sampled_location_mm=self._nodes[node],
-            bernstein_upper_bound=float(upper),
-            facets=len(faces),
-        )
+            return self._face_displacement(frd, path, ids, target, self._bindings[target], component)
 
     def peak_stress(
         self, fixed_faces: set[str], distance_mm: Callable, *, exclusion_mm: float, unit: str
@@ -242,33 +313,4 @@ class SolvedProject:
             face for key, dofs in self._fixed.items() if dofs == [1, 3] for face in self._bindings[key]
         }
         _require(fixed and fixed == fixed_faces, "fixed faces mismatch")
-        xyz = np.array([[self._nodes[i] for i in conn] for _, _, conn in self._elements])
-        stress, points = _printed_fields(data, [i for i, _, _ in self._elements], xyz)
-        distance = np.asarray(distance_mm(points))
-        _require(
-            distance.shape == (len(points),) and np.isfinite(distance).all() and (distance >= 0).all(),
-            "invalid distances",
-        )
-        eligible = distance >= exclusion_mm
-        _require(eligible.any(), "no eligible points")
-        a, b, c, d, e, f = stress.T
-        vm = np.sqrt(((a - b) ** 2 + (b - c) ** 2 + (c - a) ** 2) / 2 + 3 * (d * d + e * e + f * f))
-        _require(np.isfinite(vm).all(), "invalid stress")
-        i = int(np.where(eligible, vm, -1).argmax())
-        return dict(
-            self._evidence,
-            source=source,
-            region="EALL",
-            component="von_mises",
-            unit=unit,
-            reduction="max",
-            sampling="unaveraged_integration_points",
-            fixed_faces=sorted(fixed),
-            exclusion_mm=exclusion_mm,
-            eligible=int(eligible.sum()),
-            sampled_max=float(vm[i]),
-            sampled_location_mm=points[i].tolist(),
-            distance_mm=float(distance[i]),
-            element=self._elements[i // 4][0],
-            ip=i % 4 + 1,
-        )
+        return self._peak_stress(data, source, fixed, distance_mm, exclusion_mm)

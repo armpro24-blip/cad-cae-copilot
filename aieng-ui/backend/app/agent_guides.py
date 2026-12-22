@@ -57,7 +57,16 @@ rather than silently reporting the old numbers.
 
 If no preset fits a repeatable check, offer **Draft with my agent**. For one
 solid, `cae.preview_recipe` checks minimum clamp or load face areas in order
-before a static global displacement magnitude limit. Ask only for missing
+before a static global displacement magnitude limit. Alternatively use
+`loaded_face_abs_uz_bound_mm` then `peak_ip_mises_mpa` with `exclusion_mm`
+(shortest 3D distance from fixed patches, inclusive). This checks one mesh,
+not convergence. Use `two_bottom` for exactly two lowest planar supports and
+`highest_top` for a single highest horizontal pad. Review the actual footprints.
+For this scoped pair, pass the explicitly authorized project lifetime
+`total_solver_budget` on preview and repeat it for trial or replay. Show
+consumed and remaining calls. Failed launches count. Never raise the ceiling
+without explicit approval and a fresh preview. Omit it on save or global checks.
+Ask only for missing
 inputs that affect the outcome. Stop on unsupported measurements or unclear
 units. Show bindings and limits before requesting `cae.run_recipe` approval.
 Trial and replay each cost at most one solve on a copy. Review the evidence
