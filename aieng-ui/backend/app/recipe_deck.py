@@ -1,4 +1,4 @@
-"""Preflight the narrow, single-face static recipe dialect before launching ccx."""
+"""Preflight the narrow, single-load static recipe dialect before launching ccx."""
 import json
 import math
 import zipfile
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from aieng.simulation.cae_setup_writer import authored_setup_document
 from aieng.simulation.deck_generator import _LoadSurfaces, _fmt_card_number, _step_block
-from aieng.simulation.surface_loads import outward_normal, surface_area
+from aieng.simulation.surface_loads import _t6_nodal_integrals, facet_area, outward_normal
 
 from . import simulation_runner as sr
 from .cae_setup_intent import face_signature
@@ -19,6 +19,16 @@ def _direction(draft: dict) -> list[int]:
     return vector
 
 
+def selectors(draft: dict, bindings: dict) -> tuple[str, str]:
+    """Translate geometric extrema into explicit setup pointers after unique binding."""
+    fix, load = draft["fix"], draft["load_at"]
+    if fix == "two_bottom":
+        fix = " ".join("@face:" + bindings[k]["id"] for k in ("fix", "fix2"))
+    if load == "highest_top":
+        load = "@face:" + bindings["load"]["id"]
+    return fix, load
+
+
 def verify_authored_setup(package: Path, intent: dict) -> None:
     """Check original records before normalization can discard units, frames or targets."""
     draft, bindings = intent["draft"], intent["bindings"]
@@ -28,22 +38,24 @@ def verify_authored_setup(package: Path, intent: dict) -> None:
         if settings != {"analysis_type": "static", "solver": "CalculiX"} or "simulation/setup.yaml" in source.namelist():
             raise ValueError("Unexpected recipe solver settings or setup override")
         material = sr._canonical_material({"name": draft["material"], **intent["properties"]})
-        expected = {"materials": material}
-        for role, key, selector in (("fix", "boundary_conditions", "fix"), ("load", "loads", "load_at")):
+        fix, load = selectors(draft, bindings)
+
+        def target(role, selector):
             face = bindings[role]["id"]
-            item = dict(target=f"@face:{face}", target_selector=draft[selector],
+            return dict(target=f"@face:{face}", target_selector=selector,
                         target_signature=face_signature(topology, face))
-            if role == "fix":
-                item.update(id="bc_001", type="fixed", dof_start=1, dof_end=3, value=0)
-            else:
-                item.update(id="load_001", type="force", value_n=draft["force_n"], direction=_direction(draft))
-            expected[key] = item
-        for key, record in expected.items():
+
+        supports = [dict(target(role, fix), id=f"bc_{i:03d}", type="fixed", dof_start=1, dof_end=3, value=0)
+                    for i, role in enumerate(("fix", "fix2"), 1) if role in bindings]
+        force = dict(target("load", load), id="load_001", type="force",
+                     value_n=draft["force_n"], direction=_direction(draft))
+        expected = {"materials": [material], "boundary_conditions": supports, "loads": [force]}
+        for key, records in expected.items():
             actual = json.loads(source.read(f"simulation/cae_imports/parsed_{key}.json"))
             if key == "loads" and math.isclose(actual["loads"][0]["value_n"], draft["force_n"], rel_tol=1e-12):
                 # Single-face area sharing can round-trip through force * area / area.
-                record["value_n"] = actual["loads"][0]["value_n"]
-            if actual != authored_setup_document(key, [record], authored_by="cae.setup_static"):
+                force["value_n"] = actual["loads"][0]["value_n"]
+            if actual != authored_setup_document(key, records, authored_by="cae.setup_static"):
                 raise ValueError(f"Recipe {key} differ from approved setup")
 
 
@@ -54,7 +66,8 @@ def _verify_face(surfaces: _LoadSurfaces, name: str, face: dict) -> None:
     box = face["bbox"]
     normal = face["normal"]
     if not facets or ids != set(surfaces.nsets[name]) or not math.isclose(
-        surface_area(facets, nodes), face["area_mm2"], rel_tol=sr._AREA_MATCH_RTOL
+        sum(sum(_t6_nodal_integrals(f, nodes).values()) if f.midsides else facet_area(f, nodes)
+            for f in facets), face["area_mm2"], rel_tol=sr._AREA_MATCH_RTOL
     ):
         raise ValueError(f"Incomplete recipe surface {name}")
     if not all(sr._within_bbox(nodes[n], box, 1e-4) for n in ids) or not all(
@@ -65,12 +78,15 @@ def _verify_face(surfaces: _LoadSurfaces, name: str, face: dict) -> None:
 
 def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
                 nsets: dict, methods: dict, size: float) -> str:
-    """Require the canonical model and traction step; add only support reaction output."""
+    """Require the canonical model and traction step before adding approved output requests."""
     draft, bindings = intent["draft"], intent["bindings"]
     props = intent["properties"]
     name = draft["material"]
     direction = _direction(draft)
     force = draft["force_n"]
+    supports = {"BC_001": bindings["fix"]}
+    if "fix2" in bindings:
+        supports["BC_002"] = bindings["fix2"]
     load, = setup["loads"]
     material = setup["materials"][name]
     if (size != draft["mesh_size_mm"] or setup["material_name"] != name
@@ -80,13 +96,14 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
             or set(load) != {"target_feature", "value_n", "direction"}
             or any(not math.isclose(material[k], props[k], rel_tol=1e-7)
                    for k in ("youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"))
-            or setup["boundary_conditions"] != [dict(target_feature="bc_001", type="fixed",
-                                                     dof_start=1, dof_end=3, value=0)]
+            or setup["boundary_conditions"] != [dict(target_feature=k.lower(), type="fixed",
+                                                     dof_start=1, dof_end=3, value=0) for k in supports]
             or load["target_feature"] != "load_001" or load["direction"] != direction
             or not math.isclose(load["value_n"], force, rel_tol=1e-12)):
         raise ValueError("Normalized recipe setup differs from approval")
-    targets = {"BC_001": bindings["fix"], "LOAD_001": bindings["load"]}
-    if (len(mapping["mappings"]) != 2 or set(nsets) != targets.keys()
+    targets = {**supports, "LOAD_001": bindings["load"]}
+    if (len(mapping["mappings"]) != len(targets)
+            or {m["cae_entity"] for m in mapping["mappings"]} != targets.keys() or set(nsets) != targets.keys()
             or any(m["face_ids"] != [targets[m["cae_entity"]]["id"]] for m in mapping["mappings"])
             or any(methods[k] != "mesh_surface" for k in targets)):
         raise ValueError("Recipe requires exact face bindings")
@@ -98,7 +115,7 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
         f"*MATERIAL, NAME={name.upper()}", "*ELASTIC",
         f"{_fmt_card_number(props['youngs_modulus_mpa'])}, {_fmt_card_number(props['poisson_ratio'])}",
         "*DENSITY", _fmt_card_number(props["density_kg_m3"] * 1e-12),
-        "*BOUNDARY", "BC_001, 1, 3, 0",
+        "*BOUNDARY", *(f"{k}, 1, 3, 0" for k in supports),
     ]
     if (lines[0] != "*HEADING" or any(s.startswith("*") for s in lines[1:3])
             or lines[3:3 + len(model)] != model):
@@ -125,19 +142,53 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
     if not math.isclose(resultant[axis], force * direction[axis], rel_tol=1e-7):
         raise ValueError("Recipe resultant differs from approved force")
     intent["evidence"].update(units="mm-N-MPa-tonne", frame="global", resultant_n=resultant,
-                              fix_nodes=len(nsets["BC_001"]), load_nodes=len(nsets["LOAD_001"]))
+                              fix_nodes=sum(len(nsets[k]) for k in supports), load_nodes=len(nsets["LOAD_001"]))
     if not deck.rstrip().endswith("\n*END STEP"):
         raise ValueError("Unexpected recipe step ending")
-    return deck.rstrip().removesuffix("*END STEP") + "*NODE PRINT,NSET=BC_001,TOTALS=ONLY\nRF\n*END STEP\n"
+    prints = ""
+    if "distance_mm" in intent:
+        import numpy as np
+        from aieng.simulation.scoped_measurements import _gauss_points
+        from aieng.simulation.surface_loads import parse_mesh
+
+        nodes, elements, _ = parse_mesh(deck)
+        if not elements or any(kind != "C3D10" for _, kind, _ in elements):
+            raise ValueError("Scoped checks require a C3D10 mesh")
+        points = _gauss_points(np.array([[nodes[n] for n in conn] for _, _, conn in elements]))
+        if not (intent["distance_mm"](points) >= draft["checks"][-1]["exclusion_mm"]).any():
+            raise ValueError("No eligible integration points. Review exclusion_mm and supports.")
+        prints = "*EL PRINT,ELSET=EALL\nS,COORD\n"
+    prints += "".join(f"*NODE PRINT,NSET={k},TOTALS=ONLY\nRF\n" for k in supports)
+    return deck.rstrip().removesuffix("*END STEP") + prints + "*END STEP\n"
 
 
-def read_reaction(path: Path) -> list[float]:
-    """Read the fixed set's total force at the end of the single static step."""
-    rows = [line.split() for line in path.read_text().splitlines() if line.strip()]
-    header, data = rows[-2:]
-    if header[:-1] != "total force (fx,fy,fz) for set BC_001 and time".split() or float(header[-1]) != 1:
-        raise ValueError("Missing final recipe support reaction")
-    vector = list(map(float, data))
-    if len(vector) != 3 or not all(map(math.isfinite, vector)):
-        raise ValueError("Invalid recipe support reaction")
-    return vector
+def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
+    """Require balanced final support reactions before reporting measurements."""
+    evidence = intent["evidence"]
+    bindings = intent["bindings"]
+    fixed = {bindings[k]["id"] for k in ("fix", "fix2") if k in bindings}
+    with dat.open() as stream:
+        rows = (line.split() for line in stream if line.strip())
+        totals = [(header, next(rows, [])) for header in rows if header[:2] == ["total", "force"]]
+    if len(totals) != len(fixed):
+        raise ValueError("Missing or duplicate recipe support reaction")
+    vectors = []
+    for i, (header, data) in enumerate(totals, 1):
+        if header[:-1] != f"total force (fx,fy,fz) for set BC_{i:03d} and time".split() or float(header[-1]) != 1:
+            raise ValueError("Missing final recipe support reaction")
+        vector = list(map(float, data))
+        if len(vector) != 3 or not all(map(math.isfinite, vector)):
+            raise ValueError("Invalid recipe support reaction")
+        vectors.append(vector)
+    reaction = [math.fsum(axis) for axis in zip(*vectors)]
+    residual = math.dist(reaction, [-x for x in evidence["resultant_n"]])
+    tolerance = intent["draft"]["force_n"] * 1e-5
+    evidence.update(reaction_n=reaction, residual_n=residual, balance_tolerance_n=tolerance)
+    if residual > tolerance:
+        raise ValueError("Recipe support reactions do not balance the applied force")
+    if "distance_mm" in intent:
+        from aieng.simulation.scoped_measurements import measure_verified_static
+
+        evidence.update(measure_verified_static(
+            deck, frd, dat, bindings["load"]["id"], fixed, intent["distance_mm"],
+            intent["draft"]["checks"][-1]["exclusion_mm"]))

@@ -1,0 +1,184 @@
+"""Exercise the agent registry and check exactly the mesh submitted to CalculiX."""
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from app import cae_recipe, runtime, simulation_runner as sr
+from app.app_factory import create_app
+from app.config import Settings
+from app.project_io import default_project, project_dir, save_project
+
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURE = ROOT / "scripts/bench/agent_ab/step_handover/press_fixture"
+
+
+@pytest.fixture
+def bridge(tmp_path):
+    pytest.importorskip("OCP")
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+
+    settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "data",
+                        aieng_root=ROOT / "aieng", sample_step=tmp_path / "x.step")
+    create_app(settings)
+    pid = save_project(settings, {**default_project("bridge"), "aieng_file": "part.aieng"})["id"]
+    package = project_dir(settings, pid) / "part.aieng"
+
+    def revision(step):
+        import_step_package(step, package, overwrite=True)
+        extract_topology_package(package, backend="occ")
+
+    revision(FIXTURE / "bridge.step")
+    draft = dict(material="Al6061-T6", fix="two_bottom", load_at="highest_top", force_n=4000,
+                 direction="-Z", mesh_size_mm=6, checks=[
+                     dict(metric="loaded_face_abs_uz_bound_mm", limit=0.120),
+                     dict(metric="peak_ip_mises_mpa", limit=100, exclusion_mm=5)])
+    return dict(project_id=pid, solver_budget=1, total_solver_budget=2), draft, revision
+
+
+def test_scoped_preview(bridge, monkeypatch):
+    args, draft, revision = bridge
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    identity = {"version": 1}
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: identity)
+    monkeypatch.setattr(sr, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+
+    def preview():
+        return runtime.invoke_tool("cae.preview_recipe", dict(args, draft=draft))
+
+    result = preview()
+    assert result["status"] == "ready", result
+    assert set(result["bindings"]) == {"fix", "fix2", "load"}
+    for cap in (None, 0, 3):
+        changed = dict(args, action="trial", draft=draft, token=result["token"], total_solver_budget=cap)
+        blocked = runtime.invoke_tool("cae.run_recipe", changed)
+        assert blocked["status"] == "blocked" and blocked["solver_calls"] == 0
+    identity["version"] = 2
+    stale = runtime.invoke_tool("cae.run_recipe", dict(args, action="trial", draft=draft, token=result["token"]))
+    assert stale["solver_calls"] == 0 and "Preview changed" in stale["message"]
+    stress = draft["checks"][-1]
+    stress.pop("exclusion_mm")
+    assert "exclusion_mm" in preview()["message"]
+    stress["exclusion_mm"] = 5
+    revision(FIXTURE / "part.step")
+    result = runtime.invoke_tool("cae.run_recipe", dict(args, action="trial", draft=draft, token=result["token"]))
+    assert result["solver_calls"] == 0 and "two_bottom" in result["message"]
+
+
+def test_empty_stress_scope_never_launches(bridge, monkeypatch):
+    pytest.importorskip("gmsh")
+    args, draft, _ = bridge
+    draft["checks"][-1]["exclusion_mm"] = 1000
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: {"version": 1})
+    monkeypatch.setattr(sr, "_run_calculix", lambda *a, **k: pytest.fail("unexpected solve"))
+    request = dict(args, draft=draft)
+    preview = runtime.invoke_tool("cae.preview_recipe", request)
+    result = runtime.invoke_tool("cae.run_recipe", dict(request, action="trial", token=preview["token"]))
+    assert result["budget"]["consumed"] == 0
+    assert result["solver_calls"] == 0 and "No eligible" in result["message"], result
+
+
+def test_failed_attempt_consumes_slot_and_invalidates_preview(bridge, monkeypatch):
+    pytest.importorskip("gmsh")
+    args, draft, _ = bridge
+    request = dict(args, draft=draft)
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: {"version": 1})
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(1)
+        raise OSError("failed launch")
+
+    monkeypatch.setattr(sr, "_run_calculix", fail)
+    preview = runtime.invoke_tool("cae.preview_recipe", request)
+    run = dict(request, action="trial", token=preview["token"])
+    failed = runtime.invoke_tool("cae.run_recipe", run)
+    assert "failed launch" in failed["message"] and failed["solver_calls"] == 1
+    assert failed["budget"] == dict(total_solver_budget=2, consumed=1, remaining=1)
+    stale = runtime.invoke_tool("cae.run_recipe", run)
+    assert stale["solver_calls"] == 0 and "Preview changed" in stale["message"]
+    exhausted = runtime.invoke_tool("cae.preview_recipe", dict(request, total_solver_budget=1))
+    assert exhausted["status"] == "blocked" and exhausted["budget"]["remaining"] == 0
+    raised = runtime.invoke_tool("cae.preview_recipe", dict(request, total_solver_budget=3))
+    assert raised["budget"]["remaining"] == 2 and raised["token"] != preview["token"]
+    assert calls == [1]
+
+
+def test_simultaneous_scoped_attempts_share_one_slot(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = Barrier(2)
+
+    def launch(run_id):
+        budget = cae_recipe._budget(tmp_path, 1)
+        ready.wait(timeout=5)
+        try:
+            cae_recipe._reserve(tmp_path, budget, run_id)
+        except ValueError as exc:
+            assert "Another scoped attempt" in str(exc)
+            return None
+        return run_id
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(launch, ["a", "b"]))
+    assert results.count(None) == 1
+    assert cae_recipe._budget(tmp_path, 1) == dict(total_solver_budget=1, consumed=1, remaining=0)
+
+
+@pytest.mark.skipif(os.getenv("AIENG_RUN_SCOPED_RECIPE") != "1", reason="Two real CalculiX solves")
+def test_scoped_replay(bridge, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(FIXTURE))
+    from check_recipe import check
+
+    args, draft, revision = bridge
+    launch = sr._run_calculix
+    outputs = []
+
+    def capture(inp, work, timeout):
+        destination = tmp_path / str(len(outputs))
+        destination.mkdir()
+        outputs.append(destination / inp.stem)
+        result = launch(inp, work, timeout)
+        for suffix in (".inp", ".frd", ".dat"):
+            shutil.copyfile(inp.with_suffix(suffix), outputs[-1].with_suffix(suffix))
+        return result
+
+    monkeypatch.setattr(sr, "_run_calculix", capture)
+
+    def run(action, **extra):
+        request = dict(args, **extra)
+        preview = runtime.invoke_tool("cae.preview_recipe", request)
+        assert preview["status"] == "ready", preview
+        result = runtime.invoke_tool("cae.run_recipe", dict(request, action=action, token=preview["token"]))
+        print(action, result.get("message"), result["evidence"], outputs, flush=True)
+        assert result["status"] == "completed" and result["solver_calls"] == 1, result
+        reference = check(outputs[-1])
+        print(reference, flush=True)
+        assert result["passed"] == reference["within_limits"]
+        assert result["checks"][0]["actual"] == pytest.approx(reference["uz_upper_mm"], abs=1e-10)
+        assert result["checks"][1]["actual"] == pytest.approx(reference["vm_mpa"], abs=1e-6)
+        assert result["evidence"]["stress"]["eligible"] == reference["eligible"]
+        return result
+
+    trial = run("trial", draft=draft)
+    assert trial["budget"] == dict(total_solver_budget=2, consumed=1, remaining=1)
+    saved = runtime.invoke_tool("cae.run_recipe", dict(project_id=args["project_id"], action="save",
+                                                       token=trial["tested_token"], solver_budget=0))
+    assert saved["status"] == "saved" and saved["solver_calls"] == 0
+    # Deepen the underside recess by 0.5 mm, including both blend centres and p-curves.
+    edited = tmp_path / "edited.step"
+    edited.write_bytes((FIXTURE / "bridge.step").read_bytes().replace(b"7.3,", b"7.8,")
+                       .replace(b"7.3)", b"7.8)").replace(b"2.3)", b"2.8)"))
+    revision(edited)
+    replay = run("replay")
+    assert replay["budget"] == dict(total_solver_budget=2, consumed=2, remaining=0)
+    exhausted = runtime.invoke_tool("cae.preview_recipe", args)
+    assert exhausted["status"] == "blocked" and "explicit authorization" in exhausted["message"]
+    assert len(outputs) == 2 and replay["step_sha256"] != trial["step_sha256"]
+    assert replay["checks"][0]["actual"] > trial["checks"][0]["actual"]
+    assert set(replay["revalidation"]) == {"fix", "fix2", "load"}

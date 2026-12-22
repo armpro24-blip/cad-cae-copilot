@@ -5,7 +5,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from aieng.simulation.scoped_measurements import SolvedProject
+from aieng.simulation.scoped_measurements import SolvedProject, measure_verified_static
 
 
 def package(
@@ -175,3 +175,38 @@ def test_bad_evidence(options, why):
 def test_bad_request(options, why):
     with package() as z, pytest.raises(ValueError, match=why):
         measure(z, **options)
+
+
+@pytest.mark.parametrize("second_bc", [False, True])
+def test_verified_static(tmp_path, second_bc):
+    prefix = "simulation/runs/run_002/"
+    frd, dat = tmp_path / "live.frd", tmp_path / "live.dat"
+    with package() as z:
+        deck = z.read(prefix + "solver_input.inp").decode()
+        deck = deck.replace("NSET=LOAD", "NSET=LOAD_001").replace("BASE", "BC_001")
+        frd.write_bytes(z.read(prefix + "outputs/result.frd"))
+        data = z.read(prefix + "outputs/result.dat").decode()
+        reference = SolvedProject(z, "run_002", frame="global")
+        u = reference.face_displacement("load", "Uz", unit="mm")
+        _, stress = measure(z)
+    fixed = {"support"}
+    if second_bc:
+        deck = deck.replace("*BOUNDARY", "*NSET,NSET=BC_002\n2,3,4,6,9,10\n*BOUNDARY\nBC_002,1,3")
+        fixed.add("other")
+    for bc in range(1, len(fixed) + 1):
+        card = f"*NODE PRINT,NSET=BC_{bc:03},TOTALS=ONLY\nRF\n"
+        deck = deck.replace("*END STEP", card + "*END STEP")
+        data += f"\n total force (fx,fy,fz) for set BC_{bc:03} and time 1\n\n 0 0 1\n"
+    dat.write_text(data, encoding="ascii")
+
+    result = measure_verified_static(
+        deck, frd, dat, "vertical", fixed, lambda p: np.abs(p[:, 1]), 0.5854102
+    )
+    for key, expected in (("displacement", u), ("stress", stress)):
+        for field in ("run_id", "geometry_revision", "deck", "deck_sha256", "source"):
+            expected.pop(field)
+        if key == "displacement":
+            expected["target"] = "load_001"
+        else:
+            expected["fixed_faces"] = sorted(fixed)
+        assert result[key].items() >= expected.items()
