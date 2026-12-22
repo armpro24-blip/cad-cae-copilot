@@ -19,7 +19,7 @@ The edited local sequence accumulated 74,040 free degrees of freedom across thre
 
 **All four shoulder corners exceeded 150 MPa when refined together.** In the earlier single-corner fields, the refined peak rose to 190.79 MPa while the other three stayed below 102 MPa. The uniform mesh put all four between 125.59 and 127.17 MPa.
 
-The `competing_peaks` recipe centers up to four disjoint balls on the strongest eligible seed samples, skipping candidates within two radii of a chosen center. Every mesh must cover all samples at or above 90% of its eligible maximum. Both local steps refine all selected sites together. Each site keeps its seed coordinate and 9 mm radius for this case. The mean weights eligible integration-point stresses by their quadrature volumes.
+At revision `8dc31f8`, the `competing_peaks` recipe centered up to four disjoint balls on the strongest eligible seed samples, skipping candidates within two radii of a chosen center. Every mesh must cover all samples at or above 90% of its eligible maximum. Both local steps refine all selected sites together. Each site keeps its seed coordinate and 9 mm radius for this case. The mean weights eligible integration-point stresses by their quadrature volumes.
 
 The screen requires at least 16 samples per site per level, peak drift at most 1.5 mm, sampled volume range within 10% of the final volume and mean stress range within 5% of the final mean. Three means above the limit indicate sustained overload. Means within the limit and a final peak above it suggest a singularity if the peak rises at least 10% at each step. Other cases remain inconclusive. The peak limit still applies.
 
@@ -38,4 +38,4 @@ With boundary sizing spreading into the volume, the first refined mesh raised th
 
 The fresh three-solve trial used 3,603, 8,303 and 20,430 elements. Its 143,688 cumulative free degrees of freedom exceeded the single-corner study's 74,040. Setup through extraction took 22.13 s across the three levels. The largest observed CalculiX working set was 600 MiB. An independent check of the raw fields matched all twelve site peaks and means.
 
-To reproduce from the repository root with Gmsh 4.15.2 and CalculiX 2.23, set `AIENG_RUN_COMPETING_SHOE=1` for `python -m pytest -q -s aieng-ui/backend/tests/test_recipe_hotspots.py::test_competing_shoe`. This authorizes up to three solver attempts in an isolated test project.
+To reproduce the table, use revision `8dc31f8`. The current [adaptive workflow](../flexure/README.md) joins overlapping balls and uses consistent boundary sizing. Run the same regression from the repository root with Gmsh 4.15.2 and CalculiX 2.23, set `AIENG_RUN_COMPETING_SHOE=1` for `python -m pytest -q -s aieng-ui/backend/tests/test_recipe_hotspots.py::test_competing_shoe`. This authorizes up to three solver attempts in an isolated test project.

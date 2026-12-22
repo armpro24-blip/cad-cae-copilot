@@ -24,10 +24,11 @@ def _centers(local: dict) -> list:
     if "centers_mm" not in local:
         return [local["center_mm"]]
     centers = local["centers_mm"]
-    if not isinstance(centers, list) or not 1 <= len(centers) <= 4 or any(
+    limit = local.get("rules", {}).get("max_seed_balls", 4)
+    if not isinstance(centers, list) or not 1 <= len(centers) <= limit or any(
         not isinstance(c, list) or len(c) != 3 for c in centers
     ):
-        raise ValueError("centers_mm must contain 1 to 4 xyz lists")
+        raise ValueError(f"centers_mm must contain 1 to {limit} xyz lists")
     return centers
 
 

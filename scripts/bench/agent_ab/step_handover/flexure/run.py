@@ -42,12 +42,19 @@ def main():
     """Run one preview and at most three CalculiX attempts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uniform", action="store_true", help="Separate uniform 1.5 mm comparison")
-    uniform = parser.parse_args().uniform
+    revision = parser.add_mutually_exclusive_group()
+    revision.add_argument("--edited", action="store_true", help="Use the first widened flexure STEP")
+    revision.add_argument("--tapered", action="store_true", help="Use the lighter R13 revision")
+    options = parser.parse_args()
+    uniform = options.uniform
     base = Path.cwd()
     if any(base.iterdir()):
         raise SystemExit("Run in an empty directory")
     step = base / "spring.step"
-    build(step)
+    if options.edited or options.tapered:
+        copyfile(Path(__file__).with_name("edited.step" if options.edited else "tapered.step"), step)
+    else:
+        build(step)
     settings = Settings(platform_root=base, workspace_root=base, data_root=base / "data",
                         aieng_root=ROOT / "aieng", sample_step=step)
     create_app(settings)
