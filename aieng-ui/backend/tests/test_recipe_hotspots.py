@@ -46,6 +46,17 @@ def test_unresolved_when_sampling_or_trend_is_inadequate(change):
     assert result["diagnosis"] == "inconclusive" and not result["stable"]
 
 
+def test_missed_extent_within_seed_separation():
+    local = dict(level=0, rules=RULES)
+    points = np.array([[x, 0., 0.] for x in (0, 3, 4, -5, 6)])
+    row = {}
+    hs.observe(local, row, points, np.array([100, 99, 90, 95, 89]), np.ones(5))
+    assert not row["competitors_covered"]
+    assert row["uncovered_competitors"] == dict(
+        ips=2, total_competitor_ips=4, peak_mm=[-5, 0, 0], peak_mpa=95,
+        min_mm=[-5, 0, 0], max_mm=[4, 0, 0])
+
+
 def test_uncovered_competitor_at_threshold_and_site_cap():
     local = dict(level=0, rules=RULES)
     points = np.array([[x, 0., 0.] for x in range(0, 50, 10)])
@@ -55,6 +66,7 @@ def test_uncovered_competitor_at_threshold_and_site_cap():
     local["level"] = 1
     hs.observe(local, row, points, np.array([100, 99, 97, 96, 89]), np.ones(5))
     assert row["competitors_covered"]
+    assert "uncovered_competitors" not in row
     with pytest.raises(ValueError, match="No eligible"):
         hs.observe(local, {}, points[1:], np.ones(4), np.ones(4))
 

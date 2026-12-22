@@ -1,0 +1,47 @@
+# Where should a compressor suspension flexure gain stock?
+
+**Hold release and widen the waist first.** A fresh reviewer reached that decision from the [brief](brief.md), [STEP](spring.step) and [first workflow result](blind.json) after automated refinement stopped. The reviewer also recommended blending the square shoulders and modeling the minimum manufactured radius before sizing from the spikes.
+
+## Independent reference
+
+The [answer key](key.txt) was frozen before solving (SHA-256 `62aa989e550b41a6dce769f4a295e980261e2e63f4d19b83a5eebe66a51a5233`). It stayed outside the review directory until the first verdict was recorded.
+
+At z = 85 mm the 12 by 4 mm section carries 9,600 N, so the mean axial stress is 200 MPa. Under plane stress, completing the square gives $\sigma_{\rm VM}^2=(\sigma_x-\sigma_z/2)^2+3\sigma_z^2/4+3\tau_{xz}^2$. Some point must therefore reach at least 173.2 MPa. This membrane lower bound exceeds the 150 MPa limit wherever the width stays below 13.856 mm, including z = 79.3 to 90.7 mm.
+
+At $x=\pm 10$ mm and $z=20$ mm, each free shoulder has a $270^\circ$ material angle. In the [Williams elastic wedge solution](https://authors.library.caltech.edu/records/2zph7-ee089), the opening mode satisfies $\sin(3\pi\lambda/2)=\lambda$, giving $\lambda\approx 0.54448$ and stress proportional to $r^{-0.45552}$. Axial tension opens the corner. This ideal sharp-edge singularity does not determine the stress at a manufactured radius. The adjoining stem carries 120 MPa nominally.
+
+## What the reviewer and software found
+
+The reviewer independently computed 200 and 120 MPa, distinguished the two features and treated singularity as possible. The reviewer did not derive the exponent or locate the missed samples. The software returned four seed sites and **no trend diagnoses**. The verified deck balanced the load within 0.000006 N. The reviewer flagged the missing mesh revision and parsed support and load fallbacks recorded in the warnings.
+
+| Paired sites | Peaks (MPa) | Volume-weighted means (MPa) |
+| --- | --- | --- |
+| Waist | 237.50 / 236.81 | 201.48 / 200.78 |
+| Shoulders | 231.62 / 225.41 | 109.24 / 107.83 |
+
+The original coverage error gave no location. The revised diagnostic located 11 of 129 competing samples outside the four balls, all at z = 80.54 to 89.46 mm. The largest missed stress was 224.08 MPa at (−6.06, 1.72, 88.33) mm. Each waist side spanned 8.32 mm axially among samples at or above 90% of peak, exceeding the 7.95 mm ball diameter. Recentring failed and was discarded. Coverage still blocks refinement.
+
+## Separate uniform comparison after the verdict
+
+The highest stress switched from the waist to a shoulder. The shoulder peak rose 21.8% while the waist peak rose 1.0%. The whole loaded-face displacement bound stayed below 0.4 mm (0.254234 and 0.254283 mm). Two meshes cannot establish convergence.
+
+Recomputing von Mises stress from the printed tensors gave these counts above 150 MPa and band maxima. Counts describe integration points, not volume fractions.
+
+| Band (z in mm) | 2.65 mm seed | 1.5 mm uniform |
+| --- | --- | --- |
+| Waist 79.3–90.7 | 727/727, 237.50 MPa | 3391/3391, 239.87 MPa |
+| Stem 30–60 | 0/2951, 122.76 MPa | 0/15018, 122.80 MPa |
+| Shoulder 16–24 | 68/1825, 231.62 MPa | 157/5465, 282.22 MPa |
+
+## Reproduce
+
+From an empty temporary directory with the backend Python environment, CadQuery, Gmsh 4.15.2 and CalculiX configured, run:
+
+```
+python /path/to/flexure/run.py
+python /path/to/flexure/audit.py
+```
+
+The runner regenerates STEP, allows up to three solver attempts and saves result.json plus the raw stress prints for the audit. Expect a coverage block on level zero. Repeat in another empty directory with `run.py --uniform` for one separate solve. For a fresh blind assessment supply only the brief, STEP and blind.json, which omits the preview token and temporary paths.
+
+A 3.5 mm mesh failed the thickness gate before solving (0.30 s). At 2.65 mm the initial trial, discarded recentering trial and diagnostic rerun each used one solve with 4,294 C3D10 elements and 26,025 free degrees of freedom. Their level times were 3.84, 3.48 and 3.38 s respectively. The fourth solve used 18,775 elements on the uniform mesh.
