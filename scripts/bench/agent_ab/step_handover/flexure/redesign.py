@@ -23,9 +23,8 @@ def build(step: Path) -> None:
     cq.exporters.export(part, str(step))
 
 
-def build_tapered(step: Path) -> None:
+def build_tapered(step: Path, shoulder_radius: float = 13) -> None:
     """Blend the 32 mm base into a 22 mm web and taper to the 20 mm end."""
-    shoulder_radius = 13
     shoulder_end = 12 + sqrt(shoulder_radius**2 - (shoulder_radius - 5)**2)
     # One shallow circular taper per side, tangent to the web at z=45.
     taper_radius = ((140 - 45)**2 + 1) / 2
