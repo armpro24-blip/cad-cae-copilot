@@ -154,7 +154,14 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
         nodes, elements, _ = parse_mesh(deck)
         if not elements or any(kind != "C3D10" for _, kind, _ in elements):
             raise ValueError("Scoped checks require a C3D10 mesh")
-        points = _gauss_points(np.array([[nodes[n] for n in conn] for _, _, conn in elements]))
+        coordinates = np.array([[nodes[n] for n in conn] for _, _, conn in elements])
+        if intent.get("local") is not None:
+            from .recipe_mesh import probe_mesh
+
+            fixed = set().union(*(surfaces.nsets[k] for k in supports))
+            intent["evidence"].update(elements=len(elements), free_dofs=3 * (len(nodes) - len(fixed)))
+            probe_mesh(intent["local"], intent["evidence"], size, coordinates)
+        points = _gauss_points(coordinates)
         if not (intent["distance_mm"](points) >= draft["checks"][-1]["exclusion_mm"]).any():
             raise ValueError("No eligible integration points. Review exclusion_mm and supports.")
         prints = "*EL PRINT,ELSET=EALL\nS,COORD\n"

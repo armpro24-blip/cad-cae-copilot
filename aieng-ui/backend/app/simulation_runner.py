@@ -235,6 +235,7 @@ class _SolveMesh:
     quality: dict[str, Any] = field(default_factory=dict)
     original_surfaces: dict[str, set[str]] | None = None
     scoped_recipe: bool = False
+    recipe_local: dict | None = None
 
 
 def _mesh_with_gmsh(
@@ -315,6 +316,10 @@ def _mesh_with_gmsh(
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 12)
             gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size_mm / 8)
             gmsh.option.setNumber("Mesh.Algorithm3D", 1)
+            if solve_mesh.recipe_local is not None:
+                from .recipe_mesh import install_field
+
+                install_field(gmsh.model.mesh.field, solve_mesh.recipe_local, mesh_size_mm)
         if local_grid:
             local_grid.configure(gmsh, volumes, mesh_size_mm)
         gmsh.model.mesh.generate(3)
@@ -3752,7 +3757,8 @@ def _solve_package_static_normalized(
                 "error": "no STEP geometry in package",
             }
         patch = _SizingPatch() if repair_marginal_tets else None
-        solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent))
+        solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent),
+                                recipe_local=recipe_intent.get("local") if recipe_intent else None)
         try:
             options = {} if element_order is None else {"element_order": element_order}
             if local_grid:
@@ -3774,6 +3780,8 @@ def _solve_package_static_normalized(
             )
             mesh_accuracy["jacobian"] = solve_mesh.quality
             setup_provenance["mesh_accuracy"] = mesh_accuracy
+            if solve_mesh.recipe_local is not None and mesh_accuracy.get("band") != "reliable":
+                raise ValueError("Local recipe requires a reliable mesh before solving.")
             binding_nodes = nodes
             parsed_members = _read_parsed_setup_members(package_path)
             if patch and patch.original_max_node is not None:
