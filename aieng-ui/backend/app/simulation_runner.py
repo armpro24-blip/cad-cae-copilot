@@ -3535,6 +3535,7 @@ def solve_package_static(
     allow_crash_retry: bool = True,
     inspect_stress_peak: bool = False,
     local_grid: LocalGrid | None = None,
+    recipe_intent: dict | None = None,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
 
@@ -3545,6 +3546,8 @@ def solve_package_static(
     FRD. Never mutates the package.
 
     Args:
+        recipe_intent: Verify the approved static case before a single solver attempt;
+            update its evidence in place with deck checks, call count and support RF.
         local_grid: Internal bounded C3D10 probe; embeds fixed material points.
         inspect_stress_peak: Attach a stress_peak observation from this solve's
             FRD, STEP and emitted deck. Incomplete evidence leaves examined false.
@@ -3577,6 +3580,9 @@ def solve_package_static(
     point of ``opt.doe_sizing_study`` aborted with code 201, and the sweep then
     blamed the MESH and suggested a finer one.
     """
+    if recipe_intent is not None:
+        recipe_intent.setdefault("evidence", {}).update(solver_calls=0, reaction_n=None, deck_verified=False)
+        allow_crash_retry = False
     if error := _invalid_static_order(element_order):
         return error
     package_path = Path(package_path)
@@ -3594,6 +3600,10 @@ def solve_package_static(
         work_baseline: Path | None = None
         try:
             shutil.copy2(package_path, work_pkg)
+            if recipe_intent is not None:
+                from .recipe_deck import verify_authored_setup
+
+                verify_authored_setup(work_pkg, recipe_intent)
             normalize_cae_bindings(work_pkg)
             if baseline_package_path is not None:
                 work_baseline = Path(pkg_tmp) / "baseline.aieng"
@@ -3616,6 +3626,7 @@ def solve_package_static(
             allow_crash_retry=allow_crash_retry,
             inspect_stress_peak=inspect_stress_peak,
             local_grid=local_grid,
+            recipe_intent=recipe_intent,
         )
 
 
@@ -3632,6 +3643,7 @@ def _solve_package_static_normalized(
     allow_crash_retry: bool = True,
     inspect_stress_peak: bool = False,
     local_grid: LocalGrid | None = None,
+    recipe_intent: dict | None = None,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
     if error := _invalid_static_order(element_order):
@@ -3794,7 +3806,16 @@ def _solve_package_static_normalized(
             if local_grid:
                 local_grid.verify(deck_text, element_count, mesh_accuracy)
             deck_inp = work / "aieng_run.inp"
+            if recipe_intent is not None:
+                from .recipe_deck import verify_deck, read_reaction
+
+                deck_text = verify_deck(recipe_intent, deck_text, mesh_text, setup, cae_mapping, nsets, methods, size)
             deck_inp.write_text(deck_text)
+            if recipe_intent is not None:
+                if deck_inp.read_text() != deck_text:
+                    raise ValueError("Written recipe deck differs from verified input")
+                evidence = recipe_intent["evidence"]
+                evidence.update(deck_verified=True, solver_calls=1)
             if allow_crash_retry and not local_grid:
                 returncode, solver_log, frd_path, solver_retry = _run_calculix_with_crash_retry(
                     deck_inp, work, timeout=timeout
@@ -3802,6 +3823,8 @@ def _solve_package_static_normalized(
             else:
                 returncode, solver_log, frd_path = _run_calculix(deck_inp, work, timeout=timeout)
                 solver_retry = None
+                if recipe_intent is not None and returncode == 0 and frd_path:
+                    evidence["reaction_n"] = read_reaction(deck_inp.with_suffix(".dat"))
         except InvertedElementsError as exc:
             return {
                 **setup_provenance,

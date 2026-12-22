@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app import runtime, simulation_runner
+from app import cae_recipe, runtime, simulation_runner
 from app.app_factory import create_app
 from app.config import Settings
 from app.project_io import default_project, project_dir, save_project
@@ -22,12 +22,19 @@ def recipe(tmp_path, monkeypatch):
     topology = {"metadata": {"extraction_backend": "occ", "real_step_parsing": True},
                 "entities": [{"type": "solid", "id": "beam"}] + [
                     {"type": "face", "id": name, "normal": [x, 0, 0], "area": 144,
-                     "body_id": "beam", "surface_type": "plane"}
-                    for name, x in (("clamp", -1), ("tip", 1))]}
+                     "body_id": "beam", "surface_type": "plane", "edge_ids": [name + "_rim"]}
+                    for name, x in (("clamp", -1), ("tip", 1))]
+                + [{"type": "edge", "id": name + "_rim"} for name in ("clamp", "tip")]}
+    monkeypatch.setattr(cae_recipe, "_step_topology", lambda step: topology)
 
-    def revision(length):
+    def revision(length, unit=".MILLI."):
+        if length is not None:
+            topology["entities"][0]["bounding_box"] = [0, 0, 0, length, 12, 12]
+            for i, x in enumerate((0, length), 1):
+                topology["entities"][i]["bounding_box"] = [x, 0, 0, x, 12, 12]
+                topology["entities"][i + 2]["bounding_box"] = [x, 0, 0, x, 12, 12]
         with zipfile.ZipFile(package, "w") as z:
-            z.writestr("geometry/generated.step", str(length))
+            z.writestr("geometry/generated.step", f"{length} LENGTH_UNIT()SI_UNIT({unit},.METRE.)")
             z.writestr("geometry/topology_map.json", json.dumps(topology))
             z.writestr("results/old.json", '{"passed":true}')
 
@@ -79,7 +86,7 @@ def test_trial_save_revalidate_and_replay(recipe, monkeypatch):
         with zipfile.ZipFile(path) as z:
             assert "results/old.json" not in z.namelist()
             assert "simulation/cae_imports/parsed_loads.json" in z.namelist()
-            calls.append(z.read("geometry/generated.step"))
+            calls.append(z.read("geometry/generated.step").split()[0])
         return {"solver_executed": True, "status": "success", "mesh_accuracy": {"band": "reliable"},
                 "metrics": {"max_displacement": 0.1 * len(calls)}}
 
@@ -88,14 +95,98 @@ def test_trial_save_revalidate_and_replay(recipe, monkeypatch):
     assert trial["passed"] and package.read_bytes() == initial[package]
     assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
     args.pop("draft")
+    unchanged = preview(**args)["revalidation"]
+    assert unchanged["fix"]["from"] == unchanged["fix"]["to"] == "clamp"
+    assert unchanged["load"]["axial_shift_mm"] == 0
+    topology["entities"][1]["id"] = "new_fix"
+    topology["entities"][2]["id"] = "new_load"
     revision(50)
     assert "Preview changed" in run("replay", token, **args)["message"]
     token = preview(**args)["token"]
     replay = run("replay", token, **args)
     assert not replay["passed"] and replay["checks"][-1]["actual"] == 0.2
+    rebound = replay["revalidation"]["load"]
+    assert (rebound["from"], rebound["to"], rebound["axial_shift_mm"]) == ("tip", "new_load", 10)
+    assert "boundary" in rebound["reason"]
     monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: {"ready": False, "missing": ["ccx"]})
     assert "ccx" in run("replay", token, **args)["message"]
     topology["entities"][1]["edge_ids"] = ["new"]
     revision(60)
     assert "Topology" in run("replay", token, **args)["message"]
     assert calls == [b"40", b"50"]
+
+
+@pytest.fixture
+def approved(recipe, monkeypatch):
+    args, package, topology, revision = recipe
+    with monkeypatch.context() as m:
+        m.setattr(simulation_runner, "solve_package_static", lambda *a, **k: {
+            "solver_executed": True, "status": "success", "mesh_accuracy": {"band": "reliable"},
+            "metrics": {"max_displacement": 0.02}})
+        token = preview(**args)["token"]
+        trial = run("trial", token, **args)
+        saved = run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)
+        assert saved["status"] == "saved"
+    args.pop("draft")
+    return args, package, topology["entities"], revision
+
+
+@pytest.mark.parametrize(("change", "affected"), [
+    ("split", "load"), ("equal", "load"), ("reversed", "fix"), ("missing", "fix"),
+    ("units", "units"), ("moved", "load"), ("boundary", "fix"), ("interior", "load"),
+])
+def test_changed_region_blocks_before_solve(approved, change, affected):
+    args, package, entities, revision = approved
+    token = preview(**args)["token"]
+    _, fix, load, rim, _ = entities
+    if change == "split":
+        load["area"] = 100
+        entities.append(dict(load, id="split", area=44))
+    elif change == "equal":
+        entities.append(dict(load, id="replacement"))
+    elif change == "reversed":
+        fix["normal"] = [1, 0, 0]
+    elif change == "missing":
+        entities.remove(fix)
+    elif change == "moved":
+        load["bounding_box"][1] += 2
+        load["bounding_box"][4] += 2
+    elif change == "boundary":
+        rim["bounding_box"][1] += 2
+    elif change == "interior":
+        for i in (2, 4):
+            entities[i]["bounding_box"] = [36, 0, 0, 36, 12, 12]
+    revision(None, "$" if change == "units" else ".MILLI.")
+    out = run("replay", token, **args)
+    assert out["status"] == "blocked" and affected in out["message"], out
+    event = json.loads((package.parent / "recipe_runs.jsonl").read_text().splitlines()[-1])
+    assert event["intervention"] == out["message"]
+    assert event["solver_calls"] == out["solver_calls"] == 0
+
+
+def test_midpoint_anchor_not_rigid_translation(approved):
+    args, _, entities, revision = approved
+    entities[0]["bounding_box"] = [-5, 0, 0, 45, 12, 12]
+    for face, edge, x in ((1, 3, -5), (2, 4, 45)):
+        for i in (face, edge):
+            entities[i]["bounding_box"] = [x, 0, 0, x, 12, 12]
+    revision(None)
+    result = preview(**args)
+    assert result["revalidation"]["fix"]["axial_shift_mm"] == -5
+    entities[0]["bounding_box"][0] = 5
+    for i in (1, 3):
+        entities[i]["bounding_box"] = [5, 0, 0, 5, 12, 12]
+    revision(None)
+    assert "anchored" in run("replay", result["token"], **args)["message"]
+
+
+def test_v1_and_changed_approval_need_new_trial(approved):
+    args, package, _, _ = approved
+    path = package.parent / "static_recipe.json"
+    saved = json.loads(path.read_bytes())
+    for changed in ({"version": 1, "draft": saved["draft"]},
+                    {**saved, "draft": dict(saved["draft"], direction="+Z")}):
+        path.write_text(json.dumps(changed))
+        out = preview(**args)
+        assert out["status"] == "blocked" and "fresh trial and save" in out["message"]
+        assert json.loads(path.read_bytes()) == changed
