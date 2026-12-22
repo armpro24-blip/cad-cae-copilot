@@ -16,6 +16,8 @@ import tempfile
 import gmsh
 import numpy as np
 from aieng.converters.mesh_convergence import analyze_mesh_convergence
+from aieng.simulation.scoped_measurements import bounds
+from fixture_distance import support_distance
 
 STEP = Path(__file__).with_name("bridge.step")
 DIGEST = "6b5b64ee96f7b11b2d803fd2f77c3d300d98dc9b5b8a96d684c131a064f6988f"
@@ -57,15 +59,6 @@ def decide(rows):
             and (key != "vm_mpa" or drift <= grids[-1]["size"])))
         result[key] = metric
     return result
-
-
-def support_distance(points):
-    """Distance to planar rounded ends minus bore interiors (disjoint cutouts)."""
-    x, y, z = np.abs(points.T)
-    corner = np.hypot(np.maximum(x-84, 0), np.maximum(y-18, 0))-6
-    hole = 4.5-np.hypot(x-75, y-12)
-    return np.sqrt(z*z + np.maximum(60-x, 0)**2 + np.maximum(corner, 0)**2
-                   + np.maximum(hole, 0)**2)
 
 
 def shape(t):
@@ -141,13 +134,6 @@ def deck(path, x, tet, fixed, force, faces):
         for node in np.flatnonzero(force):
             print(f"{node},3,{force[node]:.14g}", file=f)
         print("*NODE PRINT,NSET=PAD\nU\n*EL PRINT,ELSET=ALLT\nS\n*END STEP", file=f)
-
-
-def bounds(u):
-    """Nodal lower and Bernstein convex-hull upper for |Uz| on all six-node faces."""
-    lower = abs(u).max()
-    controls = 2*u[:, 3:] - (u[:, :3]+u[:, [1,2,0]])/2
-    return lower, max(lower, abs(controls).max())
 
 
 def extract(path, x, tet, faces):
