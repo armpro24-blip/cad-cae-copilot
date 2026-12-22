@@ -1,0 +1,237 @@
+{
+  "draft": {
+    "material": "Al6061-T6",
+    "fix": "bottom",
+    "load_at": "highest_top",
+    "force_n": 54000.0,
+    "direction": "-Z",
+    "mesh_size_mm": 6.0,
+    "local_hotspot": "seed_plus_two",
+    "checks": [
+      {
+        "metric": "loaded_face_abs_uz_bound_mm",
+        "limit": 0.03
+      },
+      {
+        "metric": "peak_ip_mises_mpa",
+        "exclusion_mm": 6.0,
+        "limit": 150.0
+      }
+    ]
+  },
+  "local_rules": {
+    "targets_mm": [
+      6.0,
+      2.52,
+      1.5
+    ],
+    "core_radius_mm": 9.0,
+    "transition_mm": 9.0,
+    "far_beyond_mm": 24.0,
+    "min_core_edge_reduction": 0.15,
+    "max_far_count_and_edge_change": 0.1,
+    "displacement_relative_span": 0.01,
+    "stress_relative_span": 0.05,
+    "max_peak_drift_mm": 1.5
+  },
+  "scope": "Whole loaded FE face |Uz| Bernstein upper bound and unaveraged EALL von Mises at IPs at least exclusion_mm from fixed trims. Global convergence not established. Local sensitivity only: seed peak, two Ball refinements, remeshed far field (density checked, not frozen connectivity). Three-level range / final, maximum pairwise peak drift. Design limits checked separately at each level.",
+  "gmsh": "4.15.2",
+  "ccx": "2.23",
+  "recipe_retries": 0,
+  "questions": 0,
+  "approval_mode": "client",
+  "transport": "stdio MCP",
+  "trial_through_save_s_approx": 100,
+  "replay_through_exhaustion_s_approx": 61,
+  "save_solver_calls": 0,
+  "final_preview": "blocked: exhausted",
+  "timing": "level elapsed includes setup through extraction; CCX peak working set sampled approximately every 40 ms",
+  "raw_checks": "Independent INP/FRD/DAT comparison of all six levels: loads, supports, face bounds, eligible counts and IP peaks matched.",
+  "edited_global_reference": {
+    "method": "Independent uniform C3D10 mesh and deck from edited STEP, same brief. Checked INP/FRD/DAT, no reaction print.",
+    "launches_outside_recipe": 2,
+    "launch_note": "First monitor failed before any confirmed solve. One additional authorized launch completed.",
+    "target_mm": 3.2,
+    "elements": 22904,
+    "free_dofs": 97812,
+    "min_sicn": 0.2978575726522504,
+    "launcher_wall_s": 13.555329599999823,
+    "ccx_observed_peak_bytes": 740954112,
+    "uz_upper_mm": 0.0186641,
+    "eligible": 68053,
+    "peak_mm": [-5.696499199631404, 17.696499199606592, 22.021591404154233],
+    "mises_mpa": 127.17398565616396,
+    "design_limits_met": true,
+    "comparison": "Finest local vs global: Uz bound +1.10%, stress +50.02%, peak 46.24 mm away at the opposite shoulder corner. Global target coarser than both refinements; this mesh does not resolve the local failure. Launcher time excludes meshing and extraction, so no speed comparison."
+  },
+  "original": {
+    "step_sha256": "e8c8c3d52d4a07f26d58392ee51081836a36d06160b2d8d1d6b8c68ae735a38d",
+    "action": "trial",
+    "solver_calls": 3,
+    "budget": {
+      "total_solver_budget": 6,
+      "consumed": 3,
+      "remaining": 3
+    },
+    "design_limits_met": false,
+    "passed": false,
+    "levels": [
+      {
+        "target_mm": 6.0,
+        "elements": 3395,
+        "free_dofs": 15465,
+        "elapsed_s": 2.905999999959022,
+        "ccx_observed_peak_bytes": 74797056,
+        "mesh": {
+          "core_count": 45,
+          "core_h_mm": 9.586447251950116,
+          "far_count": 2620,
+          "far_h_mm": 9.452924186993979
+        },
+        "uz_upper_mm": 0.019909,
+        "eligible": 9662,
+        "peak_mm": [
+          23.393,
+          -17.39722,
+          20.03896
+        ],
+        "mises_mpa": 91.94375124077628
+      },
+      {
+        "target_mm": 2.52,
+        "elements": 4619,
+        "free_dofs": 20985,
+        "elapsed_s": 3.312999999965541,
+        "ccx_observed_peak_bytes": 106758144,
+        "mesh": {
+          "core_count": 477,
+          "core_h_mm": 4.148880092976144,
+          "far_count": 2655,
+          "far_h_mm": 9.406074447210926
+        },
+        "uz_upper_mm": 0.0201404,
+        "eligible": 14394,
+        "peak_mm": [
+          23.74039,
+          -17.7404,
+          18.81821
+        ],
+        "mises_mpa": 140.4731640325348
+      },
+      {
+        "target_mm": 1.5,
+        "elements": 7752,
+        "free_dofs": 34614,
+        "elapsed_s": 5.578000000095926,
+        "ccx_observed_peak_bytes": 217767936,
+        "mesh": {
+          "core_count": 2198,
+          "core_h_mm": 2.4486362713119076,
+          "far_count": 2695,
+          "far_h_mm": 9.394496603309053
+        },
+        "uz_upper_mm": 0.020201,
+        "eligible": 26923,
+        "peak_mm": [
+          23.85273,
+          -17.85222,
+          18.48141
+        ],
+        "mises_mpa": 183.50040921050632
+      }
+    ],
+    "sensitivity": {
+      "displacement": "unstable",
+      "stress": "unstable",
+      "drift": "unstable",
+      "displacement_relative_span": 0.014454729963863204,
+      "stress_relative_span": 0.4989452522947723,
+      "max_peak_drift_mm": 1.6865167284672857
+    }
+  },
+  "edited": {
+    "step_sha256": "a719bfdfe863b659d582c210d9201810dcfdc02c9afe497384f9f025079ae60a",
+    "action": "replay",
+    "solver_calls": 3,
+    "budget": {
+      "total_solver_budget": 6,
+      "consumed": 6,
+      "remaining": 0
+    },
+    "design_limits_met": false,
+    "passed": false,
+    "levels": [
+      {
+        "target_mm": 6.0,
+        "elements": 3603,
+        "free_dofs": 16356,
+        "elapsed_s": 2.952999999979511,
+        "ccx_observed_peak_bytes": 81129472,
+        "mesh": {
+          "core_count": 55,
+          "core_h_mm": 8.75526683578127,
+          "far_count": 2856,
+          "far_h_mm": 9.426043942707057
+        },
+        "uz_upper_mm": 0.0184686,
+        "eligible": 10600,
+        "peak_mm": [
+          23.45599,
+          -17.45599,
+          22.66101
+        ],
+        "mises_mpa": 101.43835977851649
+      },
+      {
+        "target_mm": 2.52,
+        "elements": 4791,
+        "free_dofs": 21696,
+        "elapsed_s": 3.547000000020489,
+        "ccx_observed_peak_bytes": 114688000,
+        "mesh": {
+          "core_count": 508,
+          "core_h_mm": 4.114943264060903,
+          "far_count": 2858,
+          "far_h_mm": 9.42649953794456
+        },
+        "uz_upper_mm": 0.0187428,
+        "eligible": 15343,
+        "peak_mm": [
+          23.76866,
+          -17.76866,
+          21.78341
+        ],
+        "mises_mpa": 143.46207025104374
+      },
+      {
+        "target_mm": 1.5,
+        "elements": 8098,
+        "free_dofs": 35988,
+        "elapsed_s": 5.827999999979511,
+        "ccx_observed_peak_bytes": 226226176,
+        "mesh": {
+          "core_count": 2259,
+          "core_h_mm": 2.4929921674641866,
+          "far_count": 2893,
+          "far_h_mm": 9.421700127066499
+        },
+        "uz_upper_mm": 0.0188696,
+        "eligible": 28463,
+        "peak_mm": [
+          23.86065,
+          -17.86058,
+          21.46118
+        ],
+        "mises_mpa": 190.78599898107433
+      }
+    ],
+    "sensitivity": {
+      "displacement": "unstable",
+      "stress": "unstable",
+      "drift": "stable",
+      "displacement_relative_span": 0.0212511129011743,
+      "stress_relative_span": 0.4683133965790697,
+      "max_peak_drift_mm": 1.329298616790074
+    }
+  }
+}

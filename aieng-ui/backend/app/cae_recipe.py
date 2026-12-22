@@ -6,7 +6,9 @@ import json
 import math
 import os
 import tempfile
+import time
 import zipfile
+from itertools import combinations
 from uuid import uuid4
 from pathlib import Path
 from typing import Literal
@@ -36,6 +38,8 @@ class _Draft(_Input):
     force_n: float = Field(gt=0)
     direction: Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
     mesh_size_mm: float = Field(ge=1)
+    local_hotspot: Literal["seed_plus_two"] | None = Field(
+        default=None, description="Scoped pair only. Seed then two local refinements, not global convergence.")
     checks: list[_Check] = Field(min_length=2, max_length=4)
 
 
@@ -48,14 +52,14 @@ class _Request(_Input):
 
 class _Preview(_Request):
     draft: _Draft | None = Field(default=None, description="Omit to preview the saved recipe.")
-    solver_budget: int = Field(ge=0, le=1, description="One solver call per trial or replay.")
+    solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot.")
 
 
 class _Run(_Request):
     action: Literal["trial", "save", "replay"]
     token: str = Field(description="Preview token for trial/replay, tested token for save.")
     draft: _Draft | None = Field(default=None, description="Required only for trial.")
-    solver_budget: int = Field(ge=0, le=1, description="1 for trial or replay, 0 for save.")
+    solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot, 0 for save.")
 
 
 def _digest(value: dict) -> str:
@@ -171,6 +175,8 @@ def _revalidate(previous: dict, current: dict) -> dict:
 def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict, bytes, bytes]:
     metrics = [c.metric for c in draft.checks]
     scoped = metrics[-2:] == ["loaded_face_abs_uz_bound_mm", "peak_ip_mises_mpa"]
+    if draft.local_hotspot and not scoped:
+        raise ValueError("local_hotspot requires the loaded-face bound and IP stress pair.")
     areas = draft.checks[:-2 if scoped else -1]
     if (len(metrics) != len(set(metrics)) or any(not c.metric.endswith("_area_mm2") for c in areas)
             or not scoped and metrics[-1] != "max_displacement_mm"
@@ -198,6 +204,10 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
               "inventory": inventory, "bindings": bound, "units": "mm-N-MPa-tonne",
               "frame": "global", "fixed_dofs": [1, 2, 3],
               "properties": material["properties"]}
+    if draft.local_hotspot:
+        from .recipe_mesh import local_rules
+
+        record["local_rules"] = local_rules(draft.mesh_size_mm)
     record["intent_digest"] = _digest(record)
     evidence = []
     for check in areas:
@@ -273,6 +283,76 @@ def _reserve(base: Path, budget: dict, run_id: str) -> None:
         raise ValueError("Another scoped attempt consumed this slot. Preview again.") from None
 
 
+def _local_decision(rows, rules):
+    """Empirical three-mesh ranges, including the seed. No assumed symmetries."""
+    verdict = dict(displacement="insufficient", stress="insufficient", drift="insufficient")
+    if len(rows) != 3:
+        return verdict
+    for metric in ("displacement", "stress"):
+        values = [row[metric] for row in rows]
+        if min(values) > 0:
+            span = (max(values) - min(values)) / values[-1]
+            verdict[metric + "_relative_span"] = span
+            verdict[metric] = "stable" if span <= rules[metric + "_relative_span"] else "unstable"
+    drift = max(math.dist(a["peak_mm"], b["peak_mm"]) for a, b in combinations(rows, 2))
+    verdict.update(max_peak_drift_mm=drift, drift="stable" if drift <= rules["max_peak_drift_mm"] else "unstable")
+    return verdict
+
+
+def _study(setup, draft, step, topo, intent, preview):
+    evidence = intent["evidence"]
+    rows = []
+    rules = preview.get("local_rules")
+    if rules:
+        intent["local"] = {}
+        evidence.update(levels=[], sensitivity=_local_decision(rows, rules))
+    for level in range(preview["solver_budget"]):
+        if rules:
+            intent["local"]["level"] = level
+            current = dict(level=level, solver_calls=0, target_mm=rules["targets_mm"][level])
+            evidence["levels"].append(current)
+            intent["evidence"] = current
+        else:
+            current = evidence
+        started = time.monotonic()
+        try:
+            solve = _solve(setup, draft, step, topo, intent)
+            if solve.get("solver_executed"):
+                current["solver_calls"] = 1
+        finally:
+            if rules:
+                current["elapsed_s"] = time.monotonic() - started
+                evidence["solver_calls"] += current["solver_calls"]
+        accuracy = solve.get("mesh_accuracy") or {}
+        preview.update(mesh_accuracy=accuracy, warnings=solve.get("warnings", []))
+        if not solve.get("solver_executed") or solve["status"] != "success":
+            raise ValueError(solve.get("error") or solve["status"])
+        if accuracy.get("band") != "reliable":
+            raise ValueError("Check mesh evidence before retrying.")
+        if "distance_mm" in intent:
+            values = [current["displacement"]["bernstein_upper_bound"], current["stress"]["sampled_max"]]
+        else:
+            values = [solve["metrics"].get("max_displacement")]
+        for check, value in zip(draft.checks[-len(values):], values):
+            if value is None or not math.isfinite(value) or value < 0:
+                raise ValueError(f"Invalid evidence for {check.metric}")
+            item = {**check.model_dump(exclude_none=True), "actual": value, "passed": value <= check.limit}
+            if rules:
+                item["level"] = level
+            preview["checks"].append(item)
+        if rules:
+            peak = current["stress"]["sampled_location_mm"]
+            if len(peak) != 3 or not all(map(math.isfinite, peak)) or min(values) <= 0:
+                raise ValueError("Invalid local sensitivity evidence.")
+            if level == 0:
+                intent["local"]["center_mm"] = peak
+            if math.dist(peak, intent["local"]["center_mm"]) > rules["core_radius_mm"]:
+                evidence["sensitivity"]["drift"] = "unstable"
+                raise ValueError("Peak left the refined core. Stop; local sensitivity unresolved.")
+            rows.append(dict(displacement=values[0], stress=values[1], peak_mm=peak))
+            evidence["sensitivity"] = _local_decision(rows, rules)
+
+
 def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     pid = request.project_id
     package = require_project_package(settings, pid)
@@ -299,6 +379,12 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         previous = _read_tested(saved)
         draft = _Draft.model_validate(previous["draft"])
     preview, record, step, topo = _prepare(package, pid, draft)
+    if draft.local_hotspot:
+        preview.update(local_rules=record["local_rules"], solver_budget=3)
+        if previous and previous.get("local_rules") != record["local_rules"]:
+            raise ValueError("Local rules changed. Run a fresh trial.")
+    if request.solver_budget != preview["solver_budget"]:
+        raise ValueError(f"Authorize solver_budget={preview['solver_budget']} for this recipe.")
     if previous is not None:
         preview["revalidation"] = _revalidate(previous, record)
         preview["token"] = _digest({"approved": previous["intent_digest"], "current": preview["token"]})
@@ -315,7 +401,7 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
             raise ValueError("Supply the explicitly authorized project lifetime total_solver_budget.")
         budget = _budget(base, request.total_solver_budget)
         evidence["budget"] = preview["budget"] = budget
-        if not budget["remaining"]:
+        if budget["remaining"] < request.solver_budget:
             return {**preview, "status": "blocked",
                     "message": "Scoped budget exhausted. Obtain explicit authorization to raise "
                                "total_solver_budget, then preview again."}
@@ -328,7 +414,12 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         record["intent_digest"] = _digest(record)
         distance = support_distance(step, [f for k, f in record["bindings"].items() if k.startswith("fix")])
         preview.update(scope="Whole loaded FE face |Uz| Bernstein upper bound and unaveraged EALL von Mises "
-                       "at IPs at least exclusion_mm from fixed trims. Single mesh only; convergence not established.")
+                       "at IPs at least exclusion_mm from fixed trims. Global convergence not established.")
+        if draft.local_hotspot:
+            preview["scope"] += (" Local sensitivity only: seed peak, two Ball refinements, remeshed far field "
+                                 "(density checked, not frozen connectivity). Three-level range / final, "
+                                 "maximum pairwise peak drift. Design limits checked separately at each level.")
+            preview["stop"] += " Stop on weak core refinement, far density change or peak outside core."
     elif request.total_solver_budget is not None:
         raise ValueError("total_solver_budget applies only to scoped measurements.")
     if action == "preview":
@@ -347,29 +438,20 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
             _reserve(base, budget, evidence["run_id"])
 
         intent["reserve"] = reserve
-    solve = _solve(setup, draft, step, topo, intent)
-    if solve.get("solver_executed"):
-        evidence["solver_calls"] = 1
-    accuracy = solve.get("mesh_accuracy") or {}
-    preview.update(mesh_accuracy=accuracy, warnings=solve.get("warnings", []))
-    if not solve.get("solver_executed") or solve["status"] != "success":
-        return {**preview, "status": "blocked", "message": solve.get("error") or solve["status"]}
-    if accuracy.get("band") != "reliable":
-        raise ValueError("Check mesh evidence before retrying.")
-    if distance:
-        values = [evidence["displacement"]["bernstein_upper_bound"], evidence["stress"]["sampled_max"]]
-    else:
-        values = [solve["metrics"].get("max_displacement")]
-    for check, value in zip(draft.checks[-len(values):], values):
-        if value is None or not math.isfinite(value) or value < 0:
-            raise ValueError(f"Invalid evidence for {check.metric}")
-        preview["checks"].append({**check.model_dump(exclude_none=True), "actual": value, "passed": value <= check.limit})
+    try:
+        _study(setup, draft, step, topo, intent, preview)
+    except ValueError as exc:
+        return {**preview, "status": "blocked", "message": str(exc)}
     if action == "trial":
         with tempfile.NamedTemporaryFile(dir=base, delete=False) as out:
             out.write(json.dumps(record, allow_nan=False).encode())
         Path(out.name).replace(pending)
         preview["tested_token"] = _digest(record)
-    return {**preview, "status": "completed", "passed": all(c["passed"] for c in preview["checks"]), "solver_calls": 1}
+    within_limits = all(c["passed"] for c in preview["checks"])
+    if draft.local_hotspot:
+        preview["design_limits_met"] = within_limits
+        within_limits &= all(evidence["sensitivity"][key] == "stable" for key in ("displacement", "stress", "drift"))
+    return {**preview, "status": "completed", "passed": within_limits}
 
 
 def register_recipe_tools(rt, settings, setup) -> None:
@@ -413,10 +495,11 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "
+                     "For local sensitivity set draft.local_hotspot=seed_plus_two and solver_budget=3. "
                      "two_bottom = both lowest planar patches, highest_top = unique highest plane. Omit draft for saved recipe. No writes or solve.")
     rt.register_tool("cae.run_recipe", handler(_Run), requires_approval=True,
                      input_schema=_Run.model_json_schema(),
                      description="Trial on isolated geometry with preview token and draft, or replay with fresh "
                      "preview token. Repeat the preview total_solver_budget for scoped trial/replay. "
-                     "One solve. Save with tested_token as token and budget 0 to replace "
+                     "One solve or three for local_hotspot. Save with tested_token as token and budget 0 to replace "
                      "the project recipe after review. Each successful trial replaces the pending draft.")

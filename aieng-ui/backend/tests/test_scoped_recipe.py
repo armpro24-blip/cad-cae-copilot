@@ -67,6 +67,68 @@ def test_scoped_preview(bridge, monkeypatch):
     assert result["solver_calls"] == 0 and "two_bottom" in result["message"]
 
 
+def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monkeypatch):
+    args, draft, _ = bridge
+    draft["local_hotspot"] = "seed_plus_two"
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: {"version": 1})
+    calls = []
+
+    def solve(path, *, recipe_intent, allow_crash_retry, **options):
+        state = recipe_intent["local"]
+        level = state["level"]
+        assert not allow_crash_retry and options["refinement_counts"] == (None, 30000)
+        if level:
+            assert state["center_mm"] == [10, 4, 8]
+        recipe_intent["reserve"]()
+        calls.append(level)
+        evidence = recipe_intent["evidence"]
+        evidence.update(solver_calls=1)
+        if len(calls) == 5:
+            raise OSError("second launch failed")
+        evidence.update(displacement=dict(bernstein_upper_bound=.1),
+                        stress=dict(sampled_max=[80, 90, 81][level], sampled_location_mm=[10+level, 4, 8]))
+        return dict(status="success", solver_executed=True, mesh_accuracy=dict(band="reliable"))
+
+    monkeypatch.setattr(sr, "solve_package_static", solve)
+    trial = dict(args, draft=draft, total_solver_budget=6)
+    assert "solver_budget=3" in runtime.invoke_tool("cae.preview_recipe", trial)["message"]
+    trial["solver_budget"] = 3
+    preview = runtime.invoke_tool("cae.preview_recipe", trial)
+    assert preview["local_rules"]["targets_mm"] == [6, 2.52, 1.5]
+    result = runtime.invoke_tool("cae.run_recipe", dict(trial, action="trial", token=preview["token"]))
+    assert result["design_limits_met"] and not result["passed"] and result["solver_calls"] == 3
+    verdict = result["evidence"]["sensitivity"]
+    assert verdict["displacement"] == "stable" and verdict["stress"] == verdict["drift"] == "unstable"
+    assert verdict["stress_relative_span"] == pytest.approx(10/81)
+    saved = runtime.invoke_tool("cae.run_recipe", dict(project_id=args["project_id"], action="save",
+                                                       token=result["tested_token"], solver_budget=0))
+    assert saved["status"] == "saved"
+    trial.pop("draft")
+    preview = runtime.invoke_tool("cae.preview_recipe", trial)
+    failed = runtime.invoke_tool("cae.run_recipe", dict(trial, action="replay", token=preview["token"]))
+    assert failed["status"] == "blocked" and failed["solver_calls"] == 2
+    assert failed["evidence"]["sensitivity"]["stress"] == "insufficient"
+    assert failed["budget"]["remaining"] == 1
+    assert runtime.invoke_tool("cae.preview_recipe", trial)["status"] == "blocked"
+    assert calls == [0, 1, 2, 0, 1]
+
+
+def test_unreliable_local_mesh_never_launches(bridge, monkeypatch):
+    pytest.importorskip("gmsh")
+    args, draft, _ = bridge
+    draft["local_hotspot"] = "seed_plus_two"
+    request = dict(args, draft=draft, solver_budget=3, total_solver_budget=3)
+    monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(cae_recipe, "_scoped_tools", lambda: {"version": 1})
+    monkeypatch.setattr(sr, "judge_mesh_accuracy", lambda *a: {"band": "coarse"})
+    monkeypatch.setattr(sr, "_run_calculix", lambda *a, **k: pytest.fail("unexpected solve"))
+    preview = runtime.invoke_tool("cae.preview_recipe", request)
+    result = runtime.invoke_tool("cae.run_recipe", dict(request, action="trial", token=preview["token"]))
+    assert result["status"] == "blocked" and "reliable mesh" in result["message"]
+    assert result["solver_calls"] == result["budget"]["consumed"] == 0
+
+
 def test_empty_stress_scope_never_launches(bridge, monkeypatch):
     pytest.importorskip("gmsh")
     args, draft, _ = bridge
