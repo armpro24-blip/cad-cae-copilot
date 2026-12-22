@@ -1,0 +1,397 @@
+{
+  "draft": {
+    "material": "Al6061-T6",
+    "fix": "bottom",
+    "load_at": "highest_top",
+    "force_n": 9600.0,
+    "direction": "+Z",
+    "mesh_size_mm": 2.65,
+    "local_hotspot": "competing_peaks",
+    "checks": [
+      {
+        "metric": "loaded_face_abs_uz_bound_mm",
+        "limit": 0.4
+      },
+      {
+        "metric": "peak_ip_mises_mpa",
+        "exclusion_mm": 8.0,
+        "limit": 150.0
+      }
+    ]
+  },
+  "bindings": {
+    "fix": {
+      "id": "face_001",
+      "area_mm2": 128.0,
+      "reason": "bottom: @face:face_001  plane  128.0 mm\u00b2  normal=[0.00, -0.00, -1.00]",
+      "normal": [
+        0.0,
+        -0.0,
+        -1.0
+      ],
+      "bbox": [
+        -16.0000001,
+        -2.0000001,
+        -1e-07,
+        16.0000001,
+        2.0000001,
+        1e-07
+      ],
+      "axial_end": true,
+      "boundary": [
+        [
+          -16.0000001,
+          -2.0000001,
+          -1e-07,
+          -15.9999999,
+          2.0000001,
+          1e-07
+        ],
+        [
+          -16.0000001,
+          -2.0000001,
+          -1e-07,
+          16.0000001,
+          -1.9999999,
+          1e-07
+        ],
+        [
+          -16.0000001,
+          1.9999999,
+          -1e-07,
+          16.0000001,
+          2.0000001,
+          1e-07
+        ],
+        [
+          15.9999999,
+          -2.0000001,
+          -1e-07,
+          16.0000001,
+          2.0000001,
+          1e-07
+        ]
+      ]
+    },
+    "load": {
+      "id": "face_013",
+      "area_mm2": 79.99999999999999,
+      "reason": "explicit pointer: @face:face_013  plane  80.0 mm\u00b2  normal=[0.00, -0.00, 1.00]",
+      "normal": [
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "bbox": [
+        -10.0000001,
+        -2.0000001,
+        139.9999999,
+        10.0000001,
+        2.0000001,
+        140.0000001
+      ],
+      "axial_end": true,
+      "boundary": [
+        [
+          -10.0000001,
+          -2.0000001,
+          139.9999999,
+          -9.9999999,
+          2.0000001,
+          140.0000001
+        ],
+        [
+          -10.0000001,
+          -2.0000001,
+          139.9999999,
+          10.0000001,
+          -1.9999999,
+          140.0000001
+        ],
+        [
+          -10.0000001,
+          1.9999999,
+          139.9999999,
+          10.0000001,
+          2.0000001,
+          140.0000001
+        ],
+        [
+          9.9999999,
+          -2.0000001,
+          139.9999999,
+          10.0000001,
+          2.0000001,
+          140.0000001
+        ]
+      ]
+    }
+  },
+  "checks": [
+    {
+      "metric": "loaded_face_abs_uz_bound_mm",
+      "limit": 0.4,
+      "actual": 0.254234,
+      "passed": true,
+      "level": 0
+    },
+    {
+      "metric": "peak_ip_mises_mpa",
+      "exclusion_mm": 8.0,
+      "limit": 150.0,
+      "actual": 237.50188536596835,
+      "passed": false,
+      "level": 0
+    }
+  ],
+  "solver_budget": 3,
+  "stop": "First failed area gate, setup or solve failure, over 30000 elements, mesh band other than reliable, missing result. Stop on weak core refinement, far density change or peak outside core. Stop on uncovered competitors.",
+  "properties": {
+    "youngs_modulus_mpa": 69000,
+    "poisson_ratio": 0.33,
+    "density_kg_m3": 2700,
+    "yield_strength_mpa": 276,
+    "ultimate_strength_mpa": 310,
+    "thermal_expansion_um_mK": 23.6
+  },
+  "units": "mm-N-MPa-tonne",
+  "frame": "global",
+  "fixed_dofs": [
+    1,
+    2,
+    3
+  ],
+  "step_sha256": "47e6e7f98c56fa19eebe005d9d8a2309a7c88d4d7a83d9fca3ecfd27659bcf11",
+  "local_rules": {
+    "targets_mm": [
+      2.65,
+      1.113,
+      0.6625
+    ],
+    "core_radius_mm": 3.9749999999999996,
+    "transition_mm": 3.9749999999999996,
+    "far_beyond_mm": 10.6,
+    "min_core_edge_reduction": 0.15,
+    "max_far_count_and_edge_change": 0.1,
+    "displacement_relative_span": 0.01,
+    "stress_relative_span": 0.05,
+    "max_peak_drift_mm": 0.6625,
+    "max_cores": 4,
+    "competitor_fraction": 0.9,
+    "min_ips": 16,
+    "extend_refined_boundary_sizes": false,
+    "volume_relative_span": 0.1,
+    "min_peak_growth": 0.1
+  },
+  "budget": {
+    "total_solver_budget": 3,
+    "consumed": 1,
+    "remaining": 2
+  },
+  "tools": {
+    "measurement_version": 1,
+    "gmsh": "4.15.2",
+    "occ": "7.8.1.1",
+    "command_digest": "faf536db6d89071c6edca8178687f280c94904caa6baddf9994010f6adbce7c8",
+    "launcher_sha256": "f45ccf3f2f6c43264dbb1f62bc449d67e5b2148a77f535a2aa2e7f6341b8654a"
+  },
+  "scope": "Whole loaded FE face |Uz| Bernstein upper bound and unaveraged EALL von Mises at IPs at least exclusion_mm from fixed trims. Global convergence not established. Local sensitivity only: two Ball refinements, remeshed far field (density checked, not frozen connectivity). Three-level range / final, maximum pairwise peak drift. Design limits checked separately at each level. Track up to four disjoint seed cores covering all eligible points at 90% or more of each level's peak. Compare peaks with volume-weighted mean stress in each fixed core. Diagnostic only.",
+  "mesh_accuracy": {
+    "element_order": 2,
+    "element_type": "C3D10",
+    "reliable_for_bending": true,
+    "reason": "~1.5 order-2 element(s) through body_001 (4 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+    "recommended_action": null,
+    "measured_on": "thinnest_body",
+    "governing_body": "body_001",
+    "thinnest_extent_mm": 4.0,
+    "elements_through_thinnest": 1.51,
+    "min_elements_required": 1.5,
+    "band": "reliable",
+    "jacobian": {
+      "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+      "element_count": 4294,
+      "min_scaled_jacobian": 0.8949070504751735,
+      "inverted_element_count": 0,
+      "straightened_element_count": 0
+    }
+  },
+  "warnings": [
+    "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked. Re-run cae.generate_mesh if the geometry has changed since it was made.",
+    "BC 'unknown' target_feature 'bc_001' has no CAE mapping; falling back to parsed boundary conditions.",
+    "Load 'unknown' target_feature 'load_001' has no CAE mapping; falling back to parsed loads.",
+    "Renaming setup material 'Al6061-T6' to 'AL6061-T6' so it matches the *SOLID SECTION reference in the source deck."
+  ],
+  "status": "blocked",
+  "message": "Competing stress outside the selected cores. Review hotspot coverage.",
+  "solver_calls": 1,
+  "evidence": {
+    "solver_calls": 1,
+    "budget": {
+      "total_solver_budget": 3,
+      "consumed": 1,
+      "remaining": 2
+    },
+    "run_id": "988314d4f0794efeaef3a173717d9460",
+    "step_sha256": "47e6e7f98c56fa19eebe005d9d8a2309a7c88d4d7a83d9fca3ecfd27659bcf11",
+    "levels": [
+      {
+        "level": 0,
+        "solver_calls": 1,
+        "target_mm": 2.65,
+        "reaction_n": [
+          3.143299e-10,
+          9.373657e-11,
+          -9600.0
+        ],
+        "deck_verified": true,
+        "units": "mm-N-MPa-tonne",
+        "frame": "global",
+        "resultant_n": [
+          0.0,
+          0.0,
+          9600.000006
+        ],
+        "fix_nodes": 139,
+        "load_nodes": 89,
+        "elements": 4294,
+        "free_dofs": 26025,
+        "mesh_probe": {
+          "level": 0,
+          "background_mm": 2.65
+        },
+        "residual_n": 6.000000221190951e-06,
+        "balance_tolerance_n": 0.096,
+        "hotspots": [
+          {
+            "site": 1,
+            "center_mm": [
+              5.718816,
+              0.5530497,
+              85.37687
+            ],
+            "peak_mm": [
+              5.718816,
+              0.5530497,
+              85.37687
+            ],
+            "peak_mpa": 237.50188536596835,
+            "ips": 136,
+            "volume_mm3": 99.97627297186462,
+            "mean_mpa": 201.47907752507706,
+            "rank": 1
+          },
+          {
+            "site": 2,
+            "center_mm": [
+              -5.718816,
+              -0.5525231,
+              84.62313
+            ],
+            "peak_mm": [
+              -5.718816,
+              -0.5525231,
+              84.62313
+            ],
+            "peak_mpa": 236.81482745787198,
+            "ips": 139,
+            "volume_mm3": 102.75601361741788,
+            "mean_mpa": 200.7826154452393,
+            "rank": 2
+          },
+          {
+            "site": 3,
+            "center_mm": [
+              9.818932,
+              1.471156,
+              20.46685
+            ],
+            "peak_mm": [
+              9.818932,
+              1.471156,
+              20.46685
+            ],
+            "peak_mpa": 231.61682851554423,
+            "ips": 291,
+            "volume_mm3": 112.39262707949393,
+            "mean_mpa": 109.24467136610616,
+            "rank": 3
+          },
+          {
+            "site": 4,
+            "center_mm": [
+              -9.725349,
+              -1.423271,
+              20.44641
+            ],
+            "peak_mm": [
+              -9.725349,
+              -1.423271,
+              20.44641
+            ],
+            "peak_mpa": 225.41395754639302,
+            "ips": 304,
+            "volume_mm3": 113.52156672943583,
+            "mean_mpa": 107.83126596441932,
+            "rank": 4
+          }
+        ],
+        "competitors_covered": false,
+        "displacement": {
+          "frame": "global",
+          "load_case": "static:step=1,time=1",
+          "deck_sha256": "8ed50cfa7b7fd16fba8c67db50ff16c4659e25c68c693661071a4be19ebd6406",
+          "element_count": 4294,
+          "target": "load_001",
+          "face_ids": [
+            "face_013"
+          ],
+          "component": "Uz",
+          "unit": "mm",
+          "reduction": "max_abs",
+          "sampling": "nodes",
+          "sampled_max": 0.254234,
+          "node": 15,
+          "sampled_location_mm": [
+            -10.0,
+            -2.0,
+            140.0
+          ],
+          "bernstein_upper_bound": 0.254234,
+          "facets": 34
+        },
+        "stress": {
+          "frame": "global",
+          "load_case": "static:step=1,time=1",
+          "deck_sha256": "8ed50cfa7b7fd16fba8c67db50ff16c4659e25c68c693661071a4be19ebd6406",
+          "element_count": 4294,
+          "region": "EALL",
+          "component": "von_mises",
+          "unit": "MPa",
+          "reduction": "max",
+          "sampling": "unaveraged_integration_points",
+          "fixed_faces": [
+            "face_001"
+          ],
+          "exclusion_mm": 8.0,
+          "eligible": 15493,
+          "sampled_max": 237.50188536596835,
+          "sampled_location_mm": [
+            5.718816,
+            0.5530497,
+            85.37687
+          ],
+          "distance_mm": 85.37687,
+          "element": 5771,
+          "ip": 4
+        },
+        "elapsed_s": 3.843999999924563
+      }
+    ],
+    "sensitivity": {
+      "displacement": "insufficient",
+      "stress": "insufficient",
+      "drift": "insufficient"
+    }
+  }
+}

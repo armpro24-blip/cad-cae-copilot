@@ -38,7 +38,17 @@ def observe(local, evidence, points, stress, volume):
                          mean_mpa=float(np.average(stress[inside], weights=volume[inside]))))
     for rank, row in enumerate(sorted(rows, key=lambda r: -r["peak_mpa"]), 1):
         row["rank"] = rank
-    evidence["competitors_covered"] = not np.any(~covered & (stress >= threshold))
+    competitors = stress >= threshold
+    missed = ~covered & competitors
+    evidence["competitors_covered"] = not missed.any()
+    if missed.any():
+        peak = np.where(missed, stress, -1).argmax()
+        evidence["uncovered_competitors"] = dict(
+            ips=int(missed.sum()), total_competitor_ips=int(competitors.sum()),
+            peak_mm=points[peak].tolist(), peak_mpa=float(stress[peak]),
+            min_mm=points[missed].min(axis=0).tolist(), max_mm=points[missed].max(axis=0).tolist())
+    else:
+        evidence.pop("uncovered_competitors", None)
 
 
 def summarize(levels, rules, limit):
