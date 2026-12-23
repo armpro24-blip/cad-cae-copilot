@@ -96,7 +96,7 @@ def _deck(model, materials, prescribed, count, bolt, contact):
     for (node, axis), value in prescribed.items():
         lines.append(f"{node},{axis+1},{axis+1},{value:.12g}")
     if bolt:
-        lines += ["*TEMPERATURE", "BOLT,-1.", f"*EL PRINT,ELSET=PART{bolt['part']},FREQUENCY=9999", "S"]
+        lines += ["*TEMPERATURE", "ALLN,0.", "BOLT,-1.", f"*EL PRINT,ELSET=PART{bolt['part']},FREQUENCY=9999", "S"]
     lines += ["*NODE PRINT,NSET=ALLN,FREQUENCY=9999", "U,RF"]
     if contact:
         lines += ["*CONTACT PRINT,FREQUENCY=9999", "CDIS,CSTR"]
