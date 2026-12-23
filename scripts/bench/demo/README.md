@@ -32,7 +32,7 @@ A 100 × 20 mm Al 6061-T6 beam, fixed at one end, with 100 N down at the other. 
 | Thickness | Load | Peak displacement | Verdict |
 | ---: | :--- | ---: | :--- |
 | 7 mm | As given | 0.8317 mm | Fails |
-| 8 mm | As given | 0.5580 mm | Passes, lightest |
+| 8 mm | As given | 0.5580 mm | Passes, lightest tried |
 | 9 mm | As given | 0.3928 mm | Passes |
 | 10 mm | As given | 0.2872 mm | Passes |
 | 8 mm | 10% more, turned 5° | 0.6115 mm | Fails, recommendation withdrawn |
