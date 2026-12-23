@@ -285,6 +285,42 @@ def test_coaxial_finite_axes_and_tolerances(tmp_path: Path) -> None:
         assert results[target["id"]]["status"] == "unknown", target
 
 
+def test_coaxial_reports_the_fit_not_the_shaft_head(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    def cylinder(z, radius, height, up=1):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, up)), radius, height).Shape()
+
+    def pin(radius, lift=0):
+        return BRepAlgoAPI_Fuse(cylinder(20 + lift, 8, 4), cylinder(20 + lift, radius, 30, up=-1)).Shape()
+
+    block = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(gp_Pnt(-20, -20, 0), 40, 40, 20).Shape(), cylinder(0, 5, 20)).Shape()
+    step = _make_compound_step(tmp_path, block, pin(4.9), pin(5.1), pin(4.9, lift=60))
+    base = {"kind": "coaxial_within", "tolerance_mm": 0.01}
+    results = run_brep_checks(step, [
+        dict(base, id="loose", part_a=0, part_b=1),
+        dict(base, id="swapped", part_a=1, part_b=0),
+        dict(base, id="press", part_a=0, part_b=2),
+        dict(base, id="not_inserted", part_a=0, part_b=3),
+    ])["results"]
+    assert {r["status"] for r in results.values()} == {"pass"}
+    assert results["loose"]["measured"]["radius_b_mm"] == 4.9
+    clearance = {k: r["measured"].get("radial_clearance_mm") for k, r in results.items()}
+    assert clearance == {"loose": 0.1, "swapped": 0.1, "press": -0.1, "not_inserted": None}
+
+
+def test_tool_schema_offers_every_target_kind() -> None:
+    """The exact checks existed, but the published enum left them out."""
+    from aieng.converters.geometry_targets import TARGET_KINDS
+
+    from app.runtime_tool_schemas import TOOL_SCHEMAS
+
+    target = TOOL_SCHEMAS["cad.validate_targets"]["properties"]["targets"]["items"]
+    assert set(target["properties"]["kind"]["enum"]) == set(TARGET_KINDS)
+
+
 def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
