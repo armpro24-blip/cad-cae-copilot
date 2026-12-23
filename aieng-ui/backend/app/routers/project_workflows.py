@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
+from ..selection import Selection, save_selection
 
 LOGGER = logging.getLogger("app.app_factory")
 
@@ -128,6 +129,11 @@ def register_project_workflow_routes(
         logs) and all its chat sessions/messages (kept in a separate sqlite db).
         Idempotent-ish: 404s only if the project metadata doesn't exist."""
         return _delete_project_everywhere(project_id)
+
+    @app.put("/api/projects/{project_id}/selection")
+    def put_selection(project_id: str, payload: Selection) -> dict[str, Any]:
+        """Publish the current viewer faces, or clear them with an empty list."""
+        return save_selection(active_settings, project_id, payload)
 
     @app.get("/api/projects/{project_id}/agent-context")
     def get_project_agent_context(project_id: str) -> dict[str, Any]:
