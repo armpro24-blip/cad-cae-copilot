@@ -23,9 +23,7 @@ BASE,1,3,0
 """
     data = {n: [0, 0, 0] for n in range(1, 6)}
     data.update(reactions)
-    field = {"field_name": "FORC", "components": ["F1", "F2", "F3"],
-             "step": {"value": 1}, "node_data": data}
-    return force_balance(deck, [field])
+    return _check(deck, data)
 
 
 @pytest.mark.parametrize("factor, status", [(1.0001, "balanced"), (0.99, "unbalanced"), (0, "unbalanced")])
@@ -65,3 +63,77 @@ def test_unverified_contributions_withhold_balance(cards, reason):
     result = _balance("*CLOAD\n1,3,10\n" + cards, {})
     assert result["status"] == "unknown"
     assert reason in result["reason"]
+
+
+_TET = """*NODE
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+*ELEMENT,TYPE=C3D4,ELSET=EALL
+1,1,2,3,4
+*MATERIAL, NAME=M
+*ELASTIC
+1000,0.3
+*DENSITY
+24
+*SOLID SECTION, ELSET=EALL, MATERIAL=M
+*NSET,NSET=BASE
+1,2,3
+*BOUNDARY
+BASE,1,3,0
+*EQUATION
+2
+4,1,1,4,3,1
+*STEP
+*STATIC
+*DLOAD
+EALL,GRAV,1,0,0,-1
+*END STEP
+"""
+
+
+def _check(deck, values):
+    return force_balance(deck, [{"field_name": "FORC", "components": ["F1", "F2", "F3"],
+                                 "step": {"value": 1}, "node_data": values}])
+
+
+def test_gravity_and_sliding_share_a_loaded_node():
+    # Unit simplex, mass 4. Each node carries -1 N. At the tip, Kxx:Kzz
+    # = G:(lambda+2G) = 2:7, and ux=-uz, so Rx=Rz=2/9 N.
+    values = {1: [1/9, 1/3, 5/9], 2: [-1/3, 0, 2/9], 3: [0, -1/3, 0], 4: [2/9, 0, -7/9]}
+    result = _check(_TET, values)
+    assert result["status"] == "balanced"
+    assert result["supports_n"]["4"] == pytest.approx([2/9, 0, 2/9])
+    assert result["applied_n"] == pytest.approx([0, 0, -4])
+    assert _check(_TET.replace("4,3,1", "4,3,-1"), values)["status"] == "unknown"
+    values[4][0] = 0
+    assert _check(_TET, values)["status"] != "balanced"
+    del values[4]
+    assert _check(_TET, values)["status"] == "unknown"
+
+
+def test_quadratic_gravity_requires_consistent_corner_and_edge_forces():
+    deck = _TET.replace("*ELEMENT,TYPE=C3D4", """5,.5,0,0
+6,.5,.5,0
+7,0,.5,0
+8,0,0,.5
+9,.5,0,.5
+10,0,.5,.5
+*ELEMENT,TYPE=C3D10""").replace("1,1,2,3,4", "1,1,2,3,4,5,6,7,8,9,10")
+    deck = deck.replace("1,2,3\n*BOUNDARY", "1,2,3,5,6,7\n*BOUNDARY").replace("24", "120")
+    deck = deck.replace("*EQUATION\n2\n4,1,1,4,3,1\n", "")
+    # 20 N at (1/4,1/4,1/4); shape integrals give +1 per corner,
+    # -4 per edge. Superpose a statically equivalent base reaction.
+    values = {n: [0, 0, 1 if n <= 4 else -4] for n in range(1, 11)}
+    for n, reaction in enumerate((10, 5, 5), 1):
+        values[n][2] += reaction
+    result = _check(deck, values)
+    assert result["status"] == "balanced"
+    assert result["applied_moment_n_mm"] == pytest.approx([5/3, -5/3, 0])
+    assert _check(deck.replace("MATERIAL=M", "MATERIAL=X"), values)["status"] == "unknown"
+    values[2][2] -= 1
+    values[3][2] += 1
+    bad = _check(deck, values)
+    assert bad["residual_n"] == pytest.approx(0, abs=1e-12)
+    assert bad["status"] == "unbalanced"

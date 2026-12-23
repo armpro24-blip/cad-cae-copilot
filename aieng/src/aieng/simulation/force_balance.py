@@ -7,9 +7,29 @@ from collections import defaultdict
 from .surface_loads import facet_area, free_facets, outward_normal, parse_mesh
 
 
+def _equation(lines):
+    """Read one reduced, single-node support row emitted by constraint_lines."""
+    count = next(lines, "").strip()
+    fields = next(lines, "").split(",")
+    if count not in {"2", "3"} or len(fields) != 3 * int(count):
+        raise ValueError("unsupported *EQUATION format")
+    node = int(fields[0])
+    row = {}
+    for n, component, coefficient in zip(fields[::3], fields[1::3], fields[2::3]):
+        axis = int(component) - 1
+        value = float(coefficient)
+        if int(n) != node or axis not in range(3) or axis in row or not 0 < abs(value) < math.inf:
+            raise ValueError("unsupported *EQUATION terms")
+        row[axis] = value
+    if row[next(iter(row))] != 1:
+        raise ValueError("unsupported *EQUATION pivot")
+    return node, row
+
+
 def _cards(deck: str):
     keyword = ""
-    for line in deck.splitlines():
+    lines = iter(deck.splitlines())
+    for line in lines:
         line = line.strip()
         if not line or line.startswith("**"):
             continue
@@ -17,8 +37,12 @@ def _cards(deck: str):
             keyword = line.upper().split(",")[0].strip()
             if keyword in {"*STEP", "*STATIC"}:
                 yield keyword, []
-            elif keyword in {"*TRANSFORM", "*MPC", "*EQUATION", "*INCLUDE", "*DSLOAD", "*TIE"}:
+            elif keyword == "*EQUATION":
+                yield keyword, _equation(lines)
+            elif keyword in {"*TRANSFORM", "*MPC", "*INCLUDE", "*DSLOAD", "*TIE"}:
                 raise ValueError(f"unsupported card {keyword}")
+        elif keyword == "*EQUATION":
+            raise ValueError("unexpected extra *EQUATION data")
         elif keyword in {"*BOUNDARY", "*CLOAD", "*DLOAD"}:
             yield keyword, [field.strip() for field in line.split(",")]
 
@@ -27,15 +51,26 @@ def _loads_and_supports(deck: str):
     nodes, elements, sets = parse_mesh(deck)
     supports = defaultdict(set)
     loads = defaultdict(float)
+    equations = defaultdict(list)
     facets = None
     steps = []
     for key, fields in _cards(deck):
         if not fields:
             steps.append(key)
             continue
+        if key == "*EQUATION":
+            node, row = fields
+            if node not in nodes:
+                raise ValueError("missing *EQUATION node")
+            equations[node].append(row)
+            continue
         if key == "*DLOAD":
             if len(fields) >= 2 and fields[1].upper() == "GRAV":
-                raise ValueError("unsupported *DLOAD GRAV body force")
+                from .gravity_balance import gravity_loads
+
+                for dof, force in gravity_loads(deck, nodes, elements, fields):
+                    loads[dof] += force
+                continue
             if facets is None:
                 facets = {(f.element_id, f"P{f.face_number}"): f for f in free_facets(elements)}
             element, label, pressure = fields
@@ -65,9 +100,18 @@ def _loads_and_supports(deck: str):
                 raise ValueError("unsupported force component")
             for n in ids:
                 loads[n, int(dof) - 1] += float(value)
+    prescribed = set().union(*supports.values())
+    for node, rows in equations.items():
+        # Shared edges can have multiple rows. Attribute the measured vector
+        # once to the deck node, not to an inferred CAD face or each row.
+        axes = [i for row in rows for i in row]
+        if (any(axes.count(next(iter(row))) != 1 for row in rows)
+                or any((node, i) in prescribed for i in axes)):
+            raise ValueError("overlapping *EQUATION constraints")
+        supports[str(node)].update((node, i) for i in axes)
     if steps != ["*STEP", "*STATIC"] or not supports or not any(loads.values()):
         raise ValueError("expected one static step with forces and restraints")
-    return nodes, supports, loads
+    return nodes, supports, loads, equations
 
 
 def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float], float]:
@@ -84,7 +128,7 @@ def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float]
 def force_balance(deck: str, datasets: list[dict]) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
-        nodes, supports, loads = _loads_and_supports(deck)
+        nodes, supports, loads, equations = _loads_and_supports(deck)
         fields = [d for d in datasets if d["field_name"] == "FORC"]
         if len(fields) != 1:
             raise ValueError("expected one RF field")
@@ -128,6 +172,14 @@ def force_balance(deck: str, datasets: list[dict]) -> dict:
         if not math.isfinite(moment_residual) or not math.isfinite(moment_tolerance):
             raise ValueError("nonfinite moment")
         balanced = residual <= tolerance and moment_residual <= moment_tolerance
+        # A reduced row has a unique pivot. Its measured reaction is the
+        # multiplier, never implicitly zero. Check all remaining components.
+        for node, rows in equations.items():
+            for axis in {i for row in rows for i in row}:
+                expected = math.fsum(row.get(axis, 0) * support_forces[node, next(iter(row))]
+                                     for row in rows)
+                if balanced and abs(expected - support_forces[node, axis]) > tolerance:
+                    raise ValueError("inconsistent *EQUATION reaction")
         return {"status": "balanced" if balanced else "unbalanced",
                 "moment_origin_mm": origin, "applied_moment_n_mm": applied_moment,
                 "reaction_moment_n_mm": reaction_moment,
