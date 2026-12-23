@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from math import pi
+from math import dist, isclose, pi, tau
 from typing import Any
 
 from aieng import FORMAT_VERSION
@@ -45,7 +45,8 @@ class RuleBasedFeatureRecognizer:
         referenced_faces.update(chamfer_faces)
 
         hole_features = self._hole_features(
-            faces, aag_face_index, recognition_context, exclude_faces=referenced_faces
+            faces, {str(e.get("id")): e for e in entities}, aag_face_index, recognition_context,
+            exclude_faces=referenced_faces
         )
         features.extend(hole_features)
         for feature in hole_features:
@@ -168,6 +169,7 @@ class RuleBasedFeatureRecognizer:
     def _hole_features(
         self,
         faces: list[dict[str, Any]],
+        by_id: dict[str, dict[str, Any]],
         aag_face_index: dict[str, dict[str, Any]],
         recognition_context: dict[str, bool],
         exclude_faces: set[str] | None = None,
@@ -218,7 +220,7 @@ class RuleBasedFeatureRecognizer:
                     ],
                 },
             }
-            hole_metadata = self._hole_metadata(face, radius)
+            hole_metadata = self._hole_metadata(face, radius, by_id)
             if hole_metadata:
                 feature["hole_metadata"] = hole_metadata
             if recognition_context.get("real_topology"):
@@ -231,7 +233,9 @@ class RuleBasedFeatureRecognizer:
             features.append(feature)
         return features
 
-    def _hole_metadata(self, face: dict[str, Any], radius: float) -> dict[str, Any]:
+    def _hole_metadata(
+        self, face: dict[str, Any], radius: float, by_id: dict[str, dict[str, Any]]
+    ) -> dict[str, Any]:
         metadata: dict[str, Any] = {
             "diameter_mm": radius * 2.0,
             "mating_stack": self._mating_stack_metadata(face),
@@ -255,11 +259,12 @@ class RuleBasedFeatureRecognizer:
                     axis_record["origin_source"] = "bounding_box_center"
             metadata["axis"] = axis_record
 
-        depth = self._hole_depth(face)
+        measured, inferred = self._simple_bore(face, radius, by_id)
+        depth = self._hole_depth(face, measured)
         if depth is not None:
             metadata["depth_mm"] = depth
 
-        depth_kind = self._hole_depth_kind(face)
+        depth_kind = self._hole_depth_kind(face, inferred)
         metadata["hole_depth_kind"] = depth_kind
         if depth_kind == "through":
             metadata["through"] = True
@@ -275,7 +280,7 @@ class RuleBasedFeatureRecognizer:
 
         return metadata
 
-    def _hole_depth_kind(self, face: dict[str, Any]) -> str:
+    def _hole_depth_kind(self, face: dict[str, Any], inferred: str) -> str:
         explicit = face.get("hole_depth_kind") or face.get("depth_kind")
         if isinstance(explicit, str) and explicit in {"through", "blind", "unknown"}:
             return explicit
@@ -284,30 +289,90 @@ class RuleBasedFeatureRecognizer:
         if face.get("through") is False or face.get("is_through") is False:
             return "blind"
 
-        adjacent = face.get("adjacent_entity_ids")
-        if isinstance(adjacent, list):
-            boundary_face_count = sum(1 for item in adjacent if isinstance(item, str) and item.startswith("face_"))
-            if boundary_face_count >= 2:
-                return "through"
-            if boundary_face_count == 1 and self._hole_depth(face) is not None:
-                return "blind"
-        return "unknown"
+        return inferred
 
-    def _hole_depth(self, face: dict[str, Any]) -> float | None:
+    def _simple_bore(
+        self, face: dict[str, Any], radius: float, by_id: dict[str, dict[str, Any]]
+    ) -> tuple[float | None, str]:
+        """Measure an unbroken cylindrical wall bounded by two perpendicular planar rims."""
+        unknown = (None, "unknown")
+        axis = self._vec3(face.get("axis"))
+        area = face.get("area")
+        sweep = face.get("sweep_radians")
+        edges = face.get("edge_ids")
+        if (
+            face.get("cylinder_facing") != "inward" or not axis or radius <= 0
+            or not isinstance(area, NUMERIC_TYPES) or area <= 0
+            or not isinstance(sweep, NUMERIC_TYPES) or not isclose(sweep, tau, abs_tol=1e-6)
+            or not isinstance(edges, list) or len(edges) != 3
+        ):
+            return unknown
+
+        # A periodic face has one seam (both sides reference itself). Any
+        # additional trim, e.g. a cross-drill, invalidates the area formula.
+        rims = []
+        for edge_id in edges:
+            edge = by_id.get(str(edge_id), {})
+            sides = edge.get("face_ids")
+            if not isinstance(sides, list) or len(sides) != 2 or face["id"] not in sides:
+                return unknown
+            if sides[0] == sides[1]:
+                continue
+            plane = by_id.get(str(sides[1] if sides[0] == face["id"] else sides[0]), {})
+            normal = self._vec3(plane.get("normal"))
+            center = self._bbox_center(edge.get("bounding_box"))
+            boundary = plane.get("edge_ids")
+            if (plane.get("surface_type") != "plane" or not normal or not center
+                    or not isinstance(boundary, list) or edge_id not in boundary):
+                return unknown
+            # A shoulder can have several inner rings. Require evidence
+            # of an exterior boundary, not just another bore on the plane.
+            if len(boundary) > 1:
+                neighbors = plane.get("adjacent_entity_ids")
+                if not isinstance(neighbors, list):
+                    return unknown
+                walls = (by_id.get(str(fid), {}) for fid in neighbors)
+                if not any(w.get("surface_type") == "plane" or w.get("cylinder_facing") == "outward"
+                           for w in walls):
+                    return unknown
+            rims.append((center, normal, len(boundary) == 1))
+
+        if len(rims) != 2:
+            return unknown
+        depth = area / (tau * radius)
+        # A full circle's box is centered on its axis, even after rotation.
+        # Opening normals point away from the wall midpoint, floor normals toward it.
+        (start, _, floor_a), (end, _, floor_b) = rims
+        delta = [b - a for a, b in zip(start, end)]
+        if not any(dist(delta, [sign * depth * v for v in axis]) < 1e-5 for sign in (-1, 1)):
+            return unknown
+        for sign, (_, normal, floor) in zip((-1, 1), rims):
+            direction = -sign if floor else sign
+            if dist(delta, [direction * depth * v for v in normal]) > 1e-5:
+                return unknown
+        if floor_a and floor_b:
+            return unknown
+        return depth, "blind" if floor_a or floor_b else "through"
+
+    def _hole_depth(self, face: dict[str, Any], measured: float | None) -> float | None:
         for key in ("depth_mm", "depth", "hole_depth_mm"):
             value = face.get(key)
             if isinstance(value, NUMERIC_TYPES) and float(value) >= 0:
                 return float(value)
 
+        if measured is not None or "sweep_radians" in face:
+            return measured
+
+        # Legacy boxes give axial length only for axis-aligned cylinders.
         bbox = self._bbox(face.get("bounding_box"))
         axis = self._vec3(face.get("axis"))
         if bbox is None or axis is None:
             return None
-
-        extents = [abs(bbox[3] - bbox[0]), abs(bbox[4] - bbox[1]), abs(bbox[5] - bbox[2])]
-        dominant = max(range(3), key=lambda idx: abs(axis[idx]))
-        depth = extents[dominant]
-        return float(depth) if depth >= 0 else None
+        components = [i for i, v in enumerate(axis) if v != 0]
+        if len(components) != 1:
+            return None
+        i = components[0]
+        return abs(bbox[i + 3] - bbox[i])
 
     def _mating_stack_metadata(self, face: dict[str, Any]) -> dict[str, Any]:
         value = face.get("mating_stack_thickness_mm")
