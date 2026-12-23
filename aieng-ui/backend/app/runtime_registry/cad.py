@@ -781,16 +781,19 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cad_replace_part(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import cad_generation as _cg
-        if "translation_mm" in inp:
-            if "code" in inp or inp.keys() - _schema("cad.replace_part")["properties"].keys():
-                return {"status": "error", "code": "invalid_translation",
-                        "message": "Use translation_mm alone, without code or extra fields (world XYZ only)."}
+        if "rotation" in inp or "translation_mm" in inp:
+            if (len(inp.keys() & {"code", "rotation", "translation_mm"}) != 1
+                    or inp.keys() - _schema("cad.replace_part")["properties"].keys()
+                    or inp.get("rotation", inp.get("translation_mm")) is None):
+                return {"status": "error", "code": "invalid_rotation" if "rotation" in inp else "invalid_translation",
+                        "message": "Use rotation or translation_mm alone, without code or extra fields."}
         result = _cg.replace_build123d_part(
             settings=active_settings,
             project_id=str(inp.get("project_id") or ""),
             label=str(inp.get("label") or ""),
             code=inp.get("code"),
             translation_mm=inp.get("translation_mm"),
+            rotation=inp.get("rotation"),
             timeout=int(inp.get("timeout", 120)),
             response_detail=str(inp.get("response_detail") or "full"),
             thumbnail=inp.get("thumbnail") if isinstance(inp.get("thumbnail"), bool) else None,
@@ -805,9 +808,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.replace_part"),
         description=(
-            "Move or replace a named build123d part. Supply exactly one: "
-            "translation_mm=[dx,dy,dz] to move a unique top-level part by a world XYZ delta "
-            "(single part or child of an untransformed compound), or code to replace it "
+            "Move or replace a named build123d part. Supply one per call: "
+            "translation_mm=[dx,dy,dz] or rotation={pivot_mm:[x,y,z], axis:[x,y,z], angle_deg:number} "
+            "(right-hand). Both apply in world coordinates to the current pose of a unique top-level "
+            "leaf (single part or child of an untransformed compound). Or supply code to replace it "
             "(reassign `result` to the new part and set result.label). "
             "Rebuilds the model and returns a regression_diff. The encompassing modeling plan must already be approved."
         ),

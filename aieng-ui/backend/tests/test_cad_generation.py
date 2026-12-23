@@ -3314,7 +3314,7 @@ def test_replace_part_swaps_named_part(tmp_path: Path) -> None:
     assert out["regression_diff"]["collateral_parts"] == []
 
 
-def test_replace_part_translates_world_xyz_and_replays(tmp_path: Path) -> None:
+def test_replace_part_world_moves_and_replays(tmp_path: Path) -> None:
     bd = pytest.importorskip("build123d")
     from app import runtime, snapshots
     from app.cad_generation import execute_build123d_code
@@ -3336,10 +3336,20 @@ result = Compound(children=[arm, base])
         original = zf.read("geometry/source.py")
     tool = next(t for t in runtime.list_tools_for_mcp() if t["name"] == "cad.replace_part")
     assert "translation_mm" in tool["description"]
+    assert "rotation" in tool["description"]
+    assert set(tool["input_schema"]["properties"]["rotation"]["required"]) == {"pivot_mm", "axis", "angle_deg"}
     assert "code" not in tool["input_schema"]["required"]
     args = {"project_id": pid, "label": "arm's tip", "thumbnail": False, "response_detail": "compact"}
-    for i, (delta, center) in enumerate([([2, -3, 0.5], (12, 1, 1.5)), ([-1, 2, 1], (11, 3, 2.5))]):
-        out = runtime.invoke_tool("cad.replace_part", {**args, "translation_mm": delta})
+    # +120 degrees around (1,1,1) cycles offsets (x,y,z) -> (z,x,y) relative to the pivot.
+    moves = [
+        ({"translation_mm": [2, -3, 0.5]}, (12, 1, 1.5), (4, 2, 6)),
+        ({"translation_mm": [-1, 2, 1]}, (11, 3, 2.5), (4, 2, 6)),
+        ({"rotation": {"pivot_mm": [1, 2, 3], "axis": [1, 1, 1], "angle_deg": 120}}, (0.5, 12, 4), (6, 4, 2)),
+        ({"translation_mm": [1, 0, 0]}, (1.5, 12, 4), (6, 4, 2)),
+        ({"rotation": {"pivot_mm": [1, 2, 3], "axis": [0, 0, 2], "angle_deg": -90}}, (11, 1.5, 4), (4, 6, 2)),
+    ]
+    for i, (move, center, size) in enumerate(moves):
+        out = runtime.invoke_tool("cad.replace_part", {**args, **move})
         assert out["status"] == "ok", out
         assert sorted(out["named_parts"]) == ["arm's tip", "base"]
         # Initial pre-edit snapshot plus one post-edit snapshot per move.
@@ -3351,10 +3361,10 @@ result = Compound(children=[arm, base])
         base, arm = sorted(bd.import_step(step).solids(), key=lambda s: s.volume)
         assert tuple(base.center()) == pytest.approx((0, 0, 0))
         assert tuple(arm.center()) == pytest.approx(center)
-        assert tuple(arm.bounding_box().size) == pytest.approx((4, 2, 6))
+        assert tuple(arm.bounding_box().size) == pytest.approx(size)
 
 
-def test_replace_part_rejects_invalid_translation_without_writes(tmp_path: Path) -> None:
+def test_replace_part_rejects_invalid_moves_without_writes(tmp_path: Path) -> None:
     pytest.importorskip("build123d")
     from app import runtime, snapshots
     from app.cad_generation import execute_build123d_code
@@ -3373,8 +3383,22 @@ result = Pos(1, 2, 3) * Compound(children=[a, b, c])
     pkg = project_dir(settings, pid) / get_project(settings, pid)["aieng_file"]
     original = pkg.read_bytes()
     move = {"translation_mm": [1, 2, 3]}
+    rotation = {"pivot_mm": [1, 2, 3], "axis": [0, 0, 1], "angle_deg": 30}
+    turn = {"rotation": rotation}
     for extra, error in [
         ({}, "missing_code"),
+        ({**turn, **move}, "invalid_rotation"),
+        ({**turn, "code": "result = Box(1,1,1)"}, "invalid_rotation"),
+        ({**turn, "frame": "local"}, "invalid_rotation"),
+        ({**turn, "label": "missing"}, "part_not_found"),
+        ({**turn, "label": "duplicate"}, "invalid_rotation"),
+        (turn, "execution_failed"),  # transformed parent
+        *[({"rotation": v}, "invalid_rotation") for v in (
+            None, [], {"axis": [0, 0, 1], "angle_deg": 30}, {**rotation, "frame": "local"},
+            {**rotation, "pivot_mm": [1, 2]}, {**rotation, "pivot_mm": [0, float("nan"), 1]},
+            {**rotation, "axis": [0, 0, 0]}, {**rotation, "axis": [0, float("inf"), 1]},
+            {**rotation, "angle_deg": True}, {**rotation, "angle_deg": float("-inf")},
+        )],
         ({**move, "code": "result = Box(1,1,1)"}, "invalid_translation"),
         ({**move, "frame": "local"}, "invalid_translation"),
         ({**move, "label": "missing"}, "part_not_found"),
