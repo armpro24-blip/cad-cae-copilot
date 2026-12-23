@@ -1838,7 +1838,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "cad.replace_part": {
         "type": "object",
         "required": ["project_id", "label"],
-        "description": "Supply exactly one of code or translation_mm.",
+        "description": "Supply exactly one of code, translation_mm or rotation.",
         "properties": {
             "project_id": {"type": "string"},
             "label": {
@@ -1851,6 +1851,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "minItems": 3,
                 "maxItems": 3,
                 "description": "World XYZ delta [dx,dy,dz] in mm, not an absolute position. Omit code.",
+            },
+            "rotation": {
+                "type": "object",
+                "description": "Right-hand rotation about a world axis through pivot_mm. Use finite numbers.",
+                "additionalProperties": False,
+                "required": ["pivot_mm", "axis", "angle_deg"],
+                "properties": {
+                    "pivot_mm": {
+                        "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+                        "description": "World pivot [x,y,z] in mm.",
+                    },
+                    "axis": {
+                        "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+                        "description": "Nonzero world direction [x,y,z]; need not be normalized.",
+                    },
+                    "angle_deg": {"type": "number", "description": "Signed angle in degrees."},
+                },
             },
             "code": {
                 "type": "string",

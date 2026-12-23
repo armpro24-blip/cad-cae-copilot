@@ -10445,23 +10445,31 @@ def remove_build123d_part(
     )
 
 
-_TRANSLATE_PART = """
+_MOVE_PART = """
 
-# --- aieng replace_part: translate in world coordinates ---
+# --- aieng replace_part: move in world coordinates ---
 _aieng_root = result.part if hasattr(result, 'part') else result
 _aieng_children = list(_aieng_root.children)
 if _aieng_children and _aieng_root.location != Location():
-    raise ValueError("Cannot translate a child of a transformed compound")
+    raise ValueError("Cannot move a child of a transformed compound")
 _aieng_matches = [p for p in (_aieng_children or [_aieng_root]) if p.label == {label!r}]
 if len(_aieng_matches) != 1 or _aieng_matches[0].children:
-    raise ValueError("Translation requires one top-level leaf part with the requested label")
+    raise ValueError("Placement requires one top-level leaf part with the requested label")
 _aieng_target = _aieng_matches[0]
-_aieng_target.location = Location({delta!r}) * _aieng_target.location
+_aieng_target.location = {transform} * _aieng_target.location
 if _aieng_children:
     # Refresh the compound's wrapped geometry after changing the child placement.
     _aieng_root.children = _aieng_children
 result = _aieng_root
 """
+
+
+def _finite_number(value: Any) -> bool:
+    return type(value) in (int, float) and abs(value) <= sys.float_info.max
+
+
+def _finite_xyz(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 3 and all(map(_finite_number, value))
 
 
 def replace_build123d_part(
@@ -10474,8 +10482,9 @@ def replace_build123d_part(
     thumbnail: bool | None = None,
     *,
     translation_mm: list[float] | None = None,
+    rotation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Translate a named part by a world XYZ delta or replace it with build123d code.
+    """Translate or rotate a named part in world coordinates, or replace it with code.
 
     The replacement ``code`` must reassign ``result`` to the new part and set its
     ``.label`` (normally back to the same name). The old part is dropped and the
@@ -10485,14 +10494,28 @@ def replace_build123d_part(
     label = str(label or "").strip()
     if not label:
         return {"status": "error", "code": "missing_label", "message": "label is required"}
-    if translation_mm is not None:
-        if (code is not None or not isinstance(translation_mm, list) or len(translation_mm) != 3
-                or not all(type(v) in (int, float) and abs(v) <= sys.float_info.max for v in translation_mm)):
+    if rotation is not None:
+        if (code is not None or translation_mm is not None or not isinstance(rotation, dict)
+                or rotation.keys() != {"pivot_mm", "axis", "angle_deg"}
+                or not _finite_xyz(rotation["pivot_mm"]) or not _finite_xyz(rotation["axis"])
+                or not any(rotation["axis"]) or not _finite_number(rotation["angle_deg"])):
+            return {"status": "error", "code": "invalid_rotation",
+                    "message": "Supply rotation alone with finite XYZ pivot_mm, nonzero XYZ axis and finite angle_deg."}
+        pivot = tuple(map(float, rotation["pivot_mm"]))
+        # Scale before build123d normalizes the direction to avoid overflow/underflow.
+        scale = max(map(abs, rotation["axis"]))
+        axis = tuple(v / scale for v in rotation["axis"])
+        angle = float(rotation["angle_deg"])
+        transform = (f"Location({pivot}) * Location((0, 0, 0), {axis}, {angle})"
+                     f" * Location({tuple(-v for v in pivot)})")
+        edit = _MOVE_PART.format(label=label, transform=transform)
+    elif translation_mm is not None:
+        if code is not None or not _finite_xyz(translation_mm):
             return {"status": "error", "code": "invalid_translation",
                     "message": "Supply three finite numbers in translation_mm and omit code."}
-        edit = _TRANSLATE_PART.format(label=label, delta=tuple(map(float, translation_mm)))
+        edit = _MOVE_PART.format(label=label, transform=f"Location({tuple(map(float, translation_mm))})")
     elif not (code := _coerce_code(str(code or ""))):
-        return {"status": "error", "code": "missing_code", "message": "Supply code or translation_mm."}
+        return {"status": "error", "code": "missing_code", "message": "Supply code, translation_mm or rotation."}
     elif not re.search(r"\bresult\s*=", code):
         return {
             "status": "error",
@@ -10517,12 +10540,12 @@ def replace_build123d_part(
             "available_parts": sorted(_solids_by_name(before_topo)),
         }
 
-    if translation_mm is not None:
+    if translation_mm is not None or rotation is not None:
         matches = [e for e in before_topo.get("entities", [])
                    if e.get("type") == "solid" and e.get("name") == label]
         if len(matches) != 1 or matches[0].get("assembly"):
-            return {"status": "error", "code": "invalid_translation",
-                    "message": "Translation requires a unique named part, not an assembly."}
+            return {"status": "error", "code": "invalid_rotation" if rotation is not None else "invalid_translation",
+                    "message": "Placement requires a unique named part, not an assembly."}
     new_source = source + edit
     # Both the old and new part carry `label`, so the diff's expected set is {label}.
     return _rebuild_after_part_edit(
