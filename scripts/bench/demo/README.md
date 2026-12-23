@@ -7,6 +7,7 @@ These files hold the inputs and results behind parts 1, 2 and the beam in [demo/
 | [recording.json](recording.json) | Each sentence, the tool calls chosen for it, their times and results |
 | [record.py](record.py) | Runs the same calls again: `python scripts/bench/demo/record.py WORK_DIR` |
 | [render.py](render.py) | Redraws the pictures from that run: `python scripts/bench/demo/render.py WORK_DIR` |
+| [readme_gif.py](readme_gif.py) | Joins those pictures into the README animations, in English and Chinese |
 | [report.html](../../../demo/report.html) | The report the bracket job wrote |
 | [workbench.webp](../../../demo/workbench.webp) | A screenshot of the workbench after the bracket job, showing movement. The goal in the text box was typed for the picture and was not run |
 

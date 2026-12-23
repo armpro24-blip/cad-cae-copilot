@@ -6,6 +6,8 @@ Reproducible backend demos for AI-CAD/CAE capabilities. Each entry includes how 
 
 ## 1. Single-part topology optimization
 
+<img src="../../docs/assets/showcase/geometry_cae_flow.svg" width="880" alt="CAD generation, then structural simulation, then topology optimization"/>
+
 **Why it is impressive:** Derives a topology optimization problem from CAE setup, runs SIMP compliance minimization, and writes back optimized geometry as editable Shape IR — all without external solvers for 2D, with structured-voxel experimental support for 3D.
 
 **What it demonstrates:**
@@ -47,6 +49,8 @@ pytest aieng/tests/test_topology_optimization.py -q
 ---
 
 ## 2. Mesh-to-CAD B-Rep STEP reconstruction
+
+<img src="../../docs/assets/showcase/mesh_to_cad_flow.svg" width="880" alt="Mesh, region segmentation, surface fitting, face generation, sewn shell, STEP export"/>
 
 **Why it is impressive:** Takes a mesh (e.g. from topology optimization or scanned data), segments it into regions, fits analytic surfaces (plane, cylinder, sphere, cone, torus), generates OCC faces, stitches edges, sews into a closed shell, and exports a valid STEP file — with honest fallback when the shell is not closed.
 
@@ -100,6 +104,8 @@ pytest aieng/tests/test_mesh_brep_solidification.py -q
 
 ## 3. Assembly-aware topology optimization
 
+<img src="../../docs/assets/showcase/assembly_optimization_flow.svg" width="880" alt="Assembly model, resolved interfaces, simplified analysis, optimization problem, optimized part"/>
+
 **Why it is impressive:** Represents a multi-part assembly with parts, interfaces, and connections; resolves interface geometry; builds a simplified proxy CAE model; derives a topology optimization problem for one selected design part while preserving mounting/load interfaces; runs SIMP; writes back an optimized Shape IR for the selected part only.
 
 **What it demonstrates:**
@@ -152,6 +158,8 @@ pytest aieng-ui/backend/tests/test_assembly_topopt_demo.py -q
 ---
 
 ## 4. Agent-guided parameter design study
+
+<img src="../../docs/assets/showcase/design_study_flow.svg" width="880" alt="Set up the problem, propose a candidate, check it, build a copy, compare, adopt the best"/>
 
 **Why it is impressive:** An agent proposes parameter changes to a design; the backend validates each proposal against safety rules (bounds, protected variables), executes valid candidates into isolated derived workspaces, evaluates candidate-local static/neutral evidence, generates advisory evidence-linked next-candidate hints, ranks by objective and constraints, and allows explicit acceptance of the best safe candidate — all without ever modifying baseline geometry.
 
