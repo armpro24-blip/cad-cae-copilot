@@ -25,6 +25,11 @@ describe("changeSentence", () => {
     expect(changeSentence(change, "en", missed)).not.toMatch(/Nothing else|did not change/);
   });
 
+  it("states only the confirmed change when the rest was not verified", () => {
+    expect(changeSentence(record({ certainty: "partial" }), "en")).toBe("base_plate: diameter 6 → 8 mm (4 places).");
+    expect(changeSentence(record({ certainty: "partial" }), "zh-CN")).toBe("base_plate：直径 6 → 8 mm（4 处）。");
+  });
+
   it("names parts that moved without being asked", () => {
     expect(changeSentence(record({ unexpected_parts: ["rib_main", "boss"] }), "en")).toContain("not asked for: rib_main, boss.");
   });
