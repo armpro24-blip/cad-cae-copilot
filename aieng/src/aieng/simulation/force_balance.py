@@ -1,4 +1,4 @@
-"""Global translational equilibrium for one generated CalculiX static step."""
+"""Global force and moment equilibrium for one generated CalculiX static step."""
 from __future__ import annotations
 
 import math
@@ -34,6 +34,8 @@ def _loads_and_supports(deck: str):
             steps.append(key)
             continue
         if key == "*DLOAD":
+            if len(fields) >= 2 and fields[1].upper() == "GRAV":
+                raise ValueError("unsupported *DLOAD GRAV body force")
             if facets is None:
                 facets = {(f.element_id, f"P{f.face_number}"): f for f in free_facets(elements)}
             element, label, pressure = fields
@@ -68,6 +70,17 @@ def _loads_and_supports(deck: str):
     return nodes, supports, loads
 
 
+def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float], float]:
+    """Sum r cross F and the uncancelled scale of the nodal moments (N mm)."""
+    terms = [[], [], []]
+    for (node, axis), force in forces.items():
+        # A force along X contributes +z Fx about Y and -y Fx about Z, cyclically.
+        j, k = (axis + 1) % 3, (axis + 2) % 3
+        terms[j].append((nodes[node][k] - origin[k]) * force)
+        terms[k].append((origin[j] - nodes[node][j]) * force)
+    return [math.fsum(row) for row in terms], math.fsum(abs(t) for row in terms for t in row)
+
+
 def force_balance(deck: str, datasets: list[dict]) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
@@ -82,15 +95,16 @@ def force_balance(deck: str, datasets: list[dict]) -> dict:
                 or nodes.keys() != values.keys()
                 or any(len(row) < 3 or not all(map(math.isfinite, row[:3])) for row in values.values())):
             raise ValueError("incomplete final force field")
-        seen = set()
+        support_forces = {}
         reactions = {}
         for name, dofs in supports.items():
-            if seen.intersection(dofs):
+            if any(dof in support_forces for dof in dofs):
                 raise ValueError("shared restraint DOF cannot be attributed uniquely")
-            seen.update(dofs)
             # RF includes the external load on a constrained DOF.
+            for n, i in dofs:
+                support_forces[n, i] = values[n][i] - loads.get((n, i), 0)
             reactions[name] = [
-                math.fsum(values[n][i] - loads.get((n, i), 0) for n, i in dofs if i == axis)
+                math.fsum(support_forces[n, i] for n, i in dofs if i == axis)
                 for axis in range(3)
             ]
         applied = [math.fsum(v for (_, i), v in loads.items() if i == axis) for axis in range(3)]
@@ -100,7 +114,24 @@ def force_balance(deck: str, datasets: list[dict]) -> dict:
         tolerance = 0.001 * math.fsum(map(abs, loads.values()))
         if not all(map(math.isfinite, [residual, tolerance])):
             raise ValueError("nonfinite force")
-        return {"status": "balanced" if residual <= tolerance else "unbalanced",
+
+        # A local origin keeps the check independent of the CAD world offset.
+        held = {n for n, _ in support_forces}
+        origin = [math.fsum(nodes[n][i] for n in held) / len(held) for i in range(3)]
+        applied_moment, _ = _moment(nodes, loads, origin)
+        reaction_moment, support_scale = _moment(nodes, support_forces, origin)
+        moment_residual = math.dist(reaction_moment, [-v for v in applied_moment])
+        # Scale by the resultant couple: opposing forces far down a shaft
+        # must not inflate the torque budget. Allow rounding of individual
+        # six-significant-digit FRD reactions even when their moments cancel.
+        moment_tolerance = 0.001 * math.hypot(*applied_moment) + 1e-5 * support_scale
+        if not math.isfinite(moment_residual) or not math.isfinite(moment_tolerance):
+            raise ValueError("nonfinite moment")
+        balanced = residual <= tolerance and moment_residual <= moment_tolerance
+        return {"status": "balanced" if balanced else "unbalanced",
+                "moment_origin_mm": origin, "applied_moment_n_mm": applied_moment,
+                "reaction_moment_n_mm": reaction_moment,
+                "moment_residual_n_mm": moment_residual, "moment_tolerance_n_mm": moment_tolerance,
                 "supports_n": reactions, "applied_n": applied, "reaction_n": reaction,
                 "residual_n": residual, "tolerance_n": tolerance}
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
