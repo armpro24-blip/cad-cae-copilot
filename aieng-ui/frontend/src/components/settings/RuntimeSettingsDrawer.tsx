@@ -42,7 +42,7 @@ function LocalAgentSection({ localAdapters, localAgentConfig, onLocalAgentChange
     <section className="drawer-section">
       <div className="drawer-section-heading">
         <div>
-          <h3>Local Agent</h3>
+          <h3>Local agent</h3>
           <p>Claude Code or Codex CLI must be installed and in PATH.</p>
         </div>
         <div className={`llm-readiness-pill ${hasAvailable ? "ready" : "degraded"}`}>
@@ -131,7 +131,7 @@ function PreviewAdapterSection({
     <section className="drawer-section">
       <div className="drawer-section-heading">
         <div>
-          <h3>Preview Adapter</h3>
+          <h3>Preview</h3>
           <p>Previews are built with build123d/OCP.</p>
         </div>
       </div>
@@ -237,7 +237,6 @@ export function RuntimeSettingsDrawer({
         <div className="drawer-header">
           <div>
             <h2>Settings</h2>
-            <p>Environment — LLM provider, local agent, and preview adapter configuration.</p>
           </div>
           <button type="button" className="ghost-button drawer-close" onClick={onClose}>
             Close

@@ -54,7 +54,7 @@ export function useThreeScene(
 
     // ── Scene ──
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#171c23");
+    scene.background = new THREE.Color("#2a2a2a");
     sceneRef.current = scene;
 
     // ── Overlay groups ──

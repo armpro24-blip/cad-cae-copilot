@@ -346,6 +346,23 @@ export function ModelViewer({
     fitCameraToObject(camera, controls, object, direction);
   }, [cameraRef, controlsRef, displayTransformRef]);
 
+  // The side columns appear after the model does. Keep it framed until the user moves the camera.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !objectReadyKey) return;
+    let moved = false;
+    const onMove = () => { moved = true; };
+    host.addEventListener("pointerdown", onMove);
+    host.addEventListener("wheel", onMove, { passive: true });
+    const observer = new ResizeObserver(() => { if (!moved) look(); });
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      host.removeEventListener("pointerdown", onMove);
+      host.removeEventListener("wheel", onMove);
+    };
+  }, [look, objectReadyKey]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;

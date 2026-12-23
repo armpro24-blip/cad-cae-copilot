@@ -70,7 +70,7 @@ export function TaskPanel({
             {selection.map((item) => (
               <li key={item.pointer} title={item.detail}>
                 <span className="wb-ellipsis" data-i18n-skip>{item.label}</span>
-                <small className="wb-ellipsis" data-i18n-skip>{item.detail}</small>
+                <small className="wb-ellipsis" data-i18n-skip>{item.brief}</small>
                 <button type="button" className="wb-icon-button" aria-label={`Remove ${item.label}`} onClick={() => onSelect(item, true)}>
                   <X aria-hidden />
                 </button>
@@ -78,7 +78,7 @@ export function TaskPanel({
             ))}
           </ul>
         ) : (
-          <p className="wb-empty">Whole model. Click a part, face, load or hot spot to narrow it; Shift adds more.</p>
+          <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
         )}
 
         <label className="wb-field">
@@ -120,9 +120,9 @@ export function TaskPanel({
             <code className="wb-task-text">{text}</code>
           </div>
         )}
-        {!copyState && (
+        {!copyState && goal.trim() && (
           <p className="wb-hint">
-            <span>The workbench cannot start an agent. Paste the task into Claude Code, Codex or another agent connected to it.</span>{" "}
+            <span>Paste it into your agent; the workbench cannot start one.</span>{" "}
             <ConnectAgentLink />
           </p>
         )}

@@ -35,11 +35,11 @@ export function RunFeed({ items, readOnlyTools }: RunFeedProps) {
         <span>Activity</span>
         {reads > 0 && (
           <button type="button" className="wb-link" aria-pressed={showReads} onClick={() => setShowReads(!showReads)}>
-            {showReads ? "Hide look-ups" : `Show ${reads} look-ups`}
+            {showReads ? "Hide look-ups" : reads === 1 ? "Show 1 look-up" : `Show ${reads} look-ups`}
           </button>
         )}
       </h3>
-      {!shown.length && <p className="wb-empty">Nothing has run on this project since the backend started.</p>}
+      {!shown.length && <p className="wb-empty">Nothing has run yet.</p>}
       <ol className="wb-feed" aria-live="polite">
         {shown.map((item) => (
           <li key={item.id} className={`is-${item.status}`}>
@@ -59,7 +59,7 @@ export function RunFeed({ items, readOnlyTools }: RunFeedProps) {
                 {item.message && <p>{item.message}</p>}
                 {item.remediation && <p>{item.remediation}</p>}
                 {item.codePreview && <pre>{item.codePreview}</pre>}
-                <small>{[item.tool, item.code, clock(item.startedAt ?? item.endedAt)].filter(Boolean).join(" · ")}</small>
+                <small>{[item.tool, item.code, clock(item.startedAt ?? item.endedAt)].filter(Boolean).join(", ")}</small>
               </div>
             </details>
           </li>

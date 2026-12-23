@@ -125,7 +125,7 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
         )}
         {active === "library" && (
           <>
-            <MaterialLibraryPanel projectId={app.selectedId} onApplyAssignment={draftGoal} onNotice={notify} />
+            <MaterialLibraryPanel projectId={app.selectedId} onApplyAssignment={draftGoal} />
             <StandardPartsPanel projectId={app.selectedId} onNotice={notify} />
             <BOMPanel projectId={app.selectedId} onNotice={notify} />
           </>

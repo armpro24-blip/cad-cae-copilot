@@ -1,3 +1,4 @@
+import { toolTitle } from "./runFeed";
 import type { RuntimeEvent, RuntimeRun, RuntimeToolError, RuntimeToolResult } from "../types";
 import type { AgentActivityEvent } from "../appUtils";
 
@@ -310,8 +311,13 @@ function activityTimestamp(event: AgentActivityEvent): string {
 }
 
 function activityTitle(event: AgentActivityEvent): string {
-  const label = event.tool || event.source || event.type;
-  return `${event.type.replaceAll("_", " ")}: ${label}`;
+  const type = event.type.replaceAll("_", " ");
+  if (event.tool) {
+    const state = type.replace(/^tool /, "");
+    return state === "completed" ? toolTitle(event.tool) : `${toolTitle(event.tool)}: ${state}`;
+  }
+  const label = event.source || event.type;
+  return `${type}: ${label}`;
 }
 
 function activityDiagnostic(event: AgentActivityEvent): TimelineDiagnostic | null {

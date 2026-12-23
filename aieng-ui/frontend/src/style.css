@@ -26,33 +26,33 @@
   --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, "SF Mono", Menlo,
     Consolas, "Liberation Mono", monospace;
 
-  /* Surface ramp — cool steel, each step a deliberate lift off the viewport. */
-  --bg-root: #0a0d12;
-  --bg-surface: #10141b;
-  --bg-elevated: #181d26;
-  --bg-hover: #20262f;
+  /* Surface ramp — neutral grey, so the only colour on screen is the model's. */
+  --bg-root: #171717;
+  --bg-surface: #1f1f1f;
+  --bg-elevated: #2b2b2b;
+  --bg-hover: #303030;
 
   /* Recessed surfaces — for nested/inset areas *inside* a card (code blocks,
      input wells, sub-panels). Two consistent levels instead of a spread of
      near-identical near-black tints, so nested diagnostic areas read as quieter
      than the card, not as yet another arbitrary dark tone. */
-  --surface-nested: rgba(3, 7, 18, 0.30);
-  --surface-inset: rgba(3, 7, 18, 0.45);
+  --surface-nested: rgba(0, 0, 0, 0.16);
+  --surface-inset: rgba(0, 0, 0, 0.24);
 
-  /* Borders — cool translucent steel, never pure white. */
-  --border-subtle: rgba(150, 170, 202, 0.10);
-  --border-medium: rgba(150, 170, 202, 0.17);
-  --border: rgba(150, 170, 202, 0.13);
+  /* Borders — faint; surfaces are told apart by their lightness. */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-medium: rgba(255, 255, 255, 0.13);
+  --border: rgba(255, 255, 255, 0.08);
 
-  /* Text — cool greys with a blue bias for technical calm. */
-  --text-primary: #eef2f8;
-  --text-secondary: #9aa8bb;
-  --text-tertiary: #66727f;
+  /* Text — neutral greys. */
+  --text-primary: #ececec;
+  --text-secondary: #a9a9a9;
+  --text-tertiary: #8a8a8a;
 
   /* Semantic — trust/credibility signal, distinct from the accent hue. */
-  --success: #34d399;
-  --danger: #fb7185;
-  --warning: #f5b14c;
+  --success: #7dbb8a;
+  --danger: #ea8a80;
+  --warning: #d9ab5f;
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -69,24 +69,22 @@
   --shadow-soft: 0 4px 18px -8px rgba(0, 0, 0, 0.55);
   --shadow-panel: 0 18px 48px -18px rgba(0, 0, 0, 0.66), 0 2px 10px -4px rgba(0, 0, 0, 0.45);
 
-  /* Brand accent — confident CAD cyan. Used for links, active state, data
-     highlights, and focus. Solid call-to-action BUTTONS use the deeper button
+  /* Accent — selection, focus and links only. Solid call-to-action BUTTONS use the deeper button
      blue below so near-white labels stay high-contrast. */
-  --accent: #38bdf8;
-  --accent-strong: #56c8fb;
-  --accent-soft: rgba(56, 189, 248, 0.13);
+  --accent: #7fb2e5;
+  --accent-strong: #a3caf0;
+  --accent-soft: rgba(127, 178, 229, 0.16);
 
   /* Button system — one place to keep call-to-action contrast correct.
-     Primary is a strong, modern blue (not neon) with near-white text:
-     #f5fbff on #1f7ec9 ≈ 4.4:1 (AA for the semibold label). */
-  --btn-primary-bg: #1f7ec9;
-  --btn-primary-bg-hover: #2f93dc;
-  --btn-primary-bg-active: #1a6aab;
-  --btn-primary-fg: #f5fbff;
-  --btn-primary-bg-disabled: rgba(31, 126, 201, 0.28);
-  --btn-primary-fg-disabled: rgba(245, 251, 255, 0.6);
-  --btn-secondary-bg: rgba(150, 170, 202, 0.08);
-  --btn-secondary-bg-hover: rgba(150, 170, 202, 0.16);
+     White on #2f6da8 is 5.4:1. */
+  --btn-primary-bg: #2f6da8;
+  --btn-primary-bg-hover: #387bbb;
+  --btn-primary-bg-active: #285d90;
+  --btn-primary-fg: #ffffff;
+  --btn-primary-bg-disabled: rgba(255, 255, 255, 0.06);
+  --btn-primary-fg-disabled: #8a8a8a;
+  --btn-secondary-bg: rgba(255, 255, 255, 0.07);
+  --btn-secondary-bg-hover: rgba(255, 255, 255, 0.12);
   --btn-secondary-fg: var(--text-primary);
   --btn-secondary-border: var(--border-medium);
   /* Shared keyboard focus ring (two-tone so it reads on any surface). */
@@ -95,12 +93,12 @@
   /* Legacy glass tokens, remapped onto the canonical palette above. */
   --glass-ink: var(--text-primary);
   --glass-muted: var(--text-secondary);
-  --glass-soft: #c4d0de;
+  --glass-soft: #c8c8c8;
   --glass-line: var(--border);
   --glass-line-strong: var(--border-medium);
-  --glass-panel: rgba(16, 20, 27, 0.72);
-  --glass-panel-strong: rgba(22, 27, 36, 0.86);
-  --glass-panel-soft: rgba(150, 170, 202, 0.06);
+  --glass-panel: rgba(31, 31, 31, 0.9);
+  --glass-panel-strong: rgba(43, 43, 43, 0.94);
+  --glass-panel-soft: rgba(255, 255, 255, 0.05);
   --glass-accent: var(--accent);
   --glass-amber: var(--warning);
   --glass-green: var(--success);

@@ -6,8 +6,6 @@ import {
   meshConvergenceRefineDraft,
   meshConvergenceSummary,
 } from "../app/meshConvergenceReport";
-import { Grid3x3 } from "lucide-react";
-
 import type { MeshConvergenceReport } from "../types";
 import { InfoTip } from "./InfoTip";
 import { PanelShell } from "./PanelShell";
@@ -48,7 +46,6 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
     <PanelShell
       storageKey="meshconvergence"
       title="Mesh convergence"
-      icon={<Grid3x3 className="h-4 w-4" aria-hidden="true" />}
       status={
         <span className={allConverged ? "mesh-convergence-ok" : "mesh-convergence-caution"}>
           {meshConvergenceSummary(report)}

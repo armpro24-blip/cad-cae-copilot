@@ -263,7 +263,7 @@ export function AppChrome({ app }: AppChromeProps) {
           <StatusStrip
             verdicts={verdicts}
             result={result}
-            loadCase={app.selectedLoadCaseId ?? null}
+            loadCase={(app.loadCases?.length ?? 0) > 1 ? app.selectedLoadCaseId : null}
             live={app.liveSyncStatus}
           />
         )}

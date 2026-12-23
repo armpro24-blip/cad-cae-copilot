@@ -23,6 +23,7 @@ export function faceItem(face: BrepFaceEntity): PickedFace {
     label: face.id,
     surface_type: face.surface_type ?? "unknown",
     roles: face.roles ?? [],
+    brief: face.area_mm2 ? `${quantity(face.area_mm2)} mm²` : undefined,
     detail: [
       face.surface_type,
       face.radius_mm ? `R${quantity(face.radius_mm)} mm` : null,
@@ -58,6 +59,7 @@ export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
         surface_type: "solid",
         roles: [],
         faceIds: ids,
+        brief: `${ids.length} faces`,
         detail: `${ids.length} faces`,
       },
       faces: faces.map(faceItem).sort((a, b) => a.label.localeCompare(b.label)),
@@ -89,6 +91,10 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
     entry.faces?.some((face) => face.stale) ? "face changed" : entry.face_ids?.length ? entry.face_ids.join(", ") : "face not resolved",
     entry.id,
   ].filter(Boolean).join(" · ");
+  const brief = (entry: { selector?: string | null; faces?: CaeSetupOverlayFace[]; face_ids?: string[] }) => [
+    entry.selector,
+    entry.faces?.some((face) => face.stale) ? "face changed" : entry.face_ids?.length ? null : "face not resolved",
+  ].filter(Boolean).join(", ") || undefined;
   const loads = (setup?.loads ?? []).map((load, index): PickedFace => {
     return {
       kind: "load",
@@ -97,6 +103,7 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
       surface_type: load.type ?? "load",
       roles: [],
       faceIds: load.face_ids ?? [],
+      brief: load.type === "gravity" ? "whole part" : brief(load),
       detail: load.type === "gravity" ? ["whole part", load.id].filter(Boolean).join(" · ") : where(load),
     };
   });
@@ -107,9 +114,24 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
     surface_type: support.type ?? "support",
     roles: [],
     faceIds: support.face_ids ?? [],
+    brief: brief(support),
     detail: where(support),
   }));
-  return [...loads, ...supports];
+  // "Fix the bolt holes" is stored as one support per hole but was said, and is read, as one.
+  const groups = new Map<string, PickedFace[]>();
+  supports.forEach((item, index) => {
+    const selector = setup!.constraints![index].selector;
+    const key = selector ? `${item.label}|${selector}|${item.brief}` : item.pointer;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  });
+  const merged = [...groups.values()].map((items) => items.length === 1 ? items[0] : {
+    ...items[0],
+    pointer: items.map((item) => item.pointer).join(", "),
+    label: `${items[0].label} (${items.length})`,
+    faceIds: items.flatMap((item) => item.faceIds ?? []),
+    detail: items.map((item) => item.detail).join("; "),
+  });
+  return [...loads, ...merged];
 }
 
 export function hotspotItems(regions: FieldRegionsDocument | null, brep: BrepGraphSnapshot | null): PickedFace[] {
@@ -127,6 +149,7 @@ export function hotspotItems(regions: FieldRegionsDocument | null, brep: BrepGra
       roles: [],
       faceIds: [],
       point: [at.x, at.y, at.z],
+      brief: cluster.feature_ref ? `near ${brep?.groups[cluster.feature_ref]?.label ?? cluster.feature_ref}` : undefined,
       detail: [
         near ? `near ${near}` : null,
         // Older documents hold only the centroid, which can lie away from the peak.

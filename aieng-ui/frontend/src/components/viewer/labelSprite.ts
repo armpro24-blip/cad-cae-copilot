@@ -17,10 +17,10 @@ export function createLabelSprite(text: string): THREE.Sprite {
   ctx.font = font;
   canvas.width = Math.ceil(ctx.measureText(text).width) + 32;
   canvas.height = 64;
-  ctx.fillStyle = "rgba(10, 13, 18, 0.85)";
+  ctx.fillStyle = "rgba(28, 28, 28, 0.85)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.font = font; // Resizing a canvas resets its state.
-  ctx.fillStyle = "#eef2f8";
+  ctx.fillStyle = "#f0f0f0";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
