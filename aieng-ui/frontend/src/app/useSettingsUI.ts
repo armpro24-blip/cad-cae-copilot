@@ -4,7 +4,6 @@ import { isEmbedMode } from "./embed";
 
 export function useSettingsUI() {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(isEmbedMode());
 
   useEffect(() => {
@@ -28,8 +27,6 @@ export function useSettingsUI() {
   return {
     settingsOpen,
     setSettingsOpen,
-    globalSettingsOpen,
-    setGlobalSettingsOpen,
     sidebarCollapsed,
     setSidebarCollapsed,
   };

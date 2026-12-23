@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import * as THREE from "three";
 
+import { useLanguage } from "../../../i18n";
 import type { SolverFieldDescriptor } from "../../../types";
 import { type DisplayTransform } from "../../viewer/coordinateFrames";
 import { buildFieldMarkerGroup, disposeFieldMarkerGroup } from "../../viewer/fieldMarkers";
@@ -19,6 +20,7 @@ export function useFieldMarkerOverlay(
   displayTransformRef: React.MutableRefObject<DisplayTransform>,
   objectReadyKey: number,
 ) {
+  const language = useLanguage(); // The callouts hold words.
   useEffect(() => {
     const group = markerGroupRef.current;
     if (!group) return;
@@ -31,5 +33,5 @@ export function useFieldMarkerOverlay(
 
     if (!showFieldMarkers || !fieldDescriptor) return;
     group.add(buildFieldMarkerGroup(fieldDescriptor, displayTransformRef.current));
-  }, [showFieldMarkers, fieldDescriptor, objectReadyKey, markerGroupRef, displayTransformRef]);
+  }, [showFieldMarkers, fieldDescriptor, objectReadyKey, language, markerGroupRef, displayTransformRef]);
 }
