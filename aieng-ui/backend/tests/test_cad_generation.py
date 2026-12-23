@@ -4017,6 +4017,65 @@ def test_design_review_surfaces_advisory_standard_fastener_plan(tmp_path: Path) 
     assert "plans" not in compact["standard_fastener_plan"]
 
 
+@pytest.mark.parametrize("case", ["correct", "mismatch", "same_diameter", "stale", "unbound", "shared"])
+def test_design_review_drill_target(tmp_path: Path, case: str) -> None:
+    from app import cad_generation as cg
+    from app.main import project_dir, save_project
+    from app.project_io import get_project
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "drill")
+    project = get_project(settings, pid)
+    topo = _topo_from([("bushing", [0, 0, 0, 30, 30, 12]), ("base_plate", [0, 0, -12, 50, 50, 0])])
+    body = topo["entities"][0]["id"]
+    topo["entities"].append({"type": "face", "id": "f1", "body_id": body,
+                             "surface_type": "cylinder", "radius": 7.2, "cylinder_facing": "inward"})
+    graph = {"features": [
+        {"type": "named_part", "id": "base", "name": "base_plate", "geometry_refs": {"body": "b1"}},
+        {"type": "named_part", "id": "part", "name": "bushing",
+         "geometry_refs": {"body": body, "faces": ["f1"]}},
+        {"type": "mounting_hole", "id": "h1", "name": "Hole r=7.2mm",
+         "geometry_refs": {"faces": ["f1"]}, "parameters": {"hole_diameter_mm": 14.4}},
+    ]}
+    source = (
+        "HOLE_DIAMETER = 24.4\n"
+        "BORE_DIAMETER = 14.4\n"
+        "base = Box(50,50,12) - Cylinder(HOLE_DIAMETER/2,12)\n"
+        "base.label = 'base_plate'\n"
+        "part = Cylinder(15,12) - Cylinder(BORE_DIAMETER/2,12)\n"
+        "part.label = 'bushing'\n"
+    )
+    if case == "same_diameter":
+        source = source.replace("24.4", "14.4")
+    if case == "mismatch":
+        source = source.replace("BORE_DIAMETER = 14.4", "").replace("BORE_DIAMETER/2", "7.2")
+    cg._enrich_feature_graph_with_source_params(source, graph)
+    if case == "stale":
+        source = source.replace("14.4", "16.4")
+    if case == "unbound":
+        source = source.replace("BORE_DIAMETER/2", "7.2")
+    if case == "shared":
+        source += "part = part - Cylinder(BORE_DIAMETER/2,12)\n"
+    pkg = project_dir(settings, pid) / "drill.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps(topo))
+        zf.writestr("graph/feature_graph.json", json.dumps(graph))
+        zf.writestr("geometry/source.py", source)
+    project["aieng_file"] = pkg.name
+    save_project(settings, project)
+
+    review = cg.design_review(settings, pid, {})
+    hole = next(f for f in review["findings"] if f["rule"] == "standard_hole_size")
+    assert "14.40mm" in hole["observation"]
+    actions = [a for a in review["actions"] if a["finding_id"] == hole["id"]]
+    if case == "correct":
+        assert actions[0]["parameter_target"]["cad_parameter_name"] == "BORE_DIAMETER"
+        assert hole["parameter_target"]["current_value"] == 14.4
+    else:
+        assert "parameter_target" not in hole
+        assert not actions
+
+
 def test_design_review_propagates_critique_error(tmp_path: Path) -> None:
     from app import cad_generation as cg
 

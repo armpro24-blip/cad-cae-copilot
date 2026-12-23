@@ -9317,8 +9317,70 @@ def _spatial_findings(geometry_report: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _drill_candidates(
+    finding: dict[str, Any], index: list[dict[str, Any]], features: list[dict[str, Any]],
+    topology: dict[str, Any], source: str,
+) -> list[dict[str, Any]]:
+    """Only offer a unique local diameter tied to the observed inward face and live cut."""
+    holes = [f for f in features if f.get("type") == "mounting_hole" and f.get("name") == finding["feature"]]
+    if len(holes) != 1:
+        return []
+    hole = holes[0]
+    params = hole.get("parameters") or {}
+    diameter = params.get("hole_diameter_mm", params.get("diameter_mm"))
+    faces = (hole.get("geometry_refs") or {}).get("faces") or []
+    if len(faces) != 1 or not isinstance(diameter, (int, float)):
+        return []
+    # Critique and review read the package separately. Reject a changed measurement.
+    if not finding["observation"].startswith(f"{hole['name']}: hole diameter {diameter:.2f}mm "):
+        return []
+    walls = [e for e in topology.get("entities", []) if e.get("id") == faces[0]]
+    if (len(walls) != 1 or walls[0].get("cylinder_facing") != "inward"
+            or walls[0].get("radius") != diameter / 2):
+        return []
+    candidates = [p for p in index if p["current_value"] == diameter and "diameter" in p["search_tokens"]]
+    if len(candidates) != 1 or candidates[0]["scope"] != "local":
+        return []
+    entry = candidates[0]
+    owners = [f for f in features if f.get("type") == "named_part" and f.get("id") == entry["feature_id"]]
+    if len(owners) != 1:
+        return []
+    refs = owners[0].get("geometry_refs") or {}
+    if not refs.get("body") or refs["body"] != walls[0].get("body_id") or faces[0] not in refs.get("faces", []):
+        return []
+
+    # A same-valued constant on the right part can still control another dimension.
+    # PIRA: recognize direct cylinder cuts only; more complex builds need provenance.
+    name = entry["cad_parameter_name"]
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    # One definition and one use: shared or reassigned dimensions are advisory.
+    if sum(isinstance(n, ast.Name) and n.id == name for n in ast.walk(tree)) != 2:
+        return []
+    current = None
+    cut_part = None
+    for node in tree.body:
+        match node:
+            case ast.Assign(targets=[ast.Name(id=constant)], value=ast.Constant(value=value)) if constant == name:
+                current = value
+            case ast.Assign(targets=[ast.Name(id=part)], value=ast.BinOp(
+                op=ast.Sub(), right=ast.Call(func=ast.Name(id="Cylinder"), args=[
+                    ast.BinOp(left=ast.Name(id=constant), op=ast.Div(), right=ast.Constant(value=2)), *_
+                ])
+            )) if constant == name and current == diameter:
+                cut_part = part
+            case ast.Assign(targets=[ast.Attribute(value=ast.Name(id=var), attr="label")],
+                            value=ast.Constant(value=label)) if var == cut_part and label == entry["feature_name"]:
+                return candidates
+    return []
+
+
 def _bind_finding_to_parameter(
-    finding: dict[str, Any], index: list[dict[str, Any]] | None
+    finding: dict[str, Any], index: list[dict[str, Any]] | None,
+    *, features: list[dict[str, Any]] | None = None, topology: dict[str, Any] | None = None,
+    source: str | None = None,
 ) -> dict[str, Any] | None:
     """Resolve the concrete editable parameter a finding points at, or None.
 
@@ -9328,6 +9390,10 @@ def _bind_finding_to_parameter(
     """
     from .agent_autopilot.parameter_binding import bind_parameter_slots
 
+    if finding.get("rule") == "standard_hole_size":
+        if not (index and features and topology and source):
+            return None
+        index = _drill_candidates(finding, index, features, topology, source)
     keywords = _REVIEW_RULE_KEYWORDS.get(str(finding.get("rule") or ""), "")
     query = f"{finding.get('feature') or ''} {keywords}".strip()
     if not query:
@@ -9387,6 +9453,8 @@ def design_review(
     # Load topology + feature graph once for the structural + parameter signals.
     geometry_report: dict[str, Any] = {}
     feature_graph: dict[str, Any] | None = None
+    topo: dict[str, Any] = {}
+    source_code: str | None = None
     parameter_index: list[dict[str, Any]] | None = None
     try:
         project = get_project(settings, project_id)
@@ -9427,7 +9495,10 @@ def design_review(
     severity_rank = {"high": 0, "medium": 1, "low": 2}
     actions: list[dict[str, Any]] = []
     for finding in findings:
-        target = _bind_finding_to_parameter(finding, parameter_index)
+        target = _bind_finding_to_parameter(
+            finding, parameter_index, features=(feature_graph or {}).get("features"),
+            topology=topo, source=source_code,
+        )
         if target is not None:
             finding["parameter_target"] = target
             if target.get("known") is True:
