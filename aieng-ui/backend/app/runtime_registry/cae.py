@@ -3990,7 +3990,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Parse a CalculiX FRD result file and write computed_metrics.json "
             "(max displacement, max von Mises stress) into a .aieng package. "
-            "Extracts real numerical extrema from per-node field data."
+            "For verified package linear static runs, metrics.load_set_displacements "
+            "gives signed global Ux/Uy/Uz nodal minima/maxima (mm) per LOAD set, not continuous bounds."
         ),
         input_schema=_schema("cae.extract_solver_results"),
     )
@@ -4003,7 +4004,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "shared computed_metrics.json, which holds only the latest extraction) and "
             "reported beside the geometry revision its deck was built for — so a "
             "comparison of two solves of the SAME geometry says so instead of reading "
-            "as 'the edit changed nothing'. Runs no solver and writes nothing."
+            "as 'the edit changed nothing'. Each verified linear static side includes "
+            "load_set_displacements (signed nodal Ux/Uy/Uz extrema per LOAD set in mm). "
+            "Runs no solver and writes nothing."
         ),
         input_schema=_schema("cae.compare_runs"),
         read_only=True,
@@ -4137,7 +4140,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             pass
         if "force_balance" in solver_result:
             findings["force_balance"] = solver_result["force_balance"]
-        cases = (solver_result.get("extracted_metrics") or {}).get("load_cases") or []
+        extracted = solver_result.get("extracted_metrics") or {}
+        if samples := extracted.get("load_set_displacements"):
+            findings["load_set_displacements"] = samples
+        cases = extracted.get("load_cases") or []
         findings["metrics"] = {
             case.get("id"): {
                 name: {"value": m.get("value"), "unit": m.get("unit")}
@@ -4530,6 +4536,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "re-meshes when the mesh is missing or predates the geometry (at the previous size), "
             "solves into a NEW run (the next free run_NNN, never overwriting one), and returns "
             "metrics, mesh accuracy band, acceptance_verdict and change_since_previous_run. "
+            "Verified linear static runs include load_set_displacements: signed global "
+            "Ux/Uy/Uz nodal extrema per LOAD set in mm, not continuous bounds. "
             "Pass task_description only to derive the setup with AI preprocessing (needs an API key)."
         ),
         input_schema=_schema("cae.run_simulation_pipeline"),

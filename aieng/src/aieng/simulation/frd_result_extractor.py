@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +196,7 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
             current_node_id: int | None = None
             complete = False
             duplicate = False
+            malformed = False
 
             while i < len(lines):
                 ln = lines[i]
@@ -208,6 +211,7 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
                     try:
                         current_node_id = int(ln[key_width:block_value_start])
                     except (ValueError, IndexError):
+                        malformed = True
                         i += 1
                         continue
                     duplicate |= current_node_id in node_data
@@ -223,6 +227,10 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
                     if remaining > 0:
                         more = _slice_values(ln, block_value_start, remaining)
                         node_data.setdefault(current_node_id, []).extend(more)
+                elif ln.strip():
+                    # A missing -3 can otherwise splice the next field's rows
+                    # into an apparently complete displacement field.
+                    malformed = True
 
                 i += 1
 
@@ -243,6 +251,8 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
                     }
                 )
                 field_occurrence[field_name] = occurrence + 1
+                if not complete or duplicate or malformed:
+                    datasets[-1]["invalid_block"] = True
 
         else:
             i += 1
@@ -532,6 +542,113 @@ def _eigen_load_case(kind: str, values: list[float]) -> dict[str, Any]:
     }
 
 
+def _generated_static(deck: str, text: str, run_id: str) -> bool:
+    # ccx echoes the generated heading. Check both run and generation,
+    # since regenerating an input under the same id can leave an old FRD.
+    _, title, stamp, _ = deck.split("\n", 3)
+    headings = [s[6:].rstrip() for s in text[:512].splitlines() if s.startswith("    1U")]
+    if not (title.endswith(" run_id=" + run_id) and stamp.startswith("Generated at: ")
+            and headings[:2] == [title, stamp]):
+        return False
+    cards = [s.strip().upper().replace(" ", "") for s in deck.splitlines()
+             if s.strip().startswith("*") and not s.strip().startswith("**")]
+    keywords = [card.split(",")[0] for card in cards]
+    allowed = {
+        "*HEADING", "*NODE", "*ELEMENT", "*SOLIDSECTION", "*NSET", "*ELSET",
+        "*MATERIAL", "*ELASTIC", "*DENSITY", "*BOUNDARY", "*EQUATION",
+        "*STEP", "*STATIC", "*CLOAD", "*DLOAD", "*NODEFILE", "*ELFILE",
+        "*NODEPRINT", "*ELPRINT", "*ENDSTEP",
+    }
+    return (
+        set(keywords) <= allowed
+        and [k for k in keywords if k in {"*STEP", "*STATIC", "*ENDSTEP"}]
+        == ["*STEP", "*STATIC", "*ENDSTEP"]
+        and "*STATIC" in cards and cards[-1] == "*ENDSTEP"
+        and re.fullmatch(r"\*STEP(?:,NAME=[^,]+)?", cards[keywords.index("*STEP")]) is not None
+    )
+
+
+def _load_set_displacements(
+    package: Path, run_id: str, frd_path: Path, text: str, datasets: list[dict],
+) -> dict:
+    """Only measure generated runs whose own deck, record and full field agree."""
+    from .field_region_extractor import _extract_node_coords_from_frd
+    from .surface_loads import parse_mesh
+
+    prefix = f"simulation/runs/{run_id}/"
+    inp = prefix + "solver_input.inp"
+    frd = prefix + "outputs/result.frd"
+    try:
+        with zipfile.ZipFile(package) as zf:
+            names = zf.namelist()
+            if len(names) != len(set(names)):
+                return {}
+            units = json.loads(zf.read("manifest.json"))["units"]
+            run = json.loads(zf.read(prefix + "solver_run.json"))
+            provenance = json.loads(zf.read(prefix + "deck_provenance.json"))
+            if not (
+                units["length"] == "mm"
+                and run["run_id"] == provenance["run_id"] == run_id
+                and run["solver"] == "CalculiX" and run["analysis_type"] == "static"
+                and run["state"] == "completed" and run["solved"] is True
+                and run["return_code"] == 0 and run.get("converged") is not False
+                and not run.get("errors")
+                and datetime.fromisoformat(provenance["generated_at_utc"])
+                <= datetime.fromisoformat(run["started_at"])
+                and provenance["solver_input"] == inp and run["input_files"] == [inp]
+                and isinstance(run["output_files"], list) and frd in run["output_files"]
+                and zf.read(frd).decode() == text
+            ):
+                return {}
+            deck = zf.read(inp).decode()
+
+        if not _generated_static(deck, text, run_id):
+            return {}
+        fields = [d for d in datasets if d["field_name"] == "DISP"]
+        if (len(fields) != 1 or fields[0]["components"][:3] != ["D1", "D2", "D3"]
+                or not text.rstrip().endswith("9999")
+                or any(d.get("invalid_block") or not d["step"]
+                       or d["step"]["analysis_code"] != 0
+                       or d["step"]["step_number"] != 1 or d["step"]["value"] != 1
+                       for d in datasets)):
+            return {}
+        nodes, _, sets = parse_mesh(deck, strict_nsets=True)
+        coords = _extract_node_coords_from_frd(frd_path)
+        values = fields[0]["node_data"]
+        if (nodes.keys() != coords.keys() or nodes.keys() != values.keys()
+                or any(not math.isclose(x, y, rel_tol=6e-6, abs_tol=1e-9)
+                       for i in nodes for x, y in zip(nodes[i], coords[i]))
+                or any(len(v) < 3 or not all(map(math.isfinite, v[:3])) for v in values.values())):
+            return {}
+
+        regions = {}
+        for name, targets in provenance["setup_nsets"].items():
+            if not name.startswith("LOAD_"):
+                continue
+            ids = sorted(set(sets[name]))
+            if not ids or not isinstance(targets, list) or not targets or not all(
+                isinstance(t, str) and t for t in targets
+            ):
+                return {}
+            region = {"node_count": len(ids), "targets": targets}
+            for axis, component in enumerate(("Ux", "Uy", "Uz")):
+                samples = {i: values[i][axis] for i in ids}
+                region[component] = {
+                    op: {"value": samples[node], "node": node}
+                    for op, node in (("min", min(samples, key=samples.get)),
+                                     ("max", max(samples, key=samples.get)))
+                }
+            regions[name] = region
+        if regions:
+            return {"run_id": run_id, "unit": "mm", "frame": "global",
+                    "scope": "signed nodal samples only, not continuous bounds",
+                    "sets": regions}
+    except (KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile):
+        # Optional evidence must not prevent legacy/global extraction.
+        return {}
+    return {}
+
+
 def extract_computed_metrics(
     frd_path: Path,
     *,
@@ -542,6 +659,7 @@ def extract_computed_metrics(
     run_id: str | None = None,
     analysis_type: str | None = None,
     static_deck: str | None = None,
+    run_package: Path | None = None,
 ) -> dict[str, Any]:
     """Extract scalar extrema from a CalculiX FRD file.
 
@@ -567,12 +685,14 @@ def extract_computed_metrics(
             package can still say which run supports which number.
         analysis_type: The analysis the run performed, when known (e.g. from
             ``solver_run.json``). Needed to recognise buckling modes.
+        run_package: Verify signed LOAD-set samples against this run's artifacts.
 
     Returns:
         Dict with ``schema_version``, ``metrics_source``, ``load_cases``,
         and ``warnings``.
     """
-    datasets = _parse_frd_text(_read_frd_text(frd_path))
+    text = _read_frd_text(frd_path)
+    datasets = _parse_frd_text(text)
     groups = _step_groups(datasets) or [{"step": None, "fields": {}}]
 
     warnings: list[str] = []
@@ -641,6 +761,10 @@ def extract_computed_metrics(
     if run_id:
         metrics_source["run_id"] = run_id
     evidence = {}
+    if run_package and run_id and analysis_type == "static" and software == "CalculiX":
+        samples = _load_set_displacements(run_package, run_id, frd_path, text, datasets)
+        if samples:
+            evidence["load_set_displacements"] = samples
     if static_deck is not None or analysis_type == "static":
         from .force_balance import force_balance
 
@@ -738,6 +862,7 @@ def write_computed_metrics_package(
     metrics = extract_computed_metrics(
         frd_path, static_deck=static_deck, load_case_id=load_case_id, software=software,
         source_files=source_files, run_id=run_id, analysis_type=analysis_type,
+        run_package=package_path if static_deck else None,
     )
     if analysis_type is None and "force_balance" not in metrics:
         metrics["force_balance"] = {"status": "unknown", "reason": "No matching static run"}
