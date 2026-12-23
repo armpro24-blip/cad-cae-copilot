@@ -63,6 +63,14 @@ describe("useModelHistory", () => {
   });
 });
 
+it("shows the backend's own words for a refusal it does not know", async () => {
+  vi.mocked(api.undo).mockResolvedValue({ status: "error", code: "wrong_direction", message: "Operation not available." });
+  const setNotice = vi.fn();
+  const hook = renderHook(() => useModelHistory({ revision: at("r2"), setNotice, refresh: async () => undefined }));
+  await act(() => hook.result.current.step(true));
+  expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({ title: "Redo failed", detail: "Operation not available." }));
+});
+
 describe("useSharedSelection", () => {
   const hole: PickedFace = { pointer: "@face:face_009", label: "face_009", surface_type: "cylinder", roles: [], detail: "cylinder" };
   type Props = Parameters<typeof useSharedSelection>[0];
@@ -94,11 +102,12 @@ describe("useSharedSelection", () => {
     expect(api.putSelection).not.toHaveBeenCalled();
   });
 
-  it("does not claim the agent sees a selection that could not be stored", async () => {
+  it("clears the agent's copy when a selection could not be stored, and does not claim it is seen", async () => {
     vi.mocked(api.putSelection).mockRejectedValue(new Error("404"));
     const hook = mount({});
-    await waitFor(() => expect(api.putSelection).toHaveBeenCalled());
+    await waitFor(() => expect(api.putSelection).toHaveBeenLastCalledWith("p1", expect.objectContaining({ items: [] }), expect.anything()));
     await act(async () => undefined);
     expect(hook.result.current).toBe(false);
+    expect(api.putSelection).toHaveBeenCalledTimes(2);
   });
 });
