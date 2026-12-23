@@ -496,6 +496,8 @@ it("offers undo only when the backend can do it, and explains the change that fo
   const post = vi.spyOn(api, "undo").mockResolvedValue({ status: "ok" });
   fireEvent.click(undo);
   await waitFor(() => expect(post).toHaveBeenCalledWith("p1", "r2", false));
+  // Keys are ignored until the first step has finished.
+  await waitFor(() => expect(undo).toHaveProperty("disabled", false));
   fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });
