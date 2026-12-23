@@ -514,3 +514,215 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         "reason": f"{matched_word}{scope_note}: " + describe_face(best, body_names) + note,
         "candidates": [],
     }
+
+
+# ── Loads and supports in engineering words ───────────────────────────────────
+
+#: Standard gravity in the deck's mm-tonne-s units (exact by definition, CGPM 1901).
+STANDARD_GRAVITY_MM_S2 = 9806.65
+
+_LOAD_KIND_WORDS = {
+    "force": "force", "力": "force",
+    "pressure": "pressure", "压力": "pressure", "压强": "pressure",
+    "gravity": "gravity", "self_weight": "gravity", "acceleration": "gravity",
+    "重力": "gravity", "自重": "gravity", "加速度": "gravity",
+    "torque": "torque", "moment": "torque", "扭矩": "torque", "力矩": "torque",
+    "remote_force": "remote_force", "远程力": "remote_force",
+    "bearing": "bearing", "bearing_load": "bearing", "轴承载荷": "bearing", "轴承力": "bearing",
+}
+#: The key that states each load's size; `point_mm` is the other telling key.
+_LOAD_SIZE_KEYS = {
+    "force": "force_n", "remote_force": "force_n", "bearing": "force_n",
+    "torque": "torque_n_m", "pressure": "pressure_mpa", "gravity": "acceleration_g",
+}
+_LOAD_UNITS = {"force_n": "N", "torque_n_m": "N·m", "pressure_mpa": "MPa", "acceleration_g": "g"}
+_SUPPORT_WORDS = {
+    "fixed": "fixed", "clamped": "fixed", "固定": "fixed",
+    "sliding": "sliding", "slide": "sliding", "roller": "sliding", "滑动": "sliding",
+    "symmetry": "symmetry", "symmetric": "symmetry", "对称": "symmetry",
+    "hinge": "hinge", "hinged": "hinge", "pinned": "hinge", "铰链": "hinge", "铰接": "hinge",
+}
+
+
+class SetupSpecError(ValueError):
+    """A load or support stated incompletely; `code` is the tool's refusal code."""
+
+    def __init__(self, code: str, message: str, candidates: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.candidates = candidates or []
+
+    def refusal(self) -> dict[str, Any]:
+        """The tool response: a question when there is something to choose from."""
+        return {"status": "needs_user_input" if self.candidates or self.code.endswith("_surface") else "error",
+                "code": self.code, "message": str(self), "candidates": self.candidates}
+
+
+def _word(value: Any, words: dict[str, str], what: str) -> str:
+    kind = words.get(str(value).strip().lower().replace(" ", "_").replace("-", "_"))
+    if kind is None:
+        raise SetupSpecError(
+            "unsupported_type",
+            f"{what} {value!r} is not supported. Use one of: {', '.join(dict.fromkeys(words.values()))}.",
+        )
+    return kind
+
+
+def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
+    """One authored load as ``{kind, at, size, direction, point}``.
+
+    ``type`` may be left out: the keys used say which load it is. ``size`` is in
+    the authored unit (N, N·m, MPa or g) and ``direction`` a unit vector.
+    """
+    if spec.get("type"):
+        kind = _word(spec["type"], _LOAD_KIND_WORDS, f"{label}.type")
+    else:
+        kind = next(
+            (k for key, k in (("torque_n_m", "torque"), ("pressure_mpa", "pressure"),
+                              ("acceleration_g", "gravity"), ("point_mm", "remote_force"))
+             if key in spec), "force")
+    size_key = _LOAD_SIZE_KEYS[kind]
+    foreign = {*_LOAD_SIZE_KEYS.values(), "point_mm"} - {size_key}
+    if kind == "remote_force":
+        foreign.discard("point_mm")
+    if kind == "gravity":
+        foreign.add("at")
+    if kind == "pressure":
+        foreign.add("direction")
+    if extra := sorted(foreign & spec.keys()):
+        raise SetupSpecError(
+            "bad_load", f"{label} is a {kind} load, which takes no {', '.join(extra)}."
+            + (" Gravity acts on the whole part." if "at" in extra else "")
+            + (" Pressure acts normal to the face; positive pushes into it." if "direction" in extra else "")
+            + " State each load as its own entry.")
+    raw = spec.get(size_key, 1.0 if kind == "gravity" else None)
+    try:
+        size = float("nan") if isinstance(raw, bool) else float(raw)
+    except (TypeError, ValueError):
+        size = float("nan")
+    if not math.isfinite(size):
+        raise SetupSpecError("missing_force", {
+            "force_n": f"{label}.force_n must be the TOTAL force in newtons (e.g. 500). Other loads: "
+                       "torque_n_m, pressure_mpa, or type \"gravity\".",
+            "torque_n_m": f"{label}.torque_n_m must be the total torque in N·m (e.g. 25).",
+            "pressure_mpa": f"{label}.pressure_mpa must be a pressure in MPa (e.g. 0.5).",
+            "acceleration_g": f"{label}.acceleration_g must be a multiple of 9.80665 m/s² (e.g. 1).",
+        }[size_key])
+    if size == 0.0:
+        raise SetupSpecError(
+            "zero_force",
+            f"{label}.{size_key} is 0 {_LOAD_UNITS[size_key]} — that would solve an unloaded model and report zero stress. "
+            "Give the real total.")
+    if kind == "torque" and "direction" not in spec:
+        raise SetupSpecError(
+            "bad_direction", f"{label}.direction must give the axis the torque turns about "
+            "(right-hand rule), e.g. \"+X\".")
+    direction = None
+    if kind != "pressure":
+        direction = normalize_direction(spec.get("direction", [0, 0, -1]))
+        length = math.hypot(*direction) if direction else 0.0
+        if not math.isfinite(length) or length == 0.0:
+            raise SetupSpecError(
+                "bad_direction", f"{label}.direction must be a nonzero vector like [0, 0, -1] or a "
+                "word like \"-Z\" / \"down\" / \"向下\".")
+        direction = [c / length for c in direction]
+    point = None
+    if kind == "remote_force":
+        try:
+            point = [float(c) for c in spec["point_mm"]]
+        except (KeyError, TypeError, ValueError):
+            point = []
+        if len(point) != 3 or not all(map(math.isfinite, point)):
+            raise SetupSpecError(
+                "bad_point", f"{label}.point_mm must be where the force acts, as [x, y, z] in the "
+                "model's coordinates (mm).")
+    return {"kind": kind, "at": spec.get("at"), "size": size, "direction": direction, "point": point}
+
+
+def parse_supports(fix: Any) -> list[dict[str, Any]]:
+    """`fix` as ``[{at, type}]``; plain words (or a list of them) are one fixed support."""
+    items = fix if isinstance(fix, list) else [fix]
+    if not any(isinstance(item, dict) for item in items):
+        return [{"at": fix, "type": "fixed"}]
+    supports = []
+    for item in items:
+        item = item if isinstance(item, dict) else {"at": item}
+        if item.get("at") in (None, "", []) or item.keys() - {"at", "type"}:
+            raise SetupSpecError(
+                "bad_support", "Each support is {at, type}: where it is, in words or @face: pointers, "
+                "and fixed, sliding, symmetry or hinge.")
+        supports.append({"at": item["at"],
+                         "type": _word(item.get("type") or "fixed", _SUPPORT_WORDS, "Support type")})
+    return supports
+
+
+#: Which surfaces can carry each support or load; anything else is not that thing.
+_NEEDS_SURFACE = {
+    "sliding": ("plane", "cylinder"), "symmetry": ("plane",),
+    "hinge": ("cylinder",), "bearing": ("cylinder",),
+}
+
+
+def check_surfaces(topology: dict[str, Any], kind: str, face_ids: list[str]) -> None:
+    """Refuse a support or load on a surface that cannot carry it, naming those that can."""
+    needed = _NEEDS_SURFACE.get(kind)
+    if not needed:
+        return
+    faces = {str(f["id"]): f for f in _faces(topology)}
+    wrong = [f for f in face_ids if not _surface_fields(faces[f]) or faces[f].get("surface_type") not in needed]
+    if wrong:
+        names = _body_names(topology)
+        raise SetupSpecError(
+            f"{kind}_surface",
+            f"A {kind} {'load' if kind == 'bearing' else 'support'} needs a {' or '.join(needed)} face, "
+            "but the words picked: " + "; ".join(describe_face(faces[f], names) for f in wrong) + ".",
+            [describe_face(f, names) for f in faces.values()
+             if f.get("surface_type") in needed and _surface_fields(f)][:12])
+
+
+def _surface_fields(face: dict[str, Any]) -> dict[str, Any] | None:
+    keys = {"plane": ("normal",), "cylinder": ("axis", "axis_point")}.get(str(face.get("surface_type")), ())
+    return {k: face[k] for k in keys} if keys and all(face.get(k) for k in keys) else None
+
+
+def follow_surface(bc: dict[str, Any], face: dict[str, Any]) -> None:
+    """Point a sliding, symmetry or hinge support along `face` as it is now."""
+    from aieng.simulation.support_constraints import fixed_axis
+
+    surface = _surface_fields(face)
+    if surface is None:
+        return
+    axis = fixed_axis(surface)
+    bc.update(surface=surface, dof_start=axis, dof_end=axis, value=0)
+
+
+def describe_load(load: dict[str, Any]) -> str | None:
+    """Size and direction of a stored load that is not a plain force, else None."""
+    kind = str(load.get("type"))
+    if kind not in _LOAD_SIZE_KEYS or kind == "force":
+        return None
+    try:
+        along = "[" + ", ".join(f"{float(c):.2f}" for c in load.get("direction") or []) + "]"
+        if kind == "gravity":
+            return (f"gravity {load['acceleration_mm_s2'] / STANDARD_GRAVITY_MM_S2:g} g along {along} "
+                    "on the whole part")
+        if kind == "torque":
+            return f"torque {load['torque_n_m']:g} N·m about {along} (right-hand rule)"
+        if kind == "pressure":
+            return f"pressure {load['pressure_mpa']:g} MPa normal to the face (+ = into it)"
+        if kind == "bearing":
+            return f"bearing load {load['total_force_n']:g} N along {along}"
+        point = ", ".join(f"{float(c):g}" for c in load["point_mm"])
+        return f"remote force {load['total_force_n']:g} N along {along} at point ({point}) mm"
+    except (KeyError, TypeError, ValueError):
+        return f"{kind} (magnitude not recorded)"
+
+
+def load_specs(load: Any) -> list[dict[str, Any]]:
+    """`load` as a list of objects: one, or several acting together in one load case."""
+    if load in (None, {}):
+        return []
+    specs = load if isinstance(load, list) else [load]
+    if not specs or not all(isinstance(spec, dict) and spec for spec in specs):
+        raise SetupSpecError("bad_load", "load must be an object {at, force_n, direction} or a list of them.")
+    return specs

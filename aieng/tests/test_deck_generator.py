@@ -838,12 +838,12 @@ def test_incomplete_elastic_refuses_before_writing(tmp_path: Path, elastic, sour
 
 @pytest.mark.parametrize("source", ["setup", "parsed"])
 def test_unsupported_load_is_refused_beside_a_real_force(tmp_path: Path, source) -> None:
-    """Gravity used to be written as a 0 N force, unmentioned when another load was present."""
+    """An unknown type used to be written as a 0 N force, unmentioned beside another load."""
     from aieng.simulation.deck_generator import _normalize_parsed_loads, _resolve_loads
 
     force = {"id": "f", "type": "force", "value_n": 100.0, "direction": [0, 0, -1],
              "target": "TOP", "target_feature": "top"}
-    gravity = {**force, "id": "g", "type": "gravity", "value_n": None}
+    preload = {**force, "id": "g", "type": "bolt_preload", "value_n": None}
     mapping = {"mappings": [{"cae_entity": "TOP", "maps_to": {"feature_id": "top"}}]}
     def resolve(loads):
         if source == "setup":
@@ -851,5 +851,5 @@ def test_unsupported_load_is_refused_beside_a_real_force(tmp_path: Path, source)
         return _normalize_parsed_loads(loads)
 
     assert [(x["dof"], x["value"]) for x in resolve([force])] == [(3, -100.0)]
-    with pytest.raises(MissingSetupError, match="'g' has type 'gravity'.*force, pressure, heat_flux"):
-        resolve([force, gravity])
+    with pytest.raises(MissingSetupError, match="'g' has type 'bolt_preload'.*force, pressure, heat_flux"):
+        resolve([force, preload])

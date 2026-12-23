@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.simulation.cae_mapping_writer import mapping_target_id
+from aieng.simulation.surface_loads import BODY_AND_RESULTANT_LOADS, WHOLE_PART
 
 SETUP_YAML_PATH = "simulation/setup.yaml"
 SETUP_JSON_PATHS = ("simulation/setup.json", "cae/setup.json")
@@ -261,7 +262,7 @@ def synthesize_setup_from_parsed(zf: zipfile.ZipFile) -> dict[str, Any] | None:
             entry = {"target_feature": feature_id, "type": bc.get("type", "fixed")}
             # A roller/symmetry BC is its DOF range; dropping it made every BC
             # read as an all-DOF clamp (or, in the legacy deck, vanish).
-            for key in ("dof_start", "dof_end", "value"):
+            for key in ("dof_start", "dof_end", "value", "surface"):
                 if key in bc:
                     entry[key] = bc[key]
             boundary_conditions.append(entry)
@@ -270,8 +271,18 @@ def synthesize_setup_from_parsed(zf: zipfile.ZipFile) -> dict[str, Any] | None:
     for load in _read_json(zf, PARSED_LOADS_PATH).get("loads") or []:
         if not isinstance(load, dict):
             continue
-        feature_id = target_feature(load)
+        # Gravity acts on the whole part, so it has no face to resolve.
+        feature_id = WHOLE_PART if load.get("type") == "gravity" else target_feature(load)
         if not feature_id:
+            continue
+        if load.get("type") in BODY_AND_RESULTANT_LOADS:
+            # `value_n` 0 for the same reason as a pressure, just below.
+            loads.append({
+                **{k: load[k] for k in (
+                    "type", "direction", "acceleration_mm_s2", "torque_n_m",
+                    "total_force_n", "point_mm", "load_group") if k in load},
+                "target_feature": feature_id, "value_n": 0.0,
+            })
             continue
         if str(load.get("type") or "").lower() == "pressure":
             # A pressure has no force magnitude; reading it through `value_n`

@@ -1734,6 +1734,8 @@ export type CaeSetupOverlayLoad = {
   value_n?: number | null;
   direction?: number[] | null;
   magnitude_n?: number | null;
+  /** Kind and size in the load's own unit, e.g. "torque 25 N·m". */
+  label?: string;
 };
 
 export type CaeSetupOverlayConstraint = {

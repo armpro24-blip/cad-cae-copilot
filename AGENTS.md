@@ -180,20 +180,21 @@ writing your own gmsh + CalculiX script.
    `largest flat face`, `bolt holes`, any of them scoped to a part
    (`"rib_main top"`), `outermost top` / `largest top` when those two faces
    differ, or `@face:` ids. Read the echo (face, area, normal, part)
-   to confirm it bound what you meant. Ambiguous words return
-   `needs_user_input` with `candidates`: choose one, never guess. `load` may be
-   a list of forces acting together (axial + lateral on a column); forces on
-   the same faces are summed into their resultant (after an edit it moves
-   only if every phrase that contributed still picks the same faces).
-   Another load case is
-   another setup and run. Mixed materials: `set_part_material` first;
-   `material` covers the other parts. For anything else (thermal BCs, DOF ranges) use
+   to confirm what it bound. Ambiguous words return
+   `needs_user_input` with `candidates`: choose, never guess. A `load` list
+   acts together; another load case is another setup and run. Other loads:
+   `{at, torque_n_m, direction}` (the axis), `{at, pressure_mpa}`,
+   `{at, force_n, direction, point_mm}` (acts off the part),
+   `{type: "bearing", at, force_n, direction}`, `{type: "gravity"}`
+   (`acceleration_g`, `direction`). `fix` words are fully fixed; else
+   `{at, type}`: `sliding`, `symmetry`, `hinge`. Mixed materials:
+   `set_part_material` first. For thermal BCs or DOF ranges use
    `cae.apply_setup_patch`. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.
 2. `cae.run_simulation_pipeline {project_id, mesh_size_mm}` (approval) meshes
-   (quadratic C3D10; with no size given it scales to the part, about 60,000
-   elements and never below 2.5 mm, and `mesh.size_basis` says why), writes the deck, solves into the next free `run_NNN` and
-   returns `metrics`, `mesh.accuracy_band`, `acceptance_verdict` (when criteria
+   (quadratic C3D10; with no size given, about 60,000 elements and never below
+   2.5 mm; `mesh.size_basis` says why), writes the deck, solves into the next
+   free `run_NNN` and returns `metrics`, `mesh.accuracy_band`, `acceptance_verdict` (when criteria
    are recorded) and `change_since_previous_run`. It never overwrites a run.
 3. After any geometry change (`cad.edit_parameter`, a rebuild, a part edit),
    call it again — `{project_id}` is enough. It re-meshes at the previous size
@@ -219,7 +220,7 @@ Stresses are compared peak to peak: check `peak_location` from
 
 **Analysis types** (`analysis_type` via `cae.apply_setup_patch`): `static`,
 `modal`, `buckling`, `thermal`, `thermal_structural`. Nothing else exists:
-no fatigue or durability, transient, nonlinear contact, bolt preload, gravity, or loads
+no fatigue or durability, transient, nonlinear contact, bolt preload, or loads
 and restraints on edges or points. Say so instead of substituting another
 analysis — a yield-based sizing sweep is not a fatigue answer.
 
@@ -1303,8 +1304,29 @@ other change of count (it used to bind every entry to that face). A setup
 written before these fields existed has no recorded total and is used as
 written; re-run `cae.setup_static` to give it one.
 
-**Load types** are `force`, `pressure` and `heat_flux`; any other is refused by name
-(gravity used to be written as a 0 N force).
+Forces on the same faces are summed into their resultant; after an edit it moves
+only if every phrase that contributed still picks the same faces.
+
+**Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
+`remote_force` and `bearing`; any other is refused by name.
+
+| Load | Written as | Holds because |
+|---|---|---|
+| `gravity` | `*DLOAD, EALL, GRAV` | needs every material's density, else refused |
+| `torque`, `remote_force` | `*CLOAD` from the traction `a + b × r` over the faces | same resultant as a distributing coupling (RBE3); the faces are not stiffened, and several faces act as one group |
+| `bearing` | `*CLOAD` from a cosine pressure on the pushed side | a direction the surface cannot carry by pressure (e.g. axial) is refused |
+
+`point_mm` is fixed in space: it does not move when an edit moves the face.
+
+**Supports** are `fixed`, `sliding`, `symmetry` and `hinge`. A held direction that
+is a coordinate axis is a plain `*BOUNDARY` DOF; any other (a slanted plane, a
+cylinder's radius) is an `*EQUATION` per node, taken from the CAD surface as it is
+when the deck is written, so it follows an edit. `*TRANSFORM` is not used: it would
+also rotate every `*CLOAD` on the same nodes. When such a support is present, a
+part that can still move as a rigid body is refused and the free motion named.
+Topology optimization refuses these supports and every load that is not a force.
+`tests/test_everyday_loads_and_supports.py` checks each against beam or shaft
+theory with real CalculiX.
 
 **A material per part.** `set_part_material` records the material on the named part
 and it survives rebuilds. `cae.setup_static` copies it into

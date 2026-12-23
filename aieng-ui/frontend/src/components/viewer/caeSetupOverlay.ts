@@ -90,8 +90,9 @@ function createLoadArrow(
     group.add(arrow);
   }
 
-  if (magnitude > 0) {
-    const label = createLabelSprite(`${magnitude.toPrecision(3)} N`);
+  const text = load.label ?? (magnitude > 0 ? `${magnitude.toPrecision(3)} N` : null);
+  if (text) {
+    const label = createLabelSprite(text);
     label.position.copy(origin);
     group.add(label);
   }

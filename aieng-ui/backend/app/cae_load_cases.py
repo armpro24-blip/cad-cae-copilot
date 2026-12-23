@@ -31,6 +31,8 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+from .cae_setup_intent import load_specs, parse_load, parse_supports
+
 __all__ = [
     "LOAD_CASES_FILENAME",
     "normalize_load_case",
@@ -74,27 +76,12 @@ def normalize_load_case(payload: dict[str, Any]) -> dict[str, Any]:
             "\"base_plate bottom\", or an @face: pointer"
         )
 
-    load = payload.get("load")
-    normalized_load: dict[str, Any] | None = None
-    if load not in (None, {}):
-        if not isinstance(load, dict):
-            raise ValueError("`load` must be an object: {at, force_n, direction}")
-        if load.get("at") in (None, "", []):
+    # Same rules as `cae.setup_static`, checked now rather than when it is applied.
+    parse_supports(fix)
+    loads = load_specs(payload.get("load"))
+    for spec in loads:
+        if parse_load(spec)["kind"] != "gravity" and spec.get("at") in (None, "", []):
             raise ValueError("state where the load acts (`load.at`)")
-        try:
-            force_n = float(load.get("force_n"))
-        except (TypeError, ValueError):
-            raise ValueError("`load.force_n` must be the TOTAL force in newtons (e.g. 500)") from None
-        if force_n == 0.0:
-            raise ValueError(
-                "`load.force_n` is 0 N — a requirement that loads nothing cannot be met or "
-                "missed; state the real force"
-            )
-        normalized_load = {
-            "at": load["at"],
-            "force_n": force_n,
-            "direction": load.get("direction", [0, 0, -1]),
-        }
 
     acceptance_in = payload.get("acceptance") or {}
     if not isinstance(acceptance_in, dict):
@@ -119,8 +106,8 @@ def normalize_load_case(payload: dict[str, Any]) -> dict[str, Any]:
         "acceptance": acceptance,
         "authored_at": _now(),
     }
-    if normalized_load is not None:
-        case["load"] = normalized_load
+    if loads:
+        case["load"] = payload["load"]
     if payload.get("description"):
         case["description"] = str(payload["description"])
     if payload.get("mesh_size_mm"):

@@ -71,6 +71,57 @@ _CNC_ACCESS = {
 }
 
 
+_FACE_WORDS = {"type": ["string", "array"], "items": {"type": "string"}}
+_SUPPORT_PROPERTIES = {
+    "at": {**_FACE_WORDS, "description": "Where, in the same words."},
+    "type": {
+        "type": "string", "enum": ["fixed", "sliding", "symmetry", "hinge"],
+        "description": (
+            "sliding: free to move along the face, held normal to it (on a cylinder: free to turn and "
+            "slide along the axis). symmetry: cut plane of a half model; give the load that acts on the "
+            "modelled half. hinge: a bore on a pin, free to turn, held radially and along the axis."
+        ),
+    },
+}
+#: One load; the keys used say which kind it is.
+_LOAD_PROPERTIES = {
+    "at": {**_FACE_WORDS, "description": "Same vocabulary as `fix`. Not used by gravity."},
+    "force_n": {
+        "type": "number",
+        "description": (
+            "TOTAL force in newtons across the named face(s) — not per node. "
+            "0 is refused: it would solve an unloaded model."
+        ),
+    },
+    "direction": {
+        "description": (
+            "Vector like [0, 0, -1], or a word: \"-Z\" / \"down\" / \"向下\". Defaults to -Z. "
+            "For torque: the axis it turns about (right-hand rule), required."
+        ),
+    },
+    "type": {
+        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "bearing"],
+        "description": (
+            "Needed for gravity and bearing; otherwise the keys tell. bearing: a pin or shaft pressing "
+            "force_n onto a cylindrical face, on the side it pushes against. gravity: self-weight of the "
+            "whole part, or any steady acceleration."
+        ),
+    },
+    "torque_n_m": {"type": "number", "description": "Total torque in N·m on the face(s)."},
+    "pressure_mpa": {"type": "number", "description": "Normal pressure; positive pushes into the face."},
+    "point_mm": {
+        "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+        "description": "With force_n: the force acts at this point (model coordinates) and reaches the "
+                       "face(s) as force plus moment. The point does not follow later edits.",
+    },
+    "acceleration_g": {
+        "type": "number",
+        "description": "Gravity in multiples of 9.80665 m/s² (default 1). direction is the way the part is "
+                       "pulled, which is opposite to the way a machine accelerates it.",
+    },
+}
+
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # ── agent onboarding ──────────────────────────────────────────────────────
     "aieng.list_projects": {
@@ -1900,19 +1951,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": "Library material name (e.g. \"Al6061-T6\") or explicit properties.",
             },
             "fix": {
-                "type": ["string", "array"],
-                "items": {"type": "string"},
+                "type": ["string", "array", "object"],
+                "items": {"type": ["string", "object"]},
                 "description": "Where the part is held — same vocabulary as cae.setup_static.",
             },
             "load": {
-                "type": "object",
-                "description": "What it carries. Omit for an unloaded analysis type.",
-                "properties": {
-                    "at": {"type": ["string", "array"], "items": {"type": "string"}},
-                    "force_n": {"type": "number", "description": "TOTAL force in newtons; 0 is refused."},
-                    "direction": {"description": "Vector like [0,0,-1] or a word: \"-Z\" / \"down\" / \"向下\"."},
-                },
-                "required": ["at", "force_n"],
+                "type": ["object", "array"],
+                "description": "What it carries, as in cae.setup_static: one load or a list acting together. Omit for an unloaded analysis type.",
+                "properties": _LOAD_PROPERTIES,
+                "items": {"type": "object"},
+                "minItems": 1,
             },
             "acceptance": {
                 "type": "object",
@@ -1984,10 +2032,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "\"底面\", \"螺栓孔\"), optionally scoped to a part name (\"base_plate bottom\"), "
                     "\"outermost top\" / \"largest top\" when the outermost and the largest "
                     "top-facing faces differ, or an explicit \"@face:face_005\" pointer. A list "
-                    "binds several faces."
+                    "binds several faces. Words alone mean fully fixed; for another support, or several "
+                    "different ones, pass {at, type} or a list of them, e.g. "
+                    "[{at: \"left\", type: \"symmetry\"}, {at: \"bolt holes\", type: \"fixed\"}]."
                 ),
-                "type": ["string", "array"],
-                "items": {"type": "string"},
+                "type": ["string", "array", "object"],
+                "properties": _SUPPORT_PROPERTIES,
+                "items": {"type": ["string", "object"], "properties": _SUPPORT_PROPERTIES},
             },
             "load": {
                 # One force, or a list acting together in this one load case.
@@ -1995,54 +2046,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": (
                     "Where the load acts and how big it is: {at, force_n, direction}, or a LIST of "
                     "them acting together (e.g. axial + lateral on a column). Forces on the same "
-                    "faces are summed into their resultant. Another load case is another setup "
+                    "faces are summed into their resultant. Other loads use other keys: torque "
+                    "{at, torque_n_m, direction}, pressure {at, pressure_mpa}, a force acting away from the "
+                    "part {at, force_n, direction, point_mm}, a pin load {type: \"bearing\", at, force_n, "
+                    "direction}, self-weight {type: \"gravity\"}. Another load case is another setup "
                     "and run. Omit for an unloaded analysis type."
                 ),
-                "properties": {
-                    "at": {
-                        "type": ["string", "array"],
-                        "items": {"type": "string"},
-                        "description": "Same vocabulary as `fix`.",
-                    },
-                    "force_n": {
-                        "type": "number",
-                        "description": (
-                            "TOTAL force in newtons across the named face(s) — not per node. "
-                            "0 is refused: it would solve an unloaded model."
-                        ),
-                    },
-                    "direction": {
-                        "description": (
-                            "Vector like [0, 0, -1], or a word: \"-Z\" / \"down\" / \"向下\". "
-                            "Defaults to -Z."
-                        ),
-                    },
-                },
-                "required": ["at", "force_n"],
-                "items": {
-                    "type": "object",
-                        "properties": {
-                            "at": {
-                                "type": ["string", "array"],
-                                "items": {"type": "string"},
-                                "description": "Same vocabulary as `fix`.",
-                            },
-                            "force_n": {
-                                "type": "number",
-                                "description": (
-                                    "TOTAL force in newtons across the named face(s) — not per node. "
-                                    "0 is refused: it would solve an unloaded model."
-                                ),
-                            },
-                            "direction": {
-                                "description": (
-                                    "Vector like [0, 0, -1], or a word: \"-Z\" / \"down\" / \"向下\". "
-                                    "Defaults to -Z."
-                                ),
-                            },
-                        },
-                    "required": ["at", "force_n"],
-                },
+                "properties": _LOAD_PROPERTIES,
+                "items": {"type": "object", "properties": _LOAD_PROPERTIES},
                 "minItems": 1,
             },
             "analysis_type": {
@@ -2307,7 +2318,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "step_path": {"type": "string", "description": "Absolute path of the .step/.stp file to analyse."},
             "material": {"type": ["string", "object"],
                          "description": "Library material name (e.g. \"Al6061-T6\") or explicit properties, as in cae.setup_static."},
-            "fix": {"type": ["string", "array"],
+            "fix": {"type": ["string", "array", "object"],
                     "description": "Where the part is held, as in cae.setup_static: \"bottom\", \"-X\", \"bolt holes\", an @face: pointer."},
             "load": {"type": ["object", "array"], "items": {"type": "object"}, "minItems": 1,
                      "description": ("Where the load acts and how big it is, as in cae.setup_static: "
