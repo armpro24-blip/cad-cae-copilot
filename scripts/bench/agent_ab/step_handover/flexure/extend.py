@@ -10,10 +10,10 @@ from unittest.mock import patch
 import numpy as np
 
 import run
-from app import cae_recipe, recipe_hotspots, recipe_mesh
+from app import cae_recipe, recipe_deck, recipe_hotspots, recipe_mesh
 from app.recipe_distance import support_distance
 from redesign import build_tapered
-from surface import verified_field
+from surface import NODE_PRINT, verified_field
 
 
 def targets(points, vm):
@@ -85,11 +85,18 @@ def solve(index, local, draft, record, step, topo, tools, distance):
         copyfile(dat, f"{index}.dat")
         return run.measure_verified_static(deck, frd, dat, *args, **kwargs)
 
+    verify = recipe_deck.verify_deck
+
+    def precise_deck(*args, **kwargs):
+        deck = verify(*args, **kwargs)
+        return deck.removesuffix("*END STEP\n") + NODE_PRINT + "*END STEP\n"
+
     intent = {k: record[k] for k in ("draft", "properties", "bindings")}
     intent.update(local=local, evidence=row, distance_mm=distance, reserve=screen)
     # Benchmark only: retain the production probe and its thresholds at each new size.
     factors = (*recipe_mesh._TARGET[:2], local["outer"]/draft.mesh_size_mm)
     with patch.object(recipe_mesh, "_TARGET", factors), patch.object(recipe_mesh, "install_field", install), \
+            patch.object(recipe_deck, "verify_deck", precise_deck), \
             patch("aieng.simulation.scoped_measurements.measure_verified_static", archive):
         result = cae_recipe._solve(partial(run.runtime.invoke_tool, "cae.setup_static"),
                                    draft, step, topo, intent)

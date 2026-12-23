@@ -5,7 +5,21 @@ import pytest
 pytest.importorskip("skfem")
 from skfem import MeshTet2
 
-from surface import face_samples
+from surface import _printed_displacements, face_samples
+
+
+def test_precise_print_keeps_last_digit_and_requires_matching_field():
+    header = b"displacements (vx,vy,vz) for set NALL and time 1\r\n"
+    data = header + b"\r\n1 0 0 0\r\n3 0 -0.001234567 0.09876543\r\n"
+    frd = np.array([[0, 0, 0], [0, -.00123457, .0987654]])
+    u = _printed_displacements(data, [1, 3], frd)
+    np.testing.assert_array_equal(u[1], [0, -.001234567, .09876543])
+    for bad in (b"", data * 2, data.replace(b"time 1", b"time 2"),
+                data.replace(b"3 0", b"1 0"), data.replace(b"0.09876543", b"nan")):
+        with pytest.raises(ValueError):
+            _printed_displacements(bad, [1, 3], frd)
+    with pytest.raises(AssertionError):
+        _printed_displacements(data, [1, 3], -frd)
 
 
 @pytest.mark.parametrize("curved", [False, True])
