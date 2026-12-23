@@ -135,12 +135,7 @@ export function ProjectTimelinePanel({
       <History className="h-3.5 w-3.5" />
       {timeline.snapshotCount} snapshot{timeline.snapshotCount === 1 ? "" : "s"}
     </span>
-  ) : (
-    <span className="project-timeline-ok">
-      <CheckCircle2 className="h-3.5 w-3.5" />
-      Read-only
-    </span>
-  );
+  ) : null;
 
   return (
     <PanelShell

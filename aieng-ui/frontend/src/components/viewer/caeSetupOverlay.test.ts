@@ -61,13 +61,13 @@ describe("buildCaeSetupGroup", () => {
   it("points down at a reviewed plate with the label above the load, clear of the center", () => {
     const plate = new THREE.Mesh(new THREE.BoxGeometry(180, 120, 10));
     const camera = new THREE.PerspectiveCamera(45, 1.8);
-    fitCameraToObject(camera, { target: new THREE.Vector3(), update() {} }, plate, true);
+    fitCameraToObject(camera, { target: new THREE.Vector3(), update() {} }, plate);
     camera.updateMatrixWorld();
     for (const y of [-42, 42]) {
       const setup = makeOverlay();
       const face = [-70, y, 0];
       setup.loads![0].faces![0].center_mm = face;
-      const group = buildCaeSetupGroup(setup, new Map(), plate, null, IDENTITY_TRANSFORM, true);
+      const group = buildCaeSetupGroup(setup, new Map(), plate, null, IDENTITY_TRANSFORM);
       const label = group.getObjectByProperty("type", "Sprite")!;
       const anchor = label.position.clone().project(camera);
       const tip = new THREE.Vector3(...face).project(camera);

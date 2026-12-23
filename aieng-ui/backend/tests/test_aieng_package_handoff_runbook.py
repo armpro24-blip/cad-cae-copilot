@@ -2,11 +2,30 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNBOOK = ROOT / "docs" / "aieng-package-handoff.md"
 REVIEW_WORKFLOW = ROOT / "docs" / "review-handoff-workflow.md"
 README = ROOT / "README.md"
+FRONTEND = ROOT / "aieng-ui" / "frontend" / "src"
+
+# Where the workbench shows each control the handoff documents send a reader to.
+UI_CONTROLS = {
+    "Did it solve?": "app/verdicts.ts",
+    "Can it be trusted?": "app/verdicts.ts",
+    "Does it pass?": "app/verdicts.ts",
+    "Checks": "components/workbench/Inspector.tsx",
+    "Export evidence packet": "app/AppChrome.tsx",
+}
+
+
+@pytest.mark.parametrize("document", [RUNBOOK, REVIEW_WORKFLOW], ids=lambda path: path.stem)
+@pytest.mark.parametrize("control", UI_CONTROLS)
+def test_handoff_documents_name_controls_the_workbench_shows(document: Path, control: str) -> None:
+    assert control in " ".join(document.read_text(encoding="utf-8").split())
+    assert f'"{control}"' in (FRONTEND / UI_CONTROLS[control]).read_text(encoding="utf-8")
 
 
 def test_package_handoff_runbook_defines_send_receive_flow() -> None:
@@ -16,7 +35,6 @@ def test_package_handoff_runbook_defines_send_receive_flow() -> None:
     assert "## Receive" in text
     assert "## Safe Agent Prompt" in text
     assert "## Honesty Boundary" in text
-    assert "Mission Control" in text
     assert "review support packet" in text
     assert "existing approval gates" in text
 
@@ -77,7 +95,6 @@ def test_review_handoff_workflow_defines_export_and_receive_path() -> None:
     assert "GET  /api/projects/{project_id}/review-support-packet/preview" in text
     assert "POST /api/projects/{project_id}/review-support-packet/export" in text
     assert "The `.aieng` package is the source of package evidence" in text
-    assert "Mission Control" in text
     assert "VS Code Home" in text
     assert "approval-gated" in text
 

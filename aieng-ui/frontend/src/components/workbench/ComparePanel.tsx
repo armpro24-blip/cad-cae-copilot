@@ -1,0 +1,162 @@
+import { useEffect, useState } from "react";
+
+import { useRunComparison, type RunComparisonState } from "../../app/useRunComparison";
+import type { RunGeometry } from "../../app/runGeometry";
+import { resultFieldLabel } from "../viewer/resultFields";
+
+type ComparePanelProps = {
+  projectId: string | null;
+  runs: string[];
+  /** Changes when the package may hold new results. */
+  version: string;
+  materials: Array<Record<string, unknown>>;
+  outlineShown: boolean;
+  onOutline(glb: ArrayBuffer | null): void;
+};
+
+type Row = { label: string; unit: string; before: number | null; after: number | null; digits?: number };
+
+const format = (value: number, digits = 4) =>
+  Math.abs(value) >= 10_000
+    ? Math.round(value).toLocaleString("en-US")
+    : Number(value.toPrecision(digits)).toString();
+
+/** Two solved runs: geometry, mass, stress, displacement and cost, side by side. */
+export function ComparePanel({ projectId, runs, version, materials, outlineShown, onOutline }: ComparePanelProps) {
+  const [chosen, setChosen] = useState<{ before?: string; after?: string }>({});
+  useEffect(() => setChosen({}), [projectId]);
+  const after = chosen.after && runs.includes(chosen.after) ? chosen.after : runs.at(-1) ?? null;
+  const before = chosen.before && runs.includes(chosen.before) ? chosen.before : runs.at(-2) ?? null;
+  const state = useRunComparison(projectId, before, after, version);
+  // An outline belongs to the pair it was opened for.
+  useEffect(() => () => onOutline(null), [before, after, projectId, onOutline]);
+
+  if (runs.length < 2) {
+    return (
+      <section className="wb-section">
+        <h3><span>Compare runs</span></h3>
+        <p className="wb-empty">
+          {runs.length ? "One solved run so far. Change the model and solve again to compare." : "No solved run yet."}
+        </p>
+      </section>
+    );
+  }
+
+  const picker = (label: string, side: "before" | "after", value: string | null) => (
+    <label>
+      <span>{label}</span>
+      <select value={value ?? ""} onChange={(event) => setChosen({ ...chosen, [side]: event.target.value })}>
+        {runs.map((run) => <option key={run}>{run}</option>)}
+      </select>
+    </label>
+  );
+
+  return (
+    <section className="wb-section" aria-label="Compare runs">
+      <h3><span>Compare runs</span></h3>
+      <div className="wb-compare-pick">
+        {picker("Before", "before", before)}
+        {picker("After", "after", after)}
+      </div>
+      {before === after && <p className="wb-empty">Choose two different runs.</p>}
+      {state.status === "loading" && <p className="wb-empty" role="status">Reading both runs…</p>}
+      {state.status === "error" && <p className="wb-note is-bad" role="alert">{state.message}</p>}
+      {state.status === "ready" && (
+        <Comparison state={state} materials={materials} outlineShown={outlineShown} onOutline={onOutline} />
+      )}
+    </section>
+  );
+}
+
+function Comparison({ state, materials, outlineShown, onOutline }: {
+  state: RunComparisonState;
+} & Pick<ComparePanelProps, "materials" | "outlineShown" | "onOutline">) {
+  const { comparison, geometry, geometryError, cost } = state as Required<Omit<RunComparisonState, "message">>;
+  const volume = (side: RunGeometry | null) =>
+    side?.volumes.length ? side.volumes.reduce((sum, item) => sum + item.mm3, 0) : null;
+  // The setup keeps density in t/mm³ (mm-tonne-s). One material, or the split between parts is unknown.
+  const density = materials.length === 1 && typeof materials[0].density === "number" && materials[0].density < 1e-6
+    ? materials[0].density : null;
+  const mass = (side: RunGeometry | null) => {
+    const mm3 = volume(side);
+    return mm3 !== null && density !== null ? mm3 * density * 1e6 : null;
+  };
+  const size = (side: RunGeometry | null) => side?.size?.map((value) => format(value, 4)).join("×") ?? null;
+
+  const cases = new Set(comparison.comparison.map((row) => row.load_case_id)).size;
+  const rows: Row[] = [
+    { label: "Mass", unit: "g", before: mass(geometry.before), after: mass(geometry.after) },
+    { label: "Volume", unit: "mm³", before: volume(geometry.before), after: volume(geometry.after) },
+    ...comparison.comparison.map((row) => ({
+      label: metricLabel(row.metric) + (cases > 1 && row.load_case_id ? ` · ${row.load_case_id}` : ""),
+      unit: row.unit ?? "", before: row.before, after: row.after,
+    })),
+    { label: "Solve time", unit: "s", before: cost.before.seconds, after: cost.after.seconds, digits: 3 },
+    { label: "Elements", unit: "", before: cost.before.elements, after: cost.after.elements },
+  ];
+  const missing = <span className="wb-missing">not recorded</span>;
+  const noGeometry = geometryError ? <span className="wb-missing">not read</span> : missing;
+  const geometric = (row: Row) => row.label === "Mass" || row.label === "Volume" ? noGeometry : missing;
+
+  return (
+    <>
+      {comparison.geometry_changed === false && (
+        <p className="wb-note is-warn">Both runs solved the same geometry, so this is not a before and after.</p>
+      )}
+      {comparison.geometry_changed === null && (
+        <p className="wb-note is-warn">A run does not record its geometry, so whether the model changed is unknown.</p>
+      )}
+      {geometryError && <p className="wb-note is-bad" role="alert">The geometry of a run could not be read: {geometryError}</p>}
+      {comparison.warnings.map((warning) => <p className="wb-note is-warn" key={warning}>{warning}</p>)}
+      <table className="wb-table">
+        <thead>
+          <tr><th scope="col">Quantity</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Size <small>mm</small></th>
+            <td>{size(geometry.before) ?? noGeometry}</td>
+            <td>{size(geometry.after) ?? noGeometry}</td>
+            <td />
+          </tr>
+          {rows.map((row) => (
+            <tr key={row.label}>
+              <th scope="row"><span>{row.label}</span> <small>{row.unit}</small></th>
+              <td>{row.before === null ? geometric(row) : format(row.before, row.digits)}</td>
+              <td>{row.after === null ? geometric(row) : format(row.after, row.digits)}</td>
+              <td><Change before={row.before} after={row.after} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button
+        type="button"
+        className="wb-button"
+        aria-pressed={outlineShown}
+        disabled={!geometry.before?.glb}
+        title={geometry.before?.glb ? `From ${geometry.before.source}` : "No CAD snapshot records the geometry of this run"}
+        onClick={() => onOutline(outlineShown ? null : geometry.before!.glb)}
+      >
+        {outlineShown ? "Hide the earlier shape" : "Outline the earlier shape in 3D"}
+      </button>
+      <p className="wb-hint">
+        Stress and displacement are the peak of each run and may sit at different places. The colour plot shows the latest
+        run only; the backend does not serve fields of earlier runs.
+        {density !== null && " Mass uses the current material for both runs."}
+      </p>
+    </>
+  );
+}
+
+function Change({ before, after }: { before: number | null; after: number | null }) {
+  if (before === null || after === null || before === 0) return null;
+  const percent = ((after - before) / Math.abs(before)) * 100;
+  if (Math.abs(percent) < 0.05) return <span>0%</span>;
+  return <span>{percent > 0 ? "+" : "−"}{Math.abs(percent).toFixed(1)}%</span>;
+}
+
+function metricLabel(metric: string): string {
+  if (metric === "max_von_mises_stress") return "Peak von Mises stress";
+  if (metric === "max_displacement") return "Max displacement";
+  return resultFieldLabel(metric);
+}

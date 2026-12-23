@@ -12,15 +12,12 @@ type ParametricEditProposalPanelProps = {
   onCancelled?: () => void;
 };
 
-function paramKey(param: EditableParameter, value: number, reason: string) {
-  return `${param.feature_id ?? ""}:${param.parameter_name}:${value}:${reason}`;
-}
-
 /**
  * Review card for a structured parametric edit proposal (#432).
  *
  * Displays the old/new value diff, scope, protected-feature risks, design-target
  * impacts, and expected-impact summary before the user approves the edit. The
+ * proposal is requested on open: it changes nothing. The
  * actual CAD mutation is applied only after explicit approval via the backend
  * apply endpoint, which records a pre-edit snapshot and marks downstream CAE
  * evidence stale.
@@ -34,37 +31,31 @@ export function ParametricEditProposalPanel({
   onCancelled,
 }: ParametricEditProposalPanelProps) {
   const [proposal, setProposal] = useState<ParametricEditProposal | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Discard a stale proposal when the target parameter or proposed value changes.
+  const [attempt, setAttempt] = useState(0);
+  // A new target or value makes the shown proposal stale, and a late answer must not replace it.
   useEffect(() => {
+    let current = true;
     setProposal(null);
     setError(null);
-  }, [paramKey(param, value, reason)]);
-
-  const buildProposal = async () => {
     setLoading(true);
-    setError(null);
-    try {
-      const data = await api.createParametricEditProposal(projectId, {
-        featureId: param.feature_id ?? "",
-        parameterName: param.parameter_name,
-        newValue: value,
-        reason,
-      });
-      if (data.status !== "ok") {
-        setError(typeof data === "object" && "message" in data ? String(data.message) : "Proposal failed");
-        return;
-      }
-      setProposal(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create proposal");
-    } finally {
-      setLoading(false);
-    }
-  };
+    api.createParametricEditProposal(projectId, {
+      featureId: param.feature_id ?? "",
+      parameterName: param.parameter_name,
+      newValue: value,
+      reason,
+    }).then((data) => {
+      if (!current) return;
+      if (data.status === "ok") setProposal(data);
+      else setError("message" in data ? String(data.message) : "Proposal failed");
+    }).catch((err: unknown) => {
+      if (current) setError(err instanceof Error ? err.message : "Failed to create proposal");
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [projectId, param.feature_id, param.parameter_name, value, reason, attempt]);
 
   const apply = async () => {
     if (!proposal) return;
@@ -108,10 +99,10 @@ export function ParametricEditProposalPanel({
           </div>
         ) : null}
         <div className="parametric-proposal-actions">
-          <button type="button" onClick={buildProposal} disabled={loading}>
-            {loading ? "Previewing…" : "Preview change"}
-          </button>
-          <button type="button" onClick={onCancelled} disabled={loading}>
+          {loading
+            ? <span role="status">Checking what this change affects…</span>
+            : <button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button>}
+          <button type="button" onClick={onCancelled}>
             Cancel
           </button>
         </div>

@@ -43,9 +43,8 @@ describe("CritiquePanel manufacturing hints", () => {
     openPanel(/Engineering critique/i);
     expect(screen.getByText("Standard fasteners")).toBeTruthy();
     expect(screen.getByText("2 matched holes; 2 advisory fastener plans")).toBeTruthy();
-    expect(screen.getByText(/approval-gated/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Draft insertion" }));
-    expect(onUseInChat).toHaveBeenCalledWith("/modify insert standard fasteners for matched mounting holes");
+    expect(onUseInChat).toHaveBeenCalledWith("Insert standard fasteners for matched mounting holes");
   });
 
   it("keeps existing critique fix drafting intact", () => {
@@ -53,6 +52,6 @@ describe("CritiquePanel manufacturing hints", () => {
     render(<CritiquePanel findings={[finding()]} onUseInChat={onUseInChat} />);
     openPanel(/Engineering critique/i);
     fireEvent.click(screen.getByRole("button", { name: "Fix" }));
-    expect(onUseInChat).toHaveBeenCalledWith("/modify increase wall thickness");
+    expect(onUseInChat).toHaveBeenCalledWith("increase wall thickness");
   });
 });

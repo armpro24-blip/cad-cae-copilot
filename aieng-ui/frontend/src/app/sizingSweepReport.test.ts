@@ -76,8 +76,8 @@ describe("sizingSweepRows", () => {
 });
 
 describe("sizingSweepWinnerDraft", () => {
-  it("drafts a /modify command when safe to apply", () => {
-    expect(sizingSweepWinnerDraft(makeReport())).toBe("/modify set thickness to 3");
+  it("drafts the change when safe to apply", () => {
+    expect(sizingSweepWinnerDraft(makeReport())).toBe("Set thickness to 3");
   });
 
   it("returns null when no recommendation", () => {

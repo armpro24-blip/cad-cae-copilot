@@ -38,7 +38,7 @@ export function sizingSweepWinnerDraft(report: SizingSweepReport): string | null
   if (!report.safe_to_apply || !report.recommended) return null;
   const parameterName = report.parameter_name;
   if (!parameterName) return null;
-  return `/modify set ${parameterName} to ${report.recommended.value}`;
+  return `Set ${parameterName} to ${report.recommended.value}`;
 }
 
 export function sizingSweepRunDraft(report: SizingSweepReport): string | null {

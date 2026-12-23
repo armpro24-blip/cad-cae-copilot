@@ -3,7 +3,7 @@
  *
  * The Material Library can pick + compare materials but had no path to actually
  * assign one. This builds the assignment target list (all parts, or a specific
- * named part) and a composer-ready `/modify` draft. The assignment still flows
+ * named part) and a draft for the agent task. The assignment still flows
  * through the existing plan-confirmed, approval-gated `set_part_material` path —
  * the panel drafts, the agent + approval apply (materials are per-part, so the
  * targets are named parts, not faces).
@@ -26,8 +26,8 @@ export function assignmentTargets(parts: string[] | null | undefined): Assignmen
 }
 
 /**
- * A composer-ready material-assignment draft, or null when material/target is
- * missing. Routes through `/modify` so the connecting agent applies it via the
+ * A material-assignment draft, or null when material/target is
+ * missing. Goes into the agent task so the connecting agent applies it via the
  * approval-gated `set_part_material` tool — never a silent mutation.
  */
 export function materialAssignmentDraft(
@@ -38,7 +38,7 @@ export function materialAssignmentDraft(
   const tgt = (target ?? "").trim();
   if (!material || !tgt) return null;
   if (tgt === ALL_PARTS_TARGET) {
-    return `/modify assign material ${material} to all named parts`;
+    return `Assign material ${material} to all named parts`;
   }
-  return `/modify assign material ${material} to part ${tgt}`;
+  return `Assign material ${material} to part ${tgt}`;
 }

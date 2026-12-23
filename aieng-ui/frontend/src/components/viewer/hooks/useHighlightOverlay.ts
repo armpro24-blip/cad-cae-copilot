@@ -3,7 +3,7 @@ import * as THREE from "three";
 
 import type { BrepGraphSnapshot } from "../../../appTypes";
 import { type DisplayTransform } from "../../viewer/coordinateFrames";
-import { createFaceHighlightMesh, createPrimitiveOverlay, disposeHighlightObject } from "../../viewer/highlights";
+import { createFaceHighlightMesh, createHighlightOutline, createPrimitiveOverlay, disposeHighlightObject } from "../../viewer/highlights";
 
 /**
  * Highlight overlay manager.
@@ -42,7 +42,8 @@ export function useHighlightOverlay(
     if (faceMeshes.size > 0) {
       for (const faceId of highlightedFaceIds) {
         for (const prim of faceMeshes.get(faceId) ?? []) {
-          group.add(createPrimitiveOverlay(prim));
+          const highlight = createPrimitiveOverlay(prim);
+          group.add(highlight, createHighlightOutline(highlight));
         }
       }
       return;
@@ -58,7 +59,7 @@ export function useHighlightOverlay(
       const face = brepSnapshot.faces[faceId];
       if (!face) continue;
       const highlightMesh = createFaceHighlightMesh(object, face, transform);
-      if (highlightMesh) group.add(highlightMesh);
+      if (highlightMesh) group.add(highlightMesh, createHighlightOutline(highlightMesh));
     }
   }, [highlightedFaceIds, brepSnapshot, objectReadyKey, highlightGroupRef, faceMeshesRef, objectRef, displayTransformRef]);
 }

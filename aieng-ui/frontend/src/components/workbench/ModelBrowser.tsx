@@ -1,0 +1,90 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { Anchor, ArrowDownToLine, Box, ChevronRight, Flame, Square } from "lucide-react";
+
+import { hotspotItems, partNodes, setupItems } from "../../app/modelTree";
+import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
+import type { CaeSetupOverlayResponse, FieldRegionsDocument } from "../../types";
+
+type ModelBrowserProps = {
+  brep: BrepGraphSnapshot | null;
+  setup: CaeSetupOverlayResponse | null;
+  regions: FieldRegionsDocument | null;
+  selection: PickedFace[];
+  onSelect(item: PickedFace, additive: boolean): void;
+};
+
+const ICONS = { part: Box, load: ArrowDownToLine, support: Anchor, hotspot: Flame, face: Square };
+
+/** What can be selected, by name. Shares its selection with the 3D view. */
+export function ModelBrowser({ brep, setup, regions, selection, onSelect }: ModelBrowserProps) {
+  const parts = useMemo(() => partNodes(brep), [brep]);
+  const physics = useMemo(() => setupItems(setup), [setup]);
+  const hotspots = useMemo(() => hotspotItems(regions, brep), [regions, brep]);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const selected = new Set(selection.map((item) => item.pointer));
+
+  const row = (item: PickedFace, toggle?: ReactNode) => {
+    const Icon = ICONS[item.kind ?? "face"];
+    return (
+      <div className={`wb-tree-row${item.kind ? "" : " is-child"}`} key={item.pointer}>
+        {toggle}
+        <button
+          type="button"
+          className={`wb-tree-item is-${item.kind ?? "face"}`}
+          aria-pressed={selected.has(item.pointer)}
+          title={item.detail}
+          onClick={(event) => onSelect(item, event.shiftKey || event.ctrlKey || event.metaKey)}
+        >
+          <Icon aria-hidden />
+          <span className="wb-ellipsis" data-i18n-skip>{item.label}</span>
+          <small className="wb-ellipsis" data-i18n-skip>{item.detail}</small>
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <nav className="wb-browser" aria-label="Model browser">
+      <Section title="Parts" count={parts.length}>
+        {parts.map(({ item, faces }) => {
+          // A face picked in 3D opens its part, so the tree always shows the selection.
+          const open = expanded[item.pointer] ?? faces.some((face) => selected.has(face.pointer));
+          return (
+            <div key={item.pointer}>
+              {row(item, (
+                <button
+                  type="button"
+                  className="wb-tree-toggle"
+                  aria-expanded={open}
+                  aria-label={`Faces of ${item.label}`}
+                  onClick={() => setExpanded((prev) => ({ ...prev, [item.pointer]: !open }))}
+                >
+                  <ChevronRight aria-hidden />
+                </button>
+              ))}
+              {open && faces.map((face) => row(face))}
+            </div>
+          );
+        })}
+        {!parts.length && <p className="wb-empty">No geometry yet</p>}
+      </Section>
+      <Section title="Loads and supports" count={physics.length}>
+        {physics.map((item) => row(item))}
+        {!physics.length && <p className="wb-empty">No analysis set up</p>}
+      </Section>
+      <Section title="Hot spots" count={hotspots.length}>
+        {hotspots.map((item) => row(item))}
+        {!hotspots.length && <p className="wb-empty">None extracted</p>}
+      </Section>
+    </nav>
+  );
+}
+
+function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return (
+    <section>
+      <h2><span>{title}</span>{count > 0 && <small>{count}</small>}</h2>
+      {children}
+    </section>
+  );
+}

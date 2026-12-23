@@ -47,7 +47,7 @@ describe("MeshConvergencePanel", () => {
     render(<MeshConvergencePanel report={makeReport("not_converged")} onUseInChat={onUseInChat} />);
     openPanel(/Mesh convergence/i);
     fireEvent.click(screen.getByRole("button", { name: "Finer mesh" }));
-    expect(onUseInChat).toHaveBeenCalledWith("/simulate mesh_size_mm=0.125");
+    expect(onUseInChat).toHaveBeenCalledWith("Solve again with a 0.125 mm mesh and report whether the results converge");
   });
 
   it.each(["not_converged", "indeterminate"])("shows automatic order guidance for %s", (verdict) => {

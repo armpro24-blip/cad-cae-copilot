@@ -4,6 +4,7 @@ import type { CaeSetupOverlayConstraint, CaeSetupOverlayFace, CaeSetupOverlayLoa
 import type { BrepFaceEntity, BrepGraphSnapshot } from "../../appTypes";
 import { modelToDisplayVec, type DisplayTransform } from "./coordinateFrames";
 import { createFaceHighlightMesh, disposeHighlightObject } from "./highlights";
+import { createLabelSprite } from "./labelSprite";
 
 const LOAD_COLOR = 0xf87171;      // red-400
 const CONSTRAINT_COLOR = 0x60a5fa; // blue-400
@@ -71,30 +72,27 @@ function createLoadArrow(
   load: CaeSetupOverlayLoad,
   transform: DisplayTransform,
   scaleHint: number,
-  savedReview: boolean,
 ): THREE.Object3D {
   const group = new THREE.Group();
   const origin = displayCenter(face, transform) ?? new THREE.Vector3();
   const dir = displayDirection(load.direction, transform);
   const magnitude = typeof load.value_n === "number" ? load.value_n : 0;
-  const maxLength = scaleHint * (savedReview ? 0.18 : 0.35);
+  const maxLength = scaleHint * 0.18;
   const length = magnitude > 0 ? Math.min(Math.max(magnitude * scaleHint * 0.05, scaleHint * 0.04), maxLength) : scaleHint * 0.12;
   const headLength = Math.min(length * 0.25, scaleHint * 0.05);
   const headWidth = headLength * 0.6;
 
   if (dir && dir.length() > 0.001) {
     // Point into the loaded face, leaving the tail clear for the callout.
-    if (savedReview) origin.addScaledVector(dir, -length);
+    origin.addScaledVector(dir, -length);
     const arrow = new THREE.ArrowHelper(dir, origin, length, LOAD_COLOR, headLength, headWidth);
     arrow.renderOrder = 1100;
     group.add(arrow);
   }
 
   if (magnitude > 0) {
-    const label = createLabelSprite(`${magnitude.toPrecision(3)} N`, scaleHint * 0.045, savedReview);
-    const tipOffset = dir ? dir.clone().multiplyScalar(length + headLength) : new THREE.Vector3(0, length, 0);
+    const label = createLabelSprite(`${magnitude.toPrecision(3)} N`);
     label.position.copy(origin);
-    if (!savedReview || !dir) label.position.add(tipOffset);
     group.add(label);
   }
 
@@ -112,7 +110,7 @@ function createConstraintGlyph(
   const size = scaleHint * 0.05;
 
   const geometry = new THREE.ConeGeometry(size * 0.4, size, 8);
-  const material = new THREE.MeshBasicMaterial({ color: CONSTRAINT_COLOR, transparent: true, opacity: 0.85 });
+  const material = new THREE.MeshBasicMaterial({ color: CONSTRAINT_COLOR, transparent: true, opacity: 0.85, depthTest: false });
   const cone = new THREE.Mesh(geometry, material);
   cone.renderOrder = 1100;
 
@@ -133,44 +131,6 @@ function createStaleMarker(center: THREE.Vector3, scaleHint: number): THREE.Obje
   mesh.position.copy(center);
   mesh.renderOrder = 1100;
   return mesh;
-}
-
-function createLabelSprite(text: string, scale: number, savedReview: boolean): THREE.Sprite {
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    // Graceful fallback for test environments without a 2D canvas context.
-    const material = new THREE.SpriteMaterial({ transparent: true, opacity: 0, depthTest: false });
-    const sprite = new THREE.Sprite(material);
-    sprite.scale.set(scale * 4, scale, 1);
-    sprite.renderOrder = 1200;
-    return sprite;
-  }
-  canvas.width = savedReview ? 192 : 256;
-  canvas.height = 64;
-  ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#e2e8f0";
-  ctx.font = savedReview ? "bold 36px sans-serif" : "bold 28px sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2, savedReview ? canvas.width - 12 : undefined);
-  const texture = new THREE.CanvasTexture(canvas);
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.set(scale * 4, scale, 1);
-  if (savedReview) {
-    material.sizeAttenuation = false;
-    sprite.center.set(0.5, -0.1);
-    // Constant 22 CSS pixels, independent of model units, zoom and pixel ratio.
-    sprite.onBeforeRender = (renderer, _scene, camera) => {
-      const height = 44 / (Math.max(1, renderer.domElement.clientHeight) * camera.projectionMatrix.elements[5]);
-      sprite.scale.set(3 * height, height, 1);
-      sprite.updateMatrixWorld();
-    };
-  }
-  sprite.renderOrder = 1200;
-  return sprite;
 }
 
 function computeScaleHint(object: THREE.Object3D): number {
@@ -199,7 +159,6 @@ export function buildCaeSetupGroup(
   object: THREE.Object3D,
   brepSnapshot: BrepGraphSnapshot | null,
   transform: DisplayTransform,
-  savedReview = false,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "cae-setup-overlay";
@@ -229,7 +188,7 @@ export function buildCaeSetupGroup(
         const center = displayCenter(face, transform);
         if (center) group.add(createStaleMarker(center, scaleHint));
       } else {
-        group.add(createLoadArrow(face, load, transform, scaleHint, savedReview));
+        group.add(createLoadArrow(face, load, transform, scaleHint));
       }
     }
   }

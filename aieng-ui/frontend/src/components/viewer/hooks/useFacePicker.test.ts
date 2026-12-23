@@ -51,8 +51,8 @@ describe("useFacePicker", () => {
     const cameraRef = { current: { position: { set: vi.fn() } } as unknown as import("three").PerspectiveCamera };
     const primitiveFaceRef = { current: new Map() };
     const displayTransformRef = { current: { scale: 1, isGlb: false } };
-    const onAddPickedFace = vi.fn();
-    const setTooltipFace = vi.fn();
+    const onPick = vi.fn();
+    const onPickNothing = vi.fn();
 
     expect(() =>
       renderHook(() =>
@@ -63,8 +63,8 @@ describe("useFacePicker", () => {
           primitiveFaceRef,
           displayTransformRef,
           "proj-1",
-          onAddPickedFace,
-          setTooltipFace,
+          onPick,
+          onPickNothing,
         ),
       ),
     ).not.toThrow();
@@ -105,8 +105,8 @@ describe("useFacePicker", () => {
     document.body.appendChild(host);
     const hostRef = { current: host };
 
-    const onAddPickedFace = vi.fn();
-    const setTooltipFace = vi.fn();
+    const onPick = vi.fn();
+    const onPickNothing = vi.fn();
 
     renderHook(() =>
       useFacePicker(
@@ -116,8 +116,8 @@ describe("useFacePicker", () => {
         primitiveFaceRef,
         { current: { scale: 1, isGlb: false } },
         "proj-1",
-        onAddPickedFace,
-        setTooltipFace,
+        onPick,
+        onPickNothing,
       ),
     );
 
@@ -126,8 +126,7 @@ describe("useFacePicker", () => {
     });
 
     await waitFor(() => {
-      expect(onAddPickedFace).toHaveBeenCalledWith(mockFace);
-      expect(setTooltipFace).toHaveBeenCalledWith(mockFace);
+      expect(onPick).toHaveBeenCalledWith(mockFace, false);
     });
 
     document.body.removeChild(host);
@@ -149,8 +148,8 @@ describe("useFacePicker", () => {
     document.body.appendChild(host);
     const hostRef = { current: host };
 
-    const onAddPickedFace = vi.fn();
-    const setTooltipFace = vi.fn();
+    const onPick = vi.fn();
+    const onPickNothing = vi.fn();
 
     renderHook(() =>
       useFacePicker(
@@ -160,8 +159,8 @@ describe("useFacePicker", () => {
         { current: new Map() },
         { current: { scale: 1, isGlb: false } },
         "proj-1",
-        onAddPickedFace,
-        setTooltipFace,
+        onPick,
+        onPickNothing,
       ),
     );
 
@@ -171,21 +170,41 @@ describe("useFacePicker", () => {
 
     await waitFor(() => {
       expect(mockPickFace).toHaveBeenCalledWith("proj-1", 1, 2, 3);
-      expect(onAddPickedFace).toHaveBeenCalledWith({
+      expect(onPick).toHaveBeenCalledWith({
         pointer: "@face:2",
         label: "Face 2",
         surface_type: "cylinder",
         roles: ["load_surface"],
-      });
-      expect(setTooltipFace).toHaveBeenCalledWith({
-        pointer: "@face:2",
-        label: "Face 2",
-        surface_type: "cylinder",
-        roles: ["load_surface"],
-      });
+      }, false);
     });
 
     document.body.removeChild(host);
+  });
+
+  it("adds to the selection with Shift and clears it on empty space", () => {
+    const face = { pointer: "@face:1", label: "Face 1", surface_type: "plane", roles: [] };
+    const mesh = { uuid: "mesh-1" } as unknown as import("three").Mesh;
+    const host = document.createElement("div");
+    const onPick = vi.fn();
+    const onPickNothing = vi.fn();
+    renderHook(() => useFacePicker(
+      { current: host },
+      { current: { children: [mesh] } as unknown as import("three").Object3D },
+      { current: {} as import("three").PerspectiveCamera },
+      { current: new Map([[mesh, face]]) },
+      { current: { scale: 1, isGlb: false } },
+      "proj-1", onPick, onPickNothing,
+    ));
+
+    mockIntersects = [{ object: mesh }];
+    host.dispatchEvent(new MouseEvent("click", { shiftKey: true }));
+    expect(onPick).toHaveBeenCalledWith(face, true);
+
+    mockIntersects = [];
+    host.dispatchEvent(new MouseEvent("click", { shiftKey: true }));
+    expect(onPickNothing).not.toHaveBeenCalled();
+    host.dispatchEvent(new MouseEvent("click"));
+    expect(onPickNothing).toHaveBeenCalledTimes(1);
   });
 
   describe("response validation", () => {
@@ -199,8 +218,8 @@ describe("useFacePicker", () => {
       host.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON: () => {} }));
       document.body.appendChild(host);
       const hostRef = { current: host };
-      const onAddPickedFace = vi.fn();
-      const setTooltipFace = vi.fn();
+      const onPick = vi.fn();
+      const onPickNothing = vi.fn();
 
       renderHook(() =>
         useFacePicker(
@@ -210,8 +229,8 @@ describe("useFacePicker", () => {
           { current: new Map() },
           { current: { scale: 1, isGlb: false } },
           "proj-1",
-          onAddPickedFace,
-          setTooltipFace,
+          onPick,
+          onPickNothing,
         ),
       );
 
@@ -220,9 +239,9 @@ describe("useFacePicker", () => {
       });
 
       await waitFor(() => {
-        expect(setTooltipFace).toHaveBeenCalledWith(null);
+        expect(mockPickFace).toHaveBeenCalled();
       });
-      expect(onAddPickedFace).not.toHaveBeenCalled();
+      expect(onPick).not.toHaveBeenCalled();
       document.body.removeChild(host);
     });
 
@@ -236,8 +255,8 @@ describe("useFacePicker", () => {
       host.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON: () => {} }));
       document.body.appendChild(host);
       const hostRef = { current: host };
-      const onAddPickedFace = vi.fn();
-      const setTooltipFace = vi.fn();
+      const onPick = vi.fn();
+      const onPickNothing = vi.fn();
 
       renderHook(() =>
         useFacePicker(
@@ -247,8 +266,8 @@ describe("useFacePicker", () => {
           { current: new Map() },
           { current: { scale: 1, isGlb: false } },
           "proj-1",
-          onAddPickedFace,
-          setTooltipFace,
+          onPick,
+          onPickNothing,
         ),
       );
 
@@ -257,9 +276,9 @@ describe("useFacePicker", () => {
       });
 
       await waitFor(() => {
-        expect(setTooltipFace).toHaveBeenCalledWith(null);
+        expect(mockPickFace).toHaveBeenCalled();
       });
-      expect(onAddPickedFace).not.toHaveBeenCalled();
+      expect(onPick).not.toHaveBeenCalled();
       document.body.removeChild(host);
     });
 
@@ -273,8 +292,8 @@ describe("useFacePicker", () => {
       host.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON: () => {} }));
       document.body.appendChild(host);
       const hostRef = { current: host };
-      const onAddPickedFace = vi.fn();
-      const setTooltipFace = vi.fn();
+      const onPick = vi.fn();
+      const onPickNothing = vi.fn();
 
       renderHook(() =>
         useFacePicker(
@@ -284,8 +303,8 @@ describe("useFacePicker", () => {
           { current: new Map() },
           { current: { scale: 1, isGlb: false } },
           "proj-1",
-          onAddPickedFace,
-          setTooltipFace,
+          onPick,
+          onPickNothing,
         ),
       );
 
@@ -294,9 +313,9 @@ describe("useFacePicker", () => {
       });
 
       await waitFor(() => {
-        expect(setTooltipFace).toHaveBeenCalledWith(null);
+        expect(mockPickFace).toHaveBeenCalled();
       });
-      expect(onAddPickedFace).not.toHaveBeenCalled();
+      expect(onPick).not.toHaveBeenCalled();
       document.body.removeChild(host);
     });
 
@@ -310,8 +329,8 @@ describe("useFacePicker", () => {
       host.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON: () => {} }));
       document.body.appendChild(host);
       const hostRef = { current: host };
-      const onAddPickedFace = vi.fn();
-      const setTooltipFace = vi.fn();
+      const onPick = vi.fn();
+      const onPickNothing = vi.fn();
 
       renderHook(() =>
         useFacePicker(
@@ -321,8 +340,8 @@ describe("useFacePicker", () => {
           { current: new Map() },
           { current: { scale: 1, isGlb: false } },
           "proj-1",
-          onAddPickedFace,
-          setTooltipFace,
+          onPick,
+          onPickNothing,
         ),
       );
 
@@ -331,9 +350,9 @@ describe("useFacePicker", () => {
       });
 
       await waitFor(() => {
-        expect(setTooltipFace).toHaveBeenCalledWith(null);
+        expect(mockPickFace).toHaveBeenCalled();
       });
-      expect(onAddPickedFace).not.toHaveBeenCalled();
+      expect(onPick).not.toHaveBeenCalled();
       document.body.removeChild(host);
     });
   });

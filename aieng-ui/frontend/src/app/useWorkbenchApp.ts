@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { ChatHistoryItem } from "../appTypes";
 
@@ -8,6 +8,7 @@ import {
   projectViewerUrl,
   resolveAssetFormat,
   withAssetVersion,
+  type AgentActivityEvent,
 } from "../appUtils";
 import type {
   DesignReview,
@@ -18,15 +19,16 @@ import type {
 } from "../types";
 import { useAgentActivityStream } from "./useAgentActivityStream";
 import { requestedProjectId } from "./embed";
-import { isCaeSetupComplete } from "./workflowStage";
-import { resolveResultsHero } from "./resultsHero";
+import { setupFromSummary } from "./modelTree";
+import { useFieldRegions } from "./useFieldRegions";
+import { runOutcome, toolTitle, withRuns } from "./runFeed";
+import { useRunFeed } from "./useRunFeed";
 import { useEngineeringActions } from "./useEngineeringActions";
 import { useGeometryPointers } from "./useGeometryPointers";
 import { useRuntimeSettings } from "./useRuntimeSettings";
 import { useProjectState } from "./useProjectState";
 import { useSettingsUI } from "./useSettingsUI";
 import { useApprovalState } from "./useApprovalState";
-import { useWorkbenchStages } from "./useWorkbenchStages";
 import { useOptimizationStudy } from "./useOptimizationStudy";
 import { useEditDiff } from "./useEditDiff";
 import { useSizingSweepReport } from "./useSizingSweepReport";
@@ -34,11 +36,9 @@ import { useMeshConvergenceReport } from "./useMeshConvergenceReport";
 import { useToleranceStackupReport } from "./useToleranceStackupReport";
 import { useCaeSetupOverlay } from "./useCaeSetupOverlay";
 import { useProjectTimeline } from "./useProjectTimeline";
-import { useSimulationReadiness } from "./useSimulationReadiness";
 import { useMeshDiagnostics } from "./useMeshDiagnostics";
 import { useEditableParameters } from "./useEditableParameters";
 import { useProjectCritique } from "./useProjectCritique";
-import { useValueDemoCheck } from "./useValueDemoCheck";
 
 export function useWorkbenchApp() {
   const {
@@ -48,12 +48,8 @@ export function useWorkbenchApp() {
     selectedId,
     summary,
     setSummary,
-    projectName,
-    setProjectName,
     busy,
     setBusy,
-    selectedFile,
-    setSelectedFile,
     notice,
     setNotice,
     selectedProject,
@@ -78,11 +74,6 @@ export function useWorkbenchApp() {
     resolveApproval,
   } = useApprovalState({ setNotice, projectId: selectedId });
 
-  const {
-    stages,
-    resetStages,
-    patchStage,
-  } = useWorkbenchStages();
 
   const runtimeSettings = useRuntimeSettings({ setSummary });
   const {
@@ -118,19 +109,16 @@ export function useWorkbenchApp() {
     resetProjectDerivedState,
   } = useEngineeringActions();
   const {
-    pickedFaces,
+    selection,
+    select,
+    clearSelection,
     highlightedFaceIds,
     brepSnapshot,
-    addPickedFace,
-    clearPickedFaces,
-    clearHighlightedFaces,
     pointerContextValue,
   } = useGeometryPointers({
     selectedId,
     geometryVersion: projects.find((item) => item.id === selectedId)?.updated_at ?? null,
-    setMessage: (() => undefined) as Dispatch<SetStateAction<string>>,
     setNotice,
-    executePreprocessFromPrompt: async () => undefined,
   });
 
   const geometryVersion = projects.find((item) => item.id === selectedId)?.updated_at ?? null;
@@ -144,16 +132,23 @@ export function useWorkbenchApp() {
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
   const { toleranceStackupReport } = useToleranceStackupReport({ selectedId, geometryVersion });
-  const { caeSetupOverlay } = useCaeSetupOverlay({ selectedId, geometryVersion, solverRevision });
-  const { projectTimeline } = useProjectTimeline({ selectedId, geometryVersion, refreshKey: timelineRefreshKey });
-  const { simulationReadiness } = useSimulationReadiness({ selectedId, geometryVersion });
+  const { caeSetupOverlay: savedSetupOverlay } = useCaeSetupOverlay({ selectedId, geometryVersion, solverRevision });
+  const { projectTimeline, runs } = useProjectTimeline({ selectedId, geometryVersion, refreshKey: timelineRefreshKey });
   const { meshDiagnostics } = useMeshDiagnostics({ selectedId, geometryVersion });
   const { editableParameters } = useEditableParameters({ selectedId, geometryVersion });
   const { critiqueFindings, critiqueCredibility, standardFastenerPlan } = useProjectCritique({
     selectedId,
     geometryVersion,
   });
-  const { valueDemoCheck } = useValueDemoCheck({ selectedId, geometryVersion });
+  // A solve changes results without changing the geometry timestamp.
+  const dataVersion = `${geometryVersion}:${solverRevision}`;
+  const { fieldRegions } = useFieldRegions({ selectedId, geometryVersion: dataVersion });
+  const { feed: activityFeed, readOnlyTools, onFeedEvent } = useRunFeed(selectedId);
+  const feed = useMemo(() => withRuns(activityFeed, runs), [activityFeed, runs]);
+  const caeSetupOverlay = useMemo(
+    () => savedSetupOverlay ?? setupFromSummary(summary?.cae, brepSnapshot),
+    [savedSetupOverlay, summary?.cae, brepSnapshot],
+  );
 
   const fallbackViewerUrl = useMemo(() => projectViewerUrl(selectedProject), [selectedProject]);
   const rawViewerUrl = cadPreviewUrl ?? summary?.viewer_url ?? fallbackViewerUrl;
@@ -191,6 +186,14 @@ export function useWorkbenchApp() {
     onChatSessionDelete: () => undefined,
     onAgentEvent: (event) => {
       handleAgentEvent(event);
+      onFeedEvent(event);
+      // The backend announces project_changed for a solver step, but not for these.
+      if (selectedId && event.project_id === selectedId && event.type === "tool_completed") {
+        const tool: string | null = event.tool === "cae.run_simulation_pipeline" ? "cae.run_solver"
+          : ["cae.setup_static", "cae.apply_setup_patch", "cae.apply_load_case", "cae.generate_mesh"].includes(String(event.tool)) ? String(event.tool)
+          : null;
+        if (tool) void refreshFromActivity(selectedId, { type: "project_changed", tool, status: "completed" });
+      }
       // Saving the review sidecar doesn't change the project timestamp.
       if (selectedId && event.project_id === selectedId && event.type === "tool_completed"
           && event.tool === "opt.sizing_sweep" && event.status === "ok") {
@@ -241,69 +244,32 @@ export function useWorkbenchApp() {
     }
   }
 
-  async function ensureProject() {
-    if (selectedId) return selectedId;
-    const baseName = selectedFile?.name.replace(/\.(step|stp|aieng)$/i, "") || projectName || "STEP workbench project";
-    const created = await api.createProject(baseName);
-    await refreshProjects(created.id, runtime);
-    return created.id;
-  }
-
-  async function runWorkbenchImportFlow() {
-    if (!selectedFile) {
-      setNotice({ tone: "info", title: "Select a file first", detail: "Choose a .step, .stp, or .aieng package before importing." });
-      return;
-    }
-
-    resetStages();
-    setNotice(null);
-
+  /** Import a file into `intoProjectId`, or as a project of its own. */
+  async function runWorkbenchImportFlow(file: File, intoProjectId?: string | null) {
+    const step = (detail: string) => setNotice({ tone: "info", title: `Importing ${file.name}`, detail });
     await runBusyTask(async () => {
-      const projectId = await ensureProject();
-      const isPackageUpload = /\.aieng$/i.test(selectedFile.name);
-
-      patchStage("upload", "active", `Uploading ${selectedFile.name}`);
-      await api.uploadFile(projectId, selectedFile);
-      patchStage("upload", "done", `${selectedFile.name} uploaded`);
-
-      if (isPackageUpload) {
-        patchStage("import", "done", ".aieng package uploaded directly; skipped STEP -> package import.");
-      } else {
-        patchStage("import", "active", "Building .aieng package from STEP");
-        await api.importAieng(projectId);
-        patchStage("import", "done", "STEP package imported with topology, AAG, and feature graph artifacts.");
+      step("Uploading");
+      let projectId = intoProjectId;
+      if (!projectId) {
+        projectId = (await api.createProject(file.name.replace(/\.(step|stp|aieng)$/i, "") || "Imported model")).id;
+        await refreshProjects(projectId, runtime);
       }
-
-      patchStage("preview", "active", "Generating web preview asset");
-      const preview = await api.convert(projectId);
-      const previewStatus =
-        preview && typeof preview === "object" && "status" in preview && typeof preview.status === "string"
-          ? preview.status
-          : "ok";
-      patchStage(
-        "preview",
-        previewStatus === "ok" ? "done" : "error",
-        previewStatus === "ok"
-          ? "Preview asset ready"
-          : previewStatus === "unavailable"
-            ? "Preview unavailable: no embedded GLB/STL preview was found, and STEP preview conversion is not available."
-            : "Preview export failed; inspect the backend response for details.",
-      );
-
-      patchStage("semantic", "active", "Validating package semantics");
+      const isPackageUpload = /\.aieng$/i.test(file.name);
+      await api.uploadFile(projectId, file);
+      if (!isPackageUpload) {
+        step("Reading faces, edges and parts");
+        await api.importAieng(projectId);
+      }
+      step("Preparing the 3D view");
+      const preview = await api.convert(projectId) as { status?: string } | null;
+      const previewReady = (preview?.status ?? "ok") === "ok";
       await api.validate(projectId);
       await refreshProjects(projectId, runtime);
-      patchStage("semantic", "done", "Semantic validation complete");
-
       setNotice({
         packageUploadId: isPackageUpload ? projectId : undefined,
-        tone: previewStatus === "ok" ? "success" : "info",
+        tone: previewReady ? "success" : "info",
         title: isPackageUpload ? ".aieng package ready" : "STEP import complete",
-        detail: isPackageUpload
-          ? "Package upload completed. If preview is unavailable, the package is still loaded and usable in the workbench."
-          : previewStatus === "ok"
-            ? "STEP imported, packaged, validated, and previewed successfully."
-            : "STEP imported and validated, but preview export still needs an embedded GLB/STL asset or a STEP preview converter.",
+        detail: previewReady ? "" : "The model was imported, but no 3D preview could be made from it.",
       });
     });
   }
@@ -358,57 +324,71 @@ export function useWorkbenchApp() {
     );
     if (!confirmed) return;
 
+    await requestRun("cad.restore_snapshot", `Restore CAD snapshot ${snapshotId}`, { snapshot_id: snapshotId });
+  }
+
+  /** Re-mesh and solve the open project into a new run, after approval. */
+  async function requestSolve() {
+    await requestRun("cae.run_simulation_pipeline", "Mesh and solve the current model into a new run", {});
+  }
+
+  // A run started from this window stops at the tool's own approval step.
+  async function requestRun(tool: string, description: string, input: Record<string, unknown>) {
+    if (!selectedId) return;
     const steps: WorkflowStep[] = [{
-      id: "cad.restore_snapshot",
+      id: tool,
       kind: "tool",
-      tool_name: "cad.restore_snapshot",
-      description: `Restore CAD snapshot ${snapshotId}`,
-      input: { project_id: selectedId, snapshot_id: snapshotId },
+      tool_name: tool,
+      description,
+      input: { project_id: selectedId, ...input },
       status: "pending",
       approval_required: true,
     }];
     try {
-      const run = await api.startRun(
-        `Restore CAD snapshot ${snapshotId}`,
-        selectedId,
-        null,
-        { workflow_id: "cad_snapshot_restore", steps },
-      );
+      const run = await api.startRun(description, selectedId, null, { steps });
       setTimelineRefreshKey((value) => value + 1);
-      setNotice({
-        tone: run.status === "awaiting_approval" ? "info" : run.status === "completed" ? "success" : "error",
-        title: run.status === "awaiting_approval" ? "Restore approval required" : `Restore ${run.status}`,
-        detail: run.status === "awaiting_approval"
-          ? "Review the approval entry in the project timeline, then approve to restore."
-          : run.summary || run.errors?.join("; ") || `Runtime run ${run.run_id}`,
-      });
+      setNotice(run.status === "awaiting_approval"
+        ? null // The approval card itself appears in the side column.
+        : { tone: runOutcome(run).ok ? "success" : "error", title: description, detail: runOutcome(run).message });
     } catch (error) {
-      setNotice({
-        tone: "error",
-        title: "Restore request failed",
-        detail: error instanceof Error ? error.message : String(error),
-      });
+      setNotice({ tone: "error", title: "Request failed", detail: error instanceof Error ? error.message : String(error) });
     }
   }
 
+  const [runningApprovalId, setRunningApprovalId] = useState<string | null>(null);
   async function approveTimelineRun(runId: string) {
+    setRunningApprovalId(runId);
+    const tool = projectTimeline?.entries.find((entry) => entry.sourceRunId === runId && entry.tool)?.tool ?? "run";
+    onFeedEvent({ type: "tool_started", tool, call_id: runId, project_id: selectedId, ts: Date.now() / 1000 } as AgentActivityEvent);
     try {
       const run = await api.approveRun(runId);
+      const outcome = runOutcome(run);
       setTimelineRefreshKey((value) => value + 1);
-      if (selectedId) await refreshProjects(selectedId, runtime);
+      // The run may have solved; refresh the field as well as the project.
+      if (selectedId) await refreshFromActivity(selectedId, { type: "project_changed", tool: "cae.run_solver", status: "completed" });
       setNotice({
-        tone: run.status === "completed" ? "success" : run.status === "failed" ? "error" : "info",
-        title: `Runtime run ${run.status}`,
-        detail: run.summary || run.errors?.join("; ") || runId,
+        tone: outcome.ok ? "success" : "error",
+        title: `${toolTitle(tool)} ${outcome.ok ? "finished" : "failed"}`,
+        detail: outcome.message,
       });
     } catch (error) {
-      setNotice({
-        tone: "error",
-        title: "Approval failed",
-        detail: error instanceof Error ? error.message : String(error),
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      onFeedEvent({ type: "tool_failed", tool, call_id: runId, project_id: selectedId, message } as AgentActivityEvent);
+      setNotice({ tone: "error", title: "Approval failed", detail: message });
+    } finally {
+      setRunningApprovalId(null);
     }
   }
+
+  // A run approved in another window, or before a reload, has finished: show its result.
+  const runInProgress = runs.some((run) => run.status === "running");
+  const sawRunInProgress = useRef(false);
+  useEffect(() => {
+    if (sawRunInProgress.current && !runInProgress && selectedId && !runningApprovalId) {
+      void refreshFromActivity(selectedId, { type: "project_changed", tool: "cae.run_solver", status: "completed" });
+    }
+    sawRunInProgress.current = runInProgress;
+  }, [runInProgress]);
 
   async function rejectTimelineRun(runId: string) {
     try {
@@ -452,8 +432,8 @@ export function useWorkbenchApp() {
       caeSummary?.result_summary?.status.has_results ||
       caeSummary?.result_summary?.status.has_fields,
   );
-  const caeSetupComplete = isCaeSetupComplete(caeSummary?.preprocessing_summary?.status);
-  const resultsHero = useMemo(() => resolveResultsHero(caeSummary), [caeSummary]);
+  // A modal analysis has no loads; material and support are what every solve needs.
+  const caeSetupReady = Boolean(caeSummary?.materials?.length && caeSummary?.boundary_conditions?.length);
 
   // Load-case / analysis-step selector state.  Defaults to the first load case
   // reported by the result summary (modal modes, multi-step static, etc.).
@@ -535,14 +515,9 @@ export function useWorkbenchApp() {
     sidebarCollapsed,
     setSidebarCollapsed,
     setSettingsOpen,
-    projectName,
-    setProjectName,
     busy,
-    selectedFile,
-    setSelectedFile,
     selectedId,
     projects,
-    stages,
     runBusyTask,
     refreshProjects,
     runWorkbenchImportFlow,
@@ -571,17 +546,21 @@ export function useWorkbenchApp() {
     setFieldOverlayConfig,
     designReview,
     caeResultsAvailable: hasCaeResultArtifacts && designReview?.status !== "incomplete",
-    caeSetupComplete,
-    resultsHero: review ? null : resultsHero,
+    caeSetupReady,
+    dataVersion,
+    fieldRegions,
+    feed,
+    readOnlyTools,
+    requestSolve,
+    runningApprovalId,
     effectiveViewerUrl,
-    pickedFaces,
-    addPickedFace,
-    clearPickedFaces,
+    selection,
+    select,
+    clearSelection,
     copyPointerText,
     cadGenerationProgress,
     highlightedFaceIds,
     brepSnapshot,
-    clearHighlightedFaces,
     settingsOpen,
     runtime,
     runtimeDraft,
@@ -611,13 +590,11 @@ export function useWorkbenchApp() {
     toleranceStackupReport,
     projectTimeline,
     caeSetupOverlay,
-    simulationReadiness,
     meshDiagnostics,
     editableParameters,
     critiqueFindings,
     critiqueCredibility,
     standardFastenerPlan,
-    valueDemoCheck,
     refreshGeometry,
   };
 }

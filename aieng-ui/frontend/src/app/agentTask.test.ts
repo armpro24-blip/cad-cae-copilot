@@ -1,0 +1,66 @@
+import { expect, it } from "vitest";
+
+import type { BrepGraphSnapshot } from "../appTypes";
+import type { FieldRegionsDocument, ProjectSummary } from "../types";
+import { agentTaskText } from "./agentTask";
+import { hotspotItems, partNodes, setupFromSummary, setupItems } from "./modelTree";
+
+const brep = {
+  faces: {
+    f1: { id: "f1", body_id: "body_1", surface_type: "plane", normal: [0, 0, 1], center: [0, 0, 8], area_mm2: 9600 },
+    f2: { id: "f2", body_id: "body_1", surface_type: "cylinder", radius_mm: 5 },
+    f3: { id: "f3", body_id: "body_2", surface_type: "plane", normal: [1, 0, 0] },
+  },
+  groups: { feat_1: { id: "feat_1", label: "base_plate", members: ["f1", "f2"] } },
+  featureFaces: {},
+} as unknown as BrepGraphSnapshot;
+const cae = {
+  loads: [{ id: "load_001", type: "force", value_n: 500, direction: [0, 0, -1], target: "@face:f1", target_selector: "top" }],
+  boundary_conditions: [{ id: "bc_001", type: "fixed", target: "@face:gone", target_selector: "bolt holes" }],
+  mapping: null,
+} as unknown as ProjectSummary["cae"];
+
+it("names a solid only when a group holds exactly its faces", () => {
+  expect(partNodes(brep).map(({ item }) => [item.label, item.pointer, item.faceIds])).toEqual([
+    ["base_plate", "@group:feat_1", ["f1", "f2"]],
+    ["body_2", "body_2", ["f3"]],
+  ]);
+});
+
+it("places setup_static loads on their faces and marks a face that no longer exists", () => {
+  const setup = setupFromSummary(cae, brep)!;
+  expect(setup.loads![0]).toMatchObject({ magnitude_n: 500, face_ids: ["f1"], faces: [{ center_mm: [0, 0, 8], stale: false }] });
+  expect(setup.constraints![0].faces).toMatchObject([{ face_id: "gone", stale: true }]);
+  expect(setupItems(setup).map((item) => [item.kind, item.label])).toEqual([["load", "500 N −Z"], ["support", "fixed"]]);
+  expect(setupFromSummary({ ...cae!, loads: [], boundary_conditions: [] }, brep)).toBeNull();
+});
+
+it("says whether a hot spot marks the peak or only the centre of its region", () => {
+  const cluster = { id: "cluster_001", location: { x: 1, y: 2, z: 3 }, magnitude: { value: 8.7955, unit: "MPa" } };
+  const items = hotspotItems({
+    field: "stress", clusters: [cluster, { ...cluster, peak_location: { x: 30, y: 2.5, z: 37 } }],
+  } as unknown as FieldRegionsDocument, brep);
+  expect(items[0]).toMatchObject({ point: [1, 2, 3], detail: "stress region centre at (1.0, 2.0, 3.0) mm" });
+  expect(items[1]).toMatchObject({ point: [30, 2.5, 37], detail: "stress peak at (30.0, 2.5, 37.0) mm" });
+});
+
+it("hands over exact objects, units, load case and limits", () => {
+  const [plate] = partNodes(brep);
+  const [load] = setupItems(setupFromSummary(cae, brep));
+  const task = {
+    projectId: "p1", projectName: "Bracket", goal: " Cut stress by 30% ", selection: [plate.item, plate.faces[0], load],
+    scope: "selection" as const, keepSetup: true, loadCase: "load_case_001",
+  };
+  const text = agentTaskText(task);
+  expect(text).toContain("Goal: Cut stress by 30%\nProject: Bracket (project_id: p1)\nUnits: mm, N, MPa. Load case: load_case_001.");
+  expect(text).toContain("- part base_plate @group:feat_1 (2 faces)");
+  expect(text).toContain("- face @face:f1 (plane · 9,600 mm² · faces +Z)");
+  expect(text).toContain("- load 500 N −Z load_001 (top · f1 · load_001)");
+  expect(text).toContain("May change: Only the selection.");
+  expect(text).toContain("Keep the loads, supports and material as they are.");
+
+  // "Only the selection" means nothing without one.
+  const open = agentTaskText({ ...task, selection: [], keepSetup: false, loadCase: null });
+  expect(open).toContain("May change: Anything in the model.");
+  expect(open).not.toContain("Keep the loads");
+});

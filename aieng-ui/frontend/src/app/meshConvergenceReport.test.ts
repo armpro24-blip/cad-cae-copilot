@@ -62,7 +62,7 @@ describe("meshConvergenceRows", () => {
 
 describe("meshConvergenceRefineDraft", () => {
   it("drafts a finer mesh command", () => {
-    expect(meshConvergenceRefineDraft(makeReport())).toBe("/simulate mesh_size_mm=0.125");
+    expect(meshConvergenceRefineDraft(makeReport())).toBe("Solve again with a 0.125 mm mesh and report whether the results converge");
   });
 
   it("returns null without mesh sizes", () => {
@@ -76,7 +76,7 @@ describe("meshConvergenceSummary", () => {
   });
 
   it("reports not converged", () => {
-    expect(meshConvergenceSummary(makeReport({ overall_verdict: "not_converged" }))).toContain("Not yet mesh-converged");
+    expect(meshConvergenceSummary(makeReport({ overall_verdict: "not_converged" }))).toBe("Not converged");
   });
 
   it("reports indeterminate", () => {

@@ -14,9 +14,12 @@ type UseProjectTimelineArgs = {
 
 export function useProjectTimeline({ selectedId, geometryVersion = null, refreshKey = 0, limit = 8 }: UseProjectTimelineArgs) {
   const [timeline, setTimeline] = useState<ProjectTimeline>(() => buildProjectTimeline([]));
+  const [runs, setRuns] = useState<RuntimeRun[]>([]);
+  const [poll, setPoll] = useState(0);
 
   useEffect(() => {
     setTimeline(buildProjectTimeline([]));
+    setRuns([]);
   }, [selectedId]);
 
   useEffect(() => {
@@ -47,7 +50,9 @@ export function useProjectTimeline({ selectedId, geometryVersion = null, refresh
         } catch {
           activityEvents = [];
         }
-        if (!cancelled) setTimeline(buildProjectTimeline(runs, activityEvents));
+        if (cancelled) return;
+        setTimeline(buildProjectTimeline(runs, activityEvents));
+        setRuns(runs);
       } catch {
         if (!cancelled) setTimeline(buildProjectTimeline([]));
       }
@@ -56,7 +61,14 @@ export function useProjectTimeline({ selectedId, geometryVersion = null, refresh
     return () => {
       cancelled = true;
     };
-  }, [selectedId, geometryVersion, refreshKey, limit]);
+  }, [selectedId, geometryVersion, refreshKey, limit, poll]);
 
-  return { projectTimeline: timeline };
+  // A run sends no event when it ends, so ask again while one is running.
+  useEffect(() => {
+    if (!runs.some((run) => run.status === "running")) return;
+    const timer = window.setTimeout(() => setPoll((value) => value + 1), 5000);
+    return () => window.clearTimeout(timer);
+  }, [runs]);
+
+  return { projectTimeline: timeline, runs };
 }

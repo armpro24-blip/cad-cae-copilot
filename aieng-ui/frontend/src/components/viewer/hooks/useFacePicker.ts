@@ -24,7 +24,7 @@ export function validatePickFaceResponse(data: unknown): PickedFace | null {
 }
 
 /**
- * Raycast click handler for face picking.
+ * Raycast click handler for face picking. Shift/Ctrl adds to the selection.
  *
  * - Fast path: if the hit primitive is already mapped to a B-Rep face via
  *   `primitiveFaceRef`, resolve locally.
@@ -38,14 +38,14 @@ export function useFacePicker(
   primitiveFaceRef: React.MutableRefObject<Map<THREE.Object3D, PickedFace>>,
   displayTransformRef: React.MutableRefObject<DisplayTransform>,
   projectId: string | null | undefined,
-  onAddPickedFace: (face: PickedFace) => void,
-  setTooltipFace: (face: PickedFace | null) => void,
+  onPick: (face: PickedFace, additive: boolean) => void,
+  onPickNothing: () => void,
 ) {
   // Stable callback refs.
-  const onAddPickedFaceRef = useRef(onAddPickedFace);
-  const setTooltipFaceRef = useRef(setTooltipFace);
-  onAddPickedFaceRef.current = onAddPickedFace;
-  setTooltipFaceRef.current = setTooltipFace;
+  const onPickRef = useRef(onPick);
+  const onPickNothingRef = useRef(onPickNothing);
+  onPickRef.current = onPick;
+  onPickNothingRef.current = onPickNothing;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -59,6 +59,7 @@ export function useFacePicker(
       const object3d = objectRef.current;
       if (!host || !object3d || !projectId) return;
 
+      const additive = event.shiftKey || event.ctrlKey || event.metaKey;
       const rect = host.getBoundingClientRect();
       mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
@@ -67,15 +68,14 @@ export function useFacePicker(
       const pickTargets = object3d instanceof THREE.Mesh ? [object3d] : object3d.children;
       const intersects = raycaster.intersectObjects(pickTargets, true);
       if (intersects.length === 0) {
-        setTooltipFaceRef.current(null);
+        if (!additive) onPickNothingRef.current();
         return;
       }
 
       const hit = intersects[0];
       const mappedFace = primitiveFaceRef.current.get(hit.object);
       if (mappedFace) {
-        onAddPickedFaceRef.current(mappedFace);
-        setTooltipFaceRef.current(mappedFace);
+        onPickRef.current(mappedFace, additive);
         return;
       }
 
@@ -84,14 +84,9 @@ export function useFacePicker(
         .pickFace(projectId, pt.x, pt.y, pt.z)
         .then((data) => {
           const face = validatePickFaceResponse(data);
-          if (face) {
-            onAddPickedFaceRef.current(face);
-            setTooltipFaceRef.current(face);
-          } else {
-            setTooltipFaceRef.current(null);
-          }
+          if (face) onPickRef.current(face, additive);
         })
-        .catch(() => setTooltipFaceRef.current(null));
+        .catch(() => undefined);
     };
 
     host.addEventListener("click", onClick);

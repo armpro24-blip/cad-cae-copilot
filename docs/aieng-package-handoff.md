@@ -17,16 +17,18 @@ another.
 
 ## Send
 
-1. Open the project in the Workbench and review Mission Control.
-2. Confirm the package passport shows the expected geometry, CAE setup, result,
-   provenance, claim-boundary, and handoff-summary members.
-3. Export or share the project `.aieng` package.
-4. If review context is needed, also export the review support packet from the
-   Workbench report surface. See the
-   [review handoff workflow](review-handoff-workflow.md) for the package plus
-   report flow.
-5. Send both files with a short note that package evidence is advisory until a
-   reviewer confirms the relevant artifacts.
+1. Open the project in the Workbench. Read the three verdicts in the status bar
+   ("Did it solve?", "Can it be trusted?", "Does it pass?") and open the Checks
+   tab.
+2. Confirm with `aieng.inspect_package` that the package has the expected geometry,
+   CAE setup, result, provenance, claim-boundary, and handoff-summary members.
+3. If review context is needed, choose "Export evidence packet" in the Workbench
+   header, next to Report. It writes the review support packet into the package
+   under `reports/review_support/`, so do this before you share the package. See
+   the [review handoff workflow](review-handoff-workflow.md).
+4. Share the project `.aieng` package.
+5. Add a short note that package evidence is advisory until a reviewer confirms
+   the relevant artifacts.
 
 ## Receive
 

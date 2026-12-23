@@ -37,7 +37,7 @@ A scenario is ready for a teammate to claim when it has:
 - optional real-tool checks marked `skip_gated`;
 - expected `.aieng` package artifacts;
 - explicit limitations and claim boundaries;
-- a consumer surface such as README, MCP dogfood, Mission Control, or release demo.
+- a consumer surface such as README, MCP dogfood, the workbench, or release demo.
 
 The catalog now keeps the five canonical packs runnable or operator-documented.
 Future additions should start as cataloged gaps until their verification command

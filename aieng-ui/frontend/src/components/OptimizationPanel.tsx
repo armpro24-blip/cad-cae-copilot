@@ -24,7 +24,7 @@ type OptimizationPanelProps = {
   /** Execute candidate patches into derived workspaces; never accepts/promotes. */
   onRunCandidates?: () => void | Promise<void>;
   running?: boolean;
-  /** Prefill the composer with an approval-gated accept draft for a candidate. */
+  /** Put an approval-gated accept request into the agent task. */
   onUseInChat?: (draft: string) => void;
 };
 
@@ -36,7 +36,7 @@ type OptimizationPanelProps = {
  * Honesty signals are visible, not hidden: advisory_only, safe_to_accept,
  * baseline_modified, and missing-metric unknown states are all rendered.
  *
- * The Accept action drafts a /design-study command into the composer — the actual
+ * The Accept action puts the request into the agent task — the actual
  * accept still flows through the existing approval-gated path; this panel never
  * mutates geometry directly.
  *

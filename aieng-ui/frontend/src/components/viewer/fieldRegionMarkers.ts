@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 import type { FieldRegionsDocument, FieldRegionCluster } from "../../types";
 import { modelToDisplayVec, type DisplayTransform } from "./coordinateFrames";
+import { createLabelSprite } from "./labelSprite";
 
 const STRESS_COLOR = 0xef4444;       // red-500
 const DISPLACEMENT_COLOR = 0x3b82f6; // blue-500
@@ -19,15 +20,18 @@ function createClusterMarker(
   transform: DisplayTransform,
   scaleHint: number,
   maxMagnitude: number,
+  field: string,
 ): THREE.Object3D {
   const group = new THREE.Group();
   group.name = `cluster-${cluster.id}`;
-  const center = modelToDisplayVec(cluster.location.x, cluster.location.y, cluster.location.z, transform);
+  // Older documents hold only the centroid, which is not where the value occurs.
+  const at = cluster.peak_location ?? cluster.location;
+  const center = modelToDisplayVec(at.x, at.y, at.z, transform);
 
   const normalized = maxMagnitude > 0 ? cluster.magnitude.value / maxMagnitude : 0.5;
-  const radius = scaleHint * (0.015 + normalized * 0.025);
+  const radius = scaleHint * (0.006 + normalized * 0.008);
 
-  const color = fieldNameToColorHint("");
+  const color = fieldNameToColorHint(field);
   const sphere = new THREE.Mesh(
     new THREE.SphereGeometry(radius, 16, 16),
     new THREE.MeshBasicMaterial({
@@ -50,10 +54,12 @@ function createClusterMarker(
   core.renderOrder = 1101;
   group.add(core);
 
-  // Label sprite with magnitude.
-  const label = createLabelSprite(`${cluster.magnitude.value.toPrecision(3)} ${cluster.magnitude.unit}`, scaleHint * 0.04);
-  label.position.copy(center).add(new THREE.Vector3(0, radius + scaleHint * 0.03, 0));
-  group.add(label);
+  // A value is only printed where it occurs; the model browser lists the others.
+  if (cluster.peak_location) {
+    const label = createLabelSprite(`${cluster.magnitude.value.toPrecision(3)} ${cluster.magnitude.unit}`);
+    label.position.copy(center);
+    group.add(label);
+  }
 
   (group as THREE.Object3D & { userData: Record<string, unknown> }).userData = {
     type: "field-region-cluster",
@@ -61,33 +67,6 @@ function createClusterMarker(
   };
 
   return group;
-}
-
-function createLabelSprite(text: string, scale: number): THREE.Sprite {
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    const material = new THREE.SpriteMaterial({ transparent: true, opacity: 0, depthTest: false });
-    const sprite = new THREE.Sprite(material);
-    sprite.scale.set(scale * 4, scale, 1);
-    sprite.renderOrder = 1200;
-    return sprite;
-  }
-  canvas.width = 256;
-  canvas.height = 64;
-  ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#e2e8f0";
-  ctx.font = "bold 24px sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-  const texture = new THREE.CanvasTexture(canvas);
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.set(scale * 4, scale, 1);
-  sprite.renderOrder = 1200;
-  return sprite;
 }
 
 function computeScaleHint(object: THREE.Object3D): number {
@@ -110,7 +89,7 @@ export function buildFieldRegionMarkerGroup(
     ...document.clusters.map((c) => c.magnitude.value),
   );
   for (const cluster of document.clusters) {
-    group.add(createClusterMarker(cluster, transform, scaleHint, maxMagnitude));
+    group.add(createClusterMarker(cluster, transform, scaleHint, maxMagnitude, document.field));
   }
   return group;
 }

@@ -772,6 +772,15 @@ export type ProjectSummary = {
         has_validation: boolean;
         warnings: string[];
       };
+      /** Backend verdict on what the numbers may be claimed as. Displayed, never re-derived. */
+      result_contract?: {
+        claim_tier: string;
+        solver_execution_evidence?: boolean;
+        completed_solver_run_ids?: string[];
+        metrics_source?: string | null;
+        reason?: string;
+        qualifications?: string[];
+      };
       artifacts: {
         mesh_files: string[];
         field_files: string[];
@@ -1715,6 +1724,8 @@ export type CaeSetupOverlayFace = {
 
 export type CaeSetupOverlayLoad = {
   id?: string;
+  /** The words `cae.setup_static` resolved to these faces. */
+  selector?: string | null;
   type?: string;
   target_feature?: string;
   target_pointers?: string[];
@@ -1727,6 +1738,7 @@ export type CaeSetupOverlayLoad = {
 
 export type CaeSetupOverlayConstraint = {
   id?: string;
+  selector?: string | null;
   type?: string;
   target_feature?: string;
   target_pointers?: string[];
@@ -1749,12 +1761,40 @@ export type CaeSetupOverlayResponse = {
   topology_stale?: boolean;
 };
 
+/** One `cae.compare_runs` response: each side re-derived from its own run's FRD. */
+export type RunComparison = {
+  status: string;
+  code?: string;
+  message?: string;
+  baseline: RunComparisonSide;
+  current: RunComparisonSide;
+  geometry_changed: boolean | null;
+  comparison: Array<{
+    metric: string;
+    load_case_id?: string | null;
+    before: number | null;
+    after: number | null;
+    unit?: string | null;
+    percent_change?: number | null;
+    reason?: string | null;
+  }>;
+  warnings: string[];
+};
+
+export type RunComparisonSide = {
+  run_id: string;
+  geometry_revision: number | null;
+};
+
 export type FieldRegionCluster = {
   id: string;
   location: { x: number; y: number; z: number };
   magnitude: { value: number; unit: string };
   node_count: number;
   feature_ref?: string | null;
+  /** Load or support whose node set holds this cluster's peak. */
+  cae_target_ref?: string | null;
+  peak_location?: { x: number; y: number; z: number } | null;
 };
 
 export type FieldRegionsDocument = {

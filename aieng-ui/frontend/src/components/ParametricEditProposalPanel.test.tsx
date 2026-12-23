@@ -65,14 +65,13 @@ const makeProposal = (overrides: Partial<ParametricEditProposal> = {}): Parametr
 });
 
 describe("ParametricEditProposalPanel", () => {
-  it("renders the initial diff and builds a proposal on preview", async () => {
+  it("renders the initial diff and requests the proposal without applying it", async () => {
     const proposal = makeProposal();
     vi.mocked(api.createParametricEditProposal).mockResolvedValueOnce(proposal);
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} />);
 
     expect(screen.getByText(/120 → 200/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Preview change/i }));
 
     await waitFor(() => {
       expect(document.body.textContent).toContain("Approve and apply");
@@ -85,6 +84,17 @@ describe("ParametricEditProposalPanel", () => {
       newValue: 200,
       reason: "",
     });
+    expect(api.applyParametricEditProposal).not.toHaveBeenCalled();
+  });
+
+  it("shows why a proposal failed and can ask again", async () => {
+    vi.mocked(api.createParametricEditProposal)
+      .mockResolvedValueOnce({ status: "error", message: "Above the allowed maximum" } as unknown as ParametricEditProposal)
+      .mockResolvedValueOnce(makeProposal());
+    render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={900} />);
+    await screen.findByText("Above the allowed maximum");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Approve and apply" });
   });
 
   it("displays protected-feature risks and design-target impacts", async () => {
@@ -101,7 +111,6 @@ describe("ParametricEditProposalPanel", () => {
     vi.mocked(api.createParametricEditProposal).mockResolvedValueOnce(proposal);
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} />);
-    fireEvent.click(screen.getByRole("button", { name: /Preview change/i }));
 
     await waitFor(() => {
       expect(document.body.textContent).toContain("Editing a hole parameter may break fits");
@@ -117,7 +126,6 @@ describe("ParametricEditProposalPanel", () => {
     const onApplied = vi.fn();
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} onApplied={onApplied} />);
-    fireEvent.click(screen.getByRole("button", { name: /Preview change/i }));
     await waitFor(() => {
       expect(document.body.textContent).toContain("Approve and apply");
     });
@@ -139,7 +147,6 @@ describe("ParametricEditProposalPanel", () => {
     const onApplied = vi.fn();
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} onApplied={onApplied} />);
-    fireEvent.click(screen.getByRole("button", { name: /Preview change/i }));
     await waitFor(() => {
       expect(document.body.textContent).toContain("Approve and apply");
     });
@@ -157,7 +164,6 @@ describe("ParametricEditProposalPanel", () => {
     const onCancelled = vi.fn();
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} onCancelled={onCancelled} />);
-    fireEvent.click(screen.getByRole("button", { name: /Preview change/i }));
     await waitFor(() => {
       expect(document.body.textContent).toContain("Approve and apply");
     });
@@ -174,7 +180,6 @@ describe("ParametricEditProposalPanel", () => {
     vi.mocked(api.applyParametricEditProposal).mockResolvedValueOnce({ status: "ok" } as unknown as ParametricEditProposal);
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param({ scope: "global" })} value={200} />);
-    fireEvent.click(screen.getByRole("button", { name: /Preview change/i }));
     await waitFor(() => {
       expect(document.body.textContent).toContain("Approve and apply");
     });

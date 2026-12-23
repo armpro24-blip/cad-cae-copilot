@@ -30,12 +30,12 @@ test.each([
   [2, 2, 2, 0.6],
   [1, 25, 4, 2],
   [60, 2, 2, 1],
-])("fits saved review %s × %s × %s in aspect %s", (x, y, z, aspect) => {
+])("frames %s × %s × %s in aspect %s", (x, y, z, aspect) => {
   const camera = new THREE.PerspectiveCamera(45, aspect);
   const object = new THREE.Mesh(new THREE.BoxGeometry(x, y, z));
   object.position.set(1, -3, 5);
   const orbit = controls();
-  expect(fitCameraToObject(camera, orbit, object, true)).toBe(true);
+  expect(fitCameraToObject(camera, orbit, object)).toBe(true);
   expect(orbit.target).toEqual(object.position);
   camera.updateMatrixWorld();
   const position = object.geometry.getAttribute("position");
