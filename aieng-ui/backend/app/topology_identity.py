@@ -64,11 +64,15 @@ def _orientation(face: dict[str, Any], digits: int) -> Any:
     if isinstance(normal, list):
         return _rounded(normal, digits)
     axis = face.get("axis")
-    if isinstance(axis, dict) and isinstance(axis.get("direction"), list):
-        return _rounded(axis["direction"], digits)
-    if isinstance(axis, list):
-        return _rounded(axis, digits)
-    return None
+    if isinstance(axis, dict):
+        axis = axis.get("direction")
+    if not isinstance(axis, list):
+        return None
+    direction = _rounded(axis, digits)
+    if face.get("surface_type") == "cylinder" and None not in direction:
+        # A cylinder's axis has no sense: recutting a bore can reverse it.
+        return max(direction, tuple(-v for v in direction))
+    return direction
 
 
 def _exact_key(face: dict[str, Any]) -> tuple | None:
