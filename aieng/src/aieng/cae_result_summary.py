@@ -18,7 +18,14 @@ from typing import Any, TypedDict
 
 import yaml
 
-from .cae_artifact_detector import CAE_ARTIFACT_PATHS, detect_cae_artifacts
+from .cae_artifact_detector import (
+    CAE_ARTIFACT_PATHS,
+    audit_only_paths,
+    detect_cae_artifacts,
+    solver_run_completed as _solver_run_completed,
+)
+from .results.cae_catalog import CAE_CATALOG_PATH, mark_audit_only, read_refresh_evidence, refresh_catalog
+from .results.evidence_writer import EVIDENCE_INDEX_PATH
 from .schema_versions import (
     CAE_RESULT_SUMMARY_SCHEMA,
     EVIDENCE_INDEX_SCHEMA,
@@ -28,6 +35,7 @@ from .schema_versions import (
 __all__ = [
     "RESULT_SUMMARY_PATH",
     "EVIDENCE_INDEX_PATH",
+    "CAE_CATALOG_PATH",
     "POSTPROCESSING_SUMMARY_PATH",
     "RESULTS_DIR",
     "FIELD_SUMMARY_DISPLACEMENT_PATH",
@@ -43,7 +51,6 @@ __all__ = [
 ]
 
 RESULT_SUMMARY_PATH = "results/result_summary.json"
-EVIDENCE_INDEX_PATH = "results/evidence_index.json"
 POSTPROCESSING_SUMMARY_PATH = "results/postprocessing_summary.md"
 RESULTS_DIR = "results/"
 FIELD_SUMMARY_DISPLACEMENT_PATH = "results/fields/displacement.summary.json"
@@ -269,7 +276,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
 
 
 def generate_evidence_index(package_path: str | Path) -> dict[str, Any]:
-    """Generate an evidence index from detected CAE artifacts.
+    """Generate the CAE artifact catalog, not the canonical evidence ledger.
 
     Args:
         package_path: Path to the .aieng package.
@@ -342,7 +349,7 @@ def generate_evidence_index(package_path: str | Path) -> dict[str, Any]:
                     "exists": True,
                     "supports": ["solver_execution_evidence", "audit"],
                 })
-            elif "/runs/" in name and "/outputs/" in name and name.endswith(".frd"):
+            elif "/runs/" in name and "/outputs/" in name and name.lower().endswith(".frd"):
                 entries.append({
                     "id": name.replace("/", "_").replace(".", "_"),
                     "path": name,
@@ -352,11 +359,14 @@ def generate_evidence_index(package_path: str | Path) -> dict[str, Any]:
                     "supports": ["numerical_result_source", "post-processing evidence"],
                 })
 
-    return {
+        excluded = audit_only_paths(zf)
+    catalog_doc = {
         "schema_version": EVIDENCE_INDEX_SCHEMA,
         "evidence_type": "cae_artifacts",
         "entries": entries,
     }
+    mark_audit_only(catalog_doc, excluded)
+    return catalog_doc
 
 
 def generate_postprocessing_markdown(
@@ -509,7 +519,7 @@ def write_cae_result_summary_package(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Write result_summary.json, evidence_index.json, and postprocessing_summary.md into the package.
+    """Refresh summaries and the CAE catalog without replacing canonical evidence.
 
     Uses the standard aieng safe-rewrite pattern (temp file + atomic move).
 
@@ -527,25 +537,28 @@ def write_cae_result_summary_package(
     try:
         with zipfile.ZipFile(path, mode="r") as package:
             names = set(package.namelist())
+            if len(names) != len(package.infolist()):
+                raise ValueError("Duplicate ZIP members in package")
             if "manifest.json" not in names:
                 raise ValueError("package is missing manifest.json")
             if not overwrite:
-                for existing in (RESULT_SUMMARY_PATH, EVIDENCE_INDEX_PATH, POSTPROCESSING_SUMMARY_PATH):
+                for existing in (RESULT_SUMMARY_PATH, EVIDENCE_INDEX_PATH, CAE_CATALOG_PATH, POSTPROCESSING_SUMMARY_PATH):
                     if existing in names:
                         raise FileExistsError(
                             f"{existing} already exists; use --overwrite to replace it"
                         )
             manifest = json.loads(package.read("manifest.json"))
+            ledger, previous = read_refresh_evidence(package, names)
             existing_members = _read_existing_members(package)
             # Find lexicographically last FRD for field summary source reference
-            frd_candidates = sorted(n for n in names if n.endswith("/outputs/result.frd"))
+            excluded = audit_only_paths(package)
+            frd_candidates = sorted(n for n in names - excluded if n.endswith("/outputs/result.frd"))
             frd_path = frd_candidates[-1] if frd_candidates else None
     except zipfile.BadZipFile as exc:
         raise ValueError(f"package is not a valid zip archive: {path}") from exc
 
     summary = generate_cae_result_summary(path)
     evidence = generate_evidence_index(path)
-    markdown = generate_postprocessing_markdown(summary, evidence)
 
     # Build compact field summary artifacts from computed_values (no full arrays).
     computed_values = summary.get("computed_values") or {}
@@ -557,7 +570,11 @@ def write_cae_result_summary_package(
     if _stress is not None:
         field_summaries[FIELD_SUMMARY_STRESS_PATH] = _stress
 
-    _rewrite_package_with_summary(path, existing_members, manifest, summary, evidence, markdown, field_summaries)
+    written = {RESULT_SUMMARY_PATH, EVIDENCE_INDEX_PATH, POSTPROCESSING_SUMMARY_PATH, CAE_CATALOG_PATH}
+    refresh_catalog(evidence, previous, names | written | field_summaries.keys(), _EVIDENCE_CATALOG)
+    mark_audit_only(evidence, excluded)
+    markdown = generate_postprocessing_markdown(summary, evidence)
+    _rewrite_package_with_summary(path, existing_members, manifest, summary, ledger, evidence, markdown, field_summaries)
     return path
 
 
@@ -695,7 +712,9 @@ def _build_one_line_summary(
     if mode == "cad_only":
         return "CAD-only package; no CAE artifacts detected."
     if mode == "cae_setup":
-        return "CAE setup detected (constraints, materials, BCs, loads, or mapping) but no solver results found."
+        if solver_executed:
+            return "A solver run completed but no usable result artifacts were found."
+        return "CAE setup or run history detected but no usable solver results found."
     if mode == "cae_result":
         solver_name = solver_metadata.get("solver") if solver_metadata else None
         if solver_executed and computed_values.get("extrema_computed"):
@@ -731,7 +750,7 @@ def _build_key_findings(
     if detection["has_mesh"]:
         findings.append("Mesh file(s) detected.")
     if detection["has_results"]:
-        findings.append("Result evidence index detected.")
+        findings.append("Result artifacts detected.")
     if detection["has_fields"]:
         findings.append(f"Result field file(s) detected: {', '.join(field_files)}.")
     if detection["has_validation"]:
@@ -862,8 +881,7 @@ def _read_existing_members(package: zipfile.ZipFile) -> list[tuple[zipfile.ZipIn
         RESULT_SUMMARY_PATH,
         EVIDENCE_INDEX_PATH,
         POSTPROCESSING_SUMMARY_PATH,
-        FIELD_SUMMARY_DISPLACEMENT_PATH,
-        FIELD_SUMMARY_STRESS_PATH,
+        CAE_CATALOG_PATH,
     }
     seen: set[str] = set()
     members: list[tuple[zipfile.ZipInfo, bytes]] = []
@@ -881,6 +899,7 @@ def _rewrite_package_with_summary(
     existing_members: list[tuple[zipfile.ZipInfo, bytes]],
     manifest: dict[str, Any],
     summary: dict[str, Any],
+    ledger: bytes,
     evidence: dict[str, Any],
     markdown: str,
     field_summaries: dict[str, dict[str, Any]] | None = None,
@@ -890,7 +909,9 @@ def _rewrite_package_with_summary(
     if not isinstance(results_resources, dict):
         raise ValueError("manifest resources.results must be an object")
     results_resources["result_summary"] = RESULT_SUMMARY_PATH
-    results_resources["evidence_index"] = EVIDENCE_INDEX_PATH
+    for key, member in (("evidence_index", EVIDENCE_INDEX_PATH), ("cae_evidence_catalog", CAE_CATALOG_PATH)):
+        if results_resources.setdefault(key, member) != member:
+            raise ValueError(f"Conflicting manifest resources.results.{key}")
     results_resources["postprocessing_summary"] = POSTPROCESSING_SUMMARY_PATH
 
     manifest_json = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -902,12 +923,14 @@ def _rewrite_package_with_summary(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data in existing_members:
-                out_package.writestr(info, data)
+                if not field_summaries or info.filename not in field_summaries:
+                    out_package.writestr(info, data)
             if RESULTS_DIR not in existing_filenames:
                 out_package.writestr(RESULTS_DIR, b"")
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(RESULT_SUMMARY_PATH, json.dumps(summary, indent=2, sort_keys=True) + "\n")
-            out_package.writestr(EVIDENCE_INDEX_PATH, json.dumps(evidence, indent=2, sort_keys=True) + "\n")
+            out_package.writestr(EVIDENCE_INDEX_PATH, ledger)
+            out_package.writestr(CAE_CATALOG_PATH, json.dumps(evidence, indent=2, sort_keys=True) + "\n")
             out_package.writestr(POSTPROCESSING_SUMMARY_PATH, markdown.encode("utf-8"))
             if field_summaries:
                 if FIELD_SUMMARIES_DIR not in existing_filenames:
@@ -1009,7 +1032,7 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
     Returns None if missing or malformed. Returns dict with normalized fields
     and a `malformed` flag when the file exists but is unreadable.
     """
-    if "results/computed_metrics.json" not in zf.namelist():
+    if "results/computed_metrics.json" not in zf.namelist() or "results/computed_metrics.json" in audit_only_paths(zf):
         return None
     raw = _read_json_from_zip(zf, "results/computed_metrics.json")
     if not isinstance(raw, dict):
@@ -1121,10 +1144,7 @@ def _legacy_rest_summary_to_computed_metrics(
     }
 
 
-#: The evidence index has been written under two container keys. The schema
-#: requires `evidence_items`; the workbench's own writer (`aieng_bridge`) has
-#: always produced `entries`. Measured across the 44 packages on disk: 8 carry
-#: an index, all 8 use `entries`, none uses `evidence_items`.
+#: Read views may include both the canonical ledger and discovery catalog.
 _EVIDENCE_CONTAINER_KEYS = ("evidence_items", "entries")
 
 #: And two spellings for an entry's type, with different vocabularies. A reader
@@ -1156,6 +1176,17 @@ class ResultEvidence(TypedDict):
     #: out loud rather than treating an older shape as an absence. Both joined
     #: with "+" when an index carries both.
     index_shape: str | None
+
+
+def _is_result_entry(entry: dict[str, Any]) -> bool:
+    artifact = entry.get("artifact")
+    path = artifact.get("path") if isinstance(artifact, dict) else entry.get("path")
+    # Execution records are audit evidence, not solver outputs.
+    if entry.get("audit_only") or str(path).endswith("/solver_run.json"):
+        return False
+    if path in (RESULT_SUMMARY_PATH, EVIDENCE_INDEX_PATH, "results/solver_metadata.json", "results/field_metadata.json"):
+        return False
+    return any(str(entry.get(key) or "") in _RESULT_EVIDENCE_TYPES for key in _EVIDENCE_TYPE_KEYS)
 
 
 def read_result_evidence(evidence_index: Any) -> ResultEvidence:
@@ -1192,12 +1223,12 @@ def read_result_evidence(evidence_index: Any) -> ResultEvidence:
     ]
     # `exists` absent means the writer did not track presence — treat that as
     # present rather than inventing an absence it never claimed.
-    present = [e for e in entries if e.get("exists") is not False]
-    results = [
-        entry for entry in present
-        if any(str(entry.get(key) or "") in _RESULT_EVIDENCE_TYPES
-               for key in _EVIDENCE_TYPE_KEYS)
+    present = [
+        e for e in entries
+        if e.get("exists") is not False
+        and not (isinstance(e.get("verification"), dict) and e["verification"].get("status") == "missing")
     ]
+    results = [entry for entry in present if _is_result_entry(entry)]
     return {
         "registered": bool(results),
         "entry_count": len(entries),
@@ -1459,11 +1490,6 @@ def _read_solver_runs(zf: zipfile.ZipFile) -> list[dict[str, Any]]:
         run["source_artifact"] = name
         runs.append(run)
     return runs
-
-
-def _solver_run_completed(run: dict[str, Any]) -> bool:
-    status = str(run.get("state") or run.get("status") or "").lower()
-    return status == "completed" and run.get("solved") is True
 
 
 MESH_METADATA_PATH = "simulation/mesh/mesh_metadata.json"

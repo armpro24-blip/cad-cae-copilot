@@ -6,6 +6,7 @@ This is pure detection — no solver is executed, no results are synthesized.
 
 from __future__ import annotations
 
+import json
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -58,8 +59,7 @@ _MESH_PATHS: set[str] = {
 # Paths that indicate result presence (external solver-output integration)
 _RESULT_PATHS: set[str] = {
     "simulation/results_summary.json",
-    "results/evidence_index.json",
-    "results/result_summary.json",
+    "results/computed_metrics.json",
     "results/field_regions.json",
     "results/field_summary.json",
 }
@@ -107,6 +107,72 @@ def field_names(members: set[str] | frozenset[str]) -> list[str]:
     return names
 
 
+def solver_run_completed(run: dict[str, Any]) -> bool:
+    """A run record is positive only if the solver explicitly completed and solved."""
+    status = str(run.get("state") or run.get("status") or "").lower()
+    return status == "completed" and run.get("solved") is True and run.get("return_code") in (None, 0)
+
+
+def _metadata(package: zipfile.ZipFile, path: str) -> dict[str, Any]:
+    try:
+        data = json.loads(package.read(path))
+    except (ValueError, KeyError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def audit_only_paths(package: zipfile.ZipFile) -> set[str]:
+    """Identify unsuccessful runs and their outputs, including linked postprocessing."""
+    names = set(package.namelist())
+    excluded = set()
+    failed_ids = set()
+    failed_folders = set()
+    for path in names:
+        if not (path.startswith("simulation/runs/") and path.endswith("/solver_run.json")):
+            continue
+        run = _metadata(package, path)
+        if solver_run_completed(run):
+            continue
+        folder = path.rsplit("/", 1)[0]
+        failed_ids.add(folder.rsplit("/", 1)[-1])
+        if run.get("run_id"):
+            failed_ids.add(str(run["run_id"]))
+        failed_folders.add(folder)
+        outputs = run.get("output_files")
+        if isinstance(outputs, list):
+            excluded.update(name for name in outputs if isinstance(name, str))
+
+    legacy = "simulation/results_summary.json"
+    if legacy in names and _metadata(package, legacy).get("status") != "success":
+        excluded.add(legacy)
+    if failed_ids:
+        def failed_output(name: str) -> bool:
+            return name in excluded or "/".join(name.split("/", 3)[:3]) in failed_folders
+
+        excluded.update(name for name in names if failed_output(name))
+        metrics = "results/computed_metrics.json"
+        source = _metadata(package, metrics).get("metrics_source")
+        if isinstance(source, dict):
+            files = source.get("source_files")
+            if str(source.get("run_id")) in failed_ids or (
+                isinstance(files, list) and any(isinstance(f, str) and failed_output(f) for f in files)
+            ):
+                excluded.add(metrics)
+        summaries = [p for p in field_members(names) if p.endswith(".summary.json")]
+        for path in ("results/field_regions.json", "results/field_summary.json", *summaries):
+            if path not in names:
+                continue
+            doc = _metadata(package, path)
+            source = doc.get("source")
+            if not isinstance(source, dict):
+                source = doc
+            if any(failed_output(str(source.get(key))) for key in (
+                "source_frd", "frd_path", "computed_metrics_path", "field_regions_path"
+            )):
+                excluded.add(path)
+    return excluded
+
+
 def detect_cae_artifacts(package_path: str | Path) -> dict[str, Any]:
     """Scan a .aieng package and return honest CAE artifact presence.
 
@@ -132,6 +198,7 @@ def detect_cae_artifacts(package_path: str | Path) -> dict[str, Any]:
 
     with zipfile.ZipFile(path, "r") as zf:
         members = set(zf.namelist())
+        usable = members - audit_only_paths(zf)
 
     artifacts: dict[str, bool] = {}
     for artifact_path in CAE_ARTIFACT_PATHS:
@@ -142,16 +209,19 @@ def detect_cae_artifacts(package_path: str | Path) -> dict[str, Any]:
     has_cae_setup = any(artifacts[p] for p in _CAE_SETUP_PATHS)
     has_mesh = any(artifacts[p] for p in _MESH_PATHS)
     has_solver_settings = artifacts.get("simulation/solver_settings.json", False)
-    has_results = any(artifacts[p] for p in _RESULT_PATHS)
+    has_results = bool(usable & _RESULT_PATHS) or any(
+        name.startswith("simulation/runs/") and "/outputs/" in name and name.lower().endswith(".frd")
+        for name in usable
+    )
     has_fields = any(artifacts[p] for p in _FIELD_PATHS) or bool(field_members(members))
     has_validation = artifacts.get("validation/status.yaml", False)
 
     # Determine mode
     if has_validation:
         mode = "cae_validation"
-    elif has_results or has_fields:
+    elif has_results or field_members(usable):
         mode = "cae_result"
-    elif has_cae_setup or has_mesh or has_solver_settings:
+    elif has_cae_setup or has_mesh or has_solver_settings or any(n.endswith("/solver_run.json") for n in members):
         mode = "cae_setup"
     else:
         mode = "cad_only"

@@ -11,6 +11,8 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 
+from aieng.results.cae_catalog import evidence_entries as _evidence_entries, read_evidence_view
+
 from ..cad_generation import load_cad_brief
 from ..computed_metrics import get_computed_metrics
 from ..config import now_iso
@@ -207,11 +209,9 @@ def _read_evidence_index_entries(
         return []
     try:
         with zipfile.ZipFile(package_path, "r") as zf:
-            raw = json.loads(zf.read("results/evidence_index.json"))
-    except (json.JSONDecodeError, KeyError, zipfile.BadZipFile, OSError):
+            return _evidence_entries(read_evidence_view(zf))
+    except (ValueError, KeyError, TypeError, zipfile.BadZipFile, OSError):
         return []
-    entries = raw.get("entries") if isinstance(raw, dict) else None
-    return [entry for entry in (entries or []) if isinstance(entry, dict)]
 
 
 def _claim_support_paths(proposals: list[dict[str, Any]]) -> set[str]:
@@ -866,18 +866,8 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
 
         with zipfile.ZipFile(package_path, "r") as zf:
             pkg_names: set[str] = set(zf.namelist())
-            ei_raw = (
-                zf.read("results/evidence_index.json")
-                if "results/evidence_index.json" in pkg_names
-                else None
-            )
 
-        evidence_entries: list[dict[str, Any]] = []
-        if ei_raw:
-            try:
-                evidence_entries = json.loads(ei_raw).get("entries") or []
-            except json.JSONDecodeError:
-                pass
+        evidence_entries = _read_evidence_index_entries(package_path, pkg_names)
 
         rs = _read_revalidation_status(package_path)
         missing = [
@@ -1029,18 +1019,8 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
                     status_code=500,
                     detail=f"proposal artifact is not valid JSON: {exc}",
                 )
-            ei_raw = (
-                zf.read("results/evidence_index.json")
-                if "results/evidence_index.json" in pkg_names
-                else None
-            )
 
-        evidence_entries: list[dict[str, Any]] = []
-        if ei_raw:
-            try:
-                evidence_entries = json.loads(ei_raw).get("entries") or []
-            except json.JSONDecodeError:
-                pass
+        evidence_entries = _read_evidence_index_entries(package_path, pkg_names)
 
         rs = _read_revalidation_status(package_path)
         audit_events = _read_audit_events_from_package(package_path)
@@ -1093,18 +1073,8 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
 
         with zipfile.ZipFile(package_path, "r") as zf:
             pkg_names: set[str] = set(zf.namelist())
-            ei_raw = (
-                zf.read("results/evidence_index.json")
-                if "results/evidence_index.json" in pkg_names
-                else None
-            )
 
-        evidence_entries: list[dict[str, Any]] = []
-        if ei_raw:
-            try:
-                evidence_entries = json.loads(ei_raw).get("entries") or []
-            except json.JSONDecodeError:
-                pass
+        evidence_entries = _read_evidence_index_entries(package_path, pkg_names)
 
         rs = _read_revalidation_status(package_path)
         resolved = _resolve_evidence_reference(

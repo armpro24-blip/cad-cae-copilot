@@ -132,6 +132,16 @@ def package_member_items(value: Any, preferred_keys: tuple[str, ...] = ()) -> li
 _EVIDENCE_CONTAINER_KEYS = ("evidence_items", "entries")
 
 
+def _read_evidence_view(archive: PackageArchiveLike) -> dict[str, Any] | None:
+    ensure_aieng_on_path()
+    from aieng.results.cae_catalog import read_evidence_view
+
+    try:
+        return read_evidence_view(archive)
+    except (ValueError, KeyError, TypeError):
+        return read_package_json(archive, "results/evidence_index.json")
+
+
 def summarize_evidence_items(evidence_index: Any) -> list[dict[str, Any]]:
     # Both containers, concatenated: `package_member_items` returns the first
     # key that matches, which would drop a populated `entries` sitting beside
@@ -302,7 +312,7 @@ def package_summary_fallback(
             ("external_tool_requirements.json", "task/external_tool_requirements.json"),
         )
         claim_map = read_package_json(archive, "ai/claim_map.json")
-        evidence_index = read_package_json(archive, "results/evidence_index.json")
+        evidence_index = _read_evidence_view(archive)
         tool_trace = read_package_json(archive, "provenance/tool_trace.json")
         completeness_report = read_package_json(archive, "validation/completeness_report.json")
         evidence_report = read_package_json(archive, "validation/evidence_report.json")
@@ -395,7 +405,7 @@ def build_cae_review_report(
     """
     with zipfile.ZipFile(package_path, "r") as zf:
         names = set(zf.namelist())
-        evidence_index = read_package_json(zf, "results/evidence_index.json") or {}
+        evidence_index = _read_evidence_view(zf) or {}
         claim_maps_present = [
             path for path in ("ai/claim_map.json", "results/claim_map.json") if path in names
         ]

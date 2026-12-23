@@ -816,7 +816,7 @@ def test_evidence_claim_contract_after_cae_run(tmp_path: Path) -> None:
 
     Pre-injects a package that looks like a completed solver run (solver_run.json,
     result.frd, computed_metrics.json) then calls postprocess.refresh_cae_summary
-    and reads the resulting evidence_index.json to verify:
+    and reads the resulting CAE catalog to verify:
 
     1. solver_run.json appears as a ``solver_run_metadata`` evidence entry.
     2. result.frd appears as a ``solver_raw_output`` evidence entry.
@@ -893,7 +893,20 @@ def test_evidence_claim_contract_after_cae_run(tmp_path: Path) -> None:
     with zipfile.ZipFile(pkg_path, "r") as zf:
         pkg_names = set(zf.namelist())
         assert "results/evidence_index.json" in pkg_names
-        evidence = json.loads(zf.read("results/evidence_index.json"))
+        ledger = json.loads(zf.read("results/evidence_index.json"))
+        assert "evidence_items" in ledger and "entries" not in ledger
+        evidence = json.loads(zf.read("results/cae_evidence_catalog.json"))
+
+    for path, present in [("results/computed_metrics.json", True), ("simulation/mesh/model.vtu", False)]:
+        response = client.get(
+            f"/api/projects/{project_id}/evidence-references/resolve", params={"path": path}
+        )
+        assert response.status_code == 200
+        assert response.json()["claim_advancement"] == "none"
+        resolved = response.json()["resolved"]
+        assert resolved["in_evidence_index"] is True
+        assert resolved["exists"] is present
+        assert resolved["evidence_index_entry"]["exists"] is present
 
     assert evidence.get("evidence_type") == "cae_artifacts"
     entries_by_path = {e["path"]: e for e in evidence["entries"]}
@@ -921,12 +934,11 @@ def test_evidence_claim_contract_after_cae_run(tmp_path: Path) -> None:
     assert cm["exists"] is True
     assert cm["supports"]  # non-empty
 
-    # 4. result_summary.json appears in the catalog.  exists=False is expected
-    #    because the evidence_index is generated before the summary is written;
-    #    the file will be present in the zip after the write completes.
+    # 4. The catalog describes final package contents.
     rs = entries_by_path.get("results/result_summary.json")
     assert rs is not None
     assert rs["kind"] == "result"
+    assert rs["exists"] is True
 
     # 5. Every present entry has auditable provenance: path, kind, role, supports.
     for entry in evidence["entries"]:

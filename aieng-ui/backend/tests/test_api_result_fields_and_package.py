@@ -300,7 +300,7 @@ def test_refresh_cae_summary_writes_field_summary_artifacts(tmp_path: Path) -> N
 
 
 def test_field_summary_artifacts_in_evidence_index_after_refresh(tmp_path: Path) -> None:
-    """evidence_index.json references field summary artifacts after a second refresh."""
+    """The CAE catalog references field summary artifacts after a second refresh."""
     settings = _make_patch_settings(tmp_path)
     test_app = create_app(settings)
     client = TestClient(test_app)
@@ -329,7 +329,9 @@ def test_field_summary_artifacts_in_evidence_index_after_refresh(tmp_path: Path)
     assert r2.json()["status"] == "completed"
 
     with zipfile.ZipFile(pkg_path, "r") as zf:
-        evidence = json.loads(zf.read("results/evidence_index.json"))
+        ledger = json.loads(zf.read("results/evidence_index.json"))
+        assert "evidence_items" in ledger and "entries" not in ledger
+        evidence = json.loads(zf.read("results/cae_evidence_catalog.json"))
 
     entries_by_path = {e["path"]: e for e in evidence["entries"]}
     disp_entry = entries_by_path.get("results/fields/displacement.summary.json")

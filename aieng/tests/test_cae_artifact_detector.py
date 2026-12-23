@@ -76,8 +76,9 @@ class TestDetectCaeArtifacts:
             {"results/evidence_index.json": b"[]"},
         )
         result = detect_cae_artifacts(pkg)
-        assert result["mode"] == "cae_result"
-        assert result["has_results"] is True
+        assert result["artifacts"]["results/evidence_index.json"] is True
+        assert result["mode"] == "cad_only"
+        assert result["has_results"] is False
 
     def test_validation_promotes_to_cae_validation(self, tmp_path: Path) -> None:
         pkg = _build_package(
