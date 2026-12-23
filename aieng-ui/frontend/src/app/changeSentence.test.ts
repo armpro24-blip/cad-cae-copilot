@@ -35,6 +35,12 @@ describe("changeSentence", () => {
     expect(changeSentence(move([3, 4, 0]), "en")).toMatch(/^rib: moved 5 mm\./);
   });
 
+  it("points at the marked faces when no dimension was recorded", () => {
+    const faces = record({ certainty: "partial", facts: [], changed_face_ids: ["face_001", "face_002"] });
+    expect(changeSentence(faces, "en")).toBe("2 faces changed, marked in the view.");
+    expect(changeSentence(faces, "zh-CN")).toBe("2 个面有变化，已在模型上标出。");
+  });
+
   it("counts the changes it leaves out", () => {
     const fact = { kind: "part_added" as const, part: "pin" };
     expect(changeSentence(record({ facts: [fact, fact, fact, fact, fact] }), "en")).toContain("2 more changes.");

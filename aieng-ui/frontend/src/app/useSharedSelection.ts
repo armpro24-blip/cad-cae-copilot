@@ -43,10 +43,15 @@ export function useSharedSelection({ revision, selection, view, ready }: UseShar
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       attempted.current = key;
-      api.putSelection(projectId, { ...content, selected_at: new Date().toISOString() }, controller.signal)
+      const put = (items: SharedSelection["items"]) =>
+        api.putSelection(projectId, { ...content, items, selected_at: new Date().toISOString() }, controller.signal);
+      put(content.items)
         .then(() => setStored(key))
-        // The agent then works from words alone, as it does without a selection.
-        .catch(() => { if (attempted.current === key) attempted.current = null; });
+        .catch(async () => {
+          // The agent must not take "this" for an earlier selection. Without one it works from words alone.
+          if (!controller.signal.aborted && content.items.length) await put([]).catch(() => undefined);
+          if (attempted.current === key) attempted.current = null;
+        });
     }, SETTLE_MS);
     return () => {
       window.clearTimeout(timer);
