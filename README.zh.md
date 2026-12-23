@@ -4,9 +4,9 @@
 
 # CAD/CAE Copilot
 
-### 让 AI 改零件，也让它拿出验证结果。
+### 说出你要什么，AI 助手替你完成建模和仿真。
 
-**[打开抓手交互演示](https://armpro24-blip.github.io/cad-cae-copilot/)** · 无需安装或登录
+**[在浏览器里看它怎么工作](https://armpro24-blip.github.io/cad-cae-copilot/)** · 无需安装或登录
 
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/gripper/carrier.gif" width="100%" alt="四吸盘抓手承载板由 698 克减到 399 克。600 牛顿偏载下，加密网格的峰值位移为 0.0843 毫米，低于 0.10 毫米上限。"/>
