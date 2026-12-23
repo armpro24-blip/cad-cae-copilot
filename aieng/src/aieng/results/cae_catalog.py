@@ -4,7 +4,6 @@ import json
 import zipfile
 from typing import Any
 
-from ..cae_artifact_detector import audit_only_paths
 from ..schema_versions import EVIDENCE_INDEX_SCHEMA
 from .evidence_writer import EVIDENCE_INDEX_PATH, _build_evidence_scaffold
 
@@ -146,6 +145,8 @@ def read_evidence_view(package: zipfile.ZipFile) -> dict[str, Any] | None:
         index = {**(index or {}), "entries": catalog["entries"]}
     if not isinstance(index, dict):
         return None
+    from ..cae_artifact_detector import audit_only_paths
+
     mark_audit_only(index, audit_only_paths(package))
     return index
 
