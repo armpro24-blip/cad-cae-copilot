@@ -1409,7 +1409,7 @@ def _step_block(
     block = [f"*STEP, NAME={step_name}", "*STATIC", "1.0, 1.0"]
     if loads:
         block += _cload_lines()
-    block += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP"]
+    block += ["*NODE FILE", "U, RF", "*EL FILE", "S", "*END STEP"]
     return block
 
 

@@ -48,7 +48,7 @@ STATUS_UNRELIABLE_MESH = "unreliable_mesh"
 
 # Evaluator fields carried through ranking unchanged (diagnostics, not scores).
 _PASSTHROUGH_KEYS = (
-    "parameters", "likely_cause", "suggested_retry", "mesh_accuracy", "solve_status",
+    "force_balance", "parameters", "likely_cause", "suggested_retry", "mesh_accuracy", "solve_status",
     "solver_diagnosis", "origin", "solver_retry", "cnc_access",
 )
 
@@ -145,6 +145,11 @@ def _evaluate_variant(
     if error or not solver_executed:
         entry["status"] = STATUS_ERROR
         entry["reason"] = str(error) if error else "variant did not solve"
+        return entry
+
+    balance = entry.get("force_balance")
+    if balance is not None and balance.get("status") != "balanced":
+        entry.update(status=STATUS_UNKNOWN, reason=f"Force balance: {balance.get('status')}")
         return entry
 
     stress = metrics.get("max_von_mises_stress")

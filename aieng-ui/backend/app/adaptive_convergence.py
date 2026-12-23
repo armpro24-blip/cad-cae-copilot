@@ -99,6 +99,8 @@ def assess(
     while True:
         if not isinstance(result, dict) or result.get("solver_executed") is not True:
             return finish("solve_failed")
+        if "force_balance" in result and result["force_balance"].get("status") != "balanced":
+            return finish("force_balance")
         if result.get("status") != "success":
             return finish("solve_failed")
         if (result.get("mesh_accuracy") or {}).get("band") == "unreliable":

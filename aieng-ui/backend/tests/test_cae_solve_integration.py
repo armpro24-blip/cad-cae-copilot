@@ -129,7 +129,20 @@ def test_full_cae_loop_solves_with_real_ccx(tmp_path: Path) -> None:
         )
 
     # 6. The payoff: real metrics extracted from the real FRD.
-    metrics = extract_computed_metrics(frd)
+    metrics = extract_computed_metrics(frd, static_deck=deck)
+    balance = metrics["force_balance"]
+    assert balance["status"] == "balanced", balance
+    assert balance["supports_n"]["FIXED_END"] == pytest.approx([0, 0, 50], abs=0.01)
+
+    # Bind extraction to the producing run, then re-read the archived result.
+    _rewrite_package(pkg, {
+        "simulation/runs/run_001/outputs/result.frd": frd.read_bytes(),
+        "simulation/runs/run_001/solver_run.json": json.dumps(
+            {"analysis_type": "static", "state": "completed"}).encode(),
+    })
+    result = aieng_bridge.extract_frd_solver_results(
+        pkg, frd, aieng_root=_WORKSPACE_ROOT / "aieng", run_id="run_001")
+    assert result["metrics"]["force_balance"] == balance
     case = metrics["load_cases"][0]["metrics"]
     assert case.get("max_displacement", {}).get("value", 0) > 0, metrics
     assert case.get("max_von_mises_stress", {}).get("value", 0) > 0, metrics

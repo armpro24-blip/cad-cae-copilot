@@ -112,6 +112,19 @@ def test_target_comparison_endpoint_reports_pass_fail_unknown_and_missing_metric
     assert "does not certify" in body["claim_boundary"]
 
 
+@pytest.mark.parametrize("balance,status", [
+    ({"status": "unbalanced"}, "fail"), ({"status": "unknown"}, "unknown"), (None, "unknown"),
+])
+def test_static_acceptance_requires_equilibrium(tmp_path, balance, status):
+    metrics = dict(_metrics(), metrics_source={"tool": "frd_parser_v1"}, force_balance=balance)
+    targets = [{"target_id": "stress", "metric": "max_von_mises_stress",
+                "operator": "<=", "value": 200, "unit": "MPa"}]
+    client, project, _ = _client_project(tmp_path, targets=targets, metrics=metrics)
+    report = client.get(f"/api/projects/{project}/target-comparison").json()
+    assert report["summary"][status] == 1 and not report["summary"]["pass"]
+    assert report["items"][0]["reason_code"] == "force_balance"
+
+
 def test_target_comparison_endpoint_marks_ambiguous_load_case_metric_unknown(tmp_path: Path) -> None:
     targets = [
         {"target_id": "ambiguous", "label": "Stress", "metric": "max_von_mises_stress", "operator": "<=", "value": 200},

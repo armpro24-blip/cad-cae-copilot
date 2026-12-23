@@ -207,6 +207,10 @@ def _enrich_with_mapping(
                 if fallback is not None:
                     item.update(fallback)
                     reason_code = _reason_code(item)
+        if gate := comparisons.get("force_balance_gate"):
+            if item.get("status") != "fail":
+                item["status"] = gate
+            reason_code = "force_balance"
         item["reason_code"] = reason_code
         items.append(item)
     out["items"] = items

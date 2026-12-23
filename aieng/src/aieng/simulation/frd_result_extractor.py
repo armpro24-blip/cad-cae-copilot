@@ -192,12 +192,15 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
             # Read per-node data from -1 and -2 lines
             node_data: dict[int, list[float | None]] = {}
             current_node_id: int | None = None
+            complete = False
+            duplicate = False
 
             while i < len(lines):
                 ln = lines[i]
                 t = _key(ln)
 
                 if t == "-3":
+                    complete = True
                     i += 1
                     break
 
@@ -207,6 +210,7 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
                     except (ValueError, IndexError):
                         i += 1
                         continue
+                    duplicate |= current_node_id in node_data
                     node_data[current_node_id] = _slice_values(
                         ln, block_value_start, n_components
                     )
@@ -222,6 +226,8 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
 
                 i += 1
 
+            if field_name == "FORC" and (not complete or duplicate):
+                node_data.clear()
             if field_name and node_data:
                 occurrence = field_occurrence.get(field_name, 0)
                 datasets.append(
@@ -535,6 +541,7 @@ def extract_computed_metrics(
     source_files: list[str] | None = None,
     run_id: str | None = None,
     analysis_type: str | None = None,
+    static_deck: str | None = None,
 ) -> dict[str, Any]:
     """Extract scalar extrema from a CalculiX FRD file.
 
@@ -633,7 +640,16 @@ def extract_computed_metrics(
     }
     if run_id:
         metrics_source["run_id"] = run_id
+    evidence = {}
+    if static_deck is not None or analysis_type == "static":
+        from .force_balance import force_balance
+
+        balance = force_balance(static_deck or "", datasets)
+        evidence["force_balance"] = balance
+        if balance["status"] != "balanced":
+            warnings.append(f"Static force balance: {balance['status']}. Withhold acceptance.")
     return {
+        **evidence,
         "schema_version": FRD_COMPUTED_METRICS_SCHEMA,
         "metrics_source": metrics_source,
         "load_cases": load_cases,
@@ -708,10 +724,23 @@ def write_computed_metrics_package(
     type_source: str | None = None
     if analysis_type is None:
         analysis_type, type_source = _package_analysis_type(package_path, run_id)
+    static_deck = None
+    if run_id and analysis_type in (None, "static"):
+        prefix = f"simulation/runs/{run_id}"
+        with zipfile.ZipFile(package_path) as zf:
+            try:
+                run = json.loads(zf.read(f"{prefix}/solver_run.json"))
+                if (isinstance(run, dict) and run.get("state") == "completed"
+                        and zf.read(f"{prefix}/outputs/result.frd") == frd_path.read_bytes()):
+                    static_deck = zf.read(f"{prefix}/solver_input.inp").decode()
+            except (KeyError, ValueError):
+                pass
     metrics = extract_computed_metrics(
-        frd_path, load_case_id=load_case_id, software=software,
+        frd_path, static_deck=static_deck, load_case_id=load_case_id, software=software,
         source_files=source_files, run_id=run_id, analysis_type=analysis_type,
     )
+    if analysis_type is None and "force_balance" not in metrics:
+        metrics["force_balance"] = {"status": "unknown", "reason": "No matching static run"}
     if type_source == _SETTINGS_PATH:
         # The run recorded no type; the CURRENT settings may postdate it.
         metrics.setdefault("warnings", []).append(

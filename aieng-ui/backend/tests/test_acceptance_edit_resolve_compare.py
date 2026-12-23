@@ -172,6 +172,10 @@ def _solve(runtime, project_id: str, package: Path, *, run_id: str) -> dict:
     assert solved["status"] == "completed", solved
     extracted = runtime.invoke_tool("cae.extract_solver_results", {"project_id": project_id})
     assert extracted["status"] == "ok", extracted
+    assert solved["force_balance"] == extracted["force_balance"]
+    balance = extracted["force_balance"]
+    assert balance["status"] == "balanced", balance
+    assert balance["reaction_n"] == pytest.approx([0, 0, 500], abs=0.1)
     return _metrics(package)
 
 

@@ -274,6 +274,7 @@ def record_from_solve(
         "solver_executed": bool(solve.get("solver_executed")),
         "error": solve.get("error") if not solve.get("solver_executed") else None,
         "solve_status": solve.get("status"),
+        "force_balance": solve.get("force_balance"),
         "mesh_accuracy": solve.get("mesh_accuracy"),
         # Set when CalculiX crashed silently and the same deck was run again;
         # a success after a retry is an ordinary result, but it is labelled.
