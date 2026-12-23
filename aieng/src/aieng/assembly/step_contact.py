@@ -86,7 +86,10 @@ def _surface_tag(side):
 _SIDES = ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3))
 
 
-def _mesh(solids, pairs, h):
+def _mesh(solids, pairs, h, selected):
+    contacts = {p[k]["surface"]: p[k] for p in pairs for k in ("a", "b")}
+    faces = contacts | {side["surface"]: side for side in selected}
+    nodes, facets, xyz_by_node = {}, {}, {}
     if gmsh.isInitialized():
         raise RuntimeError("Run contact generation in a fresh Gmsh process")
     lines = []
@@ -108,6 +111,7 @@ def _mesh(solids, pairs, h):
                 numbers = {n: i for i, n in enumerate(ids, node_base+1)}
                 lines.append("*NODE")
                 for n, xyz in zip(ids, coords.reshape(-1, 3)):
+                    xyz_by_node[numbers[n]] = xyz
                     lines.append(str(numbers[n]) + "," + ",".join(f"{x:.12g}" for x in xyz))
                 node_base += len(ids)
                 types, _, connectivity = mesh.getElements(*volume)
@@ -115,34 +119,45 @@ def _mesh(solids, pairs, h):
                     raise ValueError("Expected first order tetrahedra")
                 lines.append(f"*ELEMENT,TYPE=C3D4,ELSET=PART{part}")
                 boundary = {}
-                for nodes in connectivity[0].reshape(-1, 4):
+                for tet in connectivity[0].reshape(-1, 4):
                     element_base += 1
-                    lines.append(",".join(map(str, [element_base, *(numbers[n] for n in nodes)])))
+                    lines.append(",".join(map(str, [element_base, *(numbers[n] for n in tet)])))
                     for side, local in enumerate(_SIDES, 1):
-                        key = tuple(sorted(nodes[i] for i in local))
+                        key = tuple(sorted(tet[i] for i in local))
                         if key in boundary:
                             del boundary[key]
                         else:
                             boundary[key] = f"{element_base},S{side}"
-                for pair in pairs:
-                    for side in (pair["a"], pair["b"]):
-                        if side["part"] != part:
-                            continue
-                        types, _, triangles = mesh.getElements(2, _surface_tag(side))
-                        if list(types) != [2]:
-                            raise ValueError("Expected linear surface triangles")
-                        lines.append(f"*SURFACE,NAME={side['surface']},TYPE=ELEMENT")
+                for side in faces.values():
+                    if side["part"] != part:
+                        continue
+                    name = side["surface"]
+                    types, _, triangles = mesh.getElements(2, _surface_tag(side))
+                    if list(types) != [2]:
+                        raise ValueError("Expected linear surface triangles")
+                    nodes[name] = sorted({numbers[n] for n in triangles[0]})
+                    if name in contacts:
+                        lines.append(f"*SURFACE,NAME={name},TYPE=ELEMENT")
                         for tri in triangles[0].reshape(-1, 3):
-                            lines.append(boundary.pop(tuple(sorted(tri))))
+                            facet = boundary.pop(tuple(sorted(tri)))
+                            facets[facet] = name
+                            lines.append(facet)
                 gmsh.model.remove()
     finally:
         gmsh.finalize()
-    return lines
+    return lines, nodes, facets, xyz_by_node
 
 
 def step_contact(path: Path, *, max_gap_mm: float, mesh_mm: float,
                  penalty_n_mm3: float) -> tuple[dict, str]:
     """Return a planar pair report and CalculiX model include (mm, N); no loads or BCs."""
+    report, solids = _prepare(path, max_gap_mm, mesh_mm, penalty_n_mm3)
+    if not report["pairs"]:
+        return report, ""
+    return report, _model(solids, report, [])[0]
+
+
+def _prepare(path, max_gap_mm, mesh_mm, penalty_n_mm3):
     for x in (max_gap_mm, mesh_mm, penalty_n_mm3):
         if type(x) not in (int, float) or not math.isfinite(x) or x < 0:
             raise ValueError("Require finite nonnegative gap, mesh size and penalty")
@@ -153,13 +168,17 @@ def step_contact(path: Path, *, max_gap_mm: float, mesh_mm: float,
     report = dict(parts=len(solids), pairs=pairs, max_gap_mm=max_gap_mm,
                   mesh_mm=mesh_mm, penalty_n_mm3=penalty_n_mm3,
                   scope="planar frictionless candidates only")
-    if not pairs:
-        return report, ""
-    lines = _mesh(solids, pairs, mesh_mm)
+    return report, solids
+
+
+def _model(solids, report, selected):
+    pairs = report["pairs"]
+    penalty_n_mm3 = report["penalty_n_mm3"]
+    lines, nodes, facets, xyz = _mesh(solids, pairs, report["mesh_mm"], selected)
     lines += ["*SURFACE INTERACTION,NAME=PLANAR",
               "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", f"{penalty_n_mm3:.12g}"]
     for pair in pairs:
         slave, master = sorted((pair["a"], pair["b"]), key=lambda s: s["area_mm2"])
         lines += ["*CONTACT PAIR,INTERACTION=PLANAR,TYPE=SURFACE TO SURFACE",
                   f"{slave['surface']},{master['surface']}"]
-    return report, "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n", nodes, facets, xyz
