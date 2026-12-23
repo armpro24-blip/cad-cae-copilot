@@ -6,7 +6,8 @@ import { modelToDisplayVec, type DisplayTransform } from "./coordinateFrames";
 // Face-highlight overlay generation: build translucent meshes that sit on top of
 // the displayed geometry to mark selected B-Rep faces, plus the disposal helper.
 
-const SELECTION_COLOR = 0xb9d6f2;
+export const SELECTION_COLOR = 0xb9d6f2;
+export const CHANGE_COLOR = 0xf0c36a;
 
 export function disposeHighlightObject(child: THREE.Object3D) {
   if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
@@ -19,9 +20,9 @@ export function disposeHighlightObject(child: THREE.Object3D) {
   }
 }
 
-export function makeHighlightMaterial(): THREE.MeshBasicMaterial {
+export function makeHighlightMaterial(color = SELECTION_COLOR): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
-    color: SELECTION_COLOR,
+    color,
     transparent: true,
     opacity: 0.22, // A result field must stay readable underneath.
     depthTest: true,
@@ -37,7 +38,7 @@ export function makeHighlightMaterial(): THREE.MeshBasicMaterial {
 export function createHighlightOutline(highlight: THREE.Mesh): THREE.LineSegments {
   const outline = new THREE.LineSegments(
     new THREE.EdgesGeometry(highlight.geometry, 25),
-    new THREE.LineBasicMaterial({ color: SELECTION_COLOR, depthTest: false, transparent: true }),
+    new THREE.LineBasicMaterial({ color: (highlight.material as THREE.MeshBasicMaterial).color, depthTest: false, transparent: true }),
   );
   outline.matrixAutoUpdate = highlight.matrixAutoUpdate;
   outline.matrix.copy(highlight.matrix);
@@ -48,9 +49,9 @@ export function createHighlightOutline(highlight: THREE.Mesh): THREE.LineSegment
 // Overlay built from a tessellated primitive's *own* geometry — exact for any
 // face shape (planar or curved), unlike the bbox-centroid heuristic. Geometry
 // is cloned so disposeHighlightObject can free it without touching the model.
-export function createPrimitiveOverlay(prim: THREE.Mesh): THREE.Mesh {
+export function createPrimitiveOverlay(prim: THREE.Mesh, color = SELECTION_COLOR): THREE.Mesh {
   const geometry = prim.geometry as THREE.BufferGeometry;
-  const mesh = new THREE.Mesh((geometry.userData.unrefined ?? geometry).clone(), makeHighlightMaterial());
+  const mesh = new THREE.Mesh((geometry.userData.unrefined ?? geometry).clone(), makeHighlightMaterial(color));
   prim.updateMatrixWorld(true);
   mesh.matrixAutoUpdate = false;
   mesh.matrix.copy(prim.matrixWorld);
@@ -59,7 +60,7 @@ export function createPrimitiveOverlay(prim: THREE.Mesh): THREE.Mesh {
   return mesh;
 }
 
-export function createFaceHighlightMesh(object: THREE.Object3D, face: BrepFaceEntity, transform: DisplayTransform): THREE.Mesh | null {
+export function createFaceHighlightMesh(object: THREE.Object3D, face: BrepFaceEntity, transform: DisplayTransform, color = SELECTION_COLOR): THREE.Mesh | null {
   const bbox = face.bounding_box;
   if (!bbox || bbox.length !== 6) return null;
   // Map the model-frame face bbox/center/normal into the viewer frame so the
@@ -131,7 +132,7 @@ export function createFaceHighlightMesh(object: THREE.Object3D, face: BrepFaceEn
   const highlightGeometry = new THREE.BufferGeometry();
   highlightGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   highlightGeometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(highlightGeometry, makeHighlightMaterial());
+  const mesh = new THREE.Mesh(highlightGeometry, makeHighlightMaterial(color));
   mesh.renderOrder = 1000;
   return mesh;
 }

@@ -23,6 +23,7 @@ export function useHighlightOverlay(
   objectRef: React.RefObject<THREE.Object3D | null>,
   displayTransformRef: React.MutableRefObject<DisplayTransform>,
   objectReadyKey: number,
+  color?: number,
 ) {
   useEffect(() => {
     const group = highlightGroupRef.current;
@@ -42,7 +43,7 @@ export function useHighlightOverlay(
     if (faceMeshes.size > 0) {
       for (const faceId of highlightedFaceIds) {
         for (const prim of faceMeshes.get(faceId) ?? []) {
-          const highlight = createPrimitiveOverlay(prim);
+          const highlight = createPrimitiveOverlay(prim, color);
           group.add(highlight, createHighlightOutline(highlight));
         }
       }
@@ -58,8 +59,8 @@ export function useHighlightOverlay(
     for (const faceId of highlightedFaceIds) {
       const face = brepSnapshot.faces[faceId];
       if (!face) continue;
-      const highlightMesh = createFaceHighlightMesh(object, face, transform);
+      const highlightMesh = createFaceHighlightMesh(object, face, transform, color);
       if (highlightMesh) group.add(highlightMesh, createHighlightOutline(highlightMesh));
     }
-  }, [highlightedFaceIds, brepSnapshot, objectReadyKey, highlightGroupRef, faceMeshesRef, objectRef, displayTransformRef]);
+  }, [highlightedFaceIds, color, brepSnapshot, objectReadyKey, highlightGroupRef, faceMeshesRef, objectRef, displayTransformRef]);
 }

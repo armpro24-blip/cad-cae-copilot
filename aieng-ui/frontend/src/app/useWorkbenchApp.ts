@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import type { ChatHistoryItem } from "../appTypes";
+import type { ChatHistoryItem, PickedFace } from "../appTypes";
 
 import { api } from "../api";
 import { canonicalResultField } from "../components/viewer/resultFields";
@@ -15,6 +15,7 @@ import type {
   FieldOverlayConfig,
   RuntimeConfigSnapshot,
   SolverFieldDescriptor,
+  ViewAxes,
   WorkflowStep,
 } from "../types";
 import { useAgentActivityStream } from "./useAgentActivityStream";
@@ -31,6 +32,8 @@ import { useSettingsUI } from "./useSettingsUI";
 import { useApprovalState } from "./useApprovalState";
 import { useOptimizationStudy } from "./useOptimizationStudy";
 import { useEditDiff } from "./useEditDiff";
+import { useModelHistory } from "./useModelHistory";
+import { useSharedSelection } from "./useSharedSelection";
 import { useSizingSweepReport } from "./useSizingSweepReport";
 import { useMeshConvergenceReport } from "./useMeshConvergenceReport";
 import { useToleranceStackupReport } from "./useToleranceStackupReport";
@@ -110,11 +113,12 @@ export function useWorkbenchApp() {
   } = useEngineeringActions();
   const {
     selection,
-    select,
-    clearSelection,
+    select: selectItem,
+    clearSelection: clearItems,
     highlightedFaceIds,
     brepSnapshot,
     pointerContextValue,
+    selectionChecked,
   } = useGeometryPointers({
     selectedId,
     geometryVersion: projects.find((item) => item.id === selectedId)?.updated_at ?? null,
@@ -128,7 +132,27 @@ export function useWorkbenchApp() {
   const { optimizationStudy, optimizationConvergence, editComparison } = useOptimizationStudy({
     selectedId, geometryVersion, reviewRevision,
   });
-  const { editDiff } = useEditDiff({ selectedId, geometryVersion });
+  const { editDiff, revision } = useEditDiff({ selectedId, geometryVersion });
+  const { shownChange, dismissChange, step: stepHistory, stepping } = useModelHistory({
+    revision, setNotice, refresh: refreshFromActivity,
+  });
+  // Picking something means the user has moved on from the last change.
+  const select = useCallback((item: PickedFace, additive = false) => {
+    dismissChange();
+    selectItem(item, additive);
+  }, [dismissChange, selectItem]);
+  const clearSelection = useCallback(() => {
+    dismissChange();
+    clearItems();
+  }, [dismissChange, clearItems]);
+  const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
+  useEffect(() => setViewAxes(null), [selectedId]);
+  const selectionShared = useSharedSelection({
+    revision,
+    selection,
+    view: viewAxes,
+    ready: selectionChecked && revision?.projectId === selectedId && revision.version === geometryVersion,
+  });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
   const { toleranceStackupReport } = useToleranceStackupReport({ selectedId, geometryVersion });
@@ -585,6 +609,13 @@ export function useWorkbenchApp() {
     editComparison,
     optimizationConvergence,
     editDiff,
+    revision,
+    shownChange,
+    dismissChange,
+    stepHistory,
+    stepping,
+    selectionShared,
+    setViewAxes,
     sizingSweepReport,
     meshConvergenceReport,
     toleranceStackupReport,

@@ -17,14 +17,19 @@ type UseGeometryPointersArgs = {
 const faceIdOf = (item: PickedFace) =>
   item.pointer.startsWith("@face:") ? item.pointer.slice("@face:".length) : null;
 
+export const faceIdsOf = (item: PickedFace): string[] =>
+  item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null);
+
 /** The one selection shared by the 3D view, the model browser and the agent task. */
 export function useGeometryPointers({ selectedId, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
   const [selection, setSelection] = useState<PickedFace[]>([]);
   const [brepSnapshot, setBrepSnapshot] = useState<BrepGraphSnapshot | null>(null);
+  const [checkedFor, setCheckedFor] = useState<string | null>(null);
 
   useEffect(() => {
     setSelection([]);
     setBrepSnapshot(null);
+    setCheckedFor(null);
   }, [selectedId]);
 
   useEffect(() => {
@@ -42,10 +47,11 @@ export function useGeometryPointers({ selectedId, geometryVersion = null, setNot
         const next = parseBrepGraphSnapshot(raw);
         setBrepSnapshot(next);
         // A rebuild can retire faces; a selection must never name one that is gone.
-        setSelection((items) => items.filter((item) => {
-          const ids = item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null);
-          return ids.every((id) => next.faces[id]);
-        }));
+        setSelection((items) => {
+          const kept = items.filter((item) => faceIdsOf(item).every((id) => next.faces[id]));
+          return kept.length === items.length ? items : kept;
+        });
+        setCheckedFor(`${selectedId}:${geometryVersion}`);
       } catch {
         if (!controller.signal.aborted) setBrepSnapshot(null);
       }
@@ -71,7 +77,7 @@ export function useGeometryPointers({ selectedId, geometryVersion = null, setNot
   const clearSelection = useCallback(() => setSelection([]), []);
 
   const highlightedFaceIds = useMemo(
-    () => new Set(selection.flatMap((item) => item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null))),
+    () => new Set(selection.flatMap(faceIdsOf)),
     [selection],
   );
 
@@ -104,5 +110,9 @@ export function useGeometryPointers({ selectedId, geometryVersion = null, setNot
     [highlightedFaceIds, handlePointerClick],
   );
 
-  return { selection, select, clearSelection, highlightedFaceIds, brepSnapshot, pointerContextValue };
+  return {
+    selection, select, clearSelection, highlightedFaceIds, brepSnapshot, pointerContextValue,
+    /** False while the faces of a new geometry are still being read. */
+    selectionChecked: checkedFor === `${selectedId}:${geometryVersion}`,
+  };
 }

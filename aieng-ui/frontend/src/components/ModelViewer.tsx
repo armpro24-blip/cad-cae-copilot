@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 
 import { assemblyAlertCounts } from "../app/geometryReport";
@@ -8,11 +8,12 @@ import { useGeometryReport } from "../app/useGeometryReport";
 import { useMeshPreview } from "../app/useMeshPreview";
 import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace, ViewerLoadState } from "../appTypes";
 import { resolveAssetFormat } from "../appUtils";
-import type { CaeSetupOverlayResponse, FieldOverlayConfig, FieldProbe, FieldRegionCluster, FieldRegionsDocument, MeshDiagnosticsResponse, SolverFieldDescriptor } from "../types";
+import type { CaeSetupOverlayResponse, FieldOverlayConfig, FieldProbe, FieldRegionCluster, FieldRegionsDocument, MeshDiagnosticsResponse, SolverFieldDescriptor, ViewAxes } from "../types";
 import { fitCameraToObject } from "./viewer/camera";
-import { modelToDisplayVec } from "./viewer/coordinateFrames";
+import { modelToDisplayVec, viewAxes } from "./viewer/coordinateFrames";
 import { ViewerOverlays } from "./viewer/ViewerOverlays";
 import { ViewerToolbar, type ViewerToggle, type ViewName } from "./viewer/ViewerToolbar";
+import { CHANGE_COLOR, SELECTION_COLOR } from "./viewer/highlights";
 import { DeformationControls } from "./viewer/DeformationControls";
 import { ClippingPlaneControls } from "./viewer/ClippingPlaneControls";
 import type { ClipAxis } from "./viewer/clippingPlane";
@@ -57,6 +58,9 @@ export function ModelViewer({
   onClearSelection,
   cadGenerationProgress,
   highlightedFaceIds,
+  changedFaceIds,
+  changeNote,
+  onViewChange,
   brepSnapshot,
 }: {
   assetUrl?: string | null;
@@ -76,6 +80,11 @@ export function ModelViewer({
   onClearSelection(): void;
   cadGenerationProgress: CadGenerationProgress | null;
   highlightedFaceIds: Set<string>;
+  /** Faces of the change being shown; they take the place of the selection. */
+  changedFaceIds?: string[];
+  changeNote?: ReactNode;
+  /** Called when the camera comes to rest, not while it moves. */
+  onViewChange?(view: ViewAxes): void;
   brepSnapshot: BrepGraphSnapshot | null;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -195,14 +204,19 @@ export function ModelViewer({
   );
 
   // 5. Highlight overlay
+  const markedFaceIds = useMemo(
+    () => (changedFaceIds?.length ? new Set(changedFaceIds) : highlightedFaceIds),
+    [changedFaceIds, highlightedFaceIds],
+  );
   useHighlightOverlay(
     highlightGroupRef,
     faceMeshesRef,
-    highlightedFaceIds,
+    markedFaceIds,
     brepSnapshot,
     objectRef,
     displayTransformRef,
     objectReadyKey,
+    changedFaceIds?.length ? CHANGE_COLOR : SELECTION_COLOR,
   );
 
   // 6. Assembly-check overlay
@@ -375,6 +389,23 @@ export function ModelViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [look, onClearSelection]);
 
+  useEffect(() => {
+    const controls = controlsRef.current;
+    const camera = cameraRef.current;
+    if (!controls || !camera || !objectReadyKey || !onViewChange) return;
+    let timer = 0;
+    const settle = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => onViewChange(viewAxes(camera, displayTransformRef.current)), 300);
+    };
+    settle();
+    controls.addEventListener("change", settle);
+    return () => {
+      window.clearTimeout(timer);
+      controls.removeEventListener("change", settle);
+    };
+  }, [onViewChange, objectReadyKey, controlsRef, cameraRef, displayTransformRef]);
+
   const flip = (set: (update: (on: boolean) => boolean) => void) => () => set((on) => !on);
   const toggles = ([
     [caeSetupAvailable, "setup", showCaeSetup, flip(setShowCaeSetup)],
@@ -393,6 +424,7 @@ export function ModelViewer({
       <div className="viewer-canvas" ref={hostRef} />
       {!webglMissing && assetUrl && (
         <ViewerToolbar toggles={toggles} onView={look} onFit={() => look()}>
+          {changeNote}
           {showMeshPreview && meshPreview && (
             <div className="viewer-dock viewer-mesh-facts">
               <span>

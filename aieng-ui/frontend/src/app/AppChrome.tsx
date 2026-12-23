@@ -9,12 +9,14 @@ import { PointerProvider } from "../components/PointerText";
 import { GlobalSettingsDrawer } from "../components/settings/GlobalSettingsDrawer";
 import { RuntimeSettingsDrawer } from "../components/settings/RuntimeSettingsDrawer";
 import { ViewerPane } from "../components/ViewerPane";
+import { ChangeNote } from "../components/workbench/ChangeNote";
 import { ExportMenu } from "../components/workbench/ExportMenu";
 import { Inspector } from "../components/workbench/Inspector";
 import { ModelBrowser } from "../components/workbench/ModelBrowser";
 import { ProjectSwitcher } from "../components/workbench/ProjectSwitcher";
 import { RunApproval } from "../components/workbench/RunApproval";
 import { StatusStrip } from "../components/workbench/StatusStrip";
+import { UndoRedo } from "../components/workbench/UndoRedo";
 import { isEmbedMode } from "./embed";
 import { resolveOnboarding } from "./onboarding";
 import { useBrowserStorageState } from "./useBrowserStorageState";
@@ -127,6 +129,15 @@ export function AppChrome({ app }: AppChromeProps) {
               onImport={(file) => void app.runWorkbenchImportFlow(file)}
               setNotice={app.setNotice}
             />
+            {app.revision && app.revision.canUndo !== undefined && (
+              <div className="wb-history">
+                <UndoRedo
+                  canUndo={app.revision.canUndo && !app.stepping && !app.busy}
+                  canRedo={Boolean(app.revision.canRedo) && !app.stepping && !app.busy}
+                  onStep={(redo) => void app.stepHistory(redo)}
+                />
+              </div>
+            )}
             {(app.designReview || waiting > 0) && (
               <div className="wb-top-status" aria-label="Workbench project status">
                 {app.designReview && (
@@ -218,6 +229,9 @@ export function AppChrome({ app }: AppChromeProps) {
             onClearSelection={app.clearSelection}
             cadGenerationProgress={app.cadGenerationProgress}
             highlightedFaceIds={app.highlightedFaceIds}
+            changedFaceIds={app.shownChange?.change.changed_face_ids}
+            changeNote={app.shownChange && <ChangeNote {...app.shownChange} onDismiss={app.dismissChange} />}
+            onViewChange={app.setViewAxes}
             brepSnapshot={app.brepSnapshot}
             onboarding={guide.kind !== "none" && (
               <OnboardingGuide guide={guide} projectId={app.selectedId}>
