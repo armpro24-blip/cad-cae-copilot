@@ -311,7 +311,9 @@ def solve_step_contact(path: Path, *, materials: dict[int, tuple[float, float]],
             raise RuntimeError("CalculiX timed out")
         if (run["returncode"] or "Job finished" not in run["stdout"]
                 or "*ERROR" in run["stdout"] + run["stderr"]):
-            raise RuntimeError("CalculiX did not finish cleanly")
+            error = next((line.strip()[:120] for line in run["stdout"].splitlines()
+                          if line.strip().startswith("*ERROR")), "no solver diagnostic")
+            raise RuntimeError(f"CalculiX did not finish cleanly ({run['returncode']}): {error}")
         fields, increments = _results((folder / "fit.dat").read_text(),
                                       (folder / "fit.sta").read_text(), xyz, facets, bolt, contact)
     report.update(scope="planar frictionless static ramp", materials=materials,
