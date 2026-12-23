@@ -216,17 +216,19 @@ const workbenchLabels: Record<string, string> = {
   "Engineering Plastic": "工程塑料",
   "Other Metal": "其他金属",
   "Mass uses the current material for both runs.": "两次计算的质量都按当前材料算。",
-  "# faces": "# 个面",
-  "# face": "# 个面",
   "Show # look-ups": "显示 # 条查询",
   "Show # look-up": "显示 # 条查询",
-  "fixed": "固定",
-  "fixed (#)": "固定（#）",
   "#m ago": "# 分钟前",
   "#h ago": "# 小时前",
   "#d ago": "# 天前",
   "# runs, # events": "# 次运行，# 个事件",
   "e.g. Cut the peak stress by 30% without adding more than 50 g": "例如：峰值应力降低 30%，增重不超过 50 g",
+  "Run again": "再算一次",
+  "Value": "数值",
+  "feasible": "可行",
+  "infeasible": "不可行",
+  "withdrawn": "已撤回",
+  "Needs review": "需要检查",
 };
 
 const zhToEn: Record<string, string> = {
@@ -661,8 +663,13 @@ function toGbkMojibake(text: string) {
   }
 }
 
-/** Exact match, or a match with every number written as "#" ("15 faces" uses "# faces"). */
+/** Exact match, or a match with every number written as "#" ("3 runs" uses "# runs"). */
 function translateLabel(text: string): string | null {
+  const trimmed = text.trim();
+  if (trimmed !== text) {
+    const label = translateLabel(trimmed);
+    return label === null ? null : text.replace(trimmed, () => label);
+  }
   if (Object.hasOwn(workbenchLabels, text)) return workbenchLabels[text];
   const numbers = text.match(/\d+/g);
   const pattern = text.replace(/\d+/g, "#");
@@ -774,11 +781,18 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     activeLanguage = language;
     document.documentElement.lang = language;
 
-    let frame = window.requestAnimationFrame(() => translateTree(document.body, language));
+    const firstPass = window.requestAnimationFrame(() => translateTree(document.body, language));
+    let frame = 0;
+    let pending: MutationRecord[] = [];
     const observer = new MutationObserver((mutations) => {
-      window.cancelAnimationFrame(frame);
+      // Several batches can arrive within one frame; keep them all.
+      const scheduled = pending.length > 0;
+      pending.push(...mutations);
+      if (scheduled) return;
       frame = window.requestAnimationFrame(() => {
-        for (const mutation of mutations) {
+        const batch = pending;
+        pending = [];
+        for (const mutation of batch) {
           if (mutation.type === "characterData") {
             translateTextNode(mutation.target as Text, language);
           } else if (mutation.type === "attributes" && mutation.target instanceof Element) {
@@ -802,6 +816,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     });
 
     return () => {
+      window.cancelAnimationFrame(firstPass);
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };

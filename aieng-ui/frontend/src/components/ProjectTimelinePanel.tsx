@@ -237,9 +237,9 @@ export function ProjectTimelinePanel({
         })}
       </ol>
 
-      <div className="project-timeline-foot">
-        Next actions are advisory text only; solver claims require solver-run evidence.
-      </div>
+      {visible.some((entry) => entry.nextActions.length > 0) ? (
+        <div className="project-timeline-foot">Next actions are suggestions; nothing runs until you ask for it.</div>
+      ) : null}
     </PanelShell>
   );
 }
