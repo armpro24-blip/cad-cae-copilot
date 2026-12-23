@@ -12,7 +12,7 @@ from typing import Any
 
 from aieng.cae_run_comparison import compare_runs as _compare_runs
 from aieng.simulation.cae_mapping_writer import mapping_target_id
-from aieng.simulation.deck_generator import next_run_id
+from aieng.simulation.deck_generator import next_run_id, normalize_analysis_type
 
 from .. import blocked_reason_codes as _blocked_reason_codes
 from .. import next_actions as _next_actions
@@ -1126,8 +1126,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         return result
 
     def _tool_cae_setup_static(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
-        """Author a complete static CAE setup from one engineering-language call."""
+        """Author a complete CAE setup from one engineering-language call."""
         import json as _json
+        import math
         import zipfile as _zipfile
         from pathlib import Path as _Path
 
@@ -1177,6 +1178,18 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except _json.JSONDecodeError as exc:
             return {"status": "error", "code": "bad_topology", "message": str(exc)}
 
+        analysis_type = str(inp.get("analysis_type") or "static")
+        solver_settings: dict[str, Any] = {"solver": "CalculiX", "analysis_type": analysis_type}
+        modal = normalize_analysis_type(solver_settings) == "modal"
+        if "num_modes" in inp:
+            count = inp["num_modes"]
+            if not modal or type(count) is not int or not 1 <= count <= 100:
+                return {"status": "error", "code": "invalid_num_modes",
+                        "message": "num_modes must be an integer from 1 to 100 for modal or frequency only."}
+            solver_settings["num_modes"] = count
+        if inp.get("mesh_size_mm"):
+            solver_settings["mesh_size_mm"] = inp["mesh_size_mm"]
+
         # ── Material ────────────────────────────────────────────────────────
         material = inp.get("material")
         if isinstance(material, str) and material.strip():
@@ -1193,6 +1206,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 }
         elif isinstance(material, dict) and material:
             material_record = dict(material)
+            if modal and material.get("density") is None and material.get("density_kg_m3") is not None:
+                if type(material["density_kg_m3"]) not in (int, float):
+                    return {"status": "error", "code": "material_incomplete",
+                            "message": "Modal analysis needs a positive numeric density_kg_m3."}
             # Checked here, before anything is written or meshed: a dict whose
             # modulus is under a key the deck generator does not read used to pass,
             # and the run was refused only at deck generation, after meshing
@@ -1302,11 +1319,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             group["direction"] = [c / magnitude for c in group["vector"]]
 
         # ── Write the setup artifacts in the shapes the deck generator reads ──
-        analysis_type = str(inp.get("analysis_type") or "static")
-        solver_settings: dict[str, Any] = {"solver": "CalculiX", "analysis_type": analysis_type}
-        if inp.get("mesh_size_mm"):
-            solver_settings["mesh_size_mm"] = inp["mesh_size_mm"]
-
         # `target_selector` keeps the WORDS that chose this face, beside the face
         # they chose. A resolved pointer alone cannot survive an edit that moves
         # the face: measured on the canonical two-body bracket, editing the
@@ -1343,6 +1355,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             materials, part_materials = _parts.compose_setup(material_record, feature_graph, topology)
         except _parts.PartMaterialError as exc:
             return {"status": "error", "code": "part_material_invalid", "message": str(exc)}
+        if modal:
+            for mat in materials:
+                density = mat.get("density")
+                if type(density) not in (int, float) or not math.isfinite(density) or density <= 0:
+                    return {"status": "error", "code": "material_incomplete",
+                            "message": f"Modal analysis needs positive finite density_kg_m3 for {mat.get('name')}."}
         if any(load["kind"] == "gravity" for load in parsed_loads):
             no_density = [str(m.get("name")) for m in materials if m.get("density") is None]
             if no_density:
@@ -1368,6 +1386,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         loads: list[dict[str, Any]] = []
         share_bases: list[str] = []
         setup_warnings: list[str] = []
+        if modal and not any(s["type"] == "fixed" for s in supports):
+            setup_warnings.append(
+                "Partial supports may leave rigid-body modes. Check restraints before interpreting frequencies."
+            )
         replaced = {k: v for k, v in part_materials.items() if v.upper() != material_record["name"].upper()}
         if replaced:
             setup_warnings.append(
@@ -3950,7 +3972,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.setup_static",
         _tool_cae_setup_static,
         description=(
-            "Author a COMPLETE static CAE setup from one engineering-language call — the "
+            "For natural frequencies use analysis_type: modal, num_modes (default 10), "
+            "material with density, fix and no load. Author a CAE setup in one call — the "
             "fast path that replaces hand-writing four JSON patches with cae.apply_setup_patch. "
             "Say where the part is held and where the load acts in the words an engineer "
             "already uses: fix: \"bottom\" / \"bolt holes\" / \"base_plate bottom\" / an @face: "
