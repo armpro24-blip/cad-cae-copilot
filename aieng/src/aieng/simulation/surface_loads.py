@@ -69,12 +69,15 @@ class Facet:
     opposite: int  # the element's fourth corner — fixes the outward side
 
 
-def parse_mesh(text: str) -> tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[int]]]:
+def parse_mesh(
+    text: str, *, strict_nsets: bool = False,
+) -> tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[int]]]:
     """``(nodes, solid_tets, nsets)`` from CalculiX deck text.
 
     Tolerates gmsh's comma-attached lowercase headers and Abaqus continuation
     lines (a data line ending in ``,``). Non-tetrahedral element blocks are
     skipped; ``*NSET`` lists are read verbatim (``GENERATE`` ranges expanded).
+    Strict mode rejects malformed sets rather than measuring partial regions.
     """
     nodes: dict[int, Vec] = {}
     elements: list[tuple[int, str, list[int]]] = []
@@ -134,14 +137,19 @@ def parse_mesh(text: str) -> tuple[dict[int, Vec], list[tuple[int, str, list[int
         elif section == "nset":
             ids = [t.strip() for t in line.split(",") if t.strip()]
             try:
+                if strict_nsets and generate and len(ids) not in (2, 3):
+                    raise ValueError("invalid generated NSET")
                 if generate and len(ids) >= 2:
                     start, stop = int(ids[0]), int(ids[1])
                     step = int(ids[2]) if len(ids) > 2 else 1
+                    if strict_nsets and (step <= 0 or stop < start or (stop - start) // step >= len(nodes)):
+                        raise ValueError("invalid NSET range")
                     nsets[nset_name].extend(range(start, stop + 1, step))
                 else:
                     nsets[nset_name].extend(int(i) for i in ids)
             except ValueError:
-                pass
+                if strict_nsets:
+                    raise
     return nodes, elements, nsets
 
 

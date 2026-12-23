@@ -469,10 +469,15 @@ def compare_runs(
                     # So buckling mode shapes are compared as buckling factors,
                     # not as "mm" and "MPa" of a normalised eigenvector.
                     analysis_type=run.get("analysis_type"),
+                    run_package=package,
                 )
                 for warning in metrics.get("warnings") or []:
                     warnings.append(f"{run['run_id']}: {warning}")
                 sides[role] = _metrics_by_load_case(metrics)
+                if "load_set_displacements" in metrics and (
+                    not load_case_id or load_case_id in sides[role]
+                ):
+                    run["load_set_displacements"] = metrics["load_set_displacements"]
 
     for role, run in (("baseline", baseline), ("current", current)):
         if run["solver_executed"] is False:
@@ -568,4 +573,6 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
         "setup_bindings": run["setup_bindings"],
         "solver_run_record": run["solver_run_member"],
         "deck_provenance": run["deck_provenance_member"],
+        **({"load_set_displacements": run["load_set_displacements"]}
+           if "load_set_displacements" in run else {}),
     }
