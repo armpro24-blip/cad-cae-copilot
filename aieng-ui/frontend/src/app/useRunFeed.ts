@@ -26,7 +26,7 @@ export function useRunFeed(selectedId: string | null) {
         setFeed((live) => {
           const history = events.reduce((items, event) => applyFeedEvent(items, event), [] as FeedItem[]);
           const known = new Map(history.map((item) => [item.id, item]));
-          for (const item of live) known.set(item.id, item);
+          for (const item of live) known.set(item.id, { ...item, startedAt: item.startedAt ?? known.get(item.id)?.startedAt ?? null });
           return [...known.values()];
         });
       })
