@@ -55,6 +55,155 @@ def run(action, token, **args):
     return runtime.invoke_tool("cae.run_recipe", dict(action=action, token=token, **args))
 
 
+FORK = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/transfer_fork"
+
+
+@pytest.fixture
+def fork(tmp_path, monkeypatch):
+    pytest.importorskip("OCP")
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+
+    settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "data",
+                        aieng_root=Path(__file__).resolve().parents[3] / "aieng", sample_step=tmp_path / "x.step")
+    create_app(settings)
+    pid = save_project(settings, {**default_project("fork"), "aieng_file": "part.aieng"})["id"]
+    package = project_dir(settings, pid) / "part.aieng"
+
+    def revision(step):
+        import_step_package(step, package, overwrite=True)
+        extract_topology_package(package, backend="occ")
+
+    revision(FORK / "fork.step")
+    monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(simulation_runner, "_run_calculix", lambda *a, **k: pytest.fail("unexpected solve"))
+    loads = [dict(normal="+X", point_mm=[120, y, -2], force_n=f, direction="-Z", component="Uz", limit_mm=limit)
+             for y, f, limit in [(20, 55, 0.12), (-20, 35, 0.09)]]
+    draft = dict(material="Al6082-T6", fix="left", mesh_size_mm=3, loads=loads)
+    return dict(project_id=pid, draft=draft, solver_budget=1), package, revision
+
+
+def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
+    from app.recipe_deck import read_results, verify_authored_setup
+
+    args, package, _ = fork
+    with zipfile.ZipFile(FORK / "fork.aieng") as archive:
+        prefix = "simulation/runs/run_003/"
+        deck = archive.read(prefix + "solver_input.inp").decode()
+        frd = tmp_path / "result.frd"
+        frd.write_bytes(archive.read(prefix + "outputs/result.frd"))
+    dat = tmp_path / "reaction.dat"
+    dat.write_text("total force (fx,fy,fz) for set BC_001 and time 1.0\n0 0 90\n")
+
+    def archived(path, recipe_intent, **options):
+        assert path != package and not options["allow_crash_retry"] and options["element_order"] == 2
+        verify_authored_setup(path, recipe_intent)
+        recipe_intent["evidence"]["resultant_n"] = [0, 0, -90]
+        read_results(recipe_intent, deck, frd, dat)
+        return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", archived)
+    result = preview(**args)
+    assert result["status"] == "ready", result
+    assert result["bindings"]["load_001"]["bbox"][1] > 0 > result["bindings"]["load_002"]["bbox"][4]
+    trial = run("trial", result["token"], **args)
+    assert trial["status"] == "completed" and not trial["passed"], trial
+    assert [c["actual"] for c in trial["checks"]] == pytest.approx([0.126543, 0.0861338])
+    assert [c["passed"] for c in trial["checks"]] == [False, True]
+    assert trial["evidence"]["loads"]["load_002"]["sampled_location_mm"][1] < 0
+    assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
+    draft = args.pop("draft")
+    replay = run("replay", preview(**args)["token"], **args)
+    assert replay["solver_calls"] == 1 and replay["draft"] == draft and replay["checks"] == trial["checks"]
+    frd.write_bytes(frd.read_bytes().rstrip()[:-4])
+    blocked = run("trial", result["token"], **args, draft=draft)
+    assert blocked["status"] == "blocked" and "incomplete displacement" in blocked["message"]
+    assert "tested_token" not in blocked
+
+
+def test_fork_controls_before_solve(fork, monkeypatch):
+    args, package, _ = fork
+    monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+    token = preview(**args)["token"]
+    draft = args["draft"]
+    first, second = draft["loads"]
+    for edit in (dict(point_mm=first["point_mm"]), dict(point_mm=[120, 0, -2]), dict(point_mm=[120, -10, -2]),
+                 dict(normal="-X"), dict(limit_mm=0), dict(component="magnitude"), dict(force_n=-1)):
+        changed = dict(draft, loads=[first, dict(second, **edit)])
+        assert preview(**dict(args, draft=changed))["status"] == "blocked", edit
+        out = run("trial", token, **dict(args, draft=changed))
+        assert out["status"] == "blocked" and not out["solver_calls"], edit
+    for edit in (dict(force_n=40), dict(limit_mm=0.1)):
+        changed = dict(draft, loads=[first, dict(second, **edit)])
+        assert "Preview changed" in run("trial", token, **dict(args, draft=changed))["message"]
+    for edit in (dict(solver_budget=0), dict(solver_budget=2), dict(total_solver_budget=1),
+                 dict(replay_thickness_mm=12), dict(draft=dict(draft, load_at="right"))):
+        assert run("trial", token, **dict(args, **edit))["status"] == "blocked"
+    topology = cae_recipe._step_topology((FORK / "fork.step").read_bytes())
+    entities = topology["entities"]
+    tip = next(e for e in entities if e.get("area") == 240 and e["bounding_box"][1] > 0)
+    entities.append(dict(tip, id="ambiguous"))
+    monkeypatch.setattr(cae_recipe, "_step_topology", lambda step: topology)
+    assert "matched 2 faces" in preview(**args)["message"]
+    with zipfile.ZipFile(package, "a") as z:
+        z.writestr("simulation/setup.yaml", "loads: []")
+    assert "geometry-only" in preview(**args)["message"]
+
+
+def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch):
+    cq = pytest.importorskip("cadquery")
+    args, _, revision = fork
+
+    def change(height, top=0, width=30):
+        step = tmp_path / "revision.step"
+        points = [(0, -30), (120, -30), (120, -10), (30, -10), (30, 10), (120, 10), (120, width), (0, width)]
+        cq.Workplane("XY", origin=(0, 0, top)).polyline(points).close().extrude(-height).val().exportStep(str(step))
+        revision(step)
+
+    def solved(path, recipe_intent, **options):
+        recipe_intent["evidence"]["loads"] = {
+            k: dict(sampled_max=0.01, component="Uz", face_ids=[v["id"]])
+            for k, v in recipe_intent["bindings"].items() if k.startswith("load")}
+        return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", solved)
+    change(5)
+    trial = run("trial", preview(**args)["token"], **args)
+    assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
+    args.pop("draft")
+    revision(FORK / "fork.step")
+    assert preview(**args)["status"] == "blocked"
+    assert preview(**args, replay_thickness_mm=6)["status"] == "blocked"
+    args["replay_thickness_mm"] = 12
+    result = preview(**args)
+    assert result["status"] == "ready", result
+    load = result["revalidation"]["load_001"]
+    assert (load["from_area_mm2"], load["to_area_mm2"]) == pytest.approx((100, 240))
+    assert result["bindings"]["load_001"]["bbox"][1] > 0
+    assert run("replay", result["token"], **args)["passed"]
+    change(12, top=1)
+    assert preview(**args)["status"] == "blocked"
+    change(12, width=31)
+    assert preview(**args)["status"] == "blocked"
+
+
+def test_fork_verifies_both_loads_before_single_launch(fork, monkeypatch):
+    pytest.importorskip("gmsh")
+    args, _, _ = fork
+    calls = []
+
+    def stop(inp, work, timeout):
+        calls.append(inp.read_text())
+        return 1, "simulated failure", None
+
+    monkeypatch.setattr(simulation_runner, "_run_calculix", stop)
+    args["draft"]["loads"][1]["direction"] = "+Y"
+    trial = run("trial", preview(**args)["token"], **args)
+    assert trial["status"] == "blocked" and trial["solver_calls"] == len(calls) == 1, trial
+    assert trial["evidence"]["deck_verified"] and "tested_token" not in trial
+    assert trial["evidence"]["resultant_n"] == pytest.approx([0, 35, -55])
+
+
 def test_press_fixture_and_invalid_inputs_stop_before_compute(recipe):
     args, package, _, _ = recipe
     draft = args["draft"]
