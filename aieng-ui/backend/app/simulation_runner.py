@@ -1394,9 +1394,8 @@ def generate_mesh_for_package(
             "message": (
                 f"Gmsh produced no solid elements for this geometry at {size:g} mm"
                 + (f" ({diagnosis['diagnosis']})" if diagnosis.get("diagnosis") else "")
-                + ". This is usually a defect in the CAD export itself (sliver or overlapping "
-                "faces), not the mesh size: a finer size did not help on the part that showed "
-                "it. Repair or defeature the named surface in the CAD tool and export again."),
+                + ". Check the target size against thin features and inspect the STEP geometry "
+                "for slivers or overlapping faces."),
             "target_size_mm": size,
             "size_basis": size_basis,
         }
@@ -3510,7 +3509,7 @@ def _solver_log_error_line(log: str) -> str | None:
 
 # ── Solver failure diagnosis ──────────────────────────────────────────────────
 
-def _diagnose_solver_log(log: str) -> list[str]:
+def _diagnose_solver_log(log: str, *, timeout_message: str | None = None) -> list[str]:
     """Diagnose captured output without inferring exit status or log persistence."""
     diagnoses: list[str] = []
     up = log.upper()
@@ -3539,16 +3538,15 @@ def _diagnose_solver_log(log: str) -> list[str]:
             "Mesh has inconsistently oriented faces — the STEP geometry may have "
             "surface normal issues. Try regenerating the CAD model."
         )
-    if not diagnoses:
-        # Extract the first *ERROR line from the log as a fallback
+    if timeout_message or not diagnoses:
+        # A timeout can interrupt a failing solve. Keep the explicit error
+        # alongside any recognized clues, not just as a fallback.
         error_line = _solver_log_error_line(log)
         if error_line:
             diagnoses.append(f"Solver reported: {_solver_output_excerpt(error_line)}")
-        if not diagnoses:
-            diagnoses.append(
-                "No specific failure cause was recognized in the solver output."
-            )
-    return diagnoses
+    if timeout_message:
+        return [timeout_message, *diagnoses]
+    return diagnoses or ["No specific failure cause was recognized in the solver output."]
 
 
 # ── Result extraction ─────────────────────────────────────────────────────────

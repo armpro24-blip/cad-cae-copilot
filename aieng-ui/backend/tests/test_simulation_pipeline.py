@@ -207,7 +207,56 @@ def test_pipeline_stops_on_mesh_failure(tmp_path: Path) -> None:
     data = resp.json()
     assert data["status"] == "error"
     assert data["code"] == "mesh_failed"
+    assert "recovery" not in data
     assert "cae.run_solver" not in invoked_tools
+
+
+@pytest.mark.parametrize("code", ["empty_mesh", "inverted_elements", "gmsh_error"])
+def test_pipeline_mesh_recovery(tmp_path: Path, code: str) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id, _ = _make_project(settings, "mesh-recovery")
+
+    def fake_mesh(step: Path, work: Path, size: float, **kwargs: Any) -> Path:
+        if code == "gmsh_error":
+            raise ValueError("empty_mesh inverted_elements timed out")
+        if code == "inverted_elements":
+            kwargs["quality_out"]["inverted_element_count"] = 1
+        empty = work / "empty.inp"
+        empty.write_bytes(b"*HEADING\n")
+        return empty
+
+    with (
+        patch("app.simulation_runner._gmsh_available", return_value=True),
+        patch("app.simulation_runner._auto_mesh_size_mm", return_value=(3.0, "automatic")),
+        patch("app.simulation_runner._mesh_with_gmsh", side_effect=fake_mesh) as mesh,
+    ):
+        standalone = client.post("/api/agent/invoke-tool", json={
+            "tool": "cae.generate_mesh", "input": {"project_id": project_id},
+        }).json()
+        mesh.assert_called_once()
+        result = client.post("/api/agent/invoke-tool", json={
+            "tool": "cae.run_simulation_pipeline", "input": {"project_id": project_id},
+        }).json()
+    assert mesh.call_count == 2
+    assert standalone["code"] == code
+    assert result["code"] == "mesh_failed"
+    assert list(result["phase_results"]) == ["generate_mesh"]
+    if code == "gmsh_error":
+        assert "recovery" not in standalone
+        assert "recovery" not in result
+        return
+    if code == "empty_mesh":
+        assert "usually a defect" not in standalone["message"]
+        assert "3 mm" in standalone["message"]
+    recovery = result["recovery"]
+    assert standalone["recovery"] == recovery == result["phase_results"]["generate_mesh"]["recovery"]
+    assert "once" in recovery["guidance"]
+    assert recovery["reason"] == code
+    assert recovery["attempted"] == {"mesh_size_mm": 3.0}
+    assert 0 < recovery["adjustment"]["mesh_size_mm"] < 3.0
+    assert "approval" in recovery["constraints"]
+    assert "physics" in recovery["constraints"]
 
 
 def test_pipeline_fails_fast_with_root_cause_on_preprocessing_error(tmp_path: Path) -> None:
@@ -245,6 +294,7 @@ def test_pipeline_fails_fast_with_root_cause_on_preprocessing_error(tmp_path: Pa
     data = resp.json()
     assert data["status"] == "error"
     assert data["code"] == "preprocessing_failed"
+    assert "recovery" not in data
     assert "API key is required" in data["message"]
     assert "cae.apply_setup_patch" in data["message"]  # actionable fallback
     phase = data["phase_results"]["ai_preprocessing"]
@@ -270,7 +320,8 @@ def _append_to_package(pkg_path: Path, member: str, content: str) -> None:
 @pytest.mark.parametrize(
     "outcome", [
         "completed", "nonzero", "launch_error", "timeout", "timeout_bytes", "timeout_text",
-        "timeout_large", "timeout_unknown", "nonzero_large", "extraction_error", "unavailable",
+        "timeout_large", "timeout_unknown", "timeout_modal", "timeout_error", "timeout_singular",
+        "nonzero_large", "extraction_error", "unavailable",
     ],
 )
 def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None:
@@ -280,7 +331,14 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
     project_id, pkg_path = _make_project(settings, f"pipeline-{outcome}")
     run_id = "run_001"
     run_prefix = f"simulation/runs/{run_id}"
-    _append_to_package(pkg_path, f"{run_prefix}/solver_input.inp", "*HEADING\n")
+    deck = "*FREQUENCY\n" if outcome == "timeout_modal" else "*HEADING\n"
+    _append_to_package(pkg_path, f"{run_prefix}/solver_input.inp", deck)
+    budget = 3600 if outcome == "timeout_modal" else 121
+    trusted = ("results/computed_metrics.json", "results/result_summary.json",
+               "simulation/runs/run_000/outputs/result.frd")
+    if outcome.startswith("timeout"):
+        for member in trusted:
+            _append_to_package(pkg_path, member, "{}")
 
     from app import agent_activity, runtime as _rt
 
@@ -300,10 +358,15 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         assert isinstance(kwargs["env"], dict)
         if outcome == "launch_error":
             raise FileNotFoundError("ccx not found")
-        if outcome == "timeout":
+        if outcome in {"timeout", "timeout_modal"}:
+            for suffix in ("frd", "dat"):
+                (Path(kwargs["cwd"]) / f"solver_input.{suffix}").write_bytes(b"partial")
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
         if outcome == "timeout_unknown":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=b"progress \xff\n" * 4000)
+        if outcome in {"timeout_error", "timeout_singular"}:
+            clue = b"*ERROR: invalid material" if outcome == "timeout_error" else b"SINGULAR MATRIX"
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], stderr=clue)
         if outcome in {"timeout_bytes", "timeout_text"}:
             stdout = b"solver stdout: \xff\n" if outcome == "timeout_bytes" else "solver stdout: \ufffd\n"
             stderr = b"solver stderr: \xff\n" if outcome == "timeout_bytes" else "solver stderr: \ufffd\n"
@@ -318,20 +381,21 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
             (Path(kwargs["cwd"]) / "solver_input.frd").write_text("invalid FRD", encoding="utf-8")
         return subprocess.CompletedProcess(
             cmd, 1 if outcome == "nonzero" else 0,
-            stdout="*ERROR: SINGULAR MATRIX\n" if outcome == "nonzero" else "", stderr="",
+            stdout="*ERROR: SINGULAR MATRIX timed out\n" if outcome == "nonzero" else "", stderr="",
         )
 
     with (
         patch("app.runtime.invoke_tool", side_effect=_invoke),
         patch("app.runtime_tool_registry.resolve_ccx_command", return_value=([] if outcome == "unavailable" else ["ccx"], {})),
         patch("subprocess.run", side_effect=_run) as run,
-        patch("app.aieng_bridge.extract_frd_solver_results", side_effect=ValueError("invalid FRD")),
-        patch("app.aieng_bridge.refresh_cae_result_summary"),
+        patch("app.aieng_bridge.extract_frd_solver_results", side_effect=ValueError("invalid FRD")) as frd,
+        patch("app.aieng_bridge.extract_dat_solver_results") as dat,
+        patch("app.aieng_bridge.refresh_cae_result_summary") as summary,
         patch("app.aieng_bridge.refresh_preprocessing_summary"),
     ):
         response = client.post("/api/agent/invoke-tool", json={
             "tool": "cae.run_simulation_pipeline",
-            "input": {"project_id": project_id, "run_id": run_id},
+            "input": {"project_id": project_id, "run_id": run_id, "timeout_seconds": budget},
         })
 
     assert response.status_code == 200
@@ -347,6 +411,40 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
     assert result["run_id"] == run_id
     assert result["solver_execution_performed"] is (outcome != "unavailable")
     assert run.call_count == (0 if outcome == "unavailable" else 1)
+    if outcome.startswith("timeout"):
+        assert result["code"] == "solver_failed"
+        recovery = result["recovery"]
+        assert recovery["reason"] == "solver_timeout"
+        assert recovery["attempted"] == {"timeout_seconds": budget}
+        assert "approval" in recovery["constraints"]
+        assert "fresh" in recovery["constraints"]
+        if outcome in {"timeout_error", "timeout_singular", "timeout_large"}:
+            assert recovery["adjustment"] is None
+            assert "inspect" in recovery["guidance"]
+            clues = " ".join(solver_result["diagnosis"]).lower()
+            if outcome != "timeout_error":
+                assert "singular" in clues
+            if outcome != "timeout_singular":
+                assert "*error:" in clues
+        elif budget == 3600:
+            assert recovery["adjustment"] is None
+            assert "Stop" in recovery["guidance"]
+        else:
+            assert "reuse a valid current mesh" in recovery["guidance"]
+            assert budget < recovery["adjustment"]["timeout_seconds"] <= 3600
+        assert "timed out" in solver_result["diagnosis"][0]
+        assert "No specific failure" not in str(solver_result)
+        assert "access-violation" not in str(solver_result)
+        assert "terminated" not in str(solver_result)
+        frd.assert_not_called()
+        dat.assert_not_called()
+        summary.assert_not_called()
+        with zipfile.ZipFile(pkg_path) as zf:
+            assert not any(name.startswith(f"{run_prefix}/outputs/") for name in zf.namelist())
+            assert all(zf.read(member) == b"{}" for member in trusted)
+            assert json.loads(zf.read(f"{run_prefix}/solver_run.json"))["output_files"] == []
+    else:
+        assert "recovery" not in result
     if outcome == "completed":
         assert result["ok"] is True
         assert result["status"] == "ok"
@@ -377,6 +475,9 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         "nonzero": "singular",
         "launch_error": "ccx not found",
         "timeout": "timed out",
+        "timeout_singular": "timed out",
+        "timeout_error": "timed out",
+        "timeout_modal": "timed out",
         "timeout_bytes": "timed out",
         "timeout_text": "timed out",
         "timeout_large": "timed out",
