@@ -136,9 +136,46 @@ _MODAL_NOTE = (
     "prestress; not a certification."
 )
 _BUCKLING_NOTE = (
-    "Linear (eigenvalue) buckling load factors (CalculiX *BUCKLE). Critical load "
-    "= factor x applied reference load; linear theory, no imperfection sensitivity."
+    "Linear eigenvalue buckling (CalculiX *BUCKLE). For proportional reference "
+    "loading, positive factors scale the applied load direction; negative factors "
+    "indicate reversed loading. Review zero or near-zero modes. The reported "
+    "spectrum ignores imperfections and does not establish stability or design adequacy."
 )
+_NO_POSITIVE = "No positive buckling factor reported; applied-direction buckling is inconclusive."
+
+
+def _buckling_metrics(factors: list[float], warnings: list[str]) -> dict[str, Any]:
+    finite = [f for f in factors if math.isfinite(f)]
+    if len(finite) != len(factors):
+        warnings.append("Non-finite buckling factors omitted; the reported spectrum is incomplete.")
+    if 0 in finite:
+        warnings.append("Zero buckling factor reported; review the model and mode shapes.")
+    positive = min((f for f in finite if f > 0), default=None)
+    if positive is None:
+        warnings.append(_NO_POSITIVE)
+    if not finite:
+        return {}
+
+    # Keep legacy six-decimal reporting without erasing a small factor's sign.
+    reported = [round(f, 6) or f for f in finite]
+    legacy = min(finite, key=abs)
+    metrics = {
+        "buckling_factors": {
+            "value": reported, "unit": "dimensionless", "note": _BUCKLING_NOTE,
+        },
+        "lowest_buckling_factor": {
+            "value": round(legacy, 6) or legacy,
+            "unit": "dimensionless",
+            "note": "Legacy signed factor of smallest absolute magnitude. " + _BUCKLING_NOTE,
+        },
+    }
+    if positive is not None:
+        metrics["lowest_positive_buckling_factor"] = {
+            "value": positive,
+            "unit": "dimensionless",
+            "note": "Smallest positive factor in the reported spectrum. " + _BUCKLING_NOTE,
+        }
+    return metrics
 
 
 def _metrics_envelope(
@@ -202,23 +239,12 @@ def extract_buckling_metrics(
     """Build a ``computed_metrics`` dict of buckling load factors from a `.dat`."""
     text = Path(dat_path).read_text(encoding="utf-8", errors="replace")
     factors = parse_buckling_factors(text)
-    metrics: dict[str, Any] = {}
     warnings: list[str] = []
-    if factors:
-        metrics["buckling_factors"] = {
-            "value": [round(f, 6) for f in factors],
-            "unit": "dimensionless",
-            "note": _BUCKLING_NOTE,
-        }
-        metrics["lowest_buckling_factor"] = {
-            "value": round(min(factors, key=abs), 6),
-            "unit": "dimensionless",
-            "note": _BUCKLING_NOTE,
-        }
-    else:
+    if not factors:
         warnings.append(
             "No buckling-factor output found in .dat; buckling factors not computed"
         )
+    metrics = _buckling_metrics(factors, warnings)
     return _metrics_envelope(
         metrics, case_id=load_case_id, dat_path=Path(dat_path),
         software=software, warnings=warnings,
