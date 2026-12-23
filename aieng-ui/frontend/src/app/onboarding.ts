@@ -11,11 +11,15 @@ export interface OnboardingInputs {
   hasViewerAsset: boolean;
   /** Name of the selected project, if one is selected. */
   selectedProjectName?: string | null;
+  /** Status of the selected project. */
+  status?: string | null;
 }
 
 export type OnboardingGuide =
   | { kind: "welcome" }
   | { kind: "empty-project"; projectName: string }
+  /** An imported file gave no model; the faces stored for it are placeholders. */
+  | { kind: "unreadable" }
   | { kind: "none" };
 
 /**
@@ -25,6 +29,7 @@ export type OnboardingGuide =
  */
 export function resolveOnboarding(inputs: OnboardingInputs): OnboardingGuide {
   if (inputs.hasViewerAsset) return { kind: "none" };
+  if (inputs.status === "preview_failed") return { kind: "unreadable" };
   const name = inputs.selectedProjectName?.trim();
   if (inputs.hasProjects && name) {
     return { kind: "empty-project", projectName: name };

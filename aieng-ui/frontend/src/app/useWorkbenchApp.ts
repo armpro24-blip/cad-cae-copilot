@@ -289,9 +289,9 @@ export function useWorkbenchApp() {
       await refreshProjects(projectId, runtime);
       setNotice({
         packageUploadId: isPackageUpload ? projectId : undefined,
-        tone: previewReady ? "success" : "info",
-        title: isPackageUpload ? ".aieng package ready" : "STEP import complete",
-        detail: previewReady ? "" : "The model was imported, but no 3D preview could be made from it.",
+        tone: previewReady ? "success" : "error",
+        title: !previewReady ? "Import failed" : isPackageUpload ? ".aieng package ready" : "STEP import complete",
+        detail: previewReady ? "" : "No model could be read from this file",
       });
     });
   }

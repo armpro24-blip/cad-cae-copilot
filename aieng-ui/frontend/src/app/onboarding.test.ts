@@ -21,6 +21,12 @@ describe("resolveOnboarding", () => {
     ).toEqual({ kind: "empty-project", projectName: "Bracket A" });
   });
 
+  it("says so when the imported file gave no model", () => {
+    const failed = { hasProjects: true, selectedProjectName: "Bracket A", status: "preview_failed" };
+    expect(resolveOnboarding({ ...failed, hasViewerAsset: false })).toEqual({ kind: "unreadable" });
+    expect(resolveOnboarding({ ...failed, hasViewerAsset: true })).toEqual({ kind: "none" });
+  });
+
   it("shows nothing once a geometry preview exists", () => {
     expect(
       resolveOnboarding({

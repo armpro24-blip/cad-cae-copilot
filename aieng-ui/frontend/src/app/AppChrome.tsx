@@ -49,6 +49,7 @@ export function AppChrome({ app }: AppChromeProps) {
     hasProjects: app.projects.length > 0,
     hasViewerAsset: Boolean(app.effectiveViewerUrl || app.designReview || app.activeFieldDescriptor),
     selectedProjectName: app.selectedProject?.name,
+    status: app.selectedProject?.status,
   });
   const projectApprovals = useMemo(
     () => app.pendingApprovals.filter((item) => !item.projectId || item.projectId === app.selectedId),
@@ -58,7 +59,7 @@ export function AppChrome({ app }: AppChromeProps) {
   const waiting = projectApprovals.length
     + requestedRuns.filter((entry) => entry.actionableApproval && entry.sourceRunId !== app.runningApprovalId && entry.sourceRunId !== "activity").length;
   const showInspector = Boolean(app.selectedProject) && !app.designReview && inspectorOpen;
-  const showBrowser = !embed && !app.sidebarCollapsed && Boolean(app.brepSnapshot);
+  const showBrowser = !embed && !app.sidebarCollapsed && Boolean(app.brepSnapshot) && guide.kind !== "unreadable";
   const result = app.summary?.cae?.result_summary;
   const verdicts = useMemo(() => resolveVerdicts(result), [result]);
 
