@@ -133,7 +133,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ## 工作原理
 
 ```mermaid
-flowchart LR
+flowchart TB
     you(["你"]) -->|"一句话"| agent["AI 助手"]
     agent -->|"MCP"| tools["CAD/CAE Copilot"]
     tools --> cad["build123d<br/>几何"]

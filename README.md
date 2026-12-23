@@ -133,7 +133,7 @@ Results are for engineering review. They are not certified for production.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     you(["You"]) -->|"a sentence"| agent["Your agent"]
     agent -->|"MCP"| tools["CAD/CAE Copilot"]
     tools --> cad["build123d<br/>geometry"]
