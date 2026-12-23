@@ -1,4 +1,50 @@
+import pytest
+
 from app.cad_skill_planner import plan_build123d_skill
+
+
+@pytest.mark.parametrize(("message", "default_radius", "calls"), [
+    ("mounting plate", 1.5, 1),
+    ("flange", 1.08, 1),
+    ("L型支架", 1.5, 2),
+])
+def test_starter_fillets(message, default_radius, calls, monkeypatch) -> None:
+    cad = pytest.importorskip("build123d")
+    fillet = cad.fillet
+    radii = []
+
+    def record_fillet(edges, radius):
+        radii.append(radius)
+        return fillet(edges, radius=radius)
+
+    monkeypatch.setattr(cad, "fillet", record_fillet)
+    for settings, expected in [
+        ({"fillet_radius_mm": 0}, []),
+        ({"fillet_radius_mm": 0.75}, [0.75] * calls),
+        ({}, [default_radius] * calls),
+    ]:
+        radii.clear()
+        plan = plan_build123d_skill({
+            "project_id": "p1", "message": message, "thickness_mm": 6, **settings,
+        })
+        namespace = {}
+        exec(plan["proposed_input"]["code"], namespace)
+        assert radii == expected
+        assert namespace["result"].volume > 0
+
+
+def test_plate_fillet_failure_is_visible(monkeypatch) -> None:
+    cad = pytest.importorskip("build123d")
+
+    def fail_fillet(edges, radius):
+        raise ValueError("fillet failed")
+
+    monkeypatch.setattr(cad, "fillet", fail_fillet)
+    plan = plan_build123d_skill({
+        "project_id": "p1", "message": "mounting plate", "fillet_radius_mm": 1,
+    })
+    with pytest.raises(ValueError, match="fillet failed"):
+        exec(plan["proposed_input"]["code"], {})
 
 
 def test_flange_skill_returns_agent_executable_build123d_plan() -> None:
