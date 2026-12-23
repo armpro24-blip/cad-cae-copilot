@@ -55,7 +55,9 @@ The two inward-facing planar bearings must start seated. Leave clearance
 around the shank. Restrain X and Y at both outer ends, leaving Z free.
 Keep all supports stationary. The bolt cannot participate in a bond.
 
-CalculiX applies the explicit positive strain as isotropic contraction
+This equivalent preload approximation replaces a direct
+`*PRE-TENSION SECTION` with imposed shrinkage of the whole fastener,
+including its ends. CalculiX applies the positive strain as isotropic contraction
 using `*EXPANSION` and a unit temperature drop on the bolt, following
 [the CalculiX bolt example](https://github.com/Dhondtguido/CalculiX/blob/master/test/bolt.inp).
 Both bearings must engage. Each reports `preloaded_by`. At full contraction,
