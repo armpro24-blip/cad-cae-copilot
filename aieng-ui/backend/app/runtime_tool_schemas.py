@@ -897,6 +897,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "aieng.validate": _project_id_schema(),
     "aieng.write_completeness_report": _project_id_schema(),
+    "cad.export_step": {
+        "type": "object",
+        "required": ["project_id", "output_path"],
+        "properties": {
+            "project_id": {"type": "string"},
+            "output_path": {"type": "string"},
+            "overwrite": {"type": "boolean", "default": False},
+        },
+        "additionalProperties": False,
+    },
     "cad.generate_drawing": {
         "type": "object",
         "required": ["project_id"],

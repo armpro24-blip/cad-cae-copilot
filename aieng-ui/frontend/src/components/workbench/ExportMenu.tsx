@@ -12,6 +12,7 @@ type ExportMenuProps = {
 };
 
 const FILES: { file: ProjectFile; label: string }[] = [
+  { file: "model.step", label: "Model (STEP)" },
   { file: "drawing.pdf", label: "Drawing (PDF)" },
   { file: "drawing.dxf", label: "Drawing (DXF)" },
   { file: "report.pdf", label: "Report (PDF)" },

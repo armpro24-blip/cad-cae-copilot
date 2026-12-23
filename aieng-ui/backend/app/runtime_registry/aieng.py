@@ -661,6 +661,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 proj = get_project(active_settings, project_id)
                 rel_out = project_relpath(active_settings, project_id, out_path)
                 proj["aieng_file"] = rel_out
+                # Reimporting an export makes it the source: cad.export_step must not replace it.
+                if result.get("source_type") == "step":
+                    imported = source_path.resolve()
+                    if imported.parent == project_dir(active_settings, project_id).resolve() / "exports":
+                        proj["source_step"] = f"exports/{imported.name}"
                 proj["status"] = "converted"
                 save_project(active_settings, proj)
                 if shape_ir_execution and shape_ir_execution.get("status") == "ok":
