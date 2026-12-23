@@ -4,7 +4,26 @@ import pytest
 
 pytest.importorskip("skfem")
 pytest.importorskip("cadquery")
+import extend
 from extend import targets
+
+
+def test_sizing_requires_covered_competitors_and_all_components(monkeypatch):
+    points = np.array([[11, 0, 23], [-11, 0, 24], [10, 0, 20]])
+    printed = np.zeros((3, 6))
+    printed[:, 0] = [150, 135, 135]
+    errors = np.zeros_like(printed)
+    monkeypatch.setattr(extend, "verified_field", lambda *_: (None, None, printed, points, errors))
+    row = dict(stress={"sampled_max": 150}, competitors_covered=True)
+    errors[-1, -1] = .2
+    assert len(extend.plan(2, row)) == 2
+    errors[-1, -1] = np.nextafter(.2, 1)
+    with pytest.raises(ValueError, match="Unverified"):
+        extend.plan(2, row)
+    errors.fill(0)
+    row["competitors_covered"] = False
+    with pytest.raises(ValueError, match="uncovered"):
+        extend.plan(2, row)
 
 
 def test_both_cores_include_ties_and_exclude_support():
