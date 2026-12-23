@@ -105,6 +105,7 @@ const TITLES: Record<string, string> = {
   "opt.sizing_sweep": "Sizing sweep",
   "opt.doe_sizing_study": "Sizing study",
   "report.generate": "Write the report",
+  "cad.generate_drawing": "Make the drawing",
 };
 
 export function toolTitle(tool: string): string {

@@ -294,6 +294,30 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         ),
     )
 
+    def _tool_cad_generate_drawing(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from .. import drawings
+
+        try:
+            made = drawings.generate(active_settings, str(inp.get("project_id") or ""), inp)
+        except drawings.DrawingError as exc:
+            return {"status": "error", "code": "drawing_failed", "message": str(exc)}
+        return {"status": "completed", "drawing": {k: v for k, v in made.items() if k not in ("options", "shown")}}
+
+    from .. import drawings as _drawings
+
+    rt.set_after_write(lambda project_id: _drawings.follow_model(active_settings, project_id))
+    rt.register_tool(
+        "cad.generate_drawing",
+        _tool_cad_generate_drawing,
+        description=(
+            "Make a workshop drawing of the current geometry as PDF and DXF: three views, overall and step "
+            "dimensions, hole callouts with positions, title block. Written to the project's drawings/ folder. "
+            "Later changes to the model update it automatically. Tell the user what `not_dimensioned` lists. "
+            "No GD&T."
+        ),
+        input_schema=_schema("cad.generate_drawing"),
+    )
+
     def _tool_cad_tolerance_stackup(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from ..tolerance_analysis import analyze_tolerance_stackup
 

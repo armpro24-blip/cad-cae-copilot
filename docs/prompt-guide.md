@@ -142,6 +142,15 @@ still meet the spec?" stays answerable.
 
 > Generate an engineering report for this.
 
+Say "as PDF" to get a PDF beside the HTML.
+
+> 给这个零件出一张工程图，图号 B-001，未注公差 ISO 2768-mK。
+
+You get a PDF and a DXF with three views, dimensions, hole callouts and a title
+block. Change the model afterwards and the drawing is redrawn. Anything it could
+not dimension is listed on the sheet; have someone check it before it goes to a
+workshop.
+
 ## 5. Optimize the size
 
 The optimizer runs the real solver on eligible candidates:

@@ -1,0 +1,620 @@
+"""One workshop drawing sheet from a STEP file: three views, dimensions, hole callouts, title block.
+
+build123d projects the edges; ezdxf writes real DIMENSION entities and renders the same
+document to PDF, so the DXF and the PDF cannot disagree. Model space is 1:1 in mm and the
+sheet frame is scaled instead, so a length measured in the DXF is the true length.
+
+Run as a script by ``app.drawings``: geometry projection can be slow, and a killed
+subprocess cannot take the server with it.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+import tempfile
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SHEETS = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594)}
+SCALES = (10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001)  # ISO 5455
+TEXT, ROW, MAX_ROWS = 3.5, 8.0, 8  # paper mm, paper mm, dimensions per view side
+FIRST = 8.0  # paper mm from the outline to the first dimension line
+TITLE_W, TITLE_H = 180.0, 40.0
+FRAME, FRAME_LEFT = 10.0, 20.0
+FONT = "DejaVuSans.ttf"  # ships with matplotlib, so every machine draws the same sheet
+CJK_FONTS = ("msyh.ttc", "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "simhei.ttf", "PingFang.ttc",
+             "wqy-microhei.ttc")
+TOL = 1e-3
+
+# name: (viewing direction, up). The horizontal axis is direction x up.
+FRONT, TOP = ((0, 1, 0), (0, 0, 1)), ((0, 0, -1), (0, 1, 0))
+FROM_LEFT, FROM_RIGHT = ((1, 0, 0), (0, 0, 1)), ((-1, 0, 0), (0, 0, 1))
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _use_bundled_font() -> None:
+    import matplotlib
+    from ezdxf.fonts import fonts
+
+    if not fonts.font_manager.has_font(FONT):
+        fonts.font_manager.scan_folder(Path(matplotlib.get_data_path()) / "fonts" / "ttf")
+
+
+def _num(value: float) -> str:
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+@dataclass
+class Round:
+    """Cylinder or cone patches sharing one axis line; ``lo``/``hi`` run along it."""
+
+    axis: int
+    centre: tuple[float, float, float]
+    lo: float
+    hi: float
+    r_lo: float
+    r_hi: float
+    concave: bool
+    turn: float
+    mark: tuple[float, float, float]  # a point on the surface
+
+    @property
+    def r(self) -> float:
+        return max(self.r_lo, self.r_hi)
+
+    @property
+    def is_cone(self) -> bool:
+        return abs(self.r_lo - self.r_hi) > TOL
+
+
+@dataclass
+class Callout:
+    text: str
+    points: list[tuple[float, float, float]]
+    r: float
+    mark: tuple[float, float, float] | None = None  # where an arc is touched; None for full circles
+
+
+@dataclass
+class View:
+    name: str
+    direction: tuple
+    up: tuple
+    origin: tuple = ()
+    x_dims: list[float] = field(default_factory=list)
+    y_dims: list[float] = field(default_factory=list)
+    callouts: list[Callout] = field(default_factory=list)
+    lo: tuple = ()
+    hi: tuple = ()
+    at: tuple = (0.0, 0.0)
+
+    @property
+    def right(self):
+        return _cross(self.direction, self.up)
+
+    @property
+    def axis(self) -> int:
+        return max(range(3), key=lambda i: abs(self.direction[i]))
+
+    def flat(self, p) -> tuple[float, float]:
+        d = [a - b for a, b in zip(p, self.origin)]
+        return _dot(d, self.right), _dot(d, self.up)
+
+    def place(self, uv) -> tuple[float, float]:
+        return uv[0] - self.lo[0] + self.at[0], uv[1] - self.lo[1] + self.at[1]
+
+
+def _rounds(shape) -> tuple[list[Round], int]:
+    """Axis-parallel cylinders and cones, STEP seams merged; and how many curved faces are neither."""
+    from build123d import GeomType
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    patches, skipped = defaultdict(list), 0
+    for face in shape.faces():
+        if face.geom_type == GeomType.PLANE:
+            continue
+        if face.geom_type not in (GeomType.CYLINDER, GeomType.CONE):
+            skipped += 1
+            continue
+        surface = BRepAdaptor_Surface(face.wrapped)
+        cone = face.geom_type == GeomType.CONE
+        body = surface.Cone() if cone else surface.Cylinder()
+        line = body.Axis()
+        d = (line.Direction().X(), line.Direction().Y(), line.Direction().Z())
+        axis = max(range(3), key=lambda i: abs(d[i]))
+        if abs(d[axis]) < 1 - 1e-6:
+            skipped += 1
+            continue
+        p = (line.Location().X(), line.Location().Y(), line.Location().Z())
+        ends = []
+        for v in (surface.FirstVParameter(), surface.LastVParameter()):
+            along, radius = v, None
+            if cone:
+                along = v * math.cos(body.SemiAngle())
+                radius = abs(body.RefRadius() + v * math.sin(body.SemiAngle()))
+            ends.append((p[axis] + along * d[axis], body.Radius() if radius is None else radius))
+        (lo, r_lo), (hi, r_hi) = sorted(ends)
+        u = (surface.FirstUParameter() + surface.LastUParameter()) / 2
+        v = (surface.FirstVParameter() + surface.LastVParameter()) / 2
+        at = surface.Value(u, v)
+        at = (at.X(), at.Y(), at.Z())
+        normal = face.normal_at(at)
+        outward = [0.0 if i == axis else at[i] - p[i] for i in range(3)]
+        concave = _dot(outward, (normal.X, normal.Y, normal.Z)) < 0
+        centre = tuple(0.0 if i == axis else round(p[i], 4) + 0.0 for i in range(3))
+        key = (axis, centre, concave, cone, 0 if cone else round(r_lo, 4))
+        patches[key].append([lo, hi, r_lo, r_hi, surface.LastUParameter() - surface.FirstUParameter(), at])
+    found = []
+    for (axis, centre, concave, _cone, _r), items in patches.items():
+        merged: list[list[float]] = []
+        for item in sorted(items, key=lambda i: i[:2]):
+            last = merged[-1] if merged else None
+            if last and _cone and abs(item[0] - last[0]) < TOL and abs(item[1] - last[1]) < TOL:
+                last[4] += item[4]
+            elif last and not _cone and item[0] <= last[1] + TOL:
+                last[1] = max(last[1], item[1])
+                last[4] += item[4]
+            else:
+                merged.append(list(item))
+        found += [Round(axis, centre, a, b, c, e, concave, t, at) for a, b, c, e, t, at in merged]
+    return found, skipped
+
+
+def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], int]:
+    """Coaxial, touching concave rounds as one hole with its callout text."""
+    solids = shape.solids()
+    full = [r for r in rounds if r.concave and r.turn >= 2 * math.pi * 0.99]
+    lines = defaultdict(list)
+    for r in full:
+        lines[r.axis, r.centre].append(r)
+    holes, unclear = [], 0
+    for (axis, centre), members in lines.items():
+        stacks: list[list[Round]] = []
+        for r in sorted(members, key=lambda r: r.lo):
+            if stacks and r.lo <= max(m.hi for m in stacks[-1]) + TOL:
+                stacks[-1].append(r)
+            else:
+                stacks.append([r])
+        for stack in stacks:
+            lo, hi = min(r.lo for r in stack), max(r.hi for r in stack)
+
+            def is_open(z: float) -> bool:
+                """Whether any of five points across the hole's end is clear of material."""
+                reach = 0.7 * min(r.r for r in stack)
+                a, b = (i for i in range(3) if i != axis)
+                for da, db in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)):
+                    p = list(centre)
+                    p[axis], p[a], p[b] = z, p[a] + da, p[b] + db
+                    if not any(s.is_inside(tuple(p)) for s in solids):
+                        return True
+                return False
+
+            step = max((hi - lo) * 1e-3, 0.01)
+            open_lo, open_hi = is_open(lo - step), is_open(hi + step)
+            cylinders = sorted((r for r in stack if not r.is_cone), key=lambda r: r.r)
+            if not cylinders or not (open_lo or open_hi):
+                unclear += 1
+                continue
+
+            def depth(r: Round) -> float:
+                if open_lo and open_hi:
+                    return r.hi - r.lo
+                return r.hi - lo if open_lo else hi - r.lo
+
+            drill = cylinders[0]
+            text = f"%%c{_num(2 * drill.r)} " + (
+                "THRU" if open_lo and open_hi else f"x {_num(depth(drill))} DEEP")
+            for bore in cylinders[1:]:
+                text += f", CBORE %%c{_num(2 * bore.r)} x {_num(depth(bore))} DEEP"
+            for cone in (r for r in stack if r.is_cone and r.r > drill.r + TOL):
+                angle = 2 * math.degrees(math.atan2(abs(cone.r_hi - cone.r_lo), cone.hi - cone.lo))
+                text += f", CSK %%c{_num(2 * cone.r)} x {_num(angle)}%%d"
+            holes.append((stack, text))
+    return holes, unclear
+
+
+def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], int]:
+    """Per axis: offset from the datum side -> face area, for each flat step. Plus slanted faces."""
+    from build123d import GeomType
+
+    levels: list[dict[float, float]] = [{}, {}, {}]
+    slanted = 0
+    for face in shape.faces():
+        if face.geom_type != GeomType.PLANE:
+            continue
+        n = face.normal_at()
+        n = (n.X, n.Y, n.Z)
+        axis = max(range(3), key=lambda i: abs(n[i]))
+        if abs(n[axis]) < 1 - 1e-6:
+            slanted += 1
+            continue
+        c = face.center()
+        c = (c.X, c.Y, c.Z)
+        # The floor of a hole is given by the hole's depth.
+        rim = [e for e in face.outer_wire().edges()]
+        if all(e.geom_type == GeomType.CIRCLE for e in rim) and any(
+            r.concave and r.axis == axis and abs(r.r - rim[0].radius) < TOL
+            and r.lo - TOL <= c[axis] <= r.hi + TOL
+            and all(abs(r.centre[i] - c[i]) < 1e-2 for i in range(3) if i != axis)
+            for r in rounds
+        ):
+            continue
+        offset = round(c[axis] - box[0][axis], 3)
+        levels[axis][offset] = levels[axis].get(offset, 0.0) + face.area
+    return levels, slanted
+
+
+def _fill_views(shape, views: list[View], box) -> list[str]:
+    """Put every dimension in one view; return what carries no dimension."""
+    rounds, freeform = _rounds(shape)
+    holes, unclear = _holes(shape, rounds)
+    levels, slanted = _levels(shape, rounds, box)
+    # The straight sides of a slot follow from its end radius and position.
+    for r in rounds:
+        if r.concave and math.pi * 0.99 <= r.turn <= math.pi * 1.01:
+            for i in (i for i in range(3) if i != r.axis):
+                for edge in (r.centre[i] - r.r, r.centre[i] + r.r):
+                    levels[i].pop(round(edge - box[0][i], 3), None)
+    size = [b - a for a, b in zip(*box)]
+    by_axis = {v.axis: v for v in views}
+    front, top, side = views
+    missing = []
+
+    in_hole = {id(r) for stack, _ in holes for r in stack}
+    specs: dict[tuple, list[tuple[Round, str]]] = defaultdict(list)
+    for stack, text in holes:
+        specs[stack[0].axis, text].append((min((r for r in stack if not r.is_cone), key=lambda r: r.r), text))
+    cones = 0
+    for r in rounds:
+        if id(r) in in_hole:
+            continue
+        if r.is_cone:
+            cones += 1
+        elif r.turn >= 2 * math.pi * 0.99:
+            if not r.concave:
+                specs[r.axis, f"%%c{_num(2 * r.r)}"].append((r, ""))
+        else:
+            specs[r.axis, f"R{_num(r.r)}"].append((r, ""))
+
+    # A round part's own axis is its datum; giving its distance from the edge repeats the radius.
+    round_centres = {
+        (r.axis, r.centre) for r in rounds
+        if not r.concave and r.turn >= 2 * math.pi * 0.99
+        and all(abs(2 * r.r - size[i]) < TOL for i in range(3) if i != r.axis)
+    }
+    centres: dict[int, set] = defaultdict(set)
+    for (axis, text), group in specs.items():
+        view = by_axis[axis]
+        points = sorted({r.centre for r, _ in group})
+        count = f"{len(group)}x " if len(group) > 1 else ""
+        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith("R") else None
+        view.callouts.append(Callout(count + text, points, group[0][0].r, mark))
+        # The two half-round ends of a slot are located like holes.
+        located = {r.centre for r, _ in group if r.turn >= math.pi * 0.99 and (r.concave or r.turn > math.pi * 1.98)}
+        centres[axis] |= {p for p in located if (axis, p) not in round_centres}
+
+    def offsets(view: View, horizontal: bool, flat: bool) -> list[float]:
+        direction = view.right if horizontal else view.up
+        axis = max(range(3), key=lambda i: abs(direction[i]))
+        given = any(a != axis for a, _ in round_centres)  # the diameter already says it
+        wanted = {round(size[axis], 3)} if flat and not given else set()
+        spots = {round(p[axis] - box[0][axis], 3) for p in centres[view.axis]}
+        steps = {o: a for o, a in levels[axis].items() if TOL < o < size[axis] - TOL} if flat else {}
+        ranked = sorted(spots) + sorted(steps, key=lambda o: -steps[o])
+        room = MAX_ROWS - len(wanted)
+        kept = list(dict.fromkeys(ranked))
+        if len(kept) > room:
+            missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
+        return sorted(wanted | set(kept[:room]))
+
+    front.x_dims, front.y_dims = offsets(front, True, True), offsets(front, False, True)
+    side.x_dims, side.y_dims = offsets(side, True, True), offsets(side, False, False)
+    top.x_dims, top.y_dims = offsets(top, True, False), offsets(top, False, False)
+
+    for count, what in ((slanted, "slanted flat face(s)"), (cones, "conical face(s)"),
+                        (freeform, "free-form, spherical, toroidal or tilted round face(s)"),
+                        (unclear, "enclosed or irregular hole(s)")):
+        if count:
+            missing.append(f"{count} {what}")
+    return missing
+
+
+def _text_width(text: str) -> float:
+    from ezdxf.fonts import fonts
+
+    _use_bundled_font()
+    return fonts.make_font(FONT, TEXT).text_width(text.replace("%%c", "Ø").replace("%%d", "°"))
+
+
+def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> tuple[float, tuple]:
+    """Largest standard scale at which everything fits; ``notes`` is the height above the title block."""
+    front, top, side = views
+    width, height = SHEETS[sheet]
+    for scale in SCALES:
+        k = 1 / scale  # model mm per paper mm
+
+        def pads(v: View) -> tuple[float, float, float, float]:
+            left = (len(v.y_dims) * ROW + FIRST if v.y_dims else 4) * k
+            below = (len(v.x_dims) * ROW + FIRST if v.x_dims else 4) * k
+            above = (len(v.callouts) * (TEXT + 3) + 5) * k
+            spare = 0.0
+            for c in v.callouts:
+                u = max(v.flat(p)[0] for p in c.points) - v.lo[0]
+                spare = max(spare, u + _text_width(c.text) * k - (v.hi[0] - v.lo[0]))
+            return left, below, above, spare + 4 * k
+
+        box = {id(v): pads(v) for v in views}
+        w = {id(v): v.hi[0] - v.lo[0] for v in views}
+        h = {id(v): v.hi[1] - v.lo[1] for v in views}
+        fl, fb, fa, fr = box[id(front)]
+        tl, tb, ta, tr = box[id(top)]
+        sl, sb, sa, sr = box[id(side)]
+        left = max(fl, tl)
+        column = w[id(front)] + max(fr, tr)
+        total_w = left + column + sl + w[id(side)] + sr
+        row = h[id(front)]
+        total_h = max(fa, sa) + row + max(fb, sb) + ta + h[id(top)] + tb
+        x0, y0 = FRAME_LEFT * k, FRAME * k
+        x1, y1 = (width - FRAME) * k, (height - FRAME) * k
+        free_x = x0 + left + column
+        if total_w > x1 - x0 or total_h > y1 - y0:
+            continue
+        # Spread the views a little when the sheet has room.
+        spread = min((x1 - x0 - total_w) / 4, 25 * k)
+        x0, free_x = x0 + spread / 2, free_x + spread
+        if third_angle:
+            front.at = (x0 + left, y0 + max(fb, sb))
+            top.at = (x0 + left, front.at[1] + row + max(fa, sa) + tb)
+        else:
+            front.at = (x0 + left, y1 - max(fa, sa) - row)
+            top.at = (x0 + left, front.at[1] - max(fb, sb) - ta - h[id(top)])
+        side.at = (free_x + sl, front.at[1])
+        title_x, title_y = x1 - TITLE_W * k, y0 + (TITLE_H + notes) * k
+        # Callouts reach further right than their view, but stand above it.
+        lift = max((title_y - v.at[1] + box[id(v)][1] for v in views
+                    if v.at[0] + w[id(v)] + (4 * k if v.at[1] + h[id(v)] > title_y else box[id(v)][3]) > title_x),
+                   default=0)
+        if lift > 0:
+            if not third_angle or total_h + lift > y1 - y0:
+                continue
+            for v in views:
+                v.at = (v.at[0], v.at[1] + lift)
+        # What is left beside the top view holds the picture.
+        if third_angle:
+            picture = (free_x, side.at[1] + h[id(side)] + sa, x1, y1)
+        else:
+            picture = (free_x, title_y, x1, side.at[1] - sb)
+        return scale, picture
+    raise ValueError(f"The part does not fit an {sheet} sheet with its dimensions; use a larger sheet.")
+
+
+def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
+    """Write the sheet as DXF and PDF; return its scale, dimensions and what it leaves out."""
+    import ezdxf
+    from build123d import ExportDXF, LineType, Location, import_step
+
+    shape = import_step(step)
+    if not shape.solids():
+        raise ValueError("The geometry has no solid to draw.")
+    bounds = shape.bounding_box()
+    box = (tuple(bounds.min), tuple(bounds.max))
+    centre = tuple((a + b) / 2 for a, b in zip(*box))
+    third_angle = info.get("projection") == "third_angle"
+    views = [View("front", *FRONT), View("top", *TOP), View("side", *(FROM_RIGHT if third_angle else FROM_LEFT))]
+    reach = 10 * max(b - a for a, b in zip(*box))
+    corners = [tuple(box[i][a] for a, i in enumerate(pick)) for pick in
+               ((i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1))]
+    projected = []
+    for view in views:
+        view.origin = centre
+        flat = [view.flat(p) for p in corners]
+        view.lo = tuple(min(p[i] for p in flat) for i in (0, 1))
+        view.hi = tuple(max(p[i] for p in flat) for i in (0, 1))
+        eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
+        projected.append(shape.project_to_viewport(eye, view.up, centre))
+    missing = _fill_views(shape, views, box)
+    sheet = info.get("sheet") or "A3"
+    scale, picture = _layout(views, sheet, third_angle, 3.6 * (len(missing) + 1) + 4 if missing else 2)
+    k = 1 / scale
+
+    exporter = ExportDXF()
+    exporter.add_layer("VISIBLE", line_weight=0.5)
+    exporter.add_layer("HIDDEN", line_weight=0.25, line_type=LineType.DASHED)
+    exporter.add_layer("PICTURE", line_weight=0.25)
+    for view, (visible, hidden) in zip(views, projected):
+        move = Location((view.at[0] - view.lo[0], view.at[1] - view.lo[1], 0))
+        for layer, edges in (("VISIBLE", visible), ("HIDDEN", hidden)):
+            for edge in edges:
+                exporter.add_shape(edge.moved(move), layer=layer)
+    seen, _ = shape.project_to_viewport(
+        tuple(c + reach * d for c, d in zip(centre, (-1, -1, 0.8) if not third_angle else (1, -1, 0.8))),
+        (0, 0, 1), centre)
+    from build123d import Compound
+
+    iso = Compound(children=list(seen))
+    ib = iso.bounding_box()
+    pad = 8 * k
+    fit = min((picture[2] - picture[0] - 2 * pad) / ib.size.X, (picture[3] - picture[1] - 2 * pad) / ib.size.Y, 1.0)
+    if fit * scale * max(ib.size.X, ib.size.Y) > 15:  # smaller than this it shows nothing
+        iso = iso.moved(Location((-ib.center().X, -ib.center().Y, 0))).scale(fit)
+        mid = Location(((picture[0] + picture[2]) / 2, (picture[1] + picture[3]) / 2, 0))
+        for edge in iso.moved(mid).edges():
+            exporter.add_shape(edge, layer="PICTURE")
+    with tempfile.TemporaryDirectory() as folder:
+        raw = Path(folder) / "views.dxf"
+        exporter.write(str(raw))
+        doc = ezdxf.readfile(raw)
+
+    doc.header["$INSUNITS"] = 4
+    doc.header["$LTSCALE"] = 0.25 * k
+    _use_bundled_font()
+    doc.styles.add("NOTE", font=FONT)
+    words = " ".join(str(info.get(key) or "") for key in
+                     ("title", "drawing_number", "material", "general_tolerance", "drawn_by"))
+    warnings, other = [], None
+    if any(ord(c) > 0x2E7F for c in words):
+        from ezdxf.fonts import fonts
+
+        other = next((f for f in CJK_FONTS if fonts.font_manager.has_font(f)), None)
+        if other:
+            doc.styles.add("NOTE_CJK", font=other)
+        else:
+            warnings.append("No font on this machine has the characters used in the title block.")
+    doc.layers.add("DIMENSIONS", lineweight=18, color=5)
+    doc.layers.add("CENTRE", lineweight=18, color=1, linetype="CENTER" if "CENTER" in doc.linetypes else "CONTINUOUS")
+    doc.layers.add("SHEET", lineweight=35)
+    msp = doc.modelspace()
+    dimstyle = doc.dimstyles.add("WORKSHOP")
+    dimstyle.update_dxf_attribs(dict(
+        dimtxsty="NOTE", dimtxt=TEXT, dimasz=3.0, dimexe=1.5, dimexo=1.0, dimgap=1.0, dimscale=k,
+        dimtad=1, dimdec=2, dimzin=8, dimdsep=ord("."), dimtih=0, dimtoh=0, dimlwd=18, dimlwe=18))
+    on = {"layer": "DIMENSIONS"}
+
+    def text(at, value, height=TEXT, layer="SHEET", align="LEFT"):
+        from ezdxf.enums import TextEntityAlignment
+
+        style = "NOTE_CJK" if other and any(ord(c) > 0x2E7F for c in value) else "NOTE"
+        msp.add_text(value, height=height * k, dxfattribs={"layer": layer, "style": style}).set_placement(
+            at, align=TextEntityAlignment[align])
+
+    measured = defaultdict(list)
+    for view in views:
+        x, y = view.at
+        w, h = view.hi[0] - view.lo[0], view.hi[1] - view.lo[1]
+        # Offsets run from the low end of the model axis, which a view may show on its right.
+        flip = sum(view.right) < 0
+        for i, offset in enumerate(view.x_dims):
+            a, b = (x + w, x + w - offset) if flip else (x, x + offset)
+            msp.add_linear_dim(base=(x, y - (FIRST + ROW * i) * k), p1=(min(a, b), y), p2=(max(a, b), y),
+                               dimstyle="WORKSHOP", dxfattribs=on).render()
+            measured[view.name].append(offset)
+        for i, offset in enumerate(view.y_dims):
+            msp.add_linear_dim(base=(x - (FIRST + ROW * i) * k, y), p1=(x, y), p2=(x, y + offset), angle=90,
+                               dimstyle="WORKSHOP", dxfattribs=on).render()
+            measured[view.name].append(offset)
+        spots = []
+        for callout in view.callouts:
+            points = [view.place(view.flat(tuple(
+                centre[i] if i == view.axis else c for i, c in enumerate(p)))) for p in callout.points]
+            target = max(points, key=lambda p: (round(p[1], 3), p[0]))
+            if callout.mark:
+                target = view.place(view.flat(tuple(
+                    centre[i] if i == view.axis else c for i, c in enumerate(callout.mark))))
+            spots.append((target, callout))
+            if not callout.mark:
+                arm = callout.r + 2 * k
+                for cx, cy in points:
+                    msp.add_line((cx - arm, cy), (cx + arm, cy), dxfattribs={"layer": "CENTRE"})
+                    msp.add_line((cx, cy - arm), (cx, cy + arm), dxfattribs={"layer": "CENTRE"})
+        # Rightmost first and each elbow further left, so no leader crosses another's text.
+        elbow = math.inf
+        for i, ((cx, cy), callout) in enumerate(sorted(spots, key=lambda s: (-s[0][0], -s[1].r))):
+            elbow = min(cx, elbow - 2.5 * k)
+            level = y + h + (5 + i * (TEXT + 3)) * k
+            aim = math.atan2(level - cy, elbow - cx)
+            reach_out = 0 if callout.mark else callout.r
+            rim = (cx + reach_out * math.cos(aim), cy + reach_out * math.sin(aim))
+            end = elbow + (_text_width(callout.text) + 1) * k
+            msp.add_leader([rim, (elbow, level), (end, level)], dimstyle="WORKSHOP", dxfattribs=on)
+            text((elbow + k, level + 0.8 * k), callout.text, layer="DIMENSIONS")
+
+    _title_block(msp, text, sheet, k, info, scale, third_angle, missing)
+    doc.saveas(dxf)
+    _write_pdf(doc, pdf, SHEETS[sheet], k)
+    return {
+        "scale": f"{_num(scale)}:1" if scale >= 1 else f"1:{_num(k)}",
+        "sheet": sheet,
+        "projection": "third_angle" if third_angle else "first_angle",
+        "overall_size_mm": [round(b - a, 3) for a, b in zip(*box)],
+        "dimensions_mm": dict(measured),
+        "callouts": [c.text.replace("%%c", "Ø").replace("%%d", "°") for v in views for c in v.callouts],
+        "not_dimensioned": missing,
+        "warnings": warnings,
+    }
+
+
+def _title_block(msp, text, sheet, k, info, scale, third_angle, missing) -> None:
+    """Frame and ISO 7200 fields in the lower right corner."""
+    width, height = SHEETS[sheet]
+    on = {"layer": "SHEET"}
+    msp.add_lwpolyline([(0, 0), (width * k, 0), (width * k, height * k), (0, height * k)], close=True,
+                       dxfattribs={"layer": "SHEET", "lineweight": 13})
+    x0, y0, x1, y1 = FRAME_LEFT * k, FRAME * k, (width - FRAME) * k, (height - FRAME) * k
+    msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs=on)
+    left, row = x1 - TITLE_W * k, TITLE_H / 4 * k
+    msp.add_lwpolyline([(left, y0), (left, y0 + 4 * row), (x1, y0 + 4 * row)], dxfattribs=on)
+    ratio = f"{_num(scale)}:1" if scale >= 1 else f"1:{_num(k)}"
+    rows = [
+        [("Title", info.get("title"), 110), ("Drawing no.", info.get("drawing_number"), 70)],
+        [("Material", info.get("material"), 70), ("General tolerance", info.get("general_tolerance"), 70),
+         ("Scale", ratio, 40)],
+        [("Drawn by", info.get("drawn_by"), 50), ("Date", info.get("date"), 40),
+         ("Model revision", info.get("revision"), 50), ("Sheet / unit", f"{sheet} / mm", 40)],
+        [("Projection", "Third angle" if third_angle else "First angle", 50),
+         ("Status", "Automatic drawing. Check before manufacture.", 130)],
+    ]
+    for i, cells in enumerate(rows):
+        bottom, x = y0 + (3 - i) * row, left
+        msp.add_line((left, bottom), (x1, bottom), dxfattribs=on)
+        for label, value, wide in cells:
+            if x > left:
+                msp.add_line((x, bottom), (x, bottom + row), dxfattribs=on)
+            text((x + 1.5 * k, bottom + 6.8 * k), label, 2.0)
+            value = str(value or "-")
+            size = min(TEXT, TEXT * (wide - 3) / max(_text_width(value), 1))
+            text((x + 1.5 * k, bottom + 1.8 * k), value, size)
+            x += wide * k
+    # The projection symbol: a truncated cone, seen from the side and from its small end.
+    cx, cy = left + 38 * k, y0 + row / 2
+    side, end = (cx - 4 * k, cx + 4 * k) if not third_angle else (cx + 4 * k, cx - 4 * k)
+    msp.add_lwpolyline([(side - 3 * k, cy - 1.5 * k), (side - 3 * k, cy + 1.5 * k),
+                        (side + 3 * k, cy + 3 * k), (side + 3 * k, cy - 3 * k)], close=True, dxfattribs=on)
+    for radius in (1.5, 3):
+        msp.add_circle((end, cy), radius * k, dxfattribs=on)
+    if missing:
+        for i, line in enumerate(reversed(["Without a dimension on this sheet:", *missing])):
+            text((left, y0 + (TITLE_H + 2 + 3.6 * i) * k), line, 2.5)
+
+
+def _write_pdf(doc, path: Path, size: tuple[float, float], k: float) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from ezdxf.addons.drawing import Frontend, RenderContext
+    from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
+    from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
+    from ezdxf.npshapes import to_matplotlib_path
+    from matplotlib.figure import Figure
+    from matplotlib.patches import PathPatch
+
+    class Backend(MatplotlibBackend):
+        def draw_filled_paths(self, paths, properties):
+            # ezdxf guesses which outlines are holes and fills half of the diameter sign.
+            # Font outlines already wind the right way for a PDF fill.
+            self.ax.add_patch(PathPatch(to_matplotlib_path(paths, detect_holes=False), color=properties.color,
+                                        linewidth=0, fill=True, zorder=self._get_z()))
+
+    figure = Figure(figsize=(size[0] / 25.4, size[1] / 25.4))
+    axes = figure.add_axes((0, 0, 1, 1))
+    config = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK)
+    Frontend(RenderContext(doc), Backend(axes), config=config).draw_layout(doc.modelspace(), finalize=False)
+    # Exactly one sheet, so printing at 100 % is true to scale.
+    axes.set_axis_off()
+    axes.set_aspect("auto")
+    axes.set_xlim(0, size[0] * k)
+    axes.set_ylim(0, size[1] * k)
+    figure.savefig(path, format="pdf")
+
+
+if __name__ == "__main__":
+    _step, _dxf, _pdf, _info, _result = map(Path, sys.argv[1:6])
+    _result.write_text(json.dumps(draw(_step, _dxf, _pdf, json.loads(_info.read_text("utf-8")))), "utf-8")

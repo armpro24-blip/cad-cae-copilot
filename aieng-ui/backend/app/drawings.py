@@ -1,0 +1,137 @@
+"""A project's workshop drawing: made from the current geometry, remade when that changes."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+
+from .process_limits import run_limited
+from .project_io import get_project, project_dir, resolve_project_path
+
+LOGGER = logging.getLogger(__name__)
+OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection")
+_TIMEOUT_S = 180
+
+
+class DrawingError(RuntimeError):
+    """The drawing cannot be made; the message says why."""
+
+
+def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Path, str, dict[str, Any]]:
+    """Package, STEP member, and everything the sheet shows that can change under it."""
+    from .engineering_report import _package_geometry_revision
+    from .part_materials import assigned_materials
+    from .simulation_runner import GEOMETRY_STEP_MEMBERS
+
+    project = get_project(settings, project_id)
+    package = resolve_project_path(settings, project_id, project.get("aieng_file"))
+    if package is None or not package.exists():
+        raise DrawingError("The project has no geometry yet.")
+    with zipfile.ZipFile(package) as zf:
+        names = set(zf.namelist())
+        member = next((m for m in GEOMETRY_STEP_MEMBERS if m in names and zf.getinfo(m).file_size), None)
+        if member is None:
+            raise DrawingError("The project has no STEP geometry to draw.")
+
+        def read(name: str) -> dict[str, Any]:
+            return json.loads(zf.read(name)) if name in names else {}
+
+        materials = {m["material"] for m in assigned_materials(read("graph/feature_graph.json")).values()}
+        if not materials:
+            setup = read("simulation/cae_imports/parsed_materials.json").get("materials") or []
+            materials = {m["name"] for m in setup if isinstance(m, dict) and m.get("name")}
+        crc = zf.getinfo(member).CRC
+    shown = {
+        "title": project.get("name") or project_id,
+        "material": ", ".join(sorted(materials)) or None,
+        **{k: v for k, v in options.items() if k in OPTIONS and v},
+    }
+    return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
+
+
+def _folder(settings: Any, project_id: str) -> Path:
+    return project_dir(settings, project_id) / "drawings"
+
+
+def _saved(settings: Any, project_id: str) -> dict[str, Any] | None:
+    try:
+        return json.loads((_folder(settings, project_id) / "drawing.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[str, Any]:
+    """Write drawings/drawing.{pdf,dxf} from the current geometry and return what is on it."""
+    from .cad_generation import _CAD_DEFAULT_MAX_MEMORY_MB, _cad_env_limit
+
+    options = {k: options[k] for k in OPTIONS if options.get(k)}
+    package, member, shown = _source(settings, project_id, options)
+    folder = _folder(settings, project_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="aieng_drawing_") as tmp:
+        work = Path(tmp)
+        with zipfile.ZipFile(package) as zf:
+            (work / "model.step").write_bytes(zf.read(member))
+        (work / "info.json").write_text(json.dumps({**shown, "date": date.today().isoformat()}), "utf-8")
+        files = [str(work / n) for n in ("model.step", "drawing.dxf", "drawing.pdf", "info.json", "result.json")]
+        try:
+            done = run_limited(
+                [sys.executable, str(Path(__file__).with_name("drawing_sheet.py")), *files],
+                timeout=_TIMEOUT_S, label="drawing", capture_output=True, stdin=subprocess.DEVNULL,
+                memory_mb=_cad_env_limit("AIENG_CAD_MAX_MEMORY_MB", _CAD_DEFAULT_MAX_MEMORY_MB),
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise DrawingError(f"Drawing the part took longer than {_TIMEOUT_S} s.") from exc
+        if done.returncode:
+            lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise DrawingError(lines[-1].removeprefix("ValueError: ") if lines else "The drawing process failed.")
+        record = {"options": options, "shown": shown, **json.loads((work / "result.json").read_text("utf-8"))}
+        (work / "drawing.json").write_text(json.dumps(record, indent=2), "utf-8")
+        # The record goes last: until it is there, the old one still marks the files as out of date.
+        for name in ("drawing.dxf", "drawing.pdf", "drawing.json"):
+            staged = folder / f".{name}.new"
+            staged.write_bytes((work / name).read_bytes())
+            try:
+                os.replace(staged, folder / name)
+            except PermissionError as exc:
+                staged.unlink(missing_ok=True)
+                raise DrawingError(f"{name} is open in another program; close it and try again.") from exc
+    return {**record, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf")}
+
+
+def current(settings: Any, project_id: str) -> dict[str, Any]:
+    """The drawing of the geometry as it is now, remade only if something on it changed."""
+    saved = _saved(settings, project_id)
+    options = saved["options"] if saved else {}
+    if saved and saved["shown"] == _source(settings, project_id, options)[2]:
+        folder = _folder(settings, project_id)
+        if all((folder / n).exists() for n in ("drawing.pdf", "drawing.dxf")):
+            return {**saved, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf")}
+    return generate(settings, project_id, options)
+
+
+def follow_model(settings: Any, project_id: str) -> dict[str, Any] | None:
+    """After a tool changed a project: bring its drawing along. None when nothing had to change."""
+    try:
+        saved = _saved(settings, project_id)
+    except HTTPException:  # not a project id; the tool itself has already said so
+        return None
+    if not saved:
+        return None
+    try:
+        if saved["shown"] == _source(settings, project_id, saved["options"])[2]:
+            return None
+        made = generate(settings, project_id, saved["options"])
+        return {"status": "updated", "pdf_path": made["pdf_path"], "not_dimensioned": made["not_dimensioned"]}
+    except Exception as exc:  # noqa: BLE001 - the edit itself succeeded; say the drawing did not follow
+        LOGGER.warning("drawing of %s not updated: %s", project_id, exc)
+        return {"status": "out_of_date", "message": f"The drawing still shows the model before this change: {exc}"}

@@ -83,9 +83,9 @@ the default.
 
 ## CAD contract
 
-What `aieng.guide {topic: "cad"}` serves: the rules for `cad.*` tools. Why each
-rule exists, with the measured failures behind it, is in `cad-reference`; the
-helper catalogue is `cad-helpers`; design/engineering modes are `cad-modes`.
+What `aieng.guide {topic: "cad"}` serves: the rules for `cad.*` tools. Reasons
+are in `cad-reference`, helpers in `cad-helpers`, design/engineering modes in
+`cad-modes`.
 Refusals return a `code` and a message that say what to do next — follow them.
 
 **Approval.** Before the first CAD mutation of a new request, show a short
@@ -144,6 +144,8 @@ asking again; ask again only if the goal or scope changes materially.
 fdm|sla}` for manufacturability, `cad.design_review` for critique + symmetry +
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict. All are read-only.
+
+**Drawing** (PDF, DXF): `cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids
 exactly as tools return them; never invent one.
@@ -205,7 +207,7 @@ writing your own gmsh + CalculiX script.
    matches; each move is reported as a warning. If neither picks one face the
    deck is refused (`unbound_setup_faces`): re-run `cae.setup_static` with words
    or the new `@face:` ids, which replaces the old binding.
-4. `report.generate` writes an HTML report and returns its path.
+4. `report.generate` writes an HTML report (or `format: "pdf"`).
 
 **Step by step, when you need the control:** `cae.generate_mesh` →
 `cae.prepare_solver_run` (preflight, follow `recommended_next_calls`) →
@@ -1841,6 +1843,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.remove_part` | Drop ONE named part (by `.label`) from the model. Re-executes, no LLM |
 | `cad.set_reference_image` | Attach a reference photo/drawing to a project so future thumbnails include it side-by-side for proportion calibration |
 | `cad.search_reference_image` | Search Wikimedia Commons for `query` and auto-attach the best match via `cad.set_reference_image` — use when the user names a real target but gives no picture. Returns `page_url` for source/license verification; `no_results` degrades gracefully. No approval (same as `set_reference_image`) |
+| `cad.generate_drawing` | Workshop drawing of the current geometry as PDF and DXF in `<project>/drawings/`: three views, overall and step dimensions, hole callouts with positions, title block (`title`, `drawing_number`, `drawn_by`, `general_tolerance`, `material`, `sheet`, `projection`). Dimensions are real DXF DIMENSION entities at true size. After any tool that changes the model, an existing drawing is redrawn with the same options and the result carries `drawing: {status: "updated" \| "out_of_date"}`; the REST downloads (`/drawing.pdf`, `/drawing.dxf`) never serve an outdated sheet. What the views cannot dimension is listed in `not_dimensioned` and on the sheet. No GD&T, sections or tolerances per dimension; a person checks it before it goes to a workshop |
 | `cad.restore_snapshot` | Roll the project back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`): replaces the `.aieng` package with the snapshot and republishes the viewer, clearing stale flags. Undo for an unwanted edit. Confirm first — the current state is not auto-snapshotted before restore |
 
 ### Materials & standard parts (read-only)
@@ -1886,7 +1889,7 @@ is possible).
 | `cae.generate_mesh` | Mesh the current geometry with gmsh → `simulation/mesh/mesh.inp` + `mesh_metadata.json`. **Second-order tets (C3D10) by default** — read the `accuracy` block before quoting a stress. Records the geometry revision it was built for, so a deck cannot later be generated on a mesh from before an edit (`code: "stale_mesh"`). Was documented only in the workflows and the accuracy prose, never in a tool table — a cold-start agent trial noted it would have skipped meshing entirely had it planned from the tables |
 | `cae.generate_solver_input` | Generate CalculiX `.inp` deck from setup artifacts. Refuses `stale_mesh` when the mesh predates the current geometry |
 | `cae.mesh_convergence` | **[APPROVAL]** Solve the same setup at several mesh sizes and report GCI / apparent order / a converged verdict per metric — the real answer to "is this stress trustworthy", which the `accuracy` band only estimates. Runs on the CURRENT geometry only |
-| `report.generate` | Self-contained HTML engineering report, **written to `<project>/reports/engineering_report_<UTC>.html`** and returned as `report_path` plus a `summary` (claim tier, qualifications, setup, mesh, convergence verdict, yield margin, key results); `include_html: true` also returns it inline as `html`. It never writes into the `.aieng` package. Inline-by-default ran to ~60 KB, over Claude Code's MCP output cap, so an agent could not read the report it had just produced. Header shows the result's **claim tier** (the evidence-status roll-up is labelled as such). "Analysis Setup and Result Quality" states the bound loads/supports, the mesh and its accuracy band, the convergence verdict, where each peak sits (and the setup entity it is near), and yield / peak nodal von Mises — read from the package, not recomputed. "Stress Result" is a von Mises contour of the run the metrics came from, drawn on the mesh that run solved (from its own deck and FRD), with the peak marked; `stress_figure_embedded` says whether one was drawn. Also includes the "Design Change (Before / After)" section. The BOM lists named parts only (a hole pattern is a feature of a part), with material from the CAE setup marked as such when the part records none |
+| `report.generate` | Self-contained HTML engineering report, **written to `<project>/reports/engineering_report_<UTC>.html`** and returned as `report_path` plus a `summary` (claim tier, qualifications, setup, mesh, convergence verdict, yield margin, key results); `include_html: true` also returns it inline as `html`; `format: "pdf"` also writes a PDF (`pdf_path`), printed by the Chrome, Edge or Chromium on the machine — with none, the HTML is still written and a warning says so. It never writes into the `.aieng` package. Inline-by-default ran to ~60 KB, over Claude Code's MCP output cap, so an agent could not read the report it had just produced. Header shows the result's **claim tier** (the evidence-status roll-up is labelled as such). "Analysis Setup and Result Quality" states the bound loads/supports, the mesh and its accuracy band, the convergence verdict, where each peak sits (and the setup entity it is near), and yield / peak nodal von Mises — read from the package, not recomputed. "Stress Result" is a von Mises contour of the run the metrics came from, drawn on the mesh that run solved (from its own deck and FRD), with the peak marked; `stress_figure_embedded` says whether one was drawn. Also includes the "Design Change (Before / After)" section. The BOM lists named parts only (a hole pattern is a feature of a part), with material from the CAE setup marked as such when the part records none |
 | `cae.write_mesh_handoff` | Write mesh handoff contract for external Gmsh |
 | `cae.import_solver_evidence` | Import an external solver result file as evidence |
 
@@ -2985,6 +2988,7 @@ cheap derived fact at read time; it is self-healing when the logic improves.
 
 | Variable | Purpose |
 |----------|---------|
+| `AIENG_BROWSER` | Browser executable that prints the PDF report (default: the installed Chrome, Edge or Chromium) |
 | `AIENG_PLATFORM_DATA` | Override the data directory (default `aieng-ui/data`) |
 | `AIENG_BACKEND_URL` | When set, forward tool calls to the running backend for live UI |
 | `AIENG_MCP_MANAGED_APPROVAL` | Set to `1` to route approval-gated external MCP calls through the workbench backend approval card; unavailable approval fails safe. When no approval surface (viewer) is connected, gated calls **fail fast** with `code: approval_surface_unavailable` instead of blocking to the approval timeout |
