@@ -197,6 +197,34 @@ def test_a_glued_interface_binds_nothing_rather_than_its_perimeter() -> None:
     assert (ids, method) == ([], "internal_surface")
 
 
+def test_planar_area_accounts_for_a_curved_quadratic_edge() -> None:
+    # The edge y = 0.3 x (1-x) removes 0.05 from the unit right triangle.
+    nodes = {1: (0, 0, 0), 2: (1, 0, 0), 3: (0, 1, 0), 4: (0, 0, 1),
+             5: (0.5, 0.075, 0), 6: (0.5, 0.5, 0), 7: (0, 0.5, 0),
+             8: (0, 0, 0.5), 9: (0.5, 0, 0.5), 10: (0, 0.5, 0.5)}
+    mesh = """*ELEMENT, TYPE=CPS6, ELSET=Surface1
+1, 1, 2, 3, 5, 6, 7
+*ELEMENT, TYPE=C3D10, ELSET=Volume1
+2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+"""
+    face = {"normal": [0, 0, -1], "bounding_box": [0, 0, 0, 1, 1, 0], "area": 0.45}
+    assert _FaceNodeResolver(nodes, mesh).nodes_for_face(face) == ([1, 2, 3, 5, 6, 7], "mesh_surface")
+
+
+def test_equal_coplanar_halves_with_the_same_box_are_ambiguous() -> None:
+    nodes = {1: (0, 0, 0), 2: (1, 0, 0), 3: (0, 1, 0), 4: (1, 1, 0), 5: (0, 0, 1)}
+    mesh = """*ELEMENT, TYPE=CPS3, ELSET=Surface1
+1, 1, 2, 3
+*ELEMENT, TYPE=CPS3, ELSET=Surface2
+2, 2, 4, 3
+*ELEMENT, TYPE=C3D4, ELSET=Volume1
+3, 1, 2, 3, 5
+4, 2, 4, 3, 5
+"""
+    face = {"normal": [0, 0, -1], "bounding_box": [0, 0, 0, 1, 1, 0], "area": 0.5}
+    assert _FaceNodeResolver(nodes, mesh).nodes_for_face(face) == ([], "ambiguous_surface")
+
+
 def test_a_ring_face_does_not_absorb_a_flush_cap_in_its_hole() -> None:
     """A plate's top face around a flush pin's cap: both are coplanar and inside
     the ring's box. Their areas must add up to the face, so the cap is left out."""
