@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
 import { assemblyAlertCounts } from "../app/geometryReport";
+import { hotspotItems } from "../app/modelTree";
 import { meshDiagnosticsSummary } from "../app/meshDiagnostics";
 import { useGeometryReport } from "../app/useGeometryReport";
-import { useFieldRegions } from "../app/useFieldRegions";
-import { useMeshDiagnostics } from "../app/useMeshDiagnostics";
 import { useMeshPreview } from "../app/useMeshPreview";
 import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace, ViewerLoadState } from "../appTypes";
 import { resolveAssetFormat } from "../appUtils";
-import type { CaeSetupOverlayResponse, FieldOverlayConfig, FieldProbe, FieldRegionCluster, SolverFieldDescriptor } from "../types";
+import type { CaeSetupOverlayResponse, FieldOverlayConfig, FieldProbe, FieldRegionCluster, FieldRegionsDocument, MeshDiagnosticsResponse, SolverFieldDescriptor } from "../types";
+import { fitCameraToObject } from "./viewer/camera";
 import { modelToDisplayVec } from "./viewer/coordinateFrames";
 import { ViewerOverlays } from "./viewer/ViewerOverlays";
-import "./viewer/review.css";
+import { ViewerToolbar, type ViewerToggle, type ViewName } from "./viewer/ViewerToolbar";
 import { DeformationControls } from "./viewer/DeformationControls";
 import { ClippingPlaneControls } from "./viewer/ClippingPlaneControls";
 import type { ClipAxis } from "./viewer/clippingPlane";
@@ -32,40 +32,51 @@ import {
   useDeformedShape,
   useDeformationOrchestration,
   useClippingPlane,
+  useCompareOutline,
 } from "./viewer/hooks";
 
+// Viewing directions in the model frame (Z up, front faces −Y).
+const VIEW_DIRECTIONS: Record<Exclude<ViewName, "iso">, [number, number, number]> = {
+  front: [0, -1, 0], right: [1, 0, 0], top: [0, 0, 1],
+};
+const VIEW_KEYS: Record<string, ViewName> = { "1": "iso", "2": "front", "3": "right", "4": "top" };
+
 export function ModelViewer({
-  savedReview = false,
   assetUrl,
   assetFormat,
+  dataVersion,
   fieldDescriptor,
   fieldOverlayConfig,
   caeSetupOverlay,
+  fieldRegions,
+  meshDiagnostics,
+  compareGlb,
   projectId,
-  pickedFaces,
-  onAddPickedFace,
-  onClearPickedFaces,
-  onCopyPointer,
+  selection,
+  onSelect,
+  onClearSelection,
   cadGenerationProgress,
   highlightedFaceIds,
   brepSnapshot,
-  onClearHighlightedFaces,
 }: {
-  savedReview?: boolean;
   assetUrl?: string | null;
   assetFormat?: string | null;
+  /** Changes when the package's mesh or results may have changed. */
+  dataVersion?: string | null;
   fieldDescriptor?: SolverFieldDescriptor | null;
   fieldOverlayConfig?: FieldOverlayConfig | null;
   caeSetupOverlay?: CaeSetupOverlayResponse | null;
+  fieldRegions?: FieldRegionsDocument | null;
+  meshDiagnostics?: MeshDiagnosticsResponse | null;
+  /** Earlier geometry to outline over the current one. */
+  compareGlb?: ArrayBuffer | null;
   projectId?: string | null;
-  pickedFaces: PickedFace[];
-  onAddPickedFace(face: PickedFace): void;
-  onClearPickedFaces(): void;
-  onCopyPointer(text: string): void;
+  selection: PickedFace[];
+  onSelect(item: PickedFace, additive: boolean): void;
+  onClearSelection(): void;
   cadGenerationProgress: CadGenerationProgress | null;
   highlightedFaceIds: Set<string>;
   brepSnapshot: BrepGraphSnapshot | null;
-  onClearHighlightedFaces(): void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const objectRef = useRef<THREE.Object3D | null>(null);
@@ -74,13 +85,12 @@ export function ModelViewer({
     status: "idle",
     detail: "Waiting for preview asset",
   });
-  const [tooltipFace, setTooltipFace] = useState<PickedFace | null>(null);
+  const [webglMissing, setWebglMissing] = useState(false);
   const [showAssemblyCheck, setShowAssemblyCheck] = useState(false);
-  const [showFieldMarkers, setShowFieldMarkers] = useState(true);
+  const [markersChoice, setMarkersChoice] = useState<boolean | null>(null);
   const [fieldProbe, setFieldProbe] = useState<FieldProbe | null>(null);
   const [showCaeSetup, setShowCaeSetup] = useState(true);
   const [showFieldRegions, setShowFieldRegions] = useState(true);
-  const [selectedCluster, setSelectedCluster] = useState<FieldRegionCluster | null>(null);
 
   // Clear the probe readout when the active field or project changes.
   useEffect(() => {
@@ -110,23 +120,15 @@ export function ModelViewer({
     selectedId: projectId ?? null,
     geometryVersion: assetUrl ?? null,
   });
-  const { fieldRegions } = useFieldRegions({
-    selectedId: projectId ?? null,
-    geometryVersion: assetUrl ?? null,
-  });
   const { meshPreview } = useMeshPreview({
     selectedId: projectId ?? null,
-    geometryVersion: assetUrl ?? null,
-  });
-  const { meshDiagnostics } = useMeshDiagnostics({
-    selectedId: projectId ?? null,
-    geometryVersion: assetUrl ?? null,
+    geometryVersion: dataVersion ?? assetUrl ?? null,
   });
   const assemblyAlerts = assemblyAlertCounts(geometryReport);
   const resolvedAssetFormat = resolveAssetFormat(assetUrl, assetFormat);
   const fieldRegionsAvailable = Boolean(fieldRegions && fieldRegions.clusters.length > 0);
   const meshPreviewAvailable = Boolean(meshPreview && meshPreview.element_count && meshPreview.element_count > 0);
-  const meshDiagnosticSummary = meshDiagnosticsSummary(meshDiagnostics);
+  const meshDiagnosticSummary = meshDiagnosticsSummary(meshDiagnostics ?? null);
 
   // 1. Three.js scene lifecycle
   const {
@@ -141,7 +143,7 @@ export function ModelViewer({
     fieldRegionGroupRef,
     meshPreviewGroupRef,
     deformedGroupRef,
-  } = useThreeScene(hostRef);
+  } = useThreeScene(hostRef, () => setWebglMissing(true));
 
   // 2. Asset loading
   useAssetLoader(
@@ -151,15 +153,12 @@ export function ModelViewer({
     objectRef,
     assetUrl,
     assetFormat,
-    fieldDescriptor,
     () => setObjectReadyKey((k) => k + 1),
     setViewerState,
-    fieldOverlayConfig,
-    savedReview,
   );
 
-  // 8. Re-apply field colormap when legend controls change.
-  useFieldColorOverlay(objectRef, fieldDescriptor, fieldOverlayConfig, objectReadyKey);
+  // 8. Paint the active field; the asset itself stays loaded.
+  const misaligned = useFieldColorOverlay(objectRef, fieldDescriptor, fieldOverlayConfig, objectReadyKey);
 
   // 8b. Axis-aligned clipping plane for internal field inspection.
   useClippingPlane(
@@ -191,8 +190,8 @@ export function ModelViewer({
     primitiveFaceRef,
     displayTransformRef,
     projectId,
-    onAddPickedFace,
-    setTooltipFace,
+    onSelect,
+    onClearSelection,
   );
 
   // 5. Highlight overlay
@@ -214,6 +213,10 @@ export function ModelViewer({
     displayTransformRef,
     objectReadyKey,
   );
+
+  // Hot spots with a recorded peak already mark the maximum; show both only on request.
+  const peaksMarked = fieldRegionsAvailable && fieldRegions!.clusters.every((cluster) => cluster.peak_location);
+  const showFieldMarkers = markersChoice ?? !peaksMarked;
 
   // 7. Field peak/min markers
   useFieldMarkerOverlay(
@@ -245,7 +248,6 @@ export function ModelViewer({
     brepSnapshot,
     displayTransformRef,
     objectReadyKey,
-    savedReview,
   );
 
   // 11. FE mesh preview overlay
@@ -287,294 +289,139 @@ export function ModelViewer({
   useFieldRegionOverlay(
     fieldRegionGroupRef,
     showFieldRegions && fieldRegionsAvailable,
-    fieldRegions,
+    fieldRegions ?? null,
     objectRef,
     displayTransformRef,
     objectReadyKey,
   );
 
-  // 13. Cluster marker picking + framing
+  useCompareOutline(sceneRef, compareGlb);
+
+  // 13. A hot-spot marker sits on a face, so it is tested before face picking
+  // (capture phase) and keeps the click to itself.
   useEffect(() => {
     const host = hostRef.current;
     const camera = cameraRef.current;
     const group = fieldRegionGroupRef.current;
-    if (!host || !camera || !group) return;
-
+    if (!host || !camera || !group || !showFieldRegions || !fieldRegions) return;
     const raycaster = new THREE.Raycaster();
-    const mouse = new THREE.Vector2();
-
     const onClick = (event: MouseEvent) => {
-      if (!showFieldRegions || !fieldRegions) return;
       const rect = host.getBoundingClientRect();
-      mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(mouse, camera);
-      const intersects = raycaster.intersectObjects(group.children, true);
-      if (intersects.length === 0) return;
-      let obj: THREE.Object3D | null = intersects[0].object;
-      while (obj && obj.userData?.type !== "field-region-cluster" && obj.parent) {
-        obj = obj.parent;
-      }
-      const cluster = obj?.userData?.cluster as FieldRegionCluster | undefined;
-      if (cluster) setSelectedCluster(cluster);
+      raycaster.setFromCamera(new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      ), camera);
+      let marker: THREE.Object3D | null = raycaster.intersectObjects(group.children, true)[0]?.object ?? null;
+      while (marker && marker.userData?.type !== "field-region-cluster") marker = marker.parent;
+      const cluster = marker?.userData.cluster as FieldRegionCluster | undefined;
+      const item = hotspotItems(fieldRegions, brepSnapshot).find((spot) => spot.pointer === cluster?.id);
+      if (!item) return;
+      event.stopImmediatePropagation();
+      onSelect(item, event.shiftKey || event.ctrlKey || event.metaKey);
     };
+    host.addEventListener("click", onClick, true);
+    return () => host.removeEventListener("click", onClick, true);
+  }, [showFieldRegions, fieldRegions, brepSnapshot, onSelect, fieldRegionGroupRef, cameraRef]);
 
-    host.addEventListener("click", onClick);
-    return () => host.removeEventListener("click", onClick);
-  }, [showFieldRegions, fieldRegions, fieldRegionGroupRef]);
+  // Centre on a hot spot when it is selected, here or in the model browser.
+  const focus = selection.at(-1)?.point;
+  useEffect(() => {
+    const controls = controlsRef.current;
+    const camera = cameraRef.current;
+    if (!focus || !controls || !camera) return;
+    const center = modelToDisplayVec(...focus, displayTransformRef.current);
+    camera.position.add(center.clone().sub(controls.target));
+    controls.target.copy(center);
+    controls.update();
+  }, [focus, controlsRef, cameraRef, displayTransformRef]);
+
+  const look = useCallback((view?: ViewName) => {
+    const controls = controlsRef.current;
+    const camera = cameraRef.current;
+    const object = objectRef.current;
+    if (!controls || !camera || !object) return;
+    const direction = !view
+      ? camera.position.clone().sub(controls.target)
+      : view === "iso" ? undefined : modelToDisplayVec(...VIEW_DIRECTIONS[view], displayTransformRef.current);
+    fitCameraToObject(camera, controls, object, direction);
+  }, [cameraRef, controlsRef, displayTransformRef]);
 
   useEffect(() => {
-    if (!selectedCluster || !controlsRef.current || !cameraRef.current) return;
-    const center = modelToDisplayVec(
-      selectedCluster.location.x,
-      selectedCluster.location.y,
-      selectedCluster.location.z,
-      displayTransformRef.current,
-    );
-    const controls = controlsRef.current;
-    const offset = cameraRef.current.position.clone().sub(controls.target);
-    controls.target.copy(center);
-    cameraRef.current.position.copy(center.clone().add(offset));
-    controls.update();
-  }, [selectedCluster, controlsRef, cameraRef, displayTransformRef]);
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.ctrlKey || event.metaKey || event.altKey || target?.closest?.("input, textarea, select, [contenteditable]")) return;
+      if (event.key === "Escape") onClearSelection();
+      else if (event.key.toLowerCase() === "f") look();
+      else if (VIEW_KEYS[event.key]) look(VIEW_KEYS[event.key]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [look, onClearSelection]);
+
+  const flip = (set: (update: (on: boolean) => boolean) => void) => () => set((on) => !on);
+  const toggles = ([
+    [caeSetupAvailable, "setup", showCaeSetup, flip(setShowCaeSetup)],
+    [fieldRegionsAvailable, "regions", showFieldRegions, flip(setShowFieldRegions)],
+    [fieldMarkersAvailable, "markers", showFieldMarkers, () => setMarkersChoice(!showFieldMarkers)],
+    [meshPreviewAvailable, "mesh", showMeshPreview, flip(setShowMeshPreview)],
+    [assemblyAlerts.total > 0, "assembly", showAssemblyCheck, flip(setShowAssemblyCheck)],
+    [deformationAvailable, "deform", showDeformedShape, () => setShowDeformedShape(!showDeformedShape)],
+    [objectReadyKey > 0, "section", clipEnabled, flip(setClipEnabled)],
+  ] as Array<[boolean, ViewerToggle["key"], boolean, () => void]>)
+    .filter(([available]) => available)
+    .map(([, key, on, onToggle]) => ({ key, on, onToggle }));
 
   return (
-    <div className={savedReview ? "viewer-canvas-shell review-viewer" : "viewer-canvas-shell"}>
+    <div className="viewer-canvas-shell">
       <div className="viewer-canvas" ref={hostRef} />
-      <div className="viewer-tools" style={savedReview ? undefined : { display: "contents" }}>
-      {assemblyAlerts.total > 0 && (
-        <button
-          type="button"
-          className="viewer-assembly-toggle"
-          onClick={() => setShowAssemblyCheck((value) => !value)}
-          title="Highlight floating parts, broken left/right symmetry, and deep overlap/containment detected in the geometry"
-          style={{
-            position: "absolute",
-            top: 8,
-            left: 8,
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: showAssemblyCheck ? "#7f1d1d" : "rgba(20,20,20,0.78)",
-            color: "#f5f5f5",
-            cursor: "pointer",
-          }}
-        >
-          {showAssemblyCheck ? "Hide" : "Show"} assembly check ({assemblyAlerts.total})
-        </button>
+      {!webglMissing && assetUrl && (
+        <ViewerToolbar toggles={toggles} onView={look} onFit={() => look()}>
+          {showMeshPreview && meshPreview && (
+            <div className="viewer-dock viewer-mesh-facts">
+              <span>
+                <b>{meshPreview.element_count?.toLocaleString("en-US")}</b> elements
+                {meshPreview.target_size_mm != null && ` · ${meshPreview.target_size_mm} mm`}
+              </span>
+              {meshPreview.quality?.coarse_flag && <span title={meshPreview.quality.note ?? undefined}>coarse</span>}
+              {meshDiagnosticSummary && (
+                <span style={{ color: meshDiagnosticSummary.color }} title={meshDiagnosticSummary.detail}>
+                  {meshDiagnosticSummary.label}
+                </span>
+              )}
+            </div>
+          )}
+          {showDeformedShape && deformationAvailable && (
+            <DeformationControls
+              scale={deformationScale}
+              onScaleChange={setDeformationScale}
+              animationActive={animationActive}
+              onAnimationActiveChange={setAnimationActive}
+              animationMode={animationMode}
+              onAnimationModeChange={setAnimationMode}
+            />
+          )}
+          {clipEnabled && (
+            <ClippingPlaneControls
+              axis={clipAxis}
+              onAxisChange={setClipAxis}
+              position={clipPosition}
+              onPositionChange={setClipPosition}
+              flip={clipFlip}
+              onFlipChange={setClipFlip}
+            />
+          )}
+        </ViewerToolbar>
       )}
-      {fieldMarkersAvailable && (
-        <button
-          type="button"
-          className="viewer-field-marker-toggle"
-          onClick={() => setShowFieldMarkers((value) => !value)}
-          title="Mark the peak (red) and minimum (blue) of the active result field in 3D"
-          style={{
-            position: "absolute",
-            bottom: 8,
-            left: 8,
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: showFieldMarkers ? "#7f1d1d" : "rgba(20,20,20,0.78)",
-            color: "#f5f5f5",
-            cursor: "pointer",
-          }}
-        >
-          {showFieldMarkers ? "Hide" : "Show"} peak/min
-        </button>
+      {misaligned && (
+        <p className="viewer-warning" role="alert">The result coordinates do not match this geometry. The colours may be misplaced.</p>
       )}
-      {caeSetupAvailable && (
-        <button
-          type="button"
-          className="viewer-cae-setup-toggle"
-          onClick={() => setShowCaeSetup((value) => !value)}
-          title="Show loads, constraints, and bound faces from the CAE setup"
-          style={{
-            position: "absolute",
-            top: 8,
-            right: 8,
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: showCaeSetup ? "#1e3a8a" : "rgba(20,20,20,0.78)",
-            color: "#f5f5f5",
-            cursor: "pointer",
-          }}
-        >
-          {showCaeSetup ? "Hide" : "Show"} CAE setup
-        </button>
-      )}
-      {meshPreviewAvailable && (
-        <button
-          type="button"
-          className="viewer-mesh-preview-toggle"
-          onClick={() => setShowMeshPreview((value) => !value)}
-          title="Overlay the FE mesh surface wireframe and element count"
-          style={{
-            position: "absolute",
-            top: 44,
-            right: 8,
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: showMeshPreview ? "#0e7490" : "rgba(20,20,20,0.78)",
-            color: "#f5f5f5",
-            cursor: "pointer",
-          }}
-        >
-          {showMeshPreview ? "Hide" : "Show"} mesh
-        </button>
-      )}
-      {showMeshPreview && meshPreview && (
-        <div
-          className="viewer-mesh-preview-chip"
-          style={{
-            position: "absolute",
-            top: 80,
-            right: 8,
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: "rgba(20,20,20,0.85)",
-            color: "#f5f5f5",
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-          }}
-        >
-          <span>
-            <strong>{meshPreview.element_count?.toLocaleString()}</strong> elements
-            {meshPreview.target_size_mm !== null && meshPreview.target_size_mm !== undefined
-              ? ` · ${meshPreview.target_size_mm} mm`
-              : null}
-          </span>
-          {meshPreview.quality?.coarse_flag ? (
-            <span style={{ color: "#facc15" }} title={meshPreview.quality.note ?? undefined}>
-              (coarse)
-            </span>
-          ) : null}
-          {meshDiagnosticSummary ? (
-            <span style={{ color: meshDiagnosticSummary.color }} title={meshDiagnosticSummary.detail}>
-              {meshDiagnosticSummary.label}
-            </span>
-          ) : null}
-        </div>
-      )}
-      {fieldRegionsAvailable && (
-        <button
-          type="button"
-          className="viewer-field-region-toggle"
-          onClick={() => setShowFieldRegions((value) => !value)}
-          title="Show high-stress / high-displacement field-region clusters in 3D"
-          style={{
-            position: "absolute",
-            bottom: 8,
-            right: 8,
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: showFieldRegions ? "#7f1d1d" : "rgba(20,20,20,0.78)",
-            color: "#f5f5f5",
-            cursor: "pointer",
-          }}
-        >
-          {showFieldRegions ? "Hide" : "Show"} field regions
-        </button>
-      )}
-      {selectedCluster && (
-        <div
-          className="viewer-cluster-chip"
-          style={{
-            position: "absolute",
-            top: 8,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 5,
-            padding: "4px 10px",
-            fontSize: 12,
-            borderRadius: 6,
-            border: "1px solid #3a3a3a",
-            background: "rgba(20,20,20,0.85)",
-            color: "#f5f5f5",
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-          }}
-        >
-          <span>
-            <strong>{fieldRegions?.metric ?? "Cluster"}</strong>: {selectedCluster.magnitude.value.toPrecision(4)}{" "}
-            {selectedCluster.magnitude.unit}
-          </span>
-          {selectedCluster.feature_ref ? (
-            <code style={{ background: "rgba(255,255,255,0.1)", padding: "2px 4px", borderRadius: 4 }}>
-              @face:{selectedCluster.feature_ref}
-            </code>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setSelectedCluster(null)}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "#f5f5f5",
-              cursor: "pointer",
-              fontSize: 12,
-            }}
-            aria-label="Clear selected cluster"
-          >
-            ×
-          </button>
-        </div>
-      )}
-      {deformationAvailable && (
-        <DeformationControls
-          descriptor={fieldDescriptor}
-          enabled={showDeformedShape}
-          onEnabledChange={setShowDeformedShape}
-          scale={deformationScale}
-          onScaleChange={setDeformationScale}
-          animationActive={animationActive}
-          onAnimationActiveChange={setAnimationActive}
-          animationMode={animationMode}
-          onAnimationModeChange={setAnimationMode}
-        />
-      )}
-      <ClippingPlaneControls
-        available={objectReadyKey > 0}
-        enabled={clipEnabled}
-        onEnabledChange={setClipEnabled}
-        axis={clipAxis}
-        onAxisChange={setClipAxis}
-        position={clipPosition}
-        onPositionChange={setClipPosition}
-        flip={clipFlip}
-        onFlipChange={setClipFlip}
-      />
-      </div>
       <ViewerOverlays
-        viewerState={viewerState}
-        tooltipFace={tooltipFace}
+        viewerState={webglMissing
+          ? { status: "error", detail: "This browser could not start WebGL. The rest of the workbench still works." }
+          : viewerState}
         fieldProbe={fieldProbe}
         onClearFieldProbe={() => setFieldProbe(null)}
-        pickedFaces={pickedFaces}
-        highlightedFaceIds={highlightedFaceIds}
         cadGenerationProgress={cadGenerationProgress}
-        onCopyPointer={onCopyPointer}
-        onClearPickedFaces={onClearPickedFaces}
-        onClearHighlightedFaces={onClearHighlightedFaces}
       />
     </div>
   );

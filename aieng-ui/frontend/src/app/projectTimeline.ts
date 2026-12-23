@@ -58,6 +58,7 @@ export type ProjectTimelineEntry = {
   nextActions: TimelineNextAction[];
   sourceRunId: string;
   actionableApproval?: boolean;
+  tool?: string | null;
 };
 
 export type ProjectTimeline = {
@@ -396,6 +397,7 @@ export function buildProjectTimeline(runs: RuntimeRun[], activityEvents: AgentAc
         nextActions: collectNextActions(payload),
         sourceRunId: run.run_id,
         actionableApproval: event.type === "approval_required" && run.status === "awaiting_approval",
+        tool: asString(payload?.tool),
       });
     }
 

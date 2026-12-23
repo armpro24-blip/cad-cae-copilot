@@ -1,76 +1,72 @@
 /**
  * @vitest-environment happy-dom
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
-import { createElement } from "react";
+import { afterEach, expect, it } from "vitest";
+import { cleanup, renderHook } from "@testing-library/react";
+import * as THREE from "three";
 
+import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
 import { useFieldColorOverlay } from "./useFieldColorOverlay";
-
-vi.mock("../fieldColors", () => ({
-  applyFieldColors: vi.fn(() => ({ applied: true, bboxStatus: "aligned" as const, warnings: [] })),
-}));
-
-beforeEach(async () => {
-  const { applyFieldColors } = await import("../fieldColors");
-  vi.mocked(applyFieldColors).mockClear();
-});
 
 afterEach(cleanup);
 
-function renderHook<T>(hook: () => T): { result: { current: T } } {
-  let result: T = undefined as unknown as T;
-  function TestComponent() {
-    result = hook();
-    return null;
-  }
-  render(createElement(TestComponent));
-  return { result: { current: result } };
+const FIELD: SolverFieldDescriptor = {
+  project_id: "p1", field_name: "von_mises", format: "vertex_json", basis: null, source: "frd",
+  min_value: 0, max_value: 100, unit: "MPa", colormap: "grayscale",
+  values: [0, 50, 100, 50], node_coords: [[0, 0, 0], [40, 0, 0], [0, 30, 0], [0, 0, 20]],
+};
+const CORNERS = FIELD.node_coords!;
+
+function mount(field: SolverFieldDescriptor | null) {
+  const geometry = new THREE.BufferGeometry();
+  const [origin, x, y, z] = CORNERS;
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(
+    [origin, y, x, origin, x, z, origin, z, y, x, y, z].flat(), 3));
+  const cadMaterial = new THREE.MeshStandardMaterial();
+  const mesh = new THREE.Mesh(geometry, cadMaterial);
+  const objectRef = { current: mesh as THREE.Object3D };
+  type Props = { field: SolverFieldDescriptor | null; config?: FieldOverlayConfig | null };
+  const hook = renderHook(
+    ({ field, config = null }: Props) => useFieldColorOverlay(objectRef, field, config, 1),
+    { initialProps: { field } as Props },
+  );
+  // Painting may refine the triangles, so read the colour at a position.
+  const reds = () => CORNERS.map((corner) => {
+    const position = mesh.geometry.getAttribute("position");
+    const at = Array.from({ length: position.count }, (_, i) => i)
+      .find((i) => new THREE.Vector3().fromBufferAttribute(position, i).distanceTo(new THREE.Vector3(...corner)) < 1e-3)!;
+    return mesh.geometry.getAttribute("color").getX(at);
+  });
+  return { ...hook, mesh, cadMaterial, reds };
 }
 
-describe("useFieldColorOverlay", () => {
-  it("re-applies field colours when legend controls change", async () => {
-    const { applyFieldColors } = await import("../fieldColors");
-    const objectRef = { current: { name: "mesh" } as unknown as import("three").Object3D };
-    const descriptor = {
-      project_id: "p1",
-      field_name: "von_mises",
-      format: "vertex_json",
-      min_value: 0,
-      max_value: 100,
-      colormap: "thermal",
-      values: [0, 50, 100],
-      node_coords: [[0, 0, 0], [1, 0, 0], [2, 0, 0]] as [number, number, number][],
-    };
+it("repaints when values, coordinates or legend settings change", () => {
+  const { rerender, reds } = mount(FIELD);
+  expect(reds()).toEqual([0, 0.5, 1, 0.5]);
+  rerender({ field: { ...FIELD, values: [0, 25, 100, 50] } });
+  expect(reds()).toEqual([0, 0.25, 1, 0.5]);
+  rerender({ field: { ...FIELD, node_coords: [CORNERS[2], CORNERS[1], CORNERS[0], CORNERS[3]] } });
+  expect(reds()).toEqual([1, 0.5, 0, 0.5]);
+  rerender({ field: FIELD, config: { clampMax: 50 } });
+  expect(reds()).toEqual([0, 1, 1, 1]);
+});
 
-    renderHook(() => useFieldColorOverlay(objectRef, descriptor, { bands: 5 }, 1));
+it("returns to the CAD materials when no field is shown", () => {
+  const { rerender, mesh, cadMaterial } = mount(FIELD);
+  expect(mesh.material).not.toBe(cadMaterial);
+  rerender({ field: { ...FIELD, values: [0, 25, 100, 50] } });
+  rerender({ field: null });
+  expect(mesh.material).toBe(cadMaterial);
+});
 
-    expect(applyFieldColors).toHaveBeenCalledWith(
-      objectRef.current,
-      descriptor.values,
-      descriptor.node_coords,
-      descriptor.min_value,
-      descriptor.max_value,
-      "thermal",
-      { bands: 5 },
-    );
-  });
+it("never paints synthetic values", () => {
+  const { mesh, cadMaterial } = mount({ ...FIELD, source: "synthetic" });
+  expect(mesh.material).toBe(cadMaterial);
+});
 
-  it("does nothing when the descriptor has no real per-node data", async () => {
-    const { applyFieldColors } = await import("../fieldColors");
-    const objectRef = { current: { name: "mesh" } as unknown as import("three").Object3D };
-    const descriptor = {
-      project_id: "p1",
-      field_name: "von_mises",
-      format: "vertex_synthetic",
-      min_value: 0,
-      max_value: 100,
-      values: null,
-      node_coords: null,
-    };
-
-    renderHook(() => useFieldColorOverlay(objectRef, descriptor, { bands: 5 }, 1));
-
-    expect(applyFieldColors).not.toHaveBeenCalled();
-  });
+it("reports result coordinates that do not match the geometry", () => {
+  const { result, rerender } = mount(FIELD);
+  expect(result.current).toBe(false);
+  rerender({ field: { ...FIELD, node_coords: CORNERS.map(([x, y, z]) => [x + 900, y, z] as [number, number, number]) } });
+  expect(result.current).toBe(true);
 });

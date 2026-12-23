@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { registerAssetMaterial } from "./assetResources";
+import { TessellateModifier } from "three/examples/jsm/modifiers/TessellateModifier.js";
+import { registerAssetResource } from "./assetResources";
 import { assetDisplayTransforms, displayToModelPoint, IDENTITY_TRANSFORM } from "./coordinateFrames";
 
 // Field/solver color mapping: sample a colormap, paint a Y-normalized preview,
@@ -154,47 +155,19 @@ export function normalizeFieldValue(
   return t;
 }
 
-export function applyYNormalizedColors(object: THREE.Object3D, colormap?: string | null): boolean {
-  let applied = false;
-  object.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
-    const geo = node.geometry as THREE.BufferGeometry;
-    const pos = geo.attributes.position;
-    if (!pos) return;
-    let yMin = Infinity;
-    let yMax = -Infinity;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      if (y < yMin) yMin = y;
-      if (y > yMax) yMax = y;
-    }
-    const yRange = yMax > yMin ? yMax - yMin : 1;
-    const colors = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const col = sampleColormap((pos.getY(i) - yMin) / yRange, colormap);
-      colors[i * 3] = col.r;
-      colors[i * 3 + 1] = col.g;
-      colors[i * 3 + 2] = col.b;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    node.material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.65 });
-    registerAssetMaterial(object, node.material);
-    applied = true;
-  });
-  return applied;
-}
-
 type UniformGrid = {
   cellSize: number;
   minX: number;
   minY: number;
   minZ: number;
+  /** Cells along each axis. */
+  shape: [number, number, number];
   cells: Map<string, number[]>;
 };
 
 export function buildUniformGrid(nodeCoords: [number, number, number][]): UniformGrid {
   if (nodeCoords.length === 0) {
-    return { cellSize: 1, minX: 0, minY: 0, minZ: 0, cells: new Map() };
+    return { cellSize: 1, minX: 0, minY: 0, minZ: 0, shape: [0, 0, 0], cells: new Map() };
   }
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -204,8 +177,12 @@ export function buildUniformGrid(nodeCoords: [number, number, number][]): Unifor
     minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
   }
   const dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
-  const diagonal = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  const cellSize = Math.max(diagonal / Math.sqrt(nodeCoords.length), 1e-6);
+  // About one node per cell, counting only the directions the nodes extend in.
+  const longest = Math.max(dx, dy, dz);
+  const extents = [dx, dy, dz].filter((extent) => extent > longest * 1e-6);
+  const volume = extents.reduce((product, extent) => product * extent, 1);
+  const cellSize = Math.max(extents.length ? (volume / nodeCoords.length) ** (1 / extents.length) : 1, longest / 1000, 1e-6);
+  const shape = [dx, dy, dz].map((extent) => Math.floor(extent / cellSize) + 1) as [number, number, number];
 
   const cells = new Map<string, number[]>();
   for (let i = 0; i < nodeCoords.length; i++) {
@@ -217,7 +194,7 @@ export function buildUniformGrid(nodeCoords: [number, number, number][]): Unifor
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key)!.push(i);
   }
-  return { cellSize, minX, minY, minZ, cells };
+  return { cellSize, minX, minY, minZ, shape, cells };
 }
 
 export function nearestNodeIndex(
@@ -227,28 +204,25 @@ export function nearestNodeIndex(
   grid: UniformGrid,
   nodeCoords: [number, number, number][],
 ): number {
-  const { cellSize, minX, minY, minZ, cells } = grid;
-  const ix = Math.floor((vx - minX) / cellSize);
-  const iy = Math.floor((vy - minY) / cellSize);
-  const iz = Math.floor((vz - minZ) / cellSize);
+  const { cellSize, minX, minY, minZ, shape, cells } = grid;
+  if (nodeCoords.length === 0) return -1;
+  // Start inside the grid; a point outside it is only further from every ring.
+  const start = [vx - minX, vy - minY, vz - minZ].map((offset, axis) =>
+    Math.max(0, Math.min(shape[axis] - 1, Math.floor(offset / cellSize))));
 
   let bestIdx = -1;
   let bestDist = Infinity;
-  let searchRadius = 1;
-
-  while (searchRadius <= 3) {
-    let foundAny = false;
-    for (let dx = -searchRadius; dx <= searchRadius; dx++) {
-      for (let dy = -searchRadius; dy <= searchRadius; dy++) {
-        for (let dz = -searchRadius; dz <= searchRadius; dz++) {
-          if (searchRadius > 1 && Math.abs(dx) < searchRadius && Math.abs(dy) < searchRadius && Math.abs(dz) < searchRadius) {
-            continue;
-          }
-          const key = `${ix + dx},${iy + dy},${iz + dz}`;
-          const indices = cells.get(key);
-          if (!indices) continue;
-          foundAny = true;
-          for (const idx of indices) {
+  for (let ring = 0; ring <= Math.max(...shape); ring++) {
+    // Every node in this ring or beyond is at least (ring - 1) cells away.
+    if (bestIdx !== -1 && bestDist <= (Math.max(0, ring - 1) * cellSize) ** 2) break;
+    const [x0, y0, z0] = start.map((cell) => Math.max(0, cell - ring));
+    const [x1, y1, z1] = start.map((cell, axis) => Math.min(shape[axis] - 1, cell + ring));
+    for (let ix = x0; ix <= x1; ix++) {
+      for (let iy = y0; iy <= y1; iy++) {
+        const onShell = Math.abs(ix - start[0]) === ring || Math.abs(iy - start[1]) === ring;
+        for (let iz = z0; iz <= z1; iz++) {
+          if (!onShell && Math.abs(iz - start[2]) !== ring) continue;
+          for (const idx of cells.get(`${ix},${iy},${iz}`) ?? []) {
             const [nx, ny, nz] = nodeCoords[idx];
             const d = (vx - nx) ** 2 + (vy - ny) ** 2 + (vz - nz) ** 2;
             if (d < bestDist) {
@@ -257,20 +231,6 @@ export function nearestNodeIndex(
             }
           }
         }
-      }
-    }
-    if (bestIdx !== -1) break;
-    if (!foundAny && searchRadius >= 3) break;
-    searchRadius++;
-  }
-
-  if (bestIdx === -1) {
-    for (let i = 0; i < nodeCoords.length; i++) {
-      const [nx, ny, nz] = nodeCoords[i];
-      const d = (vx - nx) ** 2 + (vy - ny) ** 2 + (vz - nz) ** 2;
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
       }
     }
   }
@@ -339,6 +299,20 @@ export function checkBboxAlignment(
   return { status: "aligned" };
 }
 
+// A flat CAD face is tessellated into a few long triangles, so colours exist only
+// at its corners. Split them so the contour follows the solver nodes in between.
+// PIRA: vertex colours take the nearest node's value; shading by the element
+// shape functions would need the element connectivity, which /fields omits.
+function refineForContour(object: THREE.Object3D, mesh: THREE.Mesh, maxEdge: number): void {
+  if (mesh.geometry.userData.contourRefined) return;
+  const refined = new TessellateModifier(maxEdge, 12).modify(mesh.geometry);
+  refined.userData.contourRefined = true;
+  // Selections outline the face, not the subdivision.
+  refined.userData.unrefined = mesh.geometry;
+  mesh.geometry = refined;
+  registerAssetResource(object, refined);
+}
+
 export function applyFieldColors(
   object: THREE.Object3D,
   values: number[],
@@ -360,9 +334,11 @@ export function applyFieldColors(
   const bboxCheck = checkBboxAlignment(nodeCoords, object);
   const painted = new Set<THREE.BufferGeometry>();
   const world = new THREE.Vector3();
+  const maxEdge = new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3()).length() / 100;
 
   object.traverse((node) => {
     if (!(node instanceof THREE.Mesh)) return;
+    if (maxEdge > 0) refineForContour(object, node, maxEdge / node.getWorldScale(new THREE.Vector3()).x);
     // Separate placements of the same GLB primitive need independent colours.
     if (painted.has(node.geometry)) node.geometry = node.geometry.clone();
     painted.add(node.geometry);
@@ -382,8 +358,11 @@ export function applyFieldColors(
       colors[i * 3 + 2] = col.b;
     }
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    node.material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.65 });
-    registerAssetMaterial(object, node.material);
+    node.material = new THREE.MeshStandardMaterial({
+      vertexColors: true, metalness: 0.1, roughness: 0.65,
+      flatShading: !geo.attributes.normal, // Imported previews carry no normals and would render unlit.
+    });
+    registerAssetResource(object, node.material);
     applied = true;
   });
   if (bboxCheck.reason) warnings.push(bboxCheck.reason);

@@ -102,7 +102,7 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
-it("hands off the setup draft from the active step and keeps it selectable if copying fails", async () => {
+it("hands off a setup task to the connected agent and keeps it selectable if copying fails", async () => {
   setup();
   vi.mocked(api.getProject).mockResolvedValue({
     project: { id: "p1", name: "plate", status: "ready", created_at: "v0", updated_at: "v1" },
@@ -110,16 +110,14 @@ it("hands off the setup draft from the active step and keeps it selectable if co
   } as ProjectSummary);
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValueOnce().mockRejectedValueOnce(new Error("denied"));
   const view = render(<TestViewer />);
-  const button = await view.findByRole("button", { description: /Paste into your connected MCP agent/ });
-  expect(button.closest(".workflow-stepper")?.querySelector('[aria-current="step"]')?.textContent).toContain("Setup");
-  expect(view.getAllByRole("button", { name: "Copy prompt" })).toHaveLength(1);
-  expect(view.queryByText("Recommended next step")).toBeNull();
+  fireEvent.click(await view.findByRole("button", { name: "Start with an analysis setup" }));
+  const button = view.getByRole("button", { name: "Copy task for agent" });
   fireEvent.click(button);
-  await view.findByText("Copied.");
+  await view.findByText(/^Copied\./);
   expect(write).toHaveBeenCalledWith(expect.stringMatching(/material, loads, constraints.*Do not run the solver/));
   fireEvent.click(button);
   await view.findByText("Copy the text below manually.");
-  expect(view.getByText(write.mock.calls[0][0]).tagName).toBe("CODE");
+  expect(view.getByText((_, node) => node?.tagName === "CODE" && node.textContent === write.mock.calls[0][0])).toBeTruthy();
 
   await act(async () => FakeEventSource.current.onmessage?.({
     data: JSON.stringify({
@@ -127,11 +125,11 @@ it("hands off the setup draft from the active step and keeps it selectable if co
       payload: { agentic_permission_id: "perm", tool_name: "cae.solve" },
     }),
   }));
-  await view.findByText("Review pending approval");
-  expect(view.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+  await view.findByRole("button", { name: "Approve" });
+  expect(view.getByLabelText("Workbench project status").textContent).toContain("1 waiting");
 });
 
-it("offers one file picker in the empty viewer and waits for import confirmation", async () => {
+it("offers one file picker in the empty viewer and imports the chosen file", async () => {
   setup().clearProjects();
   const create = vi.spyOn(api, "createProject").mockResolvedValue({
     id: "p1", name: "plate", status: "ready", created_at: "v0", updated_at: "v1",
@@ -140,13 +138,10 @@ it("offers one file picker in the empty viewer and waits for import confirmation
   const view = render(<TestViewer />);
   const picker = await view.findByLabelText("Choose a STEP or .aieng file");
   expect(picker.closest(".viewer-pane")).toBeTruthy();
-  expect(view.queryByText("Import model")).toBeNull();
+  expect(create).not.toHaveBeenCalled();
   expect(view.queryByText("Packet")).toBeNull();
   const file = new File(["fixture"], "plate.step");
   fireEvent.change(picker, { target: { files: [file] } });
-  expect(create).not.toHaveBeenCalled();
-  expect(upload).not.toHaveBeenCalled();
-  fireEvent.click(view.getByRole("button", { name: "Import model" }));
   await waitFor(() => expect(upload).toHaveBeenCalledWith("p1", file));
   expect(create).toHaveBeenCalledWith("plate");
 });
@@ -156,6 +151,7 @@ it("refreshes the selected project's edit sidecar on sweep completion without a 
   const first = { edit_comparison: { status: "incomplete", reason: "Old evidence" } };
   const summary = vi.spyOn(api, "getDesignStudySummary").mockResolvedValue(first);
   const view = render(<TestViewer />);
+  fireEvent.click(await view.findByRole("tab", { name: "Compare" }));
   fireEvent.click(await view.findByText("Optimization study"));
   expect(view.getByText("Old evidence")).toBeTruthy();
   const pending = deferred<Record<string, unknown>>();
@@ -207,6 +203,7 @@ it("shows only the reviewed displacement, preserves geometry choice and withdraw
   expect(vi.mocked(api.getFieldDescriptor).mock.calls).toEqual([
     ["p1", "disp_magnitude", null], ["p1", "disp_magnitude", null],
   ]);
+  fireEvent.click(view.getByRole("button", { name: "p1" }));
   fireEvent.click(view.getByText("p2"));
   await view.findByLabelText("Project inspector");
   expect(view.getByLabelText("Result field")).toBeTruthy();
@@ -216,14 +213,14 @@ it("replaces the package success toast with the saved review, but keeps it for l
   const fixture = setup([], { status: "incomplete", reason: "Missing FRD" });
   const { result } = renderHook(useWorkbenchApp);
   await waitFor(() => expect(result.current.selectedId).toBe("p1"));
-  await act(async () => result.current.setSelectedFile(new File([], "example.aieng")));
-  await act(async () => result.current.runWorkbenchImportFlow());
+  const file = new File([], "example.aieng");
+  await act(async () => result.current.runWorkbenchImportFlow(file, "p1"));
   expect(result.current.notice).toBeNull();
   fixture.setReview(ready);
-  await act(async () => result.current.runWorkbenchImportFlow());
+  await act(async () => result.current.runWorkbenchImportFlow(file, "p1"));
   expect(result.current.notice).toBeNull();
   fixture.setReview(undefined);
-  await act(async () => result.current.runWorkbenchImportFlow());
+  await act(async () => result.current.runWorkbenchImportFlow(file, "p1"));
   expect(result.current.notice?.title).toBe(".aieng package ready");
 });
 

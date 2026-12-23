@@ -21,15 +21,15 @@ test("assignmentTargets tolerates empty / missing parts", () => {
   expect(assignmentTargets(["", "  "]).map((t) => t.value)).toEqual([ALL_PARTS_TARGET]);
 });
 
-test("materialAssignmentDraft drafts an all-parts /modify", () => {
+test("materialAssignmentDraft covers all parts", () => {
   expect(materialAssignmentDraft("Al6061-T6", ALL_PARTS_TARGET)).toBe(
-    "/modify assign material Al6061-T6 to all named parts",
+    "Assign material Al6061-T6 to all named parts",
   );
 });
 
-test("materialAssignmentDraft drafts a per-part /modify", () => {
+test("materialAssignmentDraft names one part", () => {
   expect(materialAssignmentDraft("Steel-316L", "base_plate")).toBe(
-    "/modify assign material Steel-316L to part base_plate",
+    "Assign material Steel-316L to part base_plate",
   );
 });
 

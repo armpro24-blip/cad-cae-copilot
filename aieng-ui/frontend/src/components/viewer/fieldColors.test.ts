@@ -170,6 +170,25 @@ describe("buildUniformGrid / nearestNodeIndex", () => {
     expect(nearestNodeIndex(11, 11, 11, grid, coords)).toBe(3);
   });
 
+  it.each<[string, [number, number, number]]>([
+    ["a solid", [120, 80, 37]],
+    ["a thin plate", [200, 150, 0.5]],
+    ["a flat sheet", [100, 60, 0]],
+    ["a slender bar", [900, 3, 3]],
+  ])("agrees with a full search on %s, also away from the nodes", (_shape, size) => {
+    // Fixed linear congruential sequence: repeatable, no pattern aligned with the grid.
+    let seed = 1;
+    const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const nodes = Array.from({ length: 400 }, () => size.map((extent) => next() * extent) as [number, number, number]);
+    const grid = buildUniformGrid(nodes);
+    const distance = (point: number[], node: number[]) => Math.hypot(...point.map((value, axis) => value - node[axis]));
+    for (let i = 0; i < 200; i++) {
+      const point = size.map((extent) => (next() * 1.6 - 0.3) * Math.max(extent, 5)) as [number, number, number];
+      const found = nodes[nearestNodeIndex(...point, grid, nodes)];
+      expect(distance(point, found)).toBe(Math.min(...nodes.map((node) => distance(point, node))));
+    }
+  });
+
   it("handles an empty node set without throwing", () => {
     const grid = buildUniformGrid([]);
     expect(grid.cells.size).toBe(0);

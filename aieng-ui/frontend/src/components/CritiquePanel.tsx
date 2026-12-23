@@ -20,15 +20,15 @@ type CritiquePanelProps = {
   standardFastenerPlan?: StandardFastenerPlanSummary | null;
   /** Shared V&V-40 credibility stamp for this critique (#218). */
   credibility?: CredibilityStamp | null;
-  /** Prefill the composer with a "/modify <suggested_fix>" draft. */
+  /** Put the suggested fix into the agent task as its goal. */
   onUseInChat?: (draft: string) => void;
 };
 
 /**
  * Read-only manufacturability/engineering critique (the audit behind cad.critique)
  * surfaced as an actionable panel: findings grouped by severity, each with a one-
- * click "Fix" that drafts a /modify from the finding's suggested_fix into the
- * composer. The edit itself still runs through the approval-gated path — the panel
+ * click "Fix" that puts the finding's suggested_fix into the agent
+ * task. The edit itself still runs through the approval-gated path — the panel
  * never mutates geometry.
  */
 export function CritiquePanel({ findings, standardFastenerPlan, credibility, onUseInChat }: CritiquePanelProps) {
@@ -62,7 +62,7 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
             {fastenerSummary ? <span>{fastenerSummary}</span> : null}
           </div>
           <div className="critique-fastener-note">
-            Advisory only. Geometry changes still require an approval-gated <code>/modify</code>.
+            Advisory only. Geometry changes still go through your agent.
           </div>
           {fastenerDraft ? (
             <button
@@ -112,7 +112,7 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
       ))}
 
       <div className="critique-foot">
-        Click <strong>Fix</strong> to draft a <code>/modify</code> — edits run through approval.
+        <strong>Fix</strong> puts the change into the agent task.
       </div>
     </PanelShell>
   );

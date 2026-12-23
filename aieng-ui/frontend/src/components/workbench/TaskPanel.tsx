@@ -1,0 +1,154 @@
+import { useMemo, useState } from "react";
+import { Copy, Play, X } from "lucide-react";
+
+import { agentTaskText, CHANGE_SCOPES, type ChangeScope } from "../../app/agentTask";
+import { partNodes } from "../../app/modelTree";
+import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
+import type { EditableParameter, ProjectRecord } from "../../types";
+import { EditableParametersPanel } from "../EditableParametersPanel";
+import { ParametricEditProposalPanel } from "../ParametricEditProposalPanel";
+
+type TaskPanelProps = {
+  project: ProjectRecord;
+  goal: string;
+  onGoal(goal: string): void;
+  selection: PickedFace[];
+  onSelect(item: PickedFace, additive: boolean): void;
+  loadCase: string | null;
+  brep: BrepGraphSnapshot | null;
+  parameters: EditableParameter[];
+  hasSetup: boolean;
+  onGeometryEdited(): void;
+  /** Ask for a mesh-and-solve run; it still waits for approval. */
+  onRequestSolve(): void;
+};
+
+const SETUP_GOAL =
+  "Set up a static analysis: ask me for the material, loads, constraints and any limits the part must meet. Do not run the solver yet.";
+
+/** State a goal about the selected objects and hand it to the connected agent. */
+export function TaskPanel({
+  project, goal, onGoal, selection, onSelect, loadCase, brep, parameters, hasSetup, onGeometryEdited, onRequestSolve,
+}: TaskPanelProps) {
+  const [scope, setScope] = useState<ChangeScope>("adjacent");
+  const [keepSetup, setKeepSetup] = useState(true);
+  const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
+  const [edit, setEdit] = useState<{ param: EditableParameter; value: number } | null>(null);
+
+  const text = agentTaskText({
+    projectId: project.id, projectName: project.name, goal, selection, scope, keepSetup: hasSetup && keepSetup, loadCase,
+  });
+  const copyState = copied?.text === text ? copied : null;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied({ text, ok: true });
+    } catch {
+      setCopied({ text, ok: false });
+    }
+  }
+
+  // Dimensions of the selected parts (or of the part a selected face belongs to), plus shared ones.
+  const relevant = useMemo(() => {
+    const picked = new Set(selection.flatMap((item) => [item.pointer, ...(item.faceIds ?? []).map((id) => `@face:${id}`)]));
+    const names = new Set(partNodes(brep)
+      .filter((part) => part.faces.some((face) => picked.has(face.pointer)))
+      .map((part) => part.item.label));
+    return names.size ? parameters.filter((param) => names.has(param.feature_name) || param.scope !== "local") : parameters;
+  }, [selection, brep, parameters]);
+
+  return (
+    <>
+      <section className="wb-section" aria-label="Task">
+        <h3><span>Selected</span></h3>
+        {selection.length ? (
+          <ul className="wb-chips">
+            {selection.map((item) => (
+              <li key={item.pointer} title={item.detail}>
+                <span className="wb-ellipsis" data-i18n-skip>{item.label}</span>
+                <small className="wb-ellipsis" data-i18n-skip>{item.detail}</small>
+                <button type="button" className="wb-icon-button" aria-label={`Remove ${item.label}`} onClick={() => onSelect(item, true)}>
+                  <X aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="wb-empty">Whole model. Click a part, face, load or hot spot to narrow it; Shift adds more.</p>
+        )}
+
+        <label className="wb-field">
+          <span>Goal</span>
+          <textarea
+            rows={3}
+            value={goal}
+            placeholder={hasSetup ? "e.g. Cut the peak stress by 30% without adding more than 50 g" : "e.g. Add two M6 holes on the left side"}
+            onChange={(event) => onGoal(event.target.value)}
+          />
+        </label>
+        {!hasSetup && !goal && (
+          <button type="button" className="wb-link" onClick={() => onGoal(SETUP_GOAL)}>Start with an analysis setup</button>
+        )}
+        <label className="wb-field">
+          <span>May change</span>
+          <select
+            value={selection.length ? scope : "model"}
+            disabled={!selection.length}
+            onChange={(event) => setScope(event.target.value as ChangeScope)}
+          >
+            {Object.entries(CHANGE_SCOPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        {hasSetup && (
+          <label className="wb-check">
+            <input type="checkbox" checked={keepSetup} onChange={(event) => setKeepSetup(event.target.checked)} />
+            <span>Keep loads, supports and material</span>
+          </label>
+        )}
+        <button type="button" className="wb-button is-primary" disabled={!goal.trim()} onClick={() => void copy()}>
+          <Copy aria-hidden />
+          <span>Copy task for agent</span>
+        </button>
+        {copyState?.ok && <p className="wb-hint" role="status">Copied. Paste it into your agent; its steps appear below as it works.</p>}
+        {copyState && !copyState.ok && (
+          <div role="status">
+            <p className="wb-hint">Copy the text below manually.</p>
+            <code className="wb-task-text">{text}</code>
+          </div>
+        )}
+        {!copyState && (
+          <p className="wb-hint">The workbench cannot start an agent. Paste the task into Claude Code, Codex or another agent connected to it.</p>
+        )}
+        {goal.trim() && (
+          <details className="wb-more">
+            <summary>What the agent receives</summary>
+            <pre className="wb-task-text" data-i18n-skip>{text}</pre>
+          </details>
+        )}
+      </section>
+
+      <section className="wb-section" aria-label="Do it yourself">
+        <h3><span>Without an agent</span></h3>
+        <EditableParametersPanel parameters={relevant} onPreview={(param, value) => setEdit({ param, value })} />
+        {edit && (
+          <ParametricEditProposalPanel
+            projectId={project.id}
+            param={edit.param}
+            value={edit.value}
+            onApplied={() => { setEdit(null); onGeometryEdited(); }}
+            onCancelled={() => setEdit(null)}
+          />
+        )}
+        {hasSetup ? (
+          <button type="button" className="wb-button" onClick={onRequestSolve}>
+            <Play aria-hidden />
+            <span>Mesh and solve…</span>
+          </button>
+        ) : (
+          <p className="wb-hint">Solving needs a material, a support and a load first.</p>
+        )}
+      </section>
+    </>
+  );
+}

@@ -40,7 +40,7 @@ export function meshConvergenceRefineDraft(report: MeshConvergenceReport): strin
   if (sizes.length === 0) return null;
   const finest = Math.min(...sizes);
   const next = +(finest / 2).toFixed(4);
-  return `/simulate mesh_size_mm=${next}`;
+  return `Solve again with a ${next} mm mesh and report whether the results converge`;
 }
 
 export function meshConvergenceSummary(report: MeshConvergenceReport): string {
@@ -50,8 +50,8 @@ export function meshConvergenceSummary(report: MeshConvergenceReport): string {
     case "converged":
       return "Mesh-converged within the GCI threshold";
     case "not_converged":
-      if (report.auto_order === true) return "Not yet mesh-converged";
-      return "Not yet mesh-converged — consider a finer mesh";
+      if (report.auto_order === true) return "Not converged";
+      return "Not converged";
     case "indeterminate":
       if (report.auto_order === true) return "Indeterminate";
       return "Indeterminate — add finer meshes or check metric monotonicity";

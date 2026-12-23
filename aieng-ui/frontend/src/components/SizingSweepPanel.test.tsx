@@ -83,6 +83,6 @@ describe("SizingSweepPanel", () => {
     render(<SizingSweepPanel report={makeReport()} onUseInChat={onUseInChat} />);
     openPanel(/Sizing sweep/i);
     fireEvent.click(screen.getByRole("button", { name: "Apply winner" }));
-    expect(onUseInChat).toHaveBeenCalledWith("/modify set thickness to 3");
+    expect(onUseInChat).toHaveBeenCalledWith("Set thickness to 3");
   });
 });

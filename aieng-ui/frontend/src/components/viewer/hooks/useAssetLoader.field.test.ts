@@ -21,7 +21,9 @@ it("maps translated Y-up GLB vertices to Z-up solver nodes on load and legend up
   geometry.setAttribute("position", new THREE.Float32BufferAttribute([
     0, 0, 0,  0.05, 0, 0,  0, 0, -0.04,  0, 0.01, 0,
   ], 3));
-  asset.add(new THREE.Mesh(geometry));
+  geometry.setIndex([0, 1, 2, 0, 1, 3, 0, 2, 3]);
+  const mesh = new THREE.Mesh(geometry);
+  asset.add(mesh);
   load.mockImplementation((_url, done) => done({ scene: asset }));
   const field: SolverFieldDescriptor = {
     project_id: "p", field_name: "stress", basis: "frd_nearest_node", source: "frd",
@@ -33,11 +35,19 @@ it("maps translated Y-up GLB vertices to Z-up solver nodes on load and legend up
   renderHook(() => useAssetLoader(
     { current: new THREE.Scene() }, { current: new THREE.PerspectiveCamera() },
     { current: { target: new THREE.Vector3(), update: vi.fn() } }, object,
-    "/model.glb", "glb", field, vi.fn(), vi.fn(),
+    "/model.glb", "glb", vi.fn(), vi.fn(),
   ));
-  const reds = () => [0, 1, 2, 3].map(i => geometry.attributes.color.getX(i));
+  const { result: misaligned } = renderHook(() => useFieldColorOverlay(object, field, null, 1));
+  // Painting may refine the triangles, so read the colour at each original corner.
+  const corners = [0, 1, 2, 3].map((i) => new THREE.Vector3().fromBufferAttribute(geometry.attributes.position, i));
+  const reds = () => corners.map((corner) => {
+    const { position, color } = mesh.geometry.attributes;
+    const at = Array.from({ length: position.count }, (_, i) => i)
+      .find((i) => new THREE.Vector3().fromBufferAttribute(position, i).distanceTo(corner) < 1e-6)!;
+    return color.getX(at);
+  });
   expect(reds()).toEqual([0, 1, 0.25, 0.5]);
-  expect(field.bbox_status).toBe("aligned");
+  expect(misaligned.current).toBe(false);
   renderHook(() => useFieldColorOverlay(object, field, { clampMax: 50 }, 1));
   expect(reds()).toEqual([0, 1, 0.5, 1]);
 });

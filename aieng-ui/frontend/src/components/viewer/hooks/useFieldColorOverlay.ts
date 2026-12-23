@@ -1,45 +1,53 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
 import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
 import { applyFieldColors } from "../fieldColors";
 
 /**
- * Re-apply the active field colormap to the loaded object whenever the user
- * changes legend controls (clamp, bands, colormap, threshold). This keeps the
- * asset load path decoupled from overlay configuration changes.
+ * Paint the active solver field on the loaded object, and restore the CAD
+ * materials when no field is active. Only real FRD data is painted. Returns
+ * true when the result coordinates do not match the displayed geometry.
  */
 export function useFieldColorOverlay(
   objectRef: React.MutableRefObject<THREE.Object3D | null>,
   fieldDescriptor: SolverFieldDescriptor | null | undefined,
   config: FieldOverlayConfig | null | undefined,
   objectReadyKey: number,
-) {
-  const descriptor = fieldDescriptor;
-  const hasRealData = Boolean(
-    descriptor &&
-      descriptor.format === "vertex_json" &&
-      Array.isArray(descriptor.values) &&
-      descriptor.values.length > 0 &&
-      Array.isArray(descriptor.node_coords) &&
-      descriptor.node_coords.length > 0,
-  );
+): boolean {
+  const cadMaterials = useRef(new Map<THREE.Mesh, THREE.Material | THREE.Material[]>());
+  const [misaligned, setMisaligned] = useState(false);
+
+  // A newly loaded object brings its own materials.
+  useEffect(() => { cadMaterials.current.clear(); }, [objectReadyKey]);
 
   useEffect(() => {
     const object = objectRef.current;
-    if (!object || !hasRealData || !descriptor) return;
+    const saved = cadMaterials.current;
+    const descriptor = fieldDescriptor;
+    if (
+      !object || !descriptor || descriptor.format !== "vertex_json" || descriptor.source !== "frd" ||
+      !descriptor.values?.length || !descriptor.node_coords?.length
+    ) {
+      saved.forEach((material, mesh) => { mesh.material = material; });
+      setMisaligned(false);
+      return;
+    }
 
-    applyFieldColors(
+    object.traverse((node) => {
+      if (node instanceof THREE.Mesh && !saved.has(node)) saved.set(node, node.material);
+    });
+    const { bboxStatus } = applyFieldColors(
       object,
-      descriptor.values!,
-      descriptor.node_coords!,
+      descriptor.values,
+      descriptor.node_coords,
       descriptor.min_value,
       descriptor.max_value,
       config?.colormap ?? descriptor.colormap,
       config ?? null,
     );
-    // objectReadyKey is enough to trigger the first application after the asset
-    // loader attaches the mesh; subsequent updates come from `config` changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [objectReadyKey, descriptor?.project_id, descriptor?.field_name, config?.colormap, config?.clampMin, config?.clampMax, config?.bands, config?.thresholdMin, config?.thresholdMax]);
+    setMisaligned(bboxStatus === "suspicious");
+  }, [objectReadyKey, fieldDescriptor, config, objectRef]);
+
+  return misaligned;
 }

@@ -1,7 +1,7 @@
 # Workbench UI Comfort Benchmark
 
 Status: product UX benchmark for the AIENG Workbench. This note supports issue
-#427 and should guide changes to Mission Control, the CAD-to-CAE workflow lane,
+#427 and should guide changes to the Task tab, the CAD-to-CAE workflow lane,
 trust/status badges, and the VS Code handoff surface.
 
 ## Product Goal
@@ -38,7 +38,7 @@ and approval gates stay separate from package evidence.
 
 - Keep the 3D viewer as the visual anchor. Inspector surfaces should float or
   rail themselves around it rather than shrinking it into a dashboard tile.
-- Use at most one primary next action in Mission Control. Secondary actions are
+- Use at most one primary next action in the Task tab. Secondary actions are
   copy prompts or links to existing expert panels.
 - Make status labels short and consistent: `ready`, `missing`, `blocked`,
   `unknown`; trust badges use nouns such as `Preflight`, `Computed metrics`,
@@ -61,7 +61,7 @@ Use this checklist before shipping UX work:
 - The first viewport answers current state, missing evidence, and next safe
   action without scanning unrelated panels.
 - Empty and blocked states are specific and calm.
-- Advanced panels remain reachable without crowding Mission Control.
+- Advanced panels remain reachable without crowding the Task tab.
 - `.aieng` package evidence is visibly separate from live runtime state.
 - Approval gates are visible and not bypassed by copy prompts.
 - No UI copy implies certification, production readiness, or engineering

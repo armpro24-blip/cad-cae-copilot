@@ -1,29 +1,22 @@
 import type { ReactNode } from "react";
-import { X } from "lucide-react";
+
+import { EMPTY_PROJECT_PROMPT, type OnboardingGuide as Guide } from "../app/onboarding";
 import { CommandChip } from "./CommandChip";
-import { EMPTY_PROJECT_COMMAND, type OnboardingGuide as Guide } from "../app/onboarding";
 
 type OnboardingGuideProps = {
   guide: Exclude<Guide, { kind: "none" }>;
-  onDismissWelcome(): void;
+  projectId: string | null;
   children: ReactNode;
 };
 
-/** File selection is local. The example command only copies to the clipboard. */
-export function OnboardingGuide({ guide, onDismissWelcome, children }: OnboardingGuideProps) {
+/** The two ways to get a model into an empty workbench. */
+export function OnboardingGuide({ guide, projectId, children }: OnboardingGuideProps) {
   return (
-    <section className="onboarding-bar">
+    <section className="wb-start">
+      <h2>{guide.kind === "welcome" ? "Open a model to start" : "This project has no model yet"}</h2>
       {children}
-      <details>
-        <summary>Build a part with your agent</summary>
-        <p>Copy this example into your connected agent.</p>
-        <CommandChip command={EMPTY_PROJECT_COMMAND} className="onboarding-cmd" />
-      </details>
-      {guide.kind === "welcome" && (
-        <button type="button" className="sessions-icon-btn" title="Dismiss welcome" onClick={onDismissWelcome}>
-          <X size={16} aria-hidden />
-        </button>
-      )}
+      <p>Or ask your connected agent to build one:</p>
+      <CommandChip command={projectId ? `${EMPTY_PROJECT_PROMPT}. Use project_id ${projectId}.` : EMPTY_PROJECT_PROMPT} />
     </section>
   );
 }

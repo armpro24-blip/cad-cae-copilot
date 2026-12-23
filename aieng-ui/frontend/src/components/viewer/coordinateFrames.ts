@@ -18,6 +18,19 @@ export const IDENTITY_TRANSFORM: DisplayTransform = { scale: 1, isGlb: false };
 // Keep the loader's frame on the asset across legend-driven recolouring.
 export const assetDisplayTransforms = new WeakMap<THREE.Object3D, DisplayTransform>();
 
+/**
+ * Previews made from an imported STEP are written by trimesh, which keeps the
+ * model frame (Z-up, mm). Bring them into the frame every other GLB has.
+ */
+export function inGlbFrame(gltf: { scene: THREE.Object3D; asset?: { generator?: string } }): THREE.Object3D {
+  if (!gltf.asset?.generator?.includes("trimesh")) return gltf.scene;
+  const root = new THREE.Group();
+  root.rotation.x = -Math.PI / 2;
+  root.scale.setScalar(0.001);
+  root.add(gltf.scene);
+  return root;
+}
+
 export function displayToModelPoint(p: THREE.Vector3, t: DisplayTransform): THREE.Vector3 {
   if (!t.isGlb) return p.clone();
   return new THREE.Vector3(p.x / t.scale, -p.z / t.scale, p.y / t.scale);

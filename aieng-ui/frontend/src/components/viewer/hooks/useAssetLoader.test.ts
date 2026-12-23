@@ -50,11 +50,6 @@ vi.mock("../../viewer/camera", () => ({
   fitCameraToObject: vi.fn(() => true),
 }));
 
-vi.mock("../../viewer/fieldColors", () => ({
-  applyYNormalizedColors: vi.fn(),
-  applyFieldColors: vi.fn(() => ({ applied: true, bboxStatus: "ok", warnings: [] })),
-}));
-
 function renderHook<T>(hook: () => T): { result: { current: T } } {
   let result: T = undefined as unknown as T;
   function TestComponent() {
@@ -82,47 +77,6 @@ describe("useAssetLoader", () => {
           objectRef,
           null,
           null,
-          null,
-          () => {},
-          setViewerState,
-        ),
-      ),
-    ).not.toThrow();
-  });
-
-  it("computes a stable fieldDescriptorKey from a descriptor", () => {
-    // The key logic is internal, but we can verify the hook accepts a descriptor
-    // and does not crash by rendering it.
-    const descriptor = {
-      project_id: "p1",
-      field_name: "stress",
-      format: "vertex_json",
-      basis: null,
-      colormap: "viridis",
-      min_value: 0,
-      max_value: 100,
-      unit: "MPa",
-      source: "frd",
-      values: [1, 2, 3],
-      node_coords: [[0, 0, 0]],
-    };
-
-    const sceneRef = { current: { remove: vi.fn(), add: vi.fn() } as unknown as import("three").Scene };
-    const cameraRef = { current: { position: { set: vi.fn() }, lookAt: vi.fn(), updateProjectionMatrix: vi.fn() } as unknown as import("three").PerspectiveCamera };
-    const controlsRef = { current: { target: { copy: vi.fn() }, update: vi.fn() } as unknown as { target: import("three").Vector3; update(): void } };
-    const objectRef = { current: null as import("three").Object3D | null };
-    const setViewerState = vi.fn();
-
-    expect(() =>
-      renderHook(() =>
-        useAssetLoader(
-          sceneRef,
-          cameraRef,
-          controlsRef,
-          objectRef,
-          "/assets/test.glb",
-          "glb",
-          descriptor as unknown as import("../../../types").SolverFieldDescriptor,
           () => {},
           setViewerState,
         ),

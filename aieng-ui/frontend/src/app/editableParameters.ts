@@ -78,30 +78,6 @@ export function formatRange(min: number | null | undefined, max: number | null |
 }
 
 /**
- * A composer-ready edit draft for a parameter, e.g.
- * `/modify set wall thickness to ` — the panel uses this to hand the user a
- * pre-filled command that flows through the existing approval-gated edit path.
- * Uses the human parameter name (not the constant), which the backend slot
- * binding resolves back to the constant.
- */
-export function editDraftForParameter(param: EditableParameter): string {
-  const name = (param.parameter_name || param.cad_parameter_name || "parameter").replace(/_/g, " ");
-  return `/modify set ${name} to `;
-}
-
-/**
- * A composer-ready edit draft for a parameter WITH a concrete value, e.g.
- * `/modify set wall thickness to 5`. This is the inline field/slider path (#223):
- * the panel hands the full command to the composer, and it still flows through
- * the existing plan-confirmed `cad.edit_parameter` path — out-of-range / global
- * edits are routed to confirmation by the backend, never applied silently.
- */
-export function editDraftForParameterValue(param: EditableParameter, value: number): string {
-  const name = (param.parameter_name || param.cad_parameter_name || "parameter").replace(/_/g, " ");
-  return `/modify set ${name} to ${formatNumber(value)}`;
-}
-
-/**
  * Honest, non-blocking warning for a proposed parameter value, or null. Surfaces
  * range + scope honesty in the UI before the user commits — but never blocks the
  * draft (the backend owns the actual range/scope enforcement and confirmation).

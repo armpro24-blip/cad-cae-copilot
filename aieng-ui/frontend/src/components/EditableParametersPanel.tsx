@@ -1,9 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 
 import {
-  editDraftForParameter,
-  editDraftForParameterValue,
   formatNumber,
   formatRange,
   groupParametersByScope,
@@ -17,22 +15,15 @@ import type { EditableParameter } from "../types";
 
 type EditableParametersPanelProps = {
   parameters: EditableParameter[];
-  /** Prefill the composer with a "/modify set <name> to <value>" draft for a parameter. */
-  onUseInChat?: (draft: string) => void;
-  /** Open a structured parametric edit proposal for review (kept outside this panel). */
-  onPreview?: (param: EditableParameter, value: number) => void;
+  /** Open the change proposal for review; nothing is applied from this list. */
+  onPreview(param: EditableParameter, value: number): void;
 };
 
 /**
- * Parametric editing, simplified to its essence: type a new value, click Set.
- * Each row drafts a complete `/modify set <name> to <value>` for the connected
- * agent (the edit still flows through the plan-confirmed, approval-gated path —
- * this panel never mutates geometry). The technical constant name and the
- * structured-proposal path are demoted to secondary affordances so the common
- * "just change a dimension" case stays uncluttered. Out-of-range / global edits
- * show an honest, non-blocking warning.
+ * Type a new value and review the change. Out-of-range and shared constants get
+ * a non-blocking warning; the edit itself is applied from the proposal.
  */
-export function EditableParametersPanel({ parameters, onUseInChat, onPreview }: EditableParametersPanelProps) {
+export function EditableParametersPanel({ parameters, onPreview }: EditableParametersPanelProps) {
   const safeParameters = parameters ?? [];
   const groups = useMemo(() => groupParametersByScope(safeParameters), [safeParameters]);
 
@@ -62,95 +53,52 @@ export function EditableParametersPanel({ parameters, onUseInChat, onPreview }: 
             <ParameterRow
               key={`${param.feature_id ?? "f"}:${param.parameter_name}`}
               param={param}
-              onUseInChat={onUseInChat}
               onPreview={onPreview}
             />
           ))}
         </div>
       ))}
-
-      <div className="editparams-foot">
-        Set a value to draft a <code>/modify</code> for your agent — it applies through the usual approval step.
-      </div>
     </PanelShell>
   );
 }
 
-function ParameterRow({
-  param,
-  onUseInChat,
-  onPreview,
-}: {
+function ParameterRow({ param, onPreview }: {
   param: EditableParameter;
-  onUseInChat?: (draft: string) => void;
-  onPreview?: (param: EditableParameter, value: number) => void;
+  onPreview(param: EditableParameter, value: number): void;
 }) {
   const [value, setValue] = useState<string>(formatNumber(param.current_value));
+  // An applied edit arrives as a new current value.
+  useEffect(() => setValue(formatNumber(param.current_value)), [param.current_value]);
   const range = formatRange(param.min_value, param.max_value);
   const numeric = Number(value);
   const isNumber = value.trim() !== "" && Number.isFinite(numeric);
   const changed = isNumber && numeric !== param.current_value;
   const warning = isNumber ? parameterEditWarning(param, numeric) : null;
 
-  const commit = () => {
-    if (!onUseInChat || !isNumber) return;
-    onUseInChat(editDraftForParameterValue(param, numeric));
-  };
-
   return (
-    <div className="ep-row">
+    <form
+      className="ep-row"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (changed) onPreview(param, numeric);
+      }}
+    >
       <div className="ep-row-main">
-        <button
-          type="button"
-          className="ep-name"
-          onClick={() => onUseInChat?.(editDraftForParameter(param))}
-          disabled={!onUseInChat}
-          title={`${param.parameter_name} (constant ${param.cad_parameter_name})`}
-        >
+        <span className="ep-name" title={`${param.parameter_name} (constant ${param.cad_parameter_name})`}>
           {param.parameter_name.replace(/_/g, " ")}
-        </button>
-        <div className="ep-edit">
-          <input
-            type="number"
-            className="ep-input"
-            value={value}
-            min={param.min_value ?? undefined}
-            max={param.max_value ?? undefined}
-            step="any"
-            aria-label={`New value for ${param.parameter_name}`}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commit();
-            }}
-          />
-          <button
-            type="button"
-            className={changed ? "ep-set is-changed" : "ep-set"}
-            onClick={commit}
-            disabled={!onUseInChat || !isNumber}
-            title={onUseInChat ? `Draft /modify set ${param.parameter_name} to ${value}` : "Connect a composer to edit"}
-          >
-            Set
-          </button>
-        </div>
+          <small>{[param.feature_name, range].filter(Boolean).join(" · ")}</small>
+        </span>
+        <input
+          type="number"
+          className="ep-input"
+          value={value}
+          step="any"
+          aria-label={`New value for ${param.parameter_name}`}
+          onChange={(event) => setValue(event.target.value)}
+        />
+        <button type="submit" className="wb-button" disabled={!changed}>Review</button>
       </div>
-      <div className="ep-row-meta">
-        {range ? <span title="allowed range">{range}</span> : null}
-        <span title={`feature ${param.feature_name}`}>{param.feature_name}</span>
-        {onPreview && isNumber && changed ? (
-          <button
-            type="button"
-            className="ep-preview"
-            onClick={() => onPreview(param, numeric)}
-            title="Review a structured proposal (range check + change preview) before applying"
-          >
-            Preview…
-          </button>
-        ) : null}
-      </div>
-      {warning ? (
-        <span className="ep-warning" role="note">⚠ {warning}</span>
-      ) : null}
-    </div>
+      {changed && warning ? <span className="ep-warning" role="note">{warning}</span> : null}
+    </form>
   );
 }

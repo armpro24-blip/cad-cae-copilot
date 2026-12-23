@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import type { CSSProperties } from "react";
 
 import type { FieldOverlayConfig, SolverFieldDescriptor } from "../types";
 import {
@@ -12,66 +11,9 @@ import { formatFieldValue, legendTicks, resultFieldLabel } from "./viewer/result
 type FieldLegendProps = {
   descriptor: SolverFieldDescriptor | null;
   config?: FieldOverlayConfig | null;
+  /** The model changed after the solve that produced this field. */
+  outdated?: boolean;
   onChange?(config: FieldOverlayConfig | null): void;
-};
-
-const SHELL: CSSProperties = {
-  position: "absolute",
-  top: 12,
-  right: 12,
-  zIndex: 5,
-  background: "rgba(17, 24, 39, 0.92)",
-  color: "#e5e7eb",
-  borderRadius: 8,
-  padding: "10px 12px",
-  font: "12px/1.3 system-ui, sans-serif",
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-  pointerEvents: "auto",
-  width: 190,
-  boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
-};
-
-const ROW: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 6,
-};
-
-const LABEL: CSSProperties = {
-  minWidth: 44,
-  opacity: 0.85,
-};
-
-const INPUT: CSSProperties = {
-  width: 56,
-  background: "rgba(255,255,255,0.08)",
-  border: "1px solid #374151",
-  borderRadius: 4,
-  color: "#e5e7eb",
-  padding: "2px 4px",
-  fontSize: 11,
-};
-
-const SELECT: CSSProperties = {
-  flex: 1,
-  background: "rgba(255,255,255,0.08)",
-  border: "1px solid #374151",
-  borderRadius: 4,
-  color: "#e5e7eb",
-  padding: "2px 4px",
-  fontSize: 11,
-};
-
-const BUTTON: CSSProperties = {
-  background: "rgba(255,255,255,0.1)",
-  border: "1px solid #4b5563",
-  borderRadius: 4,
-  color: "#e5e7eb",
-  cursor: "pointer",
-  fontSize: 11,
-  padding: "2px 6px",
 };
 
 function valueToInputString(value: number | null | undefined): string {
@@ -88,7 +30,7 @@ function parseNumberInput(raw: string): number | null {
 
 // Interactive color legend for the active result field. Mirrors the mapping
 // applied by `applyFieldColors` so the user sees exactly what the mesh shows.
-export function FieldLegend({ descriptor, config, onChange }: FieldLegendProps) {
+export function FieldLegend({ descriptor, config, outdated, onChange }: FieldLegendProps) {
   if (!descriptor) return null;
   const label = resultFieldLabel(descriptor.field_name);
   const unit = descriptor.unit ?? "";
@@ -97,9 +39,9 @@ export function FieldLegend({ descriptor, config, onChange }: FieldLegendProps) 
 
   if (!hasRealData) {
     return (
-      <div className="field-legend" style={SHELL}>
+      <div className="viewer-legend">
         <strong>{label}</strong>
-        <span style={{ opacity: 0.75 }}>No solver result for this field.</span>
+        <span className="wb-missing">No solver result for this field.</span>
       </div>
     );
   }
@@ -110,102 +52,59 @@ export function FieldLegend({ descriptor, config, onChange }: FieldLegendProps) 
   const isIsolating = config?.thresholdMin !== undefined && config.thresholdMin !== null;
 
   return (
-    <div className="field-legend" style={SHELL}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <strong>{label}</strong>
-        <button
-          type="button"
-          style={BUTTON}
-          onClick={() => onChange?.(null)}
-          title="Reset range, colormap, bands, and threshold"
-        >
-          Reset
-        </button>
-      </div>
-
-      <ControlRow label="Colormap">
-        <select
-          style={SELECT}
-          value={config?.colormap ?? descriptor.colormap ?? "thermal"}
-          onChange={(e) =>
-            onChange?.({
-              ...config,
-              colormap: e.target.value,
-            })
-          }
-        >
-          {FIELD_COLORMAPS.map((name) => (
-            <option key={name} value={name} style={{ background: "#111827" }}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </ControlRow>
-
-      <ControlRow label="Range">
-        <RangeInputs
-          descriptor={descriptor}
-          config={config}
-          onChange={onChange}
-        />
-      </ControlRow>
-
-      <ControlRow label="Bands">
-        <input
-          type="number"
-          min={2}
-          style={{ ...INPUT, width: 48 }}
-          value={config?.bands ?? ""}
-          placeholder="cont."
-          onChange={(e) => {
-            const parsed = parseInt(e.target.value, 10);
-            const bands = Number.isFinite(parsed) && parsed >= 2 ? parsed : null;
-            onChange?.({ ...config, bands });
-          }}
-          title="Number of discrete contour bands; leave empty for continuous"
-        />
-      </ControlRow>
-
-      <ControlRow label="Isolate">
-        <ThresholdInput descriptor={descriptor} config={config} onChange={onChange} />
-      </ControlRow>
-
-      <div style={{ display: "flex", gap: 8, marginTop: 2 }}>
-        <div
-          aria-hidden
-          style={{
-            flex: 1,
-            height: 120,
-            borderRadius: 3,
-            background: gradient,
-            border: "1px solid #374151",
-            position: "relative",
-          }}
-        >
-          {isIsolating && config?.thresholdMin !== null ? (
+    <div className="viewer-legend">
+      <strong>{label} <small>{unit}</small></strong>
+      {outdated && <p className="viewer-legend-warning">Solved before the last model change. Solve again for this shape.</p>}
+      <div className="viewer-legend-scale">
+        <div aria-hidden className="viewer-legend-bar" style={{ background: gradient }}>
+          {isIsolating ? (
             <ThresholdLine value={config.thresholdMin!} min={effectiveRange.min} max={effectiveRange.max} />
           ) : null}
         </div>
-        <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", height: 120 }}>
-          {ticks.map((t, i) => (
-            <span key={i} style={{ fontVariantNumeric: "tabular-nums" }}>
-              {formatFieldValue(t, unit)}
-            </span>
-          ))}
+        <div className="viewer-legend-ticks">
+          {ticks.map((tick, index) => <span key={index}>{formatFieldValue(tick)}</span>)}
         </div>
       </div>
-
-      {descriptor.bbox_status === "suspicious" ? (
-        <span style={{ color: "#f59e0b" }}>⚠ results may not align with current geometry</span>
-      ) : null}
+      <details>
+        <summary>Adjust</summary>
+        <ControlRow label="Colormap">
+          <select
+            value={config?.colormap ?? descriptor.colormap ?? "thermal"}
+            onChange={(e) => onChange?.({ ...config, colormap: e.target.value })}
+          >
+            {FIELD_COLORMAPS.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </ControlRow>
+        <ControlRow label="Range">
+          <RangeInputs descriptor={descriptor} config={config} onChange={onChange} />
+        </ControlRow>
+        <ControlRow label="Bands">
+          <input
+            type="number"
+            min={2}
+            value={config?.bands ?? ""}
+            placeholder="cont."
+            onChange={(e) => {
+              const parsed = parseInt(e.target.value, 10);
+              const bands = Number.isFinite(parsed) && parsed >= 2 ? parsed : null;
+              onChange?.({ ...config, bands });
+            }}
+            title="Number of discrete contour bands; leave empty for continuous"
+          />
+        </ControlRow>
+        <ControlRow label="Isolate">
+          <ThresholdInput descriptor={descriptor} config={config} onChange={onChange} />
+        </ControlRow>
+        <button type="button" onClick={() => onChange?.(null)} title="Reset range, colormap, bands, and threshold">Reset</button>
+      </details>
     </div>
   );
 }
 
 function ControlRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div style={ROW}>
-      <span style={LABEL}>{label}</span>
+    <div className="viewer-legend-row">
+      <span>{label}</span>
       {children}
     </div>
   );
@@ -248,7 +147,6 @@ function RangeInputs({
     <>
       <input
         type="number"
-        style={INPUT}
         value={minRaw}
         onChange={(e) => setMinRaw(e.target.value)}
         onBlur={commit}
@@ -256,10 +154,9 @@ function RangeInputs({
         placeholder={formatFieldValue(descriptor.min_value, undefined)}
         title="Manual minimum; empty = auto"
       />
-      <span style={{ opacity: 0.6 }}>–</span>
+      <span>–</span>
       <input
         type="number"
-        style={INPUT}
         value={maxRaw}
         onChange={(e) => setMaxRaw(e.target.value)}
         onBlur={commit}
@@ -316,7 +213,6 @@ function ThresholdInput({
       />
       <input
         type="number"
-        style={{ ...INPUT, width: 70 }}
         value={raw}
         onChange={(e) => setRaw(e.target.value)}
         onBlur={commit}
@@ -324,7 +220,7 @@ function ThresholdInput({
         disabled={!enabled}
         title="Values below this number are masked in grey"
       />
-      <span style={{ opacity: 0.6 }}>{enabled ? ">" : "off"}</span>
+      <span>{enabled ? ">" : "off"}</span>
     </>
   );
 }

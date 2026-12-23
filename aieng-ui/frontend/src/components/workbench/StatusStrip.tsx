@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from "react";
+
+import type { LiveSyncStatus } from "../../appUtils";
+import { formatFieldValue } from "../viewer/resultFields";
+import type { Verdict } from "../../app/verdicts";
+import type { ProjectSummary } from "../../types";
+
+type StatusStripProps = {
+  verdicts: Verdict[];
+  result: NonNullable<ProjectSummary["cae"]>["result_summary"];
+  loadCase: string | null;
+  live: LiveSyncStatus | string;
+};
+
+const LIVE: Record<string, [string, string]> = {
+  live: ["Live", "ok"],
+  connecting: ["Connecting", "idle"],
+  reconnecting: ["Reconnecting", "warn"],
+  polling: ["Polling", "warn"],
+  offline: ["Offline", "failed"],
+};
+
+/** Units, load case, headline numbers, and the three separate verdicts. */
+export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripProps) {
+  const [open, setOpen] = useState<Verdict["key"] | null>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !rootRef.current?.contains(event.target as Node)) setOpen(null);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+
+  const stress = result?.computed_values?.max_von_mises_stress;
+  const displacement = result?.computed_values?.max_displacement;
+  const [liveLabel, liveTone] = LIVE[live] ?? LIVE.connecting;
+
+  return (
+    <footer className="wb-status" ref={rootRef}>
+      <div className="wb-verdicts">
+        {verdicts.map((verdict) => (
+          <div key={verdict.key} className="wb-verdict">
+            <button
+              type="button"
+              className={`is-${verdict.tone}`}
+              aria-expanded={open === verdict.key}
+              onClick={() => setOpen(open === verdict.key ? null : verdict.key)}
+            >
+              <span>{verdict.question}</span>
+              <strong>{verdict.value}</strong>
+            </button>
+            {open === verdict.key && (
+              <div className="wb-popover wb-verdict-detail" role="dialog" aria-label={verdict.question}>
+                {verdict.detail.map((line) => <p key={line}>{line}</p>)}
+                {!verdict.detail.length && <p>Nothing recorded in this project.</p>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="wb-status-facts">
+        {stress && <span title="Peak of nodal-averaged stress">Peak stress <b>{formatFieldValue(stress.value, stress.unit)}</b></span>}
+        {displacement && <span>Max displacement <b>{formatFieldValue(displacement.value, displacement.unit)}</b></span>}
+        {loadCase && <span className="wb-status-minor">Load case <b data-i18n-skip>{loadCase}</b></span>}
+        <span className="wb-status-minor">mm · N · MPa</span>
+        <span><i className={`wb-dot is-${liveTone}`} aria-hidden /> <span>{liveLabel}</span></span>
+      </div>
+    </footer>
+  );
+}

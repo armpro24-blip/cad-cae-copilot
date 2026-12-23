@@ -10,9 +10,7 @@ export function useProjectState() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
-  const [projectName, setProjectName] = useState("STEP workbench project");
   const [busy, setBusy] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [notice, setNotice] = useState<(Notice & { packageUploadId?: string }) | null>(null);
 
   const selectedProject = useMemo(
@@ -89,12 +87,8 @@ export function useProjectState() {
     selectedId,
     summary,
     setSummary,
-    projectName,
-    setProjectName,
     busy,
     setBusy,
-    selectedFile,
-    setSelectedFile,
     notice,
     setNotice,
     selectedProject,
