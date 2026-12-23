@@ -163,7 +163,7 @@ def test_core_loop_and_kept_optimization_tools_stay_listed(mcp_server) -> None:
         "cae.setup_static", "cae.run_simulation_pipeline", "cae.compare_runs",
         "opt.sizing_sweep", "opt.doe_sizing_study", "opt.derive_problem_from_cae",
         "opt.run_topology_optimization", "opt.writeback_to_shape_ir",
-        "cad.insert_fasteners",
+        "cad.insert_fasteners", "cad.export_step",
     }
     missing = {_mcp_name(t) for t in kept} - tools
     assert not missing, missing
@@ -399,6 +399,7 @@ def test_mcp_tools_advertise_standard_safety_annotations(mcp_server) -> None:
     "opt.writeback_to_shape_ir",
     "aieng.convert",
     "report.generate",
+    "cad.export_step",
 ])
 def test_tools_that_write_do_not_claim_to_be_read_only(mcp_server, tool_name: str) -> None:
     """Clients run `readOnlyHint: true` tools in parallel.

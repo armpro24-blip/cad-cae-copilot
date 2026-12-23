@@ -225,6 +225,22 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         return Response(content, media_type="application/pdf", headers={
             "Content-Disposition": f'inline; filename="engineering-report-{project_id}.pdf"'})
 
+    @app.get("/api/projects/{project_id}/model.step")
+    def get_project_step(project_id: str) -> Any:
+        """Download the current model without creating a server-side export."""
+        from fastapi import HTTPException, Response
+
+        from ..step_export import current_step
+
+        try:
+            content, _ = current_step(active_settings, project_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(content, media_type="model/step", headers={
+            "Content-Disposition": f'attachment; filename="model-{project_id}.step"',
+            "Cache-Control": "no-store",
+        })
+
     @app.get("/api/projects/{project_id}/drawing.{kind}")
     def get_project_drawing(project_id: str, kind: str) -> Any:
         """The drawing of the geometry as it is now, as pdf or dxf."""

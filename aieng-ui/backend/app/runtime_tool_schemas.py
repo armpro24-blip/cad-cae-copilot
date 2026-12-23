@@ -897,6 +897,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "aieng.validate": _project_id_schema(),
     "aieng.write_completeness_report": _project_id_schema(),
+    "cad.export_step": {
+        "type": "object",
+        "required": ["project_id", "output_path"],
+        "properties": {
+            "project_id": {"type": "string"},
+            "output_path": {"type": "string"},
+            "overwrite": {"type": "boolean", "default": False},
+        },
+        "additionalProperties": False,
+    },
     "cad.generate_drawing": {
         "type": "object",
         "required": ["project_id"],
@@ -1635,6 +1645,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": True,
+    },
+    "cad.undo": {
+        "type": "object",
+        "required": ["project_id", "expected_revision_id"],
+        "properties": {
+            "project_id": {"type": "string"},
+            "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+            "redo": {"type": "boolean", "default": False},
+        },
+        "additionalProperties": False,
     },
     "cad.restore_snapshot": {
         "type": "object",

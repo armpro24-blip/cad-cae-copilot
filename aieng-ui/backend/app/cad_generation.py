@@ -36,6 +36,7 @@ from fastapi import HTTPException
 from filelock import FileLock
 
 from .config import ensure_aieng_on_path
+from .snapshots import before_edit, record_undo
 from .process_limits import MemoryCapExceeded, contain, memory_cap_message, run_limited
 
 ensure_aieng_on_path()
@@ -3673,17 +3674,23 @@ def _finish_execute_build123d_response(
             project["aieng_file"] = pkg_name
             _save_project(settings, project)
 
-        _write_cad_artifacts(
-            pkg_path=pkg_path,
-            step_bytes=step_bytes,
-            stl_bytes=stl_bytes or b"",
-            topology_map=topo,
-            feature_graph=feature_graph,
-            generated_code=code,
-            glb_bytes=glb_bytes,
-        )
-        _clear_revalidation_status(pkg_path)
-        _write_last_edit_diff(pkg_path, tool="cad.execute_build123d", critique_diff=critique_diff)
+        with FileLock(str(pkg_path) + ".lock", timeout=30):
+            snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
+            previous = _write_cad_artifacts(
+                edit_tool="cad.execute_build123d",
+                pkg_path=pkg_path,
+                step_bytes=step_bytes,
+                stl_bytes=stl_bytes or b"",
+                topology_map=topo,
+                feature_graph=feature_graph,
+                generated_code=code,
+                glb_bytes=glb_bytes,
+            )
+            edit_diff = _write_last_edit_diff(
+                pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
+                critique_diff=critique_diff,
+            )
+            record_undo(settings, project_id, snapshot_record)
 
         try:
             from .main import save_project as _save_project2, now_iso as _now_iso
@@ -3737,6 +3744,7 @@ def _finish_execute_build123d_response(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "written_artifacts": written,
+        **({"last_edit_diff": edit_diff} if written else {}),
         **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
@@ -6216,7 +6224,10 @@ def _write_cad_artifacts(
     feature_graph: dict[str, Any],
     generated_code: str,
     glb_bytes: bytes | None = None,
-) -> None:
+    edit_tool: str | None = None,
+) -> tuple[dict[str, Any] | None, int]:
+    previous_topology = None
+    previous_revision = 0
     # Stable face identity across rebuilds. Face ids come from enumeration
     # order, and a topology-CHANGING edit (e.g. cutting a hole) re-enumerates:
     # measured on the reference beam, face_002 (the +X load face) came back
@@ -6259,6 +6270,12 @@ def _write_cad_artifacts(
     }
     if glb_bytes:
         artifacts["geometry/preview.glb"] = glb_bytes
+    if edit_tool:
+        # Commit the revision in the same zip replacement as its geometry.
+        from .project_io import REVALIDATION_STATUS_PATH
+
+        previous_revision, status = _cad_write_status(pkg_path, edit_tool)
+        artifacts[REVALIDATION_STATUS_PATH] = json.dumps(status, indent=2).encode()
     if id_stability is not None:
         artifacts["diagnostics/topology_id_stability.json"] = json.dumps(
             id_stability, indent=2, sort_keys=True
@@ -6328,6 +6345,7 @@ def _write_cad_artifacts(
     # Any CAD write creates a new topology, so existing CAE face references are
     # no longer trustworthy until AI preprocessing refreshes them.
     _mark_cae_mapping_stale(pkg_path)
+    return previous_topology, previous_revision
 
 
 # Project names default to a UI placeholder ("STEP workbench project"); without
@@ -6456,47 +6474,69 @@ def _publish_preview_to_viewer(
         pass
 
 
-def _clear_revalidation_status(pkg_path: Path) -> None:
-    """Remove state/revalidation_status.json from the package.
+def _cad_write_status(pkg_path: Path, tool: str) -> tuple[int, dict[str, Any]]:
+    """Creation is revision zero; every subsequent CAD write advances it."""
+    from aieng.revalidation_status import (
+        REVALIDATION_STATUS_PATH, default_revalidation_status, record_geometry_edit_status,
+    )
 
-    Called after a successful CAD build so that aieng.agent_context no longer
-    shows stale EDIT IMPACT warnings that belonged to the previous geometry.
-    Silently skips if the file is absent or the package can't be rewritten.
-    """
-    member = "state/revalidation_status.json"
-    if not pkg_path.exists():
-        return
-    try:
+    prior = {}
+    names = set()
+    if pkg_path.exists():
         with zipfile.ZipFile(pkg_path, "r") as zf:
-            if member not in zf.namelist():
-                return
-        tmp = pkg_path.with_suffix(".tmp.aieng")
-        try:
-            with (
-                zipfile.ZipFile(pkg_path, "r") as src,
-                zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst,
-            ):
-                for item in src.infolist():
-                    if item.filename != member:
-                        dst.writestr(item, src.read(item.filename))
-            tmp.replace(pkg_path)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-    except Exception:
-        pass
+            names = set(zf.namelist())
+            if REVALIDATION_STATUS_PATH in names:
+                prior = json.loads(zf.read(REVALIDATION_STATUS_PATH))
+    revision = prior.get("current_geometry_revision")
+    if revision is None:
+        revision = 0
+    if type(revision) is not int or revision < 0:
+        raise ValueError("Invalid current_geometry_revision in revalidation status")
+
+    # Keep the parameter edit audit contract. A CAD-only rebuild has no
+    # results to invalidate, but rebuilding must never clear prior staleness.
+    if (tool == "cad.edit_parameter" or prior.get("requires_revalidation")
+            or prior.get("last_validated_geometry_revision") is not None
+            or any(name.startswith(("results/", "simulation/mesh/", "cae/"))
+                   and not name.endswith("/") for name in names)
+            or "analysis/field_regions.json" in names):
+        return revision, record_geometry_edit_status(
+            prior, triggering_tool=tool, affected_artifacts=[
+                "results/computed_metrics.json",
+                "results/result_summary.json",
+                "simulation/mesh/mesh_metadata.json",
+                "cae/*",
+                "analysis/field_regions.json",
+            ],
+        )
+    status = default_revalidation_status()
+    if prior or names & {"geometry/source.py", "geometry/generated.step", "geometry/source.step",
+                         "geometry/topology_map.json"}:
+        status.update(current_geometry_revision=revision + 1, triggering_tool=tool)
+    return revision, status
 
 
 _LAST_EDIT_DIFF_MEMBER = "state/last_edit_diff.json"
+
+
+def _geometry_revision(pkg_path: Path) -> int:
+    from .project_io import _read_revalidation_status
+
+    status = _read_revalidation_status(pkg_path)
+    revision = status.get("current_geometry_revision") if isinstance(status, dict) else None
+    return revision if type(revision) is int else 0
 
 
 def _write_last_edit_diff(
     pkg_path: Path,
     *,
     tool: str,
+    previous: tuple[dict[str, Any] | None, int] | None = None,
+    topology: dict[str, Any] | None = None,
     regression_diff: dict[str, Any] | None = None,
     critique_diff: dict[str, Any] | None = None,
     geometry_verification: dict[str, Any] | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     """Persist the most recent edit's diffs to ``state/last_edit_diff.json``.
 
     The ``regression_diff`` (topology drift), ``critique_diff``
@@ -6508,15 +6548,17 @@ def _write_last_edit_diff(
     """
     if not pkg_path.exists():
         return
-    if regression_diff is None and critique_diff is None and geometry_verification is None:
+    if topology is None and regression_diff is None and critique_diff is None and geometry_verification is None:
         return
-    payload = {
-        "format": "aieng.last_edit_diff.v0",
-        "tool": tool,
-        "regression_diff": regression_diff,
-        "critique_diff": critique_diff,
-        "geometry_verification": geometry_verification,
-    }
+    from .last_edit_diff import compute_last_edit_diff
+
+    before, revision = previous or (None, 0)
+    payload = compute_last_edit_diff(
+        before, topology, tool=tool,
+        from_revision_id=revision, to_revision_id=_geometry_revision(pkg_path),
+        regression_diff=regression_diff, critique_diff=critique_diff,
+        geometry_verification=geometry_verification,
+    )
     try:
         data = json.dumps(payload, indent=2).encode("utf-8")
         tmp = pkg_path.with_suffix(".editdiff.tmp.aieng")
@@ -6532,8 +6574,10 @@ def _write_last_edit_diff(
             tmp.replace(pkg_path)
         except Exception:
             tmp.unlink(missing_ok=True)
-    except Exception:
-        pass
+            raise
+    except Exception as exc:
+        LOGGER.warning("Could not persist last edit diff: %s", exc)
+    return payload
 
 
 def _build_executed_object_registry(
@@ -7873,19 +7917,23 @@ def execute_build123d_code(
             project["aieng_file"] = pkg_name
             _save_project(settings, project)
 
-        _write_cad_artifacts(
-            pkg_path=pkg_path,
-            step_bytes=step_bytes,
-            stl_bytes=stl_bytes or b"",
-            topology_map=topo,
-            feature_graph=feature_graph,
-            generated_code=storage_code,
-            glb_bytes=glb_bytes,
-        )
-        # Clear stale-artifact warnings: a fresh build invalidates any previous
-        # EDIT IMPACT state, so aieng.agent_context won't show false positives.
-        _clear_revalidation_status(pkg_path)
-        _write_last_edit_diff(pkg_path, tool="cad.execute_build123d", critique_diff=append_critique_diff)
+        with FileLock(str(pkg_path) + ".lock", timeout=30):
+            snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
+            previous = _write_cad_artifacts(
+                edit_tool="cad.execute_build123d",
+                pkg_path=pkg_path,
+                step_bytes=step_bytes,
+                stl_bytes=stl_bytes or b"",
+                topology_map=topo,
+                feature_graph=feature_graph,
+                generated_code=storage_code,
+                glb_bytes=glb_bytes,
+            )
+            edit_diff = _write_last_edit_diff(
+                pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
+                critique_diff=append_critique_diff,
+            )
+            record_undo(settings, project_id, snapshot_record)
 
         # Mark the project as having viewable geometry and bump updated_at so the
         # UI project list reflects the new model (not stuck at status "empty").
@@ -7950,6 +7998,7 @@ def execute_build123d_code(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "written_artifacts": written,
+        **({"last_edit_diff": edit_diff} if written else {}),
         **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
@@ -8102,15 +8151,20 @@ def refine_cad_generation(
 
     written: list[str] = []
     if write_files:
-        _write_cad_artifacts(
-            pkg_path=package_path,
-            step_bytes=step_bytes,
-            stl_bytes=stl_bytes,
-            topology_map=topo,
-            feature_graph=feature_graph,
-            generated_code=refined_code,
-            glb_bytes=glb_bytes or None,
-        )
+        with FileLock(str(package_path) + ".lock", timeout=30):
+            snapshot_record = before_edit(settings, project_id, "cad.refine")
+            previous = _write_cad_artifacts(
+                edit_tool="cad.refine",
+                pkg_path=package_path,
+                step_bytes=step_bytes,
+                stl_bytes=stl_bytes,
+                topology_map=topo,
+                feature_graph=feature_graph,
+                generated_code=refined_code,
+                glb_bytes=glb_bytes or None,
+            )
+            edit_diff = _write_last_edit_diff(package_path, tool="cad.refine", previous=previous, topology=topo)
+            record_undo(settings, project_id, snapshot_record)
         written = [
             "geometry/generated.step",
             "geometry/preview.stl",
@@ -8147,6 +8201,7 @@ def refine_cad_generation(
         },
         "feature_graph": _slim_feature_graph_for_response(feature_graph),
         "written_artifacts": written,
+        **({"last_edit_diff": edit_diff} if written else {}),
         **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
@@ -9710,7 +9765,6 @@ def edit_build123d_parameter(
     bypasses the LLM entirely — only a text substitution + rebuild.
     """
     from .project_io import (
-        _record_geometry_edit_in_package,
         _validate_cad_parameter_edit_contract,
         get_project,
         resolve_project_path,
@@ -9875,46 +9929,38 @@ def edit_build123d_parameter(
     geometry_verification = preview["geometry_verification"]
     modified_source = preview["modified_source"]
 
-    # 4. Record a pre-edit snapshot (restore point) before mutating the package.
-    snapshot_record = record_snapshot(settings, project_id, "cad.edit_parameter")
+    with FileLock(str(pkg_path) + ".lock", timeout=30):
+        # 4. Record a pre-edit snapshot (restore point) before mutating the package.
+        snapshot_record = record_snapshot(settings, project_id, "cad.edit_parameter")
 
-    # 5. Write artifacts back into the package atomically
-    _write_cad_artifacts(
-        pkg_path=pkg_path,
-        step_bytes=step_bytes,
-        stl_bytes=stl_bytes or b"",
-        topology_map=topo,
-        feature_graph=feature_graph,
-        generated_code=modified_source,
-        glb_bytes=glb_bytes,
-    )
-    # Mark downstream CAE/revalidation evidence stale with a structured audit trail.
-    _record_geometry_edit_in_package(
-        pkg_path,
-        affected_artifacts=[
-            "results/computed_metrics.json",
-            "results/result_summary.json",
-            "simulation/mesh/mesh_metadata.json",
-            "cae/*",
-            "analysis/field_regions.json",
-        ],
-    )
-    _write_last_edit_diff(
-        pkg_path, tool="cad.edit_parameter",
-        regression_diff=regression_diff, critique_diff=critique_diff,
-        geometry_verification=geometry_verification,
-    )
-    _append_parametric_edit_audit_log(
-        pkg_path,
-        project_id=project_id,
-        feature_id=feature_id,
-        parameter_name=parameter_name,
-        cad_parameter_name=cad_parameter_name,
-        previous_value=previous_value,
-        new_value=new_value,
-        proposal_id=proposal_id,
-        snapshot_id=snapshot_record.get("snapshot_id") if snapshot_record else None,
-    )
+        # 5. Write artifacts back into the package atomically
+        previous = _write_cad_artifacts(
+            edit_tool="cad.edit_parameter",
+            pkg_path=pkg_path,
+            step_bytes=step_bytes,
+            stl_bytes=stl_bytes or b"",
+            topology_map=topo,
+            feature_graph=feature_graph,
+            generated_code=modified_source,
+            glb_bytes=glb_bytes,
+        )
+        edit_diff = _write_last_edit_diff(
+            pkg_path, tool="cad.edit_parameter", previous=previous, topology=topo,
+            regression_diff=regression_diff, critique_diff=critique_diff,
+            geometry_verification=geometry_verification,
+        )
+        _append_parametric_edit_audit_log(
+            pkg_path,
+            project_id=project_id,
+            feature_id=feature_id,
+            parameter_name=parameter_name,
+            cad_parameter_name=cad_parameter_name,
+            previous_value=previous_value,
+            new_value=new_value,
+            proposal_id=proposal_id,
+            snapshot_id=snapshot_record.get("snapshot_id") if snapshot_record else None,
+        )
+        record_undo(settings, project_id, snapshot_record)
 
     # 6. Mark project as updated
     try:
@@ -9973,6 +10019,7 @@ def edit_build123d_parameter(
         "geometry_verification": geometry_verification,
         "scope_risk": scope_risk,
         "confirm_scope_risk": confirm_scope_risk,
+        "last_edit_diff": edit_diff,
         "regression_diff": regression_diff,
         "critique_diff": critique_diff,
         "written_artifacts": [
@@ -10187,21 +10234,24 @@ def _rebuild_after_part_edit(
         glb_bytes=glb_bytes,
     )
 
-    _write_cad_artifacts(
-        pkg_path=pkg_path,
-        step_bytes=step_bytes,
-        stl_bytes=stl_bytes or b"",
-        topology_map=topo,
-        feature_graph=feature_graph,
-        generated_code=new_source,
-        glb_bytes=glb_bytes,
-    )
-    _clear_revalidation_status(pkg_path)
-    _write_last_edit_diff(
-        pkg_path, tool=f"cad.{action}_part",
-        regression_diff=regression_diff, critique_diff=critique_diff,
-        geometry_verification=geometry_verification,
-    )
+    with FileLock(str(pkg_path) + ".lock", timeout=30):
+        snapshot_record = before_edit(settings, project_id, f"cad.{action}")
+        previous = _write_cad_artifacts(
+            edit_tool=f"cad.{action}",
+            pkg_path=pkg_path,
+            step_bytes=step_bytes,
+            stl_bytes=stl_bytes or b"",
+            topology_map=topo,
+            feature_graph=feature_graph,
+            generated_code=new_source,
+            glb_bytes=glb_bytes,
+        )
+        edit_diff = _write_last_edit_diff(
+            pkg_path, tool=f"cad.{action}", previous=previous, topology=topo,
+            regression_diff=regression_diff, critique_diff=critique_diff,
+            geometry_verification=geometry_verification,
+        )
+        record_undo(settings, project_id, snapshot_record)
 
     try:
         from .main import save_project as _save_project, now_iso as _now_iso
@@ -10247,6 +10297,7 @@ def _rebuild_after_part_edit(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "geometry_verification": geometry_verification,
+        "last_edit_diff": edit_diff,
         "regression_diff": regression_diff,
         "critique_diff": critique_diff,
         "written_artifacts": [

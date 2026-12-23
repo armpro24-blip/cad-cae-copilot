@@ -294,6 +294,23 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         ),
     )
 
+    def _tool_cad_export_step(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..step_export import export_step
+
+        return export_step(active_settings, inp)
+
+    rt.register_tool(
+        "cad.export_step",
+        _tool_cad_export_step,
+        destructive=True,
+        description=(
+            "Export the current project geometry. Supply a .step or .stp filename, or an absolute "
+            "path directly in the project's exports/ folder. Only set overwrite=true with explicit "
+            "permission to replace an existing export. Returns path, geometry_id and bytes."
+        ),
+        input_schema=_schema("cad.export_step"),
+    )
+
     def _tool_cad_generate_drawing(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import drawings
 
@@ -811,6 +828,25 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "edit_parameter / replace_part / remove_part. Returns tiny metadata only "
             "(snapshot_id, created_at, tool_name, part_count, named_parts) — never "
             "package bytes. Pair with cad.restore_snapshot to roll back."
+        ),
+    )
+
+    def _tool_cad_undo(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..snapshots import undo
+
+        return undo(active_settings, inp.get("project_id"),
+                    {key: value for key, value in inp.items() if key != "project_id"})
+
+    rt.register_tool(
+        "cad.undo",
+        _tool_cad_undo,
+        read_only=False,
+        requires_approval=False,
+        input_schema=_schema("cad.undo"),
+        description=(
+            "Reverse only the latest reversible CAD edit in the authorized project. "
+            "Pass the current decimal revision_id as expected_revision_id. Set redo=true "
+            "to reapply an undone edit. Retained analysis needs revalidation."
         ),
     )
 

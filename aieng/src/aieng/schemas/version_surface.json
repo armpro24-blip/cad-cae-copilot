@@ -24,13 +24,13 @@
     },
     "mcp_tool_surface": {
       "policy": "unstable",
-      "sha256": "4bc067f11073e4bf76fdbcbd26959e8237c306e930e7c1a5400d4da1d6a30c2d",
-      "version": "0.1.0-alpha.48"
+      "sha256": "27c33534cc480caa41c6ff0e7d8f2420fad100f92da1014c0c17d92ecf32e6d7",
+      "version": "0.1.0-alpha.49"
     },
     "skill_prompts": {
       "policy": "unstable",
-      "sha256": "40d566d3219d1b4596747906cee9324eb8c723e7d58cdbd704f90056f47884bd",
-      "version": "0.1.0-alpha.2"
+      "sha256": "c09a2a5aee7b99926f082f4a5d16a58107718ed7aaaf4a9c4a212132bc29a91d",
+      "version": "0.1.0-alpha.3"
     }
   },
   "version": "0.1.0-alpha.3"

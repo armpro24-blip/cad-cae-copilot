@@ -21,6 +21,9 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .model_identity import model_snapshot
+from .package_inspection import PackageReadCache
+
 SCHEMA_VERSION = "0.1"
 
 # Cylinders at/below this radius are bolt/screw holes (mounting candidates); larger
@@ -55,6 +58,14 @@ def _load_or_build_brep_graph(package_path: Path) -> dict[str, Any] | None:
     return built["brep_graph"]
 
 
+def _viewer_snapshot(package_path: Path) -> tuple[dict, dict]:
+    try:
+        with PackageReadCache(package_path) as reader:
+            return model_snapshot(reader)
+    except (ValueError, zipfile.BadZipFile, OSError) as exc:
+        raise HTTPException(422, "Invalid model topology or revision") from exc
+
+
 def build_brep_graph_for_project(
     settings: Any,
     project_id: str,
@@ -73,12 +84,13 @@ def build_brep_graph_for_project(
     if package_path is None or not package_path.exists():
         raise HTTPException(status_code=404, detail=".aieng package not found")
 
-    topo = _read_json_member(package_path, "geometry/topology_map.json")
+    identity, topo = _viewer_snapshot(package_path)
     if not topo:
         raise HTTPException(status_code=422, detail="geometry/topology_map.json not found")
 
     feature_graph = _read_json_member(package_path, "graph/feature_graph.json") or {}
     result = build_brep_graph_from_topology(topo, feature_graph=feature_graph, digest_limit=digest_limit)
+    result["brep_graph"]["geometry_id"] = identity["geometry_id"]
     written: list[str] = []
     if write_files:
         files = {
@@ -93,6 +105,7 @@ def build_brep_graph_for_project(
         "schema_version": SCHEMA_VERSION,
         "project_id": project_id,
         "write_files": write_files,
+        **identity,
         "written_artifacts": written,
         **result,
     }
@@ -108,14 +121,14 @@ def get_brep_graph_for_project(settings: Any, project_id: str) -> dict[str, Any]
     if package_path is None or not package_path.exists():
         raise HTTPException(status_code=404, detail=".aieng package not found")
 
+    identity, topo = _viewer_snapshot(package_path)
     graph = _read_json_member(package_path, BREP_GRAPH_MEMBER)
     index = _read_json_member(package_path, ENTITY_INDEX_MEMBER)
     digest_raw = _read_bytes_member(package_path, BREP_DIGEST_MEMBER)
     digest = digest_raw.decode("utf-8", errors="replace") if digest_raw else ""
-    if graph is None or index is None:
+    if graph is None or index is None or (topo and graph.get("geometry_id") != identity["geometry_id"]):
         # Build on demand from topology so freshly-built (agent) geometry is
         # pickable and highlightable without an explicit brep-graph/build call.
-        topo = _read_json_member(package_path, "geometry/topology_map.json")
         if not topo:
             raise HTTPException(status_code=404, detail="B-Rep graph has not been built")
         feature_graph = _read_json_member(package_path, "graph/feature_graph.json") or {}
@@ -126,6 +139,7 @@ def get_brep_graph_for_project(settings: Any, project_id: str) -> dict[str, Any]
     return {
         "schema_version": SCHEMA_VERSION,
         "project_id": project_id,
+        **identity,
         "brep_graph": graph,
         "entity_index": index,
         "digest": digest,

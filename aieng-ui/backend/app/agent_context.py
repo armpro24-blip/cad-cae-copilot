@@ -28,7 +28,8 @@ from .package_inspection import (
     package_summary_fallback,
     read_package_json,
 )
-from .project_io import get_project, resolve_project_path
+from .project_io import get_project, project_dir, resolve_project_path
+from .selection import selection_context
 
 SCHEMA_VERSION = "0.1"
 
@@ -121,6 +122,7 @@ def build_agent_context(
             "schema_version": SCHEMA_VERSION,
             "generated_at": now_iso(),
             "project_id": project_id,
+            **selection_context(project_dir(settings, project_id), reader),
             "purpose": (
                 "Give a connected AI agent enough CAD/CAE state to understand the part, "
                 "physics, evidence gaps, target failures, and useful next actions."
