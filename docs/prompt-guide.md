@@ -83,6 +83,18 @@ or coordinates — ordinary engineering words work, in Chinese or English:
 | 右侧 / +X side | the face pointing that way |
 | `@face:face_005` | exactly that face, no interpretation |
 
+Not everything is a push on a fixed part. These work the same way:
+
+| You say | What is solved |
+|---|---|
+| 考虑自重 / include its own weight; 3g sideways | a steady acceleration of the whole part |
+| 轴端加 25 N·m 扭矩 / 25 N·m torque on the shaft end | the torque about the axis you name |
+| 力作用在法兰外 80 mm 处 / a force 80 mm beyond the flange | a remote force: force plus its moment on the face |
+| 孔里的销钉向右压 2 kN / a pin pushes 2 kN to the right in this hole | a bearing load, on the pushed side only |
+| 底面可以滑动 / the bottom can slide | held normal to the face, free along it |
+| 只算一半，左边是对称面 / half model, symmetric on the left | a symmetry plane; give the load on the modelled half |
+| 销孔铰接 / hinged at the pin hole | free to turn about the pin |
+
 Scoping by part name is what resolves the usual ambiguity: `底面` on a whole
 assembly may be several faces, `base_plate 底面` is one.
 

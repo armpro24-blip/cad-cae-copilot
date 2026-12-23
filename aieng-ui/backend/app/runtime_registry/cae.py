@@ -380,22 +380,19 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
     for bc in (bcs.get("boundary_conditions") or []):
         if isinstance(bc, dict):
             lines.append(
-                "held ({}, DOF {}-{}): {}".format(
-                    bc.get("type", "fixed"), bc.get("dof_start", 1), bc.get("dof_end", 3),
+                "held ({}, {}): {}".format(
+                    bc.get("type", "fixed"),
+                    "along its surface" if bc.get("dof_start") == 0
+                    else f"DOF {bc.get('dof_start', 1)}-{bc.get('dof_end', 3)}",
                     _render(bc.get("target")),
                 )
             )
     for load in (loads.get("loads") or []):
         if isinstance(load, dict):
-            if str(load.get("type") or "").lower() == "pressure":
-                pressure = load.get("pressure_mpa")
-                lines.append(
-                    "load: pressure {} MPa normal to the face (+ = into it) on {}".format(
-                        f"{float(pressure):g}" if isinstance(pressure, (int, float))
-                        and not isinstance(pressure, bool) else "(magnitude not recorded)",
-                        _render(load.get("target")),
-                    )
-                )
+            special = _intent.describe_load(load)
+            if special:
+                where = "" if load.get("type") == "gravity" else f" on {_render(load.get('target'))}"
+                lines.append(f"load: {special}{where}")
                 continue
             newtons, direction = _load_magnitude_and_direction(load)
             if newtons is None:
@@ -624,7 +621,7 @@ def _validate_cae_mapping_for_solver(package_path: Path) -> dict[str, Any]:
         if isinstance(bc, dict) and bc.get("target"):
             referenced.add(str(bc["target"]))
     for load in parsed_loads.get("loads") or []:
-        if isinstance(load, dict) and load.get("target"):
+        if isinstance(load, dict) and load.get("target") and load.get("type") != "gravity":
             referenced.add(str(load["target"]))
 
     # A load/BC may target an `@face:<id>` pointer instead of a named NSET —
@@ -966,14 +963,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 topology = None
             if topology:
                 resolution["checked_against_geometry"] = True
-                fix_hit = _intent.resolve_face_intent(topology, case["fix"])
-                resolution["fix"] = fix_hit
-                if case.get("load"):
-                    resolution["load"] = _intent.resolve_face_intent(topology, case["load"]["at"])
-                unresolved = [
-                    key for key in ("fix", "load")
-                    if key in resolution and resolution[key].get("status") != "ok"
-                ]
+                supports = _intent.parse_supports(case["fix"])
+                loads = [s for s in _intent.load_specs(case.get("load")) if "at" in s]
+                hits = [("fix" if len(supports) == 1 else f"fix[{i}]", s["type"],
+                         _intent.resolve_face_intent(topology, s["at"])) for i, s in enumerate(supports)]
+                hits += [("load" if len(loads) == 1 else f"load[{i}]", _intent.parse_load(s)["kind"],
+                          _intent.resolve_face_intent(topology, s["at"])) for i, s in enumerate(loads)]
+                resolution.update({key: hit for key, _kind, hit in hits})
+                unresolved = [key for key, _kind, hit in hits if hit.get("status") != "ok"]
                 if unresolved:
                     return {
                         "status": "needs_user_input",
@@ -990,13 +987,18 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         ],
                         "resolution": resolution,
                     }
+                try:
+                    for _key, kind, hit in hits:
+                        _intent.check_surfaces(topology, kind, hit["face_ids"])
+                except _intent.SetupSpecError as exc:
+                    return {**exc.refusal(), "message": f"Recorded nothing: {exc}"}
                 case["resolved_when_authored"] = {
                     key: {
-                        "face_pointers": [f"@face:{f}" for f in resolution[key]["face_ids"]],
-                        "why": resolution[key]["reason"],
-                        "confidence": resolution[key]["confidence"],
+                        "face_pointers": [f"@face:{f}" for f in hit["face_ids"]],
+                        "why": hit["reason"],
+                        "confidence": hit["confidence"],
                     }
-                    for key in ("fix", "load") if key in resolution
+                    for key, _kind, hit in hits
                 }
 
         # ── Persist the requirement (project sidecar, survives rebuilds) ─────
@@ -1224,80 +1226,59 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "\"bottom\", \"bolt holes\", \"base_plate bottom\", or an @face: pointer."
                 ),
             }
-        fix_selector = fix_intent if isinstance(fix_intent, str) else None
-        fix_hit = _intent.resolve_face_intent(topology, fix_intent)
-        if fix_hit["status"] != "ok":
-            return {
-                "status": "needs_user_input",
-                "code": f"fix_{fix_hit['status']}",
-                "message": f"Could not pin down where the part is fixed: {fix_hit['reason']}",
-                "candidates": fix_hit.get("candidates") or [],
-                "resolved": {"fix": fix_hit},
-            }
+        try:
+            supports = _intent.parse_supports(fix_intent)
+        except _intent.SetupSpecError as exc:
+            return exc.refusal()
+        for support in supports:
+            support["hit"] = _intent.resolve_face_intent(topology, support["at"])
+            if support["hit"]["status"] != "ok":
+                return {
+                    "status": "needs_user_input",
+                    "code": f"fix_{support['hit']['status']}",
+                    "message": f"Could not pin down where the part is held: {support['hit']['reason']}",
+                    "candidates": support["hit"].get("candidates") or [],
+                    "resolved": {"fix": support["hit"]},
+                }
+            try:
+                _intent.check_surfaces(topology, support["type"], support["hit"]["face_ids"])
+            except _intent.SetupSpecError as exc:
+                return exc.refusal()
 
         # One force {at, force_n, direction}, or a list of them acting together
         # in this one load case. Another load case is another setup and run.
-        load_spec = inp.get("load")
-        if isinstance(load_spec, dict):
-            load_specs = [load_spec] if load_spec else []
-        elif isinstance(load_spec, list) and load_spec and all(isinstance(x, dict) and x for x in load_spec):
-            load_specs = load_spec
-        elif load_spec is None:
-            load_specs = []
-        else:
-            return {
-                "status": "error",
-                "code": "bad_load",
-                "message": "load must be an object {at, force_n, direction} or a list of them.",
-            }
-        parsed_loads: list[tuple[dict[str, Any], str | None, float, list[float]]] = []
-        for index, spec in enumerate(load_specs):
-            label = "load" if len(load_specs) == 1 else f"load[{index}]"
-            load_at = spec.get("at")
-            hit = _intent.resolve_face_intent(topology, load_at)
-            if hit["status"] != "ok":
-                return {
-                    "status": "needs_user_input",
-                    "code": f"load_{hit['status']}",
-                    "message": f"Could not pin down where {label} acts: {hit['reason']}",
-                    "candidates": hit.get("candidates") or [],
-                    "resolved": {"fix": fix_hit, "load": hit},
-                }
-            try:
-                spec_force = float(spec.get("force_n"))
-            except (TypeError, ValueError):
-                return {
-                    "status": "error",
-                    "code": "missing_force",
-                    "message": f"{label}.force_n must be the TOTAL force in newtons (e.g. 500).",
-                }
-            if spec_force == 0.0:
-                return {
-                    "status": "error",
-                    "code": "zero_force",
-                    "message": (
-                        f"{label}.force_n is 0 N — that would solve an unloaded model and "
-                        "report zero stress. Give the real total force."
-                    ),
-                }
-            spec_direction = _intent.normalize_direction(spec.get("direction", [0, 0, -1]))
-            if spec_direction is None:
-                return {
-                    "status": "error",
-                    "code": "bad_direction",
-                    "message": (
-                        f"{label}.direction must be a vector like [0, 0, -1] or a word like "
-                        "\"-Z\" / \"down\" / \"向下\"."
-                    ),
-                }
-            parsed_loads.append((hit, load_at if isinstance(load_at, str) else None, spec_force, spec_direction))
+        try:
+            load_specs = _intent.load_specs(inp.get("load"))
+            parsed_loads: list[dict[str, Any]] = []
+            for index, spec in enumerate(load_specs):
+                label = "load" if len(load_specs) == 1 else f"load[{index}]"
+                parsed = _intent.parse_load(spec, label)
+                hit = None
+                if parsed["kind"] != "gravity":
+                    hit = _intent.resolve_face_intent(topology, spec.get("at"))
+                    if hit["status"] != "ok":
+                        return {
+                            "status": "needs_user_input",
+                            "code": f"load_{hit['status']}",
+                            "message": f"Could not pin down where {label} acts: {hit['reason']}",
+                            "candidates": hit.get("candidates") or [],
+                            "resolved": {"fix": supports[0]["hit"], "load": hit},
+                        }
+                    _intent.check_surfaces(topology, parsed["kind"], hit["face_ids"])
+                parsed_loads.append({**parsed, "hit": hit})
+        except _intent.SetupSpecError as exc:
+            return exc.refusal()
         # Forces on the same faces act as one traction there, so they are summed
         # into their resultant: one group per face set, never two groups that a
         # later selector rebind could not tell apart.
         load_groups: list[dict[str, Any]] = []
-        for hit, selector, spec_force, spec_direction in parsed_loads:
+        for load in parsed_loads:
+            if load["kind"] != "force":
+                continue
+            hit = load["hit"]
+            selector = load["at"] if isinstance(load["at"], str) else None
             key = tuple(sorted(hit["face_ids"]))
-            vector = [spec_force * c for c in spec_direction]
+            vector = [load["size"] * c for c in load["direction"]]
             group = next((g for g in load_groups if g["key"] == key), None)
             if group is None:
                 load_groups.append({"key": key, "hit": hit, "selector": selector, "vector": vector,
@@ -1334,13 +1315,21 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # `unbound_setup_faces` with `ai_preprocessing` (an API key) as the only
         # documented recovery. The phrase re-resolves deterministically against
         # the new topology, or refuses exactly as it would have the first time.
-        boundary_conditions = [
-            {"id": f"bc_{i + 1:03d}", "type": "fixed", "target": f"@face:{fid}",
-             "target_selector": fix_selector,
-             "target_signature": _intent.face_signature(topology, fid),
-             "dof_start": 1, "dof_end": 3, "value": 0}
-            for i, fid in enumerate(fix_hit["face_ids"])
-        ]
+        faces_by_id = {
+            str(e.get("id")): e for e in (topology.get("entities") or [])
+            if isinstance(e, dict) and e.get("type") == "face"
+        }
+        boundary_conditions: list[dict[str, Any]] = []
+        for support in supports:
+            for fid in support["hit"]["face_ids"]:
+                bc = {"id": f"bc_{len(boundary_conditions) + 1:03d}", "type": support["type"],
+                      "target": f"@face:{fid}",
+                      "target_selector": support["at"] if isinstance(support["at"], str) else None,
+                      "target_signature": _intent.face_signature(topology, fid),
+                      "dof_start": 1, "dof_end": 3, "value": 0}
+                if support["type"] != "fixed":
+                    _intent.follow_surface(bc, faces_by_id[fid])
+                boundary_conditions.append(bc)
         from aieng.simulation.cae_setup_writer import authored_setup_document
 
         # Canonical mm-N-MPa-tonne up front. `_canonical_material` exists to
@@ -1354,6 +1343,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             materials, part_materials = _parts.compose_setup(material_record, feature_graph, topology)
         except _parts.PartMaterialError as exc:
             return {"status": "error", "code": "part_material_invalid", "message": str(exc)}
+        if any(load["kind"] == "gravity" for load in parsed_loads):
+            no_density = [str(m.get("name")) for m in materials if m.get("density") is None]
+            if no_density:
+                return {"status": "error", "code": "material_incomplete",
+                        "message": "A gravity load needs density_kg_m3 for every material; missing for "
+                                   f"{', '.join(no_density)}."}
         materials_doc = authored_setup_document("materials", materials, authored_by="cae.setup_static")
         if part_materials:
             materials_doc["part_materials"] = part_materials
@@ -1440,6 +1435,29 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     # same total and direction (or no phrase) stay apart.
                     entry["load_group"] = entries[0]["id"]
             loads.extend(entries)
+        for load in parsed_loads:
+            if load["kind"] == "force":
+                continue
+            common = {"type": load["kind"], "direction": load["direction"], **{
+                "gravity": {"acceleration_mm_s2": load["size"] * _intent.STANDARD_GRAVITY_MM_S2},
+                "torque": {"torque_n_m": load["size"]},
+                "pressure": {"pressure_mpa": load["size"]},
+            }.get(load["kind"], {"total_force_n": load["size"]})}
+            if load["point"]:
+                common["point_mm"] = load["point"]
+            if load["kind"] == "gravity":
+                loads.append({"id": f"load_{len(loads) + 1:03d}", "target": "EALL", **common})
+                continue
+            if load["kind"] == "pressure":
+                del common["direction"]
+            else:
+                # Each face states the whole load; the deck applies it once over the group.
+                common["load_group"] = f"load_{len(loads) + 1:03d}"
+            for fid in load["hit"]["face_ids"]:
+                loads.append({
+                    "id": f"load_{len(loads) + 1:03d}", "target": f"@face:{fid}",
+                    "target_selector": load["at"] if isinstance(load["at"], str) else None,
+                    "target_signature": _intent.face_signature(topology, fid), **common})
         if loads:
             patches.append({
                 "action_type": "create_file",
@@ -1498,10 +1516,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             for e in (topology.get("entities") or [])
             if isinstance(e, dict) and e.get("type") == "solid" and e.get("name")
         }
-        faces_by_id = {
-            str(e.get("id")): e for e in (topology.get("entities") or [])
-            if isinstance(e, dict) and e.get("type") == "face"
-        }
         _mat_name, _mat_e_gpa, _mat_nu = _material_display(material_record)
         summary_lines = [
             # GPa, matching the `setup_description` line AGENTS.md documents.
@@ -1513,9 +1527,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 _mat_nu,
             ),
             *(f"material of {label}: {name}" for label, name in part_materials.items()),
-            "fixed (all DOF 1-3): " + "; ".join(
-                _intent.describe_face(faces_by_id[fid], body_names)
-                for fid in fix_hit["face_ids"] if fid in faces_by_id
+            *(
+                ("fixed (all DOF 1-3): " if support["type"] == "fixed" else f"{support['type']}: ")
+                + "; ".join(_intent.describe_face(faces_by_id[fid], body_names)
+                            for fid in support["hit"]["face_ids"] if fid in faces_by_id)
+                for support in supports
             ),
         ]
         for group in load_groups:
@@ -1526,7 +1542,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     for fid in group["hit"]["face_ids"] if fid in faces_by_id
                 )
             )
-        if not load_groups and analysis_type in ("static", "buckling", "buckle"):
+        other_loads = [load for load in parsed_loads if load["kind"] != "force"]
+        for load in other_loads:
+            stored = next(e for e in loads if e["type"] == load["kind"]
+                          and (load["hit"] is None or e["target"] == f"@face:{load['hit']['face_ids'][0]}"))
+            summary_lines.append("load: " + str(_intent.describe_load(stored)) + (
+                " on " + "; ".join(_intent.describe_face(faces_by_id[fid], body_names)
+                                   for fid in load["hit"]["face_ids"] if fid in faces_by_id)
+                if load["hit"] else ""))
+        if not loads and analysis_type in ("static", "buckling", "buckle"):
             summary_lines.append(
                 "load: NONE — a static analysis needs one; nothing will move."
             )
@@ -1543,6 +1567,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
              "why": g["hit"]["reason"], "confidence": g["hit"]["confidence"],
              "total_force_n": g["force_n"], "direction": g["direction"]}
             for g in load_groups
+        ] + [
+            {"type": load["kind"], "size": load["size"], "direction": load["direction"],
+             **({"point_mm": load["point"]} if load["point"] else {}),
+             **({"face_pointers": [f"@face:{f}" for f in load["hit"]["face_ids"]],
+                 "why": load["hit"]["reason"], "confidence": load["hit"]["confidence"]} if load["hit"] else {})}
+            for load in other_loads
+        ]
+        resolved_fix = [
+            {"type": s["type"], "face_pointers": [f"@face:{f}" for f in s["hit"]["face_ids"]],
+             "why": s["hit"]["reason"], "confidence": s["hit"]["confidence"]}
+            for s in supports
         ]
         return {
             "status": "ok",
@@ -1554,8 +1589,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "load_share_basis": (share_bases[0] if len(share_bases) == 1 else share_bases or None),
             "warnings": setup_warnings,
             "resolved": {
-                "fix": {"face_pointers": [f"@face:{f}" for f in fix_hit["face_ids"]],
-                        "why": fix_hit["reason"], "confidence": fix_hit["confidence"]},
+                "fix": resolved_fix[0] if len(resolved_fix) == 1 else resolved_fix,
                 # One load: an object, as before. Several: one entry per face set.
                 "load": (resolved_loads[0] if len(resolved_loads) == 1 else resolved_loads or None),
                 "material": material_record,

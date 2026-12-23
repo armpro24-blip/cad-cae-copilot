@@ -1,0 +1,309 @@
+"""Gravity, torque, remote force, bearing, sliding, symmetry and hinge vs theory.
+
+Every case is stated in words to `cae.setup_static` and solved with real
+CalculiX through the tools an agent calls. References are closed forms:
+
+- cantilever under its own weight: w L^4/(8EI) + w L^2/(2kGA)
+- round shaft under torque: T L/(GJ), exact for a circular section
+- force acting beyond the end of a cantilever: F L^3/(3EI) + F e L^2/(2EI) + F L/(kGA)
+- pin in a hole: cosine pressure with peak 2F/(pi r t) on the pushed side
+- clamped-clamped beam under its own weight: w L^4/(384EI) + w L^2/(8kGA), half against full
+- slanted bar in tension on three sliding faces: F/A at every node, for any mesh
+- beam on two pins: 5 w L^4/(384EI) + w L^2/(8kGA) - w a^2 L^2/(16EI), a = overhang
+
+I = second moment of area, k = 5/6, w = weight per length.
+"""
+from __future__ import annotations
+
+import json
+import math
+from importlib import resources
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from tests.test_product_path_benchmarks import (  # noqa: F401 - `bench` is a fixture
+    _build, _faces, _frd, _member, _nodes, _solve, _stress, _von_mises, bench,
+)
+
+E, NU, RHO, G0 = 210000.0, 0.3, 7.85e-9, 9806.65
+G = E / (2 * (1 + NU))
+STEEL = {"name": "steel", "youngs_modulus_mpa": E, "poisson_ratio": NU, "density_kg_m3": 7850}
+WEIGHT = RHO * G0  # N/mm^3
+
+
+def _setup(bench, pid: str, **spec) -> dict:
+    return bench["runtime"].invoke_tool("cae.setup_static", {"project_id": pid, "material": STEEL, **spec})
+
+
+def _solved(bench, pid: str, pkg, mesh_mm: float, **spec):
+    result = _setup(bench, pid, **spec)
+    assert result["status"] == "ok", result
+    _solve(bench, pid, mesh_mm)
+    return _nodes(pkg), _frd(pkg)
+
+
+def _mean_displacement(nodes, fields, axis: int, component: int, value: float) -> float:
+    picked = [fields["DISP"][n][component] for n, p in nodes.items()
+              if n in fields["DISP"] and abs(p[axis] - value) < 1e-6]
+    assert picked
+    return sum(picked) / len(picked)
+
+
+def _bar(length: float, extra: str = "", side: float = 10.0) -> str:
+    return f"""from build123d import *
+LENGTH = {length}
+bar = Box(LENGTH, {side}, {side}, align=(Align.MIN, Align.CENTER, Align.CENTER))
+{extra}
+bar.label = "bar"
+result = Compound(children=[bar])
+"""
+
+
+def test_cantilever_sags_under_its_own_weight(bench) -> None:
+    length, side = 200.0, 10.0
+    pid, pkg = _build(bench, _bar(length), "self weight")
+    nodes, fields = _solved(bench, pid, pkg, 5.0, fix="left", load={"type": "gravity"})
+    w, area, inertia = WEIGHT * side**2, side**2, side**4 / 12
+    theory = w * length**4 / (8 * E * inertia) + w * length**2 / (2 * 5 / 6 * G * area)
+    assert _mean_displacement(nodes, fields, 0, 2, length) == pytest.approx(-theory, rel=0.02)
+
+    # Sizing sweeps and convergence studies build their deck on another path.
+    from app.simulation_runner import solve_package_static
+
+    batch = solve_package_static(pkg, mesh_size_mm=5.0)
+    peak = max(math.hypot(*u[:3]) for u in fields["DISP"].values())
+    assert batch["metrics"]["max_displacement"] == pytest.approx(peak, rel=1e-3), batch
+
+
+def test_torque_twists_a_round_shaft(bench) -> None:
+    radius, length, torque = 10.0, 100.0, 50.0
+    pid, pkg = _build(bench, f"""from build123d import *
+shaft = Cylinder({radius}, {length}, rotation=(0, 90, 0), align=(Align.CENTER, Align.CENTER, Align.MIN))
+shaft.label = "shaft"
+result = Compound(children=[shaft])
+""", "shaft")
+    nodes, fields = _solved(bench, pid, pkg, 4.0, fix="left",
+                            load={"at": "right", "torque_n_m": torque, "direction": "+X"})
+    theory = torque * 1000 * length / (G * math.pi * radius**4 / 2)
+    twists = [(y * fields["DISP"][n][2] - z * fields["DISP"][n][1]) / radius**2
+              for n, (x, y, z) in nodes.items()
+              if abs(x - length) < 1e-6 and abs(math.hypot(y, z) - radius) < 1e-6]
+    assert len(twists) > 10
+    assert min(twists) == pytest.approx(theory, rel=0.01)
+    assert max(twists) == pytest.approx(theory, rel=0.01)
+
+
+def test_remote_force_bends_like_force_plus_moment(bench) -> None:
+    length, side, arm, force = 100.0, 10.0, 50.0, 100.0
+    pid, pkg = _build(bench, _bar(length), "remote force")
+    nodes, fields = _solved(bench, pid, pkg, 4.0, fix="left", load={
+        "at": "right", "force_n": force, "direction": "-Z", "point_mm": [length + arm, 0, 0]})
+    stiffness = E * side**4 / 12
+    theory = (force * length**3 / (3 * stiffness) + force * arm * length**2 / (2 * stiffness)
+              + force * length / (5 / 6 * G * side**2))
+    assert _mean_displacement(nodes, fields, 0, 2, length) == pytest.approx(-theory, rel=0.015)
+
+
+def test_bearing_load_presses_on_one_side_of_the_hole(bench) -> None:
+    radius, thickness, force = 10.0, 10.0, 2000.0
+    pid, pkg = _build(bench, f"""from build123d import *
+lug = Box(120, 80, {thickness}, align=(Align.MIN, Align.CENTER, Align.CENTER))
+lug -= Pos(80, 0, 0) * Cylinder({radius}, 20)
+lug.label = "lug"
+result = Compound(children=[lug])
+""", "lug")
+    hole = next(f["id"] for f in _faces(pkg) if f["surface_type"] == "cylinder")
+    nodes, fields = _solved(bench, pid, pkg, 3.0, fix="left", load={
+        "type": "bearing", "at": f"@face:{hole}", "force_n": force, "direction": "+X"})
+
+    def radial_stress(angle: float) -> float:
+        wall = [n for n, (x, y, z) in nodes.items()
+                if abs(math.hypot(x - 80, y) - radius) < 1e-4 and abs(z) < thickness / 4
+                and abs(math.atan2(y, x - 80) - angle) < 0.2]
+        assert wall
+        return sum(_stress(fields)[n][0] for n in wall) / len(wall)
+
+    peak = 2 * force / (math.pi * radius * thickness)
+    assert radial_stress(0.0) == pytest.approx(-peak, rel=0.06)
+    assert abs(radial_stress(math.pi - 0.1)) < 0.06 * peak
+
+
+def test_symmetry_half_matches_the_full_beam(bench) -> None:
+    span, side = 200.0, 10.0
+    pid, pkg = _build(bench, _bar(span), "full")
+    nodes, fields = _solved(bench, pid, pkg, 5.0, fix=[{"at": "left"}, {"at": "right"}],
+                            load={"type": "gravity"})
+    full = max(-u[2] for n, u in fields["DISP"].items() if abs(nodes[n][0] - span / 2) < 5)
+    pid, pkg = _build(bench, _bar(span / 2), "half")
+    nodes, fields = _solved(bench, pid, pkg, 5.0, load={"type": "gravity"},
+                            fix=[{"at": "left", "type": "fixed"}, {"at": "right", "type": "symmetry"}])
+    half = max(-u[2] for u in fields["DISP"].values())
+    w = WEIGHT * side**2
+    theory = w * span**4 / (384 * E * side**4 / 12) + w * span**2 / (8 * 5 / 6 * G * side**2)
+    assert half == pytest.approx(full, rel=0.005)
+    assert half == pytest.approx(theory, rel=0.03)
+
+
+def test_sliding_on_slanted_faces_leaves_uniform_tension(bench) -> None:
+    pid, pkg = _build(bench, """from build123d import *
+bar = Rotation(20, 35, 50) * Box(60, 20, 10)
+bar.label = "bar"
+result = Compound(children=[bar])
+""", "slanted bar")
+    faces = sorted(_faces(pkg), key=lambda f: f["area"])  # two ends, two sides, two large
+    ends, sides, large = faces[:2], faces[2:4], faces[4:]
+    pull = ends[1]["normal"]
+    nodes, fields = _solved(
+        bench, pid, pkg, 6.0,
+        fix=[{"at": f"@face:{pair[0]['id']}", "type": "sliding"} for pair in (ends, sides, large)],
+        load={"at": f"@face:{ends[1]['id']}", "force_n": 10000, "direction": pull})
+    stress = [_von_mises(s) for s in _stress(fields).values()]
+    assert min(stress) == pytest.approx(50.0, rel=1e-3)
+    assert max(stress) == pytest.approx(50.0, rel=1e-3)
+
+
+def _pinned_sag(span: float, side: float, overhang: float) -> float:
+    w, stiffness = WEIGHT * side**2, E * side**4 / 12
+    return (5 * w * span**4 / (384 * stiffness) + w * span**2 / (8 * 5 / 6 * G * side**2)
+            - w * overhang**2 * span**2 / (16 * stiffness))
+
+
+def test_hinged_beam_turns_at_its_pins_and_follows_an_edit(bench) -> None:
+    pid, pkg = _build(bench, """from build123d import *
+SPAN = 200.0
+bar = Box(SPAN + 20, 10, 10)
+bar -= [Pos(x, 0, 0) * Cylinder(2, 20, rotation=(90, 0, 0)) for x in (-SPAN / 2, SPAN / 2)]
+bar.label = "bar"
+result = Compound(children=[bar])
+""", "pinned beam")
+    result = _setup(bench, pid, fix={"at": "bolt holes", "type": "hinge"}, load={"type": "gravity"})
+    assert result["status"] == "ok", result
+    tool = bench["runtime"].invoke_tool
+
+    def peak() -> float:
+        solved = tool("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 4.0})
+        assert solved["status"] in ("ok", "completed"), solved
+        return solved["metrics"]["load_case_001"]["max_displacement"]["value"]
+
+    # A bore held rigidly instead of turning would sag about a fifth of this.
+    assert peak() == pytest.approx(_pinned_sag(200.0, 10.0, 10.0), rel=0.04)
+    edited = tool("cad.edit_parameter", {
+        "project_id": pid, "featureId": "bar", "parameterName": "SPAN", "newValue": 240.0})
+    assert edited["status"] == "ok", edited
+    assert peak() == pytest.approx(_pinned_sag(240.0, 10.0, 10.0), rel=0.04)
+
+
+def test_a_part_that_can_still_move_is_refused_by_name(bench) -> None:
+    pid, pkg = _build(bench, """from build123d import *
+shaft = Cylinder(10, 60)
+shaft.label = "shaft"
+result = Compound(children=[shaft])
+""", "free shaft")
+    wall = next(f["id"] for f in _faces(pkg) if f["surface_type"] == "cylinder")
+    tool = bench["runtime"].invoke_tool
+    assert _setup(bench, pid, load={"at": "top", "force_n": 100}, fix=[
+        {"at": f"@face:{wall}", "type": "sliding"}, {"at": "bottom", "type": "sliding"}])["status"] == "ok"
+    assert tool("cae.generate_mesh", {"project_id": pid, "mesh_size_mm": 6})["status"] == "completed"
+    deck = tool("cae.generate_solver_input", {"project_id": pid, "run_id": "run_001"})
+    assert deck["status"] != "completed"
+    assert "turn about [0, 0, 1]" in json.dumps(deck), deck
+
+
+@pytest.fixture(scope="module")
+def plate(bench):
+    return _build(bench, """from build123d import *
+plate = Box(60, 40, 10)
+plate -= Cylinder(5, 20)
+plate.label = "plate"
+result = Compound(children=[plate])
+""", "plate")
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"fix": {"at": "bottom", "type": "hinge"}}, "hinge_surface"),
+    ({"fix": {"at": "bolt holes", "type": "symmetry"}}, "symmetry_surface"),
+    ({"fix": {"at": "bottom", "type": "glued"}}, "unsupported_type"),
+    ({"fix": {"at": "the wobbly bit", "type": "sliding"}}, "fix_not_found"),
+    ({"load": {"type": "bearing", "at": "top", "force_n": 10}}, "bearing_surface"),
+    ({"load": {"at": "top", "torque_n_m": 5}}, "bad_direction"),
+    ({"load": {"at": "top", "type": "bolt preload", "force_n": 5}}, "unsupported_type"),
+    ({"load": {"at": "top", "force_n": 5, "torque_n_m": 5, "direction": "+Z"}}, "bad_load"),
+    ({"load": {"at": "top", "type": "gravity"}}, "bad_load"),
+    ({"load": {"at": "top", "force_n": 5, "point_mm": [1, 2]}}, "bad_point"),
+    ({"load": {"type": "gravity"}, "material": {"name": "x", "youngs_modulus_mpa": E, "poisson_ratio": NU}},
+     "material_incomplete"),
+])
+def test_unclear_requests_are_refused_and_change_nothing(bench, plate, change, code) -> None:
+    pid, pkg = plate
+    before = pkg.read_bytes()
+    result = _setup(bench, pid, **{"fix": "bottom", "load": {"at": "top", "force_n": 5}, **change})
+    assert result["status"] != "ok"
+    assert result["code"] == code, result
+    if code.endswith("_surface"):
+        assert any("@face:" in line for line in result["candidates"])
+    assert pkg.read_bytes() == before
+
+
+def test_loads_on_one_face_add_up(bench, plate) -> None:
+    """Force, pressure and torque on one face are separate loads, each stated once."""
+    pid, pkg = plate
+    result = _setup(bench, pid, fix="bottom", load=[
+        {"at": "top", "force_n": 300, "direction": "+X"},
+        {"at": "top", "torque_n_m": 2, "direction": "+Z"},
+        {"at": "top", "force_n": 100, "direction": "-Z", "point_mm": [30, 0, 50]}])
+    assert result["status"] == "ok", result
+    tool = bench["runtime"].invoke_tool
+    assert tool("cae.generate_mesh", {"project_id": pid, "mesh_size_mm": 5})["status"] == "completed"
+    deck = tool("cae.generate_solver_input", {"project_id": pid, "run_id": "run_001"})
+    assert deck["status"] == "completed", deck
+
+    nodes = _nodes(pkg)
+    lines = iter(_member(pkg, "simulation/runs/run_001/solver_input.inp").decode().splitlines())
+    force, moment = [0.0] * 3, [0.0] * 3
+    inside = False
+    for line in lines:
+        if line.startswith("*"):
+            inside = line.startswith("*CLOAD") or (inside and line.startswith("**"))
+        elif inside and line.strip():
+            node, dof, value = line.split(",")
+            vector = [0.0] * 3
+            vector[int(dof) - 1] = float(value)
+            x, y, z = nodes[int(node)]
+            force = [a + b for a, b in zip(force, vector)]
+            moment = [a + b for a, b in zip(moment, (
+                y * vector[2] - z * vector[1], z * vector[0] - x * vector[2], x * vector[1] - y * vector[0]))]
+    # Top face at z = 5, centred: 300 N * 5 mm about Y, 100 N at x = 30 about Y, 2 N·m about Z.
+    assert force == pytest.approx([300, 0, -100], abs=1e-3)
+    assert moment == pytest.approx([0, 1500 + 3000, 2000], abs=0.05)
+
+
+def test_topology_optimization_refuses_loads_it_cannot_carry(bench, plate) -> None:
+    """Dropping the torque would optimize the part for the force alone."""
+    pid, _pkg = plate
+    assert _setup(bench, pid, fix="left", load=[
+        {"at": "right", "force_n": 300, "direction": "-Y"},
+        {"at": "right", "torque_n_m": 2, "direction": "+X"}])["status"] == "ok"
+    for dimension in ("2d", "3d"):
+        derived = bench["runtime"].invoke_tool(
+            "opt.derive_problem_from_cae", {"project_id": pid, "dimension": dimension})
+        assert "torque" in json.dumps(derived) and "needs_user_input" in json.dumps(derived), derived
+
+
+def test_a_recorded_load_case_applies_the_same_words(bench, plate) -> None:
+    pid, pkg = plate
+    tool = bench["runtime"].invoke_tool
+    case = {"project_id": pid, "name": "shaft", "material": STEEL,
+            "fix": [{"at": "bolt holes", "type": "hinge"}, "left"],
+            "load": [{"type": "gravity"}, {"at": "right", "torque_n_m": 2, "direction": "+X"}]}
+    refused = tool("cae.author_load_case", {**case, "fix": {"at": "bottom", "type": "hinge"}})
+    assert refused["code"] == "hinge_surface" and "Recorded nothing" in refused["message"]
+    assert tool("cae.author_load_case", case)["status"] == "ok"
+    assert tool("cae.apply_load_case", {"project_id": pid, "name": "shaft"})["status"] == "ok"
+    bcs = json.loads(_member(pkg, "simulation/cae_imports/parsed_boundary_conditions.json"))
+    loads = json.loads(_member(pkg, "simulation/cae_imports/parsed_loads.json"))
+    assert [bc["type"] for bc in bcs["boundary_conditions"]] == ["hinge", "fixed"]
+    assert [load["type"] for load in loads["loads"]] == ["gravity", "torque"]
+    for name, document in (("loads", loads), ("boundary_conditions", bcs)):
+        schema = resources.files("aieng.schemas").joinpath(f"parsed_cae_{name}.schema.json").read_text("utf-8")
+        assert [e.message for e in Draft202012Validator(json.loads(schema)).iter_errors(document)] == []

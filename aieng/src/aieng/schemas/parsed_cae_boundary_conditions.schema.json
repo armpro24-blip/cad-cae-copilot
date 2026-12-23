@@ -54,6 +54,17 @@
             "$comment": "Read by the deck generator to pick the *BOUNDARY DOF range.",
             "type": "string"
           },
+          "surface": {
+            "$comment": "The CAD surface a `sliding`, `symmetry` or `hinge` support follows: `normal` of a plane, or `axis` and `axis_point` of a cylinder. Refreshed from the current topology before every deck. When the held direction is no coordinate axis, `dof_start` and `dof_end` are 0 and the deck states the support as *EQUATION.",
+            "type": "object",
+            "properties": {
+              "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+              "axis": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+              "axis_point": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+            },
+            "anyOf": [{"required": ["normal"]}, {"required": ["axis", "axis_point"]}],
+            "additionalProperties": false
+          },
           "target_selector": {
             "$comment": "The engineering-language phrase that CHOSE this target face, e.g. \"rib_main top\", recorded beside the `@face:` pointer it resolved to. A resolved pointer cannot survive an edit that MOVES the face: the id retires and the binding resolves to nothing. Deck-time binding re-runs the same deterministic resolver over this phrase to recover the face, and refuses ambiguity exactly as the authoring path does. Absent on a document written before this field existed, which keeps the conservative refusal rather than guessing.",
             "type": "string",

@@ -35,6 +35,20 @@ it("places setup_static loads on their faces and marks a face that no longer exi
   expect(setupFromSummary({ ...cae!, loads: [], boundary_conditions: [] }, brep)).toBeNull();
 });
 
+it("states each kind of load in its own unit", () => {
+  const face = { target: "@face:f1", direction: [0, 0, -1] };
+  const loads = [
+    { type: "torque", torque_n_m: 0.25, ...face }, { type: "pressure", pressure_mpa: 0.05, target: "@face:f1" },
+    { type: "gravity", acceleration_mm_s2: 9806.65, direction: [0, 0, -1], target: "EALL", id: "load_003" },
+    { type: "remote_force", total_force_n: 1500, ...face }, { type: "bearing", total_force_n: 2000, ...face },
+  ];
+  const items = setupItems(setupFromSummary({ ...cae, loads, boundary_conditions: [] } as unknown as ProjectSummary["cae"], brep));
+  expect(items.map((item) => item.label)).toEqual([
+    "torque 0.25 N·m −Z", "pressure 0.05 MPa", "gravity 1 g −Z", "remote force 1500 N −Z", "bearing 2000 N −Z",
+  ]);
+  expect(items[2].detail).toBe("whole part · load_003");
+});
+
 it("says whether a hot spot marks the peak or only the centre of its region", () => {
   const cluster = { id: "cluster_001", location: { x: 1, y: 2, z: 3 }, magnitude: { value: 8.7955, unit: "MPa" } };
   const items = hotspotItems({

@@ -63,6 +63,31 @@
             "$comment": "A pressure load (`type: pressure`): MPa normal to the target face, positive pushing INTO it (the CalculiX/Abaqus P convention), so a tensile edge load is negative. Emitted as *DLOAD face pressures over the element faces the target covers; it follows the surface normal, which a single force direction cannot express on a curved face.",
             "type": "number"
           },
+          "acceleration_mm_s2": {
+            "$comment": "`type: gravity`: the acceleration of a body load on the whole part (`target` is the element set EALL), pulling along `direction`. 9806.65 is 1 g.",
+            "type": "number"
+          },
+          "torque_n_m": {
+            "$comment": "`type: torque`: total moment in N·m about `direction` (right-hand rule), carried by the target surface without stiffening it.",
+            "type": "number"
+          },
+          "point_mm": {
+            "$comment": "`type: remote_force`: where `total_force_n` acts, in model coordinates. It does not move when the geometry is edited.",
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "load_group": {
+            "$comment": "Entries with the same group are the faces of ONE authored load. For torque, remote_force and bearing each entry states the whole load, applied once over all of the group's faces.",
+            "type": "string",
+            "minLength": 1
+          },
+          "target_selectors": {
+            "$comment": "Every phrase that contributed to a summed force; a rebind moves it only if they all still pick the same faces.",
+            "type": "array",
+            "items": {"type": ["string", "null", "array"]}
+          },
           "target_selector": {
             "$comment": "The engineering-language phrase that CHOSE this target face, e.g. \"rib_main top\", recorded beside the `@face:` pointer it resolved to. A resolved pointer cannot survive an edit that MOVES the face: the id retires and the binding resolves to nothing. Deck-time binding re-runs the same deterministic resolver over this phrase to recover the face, and refuses ambiguity exactly as the authoring path does. Absent on a document written before this field existed, which keeps the conservative refusal rather than guessing.",
             "type": "string",
@@ -85,14 +110,13 @@
             "const": "area"
           },
           "total_force_n": {
-            "$comment": "The total force (N) of the group this entry belongs to (entries sharing `target_selector`, `direction` and this value); required alongside `load_share_basis`.",
+            "$comment": "The total force (N) of the group this entry belongs to (entries sharing `target_selector`, `direction` and this value); required alongside `load_share_basis`, and the magnitude of a `remote_force` or `bearing` load.",
             "type": "number"
           }
         },
         "additionalProperties": false,
         "dependentRequired": {
-          "load_share_basis": ["total_force_n"],
-          "total_force_n": ["load_share_basis"]
+          "load_share_basis": ["total_force_n"]
         },
         "anyOf": [
           {
@@ -117,6 +141,22 @@
               "type",
               "pressure_mpa"
             ]
+          },
+          {
+            "properties": {"type": {"const": "gravity"}},
+            "required": ["type", "acceleration_mm_s2", "direction"]
+          },
+          {
+            "properties": {"type": {"const": "torque"}},
+            "required": ["type", "torque_n_m", "direction"]
+          },
+          {
+            "properties": {"type": {"const": "remote_force"}},
+            "required": ["type", "total_force_n", "direction", "point_mm"]
+          },
+          {
+            "properties": {"type": {"const": "bearing"}},
+            "required": ["type", "total_force_n", "direction"]
           }
         ],
         "$comment": "Each form is complete: `dof` + `value` is how a solver deck states a load, `value_n` + `direction` is how an engineer does (the deck generator decomposes it into the former), and `type: pressure` + `pressure_mpa` is a surface pressure emitted as *DLOAD."

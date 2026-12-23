@@ -68,6 +68,7 @@ TARGETS: dict[str, PytestTarget] = {
         label="Product-path benchmarks: patch test, cantilever, NAFEMS LE1, modal, conduction",
         args=(
             "aieng-ui/backend/tests/test_product_path_benchmarks.py",
+            "aieng-ui/backend/tests/test_everyday_loads_and_supports.py",
             "aieng-ui/backend/tests/test_face_binding_exact.py",
             "-q",
         ),

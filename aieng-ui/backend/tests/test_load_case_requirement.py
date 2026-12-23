@@ -134,7 +134,7 @@ def test_wording_it_cannot_pin_records_nothing_and_says_what_it_could(workbench)
         "description": "push it somewhere near the middle bit",
         "material": "Al6061-T6", "fix": "the wobbly face",
         "load": {"at": "somewhere near the middle bit", "force_n": 100,
-                 "direction": "sideways"},
+                 "direction": "-Y"},
     })
 
     assert result["status"] == "needs_user_input"
