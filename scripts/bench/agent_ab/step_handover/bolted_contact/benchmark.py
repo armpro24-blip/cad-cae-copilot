@@ -12,6 +12,8 @@ from time import perf_counter
 import cadquery as cq
 import numpy as np
 
+from aieng.assembly.contact import strip_deck as deck
+
 HERE = Path(__file__).resolve().parent
 GAPS = (0.08, 0.13, 0.25)
 LOADS = (200, 600)
@@ -33,80 +35,6 @@ def assembly(g):
     expected = [500 + np.pi*(81*4 + 16*16), 4*(80*24 - (10+2*g)*12)]
     if len(solids) != 2 or not np.allclose(volumes, expected) or solids[0].intersect(solids[1]).Volume() > 1e-6:
         raise ValueError("Invalid STEP solid count, volume or interference")
-
-
-def deck(g, force, h, contact):
-    # Structured full strip; align cell boundaries with the slot corners.
-    dy_mm = 1 if contact else h  # resolve both neck edges at y = +/-5
-    nx, ny, nz = 80//h, 24//dy_mm, 4//h
-    a, b = 44//h, 54//h
-    xs = np.interp(np.arange(nx+1), [0, a, b, nx], [0, 45-g, 55+g, 80])
-    lines = ["*NODE"]
-    nodes = {}
-    sets = {s: [] for s in ("CLAMP", "END", "WALL", "BOLT")}
-    loads = []
-    for i, x in enumerate(xs):
-        for j in range(ny+1):
-            y = j*dy_mm - 12
-            if a < i < b and abs(y) < 6:
-                continue
-            for k in range(nz+1):
-                n = len(nodes)+1
-                nodes[i, j, k] = n
-                lines.append(f"{n},{x:.9f},{y},{k*h-2}")
-                if i == 0:
-                    sets["CLAMP"].append(n)
-                if i == a and abs(y) <= 6:
-                    sets["WALL"].append(n)
-                if i == nx:
-                    sets["END"].append(n)
-                    weight = (1 if 0 < j < ny else .5)*(1 if 0 < k < nz else .5)
-                    loads.append(f"{n},1,{force*weight/(ny*nz):.10f}")
-
-    corners = [(0,0), (1,0), (1,1), (0,1)]
-    if contact:
-        for z in (-2, 2):
-            for dx, dy in corners:
-                n = len(nodes)+len(sets["BOLT"])+1
-                lines.append(f"{n},{45+10*dx},{10*dy-5},{z}")
-                sets["BOLT"].append(n)
-    lines.append("*ELEMENT,TYPE=C3D8,ELSET=STRIP")
-    count = 0
-    wall = []
-    for i in range(nx):
-        for j in range(ny):
-            inside = 6 <= j*dy_mm < 18
-            if a <= i < b and inside:
-                continue
-            for k in range(nz):
-                count += 1
-                ids = [nodes[i+dx,j+dy,k+dz] for dz in (0,1) for dx,dy in corners]
-                lines.append(",".join(map(str, [count]+ids)))
-                if i == a-1 and inside:
-                    wall.append(f"{count},S4")
-    lines += ["*MATERIAL,NAME=POLYMER", "*ELASTIC", "2000.,0.35",
-              "*SOLID SECTION,ELSET=STRIP,MATERIAL=POLYMER"]
-    for name, ids in sets.items():
-        if ids:
-            lines += [f"*NSET,NSET={name}", *map(str, ids)]
-    lines += ["*BOUNDARY", "CLAMP,1,3"]
-    if contact:
-        count += 1
-        lines += ["BOLT,1,3", "*ELEMENT,TYPE=C3D8,ELSET=NECK",
-                  ",".join(map(str, [count]+sets["BOLT"])),
-                  "*SOLID SECTION,ELSET=NECK,MATERIAL=POLYMER",
-                  "*SURFACE,NAME=SLAVE", *wall, "*SURFACE,NAME=MASTER", "NECK,S6",
-                  "*SURFACE INTERACTION,NAME=FIT", "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
-                  "200000.", "*CONTACT PAIR,INTERACTION=FIT,TYPE=SURFACE TO SURFACE",
-                  "SLAVE,MASTER", "*STEP,NLGEOM,INC=100", "*STATIC", "0.25,1.,1.e-6,0.25"]
-    else:
-        lines += ["*STEP", "*STATIC"]
-    lines += ["*CLOAD", *loads]
-    for name, ids in sets.items():
-        if ids:
-            lines += [f"*NODE PRINT,NSET={name},FREQUENCY=9999",
-                      "U" if name in ("WALL", "END") else "RF"]
-    return "\n".join(lines + ["*END STEP", ""]), count
 
 
 def solve(g, force, h, contact):
