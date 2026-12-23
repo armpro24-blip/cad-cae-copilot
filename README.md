@@ -4,9 +4,9 @@
 
 # CAD/CAE Copilot
 
-### Give your agent a design target. Check the result.
+### Say what you need. Your agent does the CAD and the simulation.
 
-**[Try the interactive gripper demo](https://armpro24-blip.github.io/cad-cae-copilot/)** · No installation or sign-in
+**[See it work in your browser](https://armpro24-blip.github.io/cad-cae-copilot/)** · No installation or sign-in
 
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/gripper/carrier.gif" width="100%" alt="The four-cup gripper drops from 698 g to 399 g. Under an uneven 600 N load, peak displacement on the finer mesh is 0.0843 mm against a 0.10 mm limit."/>

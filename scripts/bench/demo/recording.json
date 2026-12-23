@@ -1,0 +1,778 @@
+{
+ "operations": [
+  {
+   "say": "Make an L-bracket, 120 × 80 × 80 mm, 8 mm thick, with four 9 mm holes.",
+   "done": "New part",
+   "calls": [
+    {
+     "tool": "cad.execute_build123d",
+     "input": {},
+     "seconds": 7.4
+    }
+   ]
+  },
+  {
+   "say": "Make the base 12 mm thick.",
+   "done": "Base 8 → 12 mm",
+   "calls": [
+    {
+     "tool": "cad.edit_parameter",
+     "input": {
+      "featureId": "feat_body_001",
+      "parameterName": "thickness_mm",
+      "newValue": 12,
+      "confirmScopeRisk": true
+     },
+     "seconds": 3.3
+    }
+   ]
+  },
+  {
+   "say": "Open the holes up to 11 mm.",
+   "done": "4 holes, Ø 9 → 11 mm",
+   "calls": [
+    {
+     "tool": "cad.edit_parameter",
+     "input": {
+      "featureId": "feat_body_001",
+      "parameterName": "diameter_mm",
+      "newValue": 11,
+      "confirmScopeRisk": true
+     },
+     "seconds": 3.2
+    }
+   ]
+  },
+  {
+   "say": "Add a rib in the corner.",
+   "done": "Rib, 8 mm thick",
+   "calls": [
+    {
+     "tool": "cad.execute_build123d",
+     "input": {
+      "mode": "append"
+     },
+     "seconds": 4.5
+    }
+   ]
+  },
+  {
+   "say": "Bolt it down and pull the top edge back with 800 N.",
+   "done": "4 holes fixed, 800 N applied",
+   "calls": [
+    {
+     "tool": "cae.setup_static",
+     "input": {
+      "material": "Al6061-T6",
+      "fix": "bolt holes",
+      "load": {
+       "at": "outermost top",
+       "force_n": 800,
+       "direction": "-X"
+      }
+     },
+     "seconds": 0.1
+    }
+   ]
+  }
+ ],
+ "workflow": {
+  "say": "It may move 0.08 mm at most. Check it, fix it if it fails, and write the report.",
+  "limit_mm": 0.08,
+  "calls": [
+   {
+    "tool": "cae.author_load_case",
+    "input": {
+     "name": "pull",
+     "material": "Al6061-T6",
+     "fix": "bolt holes",
+     "load": {
+      "at": "outermost top",
+      "force_n": 800,
+      "direction": "-X"
+     },
+     "acceptance": {
+      "max_displacement_mm": 0.08
+     }
+    },
+    "seconds": 0.0
+   },
+   {
+    "tool": "cae.apply_load_case",
+    "input": {
+     "name": "pull"
+    },
+    "seconds": 0.1
+   },
+   {
+    "tool": "cae.run_simulation_pipeline",
+    "input": {
+     "mesh_size_mm": 4
+    },
+    "seconds": 19.0
+   },
+   {
+    "tool": "cad.edit_parameter",
+    "input": {
+     "featureId": "feat_global_params",
+     "parameterName": "thickness_mm",
+     "newValue": 12,
+     "confirmScopeRisk": true
+    },
+    "seconds": 7.1
+   },
+   {
+    "tool": "cae.run_simulation_pipeline",
+    "input": {},
+    "seconds": 28.6
+   },
+   {
+    "tool": "cae.run_simulation_pipeline",
+    "input": {
+     "mesh_size_mm": 3
+    },
+    "seconds": 84.1
+   },
+   {
+    "tool": "report.generate",
+    "input": {},
+    "seconds": 4.4
+   }
+  ],
+  "runs": [
+   {
+    "wall_mm": 8,
+    "displacement_mm": 0.101488,
+    "elements": 15180,
+    "mesh_mm": 4.0,
+    "verdict": {
+     "summary": {
+      "total": 1,
+      "pass": 0,
+      "fail": 1,
+      "unknown": 0,
+      "not_evaluated": 0
+     },
+     "not_passed": [
+      {
+       "target_id": "pull__max_displacement",
+       "target_type": "max_displacement",
+       "comparator": "<=",
+       "expected": {
+        "comparator": "<=",
+        "threshold": 0.08
+       },
+       "actual": {
+        "value": 0.101488,
+        "unit": "mm",
+        "source_artifact": "results/computed_metrics.json"
+       },
+       "status": "fail",
+       "reason_code": "failed_threshold"
+      }
+     ]
+    },
+    "force_balance": "balanced"
+   },
+   {
+    "wall_mm": 12,
+    "displacement_mm": 0.067259,
+    "elements": 16825,
+    "mesh_mm": 4.0,
+    "verdict": {
+     "summary": {
+      "total": 1,
+      "pass": 1,
+      "fail": 0,
+      "unknown": 0,
+      "not_evaluated": 0
+     },
+     "not_passed": []
+    },
+    "force_balance": "balanced"
+   },
+   {
+    "wall_mm": 12,
+    "displacement_mm": 0.067603,
+    "elements": 56663,
+    "mesh_mm": 3.0,
+    "verdict": {
+     "summary": {
+      "total": 1,
+      "pass": 1,
+      "fail": 0,
+      "unknown": 0,
+      "not_evaluated": 0
+     },
+     "not_passed": []
+    },
+    "force_balance": "balanced"
+   }
+  ]
+ },
+ "margin": {
+  "calls": [
+   {
+    "tool": "aieng.create_project",
+    "input": {
+     "name": "Beam"
+    },
+    "seconds": 0.0
+   },
+   {
+    "tool": "cad.execute_build123d",
+    "input": {},
+    "seconds": 4.1
+   },
+   {
+    "tool": "cae.setup_static",
+    "input": {
+     "material": "Al6061-T6",
+     "fix": "left",
+     "load": {
+      "at": "right",
+      "force_n": 100,
+      "direction": "-Z"
+     }
+    },
+    "seconds": 0.0
+   },
+   {
+    "tool": "opt.sizing_sweep",
+    "input": {
+     "featureId": "feat_body_001",
+     "parameterName": "thickness_mm",
+     "values": [
+      7,
+      8,
+      9,
+      10
+     ],
+     "objective": "min_mass",
+     "displacement_limit": 0.58,
+     "mesh_size_mm": 5,
+     "density": 2700,
+     "check_margin": true
+    },
+    "seconds": 13.0
+   }
+  ],
+  "sweep": {
+   "objective": "min_mass",
+   "objective_metric": "mass",
+   "parameter_name": "thickness_mm",
+   "constraint": {
+    "stress_limit": null,
+    "safety_factor": 1.0,
+    "allowable_stress": null,
+    "displacement_limit": 0.58
+   },
+   "variants": [
+    {
+     "value": 8.0,
+     "metrics": {
+      "max_von_mises_stress": 44.9467,
+      "max_displacement": 0.557995,
+      "volume": 16000.0,
+      "mass": 0.04320000000000001,
+      "mass_unit": "kg"
+     },
+     "solver_executed": true,
+     "credibility": {
+      "tier": "executed_solver_result",
+      "rank": 4,
+      "label": "Executed-solver result",
+      "evidence_basis": "result from an executed FEA solver run",
+      "production_ready": false,
+      "tier_order": [
+       "critique_finding",
+       "surrogate_prediction",
+       "proxy_assembly_result",
+       "executed_solver_result"
+      ],
+      "signals": {
+       "evidence_kind": "solver",
+       "solver_executed": true,
+       "mesh_accuracy_band": "reliable",
+       "mesh_accuracy_judged": true
+      }
+     },
+     "force_balance": {
+      "status": "balanced",
+      "moment_origin_mm": [
+       0.0,
+       0.0028344671201798064,
+       4.084325396825392
+      ],
+      "applied_moment_n_mm": [
+       0.28344716369050466,
+       10000.00001,
+       0.0
+      ],
+      "reaction_moment_n_mm": [
+       -0.2818804746660825,
+       -10000.005280210813,
+       -0.00015892148504606865
+      ],
+      "moment_residual_n_mm": 0.005500444759631633,
+      "moment_tolerance_n_mm": 10.375002393195746,
+      "supports_n": {
+       "BC_001": [
+        0.0011399999999943677,
+        7.499999999294182e-05,
+        100.00027999999998
+       ]
+      },
+      "applied_n": [
+       0.0,
+       0.0,
+       -100.0000001
+      ],
+      "reaction_n": [
+       0.0011399999999943677,
+       7.499999999294182e-05,
+       100.00027999999998
+      ],
+      "residual_n": 0.0011762521030695477,
+      "tolerance_n": 0.1000000001
+     },
+     "mesh_accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "reliable_for_bending": true,
+      "reason": "~1.6 order-2 element(s) through beam (8 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+      "recommended_action": null,
+      "measured_on": "thinnest_body",
+      "governing_body": "beam",
+      "thinnest_extent_mm": 8.0,
+      "elements_through_thinnest": 1.6,
+      "min_elements_required": 1.5,
+      "band": "reliable",
+      "jacobian": {
+       "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+       "element_count": 790,
+       "min_scaled_jacobian": 0.9999999999998617,
+       "inverted_element_count": 0,
+       "straightened_element_count": 0
+      }
+     },
+     "solve_status": "success",
+     "status": "feasible",
+     "reason": "all constraints satisfied",
+     "objective_value": 0.04320000000000001,
+     "rank": 1
+    },
+    {
+     "value": 9.0,
+     "metrics": {
+      "max_von_mises_stress": 35.6931,
+      "max_displacement": 0.392842,
+      "volume": 18000.0,
+      "mass": 0.048600000000000004,
+      "mass_unit": "kg"
+     },
+     "solver_executed": true,
+     "credibility": {
+      "tier": "executed_solver_result",
+      "rank": 4,
+      "label": "Executed-solver result",
+      "evidence_basis": "result from an executed FEA solver run",
+      "production_ready": false,
+      "tier_order": [
+       "critique_finding",
+       "surrogate_prediction",
+       "proxy_assembly_result",
+       "executed_solver_result"
+      ],
+      "signals": {
+       "evidence_kind": "solver",
+       "solver_executed": true,
+       "mesh_accuracy_band": "reliable",
+       "mesh_accuracy_judged": true
+      }
+     },
+     "force_balance": {
+      "status": "balanced",
+      "moment_origin_mm": [
+       0.0,
+       0.0030354631529932673,
+       4.504229530322896
+      ],
+      "applied_moment_n_mm": [
+       0.3035454869596103,
+       9999.99998,
+       0.0
+      ],
+      "reaction_moment_n_mm": [
+       -0.30507364908148926,
+       -9999.997665371733,
+       -0.0005817258485527783
+      ],
+      "moment_residual_n_mm": 0.002833935152738851,
+      "moment_tolerance_n_mm": 10.34010020082393,
+      "supports_n": {
+       "BC_001": [
+        2.8000000000028002e-05,
+        -1.5999999997906578e-05,
+        100.00003
+       ]
+      },
+      "applied_n": [
+       0.0,
+       0.0,
+       -99.9999998
+      ],
+      "reaction_n": [
+       2.8000000000028002e-05,
+       -1.5999999997906578e-05,
+       100.00003
+      ],
+      "residual_n": 4.418189674281271e-05,
+      "tolerance_n": 0.0999999998
+     },
+     "mesh_accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "reliable_for_bending": true,
+      "reason": "~1.8 order-2 element(s) through beam (9 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+      "recommended_action": null,
+      "measured_on": "thinnest_body",
+      "governing_body": "beam",
+      "thinnest_extent_mm": 9.0,
+      "elements_through_thinnest": 1.8,
+      "min_elements_required": 1.5,
+      "band": "reliable",
+      "jacobian": {
+       "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+       "element_count": 808,
+       "min_scaled_jacobian": 0.9999999999998678,
+       "inverted_element_count": 0,
+       "straightened_element_count": 0
+      }
+     },
+     "solve_status": "success",
+     "status": "feasible",
+     "reason": "all constraints satisfied",
+     "objective_value": 0.048600000000000004,
+     "rank": 2
+    },
+    {
+     "value": 10.0,
+     "metrics": {
+      "max_von_mises_stress": 29.2084,
+      "max_displacement": 0.287238,
+      "volume": 20000.0,
+      "mass": 0.054000000000000006,
+      "mass_unit": "kg"
+     },
+     "solver_executed": true,
+     "credibility": {
+      "tier": "executed_solver_result",
+      "rank": 4,
+      "label": "Executed-solver result",
+      "evidence_basis": "result from an executed FEA solver run",
+      "production_ready": false,
+      "tier_order": [
+       "critique_finding",
+       "surrogate_prediction",
+       "proxy_assembly_result",
+       "executed_solver_result"
+      ],
+      "signals": {
+       "evidence_kind": "solver",
+       "solver_executed": true,
+       "mesh_accuracy_band": "reliable",
+       "mesh_accuracy_judged": true
+      }
+     },
+     "force_balance": {
+      "status": "balanced",
+      "moment_origin_mm": [
+       0.0,
+       -0.0035964240281789422,
+       4.980303187817145
+      ],
+      "applied_moment_n_mm": [
+       -0.35964393998971167,
+       10000.00002,
+       0.0
+      ],
+      "reaction_moment_n_mm": [
+       0.3582652627745278,
+       -9999.997264924434,
+       0.0003493033667770814
+      ],
+      "moment_residual_n_mm": 0.0031005169051279073,
+      "moment_tolerance_n_mm": 10.320543255794261,
+      "supports_n": {
+       "BC_001": [
+        0.0009875000000186956,
+        -3.699999999498549e-05,
+        100.00010999999999
+       ]
+      },
+      "applied_n": [
+       0.0,
+       0.0,
+       -100.0000002
+      ],
+      "reaction_n": [
+       0.0009875000000186956,
+       -3.699999999498549e-05,
+       100.00010999999999
+      ],
+      "residual_n": 0.0009942742529274028,
+      "tolerance_n": 0.10000000020000001
+     },
+     "mesh_accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "reliable_for_bending": true,
+      "reason": "~2.0 order-2 element(s) through beam (10 mm thick) meets the 1.5-element bar for bending. Results remain mesh-dependent until cae.mesh_convergence is run.",
+      "recommended_action": null,
+      "measured_on": "thinnest_body",
+      "governing_body": "beam",
+      "thinnest_extent_mm": 10.0,
+      "elements_through_thinnest": 2.0,
+      "min_elements_required": 1.5,
+      "band": "reliable",
+      "jacobian": {
+       "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+       "element_count": 1384,
+       "min_scaled_jacobian": 0.9999999999998395,
+       "inverted_element_count": 0,
+       "straightened_element_count": 0
+      }
+     },
+     "solve_status": "success",
+     "status": "feasible",
+     "reason": "all constraints satisfied",
+     "objective_value": 0.054000000000000006,
+     "rank": 3
+    },
+    {
+     "value": 7.0,
+     "metrics": {
+      "max_von_mises_stress": 59.7008,
+      "max_displacement": 0.831706,
+      "volume": 14000.0,
+      "mass": 0.03780000000000001,
+      "mass_unit": "kg"
+     },
+     "solver_executed": true,
+     "credibility": {
+      "tier": "executed_solver_result",
+      "rank": 4,
+      "label": "Executed-solver result",
+      "evidence_basis": "result from an executed FEA solver run",
+      "production_ready": false,
+      "tier_order": [
+       "critique_finding",
+       "surrogate_prediction",
+       "proxy_assembly_result",
+       "executed_solver_result"
+      ],
+      "signals": {
+       "evidence_kind": "solver",
+       "solver_executed": true,
+       "mesh_accuracy_band": "marginal",
+       "mesh_accuracy_judged": true
+      }
+     },
+     "force_balance": {
+      "status": "balanced",
+      "moment_origin_mm": [
+       0.0,
+       -0.005819421523408183,
+       3.5291800930898702
+      ],
+      "applied_moment_n_mm": [
+       -0.5819416621009709,
+       10000.0,
+       0.0
+      ],
+      "reaction_moment_n_mm": [
+       0.5805734756666346,
+       -9999.995600432694,
+       -0.0001349456733587065
+      ],
+      "moment_residual_n_mm": 0.004609374896104959,
+      "moment_tolerance_n_mm": 10.417268266840304,
+      "supports_n": {
+       "BC_001": [
+        -0.0016631999999988378,
+        -7.299999999513251e-05,
+        99.99976
+       ]
+      },
+      "applied_n": [
+       0.0,
+       0.0,
+       -100.0
+      ],
+      "reaction_n": [
+       -0.0016631999999988378,
+       -7.299999999513251e-05,
+       99.99976
+      ],
+      "residual_n": 0.0016820116646438228,
+      "tolerance_n": 0.1
+     },
+     "mesh_accuracy": {
+      "element_order": 2,
+      "element_type": "C3D10",
+      "reliable_for_bending": false,
+      "reason": "~1.4 order-2 element(s) through beam (7 mm thick) — enough to resolve the bending gradient, but with little margin. Treat as a first-pass number and confirm with cae.mesh_convergence before relying on it.",
+      "recommended_action": "confirm with cae.mesh_convergence, or re-mesh with mesh_size_mm <= 4.66667",
+      "measured_on": "thinnest_body",
+      "governing_body": "beam",
+      "thinnest_extent_mm": 7.0,
+      "elements_through_thinnest": 1.4,
+      "min_elements_required": 1.5,
+      "band": "marginal",
+      "jacobian": {
+       "metric": "gmsh minSJ (minimum scaled Jacobian over the element)",
+       "element_count": 814,
+       "min_scaled_jacobian": 0.9999999999998508,
+       "inverted_element_count": 0,
+       "straightened_element_count": 0
+      }
+     },
+     "solve_status": "success",
+     "status": "infeasible",
+     "reason": "max_displacement 0.831706 > limit 0.58",
+     "objective_value": 0.03780000000000001,
+     "rank": 4
+    }
+   ],
+   "variant_count": 4,
+   "feasible_count": 3,
+   "unreliable_mesh_count": 0,
+   "recommended": null,
+   "recommendation_reason": "Load sensitivity: no_margin. See load_margin.",
+   "safe_to_apply": false,
+   "credibility": {
+    "tier": "executed_solver_result",
+    "rank": 4,
+    "label": "Executed-solver result",
+    "evidence_basis": "result from an executed FEA solver run",
+    "production_ready": false,
+    "tier_order": [
+     "critique_finding",
+     "surrogate_prediction",
+     "proxy_assembly_result",
+     "executed_solver_result"
+    ],
+    "signals": {
+     "evidence_kind": "solver",
+     "solver_executed": true,
+     "mesh_accuracy_band": "reliable",
+     "mesh_accuracy_judged": true
+    }
+   },
+   "honesty": {
+    "solver_executed_all": true,
+    "baseline_modified": false,
+    "production_ready": false
+   },
+   "status": "ok",
+   "tool": "opt.sizing_sweep",
+   "project_id": "14bdd7b49962",
+   "feature_id": "feat_body_001",
+   "swept_values": [
+    7.0,
+    8.0,
+    9.0,
+    10.0
+   ],
+   "range": null,
+   "boundary_estimate": {
+    "status": "estimated",
+    "value": 7.8971466694271975,
+    "interpolated": true,
+    "solved": false,
+    "governing_constraint": "max_displacement",
+    "limit": 0.58,
+    "fitted_exponent": -2.989027549071986,
+    "bracket": {
+     "feasible_value": 8.0,
+     "infeasible_value": 7.0
+    },
+    "method": "log-log (local power-law) interpolation between the bracketing solved variants",
+    "note": "An interpolation, not a solve: it carries no solver credibility. Solve it (refine_boundary=true) before relying on it; at the boundary there is no margin."
+   },
+   "refinement": null,
+   "warnings": [],
+   "apply_winner_requested": false,
+   "load_margin": {
+    "status": "no_margin",
+    "extra_solves": 1,
+    "load_factor": 1.1,
+    "rotation_deg": 5,
+    "rotation_axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "limits": {
+     "max_displacement": 0.58
+    },
+    "metrics": {
+     "max_von_mises_stress": 49.3151,
+     "max_displacement": 0.611465
+    },
+    "force_balance": {
+     "status": "balanced",
+     "moment_origin_mm": [
+      0.0,
+      0.0028344671201798064,
+      4.084325396825392
+     ],
+     "applied_moment_n_mm": [
+      0.3106054137011365,
+      10957.333251187023,
+      0.027174452482004032
+     ],
+     "reaction_moment_n_mm": [
+      -0.3108943134909533,
+      -10957.327441546378,
+      -0.03884528415467605
+     ],
+     "moment_residual_n_mm": 0.01304008049976865,
+     "moment_tolerance_n_mm": 11.368288733503231,
+     "supports_n": {
+      "BC_001": [
+       -9.586350000000017,
+       -9.99999994255596e-07,
+       109.58164
+      ]
+     },
+     "applied_n": [
+      9.5871317118,
+      0.0,
+      -109.581416898
+     ],
+     "reaction_n": [
+      -9.586350000000017,
+      -9.99999994255596e-07,
+      109.58164
+     ],
+     "residual_n": 0.0008129260978910887,
+     "tolerance_n": 0.1191685486098
+    },
+    "tested_direction": [
+     0.0871557427487126,
+     0.0,
+     -0.9961946980916533
+    ],
+    "violations": [
+     "max_displacement"
+    ],
+    "screening_winner": 8.0
+   },
+   "baseline_modified": false,
+   "next_step": "No value recommended — see recommendation_reason.",
+   "artifact_path": "analysis/sizing_sweep_report.json"
+  }
+ }
+}

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Vacuum gripper · CAD/CAE Copilot</title>
+  <title>CAD/CAE Copilot · Say it, and your agent does the engineering</title>
+  <meta name="description" content="Tell an AI agent what to change. It edits the CAD model, runs the simulation and checks the result. Recorded from real runs.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script defer src="study.js"></script>
@@ -11,58 +12,139 @@
 <body>
 <main>
   <header>
-    <a href="https://github.com/armpro24-blip/cad-cae-copilot">← CAD/CAE Copilot</a>
-    <span>Recorded AI redesign</span>
+    <strong>CAD/CAE Copilot</strong>
+    <a href="https://github.com/armpro24-blip/cad-cae-copilot">Get it on GitHub</a>
   </header>
-  <h1>Vacuum gripper</h1>
-  <p class="result">Two crossed arms cut mass by <strong>42.8%</strong>, beating the 40% target. Under 600&nbsp;N, peak displacement reaches <strong>0.0843 mm</strong>, below the 0.10&nbsp;mm limit.</p>
-  <section aria-label="Interactive gripper study">
-    <div class="views" role="radiogroup" aria-label="View">
-      <label><input type="radio" name="view" value="before">Before</label>
-      <label><input type="radio" name="view" value="after">After</label>
-      <label><input type="radio" name="view" value="compare" checked>Compare</label>
-      <label><input type="radio" name="view" value="loads">Loads</label>
-      <label><input type="radio" name="view" value="field">Displacement</label>
-    </div>
-    <figure aria-live="polite">
-      <div class="stage compare">
-        <img id="blank" src="before.webp" alt="Rectangular aluminium plate drilled for four cups and a central hub.">
-        <img id="arms" src="after.webp" alt="Two diagonal arms connect opposite cup bores through the central hub.">
-        <img id="map" hidden src="field.webp" alt="Displacement rises from zero at the fixed hub to a peak on the outer edge of the near right arm.">
-        <div id="forces" hidden>
-          <span style="left:14%;top:57%">100 N</span>
-          <span style="left:24.3%;top:16.9%">100 N</span>
-          <span style="left:75.7%;top:76.2%">200 N</span>
-          <span style="left:86.1%;top:35.7%">200 N</span>
-          <b>Fixed hub</b>
-        </div>
-        <div id="wipe">
-          <input type="range" min="0" max="100" value="50" aria-label="Reveal original plate from left">
-          <div id="divider" aria-hidden="true"></div>
-        </div>
+  <h1>Say what you need. Your agent does the CAD and the simulation.</h1>
+
+  <section class="talk" id="operations">
+    <h2><b>1</b> One sentence, one change</h2>
+    <div class="pair">
+      <div class="say" role="radiogroup" aria-label="Sentences">
+        <label><input type="radio" name="operation" value="1" checked>Make an L-bracket, 120 × 80 × 80 mm, 8 mm thick, with four 9 mm holes.</label>
+        <label><input type="radio" name="operation" value="2">Make the base 12 mm thick.</label>
+        <label><input type="radio" name="operation" value="3">Open the holes up to 11 mm.</label>
+        <label><input type="radio" name="operation" value="4">Add a rib in the corner.</label>
+        <label><input type="radio" name="operation" value="5">Bolt it down and pull the top edge back with 800 N.</label>
       </div>
-      <div id="scale" hidden>0 <span></span> 0.0843 mm</div>
+      <figure>
+        <div class="picture">
+          <img data-view="1" src="operation-1.webp" width="1600" height="1200" alt="A plain L-bracket with four holes in its base.">
+          <img data-view="2" hidden src="operation-2.webp" width="1600" height="1200" alt="The same bracket. The raised top of the base is blue.">
+          <img data-view="3" hidden src="operation-3.webp" width="1600" height="1200" alt="The same bracket. The four wider holes are blue.">
+          <img data-view="4" hidden src="operation-4.webp" width="1600" height="1200" alt="A blue triangular rib joins the wall and the base.">
+          <img data-view="5" hidden src="operation-5.webp" width="1600" height="1200" alt="Four bolts hold the base. Three arrows pull the top edge of the wall backwards.">
+        </div>
+        <figcaption>
+          <p data-view="1"><strong>New part</strong> <span>7.4 s</span></p>
+          <p hidden data-view="2"><strong>Base 8 → 12 mm</strong> <span>3.3 s</span></p>
+          <p hidden data-view="3"><strong>Holes 9 → 11 mm</strong> <span>3.2 s</span></p>
+          <p hidden data-view="4"><strong>Rib added</strong> <span>4.5 s</span></p>
+          <p hidden data-view="5"><strong>Ready to simulate</strong> <span>0.1 s</span></p>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="talk" id="workflow">
+    <h2><b>2</b> One sentence, the whole job</h2>
+    <p class="bubble">The top may move 0.08 mm at most. Check it, fix it if it fails, and write the report.</p>
+    <div class="steps" role="radiogroup" aria-label="What the agent did">
+      <label><input type="radio" name="step" value="1" checked>Simulate</label>
+      <label><input type="radio" name="step" value="2">Fix</label>
+      <label><input type="radio" name="step" value="3">Check again</label>
+      <label><input type="radio" name="step" value="4">Report</label>
+    </div>
+    <figure class="wide">
+      <div class="picture">
+        <img data-view="1" src="check-first.webp" width="1600" height="1200" alt="The simulated bracket. The wall leans back and its top corners move most.">
+        <img data-view="2" hidden src="fix.webp" width="1600" height="1200" alt="The bracket with a thicker wall. The new front face of the wall is blue.">
+        <img data-view="3" hidden src="check-second.webp" width="1600" height="1200" alt="The simulated bracket with the thicker wall. The top moves less.">
+        <a data-view="4" hidden href="report.html"><img src="report.webp" width="1044" height="998" alt="Part of the engineering report: key results and a stress picture."></a>
+      </div>
       <figcaption>
-        <p hidden data-view="before"><strong>698 g</strong> · The drilled aluminium blank measures 180 × 124 × 12 mm.</p>
-        <p hidden data-view="after"><strong>399 g</strong> · Two 38 mm wide arms connect the four cup mounts to the hub. All five rings retain their full thickness.</p>
-        <p data-view="compare"><strong>Before · 698 g</strong> <span>Drag the divider</span> <strong>After · 399 g</strong></p>
-        <p hidden data-view="loads">All four loads act downward on the bore walls at once. The centre bore is fixed.</p>
-        <p hidden data-view="field">Displacement peaks on the heavily loaded right edge. Colours interpolate fine mesh results on the undeformed part.</p>
+        <div data-view="1"><p class="bad"><strong>0.101 mm</strong> Too much</p><meter-bar style="--value:.1015"></meter-bar><p>Movement is drawn 100 times larger.</p></div>
+        <div hidden data-view="2"><p><strong>Wall 8 → 12 mm</strong></p><p>The agent chose this change because the wall bends most.</p></div>
+        <div hidden data-view="3"><p class="good"><strong>0.068 mm</strong> Within the limit</p><meter-bar style="--value:.0676"></meter-bar><p>Checked twice. A finer mesh gave the same 0.07 mm.</p></div>
+        <div hidden data-view="4"><p><strong>Report ready</strong></p><p>All steps took 2 min 23 s of computing.</p><p><a href="report.html">Open the report</a></p></div>
       </figcaption>
     </figure>
   </section>
+
+  <section id="goals">
+    <h2><b>3</b> One goal, a design you can question</h2>
+    <p class="bubble">Remove 40% of the mass from this gripper plate. Under 600 N it may move 0.10 mm at most.</p>
+    <div class="study" aria-label="Interactive gripper study">
+      <div class="views" role="radiogroup" aria-label="View">
+        <label><input type="radio" name="view" value="before">Before</label>
+        <label><input type="radio" name="view" value="after">After</label>
+        <label><input type="radio" name="view" value="compare" checked>Compare</label>
+        <label><input type="radio" name="view" value="loads">Loads</label>
+        <label><input type="radio" name="view" value="field">Movement</label>
+      </div>
+      <figure aria-live="polite">
+        <div class="stage compare">
+          <img id="blank" src="before.webp" alt="Rectangular aluminium plate drilled for four cups and a central hub.">
+          <img id="arms" src="after.webp" alt="Two diagonal arms connect opposite cup bores through the central hub.">
+          <img id="map" hidden src="field.webp" alt="Displacement rises from zero at the fixed hub to a peak on the outer edge of the near right arm.">
+          <div id="forces" hidden>
+            <span style="left:14%;top:57%">100 N</span>
+            <span style="left:24.3%;top:16.9%">100 N</span>
+            <span style="left:75.7%;top:76.2%">200 N</span>
+            <span style="left:86.1%;top:35.7%">200 N</span>
+            <b>Fixed hub</b>
+          </div>
+          <div id="wipe">
+            <input type="range" min="0" max="100" value="50" aria-label="Reveal original plate from left">
+            <div id="divider" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div id="scale" hidden>0 <span></span> 0.084 mm</div>
+        <figcaption>
+          <p hidden data-view="before"><strong>698 g</strong> The drilled plate, 180 × 124 × 12 mm.</p>
+          <p hidden data-view="after"><strong>399 g</strong> Two arms carry the four cups. The mounting rings keep their full thickness.</p>
+          <p data-view="compare"><strong>698 g</strong> <span>Drag the divider</span> <strong>399 g, 43% less</strong></p>
+          <p hidden data-view="loads">Four loads push down together. The hub in the middle is fixed.</p>
+          <p hidden data-view="field"><strong>0.084 mm</strong> Within the limit, on two meshes.</p>
+        </figcaption>
+      </figure>
+    </div>
+
+    <div class="withdrawn">
+      <h3>It also tells you when not to trust a design</h3>
+      <p class="bubble">Find the lightest beam that moves 0.58 mm at most under 100 N.</p>
+      <div class="views" role="radiogroup" aria-label="Load on the beam">
+        <label><input type="radio" name="load" value="stated" checked>The load you gave</label>
+        <label><input type="radio" name="load" value="varied">10% more, tilted 5°</label>
+      </div>
+      <figure aria-live="polite">
+        <svg viewBox="0 0 640 210" role="img" aria-label="A beam fixed on the left bends down under a load at its right end.">
+          <path d="M60 30V160" class="wall"/>
+          <path d="M60 41h-18M60 63h-18M60 85h-18M60 107h-18M60 129h-18M60 151h-18" class="hatch"/>
+          <path id="beam" d="M60 80C200 80 400 90 540 125V157C400 122 200 112 60 112Z"/>
+          <g id="push"><path d="M540 40V104" class="stem"/><path d="M528 100h24l-12 22z"/></g>
+        </svg>
+        <figcaption>
+          <div data-view="stated"><p class="good"><strong>0.558 mm</strong> Passes. 8 mm is the lightest of the four tried.</p><meter-bar class="beam" style="--value:.558"></meter-bar></div>
+          <div hidden data-view="varied"><p class="bad"><strong>0.611 mm</strong> Fails. Recommendation withdrawn.</p><meter-bar class="beam" style="--value:.6115"></meter-bar></div>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="next">
+    <p><a class="button" href="https://github.com/armpro24-blip/cad-cae-copilot#quick-start">Try it on your own part</a> Your files stay on your computer. Your agent's provider sees what the agent reads.</p>
+  </section>
+
   <details>
-    <summary>CalculiX mesh results</summary>
-    <table>
-      <thead><tr><th>Mesh</th><th>Peak displacement</th></tr></thead>
-      <tbody>
-        <tr><td>4.5 mm</td><td>0.084089 mm</td></tr>
-        <tr><td>3.2 mm</td><td>0.084302 mm</td></tr>
-      </tbody>
-    </table>
-    <p>The finer mesh leaves 0.015698 mm to the limit. The peaks differ by 0.000213 mm. This difference does not bound the simulation error.</p>
+    <summary>How these results were made</summary>
+    <ul>
+      <li>The geometry and numbers come from real runs of the tools and the CalculiX solver. The sentences were written for this page, and Claude chose the tool calls. The times cover the tools, not the agent's thinking.</li>
+      <li><strong>Bracket.</strong> Aluminium 6061-T6, the four hole walls fixed, 800 N spread over the top edge. Only movement was checked here, not strength. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/demo">Inputs, results and script to repeat it</a></li>
+      <li><strong>Gripper.</strong> The hub is assumed rigid. Mount flexibility, strength and fatigue still need review. Two meshes gave 0.0841 and 0.0843 mm, which does not bound the error. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/agent_ab/step_handover/robot_plate">Inputs, results and solved project</a></li>
+      <li><strong>Beam.</strong> 100 × 20 mm aluminium, thickness 7 to 10 mm, fixed at one end. The check tries one changed load, not every direction. The drawing exaggerates the bending. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/demo">Inputs, results and script to repeat it</a></li>
+    </ul>
   </details>
-  <footer>The model assumes a rigid hub. Mount flexibility, strength and fatigue still need review.</footer>
 </main>
 </body>
 </html>
