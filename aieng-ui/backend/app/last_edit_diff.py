@@ -68,7 +68,9 @@ def _bores(faces: dict[str, Any]) -> dict[tuple, dict[str, Any]]:
                 and face.get("sweep_radians", 0) >= math.tau - 1e-6
                 and 0 < face.get("radius", 0) < math.inf
                 and len(face.get("center", [])) == len(face.get("axis", [])) == 3):
-            sites[tuple(face["center"]), tuple(face["axis"])].append(face)
+            # A recut bore can point its axis the other way.
+            axis = tuple(face["axis"])
+            sites[tuple(face["center"]), max(axis, tuple(-v for v in axis))].append(face)
     return {site: group[0] for site, group in sites.items() if len(group) == 1}
 
 

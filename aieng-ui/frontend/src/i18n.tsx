@@ -18,6 +18,7 @@ const workbenchLabels: Record<string, string> = {
   "Export": "导出",
   "Export files": "导出文件",
   "Export failed": "导出失败",
+  "Model (STEP)": "模型 (STEP)",
   "Drawing (PDF)": "工程图 (PDF)",
   "Drawing (DXF)": "工程图 (DXF)",
   "Report (PDF)": "报告 (PDF)",

@@ -87,7 +87,7 @@ signals every `cad.execute_build123d` / `edit_parameter` / `replace_part` /
   source/license; `status: "no_results"` just means proceed without one. If the
   user gives a URL/file, use `cad.set_reference_image` directly.
 - **Reversibility.** Each successful CAD mutation is auto-snapshotted; if an edit
-  goes wrong, `cad.list_snapshots` then `cad.restore_snapshot` rolls back
+  goes wrong, `cad.undo` reverses the latest edit; `cad.list_snapshots` then `cad.restore_snapshot` rolls back
   (approval-gated). Iterate freely rather than over-planning a single build.
 - **Category starters.** For a common shape (flange, plate, bracket, enclosure,
   bushing, aircraft, vehicle, wheel), `cad.plan_build123d_skill` returns a

@@ -2933,6 +2933,18 @@ result = Compound(children=[plate])
     assert set(ids) <= set(diff["changed_face_ids"])
     assert diff["removed_face_count"] == 0
     assert diff["certainty"] == "partial"
+
+    # Filling and recutting a bore can reverse its axis; it is still the same bore.
+    from app.last_edit_diff import compute_last_edit_diff
+
+    reversed_axes = {**after, "entities": [
+        {**e, "axis": [-v for v in e["axis"]]} if e["id"] in ids else e for e in after["entities"]
+    ]}
+    recut = compute_last_edit_diff(
+        before, reversed_axes, tool="cad.execute_build123d", from_revision_id=0, to_revision_id=1,
+    )
+    assert recut["facts"] == diff["facts"]
+
     moved, topology = build(4, 5)
     assert not moved["facts"]
     assert moved["certainty"] == "partial"
@@ -2950,8 +2962,6 @@ result = Compound(children=[plate])
     assert translated["certainty"] == "partial"
 
     # Same solid size, volume, area and center shift, but the holes also moved.
-    from app.last_edit_diff import compute_last_edit_diff
-
     mixed = compute_last_edit_diff(
         after, shifted, tool="cad.execute_build123d", from_revision_id=0, to_revision_id=123,
     )
