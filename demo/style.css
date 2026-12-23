@@ -53,6 +53,12 @@ figcaption .bad, figcaption .good { font-weight: 600 }
 .good, .good strong { color: #1b6e3c }
 .bad strong, .good strong { margin-right: .3em; white-space: nowrap }
 
+/* The workbench */
+.workbench { margin-top: 34px }
+.workbench a { display: block }
+.workbench img { position: static; display: block; height: auto; border-radius: 8px; filter: none }
+.workbench p { margin-top: 12px; color: var(--muted) }
+
 /* A bar with the limit marked on it */
 meter-bar { --limit: .08; --full: .12; --name: "limit 0.08 mm"; position: relative; display: block; height: 12px; margin: 14px 0 34px; background: #dbe4ec }
 meter-bar.beam { --limit: .58; --full: .7; --name: "limit 0.58 mm"; margin-bottom: 26px }

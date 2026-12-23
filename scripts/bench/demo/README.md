@@ -8,6 +8,7 @@ These files hold the inputs and results behind parts 1, 2 and the beam in [demo/
 | [record.py](record.py) | Runs the same calls again: `python scripts/bench/demo/record.py WORK_DIR` |
 | [render.py](render.py) | Redraws the pictures from that run: `python scripts/bench/demo/render.py WORK_DIR` |
 | [report.html](../../../demo/report.html) | The report the bracket job wrote |
+| [workbench.webp](../../../demo/workbench.webp) | A screenshot of the workbench after the bracket job, showing movement. The goal in the text box was typed for the picture and was not run |
 
 `WORK_DIR` must not exist yet. The run needs the CAD extras and CalculiX and took under four minutes. Drawing also needs PyVista.
 
