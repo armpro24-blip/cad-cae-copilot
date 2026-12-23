@@ -1139,6 +1139,13 @@ def _preload_native_runtime() -> None:
 
     Set AIENG_MCP_PRELOAD_NATIVE=0 to skip (faster startup when the server is
     only ever used against a live backend that does the real work).
+
+    numpy and scipy each bundle an OpenBLAS that reserves memory per CPU thread
+    when it loads: 1.5 GB of commit per server on 24 threads, and every agent
+    session starts a server. Four threads cut that by two thirds without slowing
+    topology optimization. The cap is lifted again after loading so solver and
+    CAD subprocesses do not inherit it. An OPENBLAS_NUM_THREADS set by the
+    operator wins.
     """
     raw = os.environ.get("AIENG_MCP_PRELOAD_NATIVE", "1").strip()
     if raw.lower() in {"0", "false", "no"}:
@@ -1148,12 +1155,19 @@ def _preload_native_runtime() -> None:
     modules = default_modules if raw.lower() in {"1", "true", "yes", ""} else tuple(
         m.strip() for m in raw.split(",") if m.strip()
     )
-    for module_name in modules:
-        try:
-            __import__(module_name)
-            logger.info("preloaded %s", module_name)
-        except Exception as exc:  # noqa: BLE001 - optional deps degrade honestly
-            logger.info("preload of %s skipped: %s", module_name, exc)
+    cap_blas = "OPENBLAS_NUM_THREADS" not in os.environ
+    if cap_blas:
+        os.environ["OPENBLAS_NUM_THREADS"] = "4"
+    try:
+        for module_name in modules:
+            try:
+                __import__(module_name)
+                logger.info("preloaded %s", module_name)
+            except Exception as exc:  # noqa: BLE001 - optional deps degrade honestly
+                logger.info("preload of %s skipped: %s", module_name, exc)
+    finally:
+        if cap_blas:
+            del os.environ["OPENBLAS_NUM_THREADS"]
 
 
 def _reserve_stdout_for_protocol() -> None:
