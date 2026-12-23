@@ -137,7 +137,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Read-only: return the project's accumulated build123d source code plus a "
             "state summary {source, named_parts, has_base}. Call this before cad.execute_build123d "
             "to decide replace vs append, see which named parts already exist, and avoid "
-            "re-adding prior logic. has_base=true means append mode is available."
+            "re-adding prior logic. has_base=true means append mode is available, also for an imported STEP."
         ),
     )
 

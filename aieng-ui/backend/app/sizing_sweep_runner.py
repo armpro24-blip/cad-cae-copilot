@@ -445,6 +445,7 @@ def make_default_evaluate_value(
                 built = _cg._execute_build123d_cached(
                     settings, modified_source, mode="replace",
                     model_kind=contract.get("model_kind", "auto"), timeout=timeout,
+                    **_cg.imported_step_input(tmp_pkg, modified_source),
                 )
             except Exception as exc:  # noqa: BLE001  (DesignRuleViolation, build errors)
                 error = f"build failed: {type(exc).__name__}: {exc}"

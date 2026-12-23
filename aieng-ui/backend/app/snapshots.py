@@ -224,7 +224,10 @@ def _snapshot_cad_members(archive: zipfile.ZipFile) -> dict[str, bytes]:
     # must not silently fall back to that older STEP pair.
     generated = "geometry/generated.step" in members or "geometry/source.py" in members
     if generated:
-        members.difference_update({"geometry/source.step", "geometry/normalized.step", "graph/aag.json"})
+        members.difference_update({"geometry/normalized.step", "graph/aag.json"})
+        # An edited import still builds on the STEP it came from.
+        if "geometry/source.py" not in members or b"imported_step(" not in archive.read("geometry/source.py"):
+            members.discard("geometry/source.step")
     else:
         members.discard("geometry/shape_ir.json")
     changes = {name: archive.read(name) for name in members}
