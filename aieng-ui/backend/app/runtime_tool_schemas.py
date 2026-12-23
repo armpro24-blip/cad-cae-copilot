@@ -1078,11 +1078,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "enum": ["replace", "append"],
                 "description": (
                     "replace (default): the script defines the whole model. "
-                    "append: the previously-stored script runs first and its model is "
-                    "exposed as `previous_result`; your code then adds to it and must "
-                    "still reassign `result` (e.g. "
-                    "`result = Compound(children=[previous_result, new_part])`). "
-                    "Append requires an existing model — run once with replace first."
+                    "append: requires cad.get_source has_base=true. The existing model "
+                    "(including an imported STEP) is available as `previous_result`. "
+                    "Assign the edited model to `result`, e.g. `result = previous_result - cutter` "
+                    "or `result = Compound(children=[previous_result, new_part])`. "
+                    "Do not replace an imported base first."
                 ),
             },
             "write_files": {

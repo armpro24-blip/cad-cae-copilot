@@ -353,7 +353,10 @@ Pointer ergonomics:
   as unavailable instead of guessing a nearby face.
 
 CAD discipline:
-- Prefer cad.get_source before edits.
+- Check cad.get_source before edits. Imported STEP with has_base=true supports
+  mode='append' on previous_result even without editable parameters or Shape IR.
+- Measure a cad.export_step path in cad.validate_subpart: import_step, print
+  measurements, leave result unassigned. Do not re-import into the working project.
 - Use cad.execute_build123d for create/add/remove geometry; declare dimensions
   as UPPER_SNAKE_CASE constants, set .label and .color on parts, bind final
   geometry to result, and omit exports.
@@ -419,12 +422,13 @@ def _register_mcp_first_prompts_and_resources(mcp: FastMCP) -> None:
     def aieng_cad_build_workflow() -> str:
         return (
             "CAD workflow: call aieng.agent_context, then cad.get_source. For "
-            "new or additive geometry call cad.execute_build123d with build123d "
+            "new geometry or geometric edits call cad.execute_build123d with build123d "
             "code that binds result, sets .label/.color, uses UPPER_SNAKE_CASE "
             "dimension constants, and omits exports. Use mode='append' only "
-            "when cad.get_source reports has_base. Inspect the 4-view thumbnail, "
+            "when cad.get_source reports has_base, including edits to imported STEP "
+            "via previous_result. Inspect the 4-view thumbnail, "
             "geometry_report, named_parts, parts_added, symmetry, and gaps. For "
-            "pure dimension changes prefer cad.edit_parameter and check "
+            "listed dimension changes prefer cad.edit_parameter and check "
             "regression_diff. For engineering parts, run cad.critique before "
             "claiming manufacturability."
         )

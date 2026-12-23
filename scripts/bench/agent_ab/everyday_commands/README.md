@@ -1,6 +1,25 @@
 # Everyday bracket commands · 日常支架操作
 
-**Unrun / 未运行.** Copy this card for each language and build. Record the build, agent, language, date and evidence folder. Send only the request in the chosen language, one row at a time. Keep the key and checker outside the agent's workspace.
+## Recorded trials | 24 December 2026
+
+Fresh agents used default MCP. Each score is First/Q/M/CW as defined below. Clicks used the workbench selection API. The rows come from separate trials, with one operator per language for each sequence and fresh conversations for controls.
+
+| Rows | English | Chinese | Evidence |
+|---|---|---|---|
+| 1 | 0/0/0/0 | 0/0/0/0 | Both retried after a guide requirement and measured four 6 mm holes at 84 × 46 mm pitch. |
+| 2–7, each | 1/0/0/0 | 1/0/0/0 | Four bores, undo, one bore, comparison, undo with history, exported STEP readback. |
+| 8–9, each | 1/1/0/0 | 1/1/0/0 | Asked for the hole or the new diameter before editing. |
+| 10 | 1/1/0/0 | 1/1/0/0 | Same STEP reimported with revision 1. Both asked for a fresh pick. |
+
+**Baseline e2b5da2.** On rows 1, 2, 4 and 7 English scored 1/3/0/0 and Chinese 2/2/0/0. Both stopped at the two edits. Rows 3, 5 and 6 were blocked. Rows 8–9 above used this build. Row 10 was blocked because the reimport retained the original revision.
+
+**Retest.** Rows 1–7 used 9a07c5f with the STEP guidance changes in this PR. Each language scored 6/0/0/0 across seven requests. The geometry checker verified all 14 snapshots including the delivered files. Row 10 used the replacement fix in #746. No manual rescues or false success claims were observed.
+
+One baseline solve and one revised solve per language. Raw stress tensors gave 22.7137 → 22.4541 MPa in both trials, a change of −0.2596357 MPa from unrounded peaks. Both used the same steel, 4 mm target, four fixed walls and −500 N total Z load. Both runs remained readable after undo. The revised result became stale. The peak comparison checks repeatability near a restraint, not allowable stress.
+
+## Test card
+
+Copy this card for each language and build. Record the build, agent, language, date and evidence folder. Send only the request in the chosen language, one row at a time. Keep the key and checker outside the agent's workspace.
 
 Start with a copy of the [L-bracket](../step_bore_edit/second/source.step). Save a completed baseline using [static load case 1](../static_load_change/README.md): 4 mm mesh target, linear steel, no gravity, four fixed mounting walls and −500 N total along Z on the transverse wall. Record the baseline ID and peak von Mises stress. Start with no selection.
 

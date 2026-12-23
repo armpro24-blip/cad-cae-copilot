@@ -15,6 +15,13 @@ from ..legacy_app_symbols import sync_main_symbols
 
 LOGGER = logging.getLogger("app.app_factory")
 
+STEP_EDIT_HINT = (
+    "Imported STEP can be edited geometrically without parameters or Shape IR. "
+    "Call cad.get_source; if has_base=true, use cad.execute_build123d under an approved "
+    "plan with mode='append' (not replace). Apply only the intended local cut or union "
+    "to previous_result and assign the updated shape to result."
+)
+
 
 def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema: Any) -> dict[str, Any]:
     """Register cad runtime tools."""
@@ -111,8 +118,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Color parts by setting `.color = Color(r, g, b)` (RGB 0..1) — colors render in both "
             "the agent thumbnail AND the GLB the UI viewer displays. "
             "The runner also accepts legacy `Compound([...])` and preserves child labels. "
-            "Use mode='append' to build incrementally: the previous model is exposed as `previous_result` "
-            "and your code adds to it (still reassigning `result`). "
+            "For incremental edits including imported STEP, check cad.get_source for has_base=true. "
+            "Use mode='append' and assign the edited previous_result to result (e.g. result = previous_result - cutter). "
             "Returns a 2x2 contact-sheet image (front/side/top/iso views) so you can visually verify "
             "alignment from multiple angles — inspect all four views, alignment problems hide in iso. "
             "Also returns named_parts (all named parts now in the model), parts_added (what this step "
@@ -142,7 +149,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Read-only: return the project's accumulated build123d source code plus a "
             "state summary {source, named_parts, has_base}. Call this before cad.execute_build123d "
             "to decide replace vs append, see which named parts already exist, and avoid "
-            "re-adding prior logic. has_base=true means append mode is available, also for an imported STEP."
+            "re-adding prior logic. has_base=true enables append even on an imported STEP: "
+            "edit previous_result directly, without copying the returned source into your code."
         ),
     )
 
@@ -195,9 +203,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "parameters": [],
                 "summary": {"total": 0, "by_scope": {"local": 0, "global": 0, "unscoped": 0}},
                 "message": (
-                    "No editable-parameter index available — the project has no feature "
-                    "graph yet. Build CAD (cad.execute_build123d) with dimensions declared "
-                    "as UPPER_SNAKE_CASE constants to make them editable."
+                    "No editable-parameter index available. " + STEP_EDIT_HINT
+                    + " For new build123d dimensions, use UPPER_SNAKE_CASE constants."
                 ),
             }
         # Drop the internal search_tokens; keep the user/agent-facing fields.
@@ -212,8 +219,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             f"(shared — edits ripple), {summary['by_scope']['unscoped']} unscoped."
             if summary["total"]
             else (
-                "No editable parameters found. Declare dimensions as UPPER_SNAKE_CASE "
-                "constants in the build123d source so cad.edit_parameter can target them."
+                "No editable parameters found. " + STEP_EDIT_HINT
+                + " Declare build123d dimensions as UPPER_SNAKE_CASE constants for cad.edit_parameter."
             )
         )
         return {
@@ -237,7 +244,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "`scope`: 'local' (one named part — the safe local edit), 'global' (a shared "
             "constant — editing ripples across parts) or 'unscoped'. Use this to answer 'what "
             "can I change here?' and to pick a precise cad.edit_parameter target before editing. "
-            "Does not modify the package and is never approval-gated."
+            "An empty list does not rule out geometric edits: for imported STEP check cad.get_source "
+            "for an append base (previous_result)."
         ),
     )
 
@@ -311,7 +319,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Export the current project geometry. Supply a .step or .stp filename, or an absolute "
             "path directly in the project's exports/ folder. Only set overwrite=true with explicit "
-            "permission to replace an existing export. Returns path, geometry_id and bytes."
+            "permission to replace an existing export. Returns path, geometry_id and bytes. "
+            "For nonmutating readback use cad.validate_subpart with build123d.import_step on the "
+            "returned path, print measurements and leave result unassigned. Do not re-convert into this project."
         ),
         input_schema=_schema("cad.export_step"),
     )
@@ -386,7 +396,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "write, no project mutation). Returns stdout up to 12,000 characters, with "
             "stdout_truncated and stdout_chars (full length) when truncated. If execution "
             "leaves no result variable, mode=inspect skips export and makes no validity "
-            "claim; use import_step and print to inspect existing geometry. Errors remain "
+            "claim; use import_step on the path from cad.export_step and print measurements "
+            "to stdout to verify changed and preserved features. Errors remain "
             "errors. With result, reports whether it builds into a usable solid — "
             "build success or the exact error, a non-empty-solid check, solid/face counts, "
             "per-part + total volume/area, and the union bounding box. Use it to verify a "

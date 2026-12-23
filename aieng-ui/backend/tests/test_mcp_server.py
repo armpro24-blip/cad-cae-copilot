@@ -91,6 +91,61 @@ def test_mcp_server_registers_runtime_tools(mcp_server) -> None:
     assert _mcp_name("postprocess.generate_computed_metrics") in tools
 
 
+def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> None:
+    import asyncio
+    from pathlib import Path
+    from app import mcp_server as ms
+
+    cad = pytest.importorskip("build123d")
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    server = _build_mcp_server()
+    tools = _tool_dict(server)
+    assert "cad.validate_subpart" in tools["cad_export_step"].description
+    assert "imported STEP" in tools["cad_execute_build123d"].parameters["properties"]["mode"]["description"]
+
+    def call(tool, **args):
+        response = asyncio.run(server.call_tool(tool, args))
+        return json.loads(_tool_text(response))
+
+    _read_guide(server, "full")
+    source = tmp_path / "source.step"
+    holes = [cad.Pos(x, 0, 0) * cad.Cylinder(2, 12) for x in (-10, 10)]
+    cad.export_step(cad.Box(40, 20, 10) - holes, str(source))
+    original = source.read_bytes()
+    pid = call("aieng_create_project", name="Imported")["id"]
+    project = {"project_id": pid}
+    converted = call("aieng_convert", **project, sourcePath=str(source))
+    assert converted["status"] == "completed", converted
+    listing = call("cad_list_editable_parameters", **project)
+    assert listing["parameters"] == []
+    patch = call("aieng_apply_shape_ir_patch", **project, patch={"operations": []}, dry_run=True)
+    assert patch["code"] == "not_shape_ir", patch
+    for reply in (listing, patch):
+        for token in ("cad.get_source", "has_base", "cad.execute_build123d", "append", "previous_result"):
+            assert token in reply["message"]
+    assert call("cad_get_source", **project)["has_base"] is True
+    plan = call("cad_confirm_modeling_plan", **project, summary="Enlarge one opening",
+                steps=["Cut at positive X", "Export and check both openings"])
+    assert plan["plan_confirmed"]
+    edited = call("cad_execute_build123d", **project, mode="append", thumbnail=False,
+                  code="result = previous_result - Pos(10, 0, 0) * Cylinder(3, 12)")
+    assert edited["status"] == "ok", edited
+    exported = call("cad_export_step", **project, output_path="edited.step")
+    package = Path(converted["out_path"])
+    before = package.read_bytes()
+    measured = call("cad_validate_subpart", code=(
+        "from build123d import import_step, GeomType\n"
+        f"part = import_step({exported['path']!r})\n"
+        "print(sorted((round(f.axis_of_rotation.position.X, 3), round(f.radius, 3)) "
+        "for f in part.faces().filter_by(GeomType.CYLINDER)))"
+    ))
+    assert measured["mode"] == "inspect", measured
+    assert measured["stdout"].strip() == "[(-10.0, 2.0), (10.0, 3.0)]"
+    assert package.read_bytes() == before
+    assert source.read_bytes() == original
+
+
 def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental) -> None:
     tools = _tool_dict(mcp_server_with_experimental)
     for name in TOOL_SCHEMAS.keys():

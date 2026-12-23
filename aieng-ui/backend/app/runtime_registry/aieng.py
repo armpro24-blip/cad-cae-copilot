@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
+from .cad import STEP_EDIT_HINT
 
 LOGGER = logging.getLogger("app.app_factory")
 
@@ -1234,7 +1235,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             with _zipfile.ZipFile(pkg, "r") as zf:
                 if "geometry/shape_ir.json" not in zf.namelist():
                     return {"status": "error", "code": "not_shape_ir",
-                            "message": "project has no geometry/shape_ir.json"}
+                            "message": "project has no geometry/shape_ir.json. " + STEP_EDIT_HINT}
                 payload = json.loads(zf.read("geometry/shape_ir.json").decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "code": "read_failed", "message": f"{type(exc).__name__}: {exc}"}
@@ -1322,7 +1323,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "(set_parameter / move_control_point / add_node / remove_node / replace_node / "
             "connect / disconnect / change_representation_backend). Atomic + validated: invalid "
             "patches are rejected without overwriting. On success the package is recompiled through "
-            "runtime routing and verification/object-registry are refreshed. Use dry_run to preview."
+            "runtime routing and verification/object-registry are refreshed. Use dry_run to preview. "
+            "For imported STEP without Shape IR, use cad.get_source to check for an append base instead."
         ),
         input_schema=_schema("aieng.apply_shape_ir_patch"),
         requires_approval=True,
@@ -1539,7 +1541,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Convert a CAD/Shape source file (.step/.stp/.FCStd/.shape.json/.shape_ir.json) "
             "to a .aieng package. Shape IR sources also generate build123d source.py and, "
             "by default, execute it to publish STEP/STL/GLB viewer artifacts. "
-            "Automatically updates project aieng_file on success."
+            "Automatically updates project aieng_file on success. For imported STEP edits check "
+            "cad.get_source for has_base; for measurement only use cad.validate_subpart instead."
         ),
         input_schema=_schema("aieng.convert"),
     )
