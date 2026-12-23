@@ -1137,6 +1137,19 @@ def _aieng_seat(part, radius, normal, seat_radius):
     return axis.position + n * (planes[0].center() - axis.position).dot(n), n
 
 
+_aieng_mates = []
+
+
+def _aieng_brep_signature(part):
+    # Copy to ignore ownership flags changed by insertion into a Compound.
+    import hashlib, io
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from OCP.BinTools import BinTools
+    stream = io.BytesIO()
+    BinTools.Write_s(BRepBuilderAPI_Copy(part.wrapped).Shape(), stream)
+    return hashlib.sha256(stream.getvalue()).hexdigest()
+
+
 def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
                           moving_normal=(0, 0, -1), fixed_normal=(0, 0, 1),
                           moving_seat_radius=None, fixed_seat_radius=None):
@@ -1145,7 +1158,17 @@ def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
     dst, dst_n = _aieng_seat(fixed, fixed_radius, fixed_normal, fixed_seat_radius)
     source = Plane(origin=src, z_dir=src_n).location
     target = Plane(origin=dst, z_dir=-dst_n).location
-    return moving.moved(target * source.inverse())
+    placed = moving.moved(target * source.inverse())
+    try:
+        import hashlib
+        inputs = (_aieng_brep_signature(moving), moving_radius, fixed_radius,
+                  moving_seat_radius, fixed_seat_radius, tuple(src_n), tuple(dst_n))
+        signature = hashlib.sha256(repr(inputs).encode()).hexdigest()
+        _aieng_mates.append((placed, fixed, _aieng_brep_signature(placed),
+                             _aieng_brep_signature(fixed), signature, list(dst)))
+    except Exception:
+        pass  # Optional diff evidence must not prevent a valid placement.
+    return placed
 
 
 def stack_on(part, ref, gap=0.0, center=True, label=None, color=None):
@@ -1584,6 +1607,24 @@ def _collect_parts(shape, include_assemblies=False):
     return out
 
 
+def _aieng_verified_mates(shape):
+    evidence = {}
+    if not _aieng_mates:
+        return evidence
+    leaves = {id(part): name for name, part, assembly in _collect_parts(shape, True)
+              if name and not assembly}
+    for placed, fixed, placed_sig, fixed_sig, signature, seat in _aieng_mates:
+        if id(placed) not in leaves or id(fixed) not in leaves:
+            continue
+        try:
+            if (_aieng_brep_signature(placed) == placed_sig
+                    and _aieng_brep_signature(fixed) == fixed_sig):
+                evidence[id(placed)] = {"fixed": leaves[id(fixed)], "inputs": signature, "seat": seat}
+        except Exception:
+            continue  # No credit for unverifiable final geometry.
+    return evidence
+
+
 def _extract_topology(shape):
     entities = []
     face_counter = 0
@@ -1610,6 +1651,8 @@ def _extract_topology(shape):
             body["standard_part_metadata"] = dict(standard_part)
         if is_assembly:
             body["assembly"] = True
+        elif id(part) in _aieng_mate_evidence:
+            body["mate_concentric_flush"] = _aieng_mate_evidence[id(part)]
         entities.append(body)
         if is_assembly:
             continue
@@ -1675,6 +1718,7 @@ def _export(kind, obj, path, **kwargs):
     return fn(obj, str(path), **kwargs)
 
 
+_aieng_mate_evidence = _aieng_verified_mates(result)
 _export("step", result, out_step)
 
 # Per-body STL export — concatenate into the combined STL while recording each
@@ -3884,12 +3928,57 @@ def _face_layout_changed(
     return False
 
 
+def _mate_links(topology: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Keep only unambiguous named leaves, including potential drivers."""
+    links = {}
+    seen = set()
+    for body in topology.get("entities", []):
+        if body.get("type") != "solid":
+            continue
+        name = body.get("name") or body.get("id")
+        if name in seen:
+            links.pop(name, None)
+        elif body.get("name") and not body.get("assembly"):
+            mate = body.get("mate_concentric_flush")
+            links[name] = mate if isinstance(mate, dict) else {}
+        seen.add(name)
+    return links
+
+
+def _verified_follow(old: dict, new: dict, a: dict, b: dict) -> bool:
+    signature = old.get("inputs")
+    if not isinstance(signature, str) or not re.fullmatch("[0-9a-f]{64}", signature):
+        return False
+    if new.get("inputs") != signature or old.get("fixed") != new.get("fixed"):
+        return False
+    seats = old.get("seat"), new.get("seat")
+    for seat in seats:
+        if not isinstance(seat, list) or len(seat) != 3 or not all(
+            isinstance(v, (int, float)) and math.isfinite(v) for v in seat
+        ):
+            return False
+    delta = [y - x for x, y in zip(*seats)]
+    if not all(a[k] is not None and a[k] == b[k] for k in ("area", "volume")):
+        return False
+    if not a["face_boxes"] or len(a["face_boxes"]) != len(b["face_boxes"]):
+        return False
+    # Cross-check the evidence against the saved topology, rounded to four
+    # decimal places. A changed face order is conservatively unverified.
+    return max(map(abs, delta)) > 1e-4 and all(
+        abs(y - x - d) <= 0.00011
+        for left, right in zip([a["bbox"], *a["face_boxes"]], [b["bbox"], *b["face_boxes"]])
+        for x, y, d in zip(left, right, delta * 2)
+    )
+
+
 def _diff_topology(
     before: dict[str, Any],
     after: dict[str, Any],
     expected_parts: set[str] | None = None,
     eps_mm: float = 0.05,
     rel_eps_pct: float = 0.5,
+    *,
+    parameter_edit: bool = False,
 ) -> dict[str, Any]:
     """Diff two topology maps by named part.
 
@@ -3904,7 +3993,8 @@ def _diff_topology(
     ``expected_parts`` is the set of part names the caller intended to affect
     (e.g. the edited feature's part, or all parts for a global constant). Any
     changed part NOT in that set is flagged as `collateral` — a likely
-    regression. When ``expected_parts`` is None, no collateral judgment is made.
+    regression. Parameter edits also allow verified translations following
+    changed expected parts. With no expected set, no collateral judgment is made.
     """
     a = _solids_by_name(before)
     b = _solids_by_name(after)
@@ -3966,6 +4056,21 @@ def _diff_topology(
         if expected_parts is not None:
             rec["expected"] = name in expected_parts
         changed.append(rec)
+
+    if parameter_edit and expected_parts and changed:
+        old, new = _mate_links(before), _mate_links(after)
+        pending = {c["part"]: c for c in changed if c["part"] in old and c["part"] in new}
+        drivers = expected_parts.intersection(pending)
+        while drivers:
+            followers = set()
+            for name, record in pending.items():
+                fixed = old[name].get("fixed")
+                if record["expected"] or not isinstance(fixed, str) or fixed not in drivers:
+                    continue
+                if _verified_follow(old[name], new[name], a[name], b[name]):
+                    record["expected"] = True
+                    followers.add(name)
+            drivers = followers
 
     collateral = (
         [c["part"] for c in changed if c.get("expected") is False]
@@ -5904,57 +6009,15 @@ def _assembly_feedback(
     }}
 
 
-def diagnose(
-    settings: Any, project_id: str, inp: dict[str, Any] | None = None,
-    *, expected_step: bytes | None = None,
-) -> dict[str, Any]:
-    """Read-only diagnostic snapshot + repair verdict for a build (#293, #296).
-
-    Composes the verification signals (design_review = critique + symmetry +
-    fidelity + fix targets; structural geometry checks including exact B-Rep
-    interference; the CAD brief's validation_targets) into ONE snapshot,
-    classifies the build's risk triggers, and returns a ``ready`` /
-    ``needs_repair`` verdict + prioritized repair actions. The repair-loop
-    contract: for a high-risk build, fix every blocking issue and re-diagnose
-    until ``ready`` before presenting. Mutates nothing.
-    """
+def _assembly_checks(
+    project_id: str, topo: dict[str, Any], fg: dict[str, Any], step_bytes: bytes | None,
+    brief_targets: list[dict[str, Any]], max_pairs: int | str, inp: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     from aieng.converters.geometry_targets import validate_geometry_targets
     from .brep_geometry_checks import run_brep_checks
 
-    inp = inp or {}
-    dr = design_review(settings, project_id, {"response_detail": "full"})
-    if dr.get("status") != "ok":
-        return dr
-
-    pkg, err = _resolve_package_for_assembly(settings, project_id)
-    if err is not None:
-        return err
-    topo: dict[str, Any] = {}
-    fg: dict[str, Any] = {}
-    members: set[str] = set()
-    step_bytes: bytes | None = None
-    try:
-        with zipfile.ZipFile(pkg, "r") as zf:
-            members = set(zf.namelist())
-            if "geometry/topology_map.json" in members:
-                topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
-            if "graph/feature_graph.json" in members:
-                fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
-            if "geometry/generated.step" in members:
-                step_bytes = zf.read("geometry/generated.step")
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
-
     solids = [e for e in topo.get("entities", []) if isinstance(e, dict) and e.get("type") == "solid"]
     part_count = len(solids)
-
-    if expected_step is not None and step_bytes != expected_step:
-        return {"status": "error", "code": "assembly_changed"}
-
-    brief = load_cad_brief(settings, project_id)
-    brief_targets = (brief or {}).get("validation_targets")
-    if not isinstance(brief_targets, list):
-        brief_targets = []
     explicit_results = None
 
     # Run exact B-Rep interference checks for multi-part models (#296).
@@ -5965,13 +6028,6 @@ def diagnose(
     if part_count >= 2:
         leaf_count = sum(s.get("assembly") is not True for s in solids)
         total_pairs = leaf_count * (leaf_count - 1) // 2
-        max_pairs = "auto"
-        if "max_brep_interference_pairs" in inp:
-            try:
-                max_pairs = max(0, int(inp["max_brep_interference_pairs"]))
-            except (TypeError, ValueError, OverflowError):
-                max_pairs = 10
-
         filtered = unchecked = reused = 0
         if total_pairs and step_bytes is not None:
             try:
@@ -6030,6 +6086,86 @@ def diagnose(
         t["detail"] for t in struct["targets"]
         if t["kind"] == "no_interference" and t["status"] == "fail"
     ]
+
+    snapshot: dict[str, Any] = {}
+    if brep_honesty:
+        snapshot["brep_honesty"] = brep_honesty
+    if brep_pair_coverage:
+        snapshot["brep_pair_coverage"] = brep_pair_coverage
+        if total_pairs:
+            snapshot["interference"] = {
+                "status": "collision" if collisions else "incomplete" if brep_honesty else "no_interference",
+                "complete": not brep_honesty,
+                "collision_count": len(collisions),
+                "examples": collisions[:3],
+            }
+    return snapshot, struct, explicit_results
+
+
+def diagnose(
+    settings: Any, project_id: str, inp: dict[str, Any] | None = None,
+    *, expected_step: bytes | None = None,
+) -> dict[str, Any]:
+    """Read-only diagnostic snapshot + repair verdict for a build (#293, #296).
+
+    Composes the verification signals (design_review = critique + symmetry +
+    fidelity + fix targets; structural geometry checks including exact B-Rep
+    interference; the CAD brief's validation_targets) into ONE snapshot,
+    classifies the build's risk triggers, and returns a ``ready`` /
+    ``needs_repair`` verdict + prioritized repair actions. The repair-loop
+    contract: for a high-risk build, fix every blocking issue and re-diagnose
+    until ``ready`` before presenting. Mutates nothing.
+    """
+    from aieng.converters.geometry_targets import validate_geometry_targets
+
+    inp = inp or {}
+    # Defer the sweep to combine it with the brief's targets and diagnosis budget.
+    dr = design_review(settings, project_id, {"response_detail": "full"}, None)
+    if dr.get("status") != "ok":
+        return dr
+
+    pkg, err = _resolve_package_for_assembly(settings, project_id)
+    if err is not None:
+        return err
+    topo: dict[str, Any] = {}
+    fg: dict[str, Any] = {}
+    members: set[str] = set()
+    step_bytes: bytes | None = None
+    try:
+        with zipfile.ZipFile(pkg, "r") as zf:
+            members = set(zf.namelist())
+            if "geometry/topology_map.json" in members:
+                topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
+            if "graph/feature_graph.json" in members:
+                fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
+            if "geometry/generated.step" in members:
+                step_bytes = zf.read("geometry/generated.step")
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
+
+    solids = [e for e in topo.get("entities", []) if isinstance(e, dict) and e.get("type") == "solid"]
+    part_count = len(solids)
+
+    if expected_step is not None and step_bytes != expected_step:
+        return {"status": "error", "code": "assembly_changed"}
+
+    brief = load_cad_brief(settings, project_id)
+    brief_targets = (brief or {}).get("validation_targets")
+    if not isinstance(brief_targets, list):
+        brief_targets = []
+    max_pairs = "auto"
+    if "max_brep_interference_pairs" in inp:
+        try:
+            max_pairs = max(0, int(inp["max_brep_interference_pairs"]))
+        except (TypeError, ValueError, OverflowError):
+            max_pairs = 10
+
+    evidence, struct, explicit_results = _assembly_checks(
+        project_id, topo, fg, step_bytes, brief_targets, max_pairs, inp,
+    )
+    brep_honesty = evidence.get("brep_honesty")
+    brep_pair_coverage = evidence.get("brep_pair_coverage")
+    collisions = evidence.get("interference", {}).get("examples", [])
 
     tv = None
     brief_results = []
@@ -6157,18 +6293,9 @@ def diagnose(
         "brief_targets": (tv.get("summary") if isinstance(tv, dict) else None),
         "reference_image": has_ref,
     }
-    if brep_honesty:
-        snapshot["brep_honesty"] = brep_honesty
-    if brep_pair_coverage:
-        snapshot["brep_pair_coverage"] = brep_pair_coverage
-        if total_pairs:
-            snapshot["interference"] = {
-                "status": "collision" if collisions else "incomplete" if brep_honesty else "no_interference",
-                "complete": not brep_honesty,
-                "collision_count": len(collisions),
-                "examples": collisions[:3],
-            }
-            snapshot["bbox_advisory"] = dr["summary"].get("spatial_summary") or {}
+    snapshot.update(evidence)
+    if "interference" in evidence:
+        snapshot["bbox_advisory"] = dr["summary"].get("spatial_summary") or {}
 
     return {
         "status": "ok",
@@ -9356,6 +9483,7 @@ def design_review(
     settings: Any,
     project_id: str,
     payload: dict[str, Any],
+    _pair_limit: int | str | None = "auto",
 ) -> dict[str, Any]:
     """Read-only self-review: critique + structural checks + concrete fix targets.
 
@@ -9364,7 +9492,7 @@ def design_review(
     only fixing what the user explicitly points out. It:
 
       1. runs ``critique`` (manufacturing rules, floating components, ...),
-      2. adds the symmetry checks critique lacks (from ``geometry_report``),
+      2. adds symmetry checks and resolves box warnings with complete STEP evidence,
       3. binds each fixable finding to the concrete ``cad.edit_parameter``
          target the agent would edit (featureId / parameterName / range).
 
@@ -9379,6 +9507,9 @@ def design_review(
     from .project_io import get_project, resolve_project_path
 
     detail = _normalize_response_detail(payload.get("response_detail"))
+    evidence: dict[str, Any] = {}
+    step: bytes | None = None
+    check_assembly = False
 
     crit = critique(settings, project_id, payload)
     if crit.get("status") != "ok":
@@ -9397,6 +9528,12 @@ def design_review(
                 if "geometry/topology_map.json" in names:
                     topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
                     geometry_report = _compute_geometry_report(topo)
+                    check_assembly = _pair_limit is not None and sum(
+                        e.get("type") == "solid" and e.get("assembly") is not True
+                        for e in topo.get("entities", []) if isinstance(e, dict)
+                    ) >= 2
+                    if check_assembly and "geometry/generated.step" in names:
+                        step = zf.read("geometry/generated.step")
                 if "graph/feature_graph.json" in names:
                     from .agent_autopilot.parameter_binding import build_parameter_index
 
@@ -9411,22 +9548,53 @@ def design_review(
                         source_code = None
                     parameter_index = build_parameter_index(feature_graph, source_code)
     except Exception:
-        # Critique already succeeded; degrade to critique-only findings rather
-        # than fail the whole review on a structural-signal read error.
-        geometry_report = {}
+        # Preserve any structural signals already loaded.
+        pass
+
+    if check_assembly and _pair_limit is not None:
+        try:
+            evidence, _, _ = _assembly_checks(project_id, topo, feature_graph or {}, step, [], _pair_limit, {})
+            # A concurrent rebuild must not let old STEP results clear warnings.
+            if step is not None:
+                project = get_project(settings, project_id)
+                current_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
+                with zipfile.ZipFile(current_path) as current:
+                    if (current.read("geometry/generated.step") != step
+                            or json.loads(current.read("geometry/topology_map.json")) != topo):
+                        evidence = {
+                            "interference": {"status": "incomplete", "complete": False},
+                            "brep_honesty": "Assembly changed during review; re-run cad.design_review.",
+                        }
+        except Exception as exc:
+            evidence = {
+                "interference": {"status": "incomplete", "complete": False},
+                "brep_honesty": f"STEP checks unavailable: {type(exc).__name__}",
+            }
 
     standard_fastener_plan = _standard_fastener_plan_from_feature_graph(feature_graph)
 
-    findings = (
-        list(crit.get("findings") or [])
-        + _symmetry_findings(geometry_report)
-        + _spatial_findings(geometry_report)
-    )
+    findings = list(crit.get("findings") or []) + _symmetry_findings(geometry_report)
+    interference = evidence.get("interference", {})
+    if not interference.get("complete"):
+        findings.extend(_spatial_findings(geometry_report))
+    for i, observation in enumerate(interference.get("examples", [])):
+        findings.append({
+            "id": f"collision_{i:03d}",
+            "severity": "high",
+            "category": "structure",
+            "rule": "brep_interference",
+            "feature": observation,
+            "feature_id": None,
+            "observation": observation,
+            "suggested_fix": "Reposition parts or subtract overlapping material; re-run cad.diagnose.",
+        })
 
     # Bind fix targets and build the prioritized, actionable subset.
     severity_rank = {"high": 0, "medium": 1, "low": 2}
     actions: list[dict[str, Any]] = []
     for finding in findings:
+        if finding.get("rule") in {"bbox_interference", "contained_part", "brep_interference"}:
+            continue  # Pair labels do not identify a safe edit parameter.
         target = _bind_finding_to_parameter(finding, parameter_index)
         if target is not None:
             finding["parameter_target"] = target
@@ -9454,7 +9622,8 @@ def design_review(
         f["feature"] for f in findings if f.get("rule") == "broken_symmetry"
     ]
     spatial_issues = [
-        f["feature"] for f in findings if f.get("rule") in {"bbox_interference", "contained_part"}
+        f["feature"] for f in findings
+        if f.get("rule") in {"bbox_interference", "contained_part", "brep_interference"}
     ]
 
     # Modeling fidelity is a separate axis (crude vs designed) — kept out of the
@@ -9470,6 +9639,8 @@ def design_review(
             "Issues without a parameter target need a geometry edit "
             "(cad.execute_build123d / replace_part)."
         )
+    elif evidence.get("brep_honesty"):
+        recommendation = "Run cad.diagnose to resolve incomplete STEP checks before editing."
     elif findings:
         recommendation = (
             "No finding maps to a single editable parameter — address them with a "
@@ -9479,6 +9650,11 @@ def design_review(
         recommendation = "Engineering audit skipped."
     else:
         recommendation = "No issues found by the manufacturability/structural review."
+
+    if interference.get("collision_count"):
+        recommendation += " Exact B-Rep interference detected; inspect the reported pairs."
+    if evidence.get("brep_honesty"):
+        recommendation += " Interference checks incomplete; bounding boxes alone do not justify edits."
 
     if fidelity_level in ("crude", "basic"):
         fixes = "; ".join(f.get("suggested_fix", "") for f in fidelity_findings if f.get("suggested_fix"))
@@ -9510,6 +9686,7 @@ def design_review(
             "floating_parts": floating_parts,
             "broken_symmetry": broken_symmetry,
             "spatial_issues": spatial_issues,
+            **evidence,
             "spatial_summary": spatial_summary,
             "modeling_fidelity": {"level": fidelity_level, "score": fidelity.get("score")},
             "standard_fastener_matches": fastener_matches,
@@ -9771,7 +9948,7 @@ def _compute_parameter_edit_preview(
         expected_parts = {edited_feature["name"]}
     else:
         expected_parts = None
-    regression_diff = _diff_topology(before_topo, topo, expected_parts=expected_parts)
+    regression_diff = _diff_topology(before_topo, topo, expected_parts=expected_parts, parameter_edit=True)
     critique_diff = _diff_critique(before_topo, before_fg, topo, feature_graph)
 
     referenced_face_ids = (
