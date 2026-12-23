@@ -41,7 +41,7 @@ function ScopeAction({ approval, offer, onResolve }: {
       </details>
       <button type="button" className="ghost-button"
         onClick={() => onResolve(approval.permissionId, true, { tools, max_calls: calls })}>
-        Allow up to {calls} tool {calls === 1 ? "call" : "calls"} · 30 min
+        {`Allow up to ${calls} tool ${calls === 1 ? "call" : "calls"} · 30 min`}
       </button>
     </div>
   );
@@ -90,8 +90,8 @@ export function PendingApprovals({ approvals, grants, grantsStale, onRevoke, onR
         <div className="pending-approval-card active-grant" key={grant.id}>
           <details>
             <summary>
-              {grantsStale && "Last known: "}{grant.remaining_calls} tool {grant.remaining_calls === 1 ? "call" : "calls"} left
-              {" · until "}{new Date(grant.expires_at * 1000).toLocaleTimeString()}
+              {`${grantsStale ? "Last known: " : ""}${grant.remaining_calls} tool ${grant.remaining_calls === 1 ? "call" : "calls"} left`
+                + ` · until ${new Date(grant.expires_at * 1000).toLocaleTimeString()}`}
             </summary>
             Project: {grant.project_id}
             <code>{grant.tools.join(", ")}</code>

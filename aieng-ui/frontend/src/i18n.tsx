@@ -1,249 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
+import { zhLabels } from "./zhLabels";
+
 export type Language = "en" | "zh-CN";
 
 const LANGUAGE_STORAGE_KEY = "aieng-ui.language";
 const SUPPORTED_LANGUAGES: Language[] = ["en", "zh-CN"];
-
-const workbenchLabels: Record<string, string> = {
-  "Projects": "项目列表",
-  "Advanced details": "高级详情",
-  "Hide advanced details": "收起高级详情",
-  "Section plane": "剖切平面",
-  "Setup": "设置仿真",
-  "Solve": "求解",
-  "Commands": "命令",
-  "Report": "报告",
-  "Export": "导出",
-  "Export files": "导出文件",
-  "Export failed": "导出失败",
-  "Model (STEP)": "模型 (STEP)",
-  "Drawing (PDF)": "工程图 (PDF)",
-  "Drawing (DXF)": "工程图 (DXF)",
-  "Report (PDF)": "报告 (PDF)",
-  "Preparing…": "正在生成…",
-  "Evidence packet": "证据包",
-  "Packet": "证据包",
-  "Model ready": "模型已就绪",
-  "Review pending approval": "审查待批准请求",
-  "Expand sidebar": "展开侧栏",
-  "Collapse sidebar": "收起侧栏",
-  "Results": "结果",
-  "Package": "证据包",
-  "ready": "就绪",
-  "Approvals": "审批",
-  "Settings": "设置",
-  "Ready": "就绪",
-  "missing": "缺失",
-  "Compare runs": "对比求解",
-  "Undo": "撤销",
-  "Undo (Ctrl+Z)": "撤销 (Ctrl+Z)",
-  "Redo": "重做",
-  "Redo (Ctrl+Shift+Z)": "重做 (Ctrl+Shift+Z)",
-  "Undo failed": "撤销失败",
-  "Redo failed": "重做失败",
-  "The model changed in the meantime. Check it, then try again.": "模型刚刚又被改动了。请先看一下，再重试。",
-  "The current model could not be saved first, so it was left as it is.": "没能先保存当前模型，所以没有改动它。",
-  "Some loads or supports no longer fit this shape": "有些载荷或支撑对不上现在的形状",
-  "Set them again before solving.": "求解前请重新设置。",
-  "Dismiss": "关闭",
-  "Dismiss (Esc)": "关闭 (Esc)",
-  "Your agent sees this selection. In its chat, just say “this”.": "AI 能看到这个选择。在对话里直接说“这个”就行。",
-  "One solved run so far. Change the model and solve again to compare.": "目前只有一次求解。修改模型并再次求解后即可对比。",
-  "No solved run yet.": "还没有求解结果。",
-  "Before": "改前",
-  "After": "改后",
-  "Change": "变化",
-  "Quantity": "项目",
-  "Choose two different runs.": "请选择两次不同的求解。",
-  "Reading both runs\u2026": "正在读取两次求解…",
-  "Size": "外形尺寸",
-  "Mass": "质量",
-  "Volume": "体积",
-  "Solve time": "求解耗时",
-  "Elements": "单元数",
-  "not recorded": "未记录",
-  "not read": "读取失败",
-  "Both runs solved the same geometry, so this is not a before and after.": "两次求解的几何相同，不构成改型前后对比。",
-  "A run does not record its geometry, so whether the model changed is unknown.": "有一次求解没有记录几何版本，无法判断模型是否改变。",
-  "Hide the earlier shape": "隐藏改前外形",
-  "Outline the earlier shape in 3D": "在 3D 中显示改前轮廓",
-  "Peak von Mises stress": "最大 von Mises 应力",
-  "Max displacement": "最大位移",
-  "Task": "任务",
-  "Compare": "对比",
-  "Checks": "检查",
-  "Library": "资料库",
-  "Parts": "零件",
-  "Loads and supports": "载荷与约束",
-  "Hot spots": "热点",
-  "No geometry yet": "还没有几何模型",
-  "No analysis set up": "尚未设置分析",
-  "None extracted": "尚未提取",
-  "No project open": "未打开工程",
-  "Import as new project": "导入为新工程",
-  "No matching project": "没有匹配的工程",
-  "Running": "运行中",
-  "Approve this run?": "批准这次运行？",
-  "A solve can take minutes. It cannot be cancelled from here.": "求解可能需要几分钟，无法在这里取消。",
-  "Approve": "批准",
-  "Deny": "拒绝",
-  "Activity": "执行记录",
-  "Hide look-ups": "隐藏查询",
-  "Nothing has run yet.": "还没有执行记录。",
-  "Show 1 look-up": "显示 1 次查询",
-  "Materials": "材料",
-  "Standard parts": "标准件",
-  "Bill of materials": "物料清单",
-  "All categories": "全部类别",
-  "Yield, MPa": "屈服强度 MPa",
-  "Density, kg/m³": "密度 kg/m³",
-  "Assign": "指定",
-  "Remove from comparison": "移出对比",
-  "Choose a standard size": "选择标准规格",
-  "Insert into project": "插入工程",
-  "Applying a value changes the model only after you approve it.": "只有在你批准后，选定的数值才会改动模型。",
-  "Each run's peak may sit at a different place. The colours in 3D show the latest run only.": "两次求解的峰值位置可能不同。三维颜色只显示最近一次求解。",
-  "Live": "实时",
-  "Connecting": "连接中",
-  "Reconnecting": "重新连接中",
-  "Offline": "离线",
-  "Nothing recorded in this project.": "这个工程没有相关记录。",
-  "Peak stress": "最大应力",
-  "Load case": "工况",
-  "Selected": "已选对象",
-  "Whole model. Click something in it to narrow the task.": "整个模型。在模型上点选可缩小任务范围。",
-  "Goal": "目标",
-  "Start with an analysis setup": "先设置分析",
-  "May change": "允许修改",
-  "Only the selection": "仅所选对象",
-  "Selection, plus parts that must follow": "所选对象及必须随动的零件",
-  "Anything in the model": "整个模型",
-  "Keep loads, supports and material": "保持载荷、约束和材料不变",
-  "Copy task for agent": "复制任务给 AI",
-  "Copied. Paste it into your agent; its steps appear below as it works.": "已复制。粘贴给你的 AI，它的执行步骤会显示在下方。",
-  "Paste it into your agent; the workbench cannot start one.": "请粘贴到你的 AI 助手；工作台不能启动它。",
-  "How to connect an agent": "如何连接 AI",
-  "Nothing recorded yet. Ask your agent for a manufacturability check, a mesh convergence study or a tolerance stack-up.": "还没有记录。可以让 AI 做可制造性检查、网格收敛性研究或公差累积分析。",
-  "What the agent receives": "AI 收到的内容",
-  "Without an agent": "不用 AI",
-  "Mesh and solve\u2026": "划分网格并求解…",
-  "Solving needs a material, a support and a load first. Your agent sets them from a plain sentence.": "求解前需要先有材料、约束和载荷。用一句话告诉 AI，它就能设置好。",
-  "Importing\u2026": "正在导入…",
-  "Choose a STEP or .aieng file": "选择 STEP 或 .aieng 文件",
-  "Did it solve?": "求解完成了吗？",
-  "Can it be trusted?": "结果可信吗？",
-  "Does it pass?": "设计合格吗？",
-  "Solved": "已求解",
-  "Not run": "未求解",
-  "No run recorded": "没有求解记录",
-  "Solver result": "求解器结果",
-  "With reservations": "有保留",
-  "Simplified assembly": "简化装配",
-  "Prediction only": "仅为预测",
-  "Rule check only": "仅为规则检查",
-  "Imported numbers": "导入的数值",
-  "Mesh too coarse": "网格过粗",
-  "Outdated: model changed": "已过期：模型已改动",
-  "Not evaluated": "未评估",
-  "Unverified": "未验证",
-  "No targets set": "未设定指标",
-  "Solve again to know": "重新求解后才知道",
-  "Record a limit such as a safety factor or maximum displacement to get a pass or fail.": "记录安全系数或最大位移等限值后，才能判定是否合格。",
-  "Build geometry": "创建几何",
-  "Change a dimension": "修改尺寸",
-  "Replace a part": "替换零件",
-  "Remove a part": "删除零件",
-  "Restore a snapshot": "恢复快照",
-  "Confirm the modeling plan": "确认建模计划",
-  "Set loads and supports": "设置载荷与约束",
-  "Edit the analysis setup": "修改分析设置",
-  "Mesh": "划分网格",
-  "Write the solver deck": "生成求解文件",
-  "Mesh and solve": "划分网格并求解",
-  "Mesh convergence study": "网格收敛性研究",
-  "Mesh convergence": "网格收敛性",
-  "Read the results": "读取结果",
-  "Find hot spots": "查找热点",
-  "Sizing sweep": "尺寸扫描",
-  "Recommendation withdrawn": "已撤回推荐",
-  "No value is recommended.": "没有推荐值。",
-  "Sizing study": "尺寸研究",
-  "Write the report": "生成报告",
-  "Iso": "轴测",
-  "Front": "前视",
-  "Right": "右视",
-  "Top": "俯视",
-  "No solver result for this field.": "这个场没有求解结果。",
-  "Solved before the last model change. Solve again for this shape.": "这是上次改模型之前的结果，请重新求解。",
-  "Adjust": "调整",
-  "Open a model to start": "打开模型开始工作",
-  "This project has no model yet": "这个工程还没有模型",
-  "Or ask your connected agent to build one:": "或让已连接的 AI 创建：",
-  "Edit dimensions": "修改尺寸",
-  "Review": "查看影响",
-  "Checking what this change affects\u2026": "正在检查这项修改的影响…",
-  "Try again": "重试",
-  "Approve and apply": "批准并应用",
-  "Reject": "拒绝",
-  "Expected impact": "预期影响",
-  "Last edit": "上次修改",
-  "Project timeline": "工程时间线",
-  "Name": "名称",
-  "Search": "搜索",
-  "Search materials": "搜索材料",
-  "Search projects": "搜索项目",
-  "Disp.": "位移",
-  "Stress": "应力",
-  "Type": "类型",
-  "Qty": "数量",
-  "Material": "材料",
-  "Colormap": "配色",
-  "Bands": "分级",
-  "Range": "范围",
-  "Reset": "重置",
-  "Isolate": "只看高值",
-  "Result field": "结果类型",
-  "Fit model (F)": "适应窗口（F）",
-  "Iso view (1)": "轴测（1）",
-  "Front view (2)": "前视（2）",
-  "Right view (3)": "右视（3）",
-  "Top view (4)": "俯视（4）",
-  "Peak and minimum": "峰值和最小值",
-  "Switch project": "切换项目",
-  "Delete project": "删除项目",
-  "Refresh": "刷新",
-  "Bearing": "轴承",
-  "Fastener": "紧固件",
-  "Shaft": "轴",
-  "Hole": "孔",
-  "Structural Profile": "型材",
-  "Stainless Steel": "不锈钢",
-  "Aluminum Alloy": "铝合金",
-  "Copper Alloy": "铜合金",
-  "Nickel Alloy": "镍合金",
-  "Magnesium Alloy": "镁合金",
-  "Titanium Alloy": "钛合金",
-  "Carbon / Alloy Steel": "碳钢与合金钢",
-  "Composite": "复合材料",
-  "Engineering Plastic": "工程塑料",
-  "Other Metal": "其他金属",
-  "Mass uses the current material for both runs.": "两次计算的质量都按当前材料算。",
-  "Show # look-ups": "显示 # 条查询",
-  "Show # look-up": "显示 # 条查询",
-  "#m ago": "# 分钟前",
-  "#h ago": "# 小时前",
-  "#d ago": "# 天前",
-  "# runs, # events": "# 次运行，# 个事件",
-  "e.g. Cut the peak stress by 30% without adding more than 50 g": "例如：峰值应力降低 30%，增重不超过 50 g",
-  "Run again": "再算一次",
-  "Value": "数值",
-  "feasible": "可行",
-  "infeasible": "不可行",
-  "withdrawn": "已撤回",
-  "Needs review": "需要检查",
-};
 
 const zhToEn: Record<string, string> = {
   "已完成": "Completed",
@@ -677,27 +440,59 @@ function toGbkMojibake(text: string) {
   }
 }
 
-/** Exact match, or a match with every number written as "#" ("3 runs" uses "# runs"). */
+const NUMBER = /\d+(?:[.,]\d+)*/g;
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const PLACEHOLDERS: Record<string, string> = { "{}": "(.+)", "{word}": "(\\S+)", "#": "(\\d+(?:[.,]\\d+)*)" };
+
+/** Labels holding a name, longest first so the most specific one wins. */
+const nameTemplates = Object.keys(zhLabels)
+  .filter((key) => /\{(word)?\}/.test(key))
+  .sort((a, b) => b.length - a.length)
+  .map((key) => ({
+    pattern: new RegExp(`^${key.split(/(\{\}|\{word\}|#)/).map((part) => PLACEHOLDERS[part] ?? escapeRegExp(part)).join("")}$`),
+    target: zhLabels[key],
+  }));
+
+/** The Chinese for a whole label, or null. Never translates only some of its words. */
 function translateLabel(text: string): string | null {
   const trimmed = text.trim();
   if (trimmed !== text) {
     const label = translateLabel(trimmed);
     return label === null ? null : text.replace(trimmed, () => label);
   }
-  if (Object.hasOwn(workbenchLabels, text)) return workbenchLabels[text];
-  const numbers = text.match(/\d+/g);
-  const pattern = text.replace(/\d+/g, "#");
-  if (!numbers || !Object.hasOwn(workbenchLabels, pattern)) return null;
-  let index = 0;
-  return workbenchLabels[pattern].replace(/#/g, () => numbers[index++]);
+  if (Object.hasOwn(zhLabels, text)) return zhLabels[text];
+  if (Object.hasOwn(enToZh, text)) return enToZh[text];
+  const numbers = text.match(NUMBER);
+  const numbered = text.replace(NUMBER, "#");
+  if (numbers && Object.hasOwn(zhLabels, numbered)) {
+    let index = 0;
+    return zhLabels[numbered].replace(/#/g, () => numbers[index++]);
+  }
+  // Facts joined into one line are separate labels; names among them stay.
+  if (text.includes("; ")) {
+    const parts = text.split("; ").map(translateLabel);
+    // Prose uses semicolons too, so every part has to be known.
+    if (parts.every((part) => part !== null)) return parts.join("；");
+  } else if (text.includes(" · ")) {
+    const facts = text.split(" · ");
+    const parts = facts.map(translateLabel);
+    if (parts.some((part) => part !== null)) return facts.map((fact, index) => parts[index] ?? fact).join(" · ");
+  }
+  for (const { pattern, target } of nameTemplates) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    let index = 1;
+    return target.replace(/\{(~|\d?)\}|#/g, (_, kind) => {
+      const part = match[Number(kind) || index++];
+      return kind === "~" ? translateLabel(part) ?? part : part;
+    });
+  }
+  return null;
 }
 
 export function translateText(text: string, language = activeLanguage): string {
-  if (language !== "en") {
-    const label = translateLabel(text);
-    if (label !== null) return label;
-  }
-  if (language !== "en") return applyDictionary(text, enToZh);
+  if (language !== "en") return translateLabel(text) ?? text;
 
   const translated = applyDictionary(text, zhToEn);
   if (translated !== text) return translated;

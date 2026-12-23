@@ -36,8 +36,8 @@ export function ModelBrowser({ brep, setup, regions, selection, onSelect }: Mode
           onClick={(event) => onSelect(item, event.shiftKey || event.ctrlKey || event.metaKey)}
         >
           <Icon aria-hidden />
-          <span className="wb-ellipsis" data-i18n-skip>{item.label}</span>
-          <small className="wb-ellipsis" data-i18n-skip>{item.brief}</small>
+          <span className="wb-ellipsis" data-i18n-skip={item.kind === "load" || item.kind === "support" ? undefined : true}>{item.label}</span>
+          <small className="wb-ellipsis">{item.brief}</small>
         </button>
       </div>
     );
