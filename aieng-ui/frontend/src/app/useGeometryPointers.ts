@@ -1,33 +1,29 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 
 import { api } from "../api";
-import type { BrepGraphSnapshot, Notice, PickedFace, SelectedGeometryContext } from "../appTypes";
+import type { BrepGraphSnapshot, Notice, PickedFace } from "../appTypes";
 import { parseBrepGraphSnapshot } from "../appUtils";
 import type { PointerToken } from "../components/PointerText";
+import { faceItem } from "./modelTree";
 
 type UseGeometryPointersArgs = {
   selectedId: string | null;
   // Changes when the selected project's geometry is rebuilt; triggers a
   // B-Rep snapshot re-fetch (without clearing the current selection).
   geometryVersion?: string | null;
-  setMessage: Dispatch<SetStateAction<string>>;
   setNotice: Dispatch<SetStateAction<Notice | null>>;
-  executePreprocessFromPrompt(prompt: string): Promise<void>;
 };
 
-export function useGeometryPointers({
-  selectedId,
-  geometryVersion = null,
-  setMessage,
-  setNotice,
-  executePreprocessFromPrompt,
-}: UseGeometryPointersArgs) {
-  const [pickedFaces, setPickedFaces] = useState<PickedFace[]>([]);
-  const [highlightedFaceIds, setHighlightedFaceIds] = useState<Set<string>>(() => new Set());
+const faceIdOf = (item: PickedFace) =>
+  item.pointer.startsWith("@face:") ? item.pointer.slice("@face:".length) : null;
+
+/** The one selection shared by the 3D view, the model browser and the agent task. */
+export function useGeometryPointers({ selectedId, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
+  const [selection, setSelection] = useState<PickedFace[]>([]);
   const [brepSnapshot, setBrepSnapshot] = useState<BrepGraphSnapshot | null>(null);
 
   useEffect(() => {
-    setHighlightedFaceIds(new Set());
+    setSelection([]);
     setBrepSnapshot(null);
   }, [selectedId]);
 
@@ -43,7 +39,13 @@ export function useGeometryPointers({
           raw = await api.buildBrepGraph(selectedId, controller.signal);
         }
         if (controller.signal.aborted) return;
-        setBrepSnapshot(parseBrepGraphSnapshot(raw));
+        const next = parseBrepGraphSnapshot(raw);
+        setBrepSnapshot(next);
+        // A rebuild can retire faces; a selection must never name one that is gone.
+        setSelection((items) => items.filter((item) => {
+          const ids = item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null);
+          return ids.every((id) => next.faces[id]);
+        }));
       } catch {
         if (!controller.signal.aborted) setBrepSnapshot(null);
       }
@@ -55,140 +57,52 @@ export function useGeometryPointers({
     // (e.g. agent cad.execute_build123d) so highlight + pick track new faces.
   }, [selectedId, geometryVersion]);
 
-  function selectedGeometryContext(): SelectedGeometryContext | null {
-    if (!pickedFaces.length) return null;
-    return {
-      pointers: pickedFaces.map((face) => face.pointer),
-      faces: pickedFaces,
-      highlightedFaceIds: Array.from(highlightedFaceIds),
-    };
-  }
-
-  function withSelectedGeometryPrompt(prompt: string) {
-    if (prompt.includes("\n\nSelected geometry:\n")) return prompt;
-    const context = selectedGeometryContext();
-    if (!context) return prompt;
-    const faceLines = context.faces.map((face) => {
-      const roles = face.roles.length ? face.roles.join(", ") : "unknown";
-      return `- ${face.pointer} ${face.surface_type || "unknown"} roles: ${roles} label: ${face.label}`;
+  /** Replace the selection, or with `additive` add/remove one object. */
+  const select = useCallback((picked: PickedFace, additive = false) => {
+    const face = !picked.kind && brepSnapshot?.faces[faceIdOf(picked) ?? ""];
+    const item = face ? faceItem(face) : picked;
+    setSelection((items) => {
+      if (!additive) return [item];
+      const rest = items.filter((existing) => existing.pointer !== item.pointer);
+      return rest.length < items.length ? rest : [...items, item];
     });
-    return `User request:\n${prompt}\n\nSelected geometry:\n${faceLines.join("\n")}`;
-  }
+  }, [brepSnapshot]);
 
-  function agentPayloadGeometry() {
-    return selectedGeometryContext() ?? undefined;
-  }
+  const clearSelection = useCallback(() => setSelection([]), []);
 
-  function addPickedFace(face: PickedFace) {
-    setPickedFaces((prev) => {
-      const filtered = prev.filter((item) => item.pointer !== face.pointer);
-      return [face, ...filtered].slice(0, 10);
-    });
-    const faceId = face.pointer.startsWith("@face:") ? face.pointer.slice("@face:".length) : null;
-    if (faceId) {
-      setHighlightedFaceIds((prev) => {
-        const next = new Set(prev);
-        next.add(faceId);
-        return next;
-      });
-    }
-  }
-
-  function clearPickedFaces() {
-    setPickedFaces([]);
-  }
-
-  function insertToChat(text: string) {
-    setMessage((prev) => (prev ? prev + " " + text : text));
-  }
-
-  async function runPreprocessFromPointer(prompt: string) {
-    await executePreprocessFromPrompt(prompt);
-  }
-
-  const toggleHighlightedFace = useCallback((faceId: string) => {
-    setHighlightedFaceIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(faceId)) next.delete(faceId);
-      else next.add(faceId);
-      return next;
-    });
-  }, []);
-
-  const addHighlightedFaces = useCallback((faceIds: string[]) => {
-    if (!faceIds.length) return;
-    setHighlightedFaceIds((prev) => {
-      const next = new Set(prev);
-      faceIds.forEach((faceId) => next.add(faceId));
-      return next;
-    });
-  }, []);
-
-  function clearHighlightedFaces() {
-    setHighlightedFaceIds(new Set());
-  }
-
-  // Replace the highlight set with exactly these faces (used by node selection:
-  // clicking a Shape IR node highlights precisely its viewer_selectable_ids).
-  function setHighlightedFacesExact(faceIds: string[]) {
-    setHighlightedFaceIds(new Set(faceIds));
-  }
+  const highlightedFaceIds = useMemo(
+    () => new Set(selection.flatMap((item) => item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null))),
+    [selection],
+  );
 
   const handlePointerClick = useCallback((token: PointerToken) => {
+    const pointer = `@${token.kind}:${token.id}`;
     if (token.kind === "face") {
-      toggleHighlightedFace(token.id);
+      select({ pointer, label: token.id, surface_type: "unknown", roles: [] });
       return;
     }
-    if (token.kind === "feature") {
-      const faces = brepSnapshot?.featureFaces[token.id]
-        ?? brepSnapshot?.groups[token.id]?.members
-        ?? [];
-      if (faces.length > 0) {
-        addHighlightedFaces(faces);
+    if (token.kind === "feature" || token.kind === "group") {
+      const group = brepSnapshot?.groups[token.id];
+      const faceIds = (token.kind === "feature" ? brepSnapshot?.featureFaces[token.id] : undefined) ?? group?.members ?? [];
+      if (faceIds.length) {
+        select({ pointer, label: group?.label ?? token.id, surface_type: token.kind, roles: [], faceIds });
       } else {
-        setNotice({ tone: "info", title: "Feature not in B-Rep graph", detail: `No face mapping for @feature:${token.id}. Build the B-Rep graph first.` });
-      }
-      return;
-    }
-    if (token.kind === "group") {
-      const faces = brepSnapshot?.groups[token.id]?.members ?? [];
-      if (faces.length > 0) {
-        addHighlightedFaces(faces);
-      } else {
-        setNotice({ tone: "info", title: "Group has no members", detail: `@group:${token.id}` });
+        setNotice({ tone: "info", title: "Nothing to highlight", detail: `The model lists no faces for ${pointer}.` });
       }
       return;
     }
     if (token.kind === "artifact") {
-      try {
-        void navigator.clipboard?.writeText(token.id);
-        setNotice({ tone: "info", title: "Artifact path copied", detail: token.id });
-      } catch {
-        setNotice({ tone: "info", title: "Artifact", detail: token.id });
-      }
+      void navigator.clipboard?.writeText(token.id).catch(() => undefined);
+      setNotice({ tone: "info", title: "Artifact path copied", detail: token.id });
       return;
     }
-    setNotice({ tone: "info", title: `@${token.kind}:${token.id}`, detail: "No viewer action wired for this pointer kind yet." });
-  }, [brepSnapshot, setNotice, toggleHighlightedFace, addHighlightedFaces]);
+    setNotice({ tone: "info", title: pointer, detail: "This kind of reference has no location in the 3D view." });
+  }, [brepSnapshot, select, setNotice]);
 
   const pointerContextValue = useMemo(
     () => ({ highlightedFaceIds, onClickPointer: handlePointerClick }),
     [highlightedFaceIds, handlePointerClick],
   );
 
-  return {
-    pickedFaces,
-    highlightedFaceIds,
-    brepSnapshot,
-    addPickedFace,
-    clearPickedFaces,
-    insertToChat,
-    runPreprocessFromPointer,
-    clearHighlightedFaces,
-    setHighlightedFacesExact,
-    selectedGeometryContext,
-    withSelectedGeometryPrompt,
-    agentPayloadGeometry,
-    pointerContextValue,
-  };
+  return { selection, select, clearSelection, highlightedFaceIds, brepSnapshot, pointerContextValue };
 }

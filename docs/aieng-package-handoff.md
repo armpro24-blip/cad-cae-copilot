@@ -17,9 +17,10 @@ another.
 
 ## Send
 
-1. Open the project in the Workbench and review Mission Control.
-2. Confirm the package passport shows the expected geometry, CAE setup, result,
-   provenance, claim-boundary, and handoff-summary members.
+1. Open the project in the Workbench and check the three verdicts in the status
+   bar and the Checks tab.
+2. Confirm with `aieng.inspect_package` that the package has the expected geometry,
+   CAE setup, result, provenance, claim-boundary, and handoff-summary members.
 3. Export or share the project `.aieng` package.
 4. If review context is needed, also export the review support packet from the
    Workbench report surface. See the

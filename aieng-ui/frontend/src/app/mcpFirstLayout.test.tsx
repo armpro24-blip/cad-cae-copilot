@@ -12,7 +12,7 @@ import { AppChrome } from "./AppChrome";
 // Source-level assertions for MCP-first architecture constraints
 import appChrome from "./AppChrome.tsx?raw";
 import workbenchApp from "./useWorkbenchApp.ts?raw";
-import sessionsSidebar from "../components/SessionsSidebar.tsx?raw";
+import projectSwitcher from "../components/workbench/ProjectSwitcher.tsx?raw";
 
 // Mock child components so the layout test focuses on embed-mode behaviour,
 // not the internals of heavy subtrees (ViewerPane pulls Three.js, etc.)
@@ -20,8 +20,12 @@ vi.mock("../components/common", () => ({ NoticeCenter: () => null }));
 vi.mock("../components/PointerText", () => ({
   PointerProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../components/SessionsSidebar", () => ({
-  SessionsSidebar: () => <aside data-testid="sessions-sidebar">Sidebar</aside>,
+vi.mock("../components/workbench/ProjectSwitcher", () => ({
+  ProjectSwitcher: () => <button data-testid="project-switcher">Projects</button>,
+}));
+// Its tabs have their own tests; here it must not add requests to the approval sequence.
+vi.mock("../components/workbench/Inspector", () => ({
+  Inspector: () => <div data-testid="inspector">Inspector</div>,
 }));
 vi.mock("../components/ViewerPane", () => ({
   ViewerPane: () => <div data-testid="viewer-pane">Viewer</div>,
@@ -56,14 +60,9 @@ function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]
     sidebarCollapsed: false,
     setSidebarCollapsed: vi.fn(),
     setSettingsOpen: vi.fn(),
-    projectName: "Test",
-    setProjectName: vi.fn(),
     busy: false,
-    selectedFile: null,
-    setSelectedFile: vi.fn(),
     selectedId: null,
     projects: [],
-    stages: [],
     runBusyTask: vi.fn(),
     refreshProjects: vi.fn(),
     runWorkbenchImportFlow: vi.fn(),
@@ -81,14 +80,12 @@ function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]
     effectiveViewerFormat: null,
     activeFieldDescriptor: null,
     effectiveViewerUrl: null,
-    pickedFaces: [],
-    addPickedFace: vi.fn(),
-    clearPickedFaces: vi.fn(),
-    copyPointerText: vi.fn(),
+    selection: [],
+    select: vi.fn(),
+    clearSelection: vi.fn(),
     cadGenerationProgress: null,
     highlightedFaceIds: new Set<string>(),
     brepSnapshot: null,
-    clearHighlightedFaces: vi.fn(),
     settingsOpen: false,
     runtime: null,
     runtimeDraft: null,
@@ -196,23 +193,22 @@ test("active workbench shell is MCP-first and does not render embedded chat", ()
   expect(!appChrome.includes("chat-pane")).toBe(true);
   expect(!workbenchApp.includes("useAgentRuns")).toBe(true);
   expect(!workbenchApp.includes("DEFAULT_CHAT_CONNECTIONS")).toBe(true);
-  expect(!sessionsSidebar.includes("chatSessions")).toBe(true);
+  expect(!projectSwitcher.includes("chatSessions")).toBe(true);
 });
 
-test("embedded VS Code workbench omits the project sidebar", () => {
-  // Embed mode: sidebar absent, main area gets embed-main class
+test("embedded VS Code workbench omits the project switcher", () => {
+  // Embed mode: top bar absent, main area gets embed-main class
   window.history.replaceState({}, "", "/?embed=vscode");
   const { container: embedContainer } = render(<AppChrome app={createMockApp()} />);
-  expect(embedContainer.querySelector('[data-testid="sessions-sidebar"]')).toBeNull();
+  expect(embedContainer.querySelector('[data-testid="project-switcher"]')).toBeNull();
   const embedMain = embedContainer.querySelector(".app-main");
   expect(embedMain?.classList.contains("embed-main")).toBe(true);
 
-  // Normal mode: sidebar present, main area does NOT get embed-main class
+  // Normal mode: top bar present, main area does NOT get embed-main class
   window.history.replaceState({}, "", "/");
   const { container: normalContainer } = render(<AppChrome app={createMockApp()} />);
-  expect(normalContainer.querySelector('[data-testid="sessions-sidebar"]')).not.toBeNull();
-  const normalMain = normalContainer.querySelector(".app-main");
-  expect(normalMain?.classList.contains("embed-main")).toBe(false);
+  expect(normalContainer.querySelector('[data-testid="project-switcher"]')).not.toBeNull();
+  expect(normalContainer.querySelector(".embed-main")).toBeNull();
 });
 
 test("topbar report button opens the read-only engineering report", () => {
@@ -235,8 +231,8 @@ test("topbar report button opens the read-only engineering report", () => {
   expect(open).toHaveBeenCalledWith("/api/projects/project%2042/report", "_blank", "noopener,noreferrer");
 });
 
-test("normal workbench topbar shows package + approvals (next action lives in the inspector)", () => {
-  const { container } = render(<AppChrome app={createMockApp({
+test("a waiting approval shows in the top bar and stays visible with the side panel closed", () => {
+  const { container, getByRole, queryByTestId } = render(<AppChrome app={createMockApp({
     selectedId: "project 42",
     selectedProject: {
       id: "project 42",
@@ -256,14 +252,14 @@ test("normal workbench topbar shows package + approvals (next action lives in th
     ],
   })} />);
 
+  fireEvent.click(getByRole("button", { name: "Side panel" }));
+  expect(queryByTestId("inspector")).toBeNull();
+  expect(getByRole("button", { name: "Approve" })).toBeTruthy();
+  expect(getByRole("button", { name: "Deny" })).toBeTruthy();
   const context = container.querySelector('[aria-label="Workbench project status"]');
   expect(context).not.toBeNull();
-  expect(context?.textContent).toContain("Package");
   expect(context?.textContent).toContain("Approvals");
   expect(context?.textContent).toContain("1 waiting");
-  // The "Next action" is intentionally NOT duplicated in the topbar — it lives
-  // in the inspector's Recommended next step (with its actual button).
-  expect(context?.textContent).not.toContain("Next");
 });
 
 test("topbar packet button exports a review support packet", async () => {

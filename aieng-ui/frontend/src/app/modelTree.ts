@@ -1,0 +1,167 @@
+import type { BrepFaceEntity, BrepGraphSnapshot, PickedFace } from "../appTypes";
+import type { CaeSetupOverlayFace, CaeSetupOverlayResponse, FieldRegionsDocument, ProjectSummary } from "../types";
+
+const AXES = ["X", "Y", "Z"];
+
+/** "−Z" for an axis-aligned vector, otherwise its components. */
+export function directionLabel(vector: number[] | null | undefined): string | null {
+  if (!vector || vector.length !== 3) return null;
+  const length = Math.hypot(...vector);
+  if (!length) return null;
+  const unit = vector.map((value) => value / length);
+  const axis = unit.findIndex((value) => Math.abs(value) > 0.999);
+  if (axis >= 0) return `${unit[axis] < 0 ? "−" : "+"}${AXES[axis]}`;
+  return `[${unit.map((value) => value.toFixed(2)).join(", ")}]`;
+}
+
+const quantity = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
+
+export function faceItem(face: BrepFaceEntity): PickedFace {
+  const normal = face.surface_type === "plane" ? directionLabel(face.normal) : null;
+  return {
+    pointer: face.pointer ?? `@face:${face.id}`,
+    label: face.id,
+    surface_type: face.surface_type ?? "unknown",
+    roles: face.roles ?? [],
+    detail: [
+      face.surface_type,
+      face.radius_mm ? `R${quantity(face.radius_mm)} mm` : null,
+      face.area_mm2 ? `${quantity(face.area_mm2)} mm²` : null,
+      normal ? `faces ${normal}` : null,
+    ].filter(Boolean).join(" · "),
+  };
+}
+
+export type PartNode = { item: PickedFace; faces: PickedFace[] };
+
+/** Solids with their faces. A solid takes the name of the group holding exactly its faces. */
+export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
+  if (!brep) return [];
+  const bodies = new Map<string, BrepFaceEntity[]>();
+  for (const face of Object.values(brep.faces)) {
+    if (!face.body_id) continue;
+    bodies.set(face.body_id, [...(bodies.get(face.body_id) ?? []), face]);
+  }
+  return [...bodies].sort(([a], [b]) => a.localeCompare(b)).map(([bodyId, faces]) => {
+    const ids = faces.map((face) => face.id);
+    const group = Object.values(brep.groups).find(
+      (item) => item.members.length === ids.length && ids.every((id) => item.members.includes(id)),
+    );
+    return {
+      item: {
+        kind: "part",
+        pointer: group ? `@group:${group.id}` : bodyId,
+        label: group?.label ?? bodyId,
+        surface_type: "solid",
+        roles: [],
+        faceIds: ids,
+        detail: `${ids.length} faces`,
+      },
+      faces: faces.map(faceItem).sort((a, b) => a.label.localeCompare(b.label)),
+    };
+  });
+}
+
+/** Named by what they do; the id stays in the detail, where the agent task needs it. */
+export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] {
+  const where = (entry: { id?: string; selector?: string | null; face_ids?: string[]; faces?: CaeSetupOverlayFace[] }) => [
+    entry.selector,
+    entry.faces?.some((face) => face.stale) ? "face changed" : entry.face_ids?.length ? entry.face_ids.join(", ") : "face not resolved",
+    entry.id,
+  ].filter(Boolean).join(" · ");
+  const loads = (setup?.loads ?? []).map((load, index): PickedFace => {
+    const size = load.magnitude_n ?? load.value_n;
+    return {
+      kind: "load",
+      pointer: load.id ?? `load ${index + 1}`,
+      label: [size != null ? `${quantity(size)} N` : load.type ?? "load", directionLabel(load.direction)].filter(Boolean).join(" "),
+      surface_type: load.type ?? "load",
+      roles: [],
+      faceIds: load.face_ids ?? [],
+      detail: where(load),
+    };
+  });
+  const supports = (setup?.constraints ?? []).map((support, index): PickedFace => ({
+    kind: "support",
+    pointer: support.id ?? `support ${index + 1}`,
+    label: support.type ?? "support",
+    surface_type: support.type ?? "support",
+    roles: [],
+    faceIds: support.face_ids ?? [],
+    detail: where(support),
+  }));
+  return [...loads, ...supports];
+}
+
+export function hotspotItems(regions: FieldRegionsDocument | null, brep: BrepGraphSnapshot | null): PickedFace[] {
+  return (regions?.clusters ?? []).map((cluster) => {
+    const at = cluster.peak_location ?? cluster.location;
+    const near = [
+      cluster.feature_ref ? brep?.groups[cluster.feature_ref]?.label ?? cluster.feature_ref : null,
+      cluster.cae_target_ref,
+    ].filter(Boolean).join(", ");
+    return {
+      kind: "hotspot",
+      pointer: cluster.id,
+      label: `${cluster.magnitude.value.toPrecision(3)} ${cluster.magnitude.unit}`,
+      surface_type: regions!.field,
+      roles: [],
+      faceIds: [],
+      point: [at.x, at.y, at.z],
+      detail: [
+        near ? `near ${near}` : null,
+        // Older documents hold only the centroid, which can lie away from the peak.
+        `${regions!.field} ${cluster.peak_location ? "peak" : "region centre"} at (${[at.x, at.y, at.z].map((value) => value.toFixed(1)).join(", ")}) mm`,
+      ].filter(Boolean).join(" · "),
+    } satisfies PickedFace;
+  });
+}
+
+type Row = Record<string, unknown>;
+
+/**
+ * Loads and supports for projects whose setup came from `cae.setup_static`.
+ * The setup-overlay endpoint only reads `simulation/setup.yaml` and answers
+ * "no_setup" for them, although the package names every bound face.
+ */
+export function setupFromSummary(
+  cae: ProjectSummary["cae"] | null | undefined,
+  brep: BrepGraphSnapshot | null,
+): CaeSetupOverlayResponse | null {
+  const mappings = (cae?.mapping?.mappings as Row[] | undefined) ?? [];
+  const facesOf = (entry: Row): { face_ids: string[]; faces: CaeSetupOverlayFace[] } => {
+    const mapped = mappings.find((item) => {
+      const target = (item.maps_to as Row | undefined)?.cae_target_id;
+      return (entry.id !== undefined && target === entry.id) || (entry.target !== undefined && item.cae_entity === entry.target);
+    });
+    const pointer = typeof entry.target === "string" && entry.target.startsWith("@face:") ? [entry.target.slice(6)] : [];
+    const face_ids = (mapped?.face_ids as string[] | undefined) ?? pointer;
+    return {
+      face_ids,
+      faces: face_ids.map((id) => {
+        const face = brep?.faces[id];
+        return {
+          face_id: id, center_mm: face?.center, normal: face?.normal,
+          bounding_box_mm: face?.bounding_box, surface_type: face?.surface_type, stale: !face,
+        };
+      }),
+    };
+  };
+  const loads = (cae?.loads ?? []).map((load) => ({
+    id: load.id as string,
+    selector: load.target_selector as string | undefined,
+    type: load.type as string,
+    value_n: load.value_n as number | undefined,
+    magnitude_n: load.value_n as number | undefined,
+    direction: load.direction as number[] | undefined,
+    ...facesOf(load),
+  }));
+  const constraints = (cae?.boundary_conditions ?? []).map((support) => ({
+    id: support.id as string,
+    type: support.type as string,
+    selector: support.target_selector as string | undefined,
+    ...facesOf(support),
+  }));
+  if (!brep || (!loads.length && !constraints.length)) return null;
+  return { available: true, setup_source: "simulation/cae_imports", loads, constraints };
+}

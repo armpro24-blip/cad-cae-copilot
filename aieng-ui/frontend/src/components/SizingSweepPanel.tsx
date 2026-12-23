@@ -14,7 +14,7 @@ import { PanelShell } from "./PanelShell";
 
 type SizingSweepPanelProps = {
   report: SizingSweepReport | null;
-  /** Prefill the composer with a "/modify set <param> to <winner>" draft. */
+  /** Put "Set <param> to <winner>" into the agent task. */
   onUseInChat?: (draft: string) => void;
 };
 
@@ -53,7 +53,7 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
               className="sizing-sweep-action"
               onClick={() => onUseInChat?.(winnerDraft)}
               disabled={!onUseInChat}
-              title="Draft the winning value into the composer"
+              title="Put the winning value into the agent task"
             >
               Apply winner
             </button>

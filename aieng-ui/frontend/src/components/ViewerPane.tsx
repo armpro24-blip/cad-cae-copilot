@@ -1,18 +1,16 @@
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { ModelViewer } from "./ModelViewer";
-import { WorkflowStepper } from "./WorkflowStepper";
-import { ResultsHero } from "./ResultsHero";
 import { FieldPicker } from "./FieldPicker";
 import { LoadCasePicker } from "./LoadCasePicker";
 import { FieldLegend } from "./FieldLegend";
 import { colormapCssStops } from "./viewer/fieldColors";
 import { canonicalResultField, formatFieldValue } from "./viewer/resultFields";
-import { isEmbedMode } from "../app/embed";
-import { useElementBottomVar } from "../app/useElementBottomVar";
 import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace } from "../appTypes";
-import type { CaeSetupOverlayResponse, DesignReview, FieldOverlayConfig, ProjectRecord, SolverFieldDescriptor } from "../types";
-import type { ResultsHeroView } from "../app/resultsHero";
+import type {
+  CaeSetupOverlayResponse, DesignReview, FieldOverlayConfig, FieldRegionsDocument, MeshDiagnosticsResponse,
+  ProjectRecord, SolverFieldDescriptor,
+} from "../types";
 
 type LoadCaseOption = {
   id: string;
@@ -24,6 +22,7 @@ type ViewerPaneProps = {
   designReview?: DesignReview;
   selectedProject: ProjectRecord | null;
   effectiveViewerFormat: string | null;
+  dataVersion: string;
   activeFieldDescriptor: SolverFieldDescriptor | null;
   selectedCaeField: string;
   onSelectCaeField(name: string): void;
@@ -32,17 +31,17 @@ type ViewerPaneProps = {
   onSelectLoadCase(id: string): void;
   caeSetupOverlay?: CaeSetupOverlayResponse | null;
   caeResultsAvailable: boolean;
-  caeSetupComplete: boolean;
-  resultsHero: ResultsHeroView | null;
+  resultsOutdated?: boolean;
+  fieldRegions: FieldRegionsDocument | null;
+  meshDiagnostics: MeshDiagnosticsResponse | null;
+  compareGlb: ArrayBuffer | null;
   effectiveViewerUrl?: string | null;
-  pickedFaces: PickedFace[];
-  onAddPickedFace(face: PickedFace): void;
-  onClearPickedFaces(): void;
-  onCopyPointer(text: string): void;
+  selection: PickedFace[];
+  onSelect(item: PickedFace, additive: boolean): void;
+  onClearSelection(): void;
   cadGenerationProgress: CadGenerationProgress | null;
   highlightedFaceIds: Set<string>;
   brepSnapshot: BrepGraphSnapshot | null;
-  onClearHighlightedFaces(): void;
   fieldOverlayConfig?: FieldOverlayConfig | null;
   onFieldOverlayConfigChange?(config: FieldOverlayConfig | null): void;
   onboarding: ReactNode;
@@ -52,6 +51,7 @@ export function ViewerPane({
   designReview,
   selectedProject,
   effectiveViewerFormat,
+  dataVersion,
   activeFieldDescriptor,
   selectedCaeField,
   onSelectCaeField,
@@ -60,41 +60,27 @@ export function ViewerPane({
   onSelectLoadCase,
   caeSetupOverlay,
   caeResultsAvailable,
-  caeSetupComplete,
-  resultsHero,
+  resultsOutdated,
+  fieldRegions,
+  meshDiagnostics,
+  compareGlb,
   effectiveViewerUrl,
-  pickedFaces,
-  onAddPickedFace,
-  onClearPickedFaces,
-  onCopyPointer,
+  selection,
+  onSelect,
+  onClearSelection,
   cadGenerationProgress,
   highlightedFaceIds,
   brepSnapshot,
-  onClearHighlightedFaces,
   fieldOverlayConfig,
   onFieldOverlayConfigChange,
   onboarding,
 }: ViewerPaneProps) {
-  // Publish the (content-variable) header height so the absolutely-positioned
-  // inspector rail can always clear it — the results hero wraps taller on
-  // narrow viewports, which a fixed top offset can't track.
-  const headerRef = useRef<HTMLDivElement>(null);
-  useElementBottomVar(headerRef, "--viewer-header-bottom");
-
-  const embed = isEmbedMode();
-
+  const incomplete = designReview?.status === "incomplete";
   return (
     <section className="viewer-pane">
-      <div className="viewer-header" ref={headerRef}>
-        {embed && !designReview && <WorkflowStepper
-          key={selectedProject?.id}
-          hasProject={Boolean(selectedProject)}
-          hasGeometry={Boolean(effectiveViewerUrl)}
-          hasCaeSetup={caeSetupComplete}
-          hasResults={caeResultsAvailable}
-        />}
-        {designReview && !activeFieldDescriptor && effectiveViewerUrl && <span>Geometry only</span>}
-        {designReview ? (
+      {designReview && (
+        <div className="viewer-header">
+          {!activeFieldDescriptor && effectiveViewerUrl && <span>Geometry only</span>}
           <SavedReview
             key={selectedProject?.id}
             review={designReview}
@@ -102,47 +88,45 @@ export function ViewerPane({
             enabled={Boolean(selectedCaeField)}
             onSelect={onSelectCaeField}
           />
-        ) : <ResultsHero hero={resultsHero} />}
-      </div>
-
-      <div className="viewer-stage-shell">
-        {onboarding}
-        <div className="viewer-canvas-shell" style={{ position: "relative" }}>
-          {!designReview && caeResultsAvailable ? (
+        </div>
+      )}
+      <div className="viewer-stage">
+        {!designReview && caeResultsAvailable && (
+          <div className="viewer-fields">
             <FieldPicker value={selectedCaeField} onChange={onSelectCaeField} />
-          ) : null}
-          {!designReview && caeResultsAvailable && loadCases.length > 0 ? (
-            <LoadCasePicker
-              value={selectedLoadCaseId}
-              loadCases={loadCases}
-              onChange={onSelectLoadCase}
-            />
-          ) : null}
-          {!designReview && <FieldLegend
+            {loadCases.length > 1 && (
+              <LoadCasePicker value={selectedLoadCaseId} loadCases={loadCases} onChange={onSelectLoadCase} />
+            )}
+          </div>
+        )}
+        {!designReview && (
+          <FieldLegend
             descriptor={activeFieldDescriptor}
             config={fieldOverlayConfig}
+            outdated={resultsOutdated}
             onChange={onFieldOverlayConfigChange}
-          />}
-          <ModelViewer
-            savedReview={Boolean(designReview)}
-            assetUrl={effectiveViewerUrl}
-            assetFormat={effectiveViewerFormat}
-            fieldDescriptor={activeFieldDescriptor}
-            fieldOverlayConfig={fieldOverlayConfig}
-            caeSetupOverlay={designReview?.status === "incomplete" ? null : caeSetupOverlay}
-            projectId={selectedProject?.id ?? null}
-            pickedFaces={pickedFaces}
-            onAddPickedFace={onAddPickedFace}
-            onClearPickedFaces={onClearPickedFaces}
-            onCopyPointer={onCopyPointer}
-            cadGenerationProgress={cadGenerationProgress}
-            highlightedFaceIds={highlightedFaceIds}
-            brepSnapshot={brepSnapshot}
-            onClearHighlightedFaces={onClearHighlightedFaces}
           />
-        </div>
+        )}
+        <ModelViewer
+          assetUrl={effectiveViewerUrl}
+          assetFormat={effectiveViewerFormat}
+          dataVersion={dataVersion}
+          fieldDescriptor={activeFieldDescriptor}
+          fieldOverlayConfig={fieldOverlayConfig}
+          caeSetupOverlay={incomplete ? null : caeSetupOverlay}
+          fieldRegions={designReview ? null : fieldRegions}
+          meshDiagnostics={meshDiagnostics}
+          compareGlb={compareGlb}
+          projectId={selectedProject?.id ?? null}
+          selection={selection}
+          onSelect={onSelect}
+          onClearSelection={onClearSelection}
+          cadGenerationProgress={cadGenerationProgress}
+          highlightedFaceIds={highlightedFaceIds}
+          brepSnapshot={brepSnapshot}
+        />
+        {onboarding}
       </div>
-
     </section>
   );
 }

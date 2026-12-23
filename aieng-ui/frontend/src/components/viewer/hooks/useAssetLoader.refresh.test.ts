@@ -3,9 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
-import type { SolverFieldDescriptor } from "../../../types";
 import { ownedAssetResources } from "../assetResources";
-import { applyFieldColors, applyYNormalizedColors } from "../fieldColors";
 import { useAssetLoader } from "./useAssetLoader";
 
 const loaders = vi.hoisted(() => ({ glb: vi.fn(), stl: vi.fn() }));
@@ -17,30 +15,16 @@ vi.mock("three/examples/jsm/loaders/STLLoader.js", () => ({
 }));
 vi.mock("../../../api", () => ({ api: { base: "http://localhost:8000" } }));
 vi.mock("../camera", () => ({ fitCameraToObject: vi.fn(() => true) }));
-vi.mock("../fieldColors", () => ({
-  applyYNormalizedColors: vi.fn(),
-  applyFieldColors: vi.fn(() => ({ applied: true, bboxStatus: "aligned", warnings: [] })),
-}));
-
-function descriptor(overrides: Partial<SolverFieldDescriptor> = {}): SolverFieldDescriptor {
-  return {
-    project_id: "p1", field_name: "stress", format: "vertex_json", basis: null,
-    colormap: "viridis", min_value: 0, max_value: 100, unit: "MPa", source: "frd",
-    values: [0, 50, 100], node_coords: [[0, 0, 0], [1, 0, 0], [2, 0, 0]],
-    ...overrides,
-  };
-}
-
-type Props = { descriptor: SolverFieldDescriptor | null; url?: string | null; format?: string };
-function mount(initial: Props = { descriptor: descriptor() }) {
+type Props = { url?: string | null; format?: string };
+function mount(initial: Props = {}) {
   const sceneRef = { current: new THREE.Scene() };
   const cameraRef = { current: new THREE.PerspectiveCamera() };
   const controlsRef = { current: { target: new THREE.Vector3(), update: vi.fn() } };
   const objectRef = { current: null as THREE.Object3D | null };
   const ready = vi.fn();
   const state = vi.fn();
-  const hook = renderHook(({ descriptor, url = "/asset.glb", format = "glb" }: Props) =>
-    useAssetLoader(sceneRef, cameraRef, controlsRef, objectRef, url, format, descriptor,
+  const hook = renderHook(({ url = "/asset.glb", format = "glb" }: Props) =>
+    useAssetLoader(sceneRef, cameraRef, controlsRef, objectRef, url, format,
       () => ready(), (next) => state(next)), { initialProps: initial });
   return { ...hook, sceneRef, objectRef, ready, state };
 }
@@ -52,43 +36,23 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it.each<[string, Partial<SolverFieldDescriptor>]>([
-  ["values", { values: [0, 75, 100] }],
-  ["coordinates", { node_coords: [[0, 0, 0], [1, 1, 0], [2, 0, 0]] }],
-])("applies changed %s with identical extrema, counts and coordinate shape", (_kind, change) => {
+it("does not reload the asset on unrelated renders", () => {
   const hook = mount();
-  const previousObject = hook.objectRef.current;
-  const next = descriptor(change);
-  hook.rerender({ descriptor: next });
-  expect(applyFieldColors).toHaveBeenCalledTimes(2);
-  expect(applyFieldColors).toHaveBeenLastCalledWith(
-    hook.objectRef.current, next.values, next.node_coords, 0, 100, "viridis", undefined,
-  );
-  expect(hook.sceneRef.current.children).not.toContain(previousObject);
-  expect(hook.sceneRef.current.children).toEqual([hook.objectRef.current]);
-});
-
-it("does not reload on unrelated renders/callback changes but reloads for a load-case switch", () => {
-  const field = descriptor({ load_case_id: "step-1" });
-  const hook = mount({ descriptor: field });
-  hook.rerender({ descriptor: field });
+  hook.rerender({});
   expect(loaders.glb).toHaveBeenCalledTimes(1);
-  hook.rerender({ descriptor: { ...field, load_case_id: "step-2" } });
-  expect(loaders.glb).toHaveBeenCalledTimes(2);
-  expect(applyFieldColors).toHaveBeenCalledTimes(2);
+  expect(hook.ready).toHaveBeenCalledTimes(1);
 });
 
 it("ignores superseded asset success and failure callbacks", () => {
   loaders.glb.mockImplementation(() => {});
   const hook = mount();
   const old = loaders.glb.mock.calls[0];
-  hook.rerender({ descriptor: descriptor({ values: [0, 75, 100] }), url: "/new.glb" });
+  hook.rerender({ url: "/new.glb" });
   const current = new THREE.Group();
   act(() => loaders.glb.mock.calls[1][1]({ scene: current }));
   act(() => { old[1]({ scene: new THREE.Group() }); old[3](new Error("old failure")); });
   expect(hook.objectRef.current).toBe(current);
   expect(hook.sceneRef.current.children).toEqual([current]);
-  expect(applyFieldColors).toHaveBeenCalledTimes(1);
   expect(hook.ready).toHaveBeenCalledTimes(1);
   expect(hook.state).toHaveBeenLastCalledWith(expect.objectContaining({ status: "ready" }));
 });
@@ -104,29 +68,23 @@ it("ignores an asset callback after unmount", () => {
   expect(hook.ready).not.toHaveBeenCalled();
 });
 
-it.each(["glb", "stl"])("preserves %s geometry loading and clearing the overlay", (format) => {
-  const hook = mount({ descriptor: descriptor(), format, url: `/asset.${format}` });
-  expect(applyFieldColors).toHaveBeenCalledTimes(1);
-  hook.rerender({ descriptor: null, format, url: `/asset.${format}` });
+it.each(["glb", "stl"])("shows loaded %s geometry and removes it on unmount", (format) => {
+  const hook = mount({ format, url: `/asset.${format}` });
   expect(hook.objectRef.current).not.toBeNull();
   expect(hook.sceneRef.current.children).toEqual([hook.objectRef.current]);
-  expect(applyFieldColors).toHaveBeenCalledTimes(1);
   hook.unmount();
   expect(hook.objectRef.current).toBeNull();
   expect(hook.sceneRef.current.children).toEqual([]);
 });
 
-it("preserves synthetic overlays and reports asset errors", () => {
-  mount({ descriptor: descriptor({ basis: "y_normalized", format: "vertex_synthetic", source: "synthetic" }) });
-  expect(applyYNormalizedColors).toHaveBeenCalledTimes(1);
-  expect(applyFieldColors).not.toHaveBeenCalled();
+it("reports asset errors", () => {
   loaders.glb.mockImplementation((_url, _done, _progress, fail) => fail(new Error("load failed")));
   const hook = mount();
   expect(hook.state).toHaveBeenLastCalledWith({ status: "error", detail: "load failed" });
 });
 
 it("does not load without an asset", () => {
-  const hook = mount({ descriptor: null, url: null });
+  const hook = mount({ url: null });
   expect(loaders.glb).not.toHaveBeenCalled();
   expect(hook.state).toHaveBeenLastCalledWith({ status: "idle", detail: "Waiting for preview asset" });
 });
@@ -156,14 +114,14 @@ function expectDisposals(payload: ReturnType<typeof assetPayload>, count: number
   expect(payload.image.close).not.toHaveBeenCalled();
 }
 
-it("releases owned GLB geometry/materials/textures once on equal-metadata replacement and unmount", () => {
+it("releases owned GLB geometry/materials/textures once on replacement and unmount", () => {
   const old = assetPayload();
   const current = assetPayload();
   loaders.glb.mockImplementationOnce((_url, done) => done(old))
     .mockImplementationOnce((_url, done) => done(current));
   const hook = mount();
   expectDisposals(old, 0);
-  hook.rerender({ descriptor: descriptor({ values: [0, 75, 100] }) });
+  hook.rerender({ url: "/new.glb" });
   expectDisposals(old, 1);
   expectDisposals(current, 0);
   expect(hook.sceneRef.current.children).toEqual([current.scene]);
@@ -179,7 +137,7 @@ it.each(["replacement", "unmount"])("releases a rejected late GLB after %s", (re
   const current = assetPayload();
   if (reason === "unmount") hook.unmount();
   else {
-    hook.rerender({ descriptor: descriptor(), url: "/new.glb" });
+    hook.rerender({ url: "/new.glb" });
     act(() => loaders.glb.mock.calls[1][1](current));
   }
   const late = assetPayload();
@@ -196,9 +154,9 @@ it("releases STL geometry and its created material on replacement and unmount", 
   const newDispose = vi.spyOn(newGeometry, "dispose");
   loaders.stl.mockImplementationOnce((_url, done) => done(oldGeometry))
     .mockImplementationOnce((_url, done) => done(newGeometry));
-  const hook = mount({ descriptor: null, format: "stl", url: "/asset.stl" });
+  const hook = mount({ format: "stl", url: "/asset.stl" });
   const oldMaterial = vi.spyOn((hook.objectRef.current as THREE.Mesh<THREE.BufferGeometry, THREE.Material>).material, "dispose");
-  hook.rerender({ descriptor: descriptor(), format: "stl", url: "/asset.stl" });
+  hook.rerender({ format: "stl", url: "/new.stl" });
   const newMaterial = vi.spyOn((hook.objectRef.current as THREE.Mesh<THREE.BufferGeometry, THREE.Material>).material, "dispose");
   expect(oldDispose).toHaveBeenCalledTimes(1);
   expect(oldMaterial).toHaveBeenCalledTimes(1);
@@ -210,10 +168,10 @@ it("releases STL geometry and its created material on replacement and unmount", 
 
 it.each(["replacement", "unmount"])("releases rejected late STL geometry after %s", (reason) => {
   loaders.stl.mockImplementation(() => {});
-  const hook = mount({ descriptor: null, format: "stl", url: "/asset.stl" });
+  const hook = mount({ format: "stl", url: "/asset.stl" });
   const callback = loaders.stl.mock.calls[0][1];
   if (reason === "unmount") hook.unmount();
-  else hook.rerender({ descriptor: null, format: "stl", url: "/new.stl" });
+  else hook.rerender({ format: "stl", url: "/new.stl" });
   const geometry = new THREE.BufferGeometry();
   const dispose = vi.spyOn(geometry, "dispose");
   act(() => callback(geometry));
@@ -222,14 +180,8 @@ it.each(["replacement", "unmount"])("releases rejected late STL geometry after %
   expect(hook.sceneRef.current.children).toEqual([]);
 });
 
-it("releases original and initial overlay materials without disposing later borrowed resources", () => {
+it("releases original materials without disposing later borrowed resources", () => {
   const payload = assetPayload();
-  const overlay = new THREE.MeshStandardMaterial();
-  const overlayDispose = vi.spyOn(overlay, "dispose");
-  vi.mocked(applyFieldColors).mockImplementationOnce(() => {
-    payload.mesh.material = overlay;
-    return { applied: true, bboxStatus: "aligned", warnings: [] };
-  });
   loaders.glb.mockImplementationOnce((_url, done) => done(payload));
   const hook = mount();
   // Mimic the deformation hook's shared ghost-material swap after publication.
@@ -243,7 +195,6 @@ it("releases original and initial overlay materials without disposing later borr
   hook.sceneRef.current.add(new THREE.Mesh(borrowedGeometry, borrowedMaterial));
   hook.unmount();
   expectDisposals(payload, 1);
-  expect(overlayDispose).toHaveBeenCalledTimes(1);
   for (const dispose of borrowed) expect(dispose).not.toHaveBeenCalled();
 });
 
@@ -266,26 +217,13 @@ it.each(["replacement", "unmount"])("releases real post-publication colour mater
   const ghostDispose = vi.spyOn(ghost, "dispose");
   const textureDispose = vi.spyOn(borrowedTexture, "dispose");
   payload.mesh.material = ghost;
-  if (reason === "replacement") hook.rerender({ descriptor: descriptor({ values: [0, 75, 100] }) });
+  if (reason === "replacement") hook.rerender({ url: "/new.glb" });
   else hook.unmount();
   expect(generated).toHaveLength(4);
   for (const dispose of generated) expect(dispose).toHaveBeenCalledTimes(1);
   expectDisposals(payload, 1);
   expect(ghostDispose).not.toHaveBeenCalled();
   expect(textureDispose).not.toHaveBeenCalled();
-});
-
-it("keeps real synthetic colour material allocations in the same asset lifetime", async () => {
-  const real = await vi.importActual<typeof import("../fieldColors")>("../fieldColors");
-  const payload = assetPayload();
-  payload.mesh.geometry.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 0, 2, 0, 0], 3));
-  loaders.glb.mockImplementationOnce((_url, done) => done(payload));
-  const hook = mount();
-  real.applyYNormalizedColors(payload.scene, "viridis");
-  const dispose = vi.spyOn(payload.mesh.material as THREE.Material, "dispose");
-  hook.unmount();
-  expect(dispose).toHaveBeenCalledTimes(1);
-  expectDisposals(payload, 1);
 });
 
 async function instancedPayload() {
@@ -342,7 +280,7 @@ it("disposes imported instanced meshes on replacement and unmount", async () => 
   loaders.glb.mockImplementationOnce((_url, done) => done(old))
     .mockImplementationOnce((_url, done) => done(current));
   const hook = mount();
-  hook.rerender({ descriptor: descriptor({ values: [0, 75, 100] }) });
+  hook.rerender({ url: "/new.glb" });
   expect(old.dispose).toHaveBeenCalledTimes(1);
   expect(current.dispose).not.toHaveBeenCalled();
   hook.unmount();
@@ -356,7 +294,7 @@ it.each(["replacement", "unmount"])("disposes an imported late instanced payload
   const hook = mount();
   const callback = loaders.glb.mock.calls[0][1];
   if (reason === "unmount") hook.unmount();
-  else hook.rerender({ descriptor: descriptor(), url: "/new.glb" });
+  else hook.rerender({ url: "/new.glb" });
   act(() => callback(payload));
   expect(payload.dispose).toHaveBeenCalledTimes(1);
   expect(hook.objectRef.current).toBeNull();

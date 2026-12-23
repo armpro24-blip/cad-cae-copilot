@@ -1,29 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
-  EMPTY_PROJECT_COMMAND,
+  EMPTY_PROJECT_PROMPT,
   resolveOnboarding,
 } from "./onboarding";
 
 describe("resolveOnboarding", () => {
-  it("shows the welcome on a fresh, undismissed install with no projects", () => {
+  it("shows the welcome on an install with no projects", () => {
     expect(
-      resolveOnboarding({ hasProjects: false, hasViewerAsset: false, welcomeDismissed: false }),
+      resolveOnboarding({ hasProjects: false, hasViewerAsset: false }),
     ).toEqual({ kind: "welcome" });
   });
 
-  it("suppresses the welcome once dismissed (no projects)", () => {
-    expect(
-      resolveOnboarding({ hasProjects: false, hasViewerAsset: false, welcomeDismissed: true }),
-    ).toEqual({ kind: "none" });
-  });
-
-  it("guides an empty (geometry-less) project regardless of dismiss state", () => {
+  it("guides an empty (geometry-less) project", () => {
     expect(
       resolveOnboarding({
         hasProjects: true,
         hasViewerAsset: false,
         selectedProjectName: "Bracket A",
-        welcomeDismissed: true,
       }),
     ).toEqual({ kind: "empty-project", projectName: "Bracket A" });
   });
@@ -34,7 +27,6 @@ describe("resolveOnboarding", () => {
         hasProjects: true,
         hasViewerAsset: true,
         selectedProjectName: "Bracket A",
-        welcomeDismissed: false,
       }),
     ).toEqual({ kind: "none" });
   });
@@ -45,12 +37,11 @@ describe("resolveOnboarding", () => {
         hasProjects: true,
         hasViewerAsset: false,
         selectedProjectName: "   ",
-        welcomeDismissed: false,
       }),
     ).toEqual({ kind: "welcome" });
   });
 });
 
-it("provides a build command for an empty project", () => {
-  expect(EMPTY_PROJECT_COMMAND).toContain("/build");
+it("suggests a plain sentence, not a removed slash command", () => {
+  expect(EMPTY_PROJECT_PROMPT).toMatch(/^Build /);
 });

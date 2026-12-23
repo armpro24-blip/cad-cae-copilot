@@ -15,7 +15,7 @@ import { glossaryText } from "../app/glossary";
 
 type MeshConvergencePanelProps = {
   report: MeshConvergenceReport | null;
-  /** Prefill the composer with a re-run at a finer mesh draft. */
+  /** Put a re-run at a finer mesh into the agent task. */
   onUseInChat?: (draft: string) => void;
 };
 
@@ -103,7 +103,7 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
             className="mesh-convergence-action"
             onClick={() => onUseInChat?.(refineDraft)}
             disabled={!onUseInChat}
-            title="Draft a re-run at a finer mesh into the composer"
+            title="Put a re-run at a finer mesh into the agent task"
           >
             Finer mesh
           </button>

@@ -257,7 +257,7 @@ export type AgentActivityEvent = {
   code_preview?: string | null;
   phase?: string;          // building | writing
   elapsed_s?: number;
-  status?: string;
+  status?: string | null;
   code?: string | null;
   error?: string | null;
   remediation?: string | null;

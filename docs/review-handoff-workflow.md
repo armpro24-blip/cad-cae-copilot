@@ -39,8 +39,8 @@ The exported packet should include:
 
 ## Send
 
-1. Open Mission Control and confirm the package passport matches the project you
-   intend to share.
+1. Open the project and check the three verdicts in the status bar and the Checks
+   tab, so you know what the package does and does not support.
 2. Export the review support packet.
 3. Send the `.aieng` package plus the review packet.
 4. Include this note:

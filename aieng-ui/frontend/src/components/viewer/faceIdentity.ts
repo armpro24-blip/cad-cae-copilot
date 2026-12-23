@@ -13,7 +13,7 @@ import { displayToModelPoint, type DisplayTransform } from "./coordinateFrames";
 // mode of a naive global-nearest match, which made several faces of one part
 // highlight/select as a single merged surface. Falls back to global-nearest for
 // packages without body_id or when primitive/face counts don't line up.
-// Returns null if nothing matches.
+// Returns null if nothing matches or the mesh is not split by face.
 export function buildFaceIdentityMaps(
   object: THREE.Object3D,
   snapshot: BrepGraphSnapshot,
@@ -69,6 +69,9 @@ export function buildFaceIdentityMaps(
     if (arr) arr.push({ node, c }); else groups.set(key, [{ node, c }]);
   });
   if (groups.size === 0) return null;
+  // Fewer pieces than faces: the mesh is merged (an imported STEP is one piece),
+  // so a piece does not say which face was hit. The hit point does.
+  if ([...groups.values()].flat().length < allFaces.length) return null;
 
   const primitiveToFace = new Map<THREE.Object3D, PickedFace>();
   const faceToPrimitives = new Map<string, THREE.Mesh[]>();

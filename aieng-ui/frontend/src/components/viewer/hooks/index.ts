@@ -13,3 +13,4 @@ export { useMeshPreviewOverlay } from "./useMeshPreviewOverlay";
 export { useDeformedShape } from "./useDeformedShape";
 export { useDeformationOrchestration } from "./useDeformationOrchestration";
 export { useClippingPlane } from "./useClippingPlane";
+export { useCompareOutline } from "./useCompareOutline";

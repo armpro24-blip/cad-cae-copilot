@@ -17,7 +17,10 @@ type OrbitControlsInstance = InstanceType<typeof OrbitControls>;
  * Returns refs for all created objects so sibling hooks can read them
  * without causing re-renders.
  */
-export function useThreeScene(hostRef: React.RefObject<HTMLDivElement | null>) {
+export function useThreeScene(
+  hostRef: React.RefObject<HTMLDivElement | null>,
+  onUnavailable?: () => void,
+) {
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -39,9 +42,19 @@ export function useThreeScene(hostRef: React.RefObject<HTMLDivElement | null>) {
       height: Math.max(host.clientHeight, 1),
     });
 
+    // Without WebGL the refs stay null and every viewer hook stands down, so the
+    // rest of the workbench keeps working.
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch {
+      onUnavailable?.();
+      return;
+    }
+
     // ── Scene ──
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#111111");
+    scene.background = new THREE.Color("#171c23");
     sceneRef.current = scene;
 
     // ── Overlay groups ──
@@ -87,7 +100,6 @@ export function useThreeScene(hostRef: React.RefObject<HTMLDivElement | null>) {
     cameraRef.current = camera;
 
     // ── Renderer ──
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(initialSize.width, initialSize.height, false);
@@ -101,6 +113,15 @@ export function useThreeScene(hostRef: React.RefObject<HTMLDivElement | null>) {
     controls.target.set(0.5, 0.5, 0.5);
     controlsRef.current = controls;
 
+    // Releasing an orbit or pan also fires a click; only a still press selects.
+    let pressed: { x: number; y: number } | null = null;
+    const onPress = (event: PointerEvent) => { pressed = { x: event.clientX, y: event.clientY }; };
+    const dropDragClick = (event: MouseEvent) => {
+      if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4) event.stopImmediatePropagation();
+    };
+    host.addEventListener("pointerdown", onPress, true);
+    host.addEventListener("click", dropDragClick, true);
+
     // ── Lights ──
     scene.add(new THREE.AmbientLight(0xffffff, 0.6));
     const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
@@ -109,7 +130,6 @@ export function useThreeScene(hostRef: React.RefObject<HTMLDivElement | null>) {
     const fillLight = new THREE.DirectionalLight(0xffffff, 0.4);
     fillLight.position.set(-6, 4, -5);
     scene.add(fillLight);
-    scene.add(new THREE.GridHelper(10, 10, 0x333333, 0x222222));
 
     // ── Resize ──
     const onResize = () => {
@@ -136,6 +156,8 @@ export function useThreeScene(hostRef: React.RefObject<HTMLDivElement | null>) {
       resizeObserver.disconnect();
       window.removeEventListener("resize", onResize);
       cancelAnimationFrame(frame);
+      host.removeEventListener("pointerdown", onPress, true);
+      host.removeEventListener("click", dropDragClick, true);
       controls.dispose();
       renderer.dispose();
       host.innerHTML = "";

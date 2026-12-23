@@ -2,8 +2,6 @@ import { expect, test } from "vitest";
 
 import type { EditableParameter } from "../types";
 import {
-  editDraftForParameter,
-  editDraftForParameterValue,
   formatNumber,
   formatRange,
   groupParametersByScope,
@@ -53,22 +51,6 @@ test("formatRange renders both bounds or empty", () => {
   expect(formatRange(0.15, 15)).toBe("0.15 – 15");
   expect(formatRange(null, null)).toBe("");
   expect(formatRange(2, null)).toBe("2 – ?");
-});
-
-test("editDraftForParameter builds a /modify draft with the human name", () => {
-  expect(editDraftForParameter(param({ parameter_name: "wall_thickness" }))).toBe(
-    "/modify set wall thickness to ",
-  );
-});
-
-test("editDraftForParameterValue fills in the concrete value (#223)", () => {
-  expect(editDraftForParameterValue(param({ parameter_name: "wall_thickness" }), 5)).toBe(
-    "/modify set wall thickness to 5",
-  );
-  // trims trailing .0 via formatNumber
-  expect(editDraftForParameterValue(param({ parameter_name: "radius_mm" }), 4.5)).toBe(
-    "/modify set radius mm to 4.5",
-  );
 });
 
 test("parameterEditWarning is null for an in-range local value", () => {

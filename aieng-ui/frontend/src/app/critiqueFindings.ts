@@ -2,7 +2,7 @@
  * Pure shaping for the Critique panel. No React, no I/O.
  *
  * Turns the deterministic `cad.critique` result into the panel's display model:
- * findings grouped by severity (high → medium → low) and a `/modify` fix draft
+ * findings grouped by severity (high → medium → low) and a fix draft
  * built from each finding's `suggested_fix` — so a critique becomes a one-click
  * fix loop instead of a buried report.
  */
@@ -49,14 +49,14 @@ export function groupFindingsBySeverity(findings: CritiqueFinding[] | undefined)
 }
 
 /**
- * A composer-ready fix draft for a finding, or null when it carries no
- * `suggested_fix`. The suggested fix rides in as the /modify instruction; the
- * backend intent + parameter binding resolve it to a concrete edit.
+ * A fix draft for the agent task for a finding, or null when it carries no
+ * `suggested_fix`. The suggested fix becomes the goal; the
+ * the connected agent resolves it to a concrete edit.
  */
 export function fixDraftForFinding(finding: CritiqueFinding): string | null {
   const fix = (finding.suggested_fix ?? "").trim();
   if (!fix) return null;
-  return `/modify ${fix}`;
+  return fix;
 }
 
 function safeCount(value: number | undefined): number {
@@ -79,5 +79,5 @@ export function fastenerPlanSummary(plan: StandardFastenerPlanSummary | null | u
 
 export function fastenerPlanDraft(plan: StandardFastenerPlanSummary | null | undefined): string | null {
   if (!fastenerPlanHasMatches(plan)) return null;
-  return "/modify insert standard fasteners for matched mounting holes";
+  return "Insert standard fasteners for matched mounting holes";
 }

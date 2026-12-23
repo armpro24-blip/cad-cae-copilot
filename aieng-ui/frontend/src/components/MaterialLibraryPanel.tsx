@@ -15,7 +15,7 @@ type MaterialLibraryPanelProps = {
   /** Named parts of the current project — assignment targets (besides "all"). */
   parts?: string[];
   onAssignMaterial?: (materialName: string) => void;
-  /** Draft a plan-confirmed `/modify assign material …` into the composer (#225). */
+  /** Put a material assignment into the agent task (#225). */
   onApplyAssignment?: (draft: string) => void;
   onNotice?: (title: string, detail: string) => void;
 };
@@ -179,7 +179,7 @@ export function MaterialLibraryPanel({
               const draft = materialAssignmentDraft(selectedMaterial, assignTarget);
               if (draft) onApplyAssignment?.(draft);
             }}
-            title={onApplyAssignment ? "Draft a /modify material assignment (runs through approval)" : "Connect a composer to apply"}
+            title={onApplyAssignment ? "Put this assignment into the agent task" : "Open a project to assign a material"}
           >
             Apply
           </button>

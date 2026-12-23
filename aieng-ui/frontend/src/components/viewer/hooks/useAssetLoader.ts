@@ -5,19 +5,15 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 
 import { api } from "../../../api";
 import type { ViewerLoadState } from "../../../appTypes";
-import { fieldLabel, resolveAssetFormat } from "../../../appUtils";
-import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
+import { resolveAssetFormat } from "../../../appUtils";
 import { fitCameraToObject } from "../../viewer/camera";
-import { applyFieldColors, applyYNormalizedColors } from "../../viewer/fieldColors";
 import { ownedAssetResources } from "../assetResources";
-import { assetDisplayTransforms, deriveGlbScale } from "../coordinateFrames";
+import { assetDisplayTransforms, deriveGlbScale, inGlbFrame } from "../coordinateFrames";
 
 /**
- * Load a GLB or STL preview asset into the scene, apply optional field
- * colourmaps, fit the camera, and report load state.
- *
- * The effect re-runs whenever the asset URL, format, or field descriptor
- * changes (mirroring the original ModelViewer dependency semantics).
+ * Load a GLB or STL preview asset into the scene, fit the camera, and report
+ * load state. Result fields are painted by `useFieldColorOverlay`, so switching
+ * a field neither reloads the asset nor moves the camera.
  */
 export function useAssetLoader(
   sceneRef: React.RefObject<THREE.Scene | null>,
@@ -26,11 +22,8 @@ export function useAssetLoader(
   objectRef: React.MutableRefObject<THREE.Object3D | null>,
   assetUrl: string | null | undefined,
   assetFormat: string | null | undefined,
-  fieldDescriptor: SolverFieldDescriptor | null | undefined,
   onObjectReady: () => void,
   setViewerState: (state: { status: ViewerLoadState; detail: string }) => void,
-  fieldOverlayConfig?: FieldOverlayConfig | null,
-  savedReview = false,
 ) {
   // Stable callback refs so the effect can read the latest callbacks
   // without adding them to the dependency array.
@@ -72,63 +65,14 @@ export function useAssetLoader(
         assetDisplayTransforms.set(nextObject, { isGlb: true, scale: deriveGlbScale(nextObject, null) });
       }
 
-      // Apply field colourmap if provided.
-      if (fieldDescriptor?.basis === "y_normalized") {
-        applyYNormalizedColors(nextObject, fieldDescriptor.colormap);
-      } else if (
-        fieldDescriptor?.format === "vertex_json" &&
-        fieldDescriptor.values &&
-        fieldDescriptor.node_coords
-      ) {
-        const { applied, bboxStatus, warnings } = applyFieldColors(
-          nextObject,
-          fieldDescriptor.values,
-          fieldDescriptor.node_coords,
-          fieldDescriptor.min_value,
-          fieldDescriptor.max_value,
-          fieldOverlayConfig?.colormap ?? fieldDescriptor.colormap,
-          fieldOverlayConfig,
-        );
-        if (applied && fieldDescriptor) {
-          fieldDescriptor.bbox_status = bboxStatus;
-          if (warnings.length && fieldDescriptor.warnings) {
-            fieldDescriptor.warnings.push(...warnings);
-          } else if (warnings.length) {
-            fieldDescriptor.warnings = warnings;
-          }
-        }
-      }
-
-      // Colour application can replace the original loader materials.
-      resources.capture();
       scene.add(nextObject);
 
-      if (!fitCameraToObject(camera, controls, nextObject, savedReview)) {
+      if (!fitCameraToObject(camera, controls, nextObject)) {
         setSafeViewerState("error", "Preview asset missing valid geometry bounds, cannot position camera");
         return;
       }
 
-      const fieldNote = (() => {
-        if (!fieldDescriptor) return "";
-        const label = fieldLabel(fieldDescriptor.field_name);
-        if (fieldDescriptor.source === "frd") {
-          if (fieldDescriptor.bbox_status === "suspicious") {
-            return ` · ${label} overlay (FRD data present, but geometry coordinates may mismatch)`;
-          }
-          return ` · ${label} overlay (FRD real data)`;
-        }
-        return ` · ${label} overlay (synthetic preview, not for engineering decisions)`;
-      })();
-
-      if (fieldDescriptor?.bbox_status === "suspicious") {
-        setSafeViewerState(
-          "ready",
-          `Real preview asset loaded${fieldNote} — Warning: FRD coordinates mismatch geometry`,
-        );
-      } else {
-        setSafeViewerState("ready", `Real preview asset loaded${fieldNote}`);
-      }
-
+      setSafeViewerState("ready", "");
       onObjectReadyRef.current();
     };
 
@@ -139,8 +83,8 @@ export function useAssetLoader(
       if (resolvedFormat === "glb") {
         new GLTFLoader().load(
           absoluteUrl,
-          (gltf: { scene: THREE.Object3D }) => {
-            attachObject(gltf.scene);
+          (gltf: { scene: THREE.Object3D; asset?: { generator?: string } }) => {
+            attachObject(inGlbFrame(gltf));
           },
           undefined,
           (error: unknown) => {
@@ -184,6 +128,5 @@ export function useAssetLoader(
       disposeObject?.();
       objectRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assetFormat, assetUrl, fieldDescriptor, sceneRef, cameraRef, controlsRef, objectRef, savedReview]);
+  }, [assetFormat, assetUrl, sceneRef, cameraRef, controlsRef, objectRef]);
 }

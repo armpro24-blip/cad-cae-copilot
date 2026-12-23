@@ -1,4 +1,4 @@
-import type { ArtifactResponse, AutopilotRunState, CaeSetupOverlayResponse, CreateParametricEditProposalRequest, CritiqueResponse, EditableParametersResponse, EditDiffResponse, GeometryReportResponse, MeshConvergenceReportResponse, MeshDiagnosticsResponse, MeshPreviewResponse, ParametricEditProposal, SimulationReadinessResponse, SizingSweepReportResponse, ToleranceStackupReportResponse, LLMConfig, ProjectRecord, ProjectSummary, ReviewSupportPacketResponse, RuntimeConfig, RuntimeConfigSnapshot, RuntimeRun, RuntimeRunSummary, SolverFieldDescriptor, ValueDemoCheckResponse, WorkflowStep } from "./types";
+import type { ArtifactResponse, AutopilotRunState, CaeSetupOverlayResponse, CreateParametricEditProposalRequest, CritiqueResponse, EditableParametersResponse, EditDiffResponse, GeometryReportResponse, MeshConvergenceReportResponse, MeshDiagnosticsResponse, MeshPreviewResponse, ParametricEditProposal, SimulationReadinessResponse, SizingSweepReportResponse, ToleranceStackupReportResponse, LLMConfig, ProjectRecord, ProjectSummary, ReviewSupportPacketResponse, RunComparison, RuntimeConfig, RuntimeConfigSnapshot, RuntimeRun, RuntimeRunSummary, SolverFieldDescriptor, ValueDemoCheckResponse, WorkflowStep } from "./types";
 
 import type { Material, MaterialComparison } from "./types/materials";
 import type { BOMData } from "./types/bom";
@@ -6,6 +6,7 @@ import type { InsertResult, StandardPartCategory, StandardPartSpec } from "./typ
 import type { AgentActivityEvent } from "./appUtils";
 import type { ApprovalScope, ActiveGrant } from "./app/pendingApprovals";
 import { resolveApiBase } from "./apiBase";
+import { loadProjectSummary } from "./loadProjectSummary";
 
 // Production serves the SPA and API from the same backend origin. Keep the
 // explicit override for the Vite dev server and split deployments.
@@ -175,7 +176,9 @@ export const api = {
       body: JSON.stringify({ name }),
       signal,
     }),
-  getProject: (projectId: string, signal?: AbortSignal) => request<ProjectSummary>(`/api/projects/${projectId}`, { signal }),
+  // The full summary can take longer than the default timeout on large results.
+  getProject: (projectId: string, signal?: AbortSignal) =>
+    loadProjectSummary(projectId, <T>(path: string) => request<T>(path, { signal, timeoutMs: 120_000 })),
   deleteProject: (projectId: string) =>
     request<{ deleted: boolean; project_id: string; chat_rows_removed: number }>(
       `/api/projects/${projectId}`,
@@ -272,8 +275,9 @@ export const api = {
     if (typeof sinceTs === "number" && Number.isFinite(sinceTs)) params.set("since_ts", String(sinceTs));
     return request<RecentActivityResponse>(`/api/agent-activity/recent?${params.toString()}`);
   },
+  // Approval executes the pending step in this request, and a solve can take many minutes.
   approveRun: (runId: string) =>
-    request<RuntimeRun>(`/api/runtime/runs/${runId}/approve`, { method: "POST" }),
+    request<RuntimeRun>(`/api/runtime/runs/${runId}/approve`, { method: "POST", timeoutMs: 3_600_000 }),
   rejectRun: (runId: string) =>
     request<RuntimeRun>(`/api/runtime/runs/${runId}/reject`, { method: "POST" }),
   pickFace: (projectId: string, x: number, y: number, z: number) =>
@@ -291,6 +295,17 @@ export const api = {
       body: "{}",
       signal,
     }),
+  compareRuns: (projectId: string, baselineRun: string, currentRun: string, signal?: AbortSignal) =>
+    request<RunComparison>("/api/agent/invoke-tool", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tool: "cae.compare_runs",
+        input: { project_id: projectId, baseline_run: baselineRun, current_run: currentRun },
+      }),
+      signal,
+    }),
+  listTools: () => request<Array<{ name: string; read_only: boolean }>>("/api/runtime/tools"),
   getProjectArtifact: (projectId: string, path: string, signal?: AbortSignal) =>
     request<ArtifactResponse>(`/api/projects/${projectId}/artifact?path=${encodeURIComponent(path)}`, { signal }),
   listMaterials: (category?: string, query?: string) => {

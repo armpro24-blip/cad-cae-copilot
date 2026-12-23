@@ -95,6 +95,14 @@ export type PickedFace = {
   label: string;
   surface_type: string;
   roles: string[];
+  /** Set when the selection is not a single face. */
+  kind?: "part" | "load" | "support" | "hotspot";
+  /** Faces to highlight; a plain face highlights the one named by its pointer. */
+  faceIds?: string[];
+  /** Measured facts shown to the user and handed to the agent, e.g. "500 N −Z". */
+  detail?: string;
+  /** Model-frame point the view centres on (hot spots). */
+  point?: [number, number, number];
 };
 
 export type PickedEdge = {

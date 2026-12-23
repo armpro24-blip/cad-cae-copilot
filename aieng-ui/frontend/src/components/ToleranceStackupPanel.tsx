@@ -15,7 +15,7 @@ import { PanelShell } from "./PanelShell";
 
 type ToleranceStackupPanelProps = {
   report: ToleranceStackupReport | null;
-  /** Prefill the composer with a read-only cad.tolerance_stackup rerun draft. */
+  /** Put a read-only cad.tolerance_stackup rerun into the agent task. */
   onUseInChat?: (draft: string) => void;
 };
 
@@ -40,7 +40,7 @@ export function ToleranceStackupPanel({ report, onUseInChat }: ToleranceStackupP
             className="tolerance-stackup-action"
             onClick={() => onUseInChat?.(runDraft)}
             disabled={!onUseInChat}
-            title="Draft a read-only cad.tolerance_stackup call into the composer"
+            title="Put a read-only cad.tolerance_stackup call into the agent task"
           >
             Recheck
           </button>

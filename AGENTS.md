@@ -372,6 +372,30 @@ Surviving pieces, still used and still accurate:
 - `components/chat/composerIntent.ts` — the frontend parser survives, but no
   backend consumes its output; treat it as inert until something does.
 
+**Workbench layout.** The model and its result fill the window. Left: parts,
+faces, loads, supports and hot spots
+([`ModelBrowser.tsx`](aieng-ui/frontend/src/components/workbench/ModelBrowser.tsx)).
+Right: one inspector with Task / Compare / Checks / Library tabs
+([`Inspector.tsx`](aieng-ui/frontend/src/components/workbench/Inspector.tsx)).
+Bottom: three separate verdicts — did it solve, can it be trusted, does it pass
+([`verdicts.ts`](aieng-ui/frontend/src/app/verdicts.ts)). They only word
+`result_contract` and `design_target_comparisons`; never derive one from another.
+- **Task.** One selection model covers the tree and the 3D view. The tab turns
+  selection + goal + allowed scope into text for the connected agent
+  ([`agentTask.ts`](aieng-ui/frontend/src/app/agentTask.ts)). The workbench cannot
+  start an agent or cancel a running tool, and says so. **Activity** lists tool
+  calls from the activity stream plus the stored runtime runs
+  ([`runFeed.ts`](aieng-ui/frontend/src/app/runFeed.ts)). A runtime run is
+  `completed` once its tool returned, even when the tool returned an error, so
+  `runOutcome` reads the tool's own status.
+- **Compare.** Two runs via `cae.compare_runs`, with size, volume and mass read
+  from the CAD snapshot that recorded the same geometry revision
+  ([`runGeometry.ts`](aieng-ui/frontend/src/app/runGeometry.ts)). No matching
+  snapshot reads "not recorded"; a neighbouring one is never substituted.
+- **Imported STEP previews** are written by trimesh (Z-up, mm, one merged mesh),
+  unlike build123d previews (Y-up, metres, one primitive per face).
+  `inGlbFrame` aligns them on load; picking then goes by the hit point.
+
 **Editable Parameter Explorer (discovery surface).** The "point" half of
 point-and-shoot: the editable-parameter index (`build_parameter_index` +
 `summarize_parameter_index` in
@@ -390,37 +414,32 @@ single-part edit.
   [`editableParameters.ts`](aieng-ui/frontend/src/app/editableParameters.ts)). It
   groups parameters by scope (local / global-shared / unscoped, color-coded),
   shows each parameter's current value + allowed range + editable constant, and a
-  click drafts a `/modify set <name> to ` into the composer — so editing still
-  flows through the existing modeling-plan-confirmed path (the panel itself never mutates).
-- **Sibling read-only panels (same draft-into-composer pattern).** Workbench
-  panels surface backend audits the agent already produces:
+  **Review** opens a proposal (`parametric-edit-proposals`) with the change, its
+  scope and risks. The model changes only on **Approve and apply**.
+- **Sibling read-only panels (Checks tab).** Their action buttons put a sentence
+  into the Task tab's goal field. They surface backend audits the agent already produces:
   - **Critique panel** ([`CritiquePanel.tsx`](aieng-ui/frontend/src/components/CritiquePanel.tsx),
     `useProjectCritique` → `GET /api/projects/{id}/critique`, shaped by
     [`critiqueFindings.ts`](aieng-ui/frontend/src/app/critiqueFindings.ts)) — the
     deterministic `cad.critique` findings grouped by severity; each finding's
-    **Fix** button drafts `/modify <suggested_fix>` into the composer.
-  - **Simulation readiness** (`useSimulationReadiness` → `GET /api/projects/{id}/simulation-readiness`,
-    shaped by [`simulationReadiness.ts`](aieng-ui/frontend/src/app/simulationReadiness.ts)) —
-    the six core CAE inputs as present / missing / defaultable / unknown. It feeds
-    Mission Control's missing-required-input rows; the standalone panel was never
-    rendered after the MCP-first cutover and was deleted in the 2026-12 trim (#579).
+    **Fix** button makes the suggested fix the task goal.
   - **Sizing Sweep panel** ([`SizingSweepPanel.tsx`](aieng-ui/frontend/src/components/SizingSweepPanel.tsx),
     `useSizingSweepReport` → `GET /api/projects/{id}/sizing-sweep-report`,
     shaped by [`sizingSweepReport.ts`](aieng-ui/frontend/src/app/sizingSweepReport.ts)) —
     renders the latest `analysis/sizing_sweep_report.json` (written by
     `opt.sizing_sweep`) as a ranked variant table; the **Apply winner** button
-    drafts `/modify set <param> to <winner>` into the composer.
+    makes applying the winner the task goal.
   - **Mesh Convergence panel** ([`MeshConvergencePanel.tsx`](aieng-ui/frontend/src/components/MeshConvergencePanel.tsx),
     `useMeshConvergenceReport` → `GET /api/projects/{id}/mesh-convergence-report`,
     shaped by [`meshConvergenceReport.ts`](aieng-ui/frontend/src/app/meshConvergenceReport.ts)) —
     renders the latest `analysis/mesh_convergence_report.json` (written by
     `cae.mesh_convergence`) with per-metric GCI / apparent-order / verdict; a
-    **Finer mesh** button drafts `/simulate mesh_size_mm=<half finest>` when the
-    result is not converged.
+    **Finer mesh** button makes a study at half the finest size the task goal when
+    the result is not converged.
   All are read-only (run no solver, mutate nothing); actions flow through the
   existing plan-confirmed CAD-edit path or the approval-gated solver path.
 - **Assembly-check viewer overlay (in-3D affordance).** The model viewer has a
-  "Show assembly check" toggle ([`ModelViewer.tsx`](aieng-ui/frontend/src/components/ModelViewer.tsx),
+  "Assembly problems" toggle ([`ModelViewer.tsx`](aieng-ui/frontend/src/components/ModelViewer.tsx),
   fed by `useGeometryReport` → `GET /api/projects/{id}/geometry-report`, shaped by
   [`geometryReport.ts`](aieng-ui/frontend/src/app/geometryReport.ts), drawn by
   [`assemblyCheck.ts`](aieng-ui/frontend/src/components/viewer/assemblyCheck.ts)).
@@ -470,7 +489,7 @@ single-part edit.
   `applyDeformationScale` in a `requestAnimationFrame` loop rather than rebuilding
   the mesh every frame. This works for any displacement-sourced FRD field,
   including modal and buckling mode shapes.
-- **CAE setup overlay (in-3D affordance, #247).** The model viewer has a "Show CAE setup"
+- **CAE setup overlay (in-3D affordance, #247).** The model viewer has a "Loads and supports"
   toggle ([`ModelViewer.tsx`](aieng-ui/frontend/src/components/ModelViewer.tsx),
   fed by `useCaeSetupOverlay` → `GET /api/projects/{id}/cae-setup-overlay`, drawn by
   [`caeSetupOverlay.ts`](aieng-ui/frontend/src/components/viewer/caeSetupOverlay.ts)).
@@ -480,10 +499,11 @@ single-part edit.
   Stale/unresolved face refs are flagged with an amber marker instead of being
   silently dropped. Read-only; the toggle only appears when a CAE setup exists.
 - **Field-region cluster markers (in-3D affordance, #249).** The model viewer has a
-  "Show field regions" toggle ([`ModelViewer.tsx`](aieng-ui/frontend/src/components/ModelViewer.tsx),
+  "Hot spots" toggle ([`ModelViewer.tsx`](aieng-ui/frontend/src/components/ModelViewer.tsx),
   fed by `useFieldRegions` reading `analysis/field_regions.json`, drawn by
   [`fieldRegionMarkers.ts`](aieng-ui/frontend/src/components/viewer/fieldRegionMarkers.ts)).
-  It places a 3D marker at each high-stress / high-displacement cluster centroid,
+  It places a 3D marker at each high-stress / high-displacement cluster,
+  at its recorded `peak_location` or, in older packages, at the centroid without a value,
   colored by field type (stress = red, displacement = blue) and sized by relative
   magnitude. Clicking a marker frames the camera on the cluster and surfaces its
   metric value plus any associated `@face:` pointer. Read-only; the toggle only
@@ -498,8 +518,6 @@ single-part edit.
   element count and target mesh size. A coarse-mesh warning flag is shown when
   the element count is very low. Read-only; the toggle only appears when a mesh
   is present and degrades cleanly when `mesh.inp` is absent.
-- **Future work:** inline value editing in the panel (a field that calls the
-  plan-confirmed `cad.edit_parameter` directly).
 
 ---
 

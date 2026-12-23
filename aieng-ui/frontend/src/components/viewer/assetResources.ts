@@ -1,10 +1,10 @@
 import * as THREE from "three";
 
-const materialOwners = new WeakMap<THREE.Object3D, (material: THREE.Material) => void>();
+const owners = new WeakMap<THREE.Object3D, (resource: THREE.Material | THREE.BufferGeometry) => void>();
 
-/** Register a newly allocated colour material with its loaded asset, if owned. */
-export function registerAssetMaterial(object: THREE.Object3D, material: THREE.Material): void {
-  materialOwners.get(object)?.(material);
+/** Register a newly allocated colour material or refined geometry with its loaded asset, if owned. */
+export function registerAssetResource(object: THREE.Object3D, resource: THREE.Material | THREE.BufferGeometry): void {
+  owners.get(object)?.(resource);
 }
 
 /** Retain a loader result's resources without acquiring later borrowed references. */
@@ -31,11 +31,14 @@ export function ownedAssetResources(object: THREE.Object3D): { capture(): void; 
     });
   };
   capture();
-  materialOwners.set(object, ownMaterial);
+  owners.set(object, (resource) => {
+    if (resource instanceof THREE.BufferGeometry) geometries.add(resource);
+    else ownMaterial(resource);
+  });
   return {
     capture,
     dispose() {
-      materialOwners.delete(object);
+      owners.delete(object);
       for (const mesh of instancedMeshes) mesh.dispose();
       // Texture source images can be shared outside this asset; do not close them.
       for (const texture of textures) texture.dispose();
