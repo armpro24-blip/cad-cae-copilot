@@ -1,4 +1,4 @@
-import type { ArtifactResponse, AutopilotRunState, CaeSetupOverlayResponse, CreateParametricEditProposalRequest, CritiqueResponse, EditableParametersResponse, EditDiffResponse, GeometryReportResponse, MeshConvergenceReportResponse, MeshDiagnosticsResponse, MeshPreviewResponse, ParametricEditProposal, SimulationReadinessResponse, SizingSweepReportResponse, ToleranceStackupReportResponse, LLMConfig, ProjectRecord, ProjectSummary, ReviewSupportPacketResponse, RunComparison, RuntimeConfig, RuntimeConfigSnapshot, RuntimeRun, RuntimeRunSummary, SolverFieldDescriptor, ValueDemoCheckResponse, WorkflowStep } from "./types";
+import type { ArtifactResponse, AutopilotRunState, CaeSetupOverlayResponse, CreateParametricEditProposalRequest, CritiqueResponse, EditableParametersResponse, EditDiffResponse, GeometryReportResponse, MeshConvergenceReportResponse, MeshDiagnosticsResponse, MeshPreviewResponse, ParametricEditProposal, SimulationReadinessResponse, SizingSweepReportResponse, ToleranceStackupReportResponse, LLMConfig, ProjectRecord, ProjectSummary, ReviewSupportPacketResponse, RunComparison, RuntimeConfig, RuntimeConfigSnapshot, RuntimeRun, RuntimeRunSummary, SharedSelection, SolverFieldDescriptor, UndoResponse, ValueDemoCheckResponse, WorkflowStep } from "./types";
 
 import type { Material, MaterialComparison } from "./types/materials";
 import type { BOMData } from "./types/bom";
@@ -210,6 +210,20 @@ export const api = {
     request<MeshDiagnosticsResponse>(`/api/projects/${projectId}/mesh-diagnostics`, { signal }),
   getEditDiff: (projectId: string, signal?: AbortSignal) =>
     request<EditDiffResponse>(`/api/projects/${projectId}/edit-diff`, { signal }),
+  undo: (projectId: string, expectedRevisionId: string, redo: boolean) =>
+    request<UndoResponse>(`/api/projects/${encodeURIComponent(projectId)}/undo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision_id: expectedRevisionId, redo }),
+      timeoutMs: 120000,
+    }),
+  putSelection: (projectId: string, selection: SharedSelection, signal?: AbortSignal) =>
+    request<unknown>(`/api/projects/${encodeURIComponent(projectId)}/selection`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(selection),
+      signal,
+    }),
   getProjectCritique: (projectId: string, signal?: AbortSignal) =>
     request<CritiqueResponse>(`/api/projects/${projectId}/critique`, { signal }),
   getSimulationReadiness: (projectId: string, signal?: AbortSignal) =>

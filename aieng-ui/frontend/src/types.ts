@@ -1477,9 +1477,53 @@ export type GeometryVerification = {
   } | null;
 };
 
+export type ChangeFact = {
+  kind: "diameter" | "size" | "position" | "part_added" | "part_removed" | "other";
+  part?: string | null;
+  count?: number;
+  /** A length, or a point in model coordinates for `position`. */
+  before?: number | number[] | null;
+  after?: number | number[] | null;
+  unit?: string;
+  face_ids?: string[];
+};
+
+/** What one edit, undo or redo did (`aieng.last_edit_diff.v1`). Face ids are those after the change. */
+export type ChangeRecord = {
+  from_revision_id?: string;
+  to_revision_id?: string;
+  certainty?: "known" | "partial" | "unknown";
+  facts?: ChangeFact[];
+  changed_face_ids?: string[];
+  unexpected_parts?: string[];
+};
+
+export type UndoResponse = {
+  status: string;
+  code?: string;
+  message?: string;
+  unbound?: unknown[];
+};
+
+/** Screen right and up, as directions in model coordinates. */
+export type ViewAxes = { right: number[]; up: number[] };
+
+export type SharedSelection = {
+  geometry_id: string | null;
+  revision_id: string;
+  view: ViewAxes | null;
+  selected_at: string;
+  items: Array<{ pointer: string; kind: string; label: string; face_ids: string[]; detail: string }>;
+};
+
 /** The most recent edit's diff (#226), from GET /api/projects/{id}/edit-diff. */
-export type EditDiffResponse = {
+export type EditDiffResponse = ChangeRecord & {
   available: boolean;
+  /** Identity of the current model; absent on backends without revisions. */
+  geometry_id?: string;
+  revision_id?: string;
+  can_undo?: boolean;
+  can_redo?: boolean;
   reason?: string;
   tool?: string;
   regression_diff?: RegressionDiff | null;

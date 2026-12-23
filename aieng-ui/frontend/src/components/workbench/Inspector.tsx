@@ -62,6 +62,7 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               goal={goal}
               onGoal={setGoal}
               selection={app.selection ?? []}
+              selectionShared={Boolean(app.selectionShared)}
               onSelect={app.select}
               loadCase={app.selectedLoadCaseId ?? null}
               brep={app.brepSnapshot}

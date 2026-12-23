@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+
+import type { ChangeRecord } from "../types";
+import { changeSentence } from "./changeSentence";
+
+const record = (overrides: Partial<ChangeRecord> = {}): ChangeRecord => ({
+  from_revision_id: "r1", to_revision_id: "r2", certainty: "known",
+  facts: [{ kind: "diameter", part: "base_plate", count: 4, before: 6, after: 8, unit: "mm", face_ids: [] }],
+  ...overrides,
+});
+
+describe("changeSentence", () => {
+  it("states a verified change in both languages", () => {
+    expect(changeSentence(record(), "en")).toBe("base_plate: diameter 6 → 8 mm (4 places). Nothing else changed.");
+    expect(changeSentence(record(), "zh-CN")).toBe("base_plate：直径 6 → 8 mm（4 处）。其他部分没有变化。");
+  });
+
+  it.each([
+    ["partial evidence", record({ certainty: "partial" }), false],
+    ["unknown evidence", record({ certainty: "unknown", facts: [] }), false],
+    ["a missing certainty", record({ certainty: undefined }), false],
+    ["unexpected parts", record({ unexpected_parts: ["rib_main"] }), false],
+    ["an edit the user did not see", record(), true],
+  ])("never claims nothing else changed with %s", (_, change, missed) => {
+    expect(changeSentence(change, "en", missed)).not.toMatch(/Nothing else|did not change/);
+  });
+
+  it("names parts that moved without being asked", () => {
+    expect(changeSentence(record({ unexpected_parts: ["rib_main", "boss"] }), "en")).toContain("not asked for: rib_main, boss.");
+  });
+
+  it("gives the axis of a move only when the move follows one", () => {
+    const move = (after: number[]) => record({ facts: [{ kind: "position", part: "rib", before: [0, 0, 0], after, unit: "mm" }] });
+    expect(changeSentence(move([-5, 0, 0]), "en")).toMatch(/^rib: moved 5 mm along −X\./);
+    expect(changeSentence(move([3, 4, 0]), "en")).toMatch(/^rib: moved 5 mm\./);
+  });
+
+  it("counts the changes it leaves out", () => {
+    const fact = { kind: "part_added" as const, part: "pin" };
+    expect(changeSentence(record({ facts: [fact, fact, fact, fact, fact] }), "en")).toContain("2 more changes.");
+  });
+});

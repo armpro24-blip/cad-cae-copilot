@@ -14,6 +14,8 @@ type TaskPanelProps = {
   goal: string;
   onGoal(goal: string): void;
   selection: PickedFace[];
+  /** The connected agent can read the selection itself. */
+  selectionShared: boolean;
   onSelect(item: PickedFace, additive: boolean): void;
   loadCase: string | null;
   brep: BrepGraphSnapshot | null;
@@ -31,7 +33,7 @@ const SETUP_GOAL =
 
 /** State a goal about the selected objects and hand it to the connected agent. */
 export function TaskPanel({
-  project, goal, onGoal, selection, onSelect, loadCase, brep, parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
+  project, goal, onGoal, selection, selectionShared, onSelect, loadCase, brep, parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
 }: TaskPanelProps) {
   const [scope, setScope] = useState<ChangeScope>("adjacent");
   const [keepSetup, setKeepSetup] = useState(true);
@@ -79,6 +81,10 @@ export function TaskPanel({
           </ul>
         ) : (
           <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
+        )}
+
+        {selectionShared && selection.length > 0 && (
+          <p className="wb-hint">Your agent sees this selection. In its chat, just say “this”.</p>
         )}
 
         <label className="wb-field">

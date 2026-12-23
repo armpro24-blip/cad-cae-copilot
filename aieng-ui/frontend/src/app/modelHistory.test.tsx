@@ -1,0 +1,104 @@
+/** @vitest-environment happy-dom */
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { api } from "../api";
+import type { PickedFace } from "../appTypes";
+import type { ModelRevision } from "./useEditDiff";
+import { useModelHistory } from "./useModelHistory";
+import { useSharedSelection } from "./useSharedSelection";
+
+vi.mock("../api", () => ({ api: { undo: vi.fn(), putSelection: vi.fn() } }));
+
+const at = (revisionId: string, from?: string, projectId = "p1"): ModelRevision => ({
+  projectId, version: "v", geometryId: "g", revisionId, canUndo: true, canRedo: false,
+  change: from ? { from_revision_id: from, to_revision_id: revisionId, changed_face_ids: ["face_009"] } : null,
+});
+
+beforeEach(() => { vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("useModelHistory", () => {
+  const setNotice = vi.fn();
+  const refresh = vi.fn(async () => undefined);
+  const mount = (revision: ModelRevision | null) =>
+    renderHook((props: { revision: ModelRevision | null }) => useModelHistory({ ...props, setNotice, refresh }), { initialProps: { revision } });
+
+  it("shows changes made while the project is open, not the one it was opened with", () => {
+    const hook = mount(at("r2", "r1"));
+    expect(hook.result.current.shownChange).toBeNull();
+    hook.rerender({ revision: at("r3", "r2") });
+    expect(hook.result.current.shownChange).toMatchObject({ missedEdits: false, change: { to_revision_id: "r3" } });
+    hook.rerender({ revision: at("r5", "r4") });
+    expect(hook.result.current.shownChange?.missedEdits).toBe(true);
+    hook.rerender({ revision: at("x1", "x0", "p2") });
+    expect(hook.result.current.shownChange).toBeNull();
+  });
+
+  it("drops the old change when the new one was not recorded", () => {
+    const hook = mount(at("r1"));
+    hook.rerender({ revision: at("r2", "r1") });
+    hook.rerender({ revision: at("r3") });
+    expect(hook.result.current.shownChange).toBeNull();
+  });
+
+  it("undoes the revision on screen and reports loads that no longer fit", async () => {
+    vi.mocked(api.undo).mockResolvedValue({ status: "ok", unbound: ["load_001"] });
+    const hook = mount(at("r2", "r1"));
+    await act(() => hook.result.current.step(false));
+    expect(api.undo).toHaveBeenCalledWith("p1", "r2", false);
+    expect(refresh).toHaveBeenCalledWith("p1");
+    expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({ tone: "info" }));
+  });
+
+  it.each([
+    ["an HTTP error", () => Promise.reject(new Error('{"detail":{"code":"revision_changed"}}'))],
+    ["a refusal in the response", () => Promise.resolve({ status: "error", code: "revision_changed" })],
+  ])("says why an undo was refused, from %s, and reloads", async (_, answer) => {
+    vi.mocked(api.undo).mockImplementation(answer);
+    const hook = mount(at("r2", "r1"));
+    await act(() => hook.result.current.step(false));
+    expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({ tone: "error", detail: expect.stringMatching(/changed in the meantime/) }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useSharedSelection", () => {
+  const hole: PickedFace = { pointer: "@face:face_009", label: "face_009", surface_type: "cylinder", roles: [], detail: "cylinder" };
+  type Props = Parameters<typeof useSharedSelection>[0];
+  const mount = (props: Partial<Props>) => renderHook((next: Props) => useSharedSelection(next), {
+    initialProps: { revision: at("r1"), selection: [hole], view: { right: [1, 0, 0], up: [0, 0, 1] }, ready: true, ...props },
+  });
+
+  it("stores the selection with the revision it was made on, then its clearing", async () => {
+    vi.mocked(api.putSelection).mockResolvedValue({});
+    const hook = mount({});
+    expect(hook.result.current).toBe(false);
+    await waitFor(() => expect(hook.result.current).toBe(true));
+    expect(api.putSelection).toHaveBeenCalledWith("p1", expect.objectContaining({
+      revision_id: "r1", view: { right: [1, 0, 0], up: [0, 0, 1] },
+      items: [{ pointer: "@face:face_009", kind: "face", label: "face_009", face_ids: ["face_009"], detail: "cylinder" }],
+    }), expect.anything());
+    hook.rerender({ revision: at("r1"), selection: [], view: null, ready: true });
+    expect(hook.result.current).toBe(false);
+    await waitFor(() => expect(api.putSelection).toHaveBeenLastCalledWith("p1", expect.objectContaining({ items: [] }), expect.anything()));
+  });
+
+  it.each<[string, Partial<Props>]>([
+    ["the backend reports no revision", { revision: null }],
+    ["the faces of a new shape are still being read", { ready: false }],
+  ])("sends nothing while %s", async (_, props) => {
+    vi.useFakeTimers();
+    mount(props);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(api.putSelection).not.toHaveBeenCalled();
+  });
+
+  it("does not claim the agent sees a selection that could not be stored", async () => {
+    vi.mocked(api.putSelection).mockRejectedValue(new Error("404"));
+    const hook = mount({});
+    await waitFor(() => expect(api.putSelection).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(hook.result.current).toBe(false);
+  });
+});

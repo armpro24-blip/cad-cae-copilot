@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import type { BrepGraphSnapshot } from "../../appTypes";
+import type { ViewAxes } from "../../types";
 
 // ── viewer ↔ model coordinate frames ────────────────────────────────────────
 // build123d exports GLB in glTF's Y-up convention scaled to metres, but the
@@ -39,6 +40,14 @@ export function displayToModelPoint(p: THREE.Vector3, t: DisplayTransform): THRE
 export function modelToDisplayVec(x: number, y: number, z: number, t: DisplayTransform): THREE.Vector3 {
   if (!t.isGlb) return new THREE.Vector3(x, y, z);
   return new THREE.Vector3(x * t.scale, z * t.scale, -y * t.scale);
+}
+
+/** Where the screen's right and up point in the model, as unit vectors. */
+export function viewAxes(camera: THREE.Camera, t: DisplayTransform): ViewAxes {
+  camera.updateMatrixWorld();
+  const axis = (column: number) => displayToModelPoint(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, column), t)
+    .normalize().toArray().map((value) => Number(value.toFixed(3)) + 0); // + 0 turns -0 into 0.
+  return { right: axis(0), up: axis(1) };
 }
 
 // Recover the export scale from data (rather than hard-coding mm→m): compare
