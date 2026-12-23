@@ -71,6 +71,7 @@ def _solve(spec: dict) -> dict:
         Path("source.step"), mesh_mm=spec["mesh_mm"], max_gap_mm=spec["max_gap_mm"],
         penalty_n_mm3=spec["penalty_n_mm3"],
         materials={i: (m["young_mpa"], m["nu"]) for i, m in enumerate(spec["materials"], 1)},
+        bonded_pairs=spec.get("bonded_pairs", []), bolt_preload=spec.get("bolt_preload"),
         motions=[FaceMotion(**motion) for motion in spec["motions"]],
     )
 

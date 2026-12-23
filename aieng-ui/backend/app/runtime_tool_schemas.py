@@ -2334,10 +2334,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "contact": {
                 "type": "object", "additionalProperties": False,
                 "description": ("Frictionless planar pairs in mm STEP. Prescribe motions restraining each solid "
-                                "independently. No force loads, bonding or preload."),
+                                "independently except bolt axial translation. No force loads."),
                 "required": ["type", "max_gap_mm", "penalty_n_mm3", "materials", "motions"],
                 "properties": {
                     "type": {"type": "string", "enum": ["frictionless"]},
+                    "bonded_pairs": {
+                        "description": "Explicit [slave part, master part] ties across the search gap. Remaining pairs slide.",
+                        "type": "array", "minItems": 1,
+                        "items": {"type": "array", "minItems": 2, "maxItems": 2,
+                                  "items": {"type": "integer", "minimum": 1}},
+                    },
+                    "bolt_preload": {
+                        "description": "Locked contraction of one Z through-bolt with integral head and nut.",
+                        "type": "object", "additionalProperties": False,
+                        "required": ["part", "shrink_strain"],
+                        "properties": {"part": {"type": "integer", "minimum": 1},
+                                       "shrink_strain": {"type": "number", "exclusiveMinimum": 0}},
+                    },
                     "max_gap_mm": {"type": "number", "minimum": 0},
                     "penalty_n_mm3": {"type": "number", "exclusiveMinimum": 0},
                     "materials": {
