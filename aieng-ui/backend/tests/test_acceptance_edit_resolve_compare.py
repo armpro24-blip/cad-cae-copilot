@@ -104,7 +104,7 @@ def acceptance(tmp_path_factory: pytest.TempPathFactory):
         )
         create_app(settings)
 
-        record: dict[str, object] = {}
+        record: dict[str, object] = {"settings": settings}
         project_id = save_project(settings, default_project("acceptance"))["id"]
         record["project_id"] = project_id
 
@@ -390,6 +390,29 @@ def test_a_run_id_that_contradicts_the_deck_is_refused(acceptance) -> None:
     assert conflicted["status"] == "error", conflicted
     assert conflicted["code"] == "run_id_conflict", conflicted
     assert conflicted["solver_execution_performed"] is False
+
+
+def test_undo_after_resolve_keeps_both_runs_as_stale_evidence(acceptance, tmp_path):
+    """Re-use the two real solves. Undo on a copy so test order does not matter."""
+    from dataclasses import replace
+    from app import snapshots
+    from app.project_io import project_dir, require_project_package
+    from aieng.cae_result_summary import read_solver_evidence
+
+    original, pid = acceptance["settings"], acceptance["project_id"]
+    settings = replace(original, data_root=tmp_path / "data")
+    shutil.copytree(project_dir(original, pid), project_dir(settings, pid), dirs_exist_ok=True)
+    package = require_project_package(settings, pid)
+    assert snapshots.history_flags(settings, pid)["can_undo"]
+    result = snapshots.undo(settings, pid, {"expected_revision_id": "1"})
+    assert result["status"] == "ok" and result["can_redo"], result
+    assert result["revision_id"] == "2"
+    assert _member(package, "state/revalidation_status.json")["requires_revalidation"]
+    with zipfile.ZipFile(acceptance["exported"]) as before, zipfile.ZipFile(package) as after:
+        assert read_solver_evidence(after)["geometry_stale"]
+        for run in ("run_001", "run_002"):
+            member = f"simulation/runs/{run}/outputs/result.frd"
+            assert before.read(member) == after.read(member)
 
 
 def test_overwriting_a_run_leaves_one_provenance_entry(tmp_path: Path) -> None:

@@ -135,17 +135,18 @@ asking again; ask again only if the goal or scope changes materially.
   wrong constant or a clamped value); `topology_changed` (a part appeared or
   disappeared).
 - One part: `cad.replace_part {label, code}` / `cad.remove_part {label}`.
-- Undo: `cad.list_snapshots` → `cad.restore_snapshot` (approval; the current
-  state is not snapshotted first).
-- Any geometry change invalidates CAE results; re-analysing follows the
-  CAE contract (new mesh, new deck under a new `run_id`, `cae.compare_runs`).
+- Undo: `cad.undo {expected_revision_id}` (`revision_id` in
+  `aieng.agent_context`; `redo: true` reapplies). Older: `cad.restore_snapshot`.
+- Any geometry change invalidates CAE results: re-analyse per the CAE contract.
 
 **Checks before calling a part done.** `cad.critique {process: cnc|sheet_metal|
 fdm|sla}` for manufacturability, `cad.design_review` for critique + symmetry +
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
-`ready` / `needs_repair` verdict. All are read-only.
+`ready` / `needs_repair` verdict.
 
-**Drawing** (PDF, DXF): `cad.generate_drawing`; pass on its `not_dimensioned`.
+**"This"** is `selection` in `aieng.agent_context` while `selection_state` is
+`current`; else ask. **STEP**: `cad.export_step`. **Drawing**:
+`cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids
 exactly as tools return them; never invent one.
@@ -173,8 +174,7 @@ same STEP's import is reused only while it is still the meshed geometry and has
 real OCC topology; otherwise the refusal says which
 (`project_has_other_geometry`, `no_real_topology`) — follow it, usually by
 omitting `project_id`. An
-unreadable `step_path` is refused before any project is created. Faster than
-writing your own gmsh + CalculiX script.
+unreadable `step_path` is refused before any project is created.
 
 **Analysing — set up once, then one call per analysis.**
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
@@ -1847,7 +1847,9 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.set_reference_image` | Attach a reference photo/drawing to a project so future thumbnails include it side-by-side for proportion calibration |
 | `cad.search_reference_image` | Search Wikimedia Commons for `query` and auto-attach the best match via `cad.set_reference_image` — use when the user names a real target but gives no picture. Returns `page_url` for source/license verification; `no_results` degrades gracefully. No approval (same as `set_reference_image`) |
 | `cad.generate_drawing` | Workshop drawing of the current geometry as PDF and DXF in `<project>/drawings/`: three views, overall and step dimensions, hole callouts with positions, title block (`title`, `drawing_number`, `drawn_by`, `general_tolerance`, `material`, `sheet`, `projection`). Dimensions are real DXF DIMENSION entities at true size. After any tool that changes the model, an existing drawing is redrawn with the same options and the result carries `drawing: {status: "updated" \| "out_of_date"}`; the REST downloads (`/drawing.pdf`, `/drawing.dxf`) never serve an outdated sheet. What the views cannot dimension is listed in `not_dimensioned` and on the sheet. No GD&T, sections or tolerances per dimension; a person checks it before it goes to a workshop |
-| `cad.restore_snapshot` | Roll the project back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`): replaces the `.aieng` package with the snapshot and republishes the viewer, clearing stale flags. Undo for an unwanted edit. Confirm first — the current state is not auto-snapshotted before restore |
+| `cad.undo` | Undo the latest CAD edit (`expected_revision_id` from `aieng.agent_context`), or reapply it with `redo: true`. One step. Returns `change` and `unbound` (loads and supports whose faces are gone). Solver runs are kept and marked stale |
+| `cad.export_step` | Write the current geometry as STEP into `<project>/exports/`. An existing file is refused unless `overwrite: true`, which needs the user's permission |
+| `cad.restore_snapshot` | Roll the CAD back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`) and republish the viewer. The current state is snapshotted first; solver runs are kept and marked stale. For the latest edit use `cad.undo` |
 
 ### Materials & standard parts (read-only)
 

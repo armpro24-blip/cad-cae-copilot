@@ -46,7 +46,7 @@ export function modelToDisplayVec(x: number, y: number, z: number, t: DisplayTra
 export function viewAxes(camera: THREE.Camera, t: DisplayTransform): ViewAxes {
   camera.updateMatrixWorld();
   const axis = (column: number) => displayToModelPoint(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, column), t)
-    .normalize().toArray().map((value) => Number(value.toFixed(3)) + 0); // + 0 turns -0 into 0.
+    .normalize().toArray().map((value) => Number(value.toFixed(6)) + 0); // The backend checks unit length. + 0 turns -0 into 0.
   return { right: axis(0), up: axis(1) };
 }
 

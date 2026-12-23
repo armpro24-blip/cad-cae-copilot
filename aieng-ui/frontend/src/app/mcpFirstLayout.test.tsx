@@ -307,6 +307,18 @@ test("topbar packet button exports a review support packet", async () => {
   expect(refreshGeometry).toHaveBeenCalled();
 });
 
+test("Export downloads the current STEP model", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ISO-10303-21;"));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:model");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const { getByText } = render(<ExportMenu projectId="p 1" packetBusy={false} onEvidencePacket={() => {}} setNotice={vi.fn()} />);
+  fireEvent.click(getByText("Export"));
+  fireEvent.click(getByText("Model (STEP)"));
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/projects/p%201/model.step"));
+  expect(click.mock.contexts[0]).toMatchObject({ download: "p 1-model.step", href: "blob:model" });
+});
+
 test("a drawing that cannot be made says why", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
     JSON.stringify({ detail: "The project has no STEP geometry to draw." }), { status: 422 }));
