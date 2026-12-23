@@ -29,8 +29,8 @@
     },
     "skill_prompts": {
       "policy": "unstable",
-      "sha256": "c09a2a5aee7b99926f082f4a5d16a58107718ed7aaaf4a9c4a212132bc29a91d",
-      "version": "0.1.0-alpha.3"
+      "sha256": "a98dcfe9c1e22495b18dde847d114e3719d5d2d935e9ddb5c1ac8338ab80cb7d",
+      "version": "0.1.0-alpha.4"
     }
   },
   "version": "0.1.0-alpha.3"

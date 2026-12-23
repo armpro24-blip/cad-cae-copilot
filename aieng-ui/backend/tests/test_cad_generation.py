@@ -1727,8 +1727,7 @@ def test_geometry_report_flags_deep_overlap_and_containment() -> None:
     assert spatial["deep_overlaps"] >= 1
     assert spatial["containments"] >= 1
     summary = _geometry_report_summary(report)
-    assert "spatial_issues=" in summary
-    assert "spatial_issues=2" in summary
+    assert "bbox_overlaps=2 (boxes only" in summary
 
 
 def test_geometry_report_marks_hollow_containment_as_review_not_failure() -> None:

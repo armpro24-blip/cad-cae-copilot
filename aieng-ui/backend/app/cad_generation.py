@@ -3221,6 +3221,8 @@ def _geometry_report_summary(report: dict[str, Any]) -> str:
         for item in symmetry
         if item.get("ok") is False or item.get("status") == "missing_partner"
     )
+    # A pin seated in its bore overlaps by box too, so this is a prompt to check, not a defect.
+    bbox_overlaps = spatial.get("deep_overlaps", 0) + spatial.get("containments", 0)
     return (
         "geometry: "
         f"{report.get('part_count', 0)} part(s), "
@@ -3228,7 +3230,8 @@ def _geometry_report_summary(report: dict[str, Any]) -> str:
         f"proportions={proportions.get('x', '?')}/{proportions.get('y', '?')}/{proportions.get('z', '?')}, "
         f"floating={gaps.get('floating', 0)}, "
         f"symmetry_issues={symmetry_issues}, "
-        f"spatial_issues={spatial.get('deep_overlaps', 0) + spatial.get('containments', 0)}"
+        f"bbox_overlaps={bbox_overlaps}"
+        + (" (boxes only; cad.validate_targets no_interference tests the shapes)" if bbox_overlaps else "")
     )
 
 
