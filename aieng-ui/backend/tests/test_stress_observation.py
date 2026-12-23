@@ -81,6 +81,9 @@ def test_solve_observation(tmp_path, monkeypatch, case, causes):
 
     options = {} if case == "default" else {"inspect_stress_peak": True}
     result = runner.solve_package_static(package, **options)
+    if case == "unsupported":
+        assert result["status"] == "solve_error" and "'moment'" in result["error"]
+        return
     assert result["status"] == "success", result.get("error")
     assert result["metrics"]["max_von_mises_stress"] == 17.3205
     if case == "default":

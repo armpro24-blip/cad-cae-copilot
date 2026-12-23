@@ -302,6 +302,8 @@ def synthesize_setup_from_parsed(zf: zipfile.ZipFile) -> dict[str, Any] | None:
             "value_n": _as_float(raw_value) or 0.0,
             "direction": _as_direction(load.get("direction")),
         })
+        if str(load.get("type") or "force").lower() != "force":
+            loads[-1]["type"] = load["type"]  # so the deck generator can refuse it
 
     if not (materials or boundary_conditions or loads or unresolved):
         return None

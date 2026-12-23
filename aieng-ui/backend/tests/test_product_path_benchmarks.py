@@ -524,3 +524,43 @@ def test_an_edit_receipt_reports_the_face_ids_the_package_kept(bench) -> None:
     faces = edit["topology_change"]["entity_id_changes"]["face"]
     assert faces["removed_count"] == len(retired), (faces, stability)
     assert edit["topology_change"]["stale_reference_risk"] is True
+
+
+def test_two_material_bar_stretches_as_springs_in_series(bench) -> None:
+    """u_x(L) = (F / A) (L1/E1 + L2/E2); nu = 0 in both, so it is exact for any mesh.
+
+    Solved as one material it would be 0.0290 mm (aluminium) instead of 0.0194 mm.
+    """
+    pid, pkg = _build(bench, """
+from build123d import *
+LENGTH = 50.0
+a = Box(LENGTH, 10, 10).moved(Location((LENGTH / 2, 0, 0))); a.label = "left"
+b = Box(LENGTH, 10, 10).moved(Location((LENGTH * 1.5, 0, 0))); b.label = "right"
+result = Compound(children=[a, b])
+""", "two material bar")
+    tool = bench["runtime"].invoke_tool
+    steel = {"youngs_modulus_mpa": 210000.0, "poisson_ratio": 0.0, "density_kg_m3": 7850}
+    assert tool("set_part_material", {
+        "project_id": pid, "part_name": "left", "material_name": "steel",
+        "override_properties": steel})["status"] == "ok"
+    force, area, e_alu = 2000.0, 100.0, 69000.0
+    setup = tool("cae.setup_static", {
+        "project_id": pid,
+        "material": {"name": "alu", "youngs_modulus_mpa": e_alu, "poisson_ratio": 0.0, "density_kg_m3": 2700},
+        "fix": "left -X", "load": {"at": "right +X", "force_n": force, "direction": "+X"}})
+    assert setup["status"] == "ok", setup
+    assert setup["resolved"]["part_materials"] == {"left": "steel_left"}
+
+    exact = force / area * (50 / 210000.0 + 50 / e_alu)
+    _solve(bench, pid, 5.0)
+    metrics = tool("cae.extract_solver_results", {"project_id": pid, "run_id": "run_001"})
+    assert metrics["status"] not in ("error",), metrics
+    cases = json.loads(_member(pkg, "results/computed_metrics.json"))["load_cases"]
+    assert cases[0]["metrics"]["max_displacement"]["value"] == pytest.approx(exact, rel=1e-3)
+
+    # The sizing sweep, DOE and convergence solve through a second path.
+    from app.simulation_runner import solve_package_static
+
+    batch = solve_package_static(pkg, mesh_size_mm=5.0)
+    assert batch["solver_executed"], batch
+    assert batch["metrics"]["max_displacement"] == pytest.approx(exact, rel=1e-3)

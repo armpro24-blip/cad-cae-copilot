@@ -20,10 +20,9 @@ package manager). None of the steps below edit a shell profile.
 
 ```bash
 uv --version        # runs the MCP server
-conda --version     # installs CalculiX (optional on Debian/Ubuntu)
 ```
 
-Missing tools are installed in steps 2 and 3.
+If it is missing, step 2 installs it.
 
 ## 2. Install uv (if missing)
 
@@ -33,43 +32,22 @@ use the full path the installer prints, so `uvx` is found.
 
 ## 3. Install the CalculiX solver (`ccx`)
 
-**If a conda environment already contains `ccx`, reuse it**, and use its name
-as `<ENV>` below. Check with
-`conda env list` and look for `Library\bin\ccx.exe` (Windows) or `bin/ccx`
-(macOS/Linux) inside an environment.
+Nothing to install: the commands below add the [`cad-ccx`](https://pypi.org/project/cad-ccx/)
+package, a prebuilt CalculiX 2.23 for Windows x64, macOS and Linux (x86_64 and
+arm64). CalculiX is GPL-2.0 and runs as a separate program. A `ccx` already on
+`PATH` is used first.
 
-Otherwise create a dedicated environment, and use `calculix-env` as `<ENV>`. Do
-not install CalculiX into another Python environment: it can downgrade OpenSSL
-there.
+**Only if uvx finds no `cad-ccx` build for this platform:** remove
+`--with cad-ccx==2.23.0` from the commands and install CalculiX with
+`sudo apt install calculix-ccx` (Debian/Ubuntu, after asking the user) or into its
+own conda environment, which the server finds by itself:
 
 ```bash
 conda create -y -n calculix-env -c conda-forge calculix
 ```
 
-No conda? Install Miniforge (<https://conda-forge.org/download/>) first. On
-Debian/Ubuntu, `sudo apt install calculix-ccx` also works, after asking the user.
-
-Now build the solver command, called `<CCX COMMAND>` below:
-
-- **conda:** `<CONDA> run -n <ENV> ccx`, where `<CONDA>` is the
-  **absolute** path of the conda executable. Find it from `conda info --base`:
-  `<base>/Scripts/conda.exe` on Windows, `<base>/bin/conda` elsewhere (the
-  `CONDA_EXE` variable holds it too when set, but Git Bash and IDE shells often
-  leave it empty). Forward slashes work on Windows, for example
-  `C:/Users/me/miniforge3/Scripts/conda.exe run -n calculix-env ccx`. If the
-  path contains a space, quote it inside the command, for example
-  `"C:/Users/Jane Doe/miniforge3/Scripts/conda.exe" run -n calculix-env ccx`; the
-  commands below wrap the whole value in single quotes so those inner quotes
-  survive (an apostrophe in the path is then written `'\''` in bash/zsh and
-  `''` in PowerShell). The
-  absolute path matters because the agent client may start the server without
-  conda on `PATH`. On Windows do not point at `ccx.exe` itself: outside its
-  activated environment it crashes without output.
-- **apt:** `ccx` is on `PATH`; no command is needed.
-
-Check it by running `<CCX COMMAND> -v`. It prints a CalculiX version. `ccx -v`
-exits non-zero, so `conda run` adds a "failed" line after the version; that is
-expected.
+To choose a particular `ccx`, set the server's `AIENG_CCX_CMD`; see
+[MCP_SETUP.md](https://github.com/armpro24-blip/cad-cae-copilot/blob/main/aieng-ui/backend/MCP_SETUP.md).
 
 ## 4. Fetch and check the MCP server
 
@@ -77,7 +55,7 @@ The server runs straight from this repository with `uvx`; nothing is cloned.
 The full server command, used again in step 5:
 
 ```text
-uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 This tracks `main`. To pin a release, add `@<tag>` after both `.git`, for
@@ -86,21 +64,15 @@ mesher and thumbnail dependencies. `uvx` keeps the environment it built, so to
 update later run any of these commands once with `--refresh` after `uvx`. The
 server expands `~` in `--data-dir` itself; any absolute path works too.
 
-Run the doctor once with the solver command set. On a cold cache the first run
+Run the doctor once. On a cold cache the first run
 downloads the CAD kernel and mesher (up to a few hundred MB); doing it here keeps
 the client's first start from timing out:
 
 ```bash
-# bash / zsh
-AIENG_CCX_CMD='<CCX COMMAND>' uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --doctor
+uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --doctor
 ```
 
-```powershell
-# PowerShell
-$env:AIENG_CCX_CMD = '<CCX COMMAND>'; uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --doctor
-```
-
-Leave out `AIENG_CCX_CMD` when `ccx` is on `PATH`. Required result:
+Required result:
 `[OK] tools`, `[OK] analysis_stack` and `[OK] solver`. `[WARN] mcp_config`
 is expected: it only looks for config files in the current directory, and a
 user-scope registration lives elsewhere. `[SKIP] backend` is normal. Fix any `FAIL` from its
@@ -108,11 +80,10 @@ user-scope registration lives elsewhere. `[SKIP] backend` is normal. Fix any `FA
 
 ## 5. Register the server with the agent client
 
-**Claude Code** (user scope works in every project; put the server name before
-`-e`):
+**Claude Code** (user scope works in every project):
 
 ```bash
-claude mcp add aieng-workbench --scope user -e AIENG_CCX_CMD='<CCX COMMAND>' -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+claude mcp add aieng-workbench --scope user -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 With `--scope project` instead, the server is written to `.mcp.json` and stays
@@ -121,12 +92,11 @@ With `--scope project` instead, the server is written to `.mcp.json` and stays
 **Codex:**
 
 ```bash
-codex mcp add aieng-workbench --env AIENG_CCX_CMD='<CCX COMMAND>' -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+codex mcp add aieng-workbench -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 **Cursor, VS Code, other clients:** add a stdio server named `aieng-workbench`
-with command `uvx`, the arguments from step 4, and the environment variable
-`AIENG_CCX_CMD`. Config file locations:
+with command `uvx` and the arguments from step 4. Config file locations:
 <https://github.com/armpro24-blip/cad-cae-copilot/blob/main/aieng-ui/backend/MCP_SETUP.md#per-agent-config-quick-reference>.
 
 ## 6. Hand over to the user
@@ -152,9 +122,9 @@ starts. Tell the user:
 | Symptom | Fix |
 |---|---|
 | The client shows no `aieng` tools | The client was not restarted, the project-scope server was not approved, or the first start timed out: run the step 4 doctor, then restart. |
-| The doctor reports `[FAIL] solver` | `AIENG_CCX_CMD` is unset or uses a bare `conda` the server cannot find: use the absolute conda path from step 3. |
+| The doctor reports `[FAIL] solver` | The command lacks `--with cad-ccx==2.23.0`, or `AIENG_CCX_CMD` names a command the server cannot find: remove it or use an absolute path. |
 | The doctor reports `[FAIL] analysis_stack` | The server was installed without the `[full]` (or `[cad]`) extra: use the command from step 4 exactly. |
-| The solver exits immediately with no output on Windows | `AIENG_CCX_CMD` points at `ccx.exe` directly: use the `conda run` form. |
+| The solver exits immediately with no output on Windows | `AIENG_CCX_CMD` points at a conda environment's `ccx.exe`: remove it, or use `<absolute path to conda> run -n <env> ccx`. |
 | `uvx` fails to resolve build123d / OCP | Add `--python 3.12` after `uvx` (the CAD kernel ships wheels for Python 3.10-3.12). |
 
 ## Optional: the 3D viewer

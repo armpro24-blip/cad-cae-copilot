@@ -31,6 +31,7 @@ import yaml
 
 from .config import ensure_aieng_on_path
 from .local_stress import LocalGrid
+from .part_materials import PartMaterialError, block_materials, solids_with_materials  # noqa: F401
 from .project_io import rebind_cae_faces, validate_cae_topology_references
 from fastapi import HTTPException
 
@@ -1593,6 +1594,7 @@ def build_source_deck_from_mesh(
     mesh_text: str,
     setup: dict[str, Any],
     nsets: dict[str, list[int]],
+    solids: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
     """Build a SOLID-ONLY CalculiX source deck: mesh + *SOLID SECTION + named *NSETs.
 
@@ -1624,7 +1626,21 @@ def build_source_deck_from_mesh(
     mat_name = setup.get("material_name") or next(
         iter((setup.get("materials") or {}).keys()), "AIENG_MATERIAL"
     )
-    lines.append(f"*SOLID SECTION, ELSET=EALL, MATERIAL={mat_name}")
+    if solids is None:
+        lines.append(f"*SOLID SECTION, ELSET=EALL, MATERIAL={mat_name}")
+    else:
+        by_material: dict[str, list[str]] = {}
+        for (element_type, data), material in zip(
+            solid_blocks, block_materials(node_lines, solid_blocks, solids)
+        ):
+            width = {"C3D4": 5, "C3D10": 11}[element_type.upper()]
+            fields = " ".join(data).replace(",", " ").split()
+            by_material.setdefault(material, []).extend(fields[::width])
+        for index, (material, elements) in enumerate(by_material.items(), start=1):
+            lines.append(f"*ELSET, ELSET=MATERIAL_{index}")
+            for i in range(0, len(elements), 16):
+                lines.append(", ".join(elements[i : i + 16]))
+            lines.append(f"*SOLID SECTION, ELSET=MATERIAL_{index}, MATERIAL={material}")
 
     # All-nodes set — a thermal-structural analysis needs it to seed the strain-free
     # reference temperature via *INITIAL CONDITIONS, TYPE=TEMPERATURE. Harmless for
@@ -2346,6 +2362,7 @@ def _source_deck_input_hash(package_path: Path) -> str:
         "simulation/mesh/mesh.inp",
         "simulation/mesh.inp",
         _CAE_MAPPING_PATH,
+        _PARSED_MATERIALS_PATH,
         _PARSED_BCS_PATH,
         _PARSED_LOADS_PATH,
         "simulation/setup.yaml",
@@ -2378,6 +2395,10 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
     if not mesh_bytes:
         return {"created": False, "status": "no_mesh"}
 
+    setup_raw = _read_member(package_path, "simulation/setup.yaml")
+    setup = (yaml.safe_load(setup_raw) or {}) if setup_raw else {}
+    solids = solids_with_materials(package_path, setup)
+
     # Normalize setup BEFORE hashing/binding so derived mappings are accounted for.
     normalization = normalize_cae_bindings(package_path)
 
@@ -2408,8 +2429,6 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
             }
         # else: inputs changed -> fall through and re-synthesize.
 
-    setup_raw = _read_member(package_path, "simulation/setup.yaml")
-    setup = (yaml.safe_load(setup_raw) or {}) if setup_raw else {}
     cae_raw = _read_member(package_path, _CAE_MAPPING_PATH)
     cae_mapping: dict[str, Any] = json.loads(cae_raw) if cae_raw else {"mappings": []}
     topo_raw = _read_member(package_path, _TOPOLOGY_PATH)
@@ -2430,7 +2449,7 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
         else {}
     )
     deck_text, empty_nsets = build_source_deck_from_mesh(
-        mesh_bytes.decode(errors="replace"), setup, nsets
+        mesh_bytes.decode(errors="replace"), setup, nsets, solids
     )
     marker = json.dumps(
         {"auto": True, "input_hash": input_hash, "binding_methods": binding_methods}
@@ -3265,6 +3284,7 @@ def _build_core_solver_deck_from_mesh(
     *,
     run_id: str = "run_runtime",
     parsed_members: dict[str, bytes] | None = None,
+    solids: list[dict[str, Any]] | None = None,
 ) -> tuple[str, int, int, list[str]]:
     """Build a solver deck through the canonical core deck generator.
 
@@ -3283,7 +3303,7 @@ def _build_core_solver_deck_from_mesh(
     ensure_aieng_on_path()
     from aieng.simulation.deck_generator import generate_solver_input_package
 
-    source_deck, _empty_nsets = build_source_deck_from_mesh(mesh_inp_text, setup, nsets)
+    source_deck, _empty_nsets = build_source_deck_from_mesh(mesh_inp_text, setup, nsets, solids)
     warnings: list[str] = []
 
     with tempfile.TemporaryDirectory(prefix="aieng_core_deck_", ignore_cleanup_errors=True) as tmp_str:
@@ -3821,6 +3841,7 @@ def _solve_package_static_normalized(
             ) = _build_core_solver_deck_from_mesh(
                 mesh_text, setup, nsets, cae_mapping, run_id="sizing_solve",
                 parsed_members=parsed_members,
+                solids=solids_with_materials(package_path, setup),
             )
             if local_grid:
                 local_grid.verify(deck_text, element_count, mesh_accuracy)
@@ -4129,6 +4150,7 @@ def _run_simulation_core(
         ) = _build_core_solver_deck_from_mesh(
             mesh_text, setup, nsets, cae_mapping, run_id="rest_simulation",
             parsed_members=parsed_members,
+            solids=solids_with_materials(package_path, setup),
         )
         deck_inp = work_dir / "aieng_run.inp"
         deck_inp.write_text(deck_text)

@@ -6208,6 +6208,7 @@ def _write_cad_artifacts(
     id_stability: dict[str, Any] | None = None
     if pkg_path.exists():
         try:
+            from .part_materials import carry_assignments
             from .topology_identity import stabilize_topology_face_ids
 
             with zipfile.ZipFile(pkg_path, "r") as _prev_zf:
@@ -6217,6 +6218,10 @@ def _write_cad_artifacts(
                     if "geometry/topology_map.json" in _names
                     else None
                 )
+                if "graph/feature_graph.json" in _names:
+                    carry_assignments(
+                        json.loads(_prev_zf.read("graph/feature_graph.json")), feature_graph
+                    )
             id_stability = stabilize_topology_face_ids(
                 previous_topology, topology_map, feature_graph
             )

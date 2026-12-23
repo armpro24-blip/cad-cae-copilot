@@ -248,6 +248,14 @@ def resolve_ccx_command() -> tuple[list[str] | None, str]:
                     f"conda-run launcher to avoid a Windows DLL-load crash"
                 )
             return [path], f"found {candidate!r} on PATH"
+    # The cad-ccx wheel (`pip install cad-ccx`) carries ccx with its own libraries,
+    # so it runs directly, without activating anything.
+    try:
+        from cad_ccx import executable
+
+        return [str(executable())], "using the ccx bundled in the cad-ccx package"
+    except (ImportError, FileNotFoundError):
+        pass
     # Last resort: the DOCUMENTED install puts ccx in its own conda env
     # (`conda create -n calculix-env -c conda-forge calculix`), which is never on
     # the backend env's PATH — so requiring AIENG_CCX_CMD was really just asking
@@ -266,7 +274,8 @@ def resolve_ccx_command() -> tuple[list[str] | None, str]:
         )
     return None, (
         "AIENG_CCX_CMD is not set, no ccx executable was found on PATH, and no "
-        "conda env containing ccx was discoverable. Install CalculiX — on "
+        "conda env containing ccx was discoverable. Install CalculiX — "
+        "`pip install cad-ccx` into this environment is found automatically, as on "
         "Windows + conda, `conda create -n calculix-env -c conda-forge calculix` "
         "is auto-detected; otherwise set AIENG_CCX_CMD explicitly."
     )

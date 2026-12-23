@@ -186,7 +186,8 @@ writing your own gmsh + CalculiX script.
    the same faces are summed into their resultant (after an edit it moves
    only if every phrase that contributed still picks the same faces).
    Another load case is
-   another setup and run. For anything else (thermal BCs, DOF ranges) use
+   another setup and run. Mixed materials: `set_part_material` first;
+   `material` covers the other parts. For anything else (thermal BCs, DOF ranges) use
    `cae.apply_setup_patch`. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.
 2. `cae.run_simulation_pipeline {project_id, mesh_size_mm}` (approval) meshes
@@ -218,7 +219,7 @@ Stresses are compared peak to peak: check `peak_location` from
 
 **Analysis types** (`analysis_type` via `cae.apply_setup_patch`): `static`,
 `modal`, `buckling`, `thermal`, `thermal_structural`. Nothing else exists:
-no fatigue or durability, transient, nonlinear contact, bolt preload, or loads
+no fatigue or durability, transient, nonlinear contact, bolt preload, gravity, or loads
 and restraints on edges or points. Say so instead of substituting another
 analysis — a yield-based sizing sweep is not a fatigue answer.
 
@@ -1284,9 +1285,27 @@ other change of count (it used to bind every entry to that face). A setup
 written before these fields existed has no recorded total and is used as
 written; re-run `cae.setup_static` to give it one.
 
+**Load types** are `force`, `pressure` and `heat_flux`; any other is refused by name
+(gravity used to be written as a 0 N force).
+
+**A material per part.** `set_part_material` records the material on the named part
+and it survives rebuilds. `cae.setup_static` copies it into
+`parsed_materials.json` (`part_materials`), and deck synthesis writes one
+`*SOLID SECTION` per material by matching each gmsh volume to its part (bounding
+box and volume). It used to be recorded and ignored: a steel part under an
+aluminium one was solved as aluminium with nothing reported. A part whose
+material the setup does not carry is refused (`part_material_mismatch`: re-run
+`cae.setup_static`), and so are overlapping parts with different materials. With
+several materials no single yield strength applies, so no yield margin is
+reported, and nodal stress at a joint averages both sides.
+
 **Installing CalculiX.** `cae.run_solver` needs the `ccx` executable available at runtime.
 
-- **Windows + conda (recommended):** create a dedicated environment so installing
+- **Any platform with a wheel (recommended):** `pip install cad-ccx` into the
+  backend's environment (CalculiX 2.23, GPL-2.0, run as a separate program; the
+  package is unofficial). It is found automatically and needs no conda activation.
+
+- **Windows + conda:** create a dedicated environment so installing
   CalculiX does not downgrade the main env's OpenSSL:
   ```powershell
   conda create -n calculix-env -c conda-forge calculix
