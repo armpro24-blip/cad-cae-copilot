@@ -68,3 +68,15 @@ def test_truncated_load(assembly, monkeypatch):
     monkeypatch.setattr(solver, "_run_ccx", truncate)
     with pytest.raises(ValueError, match="Incomplete load step"):
         solve_step_contact(**assembly)
+
+
+def test_invalid_joints(assembly):
+    with pytest.raises(ValueError, match="unique planar"):
+        solve_step_contact(**assembly, bonded_pairs=[[1, 2], [2, 1]])
+    with pytest.raises(ValueError, match="unique planar"):
+        solve_step_contact(**assembly, bonded_pairs=[[1, 3]])
+    with pytest.raises(ValueError, match="start seated"):
+        solve_step_contact(**assembly, bolt_preload={"part": 1, "shrink_strain": .001})
+    assembly["motions"].append(FaceMotion(1, (0, 0, 1), (0, 0, 2), (0, None, None)))
+    with pytest.raises(ValueError, match="dependent bond"):
+        solve_step_contact(**assembly, bonded_pairs=[[1, 2]])

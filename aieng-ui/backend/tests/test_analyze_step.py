@@ -459,6 +459,8 @@ def test_contact_rejects_mixed_and_unsupported_setups(runtime, tmp_path):
     step.touch()
     request = {"step_path": str(step), "mesh_size_mm": 1, "contact": _contact()}
     for inp in (dict(request, contact=dict(_contact(), type="bonded")),
+                dict(request, contact=dict(_contact(), bolt_preload={"part": 1, "shrink_strain": 0})),
+                dict(request, contact=dict(_contact(), bonded_pairs=[[1]])),
                 dict(request, load={"at": "top", "force_n": 10})):
         out = runtime.invoke_tool("cae.analyze_step", inp)
         assert out["code"] == "bad_input" and "project_id" not in out
@@ -506,3 +508,59 @@ def test_step_contact_reactions_and_refusal(runtime, tmp_path):
     assert "No planar contact candidates" in refused["message"]
     with zipfile.ZipFile(package) as zf:
         assert not any(name.startswith("simulation/runs/") for name in zf.namelist())
+
+
+def test_requested_gap_bond(runtime, tmp_path):
+    cq = pytest.importorskip("cadquery")
+    pytest.importorskip("gmsh")
+    if not _ccx_available():
+        pytest.skip("CalculiX is not runnable here")
+    step = tmp_path / "bond.step"
+    cq.Compound.makeCompound([cq.Solid.makeBox(4, 4, 2, cq.Vector(0, 0, z))
+                              for z in (0, 2.04)]).exportStep(str(step))
+    contact = dict(_contact(), bonded_pairs=[[1, 2]])
+    contact["motions"][1]["u_mm"][2] = .003
+    request = {"step_path": str(step), "mesh_size_mm": 1, "contact": contact}
+    out = runtime.invoke_tool("cae.analyze_step", request)
+    assert out["status"] == "ok", out
+    report = out["contact"]
+    assert report["pairs"][0]["state"] == "bonded"
+    # Tensile motion opens a frictionless gap. The tied blocks stretch in series.
+    for reaction, sign in zip(report["part_reactions_N"], (-1, 1)):
+        assert reaction[2] == pytest.approx(sign * 16 * .003 / (2/1000 + 2/2000), rel=.01)
+
+
+def test_z_bolt(runtime, tmp_path):
+    import math
+    cq = pytest.importorskip("cadquery")
+    pytest.importorskip("gmsh")
+    if not _ccx_available():
+        pytest.skip("CalculiX is not runnable here")
+
+    def cylinder(r, z, h):
+        return cq.Solid.makeCylinder(r, h, cq.Vector(0, 0, z))
+
+    step = tmp_path / "through.step"
+    bolt = cylinder(1, -10, 20).fuse(cylinder(2, -12, 2), cylinder(2, 10, 2))
+    sleeves = [cylinder(2.5, z, 9.9).cut(cylinder(1.2, z, 9.9)) for z in (-10, .1)]
+    cq.Compound.makeCompound([*sleeves, bolt]).exportStep(str(step))
+    contact = dict(_contact(), bolt_preload={"part": 3, "shrink_strain": .001})
+    contact["materials"] = [{"young_mpa": e, "nu": 0} for e in (5000, 5000, 1000)]
+    contact["motions"] = [
+        {"part": 1, "normal": [0, 0, 1], "point_mm": [0, 0, -.1], "u_mm": [0, 0, 0]},
+        {"part": 2, "normal": [0, 0, -1], "point_mm": [0, 0, .1], "u_mm": [0, 0, 0]},
+        *[{"part": 3, "normal": [0, 0, sign], "point_mm": [0, 0, 12*sign], "u_mm": [0, 0, None]}
+          for sign in (-1, 1)],
+    ]
+    request = {"step_path": str(step), "mesh_size_mm": .6, "contact": contact}
+    out = runtime.invoke_tool("cae.analyze_step", request)
+    assert out["status"] == "ok", out
+    report = out["contact"]
+    assert len(report["pairs"]) == 2
+    # Locked free shortening divided by shank + sleeve compliance (rigid heads).
+    reference = .001*20 / (20/(1000*math.pi) + 19.8/(5000*math.pi*(2.5**2-1.2**2)))
+    force = report["bolt_preload"]["retained_force_N"]
+    assert force == pytest.approx(reference, rel=.10)
+    for reaction, sign in zip(report["part_reactions_N"], (-1, 1)):
+        assert reaction[2] == pytest.approx(sign*force, rel=.001)
+    assert all(p["state"] == "in_contact" and p["preloaded_by"] == 3 for p in report["pairs"])

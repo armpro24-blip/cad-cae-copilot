@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cadquery as cq
 import gmsh
+import numpy as np
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
 from OCP.TColStd import TColStd_SequenceOfAsciiString
@@ -86,7 +87,8 @@ def _surface_tag(side):
 _SIDES = ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3))
 
 
-def _mesh(solids, pairs, h, selected):
+def _mesh(solids, pairs, h, selected, bolt):
+    triangles_by_face = {}
     contacts = {p[k]["surface"]: p[k] for p in pairs for k in ("a", "b")}
     faces = contacts | {side["surface"]: side for side in selected}
     nodes, facets, xyz_by_node = {}, {}, {}
@@ -113,6 +115,9 @@ def _mesh(solids, pairs, h, selected):
                 for n, xyz in zip(ids, coords.reshape(-1, 3)):
                     xyz_by_node[numbers[n]] = xyz
                     lines.append(str(numbers[n]) + "," + ",".join(f"{x:.12g}" for x in xyz))
+                if bolt and part == bolt["part"]:
+                    lines += ["*NSET,NSET=BOLT,GENERATE", f"{node_base+1},{node_base+len(ids)},1"]
+                    bolt["elements"] = {}
                 node_base += len(ids)
                 types, _, connectivity = mesh.getElements(*volume)
                 if list(types) != [4]:
@@ -122,6 +127,8 @@ def _mesh(solids, pairs, h, selected):
                 for tet in connectivity[0].reshape(-1, 4):
                     element_base += 1
                     lines.append(",".join(map(str, [element_base, *(numbers[n] for n in tet)])))
+                    if bolt and part == bolt["part"]:
+                        bolt["elements"][element_base] = [numbers[n] for n in tet]
                     for side, local in enumerate(_SIDES, 1):
                         key = tuple(sorted(tet[i] for i in local))
                         if key in boundary:
@@ -136,6 +143,8 @@ def _mesh(solids, pairs, h, selected):
                     if list(types) != [2]:
                         raise ValueError("Expected linear surface triangles")
                     nodes[name] = sorted({numbers[n] for n in triangles[0]})
+                    triangles_by_face[name] = [[numbers[n] for n in tri]
+                                               for tri in triangles[0].reshape(-1, 3)]
                     if name in contacts:
                         lines.append(f"*SURFACE,NAME={name},TYPE=ELEMENT")
                         for tri in triangles[0].reshape(-1, 3):
@@ -145,7 +154,7 @@ def _mesh(solids, pairs, h, selected):
                 gmsh.model.remove()
     finally:
         gmsh.finalize()
-    return lines, nodes, facets, xyz_by_node
+    return lines, nodes, facets, xyz_by_node, triangles_by_face
 
 
 def step_contact(path: Path, *, max_gap_mm: float, mesh_mm: float,
@@ -171,13 +180,34 @@ def _prepare(path, max_gap_mm, mesh_mm, penalty_n_mm3):
     return report, solids
 
 
-def _model(solids, report, selected):
+def _tie(lines, slave, master, nodes, triangles, xyz):
+    # Project each slave node onto a master triangle in the undeformed plane.
+    faces = np.array(triangles[master])
+    pts = np.array([[xyz[n] for n in tri] for tri in faces])
+    basis = (pts[:, 1:] - pts[:, :1]).transpose(0, 2, 1)
+    inverse = np.linalg.pinv(basis)
+    for node in nodes[slave]:
+        uv = np.einsum("ijk,ik->ij", inverse, xyz[node] - pts[:, 0])
+        weights = np.column_stack((1 - uv.sum(axis=1), uv))
+        i = weights.min(axis=1).argmax()
+        if min(weights[i]) < -1e-8:
+            raise ValueError("Bond slave extends outside master mesh")
+        for axis in (1, 2, 3):
+            terms = [f"{node},{axis},1."]
+            terms.extend(f"{n},{axis},{-w:.12g}" for n, w in zip(faces[i], weights[i]) if abs(w) > 1e-12)
+            lines.extend(["*EQUATION", str(len(terms)), ",".join(terms)])
+
+
+def _model(solids, report, selected, bolt=None):
     pairs = report["pairs"]
     penalty_n_mm3 = report["penalty_n_mm3"]
-    lines, nodes, facets, xyz = _mesh(solids, pairs, report["mesh_mm"], selected)
+    lines, nodes, facets, xyz, triangles = _mesh(solids, pairs, report["mesh_mm"], selected, bolt)
     lines += ["*SURFACE INTERACTION,NAME=PLANAR",
               "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", f"{penalty_n_mm3:.12g}"]
     for pair in pairs:
+        if "bond_slave" in pair:
+            _tie(lines, pair["bond_slave"], pair["bond_master"], nodes, triangles, xyz)
+            continue
         slave, master = sorted((pair["a"], pair["b"]), key=lambda s: s["area_mm2"])
         lines += ["*CONTACT PAIR,INTERACTION=PLANAR,TYPE=SURFACE TO SURFACE",
                   f"{slave['surface']},{master['surface']}"]

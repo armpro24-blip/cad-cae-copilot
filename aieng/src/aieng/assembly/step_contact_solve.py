@@ -53,7 +53,7 @@ def _select(faces, motion):
     return matches[0]
 
 
-def _constraints(selected, motions, nodes, xyz, parts):
+def _constraints(selected, motions, nodes, xyz, parts, bolt):
     prescribed = {}
     per_part = {i: [] for i in parts}
     for face, motion in zip(selected, motions):
@@ -71,26 +71,40 @@ def _constraints(selected, motions, nodes, xyz, parts):
         # A rigid displacement is translation + rotation cross position.
         r = np.array([xyz[n] for n, _ in keys])
         e = np.eye(3)[[axis for _, axis in keys]]
+        if bolt and part == bolt["part"]:
+            if any(axis == 2 for _, axis in keys):
+                raise ValueError("Bolt must be free axially")
+            # Only axial translation may depend on the seated bearing faces.
+            e = np.vstack((e, [0, 0, 1]))
+            r = np.vstack((r, r.mean(0)))
         if np.linalg.matrix_rank(np.column_stack((e, np.cross(r-r.mean(0), e)))) < 6:
             raise ValueError(f"Unrestrained rigid motion of part {part}")
     return prescribed
 
 
-def _deck(model, materials, prescribed, count):
+def _deck(model, materials, prescribed, count, bolt, contact):
     lines = [model.rstrip()]
     for part, (young, nu) in materials.items():
         lines.extend([f"*MATERIAL,NAME=M{part}", "*ELASTIC", f"{young:.12g},{nu:.12g}",
                       f"*SOLID SECTION,ELSET=PART{part},MATERIAL=M{part}"])
-    lines.extend(["*NSET,NSET=ALLN,GENERATE", f"1,{count},1",
-                  "*STEP,NLGEOM,INC=200", "*STATIC", "0.1,1.,1.e-7,0.1", "*BOUNDARY"])
+        if bolt and part == bolt["part"]:
+            lines += ["*EXPANSION", f"{bolt['shrink_strain']:.12g}"]
+    lines += ["*NSET,NSET=ALLN,GENERATE", f"1,{count},1"]
+    if bolt:
+        lines += ["*INITIAL CONDITIONS,TYPE=TEMPERATURE", "ALLN,0."]
+    lines.extend(["*STEP,NLGEOM,INC=200", "*STATIC", "0.1,1.,1.e-7,0.1", "*BOUNDARY"])
     for (node, axis), value in prescribed.items():
         lines.append(f"{node},{axis+1},{axis+1},{value:.12g}")
-    lines.extend(["*NODE PRINT,NSET=ALLN,FREQUENCY=9999", "U,RF",
-                  "*CONTACT PRINT,FREQUENCY=9999", "CDIS,CSTR", "*END STEP", ""])
+    if bolt:
+        lines += ["*TEMPERATURE", "BOLT,-1.", f"*EL PRINT,ELSET=PART{bolt['part']},FREQUENCY=9999", "S"]
+    lines += ["*NODE PRINT,NSET=ALLN,FREQUENCY=9999", "U,RF"]
+    if contact:
+        lines += ["*CONTACT PRINT,FREQUENCY=9999", "CDIS,CSTR"]
+    lines += ["*END STEP", ""]
     return "\n".join(lines).encode("ascii")
 
 
-def _results(data, sta, xyz, facets):
+def _results(data, sta, xyz, facets, bolt, contact):
     if not sta.strip():
         raise ValueError('Missing load history')
     last = sta.strip().splitlines()[-1].split()
@@ -106,6 +120,14 @@ def _results(data, sta, xyz, facets):
                 raise ValueError("Unexpected or incomplete load output")
             fields[field] = {}
         elif fields and line.strip():
+            if field == "stresses":
+                element, ip, *values = line.split()
+                stress = tuple(map(float, values))
+                if (ip != "1" or int(element) in fields[field] or len(stress) != 6
+                        or not all(map(math.isfinite, stress))):
+                    raise ValueError("Invalid bolt stress")
+                fields[field][int(element)] = stress
+                continue
             *ids, x, y, z = line.split()
             v = tuple(map(float, (x, y, z)))
             if not all(map(math.isfinite, v)):
@@ -120,7 +142,14 @@ def _results(data, sta, xyz, facets):
                 element, side = ids
                 name = facets[f"{element},S{side}"]
                 rows.setdefault(name, []).append(v[0])
-    if (fields.keys() != {"forces", "displacements", "relative", "contact"}
+    expected = {"forces", "displacements"}
+    if contact:
+        expected.update(("relative", "contact"))
+    if bolt:
+        expected.add("stresses")
+        if fields.get("stresses", {}).keys() != bolt["elements"].keys():
+            raise ValueError("Incomplete bolt stresses")
+    if (fields.keys() != expected
             or any(fields[k].keys() != xyz.keys() for k in ("forces", "displacements"))):
         raise ValueError("Incomplete solver output")
     return fields, int(last[1])
@@ -164,6 +193,9 @@ def _verify(report, fields, prescribed, selected, motions, nodes, xyz):
         for side in (a, b):
             ids = nodes[side["surface"]]
             side["mean_u_mm"] = np.mean([u[n] for n in ids], 0).tolist()
+        if "bond_slave" in pair:
+            pair["state"] = "bonded"
+            continue
         slave = min((a, b), key=lambda s: s["area_mm2"])["surface"]
         pressure = fields["contact"].get(slave, [])
         gaps = fields["relative"].get(slave, [])
@@ -177,13 +209,77 @@ def _verify(report, fields, prescribed, selected, motions, nodes, xyz):
                     peak_pressure_MPa=max(pressure, default=0.),
                     min_contact_gap_mm=min(gaps, default=None), contact_samples=len(gaps),
                     engaged=max(pressure, default=0.) > 1e-6)
-    if not any(p["engaged"] for p in report["pairs"]) and scale > 1e-4:
+        pair["state"] = "in_contact" if pair["engaged"] else "open"
+    if not any(p["state"] != "open" for p in report["pairs"]) and scale > 1e-4:
         raise ValueError("Missing contact evidence for load transfer")
+
+
+def _joints(pairs, bonded_pairs, preload):
+    used = set()
+    for slave, master in bonded_pairs:
+        matches = [p for p in pairs if {p["a"]["part"], p["b"]["part"]} == {slave, master}]
+        if (len(matches) != 1 or used.intersection((slave, master))
+                or type(slave) is not int or type(master) is not int):
+            raise ValueError("Require one unique planar pair per disjoint bond")
+        used.update((slave, master))
+        pair, = matches
+        a, b = pair["a"], pair["b"]
+        if a["part"] != slave:
+            a, b = b, a
+        if not math.isclose(pair["overlap_mm2"], a["area_mm2"], rel_tol=1e-8):
+            raise ValueError("Bond requires full slave overlap")
+        pair.update(bond_slave=a["surface"], bond_master=b["surface"])
+    if preload is None:
+        return None
+    if not isinstance(preload, dict) or preload.keys() != {"part", "shrink_strain"}:
+        raise ValueError("Specify bolt part and shrink strain")
+    part, strain = preload["part"], preload["shrink_strain"]
+    if type(part) is not int or part in used or not _number(strain) or strain <= 0:
+        raise ValueError("Invalid bolt or shrink strain")
+    seats = []
+    for pair in pairs:
+        for face in (pair["a"], pair["b"]):
+            if face["part"] == part:
+                seats.append(face)
+                pair["preloaded_by"] = part
+                if pair["gap_mm"] > _TOL:
+                    raise ValueError("Bolt bearings must start seated")
+    seats.sort(key=lambda f: f["center_mm"][2])
+    if len(seats) != 2 or any(math.dist(f["normal"], (0, 0, sign)) > 1e-8
+                              for f, sign in zip(seats, (1, -1))):
+        raise ValueError("Require two inward Z bolt bearings")
+    lo, hi = [s["center_mm"][2] for s in seats]
+    if hi - lo <= _TOL:
+        raise ValueError("Invalid bolt grip")
+    return dict(preload, cut_z_mm=(lo + hi)/2)
+
+
+def _retained_force(bolt, fields, xyz):
+    # Virtual unit Z translation above a mid-grip cut. Integrate sigma_z dot
+    # grad(shape function) over each current tetrahedron crossing the cut.
+    elements = bolt.pop("elements")
+    terms = []
+    for element, ids in elements.items():
+        above = np.array([xyz[n][2] > bolt["cut_z_mm"] for n in ids], dtype=float)
+        if above.max() == above.min():
+            continue
+        x = np.array([xyz[n] + fields["displacements"][n] for n in ids])
+        edges = x[1:] - x[0]
+        volume = np.linalg.det(edges)/6
+        if volume <= 0:
+            raise ValueError("Inverted bolt element")
+        gradient = np.linalg.solve(edges, above[1:] - above[0])
+        _, _, zz, _, xz, yz = fields["stresses"][element]
+        terms.append(volume * np.dot([xz, yz, zz], gradient))
+    force = math.fsum(terms)
+    if not math.isfinite(force) or force <= 1e-5:
+        raise ValueError("No retained bolt tension")
+    return force
 
 
 def solve_step_contact(path: Path, *, materials: dict[int, tuple[float, float]],
                        motions: list[FaceMotion], max_gap_mm: float, mesh_mm: float,
-                       penalty_n_mm3: float) -> dict:
+                       penalty_n_mm3: float, bonded_pairs=(), bolt_preload=None) -> dict:
     """Solve a static ramp with explicit part (E in MPa, nu) and global face motions."""
     report, solids = _prepare(path, max_gap_mm, mesh_mm, penalty_n_mm3)
     if not report["pairs"]:
@@ -194,9 +290,16 @@ def solve_step_contact(path: Path, *, materials: dict[int, tuple[float, float]],
         raise ValueError("Require valid elastic materials for all parts")
     faces = _faces(solids)
     selected = [_select(faces, motion) for motion in motions]
-    model, nodes, facets, xyz = _model(solids, report, selected)
-    prescribed = _constraints(selected, motions, nodes, xyz, materials)
-    deck = _deck(model, materials, prescribed, len(xyz))
+    bolt = _joints(report["pairs"], bonded_pairs, bolt_preload)
+    if bolt and any(value not in (0, None) for m in motions for value in m.u_mm):
+        raise ValueError("Bolt preload requires stationary supports")
+    contact = any("bond_slave" not in p for p in report["pairs"])
+    model, nodes, facets, xyz = _model(solids, report, selected, bolt)
+    prescribed = _constraints(selected, motions, nodes, xyz, materials, bolt)
+    for pair in report["pairs"]:
+        if "bond_slave" in pair and any(n in nodes[pair["bond_slave"]] for n, _ in prescribed):
+            raise ValueError("Cannot prescribe motion on dependent bond nodes")
+    deck = _deck(model, materials, prescribed, len(xyz), bolt, contact)
     cmd = _find_ccx()
     if not cmd:
         raise RuntimeError("Set AIENG_CCX_CMD to a working CalculiX command")
@@ -210,9 +313,16 @@ def solve_step_contact(path: Path, *, materials: dict[int, tuple[float, float]],
                 or "*ERROR" in run["stdout"] + run["stderr"]):
             raise RuntimeError("CalculiX did not finish cleanly")
         fields, increments = _results((folder / "fit.dat").read_text(),
-                                      (folder / "fit.sta").read_text(), xyz, facets)
+                                      (folder / "fit.sta").read_text(), xyz, facets, bolt, contact)
     report.update(scope="planar frictionless static ramp", materials=materials,
                   nodes=len(xyz), increments=increments, load_fraction=1.,
                   deck_sha256=hashlib.sha256(deck).hexdigest())
     _verify(report, fields, prescribed, selected, motions, nodes, xyz)
+    if bonded_pairs or bolt:
+        report["scope"] = "planar joint static ramp"
+    if bolt:
+        if not all(p["engaged"] for p in report["pairs"] if "preloaded_by" in p):
+            raise ValueError("Bolt bearings did not engage")
+        bolt["retained_force_N"] = _retained_force(bolt, fields, xyz)
+        report["bolt_preload"] = bolt
     return report

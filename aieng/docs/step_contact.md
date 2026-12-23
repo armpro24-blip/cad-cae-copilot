@@ -33,7 +33,43 @@ Check `contact.part_reactions_N` and `contact.residual_N` for load transfer
 and equilibrium. The project saves this report at `evidence_path`.
 Only opposing planar pairs within the search gap participate. Curved interfaces
 are excluded. The tool refuses a solve if it finds no eligible pair.
-Force loads, bonding and bolt preload are unsupported in contact mode.
+Force loads are unsupported in contact mode. Each pair reports a state:
+`open`, `in_contact` or `bonded`.
+
+### Explicit gap bonds
+
+Add `"bonded_pairs": [[1, 2]]` inside `contact` to tie part 1 to part 2.
+Other candidates retain frictionless contact. Each bond requires a unique
+planar pair within `max_gap_mm`. Parts can occur in only one bond. The
+first face must project entirely onto the second. Leave its nodes free of
+prescribed motions. CalculiX equations interpolate all three displacement
+components from the second mesh, preserving the initial offset. Use this
+idealization for small motions. It supplies no adhesive compliance or
+failure law.
+
+### Locked bolt contraction
+
+For a single solid Z through-bolt including its head and nut, add
+`"bolt_preload": {"part": 3, "shrink_strain": 0.001}` inside `contact`.
+The two inward-facing planar bearings must start seated. Leave clearance
+around the shank. Restrain X and Y at both outer ends, leaving Z free.
+Keep all supports stationary. The bolt cannot participate in a bond.
+
+CalculiX applies the explicit positive strain as isotropic contraction
+using `*EXPANSION` and a unit temperature drop on the bolt, following
+[the CalculiX bolt example](https://github.com/Dhondtguido/CalculiX/blob/master/test/bolt.inp).
+Both bearings must engage. Each reports `preloaded_by`. At full contraction,
+`bolt_preload.retained_force_N` sums internal axial nodal forces across a
+mid-grip cut using the deformed tetrahedra and Cauchy stresses. This single
+equilibrium step models a locked fit. It excludes torque, threads, force
+control and subsequent service loading.
+
+The tool test `test_z_bolt` uses a 20 mm grip, 2 mm diameter shank and two
+independently supported annular sleeves. With 0.001 contraction and a
+0.6 mm mesh cap, the computed tension was 2.829 N and the support reactions
+were -2.829 and +2.829 N. A rigid-head axial spring model divides the
+0.020 mm shortening by the sum of the shank and sleeve compliances
+`L/(EA)`, predicting 3.017 N. The difference was 6.2% on this mesh.
 
 For compatibility, calls with `load` or `load_cases` and no `contact` still
 use the ordinary static pipeline. Touching solids can share mesh nodes,
@@ -93,7 +129,7 @@ print(result["part_reactions_N"], result["pairs"])
 
 Select a unique plane by part, outward unit normal and any point on the
 plane. Motion components use global XYZ in mm. Use None for free components.
-Restrain all six rigid modes of each solid independently. Shared constrained
+Restrain all six rigid modes of each solid independently except bolt axial translation. Shared constrained
 components count toward the first listed boundary.
 
 The nonlinear static ramp must reach time 1 within 60 seconds. The solver
