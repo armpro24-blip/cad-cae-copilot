@@ -4557,8 +4557,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         from ..step_load_cases import analyze_cases, validate_cases
 
         named = "load_cases" in inp
-        if named == ("load" in inp):
-            return {"status": "error", "code": "bad_input", "message": "Supply exactly one of load or load_cases."}
+        contact = "contact" in inp
+        if contact:
+            from ..step_contact_analysis import analyze_contact, validate_contact
+
+            try:
+                validate_contact(inp)
+            except ValueError as exc:
+                return {"status": "error", "code": "bad_input", "message": str(exc)}
+        elif named == ("load" in inp) or not {"material", "fix"} <= inp.keys():
+            return {"status": "error", "code": "bad_input",
+                    "message": "Supply material, fix and exactly one of load or load_cases, or use contact."}
         if named:
             try:
                 validate_cases(inp)
@@ -4615,7 +4624,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             stages.append(("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)}))
         pipeline_input = {"project_id": project_id, **{k: inp[k] for k in ("mesh_size_mm",) if k in inp}}
         setup_input = {**pipeline_input, **{k: inp[k] for k in ("material", "fix", "load") if k in inp}}
-        if not named:
+        if not named and not contact:
             stages.append(("setup", "cae.setup_static", setup_input))
             stages.append(("analysis", "cae.run_simulation_pipeline", pipeline_input))
         results: dict[str, Any] = {}
@@ -4661,11 +4670,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return {**out, "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
                         **({"imported": imported} if imported else {}),
                         "next": f"Fix the {stage} input, or continue step by step from {tool}."}
-        if named:
+        if named or contact:
             package = resolve_project_path(
                 active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
+            result = analyze_contact(inp, package) if contact else analyze_cases(inp, package, setup_input, pipeline_input)
             return {"tool": "cae.analyze_step", "project_id": project_id, "reused_import": reused_import,
-                    "imported": imported, **analyze_cases(inp, package, setup_input, pipeline_input)}
+                    "imported": imported, **result}
         setup = results["setup"]
         return {
             **results["analysis"],
@@ -4683,7 +4693,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=False,
         description=(
             "[APPROVAL REQUIRED] STEP in, verdict out: analyse an existing part in ONE call. "
-            "Give the absolute path of a .step file plus the same engineering words cae.setup_static "
+            "For planar frictionless assembly contact give step_path, mesh_size_mm and contact "
+            "(per-solid materials and prescribed motions). Returns C3D4 joint engagement, gaps, pressure "
+            "and reactions. No bonding, preload or fallback to a force solve. "
+            "Ordinary force solves can tie touching solids through shared mesh nodes. "
+            "For an ordinary static solve give the absolute path plus the same engineering words cae.setup_static "
             "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction} or a list "
             "of them acting together). Alternatively replace load with load_cases (independent named "
             "loads), expected_cases, regions, allowable_mpa and displacement_limit_mm for a regional "

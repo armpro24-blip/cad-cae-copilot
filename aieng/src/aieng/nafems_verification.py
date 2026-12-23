@@ -317,6 +317,8 @@ def _run_ccx(ccx_cmd: list[str], working_dir: Path, jobname: str) -> dict[str, A
     try:
         proc = subprocess.run(
             cmd,
+            # Gmsh can corrupt the native Windows PATH inherited by conda.
+            env=dict(os.environ) if os.name == 'nt' else None,
             cwd=working_dir,
             capture_output=True,
             text=True,
