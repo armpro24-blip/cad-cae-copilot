@@ -1516,7 +1516,7 @@ def _step_block(
     block = [f"*STEP, NAME={step_name}", "*STATIC", "1.0, 1.0"]
     if loads:
         block += _mechanical_lines(force_loads)
-    block += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP"]
+    block += ["*NODE FILE", "U, RF", "*EL FILE", "S", "*END STEP"]
     return block
 
 

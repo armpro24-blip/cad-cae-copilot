@@ -457,8 +457,10 @@ def test_close_the_loop_solver_run_updates_computed_metrics_and_targets(tmp_path
     # Target comparison now resolves; the stress targets evaluate against the extracted metric.
     post_comparison = client.get(f"/api/projects/{project_id}/target-comparison").json()
     post_statuses = {item["target_id"]: item["status"] for item in post_comparison["items"]}
-    assert post_statuses["stress_pass"] in {"pass", "fail"}
-    assert post_statuses["stress_fail"] in {"pass", "fail"}
+    # This synthetic FRD omits reactions. A threshold violation still fails,
+    # while an acceptable stress alone cannot establish a static pass.
+    assert tool_output["force_balance"]["status"] == "unknown"
+    assert post_statuses == {"stress_pass": "unknown", "stress_fail": "fail"}
     # At least one of the two should differ from before — the loop closed.
     assert post_statuses != pre_statuses
 

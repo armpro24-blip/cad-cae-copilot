@@ -37,6 +37,18 @@ def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return schema
 
 
+_CHECK_MARGIN = {
+    "type": "boolean",
+    "default": False,
+    "description": (
+        "Authorize one extra solve of the nominal winner on the same mesh at 110% load "
+        "rotated 5 degrees. Supply stress_limit or displacement_limit. For DOE leave one "
+        "budget slot after screening and convergence. Failed or unknown checks block "
+        "recommendation and application. This is a sensitivity test."
+    ),
+}
+
+
 _VERIFY_CONVERGENCE = {
     "type": "boolean",
     "default": False,
@@ -335,6 +347,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "featureId", "parameterName"],
         "properties": {
             "cnc_access": _CNC_ACCESS,
+            "check_margin": _CHECK_MARGIN,
             "verify_convergence": _VERIFY_CONVERGENCE,
             "verify_edits": {
                 "type": "boolean",
@@ -390,6 +403,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "parameters"],
         "properties": {
             "cnc_access": _CNC_ACCESS,
+            "check_margin": _CHECK_MARGIN,
             "verify_convergence": _VERIFY_CONVERGENCE,
             "project_id": {"type": "string"},
             "parameters": {
