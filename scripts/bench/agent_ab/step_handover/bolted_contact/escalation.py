@@ -3,42 +3,16 @@ import argparse
 import json
 from time import perf_counter
 
+from aieng.assembly.contact import _bars
 from benchmark import GAPS, LOADS, cost, solve, solve_deck
 
 from aieng.converters.assembly_interface_resolution import _screen_loaded_clearance
 
 
 def bars(contact):
-    # Two guided 10 x 10 bars. WALL = left tip; END = same loaded plane.
-    lines = ["*NODE"]
-    for i, x in enumerate((0, 100, 100.1, 150.1)):
-        for j, (y, z) in enumerate(((0, 0), (10, 0), (10, 10), (0, 10))):
-            lines.append(f"{4*i+j+1},{x},{y},{z}")
-    lines += [
-        "*ELEMENT,TYPE=C3D8,ELSET=BARS",
-        "1,1,2,3,4,5,6,7,8", "2,9,10,11,12,13,14,15,16",
-        "*MATERIAL,NAME=ELASTIC", "*ELASTIC", "1000.,0.",
-        "*SOLID SECTION,ELSET=BARS,MATERIAL=ELASTIC",
-        "*NSET,NSET=CLAMP", "1,2,3,4", "*NSET,NSET=BOLT", "13,14,15,16",
-        "*NSET,NSET=WALL", "5,6,7,8", "*NSET,NSET=END", "5,6,7,8",
-        "*NSET,NSET=TIPS", "5,6,7,8,9,10,11,12",
-        "*BOUNDARY", "CLAMP,1,3", "BOLT,1,3", "TIPS,2,3",
-    ]
-    if contact:
-        lines += [
-            "*SURFACE,NAME=LEFT", "1,S2", "*SURFACE,NAME=RIGHT", "2,S1",
-            "*SURFACE INTERACTION,NAME=FIT",
-            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "200000.",
-            "*CONTACT PAIR,INTERACTION=FIT,TYPE=SURFACE TO SURFACE", "LEFT,RIGHT",
-            "*STEP,NLGEOM,INC=100", "*STATIC", "0.25,1.,1.e-6,0.25",
-        ]
-    else:
-        lines += ["*STEP", "*STATIC"]
-    lines += ["*CLOAD", "END,1,50."]
-    for name in ("CLAMP", "BOLT", "WALL", "END"):
-        lines += [f"*NODE PRINT,NSET={name},FREQUENCY=9999",
-                  "U" if name in ("WALL", "END") else "RF"]
-    return solve_deck(200, contact, perf_counter(), ("\n".join(lines + ["*END STEP", ""]), 2))
+    source = _bars(.1, 200, contact, length_mm=100, stop_length_mm=50, width_mm=10,
+                   height_mm=10, modulus_mpa=1000, stop_modulus_mpa=1000)
+    return solve_deck(200, contact, perf_counter(), (source, 2))
 
 
 def route(name, gap, load, motion):

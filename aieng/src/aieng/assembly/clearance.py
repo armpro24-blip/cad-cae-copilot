@@ -113,6 +113,14 @@ def screen_loaded_clearance(
     """
     if any(not isinstance(s, str) or not s.strip() for s in (run_id, load_case_id)):
         raise ValueError("Specify a run and load case")
+    axis = _check_faces(surface_a, surface_b, normal, gap_mm, gap_tolerance_mm,
+                        load_fraction, model_fraction)
+    nodes, motion, source = _read_run(package, run_id, load_case_id)
+    return _relative_motion(nodes, motion, surface_a, surface_b, axis, gap_mm, gap_tolerance_mm,
+                            load_fraction, model_fraction, load_case_id, source)
+
+
+def _check_faces(surface_a, surface_b, normal, gap_mm, gap_tolerance_mm, load_fraction, model_fraction):
     for value, high in ((gap_mm, math.inf), (gap_tolerance_mm, math.inf),
                         (load_fraction, 1), (model_fraction, 1)):
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= high:
@@ -129,11 +137,17 @@ def screen_loaded_clearance(
             raise ValueError("Expected nonempty surface node sets")
     if set(surface_a).intersection(surface_b):
         raise ValueError("Surface node sets must be disjoint")
-    nodes, motion, source = _read_run(package, run_id, load_case_id)
-    if not set(surface_a).union(surface_b) <= nodes.keys():
+    return axis
+
+
+def _relative_motion(nodes, motion, surface_a, surface_b, axis, gap_mm, gap_tolerance_mm,
+                     load_fraction, model_fraction, load_case_id, source):
+    if not set(surface_a).union(surface_b) <= nodes.keys() & motion.keys():
         raise ValueError("Unknown surface node")
 
     def project(vector):
+        if len(vector) != 3 or not all(math.isfinite(x) for x in vector):
+            raise ValueError("Expected finite XYZ coordinates and motion")
         return math.fsum(x * d for x, d in zip(vector, axis))
 
     a = [project(nodes[n]) for n in surface_a]
@@ -144,12 +158,18 @@ def screen_loaded_clearance(
     approach = max(project(motion[n]) for n in surface_a) - min(project(motion[n]) for n in surface_b)
     if not math.isfinite(approach):
         raise ValueError("Nonfinite relative motion")
+    return _screen_approach(approach, gap_mm, gap_tolerance_mm, load_fraction, model_fraction,
+                            load_case_id, f"{source}; max(A) - min(B) projected onto {axis}")
+
+
+def _screen_approach(approach, gap_mm, gap_tolerance_mm, load_fraction, model_fraction,
+                     load_case_id, source):
     closing = max(0.0, approach)
     evidence = {
         "minimum_surface_gap_mm": gap_mm, "gap_tolerance_mm": gap_tolerance_mm,
         "relative_closing_min_mm": closing * (1 - load_fraction) * (1 - model_fraction),
         "relative_closing_max_mm": closing * (1 + load_fraction) * (1 + model_fraction),
         "load_envelope": f"{load_case_id}: load +/-{load_fraction} fractional, model +/-{model_fraction} fractional",
-        "source": f"{source}; max(A) - min(B) projected onto {axis}",
+        "source": source,
     }
     return {"free_closing_mm": closing, "loaded_clearance": _screen_loaded_clearance({"loaded_clearance": evidence})}
