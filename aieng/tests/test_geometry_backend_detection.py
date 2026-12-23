@@ -534,3 +534,40 @@ def test_occ_topology_records_solid_volume_and_area(tmp_path):
     assert solid["area"] == pytest.approx(housing.area, rel=1e-6)
     # The wall that 2V/A implies is far below the 50 mm envelope: what the check needs.
     assert 2 * solid["volume"] / solid["area"] < 10
+
+
+@pytest.mark.parametrize("rotation", [(0, 0, 0), (57, -42, 13)])
+def test_occ_hole_depth_and_trimmed_walls(tmp_path, rotation):
+    cad = pytest.importorskip("build123d")
+    from aieng.graph.feature_recognition import RuleBasedFeatureRecognizer
+
+    block = cad.Box(100, 40, 16)
+    block += cad.Pos(-35, 0, 10) * cad.Cylinder(7, 4)
+    through = cad.Pos(-35, 0, 0) * cad.Cylinder(2, 26)
+    blind = cad.Pos(-15, 0, -4) * cad.Cylinder(4, 10)
+    pilot = cad.Pos(5, 0, 0) * cad.Cylinder(3, 20)
+    recess = cad.Pos(5, 0, 7) * cad.Cylinder(6, 6)
+    # The second pilot adds an extra edge to the shoulder.
+    offset = cad.Pos(9.5, 0, 0) * cad.Cylinder(0.75, 20)
+    crossed = cad.Pos(30, 0, 0) * cad.Cylinder(5, 20)
+    side = cad.Pos(30, 0, 0) * cad.Rot(90, 0, 0) * cad.Cylinder(1, 44)
+    part = block - through - blind - pilot - recess - crossed - side
+    if rotation != (0, 0, 0):
+        part = cad.Rot(*rotation) * (part - offset)
+    step = tmp_path / "bores.step"
+    cad.export_step(part, str(step))
+    topology = OCCGeometryBackend().extract_topology(step.read_bytes())
+    features = RuleBasedFeatureRecognizer().recognize(topology)["features"]
+    holes = [f["hole_metadata"] for f in features if f["type"] == "mounting_hole"]
+    by_diameter = {h["diameter_mm"]: h for h in holes}
+    for diameter, depth, kind in [(4, 20, "through"), (8, 9, "blind")]:
+        hole = by_diameter[diameter]
+        assert hole["depth_mm"] == pytest.approx(depth)
+        assert hole["hole_depth_kind"] == kind
+        assert hole["through"] is (kind == "through")
+    assert {6, 12, 10} <= by_diameter.keys()
+    for hole in holes:
+        if hole["diameter_mm"] not in (4, 8):
+            assert hole["hole_depth_kind"] == "unknown"
+            assert "through" not in hole
+            assert "depth_mm" not in hole

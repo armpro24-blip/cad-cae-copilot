@@ -172,6 +172,7 @@ def test_blind_hole_metadata_exposes_depth_when_available():
                     "radius": 4.0,
                     "axis": [0.0, 0.0, 1.0],
                     "bounding_box": [6.0, 6.0, 0.0, 14.0, 14.0, 12.0],
+                    "through": False,
                     "adjacent_entity_ids": ["face_pocket_floor"],
                 },
             ],
@@ -870,3 +871,17 @@ def test_through_hole_at_tap_drill_diameter_is_not_a_thread():
     )
     assert any(f["type"] == "mounting_hole" for f in result["features"])
     assert not any(f["type"] == "thread" for f in result["features"])
+
+
+def test_rotated_hole_without_rim_evidence_is_unknown():
+    face = {
+        "id": "face_cyl", "type": "face", "surface_type": "cylinder",
+        "radius": 2.0, "axis": [0.6, 0.8, 0.0],
+        "bounding_box": [0, 0, 0, 9.2, 10.4, 4],
+        "adjacent_entity_ids": ["face_top", "face_floor"],
+    }
+    result = RuleBasedFeatureRecognizer().recognize({"entities": [face]})
+    hole = next(f["hole_metadata"] for f in result["features"] if f["type"] == "mounting_hole")
+    assert hole["hole_depth_kind"] == "unknown"
+    assert "through" not in hole
+    assert "depth_mm" not in hole
