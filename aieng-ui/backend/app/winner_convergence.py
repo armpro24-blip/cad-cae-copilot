@@ -30,7 +30,8 @@ def _key(record: dict) -> Any:
 class WinnerConvergence:
     """Retain just the current best feasible package and its raw screening solve."""
 
-    def __init__(self, rank: Callable[[list[dict]], dict]):
+    def __init__(self, rank: Callable[[list[dict]], dict], check_margin: bool = False):
+        self.check_margin = check_margin
         self.rank = rank
         self.best: dict | None = None
         self.package: bytes
@@ -48,6 +49,29 @@ class WinnerConvergence:
             self.best = winner
             self.package = package.read_bytes()
             self.initial = solve
+
+    def check_load(self, report: dict, timeout: int, remaining: int) -> None:
+        """Test the exact recommended design once, keeping the nominal ranking."""
+        from .load_margin import probe_margin
+
+        winner = report["recommended"]
+        evidence = {"status": "unknown", "extra_solves": 0}
+        if winner is None:
+            evidence["reason"] = "no_recommendation"
+        elif remaining <= 0:
+            evidence["reason"] = "budget_exhausted"
+        elif self.best is None or _key(winner) != _key(self.best):
+            evidence["reason"] = "winner_package_mismatch"
+        else:
+            evidence = probe_margin(self.initial, report["constraint"], timeout)
+        report["load_margin"] = evidence
+        if winner is not None:
+            evidence["screening_winner"] = _key(winner)
+            if evidence["status"] != "passes_tested_load":
+                report.update(recommended=None, safe_to_apply=False,
+                              recommendation_reason=f"Load sensitivity: {evidence['status']}. See load_margin.")
+                if report.get("refinement"):
+                    report["refinement"]["recommended"] = False
 
     def verify(self, report: dict, baseline: Path, timeout: int) -> None:
         """Gate the recommendation without changing screening metrics or counts."""
@@ -91,6 +115,7 @@ class WinnerConvergence:
                     package, mesh_size_mm=size, timeout=timeout, rebind_faces=True,
                     baseline_package_path=baseline, repair_marginal_tets=True,
                     refinement_counts=(previous, _MAX_ELEMENTS),
+                    allow_crash_retry=not self.check_margin,
                 )
                 if result.get("solver_executed"):
                     previous = result.get("element_count")

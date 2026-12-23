@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from aieng.converters.sizing_sweep import extract_static_metrics
 
 
-def _turned_deck(deck: str, applied: list[float]) -> str:
+def _turned_deck(deck: str, applied: list[float]) -> tuple[str, list[float]]:
     # Rotate all nodal forces together, preserving their relative directions.
     # Rotate in the plane of the resultant and its least aligned Cartesian axis.
     magnitude = math.hypot(*applied)
@@ -32,7 +32,8 @@ def _turned_deck(deck: str, applied: list[float]) -> str:
                       + s * (v[i]*u[j] - u[i]*v[j]))
             if factor:
                 turned.append(f"{target}, {i+1}, {1.1 * float(value) * factor:.10g}")
-    return "\n".join(lines[:start] + turned + lines[end:]) + "\n"
+    axis = [u[i-2] * v[i-1] - u[i-1] * v[i-2] for i in range(3)]
+    return "\n".join(lines[:start] + turned + lines[end:]) + "\n", axis
 
 
 def probe_margin(solve: dict, constraint: dict, timeout: int) -> dict:
@@ -47,11 +48,11 @@ def probe_margin(solve: dict, constraint: dict, timeout: int) -> dict:
     if not limits or nominal.get("status") != "balanced" or not solve.get("static_deck"):
         return {**evidence, "reason": "Requires explicit limits and a balanced nominal deck"}
     try:
-        deck = _turned_deck(solve["static_deck"], nominal["applied_n"])
+        deck, axis = _turned_deck(solve["static_deck"], nominal["applied_n"])
         with TemporaryDirectory(prefix="aieng_margin_") as folder:
             job = Path(folder) / "margin.inp"
             job.write_text(deck)
-            evidence.update(extra_solves=1, load_factor=1.1, rotation_deg=5, limits=limits)
+            evidence.update(extra_solves=1, load_factor=1.1, rotation_deg=5, rotation_axis=axis, limits=limits)
             rc, log, frd = _run_calculix(job, job.parent, timeout=min(timeout, 180))
             if rc or not frd or _solver_log_error_line(log):
                 return {**evidence, "reason": "Perturbed solve failed"}
@@ -67,6 +68,7 @@ def probe_margin(solve: dict, constraint: dict, timeout: int) -> dict:
                 or not math.isclose(math.fsum(x*y for x, y in zip(before, after)),
                                     1.1 * scale**2 * math.cos(math.radians(5)), rel_tol=1e-6)):
             return {**evidence, "reason": "Perturbed force differs from intended load"}
+        evidence["tested_direction"] = [x / math.hypot(*after) for x in after]
         if any(metrics[k] is None or not math.isfinite(metrics[k]) for k in limits):
             return {**evidence, "reason": "Incomplete perturbed metrics"}
         violations = [k for k in limits if metrics[k] > limits[k]]

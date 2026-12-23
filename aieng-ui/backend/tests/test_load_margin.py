@@ -86,5 +86,7 @@ def test_independent_reactions_and_margin(tmp_path: Path):
                              {"allowable_stress": limit, "displacement_limit": None}, 60)
         assert check["status"] == status, check
         assert check["extra_solves"] == 1
+        assert check["rotation_axis"] == [0, 1, 0]
+        assert check["tested_direction"] == pytest.approx([0.08715574, 0, 0.9961947])
         assert check["force_balance"]["applied_n"] == pytest.approx([9.5871317, 0, 109.581417])
     assert job.read_text() == DECK

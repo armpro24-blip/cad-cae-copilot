@@ -475,6 +475,8 @@ def make_default_evaluate_value(
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
                 repair_marginal_tets=True,
+                retain_deck=bool(convergence and convergence.check_margin),
+                allow_crash_retry=not (convergence and convergence.check_margin),
             )
             record = {"value": value, **access, **record_from_solve(solve, topo, density, mesh_size_mm)}
             if convergence is not None:
@@ -516,6 +518,7 @@ def run_sizing_sweep(
     refine_boundary: bool = False,
     cnc_access: dict[str, Any] | None = None,
     verify_convergence: bool = False,
+    check_margin: bool = False,
     verify_edits: bool = False,
     evaluate_value: EvaluateValue | None = None,
 ) -> dict[str, Any]:
@@ -538,11 +541,15 @@ def run_sizing_sweep(
     from .project_io import get_project, resolve_project_path
 
     try:
+        if not isinstance(check_margin, bool):
+            raise ValueError("check_margin must be a boolean")
         validate_verification(verify_convergence, stress_limit, displacement_limit, evaluate_value)
         validate_sizing_access(cnc_access, evaluate_value)
         if not isinstance(verify_edits, bool):
             raise ValueError("verify_edits must be a boolean")
         if verify_edits:
+            if check_margin:
+                raise ValueError("verify_edits does not select a winner for check_margin")
             if objective != "min_mass" or apply_winner or refine_boundary or verify_convergence:
                 raise ValueError(
                     "verify_edits requires min_mass without apply_winner, refine_boundary or verify_convergence"
@@ -596,7 +603,7 @@ def run_sizing_sweep(
             range_metadata, density, rank([])["constraint"], cnc_access, mesh_size_mm, timeout,
         )
 
-    convergence = WinnerConvergence(rank) if verify_convergence else None
+    convergence = WinnerConvergence(rank, check_margin) if verify_convergence or check_margin else None
     if evaluate_value is None:
         evaluate_value = make_default_evaluate_value(
             settings, Path(pkg), feature_id=feature_id, parameter_name=parameter_name,
@@ -650,8 +657,12 @@ def run_sizing_sweep(
     })
 
     # Optional: apply the winning value through the audited edit path.
-    if convergence is not None:
+    if convergence is not None and verify_convergence:
         convergence.verify(report, Path(pkg), timeout)
+    if convergence is not None and check_margin:
+        convergence.check_load(report, timeout, 1)
+    else:
+        report["load_margin"] = {"status": "unknown", "extra_solves": 0, "reason": "not_authorized"}
     if apply_winner and report.get("recommended") is not None and report.get("safe_to_apply"):
         from .cad_generation import edit_build123d_parameter
 
