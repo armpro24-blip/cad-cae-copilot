@@ -829,10 +829,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.restore_snapshot"),
         description=(
             "[APPROVAL REQUIRED] Roll the project back to an earlier CAD snapshot by "
-            "snapshot_id (from cad.list_snapshots). Replaces the current .aieng package "
-            "with the snapshot and republishes the viewer preview, clearing stale-artifact "
-            "flags. Use to undo an unwanted edit. Irreversible from the agent's side "
-            "(the current state is not auto-snapshotted before restore), so confirm first."
+            "snapshot_id (from cad.list_snapshots). Saves the current package first, "
+            "restores CAD only and republishes the preview. Current CAE setup and "
+            "solver runs are retained but require revalidation."
         ),
     )
 
