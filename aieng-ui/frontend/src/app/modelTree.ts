@@ -34,7 +34,10 @@ export function faceItem(face: BrepFaceEntity): PickedFace {
 
 export type PartNode = { item: PickedFace; faces: PickedFace[] };
 
-/** Solids with their faces. A solid takes the name of the group holding exactly its faces. */
+/**
+ * Solids with their faces. A solid takes the name of the group holding exactly its faces,
+ * except a "hollow body": that is a guess from the solid's fill ratio, and an L-bracket fits it.
+ */
 export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
   if (!brep) return [];
   const bodies = new Map<string, BrepFaceEntity[]>();
@@ -45,7 +48,7 @@ export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
   return [...bodies].sort(([a], [b]) => a.localeCompare(b)).map(([bodyId, faces]) => {
     const ids = faces.map((face) => face.id);
     const group = Object.values(brep.groups).find(
-      (item) => item.members.length === ids.length && ids.every((id) => item.members.includes(id)),
+      (item) => item.feature_type !== "hollow_body" && item.members.length === ids.length && ids.every((id) => item.members.includes(id)),
     );
     return {
       item: {

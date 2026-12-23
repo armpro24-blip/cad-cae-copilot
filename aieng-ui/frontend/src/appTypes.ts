@@ -159,6 +159,7 @@ export type BrepFaceEntity = {
 export type BrepSelectionGroup = {
   id: string;
   label?: string;
+  feature_type?: string;
   members: string[];      // face_id list
   role?: string;
   source?: string;

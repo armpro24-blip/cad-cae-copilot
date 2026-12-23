@@ -67,6 +67,9 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               brep={app.brepSnapshot}
               parameters={app.editableParameters ?? []}
               hasSetup={Boolean(app.caeSetupReady)}
+              solvePending={(app.projectTimeline?.entries ?? []).some(
+                (entry) => entry.actionableApproval && entry.tool === "cae.run_simulation_pipeline",
+              )}
               onGeometryEdited={() => void app.refreshGeometry()}
               onRequestSolve={() => void app.requestSolve()}
             />
@@ -97,6 +100,12 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
         )}
         {active === "checks" && (
           <>
+            {!app.meshConvergenceReport && !app.critiqueFindings?.length && !app.toleranceStackupReport && (
+              <section className="wb-section">
+                <h3><span>Checks</span></h3>
+                <p className="wb-empty">Nothing recorded yet. Ask your agent for a manufacturability check, a mesh convergence study or a tolerance stack-up.</p>
+              </section>
+            )}
             <MeshConvergencePanel report={app.meshConvergenceReport} onUseInChat={draftGoal} />
             <CritiquePanel
               findings={app.critiqueFindings ?? []}

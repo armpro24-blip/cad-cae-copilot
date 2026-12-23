@@ -148,6 +148,12 @@ describe("buildProjectTimeline", () => {
     ]);
   });
 
+  test("a run still waiting for its result is not a malformed one", () => {
+    const run: RuntimeRun = { ...baseRun, status: "running", tool_results: [{ id: "t", status: "needs_approval", output: null }] };
+
+    expect(buildProjectTimeline([run]).warningCount).toBe(0);
+  });
+
   test("malformed non-object tool output is surfaced as a warning without throwing", () => {
     const run: RuntimeRun = {
       ...baseRun,

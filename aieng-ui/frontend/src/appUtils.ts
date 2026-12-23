@@ -414,6 +414,7 @@ export function parseBrepGraphSnapshot(raw: unknown): BrepGraphSnapshot {
     groups[id] = {
       id,
       label: typeof group.label === "string" ? group.label : undefined,
+      feature_type: typeof group.feature_type === "string" ? group.feature_type : undefined,
       members,
       role: typeof group.role === "string" ? group.role : undefined,
       source: typeof group.source === "string" ? group.source : undefined,
