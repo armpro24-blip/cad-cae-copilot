@@ -1507,7 +1507,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 
     "cad.validate_targets": {
         "type": "object",
-        "required": ["project_id", "targets"],
+        "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
             "targets": {
@@ -1523,9 +1523,18 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                 "named_part_present", "feature_present", "part_count",
                                 "overall_size", "part_size", "part_center",
                                 "no_floating_parts", "no_deep_overlap",
+                                "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
                             ],
+                            "description": "The last four compare part_a with part_b on the exact shapes.",
                         },
                         "id": {"type": "string", "description": "Optional stable id for this target."},
+                        "part_a": {"type": "string"},
+                        "part_b": {"type": "string"},
+                        "angle_tolerance_deg": {"type": "number", "description": "coaxial_within (default 1)."},
+                        "face_a": {"type": "string", "description": "faces_flush_within: which flat face, e.g. max_z or min_x (outermost); omit for the best facing pair."},
+                        "face_b": {"type": "string"},
+                        "min_clearance_mm": {"type": "number", "description": "clearance_within: smallest allowed distance between the parts. Seated parts touch, so it is 0; for a shaft in a bore read radial_clearance_mm from coaxial_within."},
+                        "max_clearance_mm": {"type": "number"},
                         "part": {"type": "string", "description": "Named part (for *_present / part_size / part_center)."},
                         "feature_type": {"type": "string", "description": "Feature type for feature_present (e.g. mounting_hole_pattern, fillet)."},
                         "size_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,z] expected size."},

@@ -244,12 +244,14 @@ def _assembly_targets(solids_info, limit):
 
 def _cylindrical_faces(shape):
     from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.TopAbs import TopAbs_REVERSED
     from OCP.gp import gp_Lin, gp_Vec
 
     faces = []
     exp = OCP["TopExp_Explorer"](shape, OCP["TopAbs_FACE"])
     while exp.More():
-        surface = BRepAdaptor_Surface(_cast_face(exp.Current()), True)
+        face = _cast_face(exp.Current())
+        surface = BRepAdaptor_Surface(face, True)
         if surface.GetType() == OCP["GeomAbs_Cylinder"]:
             cyl = surface.Cylinder()
             axis = gp_Lin(cyl.Axis())
@@ -259,7 +261,9 @@ def _cylindrical_faces(shape):
                 raise ValueError("invalid cylinder extent")
             direction = gp_Vec(axis.Direction())
             ends = [axis.Location().Translated(direction.Multiplied(v)) for v in bounds]
-            faces.append((axis, ends, cyl.Radius()))
+            # The outward normal of a bore points at its axis.
+            is_bore = (face.Orientation() == TopAbs_REVERSED) == cyl.Position().Direct()
+            faces.append((axis, ends, cyl.Radius(), is_bore))
         exp.Next()
     return faces
 
@@ -368,6 +372,23 @@ def _check_clearance(a, b, lo, hi):
             "measured": round(val, 4), "expected": expected}
 
 
+def _radial_clearance(cyl_a, cyl_b):
+    """Bore radius minus shaft radius where the two overlap along the axis, else None."""
+    axis_a, ends_a, radius_a, bore_a = cyl_a
+    _, ends_b, radius_b, bore_b = cyl_b
+    if bore_a == bore_b:
+        return None
+
+    def span(ends):
+        at = [sum(getattr(axis_a.Direction(), c)() * getattr(p, c)() for c in "XYZ") for p in ends]
+        return min(at), max(at)
+
+    (lo_a, hi_a), (lo_b, hi_b) = span(ends_a), span(ends_b)
+    if min(hi_a, hi_b) - max(lo_a, lo_b) <= 1e-6:
+        return None
+    return radius_a - radius_b if bore_a else radius_b - radius_a
+
+
 def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
     cyls_a = _cylindrical_faces(solid_a)
     cyls_b = _cylindrical_faces(solid_b)
@@ -379,8 +400,10 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
             "expected": {"max_axis_distance_mm": tol_dist, "max_axis_angle_deg": tol_angle},
         }
     best = None
-    for axis_a, ends_a, radius_a in cyls_a:
-        for axis_b, ends_b, radius_b in cyls_b:
+    for cyl_a in cyls_a:
+        for cyl_b in cyls_b:
+            axis_a, ends_a, radius_a, _ = cyl_a
+            axis_b, ends_b, radius_b, _ = cyl_b
             # Distance to a line is convex along a segment. Check both spans
             # against the opposite line without penalizing axial separation.
             offsets = [axis_b.Distance(p) for p in ends_a] + [axis_a.Distance(p) for p in ends_b]
@@ -390,9 +413,13 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
             dist = max(offsets)
             angle = math.degrees(min(angle, math.pi - angle))
             score = max(dist / max(tol_dist, 1e-9), angle / max(tol_angle, 1e-9))
-            if best is None or score < best["score"]:
+            fit = _radial_clearance(cyl_a, cyl_b)
+            # Equally aligned pairs: report the shaft in its bore, not a head above it.
+            rank = (round(score, 6), fit is None, abs(radius_a - radius_b))
+            if best is None or rank < best["rank"]:
                 best = {
-                    "score": score,
+                    "rank": rank,
+                    "fit": fit,
                     "distance": dist,
                     "angle": angle,
                     "radius_a": radius_a,
@@ -404,13 +431,17 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
         f"best cylinder pair maximum axis offset {best['distance']:.4f}mm, angle {best['angle']:.4f}deg"
         + ("" if status == "pass" else " exceeds tolerance")
     )
+    measured = {"axis_distance_mm": round(best["distance"], 4),
+                "axis_angle_deg": round(best["angle"], 4),
+                "radius_a_mm": round(best["radius_a"], 4),
+                "radius_b_mm": round(best["radius_b"], 4)}
+    if status == "pass" and best["fit"] is not None:
+        measured["radial_clearance_mm"] = round(best["fit"], 4)
+        detail += f"; bore radius minus shaft radius {best['fit']:.4f}mm"
     return {
         "status": status,
         "detail": detail,
-        "measured": {"axis_distance_mm": round(best["distance"], 4),
-                     "axis_angle_deg": round(best["angle"], 4),
-                     "radius_a_mm": round(best["radius_a"], 4),
-                     "radius_b_mm": round(best["radius_b"], 4)},
+        "measured": measured,
         "expected": {"max_axis_distance_mm": tol_dist, "max_axis_angle_deg": tol_angle},
     }
 
