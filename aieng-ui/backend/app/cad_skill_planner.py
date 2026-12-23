@@ -238,6 +238,11 @@ def _try_declarative_template(
     )
 
 
+def _fillet_radius(payload: dict[str, Any], default: float) -> float:
+    radius = payload.get("fillet_radius_mm")
+    return default if radius is None or radius == "" else float(radius)
+
+
 def _flange_code(
     *,
     outer_diameter: float,
@@ -267,7 +272,8 @@ with BuildPart() as flange_bp:
     Hole(radius=CENTER_BORE_DIAMETER / 2, depth=FLANGE_THICKNESS)
     with PolarLocations(radius=BOLT_CIRCLE_DIAMETER / 2, count=BOLT_HOLE_COUNT):
         Hole(radius=BOLT_HOLE_DIAMETER / 2, depth=FLANGE_THICKNESS)
-    fillet(flange_bp.edges().filter_by(GeomType.CIRCLE), radius=FILLET_RADIUS)
+    if FILLET_RADIUS != 0:
+        fillet(flange_bp.edges().filter_by(GeomType.CIRCLE), radius=FILLET_RADIUS)
 
 base_plate = flange_bp.part
 base_plate.label = "base_plate"
@@ -329,10 +335,8 @@ with BuildPart() as plate_bp:
     )
     with Locations(*hole_locations):
         Hole(radius=MOUNTING_HOLE_DIAMETER / 2, depth=PLATE_THICKNESS)
-    try:
+    if FILLET_RADIUS != 0:
         fillet(plate_bp.edges().filter_by(Axis.Z), radius=FILLET_RADIUS)
-    except Exception:
-        pass
 
 base_plate = plate_bp.part
 base_plate.label = "base_plate"
@@ -374,10 +378,8 @@ with BuildPart() as base_bp:
     )
     with Locations((-BASE_LENGTH * 0.30, 0, 0), (BASE_LENGTH * 0.30, 0, 0)):
         Hole(radius=MOUNTING_HOLE_DIAMETER / 2, depth=PLATE_THICKNESS)
-    try:
+    if FILLET_RADIUS != 0:
         fillet(base_bp.edges().filter_by(Axis.Z), radius=FILLET_RADIUS)
-    except Exception:
-        pass
 base_plate = base_bp.part
 base_plate.label = "base_plate"
 base_plate.color = Color(0.55, 0.62, 0.70)
@@ -391,10 +393,8 @@ with BuildPart() as back_bp:
     )
     with Locations((-BASE_LENGTH * 0.30, 0, BACK_HEIGHT * 0.55), (BASE_LENGTH * 0.30, 0, BACK_HEIGHT * 0.55)):
         Hole(radius=MOUNTING_HOLE_DIAMETER / 2, depth=PLATE_THICKNESS)
-    try:
+    if FILLET_RADIUS != 0:
         fillet(back_bp.edges().filter_by(Axis.Z), radius=FILLET_RADIUS)
-    except Exception:
-        pass
 back_plate = back_bp.part.moved(Location((0, BASE_WIDTH / 2 - PLATE_THICKNESS / 2, PLATE_THICKNESS)))
 back_plate.label = "back_plate"
 back_plate.color = Color(0.55, 0.62, 0.70)
@@ -819,7 +819,7 @@ def plan_build123d_skill(payload: dict[str, Any]) -> dict[str, Any]:
         thickness = float(payload.get("thickness_mm") or 6.0)
         hole_diameter = float(payload.get("hole_diameter_mm") or _hole_diameter(message, 5.0))
         rib_thickness = float(payload.get("rib_thickness_mm") or max(3.0, thickness))
-        fillet_radius = float(payload.get("fillet_radius_mm") or min(2.0, max(0.5, thickness * 0.25)))
+        fillet_radius = _fillet_radius(payload, min(2.0, max(0.5, thickness * 0.25)))
         warnings: list[str] = []
         if thickness < 3.0 or rib_thickness < 3.0:
             warnings.append("Bracket thickness is below the 3mm CNC default; confirm manufacturing mode before executing.")
@@ -886,7 +886,7 @@ def plan_build123d_skill(payload: dict[str, Any]) -> dict[str, Any]:
         min_margin = hole_diameter
         margin_x = float(payload.get("edge_margin_x_mm") or max(min_margin, round(length * 0.18, 1)))
         margin_y = float(payload.get("edge_margin_y_mm") or max(min_margin, round(width * 0.18, 1)))
-        fillet_radius = float(payload.get("fillet_radius_mm") or min(2.0, max(0.5, thickness * 0.25)))
+        fillet_radius = _fillet_radius(payload, min(2.0, max(0.5, thickness * 0.25)))
 
         warnings: list[str] = []
         if thickness < 3.0:
@@ -1109,7 +1109,7 @@ def plan_build123d_skill(payload: dict[str, Any]) -> dict[str, Any]:
     bolt_circle = float(payload.get("bolt_circle_diameter_mm") or round(outer_diameter * 0.75, 1))
     bolt_hole_diameter = float(payload.get("bolt_hole_diameter_mm") or 4.0)
     bolt_hole_count = int(payload.get("bolt_hole_count") or _bolt_hole_count(message))
-    fillet_radius = float(payload.get("fillet_radius_mm") or min(1.5, max(0.5, thickness * 0.18)))
+    fillet_radius = _fillet_radius(payload, min(1.5, max(0.5, thickness * 0.18)))
 
     edge_margin = (outer_diameter - bolt_circle) / 2
     min_edge_margin = bolt_hole_diameter

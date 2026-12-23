@@ -1861,6 +1861,51 @@ def test_diff_topology_detects_internal_feature_change() -> None:
     assert diff["internal_feature_parts"] == ["motor_face"]
 
 
+def test_diff_topology_relocated_hole_pattern() -> None:
+    from app.cad_generation import _diff_topology
+
+    def flange(radius: float) -> dict:
+        solid = _solid("flange", [-40, -40, -5, 40, 40, 5], 45427.4298, 13358.052)
+        faces = [
+            {"type": "face", "body_id": "flange", "surface_type": "cylinder",
+             "bounding_box": [x - 3, -3, -5, x + 3, 3, 5]}
+            for x in (-radius, radius)
+        ]
+        return {"entities": [solid, *faces]}
+
+    diff = _diff_topology(flange(27), flange(29), expected_parts={"flange"})
+    assert diff["verdict"] == "clean"
+    assert diff["internal_feature_parts"] == ["flange"]
+    assert diff["changed"][0]["internal_feature_change"] is True
+    assert diff["changed"][0]["volume_delta_pct"] == diff["changed"][0]["area_delta_pct"] == 0
+
+
+def test_diff_topology_planar_pocket_positions() -> None:
+    from app.cad_generation import _diff_topology
+
+    def plate(body_id: str, pockets: list[tuple[float, float]]) -> dict:
+        solid = _solid("plate", [0, 0, 0, 40, 40, 5], 7900, 4120)
+        solid["id"] = body_id
+        faces = [
+            {"type": "face", "id": f"{body_id}_{i}", "body_id": body_id,
+             "surface_type": "plane", "bounding_box": [x, y, 3, x + 5, y + 5, 3]}
+            for i, (x, y) in enumerate(pockets)
+        ]
+        return {"entities": [*faces, solid, _solid("base", [0, 0, -5, 40, 40, 0], 8000, 4000)]}
+
+    before = plate("a", [(5, 5), (25, 25)])
+    # Same per-axis coordinates but different pairs.
+    moved = plate("b", [(5, 25), (25, 5)])
+    diff = _diff_topology(before, moved, expected_parts={"base"})
+    assert diff["verdict"] == "collateral_change"
+    assert diff["collateral_parts"] == ["plate"]
+    assert diff["unchanged_count"] == 1
+
+    noisy = plate("b", [(25.01, 25), (4.99, 5)])
+    assert _diff_topology(before, noisy)["verdict"] == "identical"
+    assert _diff_topology(before, plate("b", []))["verdict"] == "identical"
+
+
 def test_diff_topology_volume_jitter_below_threshold_is_identical() -> None:
     """Sub-threshold volume/area jitter with an unchanged bbox stays 'identical'
     so floating-point noise doesn't read as a real edit."""

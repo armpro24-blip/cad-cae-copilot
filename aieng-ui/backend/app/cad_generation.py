@@ -3766,14 +3766,17 @@ def _finish_execute_build123d_response(
 # one thing. Compare before/after topology by named part so collateral changes
 # are visible instead of silently shipping.
 def _solids_by_name(topology_map: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Map each named solid to its geometric signals (bbox + optional volume /
-    area). Unnamed solids fall back to id so they still participate in the diff.
+    """Collect per-part signals, falling back to solid ID for unnamed solids."""
+    face_boxes: dict[str, list[tuple[float, ...]]] = {}
+    for face in (topology_map or {}).get("entities", []):
+        if face.get("type") != "face" or not face.get("body_id"):
+            continue
+        box = face.get("bounding_box")
+        if isinstance(box, list) and len(box) == 6 and all(
+            isinstance(v, (int, float)) and math.isfinite(v) for v in box
+        ):
+            face_boxes.setdefault(face["body_id"], []).append(tuple(box))
 
-    Returns ``{name: {"bbox": [...6], "volume": float|None, "area": float|None}}``.
-    Volume/area are present only when the topology builder recorded them (real
-    build123d geometry); older/bbox-only maps leave them ``None`` and the diff
-    falls back to bounding-box comparison alone. Callers that only need the part
-    names still work — dict iteration / ``in`` / ``sorted`` operate on the keys."""
     out: dict[str, dict[str, Any]] = {}
     for e in (topology_map or {}).get("entities", []):
         if e.get("type") != "solid":
@@ -3787,10 +3790,31 @@ def _solids_by_name(topology_map: dict[str, Any]) -> dict[str, dict[str, Any]]:
             area = e.get("area")
             out[str(key)] = {
                 "bbox": bb,
+                "face_boxes": face_boxes.get(e.get("id"), []),
                 "volume": float(vol) if isinstance(vol, (int, float)) else None,
                 "area": float(area) if isinstance(area, (int, float)) else None,
             }
     return out
+
+
+def _face_layout_changed(
+    before: list[tuple[float, ...]], after: list[tuple[float, ...]], eps_mm: float
+) -> bool:
+    # Missing or differently split faces alone aren't evidence of relocation.
+    if not before or len(before) != len(after):
+        return False
+
+    # Compare both ways without relying on face IDs or sorting nearly tied
+    # coordinates. Exact matches need no tolerance search on stable rebuilds.
+    a, b = set(before), set(after)
+    for source, target in ((a, b), (b, a)):
+        for box in source - target:
+            if not any(
+                all(abs(x - y) <= eps_mm for x, y in zip(box, candidate))
+                for candidate in target
+            ):
+                return True
+    return False
 
 
 def _diff_topology(
@@ -3806,12 +3830,9 @@ def _diff_topology(
     surface-area relative deltas, and whether it changed. Parts present only
     before/after are listed as removed/added.
 
-    Two change signals are combined: a **bounding-box** signal (size/center
-    moved beyond ``eps_mm``) and an **internal-feature** signal (volume or
-    surface area moved beyond ``rel_eps_pct`` percent while the bbox did not —
-    e.g. a bore/hole radius or a pocket depth change). The internal signal is
-    only available when the topology map carries per-solid ``volume`` / ``area``
-    (real build123d geometry); bbox-only maps fall back to the bbox signal alone.
+    In addition to bbox size/center changes beyond ``eps_mm``, check volume
+    and area changes beyond ``rel_eps_pct`` and face relocations beyond
+    ``eps_mm`` where available. Moving holes can preserve all solid metrics.
 
     ``expected_parts`` is the set of part names the caller intended to affect
     (e.g. the edited feature's part, or all parts for a global constant). Any
@@ -3854,6 +3875,9 @@ def _diff_topology(
         internal_change = bool(
             (vol_delta_pct is not None and vol_delta_pct > rel_eps_pct)
             or (area_delta_pct is not None and area_delta_pct > rel_eps_pct)
+            or (bbox_change <= eps_mm and _face_layout_changed(
+                rec_a["face_boxes"], rec_b["face_boxes"], eps_mm
+            ))
         )
 
         if bbox_change <= eps_mm and not internal_change:
@@ -3869,9 +3893,6 @@ def _diff_topology(
             rec["volume_delta_pct"] = _r(vol_delta_pct)
         if area_delta_pct is not None:
             rec["area_delta_pct"] = _r(area_delta_pct)
-        # An edit that changed the solid's volume/area without moving its
-        # bounding box is an internal feature (bore/hole/pocket) — flag it so a
-        # bbox-only reader doesn't mistake it for "no change".
         if bbox_change <= eps_mm and internal_change:
             rec["internal_feature_change"] = True
             internal_only.append(name)
@@ -3888,7 +3909,7 @@ def _diff_topology(
     if not changed and not added and not removed:
         verdict = "identical"
         headline = (
-            "No change detected in any part's bounding box, position, volume, or "
+            "No change detected in any part's bounding box, position, face layout, volume, or "
             "surface area. If you intended an edit, re-check the constant name and "
             "value (a no-op value, or a change to a constant the geometry doesn't "
             "use, reads as identical)."
@@ -3915,7 +3936,7 @@ def _diff_topology(
         if internal_only:
             headline += (
                 f" {len(internal_only)} via an internal feature "
-                f"(volume/area changed, bounding box did not): "
+                f"(bounding box unchanged): "
                 f"{', '.join(internal_only)}."
             )
 
