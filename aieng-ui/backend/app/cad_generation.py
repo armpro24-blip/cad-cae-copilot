@@ -10445,16 +10445,37 @@ def remove_build123d_part(
     )
 
 
+_TRANSLATE_PART = """
+
+# --- aieng replace_part: translate in world coordinates ---
+_aieng_root = result.part if hasattr(result, 'part') else result
+_aieng_children = list(_aieng_root.children)
+if _aieng_children and _aieng_root.location != Location():
+    raise ValueError("Cannot translate a child of a transformed compound")
+_aieng_matches = [p for p in (_aieng_children or [_aieng_root]) if p.label == {label!r}]
+if len(_aieng_matches) != 1 or _aieng_matches[0].children:
+    raise ValueError("Translation requires one top-level leaf part with the requested label")
+_aieng_target = _aieng_matches[0]
+_aieng_target.location = Location({delta!r}) * _aieng_target.location
+if _aieng_children:
+    # Refresh the compound's wrapped geometry after changing the child placement.
+    _aieng_root.children = _aieng_children
+result = _aieng_root
+"""
+
+
 def replace_build123d_part(
     settings: Any,
     project_id: str,
     label: str,
-    code: str,
+    code: str | None = None,
     timeout: int = 120,
     response_detail: str = "full",
     thumbnail: bool | None = None,
+    *,
+    translation_mm: list[float] | None = None,
 ) -> dict[str, Any]:
-    """Replace a named part by its ``.label`` with caller-supplied build123d code.
+    """Translate a named part by a world XYZ delta or replace it with build123d code.
 
     The replacement ``code`` must reassign ``result`` to the new part and set its
     ``.label`` (normally back to the same name). The old part is dropped and the
@@ -10462,19 +10483,26 @@ def replace_build123d_part(
     show ``clean`` (only ``label`` changed) when the swap is well-scoped.
     """
     label = str(label or "").strip()
-    code = _coerce_code(str(code or ""))
     if not label:
         return {"status": "error", "code": "missing_label", "message": "label is required"}
-    if not code:
-        return {"status": "error", "code": "missing_code", "message": "code (replacement build123d) is required"}
-    if not re.search(r"\bresult\s*=", code):
+    if translation_mm is not None:
+        if (code is not None or not isinstance(translation_mm, list) or len(translation_mm) != 3
+                or not all(type(v) in (int, float) and abs(v) <= sys.float_info.max for v in translation_mm)):
+            return {"status": "error", "code": "invalid_translation",
+                    "message": "Supply three finite numbers in translation_mm and omit code."}
+        edit = _TRANSLATE_PART.format(label=label, delta=tuple(map(float, translation_mm)))
+    elif not (code := _coerce_code(str(code or ""))):
+        return {"status": "error", "code": "missing_code", "message": "Supply code or translation_mm."}
+    elif not re.search(r"\bresult\s*=", code):
         return {
             "status": "error",
             "code": "contract_violation",
             "message": "Replacement code must assign the new part to `result` (and set result.label).",
         }
-    if _EXPORT_CALL_RE.search(code):
+    elif _EXPORT_CALL_RE.search(code):
         return {"status": "error", "code": "contract_violation", "message": "Replacement code must not include export calls."}
+    else:
+        edit = _REPLACE_PART_HEAD.format(label=label) + code + _REPLACE_PART_TAIL
 
     state = _read_source_and_state(settings, project_id)
     if isinstance(state, dict):
@@ -10489,12 +10517,13 @@ def replace_build123d_part(
             "available_parts": sorted(_solids_by_name(before_topo)),
         }
 
-    new_source = (
-        source
-        + _REPLACE_PART_HEAD.format(label=label)
-        + code
-        + _REPLACE_PART_TAIL
-    )
+    if translation_mm is not None:
+        matches = [e for e in before_topo.get("entities", [])
+                   if e.get("type") == "solid" and e.get("name") == label]
+        if len(matches) != 1 or matches[0].get("assembly"):
+            return {"status": "error", "code": "invalid_translation",
+                    "message": "Translation requires a unique named part, not an assembly."}
+    new_source = source + edit
     # Both the old and new part carry `label`, so the diff's expected set is {label}.
     return _rebuild_after_part_edit(
         settings, project_id, project, pkg_path, new_source, before_topo,
