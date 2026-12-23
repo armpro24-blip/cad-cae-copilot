@@ -110,8 +110,11 @@ def deck(g, force, h, contact):
 
 
 def solve(g, force, h, contact):
-    start = perf_counter()
-    source, elements = deck(g, force, h, contact)
+    return solve_deck(force, contact, perf_counter(), deck(g, force, h, contact))
+
+
+def solve_deck(force, contact, start, model):
+    source, elements = model
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp) / "fit"
         job.with_suffix(".inp").write_text(source, encoding="ascii")
