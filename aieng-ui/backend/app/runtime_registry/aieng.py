@@ -735,6 +735,15 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             write_error: str | None = None
         except OSError as exc:
             written, write_error = None, f"{type(exc).__name__}: {exc}"
+        pdf_path = pdf_error = None
+        if inp.get("format") == "pdf" and written:
+            from ..html_pdf import PdfUnavailable, html_to_pdf
+
+            try:
+                report_file.with_suffix(".pdf").write_bytes(html_to_pdf(html_text))
+                pdf_path = str(report_file.with_suffix(".pdf"))
+            except (PdfUnavailable, OSError) as exc:
+                pdf_error = str(exc)
         include_html = bool(inp.get("include_html") or inp.get("includeHtml")) or written is None
         analysis = result.get("analysis") if isinstance(result.get("analysis"), dict) else {}
         margin = analysis.get("margin") if isinstance(analysis.get("margin"), dict) else None
@@ -744,8 +753,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "tool": "report.generate",
             "status": "completed",
             "project_id": project_id,
-            "format": "html",
+            "format": "pdf" if pdf_path else "html",
             "report_path": written,
+            **({"pdf_path": pdf_path} if pdf_path else {}),
             "report_relpath": f"reports/{report_file.name}" if written else None,
             "html_bytes": len(html_text.encode("utf-8")),
             "summary": {
@@ -777,6 +787,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "stress_figure_embedded": bool(result.get("report", {}).get("stress_figure")),
             "warnings": result.get("report", {}).get("warnings") or [],
         }
+        if pdf_error:
+            response["warnings"] = [f"No PDF was written. {pdf_error}", *response["warnings"]]
         if write_error:
             response["warnings"] = [
                 f"The report could not be written to the project folder ({write_error}); "
@@ -1441,7 +1453,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Assemble a self-contained HTML engineering report from existing project "
             "evidence (claim tier, setup, mesh, convergence, peaks, margin, BOM, "
             "computed metrics, before/after, limitations), write it to the project's "
-            "reports/ folder and return its path plus a summary; pass include_html=true "
+            "reports/ folder and return its path plus a summary; format=pdf also writes a "
+            "PDF; pass include_html=true "
             "to also get the HTML inline. Runs no CAD, mesh, solver or post-processing "
             "and never writes into the .aieng package."
         ),

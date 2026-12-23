@@ -897,6 +897,24 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "aieng.validate": _project_id_schema(),
     "aieng.write_completeness_report": _project_id_schema(),
+    "cad.generate_drawing": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {
+            "project_id": {"type": "string"},
+            "title": {"type": "string", "description": "Default: the project name."},
+            "drawing_number": {"type": "string"},
+            "drawn_by": {"type": "string"},
+            "general_tolerance": {"type": "string", "description": "As the user states it, e.g. ISO 2768-mK."},
+            "material": {"type": "string", "description": "Default: the material recorded in the project."},
+            "sheet": {"type": "string", "enum": ["A4", "A3", "A2", "A1"], "description": "Default A3."},
+            "projection": {
+                "type": "string",
+                "enum": ["first_angle", "third_angle"],
+                "description": "Default first_angle (ISO, Europe and China). third_angle for the US and Japan.",
+            },
+        },
+    },
     "report.generate": {
         "type": "object",
         "required": ["project_id"],
@@ -904,8 +922,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "format": {
                 "type": "string",
-                "enum": ["html"],
-                "description": "Report format. Currently only self-contained HTML is supported.",
+                "enum": ["html", "pdf"],
+                "description": (
+                    "html (default) or pdf. pdf writes the PDF beside the HTML, printed by the "
+                    "Chrome, Edge or Chromium on this machine."
+                ),
             },
             "include_html": {
                 "type": "boolean",

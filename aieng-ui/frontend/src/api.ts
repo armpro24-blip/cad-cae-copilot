@@ -57,6 +57,8 @@ export type RecentActivityResponse = {
   latest_ts?: number | null;
 };
 
+export type ProjectFile = "drawing.pdf" | "drawing.dxf" | "report.pdf";
+
 async function request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const timeoutMs = init?.timeoutMs ?? 30000;
   const timeoutController = new AbortController();
@@ -346,6 +348,15 @@ export const api = {
     if (!response.ok) {
       const text = await response.text();
       throw new Error(text || `HTTP ${response.status}`);
+    }
+    return response.blob();
+  },
+  /** Made from the current model on request; the server's own words say why when it cannot be. */
+  projectFile: async (projectId: string, file: ProjectFile) => {
+    const response = await fetch(`${API}/api/projects/${encodeURIComponent(projectId)}/${file}`);
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { detail?: string } | null;
+      throw new Error(body?.detail || `HTTP ${response.status}`);
     }
     return response.blob();
   },

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, FileText, PanelLeft, PanelRight, Settings } from "lucide-react";
+import { FileText, PanelLeft, PanelRight, Settings } from "lucide-react";
 
 import { api } from "../api";
 import { NoticeCenter } from "../components/common";
@@ -9,6 +9,7 @@ import { PointerProvider } from "../components/PointerText";
 import { GlobalSettingsDrawer } from "../components/settings/GlobalSettingsDrawer";
 import { RuntimeSettingsDrawer } from "../components/settings/RuntimeSettingsDrawer";
 import { ViewerPane } from "../components/ViewerPane";
+import { ExportMenu } from "../components/workbench/ExportMenu";
 import { Inspector } from "../components/workbench/Inspector";
 import { ModelBrowser } from "../components/workbench/ModelBrowser";
 import { ProjectSwitcher } from "../components/workbench/ProjectSwitcher";
@@ -150,16 +151,13 @@ export function AppChrome({ app }: AppChromeProps) {
                     <FileText aria-hidden />
                     <span>Report</span>
                   </button>
-                  <button
-                    type="button"
-                    className="wb-icon-button"
-                    disabled={reviewPacketExporting}
-                    aria-label="Export evidence packet"
-                    title="Evidence packet — the traceability files behind the report"
-                    onClick={() => void exportReviewSupportPacket()}
-                  >
-                    <Download aria-hidden />
-                  </button>
+                  <ExportMenu
+                    key={app.selectedId}
+                    projectId={app.selectedId}
+                    packetBusy={reviewPacketExporting}
+                    onEvidencePacket={() => void exportReviewSupportPacket()}
+                    setNotice={app.setNotice}
+                  />
                 </>
               )}
               <button

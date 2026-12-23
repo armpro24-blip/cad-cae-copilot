@@ -209,6 +209,41 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
             },
         )
 
+    @app.get("/api/projects/{project_id}/report.pdf")
+    def get_project_engineering_report_pdf(project_id: str) -> Any:
+        """The same report as a PDF."""
+        from fastapi import HTTPException, Response
+
+        from .. import engineering_report
+        from ..html_pdf import PdfUnavailable, html_to_pdf
+
+        result = engineering_report.generate_engineering_report(active_settings, project_id)
+        try:
+            content = html_to_pdf(result["html"])
+        except PdfUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return Response(content, media_type="application/pdf", headers={
+            "Content-Disposition": f'inline; filename="engineering-report-{project_id}.pdf"'})
+
+    @app.get("/api/projects/{project_id}/drawing.{kind}")
+    def get_project_drawing(project_id: str, kind: str) -> Any:
+        """The drawing of the geometry as it is now, as pdf or dxf."""
+        from fastapi import HTTPException
+        from fastapi.responses import FileResponse
+
+        from .. import drawings
+
+        if kind not in ("pdf", "dxf"):
+            raise HTTPException(status_code=404, detail="A drawing is available as pdf or dxf.")
+        try:
+            made = drawings.current(active_settings, project_id)
+        except drawings.DrawingError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return FileResponse(
+            made[f"{kind}_path"], filename=f"drawing-{project_id}.{kind}",
+            media_type="application/pdf" if kind == "pdf" else "image/vnd.dxf",
+            content_disposition_type="inline" if kind == "pdf" else "attachment")
+
     @app.post("/api/projects/{project_id}/review-support-packet/export")
     def post_review_support_packet_export(
         project_id: str, payload: Any = Body(default=None)

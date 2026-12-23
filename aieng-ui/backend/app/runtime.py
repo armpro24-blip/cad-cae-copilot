@@ -258,6 +258,24 @@ _HTTP_ERROR_CODES = {
 }
 
 
+#: Called with the project id after a tool that writes; its result, if any, is added to the output.
+_AFTER_WRITE: Callable[[str], dict[str, Any] | None] | None = None
+
+
+def set_after_write(hook: Callable[[str], dict[str, Any] | None] | None) -> None:
+    global _AFTER_WRITE
+    _AFTER_WRITE = hook
+
+
+def _followed(meta: dict[str, Any], inp: dict[str, Any], output: Any) -> Any:
+    project_id = inp.get("project_id")
+    if _AFTER_WRITE and not meta["read_only"] and project_id and isinstance(output, dict) and "drawing" not in output:
+        followed = _AFTER_WRITE(str(project_id))
+        if followed:
+            output["drawing"] = followed
+    return output
+
+
 def invoke_tool(
     name: str,
     inp: dict[str, Any],
@@ -280,7 +298,7 @@ def invoke_tool(
         raise KeyError(f"tool not registered: {name}")
     handler: ToolHandler = meta["handler"]
     try:
-        return handler(inp or {}, ctx or {})
+        return _followed(meta, inp or {}, handler(inp or {}, ctx or {}))
     except HTTPException as exc:
         # A reported error, not a crash: the handler chose to raise it (almost
         # always `get_project` on an id that does not exist). Measured, 14 of 27
@@ -814,7 +832,8 @@ def _execute_steps(
 
         _emit(run, "tool_started", {"tool": tool_name})
         try:
-            output = tool_def["handler"](step_input, {"project_id": run.project_id})
+            output = _followed(tool_def, {"project_id": run.project_id, **step_input},
+                               tool_def["handler"](step_input, {"project_id": run.project_id}))
             # Hoist artifacts out of the output dict into ToolResult.artifacts
             artifacts: list[dict[str, Any]] = []
             if isinstance(output, dict):

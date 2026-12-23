@@ -315,6 +315,8 @@ What that buys you:
 - **Inspect and correct** — geometry reports, deterministic critiques, named
   parts, and stable `@face:*` pointers support precise verification and
   follow-up edits.
+- **Workshop drawings** — three views, dimensions, hole callouts and a title
+  block as PDF and DXF, redrawn when the model changes.
 - **Reproducible engineering packages** — `.aieng` packages preserve geometry,
   generated source, analysis state, artifacts, metadata, and provenance, so a
   result is reviewable instead of opaque.

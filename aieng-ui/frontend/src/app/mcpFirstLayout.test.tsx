@@ -7,6 +7,7 @@ import { useEffect, type ReactNode } from "react";
 import { useApprovalState } from "./useApprovalState";
 
 import { api } from "../api";
+import { ExportMenu } from "../components/workbench/ExportMenu";
 import { AppChrome } from "./AppChrome";
 
 // Source-level assertions for MCP-first architecture constraints
@@ -290,6 +291,7 @@ test("topbar packet button exports a review support packet", async () => {
     refreshGeometry,
   })} />);
 
+  fireEvent.click(container.querySelector('button[title="Export files"]')!);
   const button = container.querySelector('button[title^="Evidence packet"]') as HTMLButtonElement | null;
   expect(button).not.toBeNull();
   expect(button?.disabled).toBe(false);
@@ -303,6 +305,18 @@ test("topbar packet button exports a review support packet", async () => {
     title: "Review packet exported",
   }));
   expect(refreshGeometry).toHaveBeenCalled();
+});
+
+test("a drawing that cannot be made says why", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+    JSON.stringify({ detail: "The project has no STEP geometry to draw." }), { status: 422 }));
+  const setNotice = vi.fn();
+  const { getByText } = render(<ExportMenu projectId="p 1" packetBusy={false} onEvidencePacket={() => {}} setNotice={setNotice} />);
+  fireEvent.click(getByText("Export"));
+  fireEvent.click(getByText("Drawing (PDF)"));
+  await waitFor(() => expect(setNotice).toHaveBeenCalledWith(expect.objectContaining({
+    tone: "error", detail: "The project has no STEP geometry to draw." })));
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/projects/p%201/drawing.pdf"));
 });
 
 beforeEach(() => {

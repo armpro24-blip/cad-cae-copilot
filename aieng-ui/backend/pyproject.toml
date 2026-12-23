@@ -82,6 +82,7 @@ cad = [
   # their picture (measured on the uvx install, #579).
   "gmsh>=4.13,<5",
   "matplotlib>=3.8",
+  "ezdxf>=1.1,<2",
   "Pillow>=10",
 ]
 llm = [
@@ -96,6 +97,7 @@ full = [
   # The analysis deps, as in [cad].
   "gmsh>=4.13,<5",
   "matplotlib>=3.8",
+  "ezdxf>=1.1,<2",
   "Pillow>=10",
   "anthropic>=0.72.0",
   "openai>=2.0.0",

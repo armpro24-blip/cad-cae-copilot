@@ -1,0 +1,147 @@
+"""Workshop drawing and PDF report, through the tools and routes their callers use."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import html_pdf, runtime
+from app.config import Settings
+from app.main import create_app
+
+pytest.importorskip("build123d")
+ezdxf = pytest.importorskip("ezdxf")
+
+BRACKET = """
+from build123d import *
+WIDTH = 120.0
+HOLE_D = 9.0
+with BuildPart() as p:
+    Box(WIDTH, 80, 10, align=(Align.MIN,) * 3)
+    with Locations((0, 0, 10)):
+        Box(10, 80, 60, align=(Align.MIN,) * 3)
+    with Locations((35, 15, 10), (35, 65, 10), (105, 15, 10), (105, 65, 10)):
+        CounterBoreHole(HOLE_D / 2, 7.5, 4)
+    with Locations((70, 40, 10)):
+        Hole(6, depth=6)
+    fillet(p.edges().filter_by(Axis.Z).group_by(Axis.X)[-1], 8)
+result = p.part
+result.label = "bracket"
+"""
+
+
+@pytest.fixture
+def workbench(tmp_path: Path):
+    settings = Settings(
+        platform_root=tmp_path / "platform", workspace_root=tmp_path, data_root=tmp_path / "data",
+        aieng_root=Path(__file__).resolve().parents[3] / "aieng", sample_step=tmp_path / "sample.step")
+    yield TestClient(create_app(settings))
+    runtime.set_after_write(None)
+
+
+def _project(code: str | None = BRACKET, name: str = "支架 A") -> str:
+    project_id = runtime.invoke_tool("aieng.create_project", {"name": name})["id"]
+    if code:
+        built = runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": code})
+        assert built["status"] != "error", built
+    return project_id
+
+
+def _sheet(path: str) -> tuple[list[float], list[str]]:
+    """What a CAD program reads from the DXF: true dimension values and texts."""
+    space = ezdxf.readfile(path).modelspace()
+    return (sorted(round(d.get_measurement(), 2) for d in space.query("DIMENSION")),
+            [t.dxf.text for t in space.query("TEXT")])
+
+
+def test_drawing_states_the_part_and_follows_an_edit(workbench) -> None:
+    project_id = _project()
+    made = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "drawing_number": "B-001", "general_tolerance": "ISO 2768-mK"})["drawing"]
+
+    sizes, texts = _sheet(made["dxf_path"])
+    # Overall 120 x 80 x 70, both 10 mm walls, hole centres from the datum corner.
+    assert sizes == [10, 10, 15, 35, 40, 65, 70, 70, 80, 105, 120]
+    assert "4x %%c9 THRU, CBORE %%c15 x 4 DEEP" in texts
+    assert "%%c12 x 6 DEEP" in texts
+    assert "2x R8" in texts
+    assert {"支架 A", "B-001", "ISO 2768-mK", made["scale"]} <= set(texts)
+    assert made["not_dimensioned"] == []
+    # An A3 page at exactly its size, so 100 % printing is to scale.
+    box = re.search(rb"/MediaBox \[ 0 0 ([\d.]+) ([\d.]+) \]", Path(made["pdf_path"]).read_bytes())
+    assert [float(v) / 72 * 25.4 for v in box.groups()] == pytest.approx([420, 297], abs=0.1)
+
+    parameters = runtime.invoke_tool("cad.list_editable_parameters", {"project_id": project_id})["parameters"]
+    width = next(p for p in parameters if p["cad_parameter_name"] == "WIDTH")
+    edited = runtime.invoke_tool("cad.edit_parameter", {
+        "project_id": project_id, "featureId": width["featureId"], "parameterName": width["parameterName"],
+        "newValue": 150, "confirmScopeRisk": True})
+    assert edited["drawing"]["status"] == "updated", edited.get("message")
+    sizes, texts = _sheet(made["dxf_path"])
+    assert 150 in sizes and 120 not in sizes
+    assert "B-001" in texts
+
+    # Reading does not count as a change.
+    assert "drawing" not in runtime.invoke_tool("cad.get_source", {"project_id": project_id})
+
+
+def test_what_cannot_be_dimensioned_is_said_on_the_sheet(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+with BuildPart() as p:
+    Box(60, 40, 20)
+    chamfer(p.edges().filter_by(Axis.Y).group_by(Axis.Z)[-1][0], 5)
+    with Locations((0, 0, 10)):
+        Sphere(6)
+result = p.part
+""", "plate")
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "projection": "third_angle"})
+    listed = made["drawing"]["not_dimensioned"]
+    assert [line.split(" ", 1)[0] for line in listed] == ["1", "1"]
+    assert "slanted" in listed[0] and "spherical" in listed[1]
+    texts = _sheet(made["drawing"]["dxf_path"])[1]
+    assert set(listed) <= set(texts) and "Third angle" in texts
+
+
+def test_a_failed_update_leaves_the_edit_and_says_the_drawing_is_old(workbench, monkeypatch, tmp_path) -> None:
+    from app import drawings
+
+    project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
+    runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})
+    monkeypatch.setattr(drawings, "_TIMEOUT_S", 0.01)
+    changed = runtime.invoke_tool("cad.execute_build123d", {
+        "project_id": project_id, "code": "from build123d import *\nresult = Box(10, 20, 40)"})
+    assert changed["status"] != "error"
+    assert changed["drawing"]["status"] == "out_of_date"
+
+    # The next request must not hand out the old sheet.
+    assert workbench.get(f"/api/projects/{project_id}/drawing.dxf").status_code == 422
+    monkeypatch.setattr(drawings, "_TIMEOUT_S", 180)
+    response = workbench.get(f"/api/projects/{project_id}/drawing.dxf")
+    assert response.status_code == 200
+    copy = tmp_path / "copy.dxf"
+    copy.write_bytes(response.content)
+    assert _sheet(str(copy))[0] == [10, 20, 40]
+
+
+def test_no_geometry_is_refused(workbench) -> None:
+    project_id = _project(None)
+    assert runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["code"] == "drawing_failed"
+    assert workbench.get(f"/api/projects/{project_id}/drawing.pdf").status_code == 422
+    assert workbench.get(f"/api/projects/{project_id}/drawing.exe").status_code == 404
+
+
+def test_report_pdf(workbench, monkeypatch) -> None:
+    project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
+    if html_pdf.find_browser():
+        report = runtime.invoke_tool("report.generate", {"project_id": project_id, "format": "pdf"})
+        assert report["format"] == "pdf", report["warnings"]
+        assert Path(report["pdf_path"]).read_bytes().startswith(b"%PDF")
+
+    monkeypatch.setattr(html_pdf, "find_browser", lambda: None)
+    report = runtime.invoke_tool("report.generate", {"project_id": project_id, "format": "pdf"})
+    assert report["format"] == "html" and Path(report["report_path"]).exists()
+    assert "Chrome" in report["warnings"][0]
+    assert workbench.get(f"/api/projects/{project_id}/report.pdf").status_code == 503

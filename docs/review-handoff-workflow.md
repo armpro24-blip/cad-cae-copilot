@@ -10,7 +10,7 @@ enough evidence context to continue review safely.
 Hand off two things when possible:
 
 1. The project `.aieng` package.
-2. The review support packet. "Export evidence packet" in the Workbench header
+2. The review support packet. "Evidence packet" under "Export" in the Workbench header
    writes it into the package under `reports/review_support/`.
 
 The `.aieng` package is the source of package evidence. The review packet is a
@@ -19,7 +19,7 @@ unsupported evidence visible.
 
 ## Export
 
-"Export evidence packet" in the Workbench header uses these read-only /
+"Evidence packet" under "Export" in the Workbench header uses these read-only /
 report-export endpoints of the running backend:
 
 ```text
