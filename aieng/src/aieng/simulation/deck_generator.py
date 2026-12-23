@@ -61,6 +61,13 @@ import yaml
 from aieng import FORMAT_VERSION
 from aieng.cae_setup_view import DEFAULT_POISSON_RATIO
 from aieng.simulation.cae_mapping_writer import mapping_target_id
+from aieng.simulation.support_constraints import constraint_lines
+from aieng.simulation.surface_loads import (
+    BODY_AND_RESULTANT_LOADS,
+    WHOLE_PART,
+    bearing_forces,
+    resultant_forces,
+)
 
 SOLVER_INPUT_PATH_TEMPLATE = "simulation/runs/{run_id}/solver_input.inp"
 
@@ -381,6 +388,7 @@ def generate_solver_input_package(
         "restraint_dofs": {
             str(bc.get("id")): [int(bc.get("dof_start") or 1), int(bc.get("dof_end") or 3)]
             for bc in bcs
+            if bc.get("dof_start") != 0  # held along a slanted direction, no whole DOF
         },
         "element_size_mm": element_size_mm,
         "generated_at_utc": datetime.now(timezone.utc)
@@ -514,6 +522,7 @@ def _resolve_boundary_conditions(
                         "dof_start": bc.get("dof_start", _bc_dof_start(bc.get("type", "fixed"))),
                         "dof_end": bc.get("dof_end", 3),
                         "value": bc.get("value", 0.0),
+                        **{k: bc[k] for k in ("type", "surface") if "surface" in bc},
                     }
                 )
             if mapped_bcs:
@@ -542,7 +551,8 @@ def _resolve_loads(
                 if not isinstance(load, dict):
                     continue
                 target_feature = load.get("target_feature")
-                nset = _feature_to_nset(target_feature, cae_mapping)
+                nset = (WHOLE_PART if target_feature == WHOLE_PART
+                        else _feature_to_nset(target_feature, cae_mapping))
                 if nset is None:
                     warnings.append(
                         f"Load '{load.get('id', 'unknown')}' target_feature '{target_feature}' "
@@ -553,6 +563,9 @@ def _resolve_loads(
                     mapped_loads.append({**_pressure_entry(load), "target": nset})
                     continue
                 _refuse_unsupported_loads([load])
+                if load.get("type") in BODY_AND_RESULTANT_LOADS:
+                    mapped_loads.append({**_resultant_entry(load), "target": nset})
+                    continue
                 direction = load.get("direction", [0, -1, 0])
                 value = float(load.get("value_n", 0.0) or 0.0)
                 components = _load_components(direction, value)
@@ -637,6 +650,9 @@ def _normalize_parsed_loads(loads: list[Any]) -> list[dict[str, Any]]:
             out.append(_pressure_entry(load))
             continue
         _refuse_unsupported_loads([load])
+        if load.get("type") in BODY_AND_RESULTANT_LOADS:
+            out.append(_resultant_entry(load))
+            continue
         if "dof" in load:
             out.append(load)
             continue
@@ -665,7 +681,47 @@ def _normalize_parsed_loads(loads: list[Any]) -> list[dict[str, Any]]:
 
 
 #: A load with no type is a force; a heat flux is a load on DOF 11.
-_LOAD_TYPES = ("force", "pressure", "heat_flux")
+_LOAD_TYPES = ("force", "pressure", "heat_flux", *BODY_AND_RESULTANT_LOADS)
+
+
+def _resultant_entry(load: dict[str, Any]) -> dict[str, Any]:
+    """A gravity, torque, remote-force or bearing load in the emitter's shape.
+
+    ``vector`` is the acceleration (mm/s²), moment (N·mm) or force (N). Entries
+    sharing ``group`` are the faces of ONE load, so each states the whole of it.
+    """
+    kind = load["type"]
+    field, scale = {
+        "gravity": ("acceleration_mm_s2", 1.0),
+        "torque": ("torque_n_m", 1000.0),
+    }.get(kind, ("total_force_n", 1.0))
+    name = load.get("id", "unknown")
+
+    def vector_of(key: str) -> list[float]:
+        try:
+            values = [float(c) for c in load[key]]
+        except (KeyError, TypeError, ValueError):
+            values = []
+        if len(values) != 3 or not all(map(math.isfinite, values)):
+            raise MissingSetupError(f"{kind} load '{name}' needs {key} as three numbers.")
+        return values
+
+    direction = vector_of("direction")
+    length = math.hypot(*direction)
+    try:
+        magnitude = float(load[field]) * scale
+    except (KeyError, TypeError, ValueError):
+        magnitude = 0.0
+    if not (math.isfinite(magnitude) and magnitude and length):
+        raise MissingSetupError(f"{kind} load '{name}' needs a nonzero {field} and direction.")
+    entry = {
+        "id": name, "target": load.get("target"), "kind": kind, "value": magnitude,
+        "vector": [magnitude * c / length for c in direction],
+        "group": load.get("load_group") or name,
+    }
+    if kind == "remote_force":
+        entry["point"] = vector_of("point_mm")
+    return entry
 
 
 def _refuse_unsupported_loads(loads: list[dict[str, Any]]) -> None:
@@ -848,6 +904,39 @@ def _distributed_lines(
     return out
 
 
+def _resultant_lines(loads: list[dict[str, Any]], surfaces: _LoadSurfaces) -> list[str]:
+    """``*CLOAD`` lines of torque, remote-force and bearing loads.
+
+    The faces of one load are taken together: a torque on a bolt pattern turns
+    the pattern, not each hole about itself.
+    """
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for load in loads:
+        groups.setdefault((load["kind"], load["group"]), []).append(load)
+    out: list[str] = []
+    for (kind, group), members in groups.items():
+        facets = list(dict.fromkeys(
+            f for member in members for f in surfaces.facets(str(member["target"]))
+        ))
+        load = members[0]
+        try:
+            if kind == "bearing":
+                forces = bearing_forces(facets, surfaces.nodes, load["vector"])
+            elif kind == "torque":
+                forces = resultant_forces(facets, surfaces.nodes, (0, 0, 0), load["vector"])
+            else:
+                forces = resultant_forces(
+                    facets, surfaces.nodes, load["vector"], (0, 0, 0), load["point"])
+        except ValueError as exc:
+            raise DeckGenerationError(f"{kind} load '{group}': {exc}") from exc
+        peak = max(abs(c) for force in forces.values() for c in force)
+        for node in sorted(forces):
+            out += [f"{node}, {dof}, {component:.8g}"
+                    for dof, component in enumerate(forces[node], start=1)
+                    if abs(component) > 1e-12 * peak]
+    return out
+
+
 def _pressure_lines(
     loads: list[dict[str, Any]], surfaces: _LoadSurfaces
 ) -> list[str]:
@@ -1005,16 +1094,33 @@ def _assemble_deck(
         lines.append("** WARNING: No material definitions available.")
 
     # ---- Boundary conditions ----
+    surfaces = _LoadSurfaces(source_deck_text or "")
     if boundary_conditions:
         lines.append("** --- Boundary conditions ---")
-        lines.append("*BOUNDARY")
-        for bc in boundary_conditions:
+        whole_dofs = [bc for bc in boundary_conditions if bc.get("dof_start") != 0]
+        if whole_dofs:
+            lines.append("*BOUNDARY")
+        for bc in whole_dofs:
             target = bc.get("target", "unknown")
             dof_start = bc.get("dof_start", 1)
             dof_end = bc.get("dof_end", 3)
             value = bc.get("value", 0.0)
             lines.append(f"{target}, {dof_start}, {dof_end}, {value}")
+        try:
+            lines += constraint_lines(
+                boundary_conditions, surfaces.nodes, surfaces.nsets,
+                require_held=analysis_type in ("static", "buckling", "thermal_structural"),
+            )
+        except ValueError as exc:
+            raise DeckGenerationError(str(exc)) from exc
         lines.append("")
+
+    if any(ld.get("kind") == "gravity" for ld in loads) and analysis_type != "modal":
+        no_density = [str(m.get("name")) for m in materials if m.get("density") is None]
+        if no_density:
+            raise MissingSetupError(
+                f"A gravity load needs the density of every material; missing for {', '.join(no_density)}."
+            )
 
     # ---- Initial temperature (thermal-structural) ----
     # *EXPANSION strain is computed relative to this strain-free reference; set
@@ -1044,7 +1150,6 @@ def _assemble_deck(
     # ---- Step (analysis-type-specific; CalculiX *CLOAD is step-dependent, so
     #      loads are emitted inside the step here, not before it) ----
     lines.append(f"** --- Step ({analysis_type}) ---")
-    surfaces = _LoadSurfaces(source_deck_text or "")
     lines += _step_block(analysis_type, solver_settings, loads, warnings, surfaces)
 
     return "\n".join(lines) + "\n"
@@ -1301,27 +1406,35 @@ def _step_block(
     ss = solver_settings if isinstance(solver_settings, dict) else {}
     step_name = _resolve_step_name(solver_settings)
     surfaces = surfaces or _LoadSurfaces("")
-    force_loads = [ld for ld in loads if "pressure" not in ld]
+    gravity_loads = [ld for ld in loads if ld.get("kind") == "gravity"]
+    resultant_loads = [ld for ld in loads if "kind" in ld and ld not in gravity_loads]
+    force_loads = [ld for ld in loads if "pressure" not in ld and "kind" not in ld]
     pressure_loads = [ld for ld in loads if "pressure" in ld]
 
-    def _cload_lines() -> list[str]:
+    def _mechanical_lines(forces: list[dict[str, Any]]) -> list[str]:
         out: list[str] = []
-        if force_loads:
+        if forces or resultant_loads:
             out.append("*CLOAD")
             out += _distributed_lines(
-                force_loads, surfaces, warnings,
+                forces, surfaces, warnings,
                 dof_of=lambda load: load.get("dof", 2), kind="Load",
             )
-        if pressure_loads:
+            out += _resultant_lines(resultant_loads, surfaces)
+        if pressure_loads or gravity_loads:
             out.append("*DLOAD")
             out += _pressure_lines(pressure_loads, surfaces)
+            for load in gravity_loads:
+                size = math.hypot(*load["vector"])
+                out.append(", ".join([WHOLE_PART, "GRAV", _fmt_card_number(size)]
+                                     + [_fmt_card_number(c / size) for c in load["vector"]]))
         return out
 
     def _cflux_lines() -> list[str]:
-        if pressure_loads:
+        if pressure_loads or gravity_loads or resultant_loads:
             raise DeckGenerationError(
-                "A pressure load was given for a heat-transfer analysis; a "
-                "thermal step takes heat flux (a total on a face), not pressure."
+                "A mechanical load (pressure, gravity, torque, remote force or bearing) was "
+                "given for a heat-transfer analysis; a thermal step takes heat flux (a total "
+                "on a face)."
             )
         if not force_loads:
             return []
@@ -1358,7 +1471,7 @@ def _step_block(
             )
         block = [f"*STEP, NAME={step_name}", "*BUCKLE", f"{n}"]
         if loads:
-            block += _cload_lines()
+            block += _mechanical_lines(force_loads)
         block += ["*NODE FILE", "U", "*END STEP"]
         return block
 
@@ -1395,20 +1508,14 @@ def _step_block(
             block += ["*CFLUX"] + _distributed_lines(
                 heat, surfaces, warnings, dof_of=lambda _load: 11, kind="Heat flux",
             )
-        if mechanical:
-            block += ["*CLOAD"] + _distributed_lines(
-                mechanical, surfaces, warnings,
-                dof_of=lambda load: load.get("dof", 2), kind="Load",
-            )
-        if pressure_loads:
-            block += ["*DLOAD"] + _pressure_lines(pressure_loads, surfaces)
+        block += _mechanical_lines(mechanical)
         block += ["*NODE FILE", "NT, U", "*EL FILE", "S", "*END STEP"]
         return block
 
     # static (default)
     block = [f"*STEP, NAME={step_name}", "*STATIC", "1.0, 1.0"]
     if loads:
-        block += _cload_lines()
+        block += _mechanical_lines(force_loads)
     block += ["*NODE FILE", "U, RF", "*EL FILE", "S", "*END STEP"]
     return block
 

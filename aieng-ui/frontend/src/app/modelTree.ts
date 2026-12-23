@@ -62,6 +62,23 @@ export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
   });
 }
 
+const STANDARD_GRAVITY_MM_S2 = 9806.65;
+
+/** Size and kind of a stored load, e.g. "500 N" or "torque 25 N·m". */
+function loadLabel(load: Record<string, unknown>): string {
+  const size = (key: string, unit: string, scale = 1) =>
+    typeof load[key] === "number" ? `${Number(((load[key] as number) / scale).toPrecision(4))} ${unit}` : null;
+  const type = String(load.type ?? "load").replace("_", " ");
+  const special = {
+    torque: size("torque_n_m", "N·m"),
+    pressure: size("pressure_mpa", "MPa"),
+    gravity: size("acceleration_mm_s2", "g", STANDARD_GRAVITY_MM_S2),
+    "remote force": size("total_force_n", "N"),
+    bearing: size("total_force_n", "N"),
+  }[type];
+  return special ? `${type} ${special}` : (typeof load.value_n === "number" ? `${quantity(load.value_n)} N` : type);
+}
+
 /** Named by what they do; the id stays in the detail, where the agent task needs it. */
 export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] {
   const where = (entry: { id?: string; selector?: string | null; face_ids?: string[]; faces?: CaeSetupOverlayFace[] }) => [
@@ -70,15 +87,14 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
     entry.id,
   ].filter(Boolean).join(" · ");
   const loads = (setup?.loads ?? []).map((load, index): PickedFace => {
-    const size = load.magnitude_n ?? load.value_n;
     return {
       kind: "load",
       pointer: load.id ?? `load ${index + 1}`,
-      label: [size != null ? `${quantity(size)} N` : load.type ?? "load", directionLabel(load.direction)].filter(Boolean).join(" "),
+      label: [load.label ?? load.type ?? "load", directionLabel(load.direction)].filter(Boolean).join(" "),
       surface_type: load.type ?? "load",
       roles: [],
       faceIds: load.face_ids ?? [],
-      detail: where(load),
+      detail: load.type === "gravity" ? ["whole part", load.id].filter(Boolean).join(" · ") : where(load),
     };
   });
   const supports = (setup?.constraints ?? []).map((support, index): PickedFace => ({
@@ -153,6 +169,7 @@ export function setupFromSummary(
     type: load.type as string,
     value_n: load.value_n as number | undefined,
     magnitude_n: load.value_n as number | undefined,
+    label: loadLabel(load),
     direction: load.direction as number[] | undefined,
     ...facesOf(load),
   }));

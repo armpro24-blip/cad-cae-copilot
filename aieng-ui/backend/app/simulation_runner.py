@@ -2053,6 +2053,9 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             value_n,
             item.get("pressure_mpa"),
             tuple(direction) if isinstance(direction, list) else None,
+            item.get("torque_n_m"),
+            item.get("total_force_n") if total is None else None,
+            str(item.get("point_mm")),
         )
 
     def _selector_group(selector: Any) -> list[dict[str, Any]]:
@@ -2165,6 +2168,19 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     for item in (loads or []):
         if isinstance(item, dict) and _bind(item, "load"):
             loads_changed = True
+
+    # A sliding, symmetry or hinge support follows its face, which an edit may
+    # have tilted or moved.
+    from .cae_setup_intent import follow_surface
+
+    faces_by_id = {str(e.get("id")): e for e in (topology.get("entities") or []) if isinstance(e, dict)}
+    for item in (bcs or []):
+        if isinstance(item, dict) and "surface" in item:
+            held = _held_faces(item)
+            before = dict(item)
+            if held:
+                follow_surface(item, faces_by_id[held[0]])
+            bcs_changed = bcs_changed or item != before
 
     # 3. Re-split a force shared by area over the faces as they are NOW, after
     # any rebind above moved an entry to a different face.
@@ -3232,7 +3248,7 @@ def _build_calculix_deck(
 # ── CalculiX execution ────────────────────────────────────────────────────────
 
 def _count_solver_step_cards(deck_text: str) -> tuple[int, int]:
-    """Return (*BOUNDARY data lines, *CLOAD data lines) from a solver deck."""
+    """Return (*BOUNDARY data lines, *CLOAD and *DLOAD data lines) from a solver deck."""
     boundary_count = 0
     load_count = 0
     section: str | None = None
@@ -3244,7 +3260,7 @@ def _count_solver_step_cards(deck_text: str) -> tuple[int, int]:
         if upper.startswith("*"):
             if upper.startswith("*BOUNDARY"):
                 section = "boundary"
-            elif upper.startswith("*CLOAD"):
+            elif upper.startswith(("*CLOAD", "*DLOAD")):
                 section = "cload"
             else:
                 section = None

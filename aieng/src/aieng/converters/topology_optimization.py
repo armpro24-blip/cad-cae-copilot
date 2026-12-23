@@ -1016,6 +1016,21 @@ def _index_faces(topology_map: Any) -> tuple[dict[str, dict[str, Any]], list[flo
     return faces, (overall or union), (best_solid[1] if best_solid else None)
 
 
+def _unmodelled_setup(bcs: list[Any], loads: list[Any]) -> str | None:
+    """Why this setup is no topology-optimization problem, or None.
+
+    The grid carries fixed cells and forces only; dropping anything else would
+    optimize the part for loads it does not see.
+    """
+    kinds = [str(ld["type"]) for ld in loads
+             if isinstance(ld, dict) and ld.get("type") not in (None, "force")]
+    kinds += [str(bc["type"]) for bc in bcs if isinstance(bc, dict) and "surface" in bc]
+    if not kinds:
+        return None
+    return (f"topology optimization supports fixed faces and forces only; this setup also has "
+            f"{', '.join(dict.fromkeys(kinds))}. Restate the case with fixed faces and forces.")
+
+
 def _feature_to_faces(cae_mapping: Any) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for m in (cae_mapping or {}).get("mappings", []) or []:
@@ -1533,6 +1548,8 @@ def derive_topopt_problem_from_package(
     feat_to_faces = _feature_to_faces(cae_mapping)
     setup_bcs = setup.get("boundary_conditions") or []
     setup_loads = setup.get("loads") or []
+    if reason := _unmodelled_setup(setup_bcs, setup_loads):
+        return {"status": "needs_user_input", "dimension": "2d", "reason": reason}
     if not feat_to_faces and (setup_bcs or setup_loads):
         warnings.append("no simulation/cae_mapping.json — resolving BC/load targets as face ids directly")
     # A BC or load the setup reader could not pin to geometry is the usual cause
@@ -1791,6 +1808,8 @@ def derive_topopt_problem_3d_from_package(
     feat_to_faces = _feature_to_faces(cae_mapping)
     setup_bcs = setup.get("boundary_conditions") or []
     setup_loads = setup.get("loads") or []
+    if reason := _unmodelled_setup(setup_bcs, setup_loads):
+        return {"status": "needs_user_input", "dimension": "3d", "reason": reason}
 
     mins, maxs = overall[:3], overall[3:]
     ext = [max(maxs[k] - mins[k], 1e-9) for k in range(3)]

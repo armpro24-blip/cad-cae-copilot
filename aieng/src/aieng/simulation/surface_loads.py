@@ -31,7 +31,9 @@ equal split *with a warning*, which is what an imported hex deck always got.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, Iterator
+
+import numpy as np
 
 #: CalculiX face numbering for tetrahedra (ccx manual, element C3D4/C3D10 face
 #: definitions used by *DLOAD/*SURFACE): face 1 = 1-2-3, 2 = 1-4-2, 3 = 2-4-3,
@@ -49,6 +51,11 @@ _TET10_EDGE_MIDSIDE: dict[frozenset[int], int] = {
 _TET_TYPES = {"C3D4": 4, "C3D10": 10}
 
 Vec = tuple[float, float, float]
+
+#: The element set of the whole part, which gravity acts on.
+WHOLE_PART = "EALL"
+#: Load types that are not one uniform traction in one direction.
+BODY_AND_RESULTANT_LOADS = ("gravity", "torque", "remote_force", "bearing")
 
 
 @dataclass(frozen=True)
@@ -214,37 +221,47 @@ _DUNAVANT7: tuple[tuple[tuple[float, float, float], float], ...] = (
 )
 
 
-def _t6_nodal_integrals(facet: Facet, nodes: dict[int, Vec]) -> dict[int, float]:
-    """``∫ N_i dA`` over a 6-node face, on its ACTUAL (possibly curved) geometry.
+def _quadrature(facet: Facet, nodes: dict[int, Vec]) -> Iterator[tuple[tuple[int, ...], list[float], Vec, Vec]]:
+    """``(node ids, shape values, point, normal * dA)`` at each quadrature point.
 
-    gmsh places quadratic mid-side nodes on the CAD surface, so a face on a hole
-    or fillet is curved and the flat ``0 / A/3`` rule no longer applies. The
-    surface Jacobian ``|∂x/∂ξ × ∂x/∂η|`` is integrated with the 7-point rule;
-    on a flat, straight-sided face this reproduces ``0 / A/3`` exactly.
+    Evaluated on the face's ACTUAL (possibly curved) geometry: gmsh places
+    quadratic mid-side nodes on the CAD surface, so a face on a hole or fillet
+    is curved. ``normal * dA`` points out of the element.
     """
-    ids = list(facet.corners) + list(facet.midsides)  # mids on edges 12, 23, 31
+    ids = facet.corners + facet.midsides  # mids on edges 12, 23, 31
     xyz = [nodes[n] for n in ids]
+    outward = outward_normal(facet, nodes)
     # dL/dξ, dL/dη for L1 = 1 - ξ - η, L2 = ξ, L3 = η
     dl = ((-1.0, -1.0), (1.0, 0.0), (0.0, 1.0))
     edges = ((0, 1), (1, 2), (2, 0))
-    out = {n: 0.0 for n in ids}
-    for (l1, l2, l3), weight in _DUNAVANT7:
-        lam = (l1, l2, l3)
-        shape = [lam[k] * (2 * lam[k] - 1) for k in range(3)]
-        shape += [4 * lam[i] * lam[j] for i, j in edges]
-        grads = [
-            ((4 * lam[k] - 1) * dl[k][0], (4 * lam[k] - 1) * dl[k][1]) for k in range(3)
-        ] + [
-            (4 * (lam[j] * dl[i][0] + lam[i] * dl[j][0]),
-             4 * (lam[j] * dl[i][1] + lam[i] * dl[j][1]))
-            for i, j in edges
-        ]
+    for lam, weight in _DUNAVANT7:
+        if facet.midsides:
+            shape = [lam[k] * (2 * lam[k] - 1) for k in range(3)]
+            shape += [4 * lam[i] * lam[j] for i, j in edges]
+            grads = [
+                ((4 * lam[k] - 1) * dl[k][0], (4 * lam[k] - 1) * dl[k][1]) for k in range(3)
+            ] + [
+                (4 * (lam[j] * dl[i][0] + lam[i] * dl[j][0]),
+                 4 * (lam[j] * dl[i][1] + lam[i] * dl[j][1]))
+                for i, j in edges
+            ]
+        else:
+            shape, grads = list(lam), list(dl)
+        point = tuple(sum(s * p[c] for s, p in zip(shape, xyz)) for c in range(3))
         dx_dxi = tuple(sum(g[0] * p[c] for g, p in zip(grads, xyz)) for c in range(3))
         dx_deta = tuple(sum(g[1] * p[c] for g, p in zip(grads, xyz)) for c in range(3))
-        cx, cy, cz = _cross(dx_dxi, dx_deta)  # type: ignore[arg-type]
-        jac = (cx * cx + cy * cy + cz * cz) ** 0.5
+        area = _cross(dx_dxi, dx_deta)  # type: ignore[arg-type]
+        side = 0.5 * weight * (1.0 if sum(a * b for a, b in zip(area, outward)) >= 0 else -1.0)
+        yield ids, shape, point, tuple(side * a for a in area)  # type: ignore[misc]
+
+
+def _t6_nodal_integrals(facet: Facet, nodes: dict[int, Vec]) -> dict[int, float]:
+    """``∫ N_i dA`` over a 6-node face; ``0 / A/3`` when it is flat."""
+    out: dict[int, float] = {}
+    for ids, shape, _point, area in _quadrature(facet, nodes):
+        size = sum(a * a for a in area) ** 0.5
         for node, value in zip(ids, shape):
-            out[node] += 0.5 * weight * value * jac
+            out[node] = out.get(node, 0.0) + value * size
     return out
 
 
@@ -277,3 +294,81 @@ def consistent_weights(facets: Iterable[Facet], nodes: dict[int, Vec]) -> dict[i
 
 def surface_area(facets: Iterable[Facet], nodes: dict[int, Vec]) -> float:
     return sum(facet_area(f, nodes) for f in facets)
+
+
+class _SampledSurface:
+    """The quadrature points of a loaded surface as arrays, one row per point."""
+
+    def __init__(self, facets: Iterable[Facet], nodes: dict[int, Vec]) -> None:
+        rows = [row for facet in facets for row in _quadrature(facet, nodes)]
+        self.ids = [row[0] for row in rows]
+        self.shape = [row[1] for row in rows]
+        self.points = np.array([row[2] for row in rows], dtype=float).reshape(-1, 3)
+        normals = np.array([row[3] for row in rows], dtype=float).reshape(-1, 3)
+        self.area = np.linalg.norm(normals, axis=1)
+        self.normals = normals / np.where(self.area > 0, self.area, 1.0)[:, None]
+
+    def nodal_forces(self, traction: np.ndarray) -> dict[int, np.ndarray]:
+        """Work-equivalent nodal forces ``∫ N_i t dA`` of a traction per point.
+
+        ``Σ N_i = 1`` and ``Σ N_i x_i = x`` at every point, so the nodal forces
+        carry exactly the traction's total force and moment.
+        """
+        out: dict[int, np.ndarray] = {}
+        for ids, shape, force in zip(self.ids, self.shape, traction * self.area[:, None]):
+            for node, value in zip(ids, shape):
+                out[node] = out.get(node, 0.0) + value * force
+        return out
+
+
+def resultant_forces(
+    facets: Iterable[Facet], nodes: dict[int, Vec],
+    force: Iterable[float], moment: Iterable[float], point: Iterable[float] | None = None,
+) -> dict[int, np.ndarray]:
+    """Nodal forces on a surface that add up to ``force`` acting at ``point`` plus ``moment``.
+
+    The traction is ``a + b × (x - c)`` about the surface's centroid ``c``: the
+    distribution of an RBE3 / distributing coupling, which transmits the
+    resultant without stiffening the surface. For a pure torque on a round
+    section it is the Saint-Venant shear, proportional to the radius. ``point``
+    None applies the force at the centroid.
+    """
+    surface = _SampledSurface(facets, nodes)
+    total = surface.area.sum()
+    if not total > 0:
+        raise ValueError("the target covers no surface")
+    force, moment = np.array(list(force), dtype=float), np.array(list(moment), dtype=float)
+    centroid = surface.area @ surface.points / total
+    if point is not None:
+        moment = moment + np.cross(np.array(list(point), dtype=float) - centroid, force)
+    arm = surface.points - centroid
+    second = np.einsum("q,qi,qj->ij", surface.area, arm, arm)
+    rotation = np.linalg.solve(np.trace(second) * np.eye(3) - second, moment)
+    return surface.nodal_forces(force / total + np.cross(rotation, arm))
+
+
+def bearing_forces(
+    facets: Iterable[Facet], nodes: dict[int, Vec], force: Iterable[float]
+) -> dict[int, np.ndarray]:
+    """Nodal forces of a pin or shaft pressing ``force`` onto a cylindrical surface.
+
+    Pressure varies with the cosine of the angle to the force and acts only
+    where the pin pushes INTO the material; the other side is unloaded.
+    """
+    surface = _SampledSurface(facets, nodes)
+    force = np.array(list(force), dtype=float)
+    direction = force / np.linalg.norm(force)
+    pressure = np.maximum(0.0, -surface.normals @ direction)
+    traction = -surface.normals * pressure[:, None]
+    along = float(surface.area @ (traction @ direction))
+    if not along > 0:
+        raise ValueError("no part of the surface faces the force")
+    traction *= np.linalg.norm(force) / along
+    missing = force - surface.area @ traction
+    if np.linalg.norm(missing) > 0.05 * np.linalg.norm(force):
+        raise ValueError(
+            "pressure on this surface cannot carry the force in that direction; a bearing "
+            "load must act across the cylinder's axis, onto a side the surface covers evenly"
+        )
+    # What is left comes from the mesh not being symmetric about the force.
+    return surface.nodal_forces(traction + missing / surface.area.sum())
