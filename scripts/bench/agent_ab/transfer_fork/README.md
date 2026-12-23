@@ -2,7 +2,7 @@
 
 **Keep the 12 mm fork for static review.** The 5 mm blank exceeded the 0.23 mm tip limit on both sides. Thickening it downward preserved the top and the slot. The revised fork weighs 174.96 g against a 180 g limit.
 
-[Editable project and three solves](fork.aieng) · [Final STEP](fork.step)
+[Revision decision](DECISION.md) | [Editable project and three solves](fork.aieng) · [Final STEP](fork.step)
 
 ## What the agent had to do
 
