@@ -554,7 +554,7 @@ def test_z_bolt(runtime, tmp_path):
     ]
     request = {"step_path": str(step), "mesh_size_mm": .6, "contact": contact}
     out = runtime.invoke_tool("cae.analyze_step", request)
-    assert out["status"] == "ok", out
+    assert out["status"] == "ok", out.get("message", out)
     report = out["contact"]
     assert len(report["pairs"]) == 2
     # Locked free shortening divided by shank + sleeve compliance (rigid heads).
