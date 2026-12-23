@@ -1,0 +1,165 @@
+"""Generate independent solid meshes and unilateral planar contact from STEP."""
+from __future__ import annotations
+
+import math
+import tempfile
+from itertools import combinations, product
+from pathlib import Path
+
+import cadquery as cq
+import gmsh
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPControl import STEPControl_Reader
+from OCP.TColStd import TColStd_SequenceOfAsciiString
+
+_TOL = 1e-6  # mm
+
+
+def _read(path: Path):
+    reader = STEPControl_Reader()
+    if reader.ReadFile(str(path)) != IFSelect_RetDone:
+        raise ValueError("Invalid STEP")
+    units = [TColStd_SequenceOfAsciiString() for _ in range(3)]
+    reader.FileUnits(*units)
+    lengths = units[0]
+    if {lengths.Value(i+1).ToCString().lower() for i in range(lengths.Length())} != {"millimetre"}:
+        raise ValueError("Require explicit millimetre STEP units")
+    if not all(reader.TransferRoot(i+1) for i in range(reader.NbRootsForTransfer())):
+        raise ValueError("Incomplete STEP transfer")
+    shape = cq.Shape.cast(reader.OneShape())
+    solids = shape.Solids()
+    if (len(solids) < 2 or not shape.isValid() or any(s.Volume() <= 0 for s in solids)
+            or sum(len(s.Faces()) for s in solids) != len(shape.Faces())):
+        raise ValueError("Require separate valid STEP solids")
+    return solids
+
+
+def _planes(solid, part):
+    for index, face in enumerate(solid.Faces(), 1):
+        if face.geomType() == "PLANE":
+            yield face, dict(part=part, face=index, center_mm=face.Center().toTuple(),
+                             normal=face.normalAt().toTuple(), area_mm2=face.Area(),
+                             surface=f"P{part}F{index}")
+
+
+def _identify(solids, max_gap):
+    pairs = []
+    for (i, a), (j, b) in combinations(enumerate(solids, 1), 2):
+        if a.intersect(b).Solids():
+            raise ValueError(f"Interference between solids {i}, {j}")
+        for (fa, left), (fb, right) in product(_planes(a, i), _planes(b, j)):
+            axis = fa.normalAt()
+            if (axis + fb.normalAt()).Length > 1e-9:
+                continue
+            gap = (fb.Center() - fa.Center()).dot(axis)
+            if gap < -_TOL or gap > max_gap + _TOL:
+                continue
+            patch = fa.intersect(fb.translate(axis * -gap))
+            overlap = patch.Area()
+            if overlap <= _TOL * max(1., math.sqrt(fa.Area()), math.sqrt(fb.Area())):
+                continue
+            if gap > _TOL:
+                for region in patch.Faces():
+                    corridor = cq.Solid.extrudeLinear(
+                        region.outerWire(), region.innerWires(), axis * gap)
+                    if any(corridor.intersect(s).Solids() for s in solids):
+                        raise ValueError("Obstructed contact path")
+            pairs.append(dict(a=left, b=right, gap_mm=max(0., gap), overlap_mm2=overlap))
+    names = [pair[k]["surface"] for pair in pairs for k in ("a", "b")]
+    if len(set(names)) != len(names):
+        raise ValueError("Ambiguous: one face has several possible counterparts")
+    return pairs
+
+
+def _surface_tag(side):
+    occ = gmsh.model.occ
+    matches = [tag for _, tag in gmsh.model.getEntities(2)
+               if gmsh.model.getType(2, tag) == "Plane"
+               and math.dist(occ.getCenterOfMass(2, tag), side["center_mm"]) < _TOL
+               and math.isclose(occ.getMass(2, tag), side["area_mm2"], rel_tol=1e-8)]
+    if len(matches) != 1:
+        raise ValueError("Ambiguous CAD to mesh face mapping")
+    return matches[0]
+
+
+# CalculiX C3D4 local faces, zero-based.
+_SIDES = ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3))
+
+
+def _mesh(solids, pairs, h):
+    if gmsh.isInitialized():
+        raise RuntimeError("Run contact generation in a fresh Gmsh process")
+    lines = []
+    node_base = element_base = 0
+    gmsh.initialize(readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.option.setNumber("Mesh.MeshSizeMax", h)
+        with tempfile.TemporaryDirectory() as tmp:
+            for part, solid in enumerate(solids, 1):
+                path = str(Path(tmp) / f"{part}.brep")
+                solid.exportBrep(path)
+                gmsh.model.add(str(part))
+                volume, = gmsh.model.occ.importShapes(path)
+                gmsh.model.occ.synchronize()
+                mesh = gmsh.model.mesh
+                mesh.generate(3)
+                ids, coords, _ = mesh.getNodes()
+                numbers = {n: i for i, n in enumerate(ids, node_base+1)}
+                lines.append("*NODE")
+                for n, xyz in zip(ids, coords.reshape(-1, 3)):
+                    lines.append(str(numbers[n]) + "," + ",".join(f"{x:.12g}" for x in xyz))
+                node_base += len(ids)
+                types, _, connectivity = mesh.getElements(*volume)
+                if list(types) != [4]:
+                    raise ValueError("Expected first order tetrahedra")
+                lines.append(f"*ELEMENT,TYPE=C3D4,ELSET=PART{part}")
+                boundary = {}
+                for nodes in connectivity[0].reshape(-1, 4):
+                    element_base += 1
+                    lines.append(",".join(map(str, [element_base, *(numbers[n] for n in nodes)])))
+                    for side, local in enumerate(_SIDES, 1):
+                        key = tuple(sorted(nodes[i] for i in local))
+                        if key in boundary:
+                            del boundary[key]
+                        else:
+                            boundary[key] = f"{element_base},S{side}"
+                for pair in pairs:
+                    for side in (pair["a"], pair["b"]):
+                        if side["part"] != part:
+                            continue
+                        types, _, triangles = mesh.getElements(2, _surface_tag(side))
+                        if list(types) != [2]:
+                            raise ValueError("Expected linear surface triangles")
+                        lines.append(f"*SURFACE,NAME={side['surface']},TYPE=ELEMENT")
+                        for tri in triangles[0].reshape(-1, 3):
+                            lines.append(boundary.pop(tuple(sorted(tri))))
+                gmsh.model.remove()
+    finally:
+        gmsh.finalize()
+    return lines
+
+
+def step_contact(path: Path, *, max_gap_mm: float, mesh_mm: float,
+                 penalty_n_mm3: float) -> tuple[dict, str]:
+    """Return a planar pair report and CalculiX model include (mm, N); no loads or BCs."""
+    for x in (max_gap_mm, mesh_mm, penalty_n_mm3):
+        if type(x) not in (int, float) or not math.isfinite(x) or x < 0:
+            raise ValueError("Require finite nonnegative gap, mesh size and penalty")
+    if not mesh_mm or not penalty_n_mm3:
+        raise ValueError("Mesh size and penalty must be positive")
+    solids = _read(path)
+    pairs = _identify(solids, max_gap_mm)
+    report = dict(parts=len(solids), pairs=pairs, max_gap_mm=max_gap_mm,
+                  mesh_mm=mesh_mm, penalty_n_mm3=penalty_n_mm3,
+                  scope="planar frictionless candidates only")
+    if not pairs:
+        return report, ""
+    lines = _mesh(solids, pairs, mesh_mm)
+    lines += ["*SURFACE INTERACTION,NAME=PLANAR",
+              "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", f"{penalty_n_mm3:.12g}"]
+    for pair in pairs:
+        slave, master = sorted((pair["a"], pair["b"]), key=lambda s: s["area_mm2"])
+        lines += ["*CONTACT PAIR,INTERACTION=PLANAR,TYPE=SURFACE TO SURFACE",
+                  f"{slave['surface']},{master['surface']}"]
+    return report, "\n".join(lines) + "\n"
