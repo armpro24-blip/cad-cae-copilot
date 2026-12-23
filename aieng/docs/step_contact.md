@@ -32,8 +32,13 @@ Read `contact.pairs` for the detected planes, engagement, pressure and gap.
 Check `contact.part_reactions_N` and `contact.residual_N` for load transfer
 and equilibrium. The project saves this report at `evidence_path`.
 Only opposing planar pairs within the search gap participate. Curved interfaces
-are excluded. The tool refuses a solve if it finds no eligible pair. Force loads, bonding and
-bolt preload are unsupported in contact mode.
+are excluded. The tool refuses a solve if it finds no eligible pair.
+Force loads, bonding and bolt preload are unsupported in contact mode.
+
+For compatibility, calls with `load` or `load_cases` and no `contact` still
+use the ordinary static pipeline. Touching solids can share mesh nodes,
+which forces equal displacement across the interface. Use the explicit
+contact mode when surfaces must slide or separate.
 
 ## Generate a CalculiX include
 

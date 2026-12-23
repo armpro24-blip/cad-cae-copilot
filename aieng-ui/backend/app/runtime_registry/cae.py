@@ -4696,6 +4696,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "For planar frictionless assembly contact give step_path, mesh_size_mm and contact "
             "(per-solid materials and prescribed motions). Returns C3D4 joint engagement, gaps, pressure "
             "and reactions. No bonding, preload or fallback to a force solve. "
+            "Ordinary force solves can tie touching solids through shared mesh nodes. "
             "For an ordinary static solve give the absolute path plus the same engineering words cae.setup_static "
             "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction} or a list "
             "of them acting together). Alternatively replace load with load_cases (independent named "
