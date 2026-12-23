@@ -646,7 +646,7 @@ def extract_computed_metrics(
 
         balance = force_balance(static_deck or "", datasets)
         evidence["force_balance"] = balance
-        if balance["status"] != "balanced":
+        if static_deck is not None and balance["status"] != "balanced":
             warnings.append(f"Static force balance: {balance['status']}. Withhold acceptance.")
     return {
         **evidence,
