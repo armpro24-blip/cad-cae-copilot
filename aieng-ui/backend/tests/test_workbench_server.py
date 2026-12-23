@@ -63,11 +63,21 @@ def test_opens_the_project_and_later_calls_reach_the_page(server) -> None:
         agent_activity.unsubscribe(events)
 
 
-def test_refuses_other_host_names_and_steps_past_a_busy_port(server) -> None:
+def test_reopening_uses_the_same_address_so_an_open_page_recovers(server) -> None:
+    mcp, _, _ = server
+    first = _call(mcp, "aieng_open_workbench", open_browser=False)["url"]
+    assert _get(first)[0] == 200
+    workbench_server.stop()
+    assert _call(mcp, "aieng_open_workbench", open_browser=False)["url"] == first
+    assert _get(first)[0] == 200
+
+
+def test_refuses_other_host_names_and_steps_past_a_busy_port(server, monkeypatch) -> None:
     mcp, _, _ = server
     with socket.socket() as busy:
-        busy.bind(("127.0.0.1", workbench_server.PREFERRED_PORT))
+        busy.bind(("127.0.0.1", 0))
         busy.listen()
+        monkeypatch.setattr(workbench_server, "PREFERRED_PORT", busy.getsockname()[1])
         base = _call(mcp, "aieng_open_workbench", open_browser=False)["url"].split("/app/")[0]
     assert not base.endswith(f":{workbench_server.PREFERRED_PORT}")
     assert _get(f"{base}/api/health")[0] == 200
