@@ -1837,12 +1837,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "cad.replace_part": {
         "type": "object",
-        "required": ["project_id", "label", "code"],
+        "required": ["project_id", "label"],
+        "description": "Supply exactly one of code or translation_mm.",
         "properties": {
             "project_id": {"type": "string"},
             "label": {
                 "type": "string",
-                "description": "build123d .label of the named part to replace (e.g. 'head').",
+                "description": "build123d .label of the part to move or replace (e.g. 'head').",
+            },
+            "translation_mm": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "World XYZ delta [dx,dy,dz] in mm, not an absolute position. Omit code.",
             },
             "code": {
                 "type": "string",

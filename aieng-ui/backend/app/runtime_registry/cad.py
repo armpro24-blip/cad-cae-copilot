@@ -781,11 +781,16 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cad_replace_part(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import cad_generation as _cg
+        if "translation_mm" in inp:
+            if "code" in inp or inp.keys() - _schema("cad.replace_part")["properties"].keys():
+                return {"status": "error", "code": "invalid_translation",
+                        "message": "Use translation_mm alone, without code or extra fields (world XYZ only)."}
         result = _cg.replace_build123d_part(
             settings=active_settings,
             project_id=str(inp.get("project_id") or ""),
             label=str(inp.get("label") or ""),
-            code=str(inp.get("code") or ""),
+            code=inp.get("code"),
+            translation_mm=inp.get("translation_mm"),
             timeout=int(inp.get("timeout", 120)),
             response_detail=str(inp.get("response_detail") or "full"),
             thumbnail=inp.get("thumbnail") if isinstance(inp.get("thumbnail"), bool) else None,
@@ -800,11 +805,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.replace_part"),
         description=(
-            "Replace a named part by its build123d label with caller-supplied "
-            "build123d code (the code must reassign `result` to the new part and "
-            "set result.label). Drops the old part, combines the new one in, and "
-            "re-executes — no LLM. Lets the agent refine one part without "
-            "resubmitting the whole model. Returns a regression_diff. The encompassing modeling plan must already be approved."
+            "Move or replace a named build123d part. Supply exactly one: "
+            "translation_mm=[dx,dy,dz] to move a unique top-level part by a world XYZ delta "
+            "(single part or child of an untransformed compound), or code to replace it "
+            "(reassign `result` to the new part and set result.label). "
+            "Rebuilds the model and returns a regression_diff. The encompassing modeling plan must already be approved."
         ),
     )
 

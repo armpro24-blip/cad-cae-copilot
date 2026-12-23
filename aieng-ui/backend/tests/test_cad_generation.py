@@ -3314,6 +3314,82 @@ def test_replace_part_swaps_named_part(tmp_path: Path) -> None:
     assert out["regression_diff"]["collateral_parts"] == []
 
 
+def test_replace_part_translates_world_xyz_and_replays(tmp_path: Path) -> None:
+    bd = pytest.importorskip("build123d")
+    from app import runtime, snapshots
+    from app.cad_generation import execute_build123d_code
+    from app.project_io import get_project, project_dir
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid = _make_project(settings, "translate")
+    code = """from build123d import *
+arm = Pos(10, 4, 1) * Rot(0, 0, 90) * Box(2, 4, 6)
+arm.label = "arm's tip"
+base = Box(1, 1, 1)
+base.label = "base"
+result = Compound(children=[arm, base])
+"""
+    assert execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})["status"] == "ok"
+    pkg = project_dir(settings, pid) / get_project(settings, pid)["aieng_file"]
+    with zipfile.ZipFile(pkg) as zf:
+        original = zf.read("geometry/source.py")
+    tool = next(t for t in runtime.list_tools_for_mcp() if t["name"] == "cad.replace_part")
+    assert "translation_mm" in tool["description"]
+    assert "code" not in tool["input_schema"]["required"]
+    args = {"project_id": pid, "label": "arm's tip", "thumbnail": False, "response_detail": "compact"}
+    for i, (delta, center) in enumerate([([2, -3, 0.5], (12, 1, 1.5)), ([-1, 2, 1], (11, 3, 2.5))]):
+        out = runtime.invoke_tool("cad.replace_part", {**args, "translation_mm": delta})
+        assert out["status"] == "ok", out
+        assert sorted(out["named_parts"]) == ["arm's tip", "base"]
+        # Initial pre-edit snapshot plus one post-edit snapshot per move.
+        assert snapshots.list_snapshots(settings, pid)["count"] == i + 2
+        step = tmp_path / f"move{i}.step"
+        with zipfile.ZipFile(pkg) as zf:
+            assert zf.read("geometry/source.py").startswith(original)
+            step.write_bytes(zf.read("geometry/generated.step"))
+        base, arm = sorted(bd.import_step(step).solids(), key=lambda s: s.volume)
+        assert tuple(base.center()) == pytest.approx((0, 0, 0))
+        assert tuple(arm.center()) == pytest.approx(center)
+        assert tuple(arm.bounding_box().size) == pytest.approx((4, 2, 6))
+
+
+def test_replace_part_rejects_invalid_translation_without_writes(tmp_path: Path) -> None:
+    pytest.importorskip("build123d")
+    from app import runtime, snapshots
+    from app.cad_generation import execute_build123d_code
+    from app.project_io import get_project, project_dir
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid = _make_project(settings, "reject-translate")
+    code = """from build123d import *
+a, b, c = Box(1, 1, 1), Pos(3, 0, 0) * Box(1, 1, 1), Pos(6, 0, 0) * Box(1, 1, 1)
+a.label = b.label = "duplicate"
+c.label = "tip"
+result = Pos(1, 2, 3) * Compound(children=[a, b, c])
+"""
+    assert execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})["status"] == "ok"
+    pkg = project_dir(settings, pid) / get_project(settings, pid)["aieng_file"]
+    original = pkg.read_bytes()
+    move = {"translation_mm": [1, 2, 3]}
+    for extra, error in [
+        ({}, "missing_code"),
+        ({**move, "code": "result = Box(1,1,1)"}, "invalid_translation"),
+        ({**move, "frame": "local"}, "invalid_translation"),
+        ({**move, "label": "missing"}, "part_not_found"),
+        ({**move, "label": "duplicate"}, "invalid_translation"),
+        (move, "execution_failed"),  # transformed parent
+        *[({"translation_mm": v}, "invalid_translation") for v in (
+            [1, 2], [1, 2, 3, 4], "123", [True, 2, 3], [1, "2", 3], [1, 2, float("inf")],
+        )],
+    ]:
+        out = runtime.invoke_tool("cad.replace_part", {"project_id": pid, "label": "tip", **extra})
+        assert out["status"] == "error" and out["code"] == error, (extra, out)
+    assert pkg.read_bytes() == original
+    assert snapshots.list_snapshots(settings, pid)["count"] == 0
+
+
 def test_replace_part_contract_requires_result(tmp_path: Path) -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import execute_build123d_code, replace_build123d_part
