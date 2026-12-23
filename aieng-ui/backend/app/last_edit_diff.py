@@ -1,0 +1,102 @@
+"""Measured changes between persisted CAD topology maps."""
+
+import math
+from collections import defaultdict
+from typing import Any
+
+from .project_io import compute_topology_hash
+from .topology_identity import _exact_key, _faces
+
+
+def _parts(topology: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    if not topology or topology.get("units", "mm") != "mm":
+        return {}
+    solids = [e for e in topology["entities"] if e.get("type") == "solid" and not e.get("assembly")]
+    names = {s["id"]: s.get("name") or s["id"] for s in solids}
+    if not names or len(set(names.values())) != len(solids):
+        return {}
+    parts = {name: {} for name in names.values()}
+    for face in _faces(topology):
+        if face.get("body_id") not in names:
+            return {}
+        parts[names[face["body_id"]]][face["id"]] = face
+    # A solid-only import doesn't establish that faces were added or removed.
+    return parts if all(parts.values()) else {}
+
+
+def _bores(faces: dict[str, Any]) -> dict[tuple, dict[str, Any]]:
+    # Stabilization can retire every id in a resized pattern. Compare only
+    # complete inward walls at unambiguous, stationary sites, never by order.
+    sites = defaultdict(list)
+    for face in faces.values():
+        if (face.get("surface_type") == "cylinder"
+                and face.get("cylinder_facing") == "inward"
+                and face.get("sweep_radians", 0) >= math.tau - 1e-6
+                and 0 < face.get("radius", 0) < math.inf
+                and len(face.get("center", [])) == len(face.get("axis", [])) == 3):
+            sites[tuple(face["center"]), tuple(face["axis"])].append(face)
+    return {site: group[0] for site, group in sites.items() if len(group) == 1}
+
+
+def _changes(
+    before: dict[str, Any] | None, after: dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    old, new = _parts(before), _parts(after)
+    facts, changed, removed = [], set(), 0
+    if not old or not new:
+        return facts, [], removed
+    for part in sorted(old.keys() | new.keys()):
+        a, b = old.get(part, {}), new.get(part, {})
+        # A retired id isn't a removed face. Report only net loss per part.
+        removed += max(0, len(a) - len(b))
+        changed.update(fid for fid, face in b.items()
+                       if fid not in a or _exact_key(face) != _exact_key(a[fid]))
+        if part not in old or part not in new:
+            facts.append({
+                "kind": "part_added" if part in new else "part_removed",
+                "part": part, "count": 1, "before": int(part in old),
+                "after": int(part in new), "unit": None, "face_ids": sorted(b),
+            })
+            continue
+        prior = _bores(a)
+        groups = defaultdict(list)
+        for site, face in _bores(b).items():
+            if site in prior and prior[site]["radius"] != face["radius"]:
+                groups[prior[site]["radius"], face["radius"]].append(face["id"])
+        for (r1, r2), ids in groups.items():
+            changed.update(ids)
+            facts.append({
+                "kind": "diameter", "part": part, "count": len(ids),
+                "before": 2 * r1, "after": 2 * r2, "unit": "mm", "face_ids": sorted(ids),
+            })
+    return facts, sorted(changed), removed
+
+
+def compute_last_edit_diff(
+    before_topo: dict[str, Any] | None,
+    after_topo: dict[str, Any] | None,
+    *,
+    tool: str,
+    from_revision_id: int,
+    to_revision_id: int,
+    regression_diff: dict[str, Any] | None = None,
+    critique_diff: dict[str, Any] | None = None,
+    geometry_verification: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compare persisted maps without remapping ids or claiming exhaustive coverage."""
+    try:
+        facts, changed, removed = _changes(before_topo, after_topo)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        # Absent or incomplete topology (e.g. imported STEP) isn't a no-op.
+        facts, changed, removed = [], [], 0
+    return {
+        "format": "aieng.last_edit_diff.v1", "tool": tool,
+        "from_geometry_id": compute_topology_hash(before_topo),
+        "to_geometry_id": compute_topology_hash(after_topo),
+        "from_revision_id": from_revision_id, "to_revision_id": to_revision_id,
+        "certainty": "partial" if facts or changed or removed else "unknown",
+        "facts": facts, "changed_face_ids": changed, "removed_face_count": removed,
+        "unexpected_parts": (regression_diff or {}).get("collateral_parts", []),
+        "regression_diff": regression_diff, "critique_diff": critique_diff,
+        "geometry_verification": geometry_verification,
+    }

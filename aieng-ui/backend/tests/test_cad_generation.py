@@ -1326,6 +1326,7 @@ def test_cad_refine_tool_uses_server_env_key_and_mocked_refinement(
 
     assert out["status"] == "ok"
     assert out["mode"] == "refine"
+    assert out["last_edit_diff"]["to_revision_id"] == 1
     assert out["named_parts"] == ["torso", "thigh_L"]
     assert out["parts_added"] == ["thigh_L"]
     # #285: topology_summary.bounding_box is the union over ALL solids (whole model),
@@ -1510,6 +1511,8 @@ def test_execute_build123d_code_exact_cache_hit_skips_executor(tmp_path: Path) -
     assert calls == 1
     assert second["topology_summary"] == first["topology_summary"]
     assert second["written_artifacts"] == first["written_artifacts"]
+    assert second["last_edit_diff"]["from_geometry_id"] == first["last_edit_diff"]["to_geometry_id"]
+    assert second["last_edit_diff"]["to_revision_id"] == 1
 
 
 def test_recompile_shape_ir_cache_hit_restores_execution_manifest(tmp_path: Path) -> None:
@@ -2861,7 +2864,91 @@ def test_edit_build123d_parameter_end_to_end(tmp_path: Path) -> None:
         assert _LAST_EDIT_DIFF_MEMBER in z.namelist()
         persisted = json.loads(z.read(_LAST_EDIT_DIFF_MEMBER).decode("utf-8"))
     assert persisted["tool"] == "cad.edit_parameter"
+    assert persisted == edited["last_edit_diff"]
+    assert persisted["format"] == "aieng.last_edit_diff.v1"
+    assert (persisted["from_revision_id"], persisted["to_revision_id"]) == (0, 1)
+    assert persisted["changed_face_ids"]
+    with TestClient(create_app(settings)) as client:
+        response = client.get(f"/api/projects/{pid}/edit-diff")
+        assert response.json() == {"available": True, **persisted}
     assert persisted["regression_diff"]["verdict"] == diff["verdict"]
+
+    # A cached return to the exact original shape must not revive its revision.
+    restored = execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})
+    assert restored["cache_hit"]
+    back = restored["last_edit_diff"]
+    assert back["to_geometry_id"] == persisted["from_geometry_id"]
+    assert back["from_geometry_id"] == persisted["to_geometry_id"]
+    assert (back["from_revision_id"], back["to_revision_id"]) == (1, 2)
+    with zipfile.ZipFile(pkg) as package:
+        status = json.loads(package.read("state/revalidation_status.json"))
+        assert json.loads(package.read(_LAST_EDIT_DIFF_MEMBER)) == back
+    assert status["current_geometry_revision"] == 2
+    assert status["requires_revalidation"] is True
+
+
+def test_last_edit_diff_measures_bore_pattern(tmp_path: Path) -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import execute_build123d_code
+    from app.project_io import compute_topology_hash, get_project, resolve_project_path
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "bore-pattern")
+
+    def build(radius, offset):
+        code = f"""from build123d import *
+plate = Box(80, 40, 8)
+for x in (-20, 20):
+    plate = plate - Pos(x, {offset}, 0) * Cylinder({radius}, 12)
+plate.label = 'plate'
+result = Compound(children=[plate])
+"""
+        result = execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})
+        assert result["status"] == "ok"
+        return result["last_edit_diff"], _load_topology_map(settings, pid)
+
+    first, before = build(3, 0)
+    assert first["to_revision_id"] == 0
+    diff, after = build(4, 0)
+    assert (diff["from_revision_id"], diff["to_revision_id"]) == (0, 1)
+    pkg = resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
+    with zipfile.ZipFile(pkg) as package:
+        status = json.loads(package.read("state/revalidation_status.json"))
+    assert status["current_geometry_revision"] == 1
+    assert status["requires_revalidation"] is False
+    assert status["last_validated_geometry_revision"] is None
+    ids = sorted(f["id"] for f in after["entities"] if f.get("cylinder_facing") == "inward")
+    assert len(ids) == 2
+    assert diff["from_geometry_id"] == compute_topology_hash(before)
+    assert diff["to_geometry_id"] == compute_topology_hash(after)
+    assert diff["facts"] == [{
+        "kind": "diameter", "part": "plate", "count": 2, "before": 6,
+        "after": 8, "unit": "mm", "face_ids": ids,
+    }]
+    assert set(ids) <= set(diff["changed_face_ids"])
+    assert diff["removed_face_count"] == 0
+    assert diff["certainty"] == "partial"
+    moved, topology = build(4, 5)
+    assert not moved["facts"]
+    assert moved["certainty"] == "partial"
+    assert set(moved["changed_face_ids"]) == {
+        f["id"] for f in topology["entities"] if f.get("cylinder_facing") == "inward"
+    }
+
+
+@pytest.mark.parametrize("before", [None, {"entities": [{"type": "solid", "id": "import"}]}])
+def test_last_edit_diff_unknown_without_comparable_topology(before) -> None:
+    from app.last_edit_diff import compute_last_edit_diff
+
+    solid, plane = _SAMPLE_TOPOLOGY["entities"][:2]
+    after = {"entities": [solid, {**plane, "body_id": solid["id"]}]}
+    diff = compute_last_edit_diff(
+        before, after, tool="cad.execute_build123d",
+        from_revision_id=3, to_revision_id=4, regression_diff={"collateral_parts": ["frame"]},
+    )
+    assert diff["certainty"] == "unknown"
+    assert diff["unexpected_parts"] == ["frame"]
+    assert not diff["facts"] and not diff["changed_face_ids"]
 
 
 def test_replace_cad_parameter_assignment_preserves_expression_comments() -> None:
@@ -3127,16 +3214,29 @@ def _ironman_stub_code() -> str:
 def test_remove_part_drops_named_part(tmp_path: Path) -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import execute_build123d_code, remove_build123d_part
+    from app.project_io import (
+        _read_revalidation_status, _record_solver_validation_in_package, get_project, resolve_project_path,
+    )
 
     settings = _make_settings(tmp_path)
     pid = _make_project(settings, "ironman-remove")
     execute_build123d_code(settings, pid, {"code": _ironman_stub_code(), "thumbnail": False})
+    pkg = resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
+    _record_solver_validation_in_package(pkg, run_id="baseline")
 
     out = remove_build123d_part(settings, pid, label="head")
     assert out["status"] == "ok"
     assert "head" not in out["named_parts"]
     assert sorted(out["named_parts"]) == ["arm_L", "torso"]
     assert "head" in out["regression_diff"]["removed"]
+    diff = out["last_edit_diff"]
+    assert (diff["from_revision_id"], diff["to_revision_id"]) == (0, 1)
+    assert diff["removed_face_count"] > 0
+    assert [(f["kind"], f["part"]) for f in diff["facts"]] == [("part_removed", "head")]
+    status = _read_revalidation_status(pkg)
+    assert status["last_validated_geometry_revision"] == 0
+    assert status["requires_revalidation"] is True
+    assert status["triggering_tool"] == diff["tool"] == "cad.remove_part"
 
 
 def test_remove_part_unknown_label_errors(tmp_path: Path) -> None:

@@ -721,6 +721,11 @@ def register_project_workflow_routes(
             return {"available": False, "reason": "read_failed"}
         return {
             "available": True,
+            **{key: payload[key] for key in (
+                "format", "from_geometry_id", "to_geometry_id", "from_revision_id",
+                "to_revision_id", "certainty", "facts", "changed_face_ids",
+                "removed_face_count", "unexpected_parts",
+            ) if key in payload},
             "tool": payload.get("tool"),
             "regression_diff": payload.get("regression_diff"),
             "critique_diff": payload.get("critique_diff"),
