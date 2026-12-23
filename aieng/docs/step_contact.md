@@ -1,5 +1,42 @@
 # Planar STEP contact for CalculiX
 
+## One call from the workbench agent
+
+Call `cae.analyze_step` with the absolute STEP path and a `contact` setup.
+For two blocks with a 0.04 mm gap, this request clamps the base and drives
+the top down 0.06 mm:
+
+```json
+{
+  "step_path": "/absolute/path/pair.step",
+  "mesh_size_mm": 1,
+  "contact": {
+    "type": "frictionless",
+    "max_gap_mm": 0.1,
+    "penalty_n_mm3": 200000,
+    "materials": [{"young_mpa": 1000, "nu": 0}, {"young_mpa": 2000, "nu": 0}],
+    "motions": [
+      {"part": 1, "normal": [0, 0, -1], "point_mm": [2, 2, 0], "u_mm": [0, 0, 0]},
+      {"part": 2, "normal": [0, 0, 1], "point_mm": [2, 2, 4.04], "u_mm": [0, 0, -0.06]}
+    ]
+  }
+}
+```
+
+List materials in STEP solid order. Part numbers start at 1.
+Use `null` for free displacement components. Each solid needs independent
+restraints. The contact solve uses the imported source STEP and a separate
+C3D4 mesh per solid. It leaves the ordinary static setup unchanged.
+
+Read `contact.pairs` for the detected planes, engagement, pressure and gap.
+Check `contact.part_reactions_N` and `contact.residual_N` for load transfer
+and equilibrium. The project saves this report at `evidence_path`.
+Only opposing planar pairs within the search gap participate. Curved interfaces
+are excluded. The tool refuses a solve if it finds no eligible pair. Force loads, bonding and
+bolt preload are unsupported in contact mode.
+
+## Generate a CalculiX include
+
 Run in a fresh Python process with aieng and the backend CAD extras (CadQuery and Gmsh).
 
 ```python
