@@ -508,9 +508,9 @@ def _eigenmode_kind(step: dict[str, Any] | None, analysis_type: str | None) -> s
     return None
 
 
-def _eigen_load_case(kind: str, values: list[float]) -> dict[str, Any]:
+def _eigen_load_case(kind: str, values: list[float], warnings: list[str]) -> dict[str, Any]:
     """One load case carrying the eigenvalues, in the `.dat` extractor's shape."""
-    from .dat_result_extractor import _BUCKLING_NOTE, _MODAL_NOTE
+    from .dat_result_extractor import _buckling_metrics, _MODAL_NOTE
 
     basis = "VALUE of each mode's FRD step header (100C record)"
     if kind == "modal":
@@ -527,19 +527,10 @@ def _eigen_load_case(kind: str, values: list[float]) -> dict[str, Any]:
                 },
             },
         }
-    return {
-        "id": "buckling_001",
-        "metrics": {
-            "buckling_factors": {
-                "value": [round(v, 6) for v in values], "unit": "dimensionless",
-                "note": _BUCKLING_NOTE, "basis": basis,
-            },
-            "lowest_buckling_factor": {
-                "value": round(min(values, key=abs), 6), "unit": "dimensionless",
-                "note": _BUCKLING_NOTE, "basis": basis,
-            },
-        },
-    }
+    metrics = _buckling_metrics(values, warnings)
+    for metric in metrics.values():
+        metric["basis"] = basis
+    return {"id": "buckling_001", "metrics": metrics}
 
 
 def _generated_static(deck: str, text: str, run_id: str) -> bool:
@@ -747,7 +738,11 @@ def extract_computed_metrics(
             )
         load_cases.append({"id": case_id, "metrics": case_metrics})
     for kind, values in eigen.items():
-        load_cases.append(_eigen_load_case(kind, values))
+        load_cases.append(_eigen_load_case(kind, values, warnings))
+    if (analysis_type or "").lower() in _BUCKLING_TYPES and "buckling" not in eigen:
+        from .dat_result_extractor import _NO_POSITIVE
+
+        warnings.append(_NO_POSITIVE)
 
     # `frd_path` is wherever the caller staged the file — usually a temp
     # directory that no longer exists by the time anyone reads the package. A

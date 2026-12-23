@@ -109,7 +109,43 @@ def test_extract_buckling_metrics_lowest_factor(tmp_path: Path) -> None:
     out = extract_buckling_metrics(dat)
     m = out["load_cases"][0]["metrics"]
     assert m["lowest_buckling_factor"]["value"] == pytest.approx(4.012345, rel=1e-5)
+    assert m["lowest_positive_buckling_factor"]["value"] == 4.012345
     assert len(m["buckling_factors"]["value"]) == 3
+
+
+def test_buckling_direction_and_legacy_sign(tmp_path: Path) -> None:
+    dat = tmp_path / "mixed.dat"
+    dat.write_text("BUCKLING FACTOR OUTPUT\n1 -0.25\n2 8\n3 3\n")
+    metrics = extract_buckling_metrics(dat)["load_cases"][0]["metrics"]
+    legacy = metrics["lowest_buckling_factor"]
+    assert legacy["value"] == -0.25
+    assert "Legacy" in legacy["note"] and "absolute" in legacy["note"]
+    applied = metrics["lowest_positive_buckling_factor"]
+    assert applied["value"] == 3
+    assert "reversed loading" in applied["note"]
+    assert "does not establish stability" in applied["note"]
+
+
+@pytest.mark.parametrize("rows", ["1 -2\n2 0", "1 NaN\n2 inf", ""])
+def test_missing_positive_is_inconclusive(tmp_path: Path, rows: str) -> None:
+    dat = tmp_path / "missing.dat"
+    dat.write_text("BUCKLING FACTOR OUTPUT\n" + rows)
+    out = extract_buckling_metrics(dat)
+    assert "lowest_positive_buckling_factor" not in out["load_cases"][0]["metrics"]
+    assert any("inconclusive" in w for w in out["warnings"])
+    json.dumps(out, allow_nan=False)
+
+
+def test_buckling_small_and_nonfinite_factors(tmp_path: Path) -> None:
+    dat = tmp_path / "small.dat"
+    dat.write_text("BUCKLING FACTOR OUTPUT\n1 nan\n2 0\n3 1e-10\n4 -inf")
+    out = extract_buckling_metrics(dat)
+    metrics = out["load_cases"][0]["metrics"]
+    assert metrics["buckling_factors"]["value"] == [0, 1e-10]
+    assert metrics["lowest_buckling_factor"]["value"] == 0
+    assert metrics["lowest_positive_buckling_factor"]["value"] == 1e-10
+    assert any("Non-finite" in w for w in out["warnings"])
+    assert any("Zero buckling" in w for w in out["warnings"])
 
 
 def test_extract_metrics_warns_when_empty(tmp_path: Path) -> None:
