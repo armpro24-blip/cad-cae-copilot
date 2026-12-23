@@ -61,6 +61,77 @@ def _package_with_results(tmp_path: Path) -> Path:
     return package
 
 
+@pytest.mark.parametrize("case", ["summary", "failed", "partial", "unsolved", "completed", "mixed"])
+def test_refresh_distinguishes_run_records_from_results(tmp_path: Path, case: str) -> None:
+    from aieng.cae_result_summary import read_result_evidence, read_solver_evidence
+    from aieng.results.cae_catalog import read_evidence_view
+    from aieng.results.evidence_writer import _build_evidence_scaffold
+    from app.aieng_bridge import refresh_cae_result_summary
+    from app.package_inspection import package_summary_fallback
+
+    package = tmp_path / "audit.aieng"
+    failed = "simulation/runs/run_002/"
+    valid = "simulation/runs/run_001/"
+    partial = failed + "outputs/result.frd"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", "{}")
+        if case == "summary":
+            zf.writestr("results/result_summary.json", "{}")
+        if case in ("mixed", "completed"):
+            zf.writestr(valid + "solver_run.json", json.dumps({"state": "completed", "solved": True}))
+            if case == "mixed":
+                zf.writestr(valid + "outputs/result.frd", "valid")
+        if case not in ("summary", "completed"):
+            zf.writestr(failed + "solver_run.json", json.dumps({
+                "state": "completed" if case == "unsolved" else "failed",
+                "solved": False, "return_code": 0 if case == "unsolved" else -1,
+                "errors": ["historical timeout"],
+            }))
+        if case in ("partial", "unsolved", "mixed"):
+            zf.writestr(partial, "partial")
+            zf.writestr("results/field_regions.json", json.dumps({"source_frd": partial}))
+            zf.writestr("results/field_summary.json", json.dumps({"source": {"source_frd": partial}}))
+            zf.writestr("results/computed_metrics.json", json.dumps({
+                "metrics_source": {"source_files": [partial]} if case == "partial" else {"run_id": "run_002"},
+                "load_cases": [{"metrics": {"max_displacement": {"value": 99}}}],
+            }))
+
+        if case == "partial":
+            ledger = _build_evidence_scaffold(set(), None, None)
+            ledger["evidence_items"].append({
+                "evidence_id": "raw", "evidence_type": "solver_result",
+                "artifact": {"path": partial, "kind": "result_file"},
+                "producer": {"kind": "external_solver"}, "claim_support": [],
+                "verification": {"status": "available"},
+            })
+            zf.writestr("results/evidence_index.json", json.dumps(ledger))
+
+    usable = case == "mixed"
+    for _ in range(2):
+        refresh_cae_result_summary(package, aieng_root=_WORKSPACE_ROOT / "aieng")
+        with zipfile.ZipFile(package) as zf:
+            view = read_evidence_view(zf)
+            reading = read_result_evidence(view)
+            assert reading["registered"] is usable
+            assert reading["result_entry_count"] == int(usable)
+            summary = json.loads(zf.read("results/result_summary.json"))
+            assert summary["status"]["has_results"] is usable
+            assert (summary["status"]["mode"] == "cae_result") is usable
+            assert not summary["computed_values"]["extrema_computed"]
+            assert read_solver_evidence(zf)["completed_run_count"] == int(case in ("mixed", "completed"))
+            if case not in ("summary", "completed"):
+                rows = {e["path"]: e for e in view["entries"]}
+                assert rows[failed + "solver_run.json"]["exists"]
+                assert "historical timeout" in zf.read(failed + "solver_run.json").decode()
+                if case == "partial":
+                    assert json.loads(zf.read("results/evidence_index.json")) == ledger
+                if case in ("partial", "unsolved", "mixed"):
+                    assert rows[partial]["exists"] and rows[partial]["supports"] == ["audit"]
+        cae = package_summary_fallback(package)["cae"]
+        assert cae["results_available"] is usable
+        assert cae["result_evidence_count"] == int(usable)
+
+
 class TestTheEntryPointsAgree:
     @staticmethod
     def _cae_payload(package: Path) -> dict:
@@ -98,7 +169,7 @@ class TestTheEntryPointsAgree:
         payload = self._cae_payload(_package_with_results(tmp_path))
 
         assert payload["evidence_count"] == 3, payload
-        assert payload["result_evidence_count"] == 2, payload
+        assert payload["result_evidence_count"] == 1, payload  # metrics, not the run record
         paths = [item["artifact_path"] for item in payload["evidence"]]
         assert "results/computed_metrics.json" in paths, paths
 

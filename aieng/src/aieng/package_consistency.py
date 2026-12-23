@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable
 
+from .results.cae_catalog import evidence_entries
+
 __all__ = [
     "is_internal_package_path",
     "check_claim_map_absent",
@@ -56,7 +58,7 @@ def _check_evidence_paths(
             "status": "error",
             "message": "results/evidence_index.json is not valid JSON.",
         }
-    entries = ei.get("entries") or []
+    entries = evidence_entries(ei)
     present_entries = [e for e in entries if e.get("exists") is True]
     missing = [
         e["path"] for e in present_entries if e.get("path") and e["path"] not in pkg_names
@@ -264,7 +266,7 @@ def check_claim_proposals(
     if evidence_raw:
         try:
             ei = json.loads(evidence_raw)
-            for e in (ei.get("entries") or []):
+            for e in evidence_entries(ei):
                 if e.get("path"):
                     indexed_paths.add(e["path"])
         except (json.JSONDecodeError, ValueError):

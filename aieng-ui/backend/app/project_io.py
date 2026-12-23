@@ -11,6 +11,7 @@ import tempfile
 import uuid
 import zipfile
 
+from aieng.results.cae_catalog import CAE_CATALOG_PATH, read_evidence_view
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from datetime import datetime, timezone
 from pathlib import Path
@@ -648,6 +649,7 @@ _TOOL_CAPABILITY_PROFILE: list[dict[str, Any]] = [
         "artifact_paths": [
             "results/result_summary.json",
             "results/evidence_index.json",
+            CAE_CATALOG_PATH,
             "results/postprocessing_summary.md",
             "results/fields/displacement.summary.json",
             "results/fields/stress.summary.json",
@@ -2176,6 +2178,11 @@ def _run_package_consistency_checks(package_path: Path) -> list[dict[str, Any]]:
     with zipfile.ZipFile(package_path, "r") as zf:
         pkg_names: set[str] = set(zf.namelist())
         evidence_raw = zf.read(_EI_PATH) if _EI_PATH in pkg_names else None
+        if CAE_CATALOG_PATH in pkg_names:
+            try:
+                evidence_raw = json.dumps(read_evidence_view(zf)).encode()
+            except (ValueError, KeyError, TypeError):
+                evidence_raw = b""  # Surface malformed evidence in the consistency check.
         audit_raw = zf.read(AUDIT_EVENTS_PATH) if AUDIT_EVENTS_PATH in pkg_names else None
         disp_raw = zf.read(_DISP_PATH) if _DISP_PATH in pkg_names else None
         stress_raw = zf.read(_STRESS_PATH) if _STRESS_PATH in pkg_names else None

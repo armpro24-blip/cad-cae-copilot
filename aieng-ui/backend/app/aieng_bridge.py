@@ -19,7 +19,8 @@ from typing import Any
 
 _REFRESH_ARTIFACTS = [
     {"path": "results/result_summary.json", "kind": "cae_result_summary", "role": "llm_readable_postprocessing_summary"},
-    {"path": "results/evidence_index.json", "kind": "evidence_index", "role": "cae_evidence_catalog"},
+    {"path": "results/evidence_index.json", "kind": "evidence_index", "role": "evidence_ledger"},
+    {"path": "results/cae_evidence_catalog.json", "kind": "catalog", "role": "cae_evidence_catalog"},
     {"path": "results/postprocessing_summary.md", "kind": "markdown_summary", "role": "human_llm_readable_summary"},
     {"path": "results/fields/displacement.summary.json", "kind": "field", "role": "cae_field_summary"},
     {"path": "results/fields/stress.summary.json", "kind": "field", "role": "cae_field_summary"},
@@ -228,7 +229,6 @@ def refresh_cae_result_summary(
         from aieng.schema_versions import CAE_RESULT_SUMMARY_SCHEMA  # type: ignore[import]
 
         summary = generate_cae_result_summary(result_path)
-        extra_artifacts = _ensure_refresh_evidence_extensions(result_path)
         warnings = _check_schema_version(
             summary.get("schema_version"),
             CAE_RESULT_SUMMARY_SCHEMA,
@@ -238,7 +238,7 @@ def refresh_cae_result_summary(
             "status": "ok",
             "package_path": str(result_path),
             "schema_version": summary.get("schema_version"),
-            "artifacts": list(_REFRESH_ARTIFACTS) + extra_artifacts,
+            "artifacts": list(_REFRESH_ARTIFACTS),
             "warnings": warnings,
         }
     except Exception as exc:
@@ -249,146 +249,6 @@ def refresh_cae_result_summary(
                 sys.path.remove(candidate)
             except ValueError:
                 pass
-
-
-def _ensure_refresh_evidence_extensions(package_path: Path) -> list[dict[str, str]]:
-    """Write runtime evidence extensions expected by the workbench.
-
-    Core result-summary generation owns the broad CAE summary. The workbench
-    additionally exposes compact per-field summaries and dynamic solver-run
-    evidence entries for UI/API review.
-    """
-    with zipfile.ZipFile(package_path, "r") as zf:
-        members = [(info, b"" if info.is_dir() else zf.read(info.filename)) for info in zf.infolist()]
-        names = {info.filename for info, _ in members}
-        computed = _read_json_member(zf, "results/computed_metrics.json")
-        evidence = _read_json_member(zf, "results/evidence_index.json") or {
-            "schema_version": "0.1",
-            "evidence_type": "cae_artifacts",
-            "entries": [],
-        }
-
-    additions: dict[str, bytes] = {}
-    artifacts: list[dict[str, str]] = []
-    field_specs = {
-        "displacement": {
-            "metric": "max_displacement",
-            "unit": "mm",
-            "role": "displacement_extrema",
-            "path": "results/fields/displacement.summary.json",
-        },
-        "stress": {
-            "metric": "max_von_mises_stress",
-            "unit": "MPa",
-            "role": "stress_extrema",
-            "path": "results/fields/stress.summary.json",
-        },
-    }
-    if isinstance(computed, dict):
-        for field_name, spec in field_specs.items():
-            metric = _metric_from_computed(computed, spec["metric"])
-            if metric is None:
-                continue
-            summary = {
-                "schema_version": "0.1",
-                "field_name": field_name,
-                "unit": metric.get("unit") or spec["unit"],
-                "source": {
-                    "source_type": "computed_metrics",
-                    "computed_metrics_path": "results/computed_metrics.json",
-                },
-                "stats": {
-                    "max_value": metric.get("value"),
-                    "min_value": None,
-                    "node_count": None,
-                    "values_finite": None,
-                },
-                "evidence_role": spec["role"],
-                "claim_advancement": "none",
-            }
-            additions[spec["path"]] = (json.dumps(summary, indent=2) + "\n").encode("utf-8")
-            artifacts.append({"path": spec["path"], "kind": "field", "role": "cae_field_summary"})
-
-    entries = evidence.setdefault("entries", [])
-    if isinstance(entries, list):
-        all_names = set(names) | set(additions)
-        _upsert_evidence(entries, "results/computed_metrics.json", "computed_metrics", "computed_metrics", ["post-processing evidence", "audit"], all_names)
-        _upsert_evidence(entries, "results/fields/displacement.summary.json", "field", "cae_field_summary", ["displacement_extrema", "audit"], all_names)
-        _upsert_evidence(entries, "results/fields/stress.summary.json", "field", "cae_field_summary", ["stress_extrema", "audit"], all_names)
-        for path in sorted(all_names):
-            if path.startswith("simulation/runs/") and path.endswith("/solver_run.json"):
-                _upsert_evidence(entries, path, "result", "solver_run_metadata", ["solver_execution_evidence", "audit"], all_names)
-            elif path.startswith("simulation/runs/") and "/outputs/" in path and path.lower().endswith(".frd"):
-                _upsert_evidence(entries, path, "result", "solver_raw_output", ["numerical_result_source", "audit"], all_names)
-    additions["results/evidence_index.json"] = (json.dumps(evidence, indent=2) + "\n").encode("utf-8")
-
-    if not additions:
-        return artifacts
-
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".aieng", dir=package_path.parent) as tmp:
-        tmp_path = Path(tmp.name)
-    try:
-        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as out:
-            seen: set[str] = set()
-            for info, data in members:
-                if info.filename in seen or info.filename in additions:
-                    continue
-                seen.add(info.filename)
-                out.writestr(info, data)
-            if "results/" not in seen:
-                out.writestr("results/", b"")
-            if any(path.startswith("results/fields/") for path in additions) and "results/fields/" not in seen:
-                out.writestr("results/fields/", b"")
-            for path, data in additions.items():
-                out.writestr(path, data)
-        shutil.move(str(tmp_path), package_path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
-    return artifacts
-
-
-def _read_json_member(zf: zipfile.ZipFile, path: str) -> Any:
-    if path not in zf.namelist():
-        return None
-    try:
-        return json.loads(zf.read(path))
-    except Exception:
-        return None
-
-
-def _metric_from_computed(computed: dict[str, Any], metric_key: str) -> dict[str, Any] | None:
-    for load_case in computed.get("load_cases") or []:
-        if not isinstance(load_case, dict):
-            continue
-        metrics = load_case.get("metrics")
-        if isinstance(metrics, dict) and isinstance(metrics.get(metric_key), dict):
-            return metrics[metric_key]
-    return None
-
-
-def _upsert_evidence(
-    entries: list[Any],
-    path: str,
-    kind: str,
-    role: str,
-    supports: list[str],
-    package_names: set[str],
-) -> None:
-    entry = next((e for e in entries if isinstance(e, dict) and e.get("path") == path), None)
-    exists = path in package_names
-    payload = {
-        "id": path.replace("/", "_").replace(".", "_"),
-        "path": path,
-        "kind": kind,
-        "role": role,
-        "exists": exists,
-        "supports": supports if exists else [],
-    }
-    if entry is None:
-        entries.append(payload)
-    else:
-        entry.update(payload)
 
 
 def refresh_preprocessing_summary(

@@ -14,8 +14,11 @@ from aieng.cae_result_summary import (
     generate_cae_result_summary,
     generate_evidence_index,
     generate_postprocessing_markdown,
+    read_result_evidence,
     write_cae_result_summary_package,
 )
+from aieng.results.cae_catalog import CAE_CATALOG_PATH, EVIDENCE_INDEX_PATH, evidence_entries, read_evidence_view
+from aieng.results.evidence_writer import _build_evidence_scaffold
 from aieng.schema_versions import CAE_RESULT_SUMMARY_SCHEMA, EVIDENCE_INDEX_SCHEMA
 
 
@@ -583,7 +586,7 @@ class TestGenerateEvidenceIndex:
 
     def test_solver_run_artifacts_in_evidence_index(self, tmp_path: Path) -> None:
         pkg = _build_package(tmp_path, {
-            "simulation/runs/run_001/solver_run.json": b'{"solver": "CalculiX"}',
+            "simulation/runs/run_001/solver_run.json": b'{"solver": "CalculiX","state":"completed","solved":true}',
             "simulation/runs/run_001/outputs/result.frd": b"** CalculiX FRD\n",
         })
         evidence = generate_evidence_index(pkg)
@@ -738,7 +741,62 @@ class TestGeneratePostprocessingMarkdown:
 
 
 class TestWriteCaeResultSummaryPackage:
-    def test_writes_three_files(self, tmp_path: Path) -> None:
+    def test_repeated_refresh_preserves_ledger_and_claims(self, tmp_path: Path) -> None:
+        ledger = _build_evidence_scaffold(set(), "task-A", "handoff-A")
+        ledger["evidence_index_id"] = "custom"
+        ledger["evidence_items"].append({
+            "evidence_id": "external-id", "evidence_type": "solver_result",
+            "artifact": {"path": "results/external.dat", "kind": "result_file"},
+            "producer": {"kind": "external_solver"}, "claim_support": ["C1"],
+            "verification": {"status": "unverified", "notes": "pending"},
+            "structured_payload": {"detail": [1, 2]},
+        })
+        original = {
+            EVIDENCE_INDEX_PATH: json.dumps(ledger).encode(),
+            "results/external.dat": b"data",
+            "ai/claim_map.json": b'{"claims":[{"claim_id":"C1","status":"unsupported"}]}',
+            FIELD_SUMMARY_STRESS_PATH: b'{"claim_advancement":"none"}',
+        }
+        pkg = _build_package(tmp_path, original)
+        for _ in range(2):
+            write_cae_result_summary_package(pkg, overwrite=True)
+            with zipfile.ZipFile(pkg) as zf:
+                assert {name: zf.read(name) for name in original} == original
+                assert len(zf.namelist()) == len(set(zf.namelist()))
+                view = read_evidence_view(zf)
+                entries = {e["path"]: e for e in evidence_entries(view)}
+                assert entries["results/external.dat"]["id"] == "external-id"
+                assert entries[FIELD_SUMMARY_STRESS_PATH]["exists"] is True
+                assert entries[FIELD_SUMMARY_DISPLACEMENT_PATH]["exists"] is False
+
+    @pytest.mark.parametrize("kind", ["cae_artifacts", "cae"])
+    def test_migrate_legacy_catalog(self, tmp_path: Path, kind: str) -> None:
+        custom = {"path": "custom.dat", "id": "keep", "role": "vendor", "kind": "setup",
+                  "exists": True, "supports": ["audit"], "notes": "keep"}
+        legacy = {"evidence_type": kind, "entries": [custom]}
+        pkg = _build_package(tmp_path, {EVIDENCE_INDEX_PATH: json.dumps(legacy).encode(), "custom.dat": b"x"})
+        for _ in range(2):
+            write_cae_result_summary_package(pkg, overwrite=True)
+            with zipfile.ZipFile(pkg) as zf:
+                assert json.loads(zf.read(EVIDENCE_INDEX_PATH)) == _build_evidence_scaffold(set(), None, None)
+                entries = json.loads(zf.read(CAE_CATALOG_PATH))["entries"]
+                assert entries.count(custom) == 1
+                assert not read_result_evidence(read_evidence_view(zf))["registered"]
+
+    @pytest.mark.parametrize("raw", [
+        b"{", b"[]", b'{"entries":[]}', b'{"evidence_items":[]}',
+        b'{"evidence_type":"cae_artifacts","entries":[],"evidence_items":[]}',
+        b'{"evidence_type":"cae_artifacts","entries":[],"entries":[]}',
+        b'{"evidence_type":"cae_artifacts","entries":[{"path":"incomplete"}]}',
+    ])
+    def test_invalid_evidence_is_not_replaced(self, tmp_path: Path, raw: bytes) -> None:
+        pkg = _build_package(tmp_path, {EVIDENCE_INDEX_PATH: raw})
+        before = pkg.read_bytes()
+        with pytest.raises(ValueError):
+            write_cae_result_summary_package(pkg, overwrite=True)
+        assert pkg.read_bytes() == before
+
+    def test_writes_summary_and_evidence(self, tmp_path: Path) -> None:
         pkg = _build_package(tmp_path, {"graph/constraints.json": b"{}"})
         out = write_cae_result_summary_package(pkg)
         assert out == pkg
@@ -761,8 +819,8 @@ class TestWriteCaeResultSummaryPackage:
         assert out == pkg
         with zipfile.ZipFile(pkg, "r") as zf:
             summary = json.loads(zf.read("results/result_summary.json"))
-            # Old result_summary.json counts as a result artifact, so mode is cae_result
-            assert summary["status"]["mode"] == "cae_result"
+            assert summary["status"]["mode"] == "cad_only"
+            assert not summary["status"]["has_results"]
 
     def test_writes_field_summary_artifacts_when_computed_metrics_present(self, tmp_path: Path) -> None:
         """Field summary artifacts are written when computed_metrics.json has displacement and stress."""
