@@ -1,7 +1,5 @@
 import { useMemo } from "react";
 
-import { Ruler } from "lucide-react";
-
 import {
   controllingNames,
   formatCompact,
@@ -30,7 +28,6 @@ export function ToleranceStackupPanel({ report, onUseInChat }: ToleranceStackupP
     <PanelShell
       storageKey="tolerancestackup"
       title="Tolerance stack-up"
-      icon={<Ruler className="h-4 w-4" aria-hidden="true" />}
       summary={toleranceStackupSummary(report!)}
     >
       {runDraft ? (

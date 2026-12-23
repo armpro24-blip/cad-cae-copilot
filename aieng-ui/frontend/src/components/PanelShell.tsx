@@ -7,7 +7,6 @@ type PanelShellProps = {
   /** Stable key for persisting the open/closed state across sessions. */
   storageKey: string;
   title: string;
-  icon?: ReactNode;
   /** Right-aligned status badge shown in the header (visible while collapsed). */
   status?: ReactNode;
   /** Optional one-line summary shown under the title while collapsed. */
@@ -26,7 +25,6 @@ type PanelShellProps = {
 export function PanelShell({
   storageKey,
   title,
-  icon,
   status,
   summary,
   defaultOpen = false,
@@ -46,11 +44,6 @@ export function PanelShell({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {icon ? (
-          <span className="insp-panel-icon" aria-hidden="true">
-            {icon}
-          </span>
-        ) : null}
         <span className="insp-panel-titlewrap">
           <strong className="insp-panel-title">{title}</strong>
           {!open && summary ? <span className="insp-panel-summary">{summary}</span> : null}

@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, CircleHelp, ClipboardCheck, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleHelp, ShieldCheck } from "lucide-react";
 
 import { PanelShell } from "./PanelShell";
 import {
@@ -34,7 +34,6 @@ export function ValueDemoCheckPanel({ check }: ValueDemoCheckPanelProps) {
     <PanelShell
       storageKey="valuedemo"
       title="Demo evidence diagnostics"
-      icon={<ClipboardCheck className="h-4 w-4" aria-hidden="true" />}
       status={<span className={`value-demo-status value-demo-status-${status}`}>{valueDemoHeadline(check)}</span>}
       summary="reproducible demo-evidence chain"
     >

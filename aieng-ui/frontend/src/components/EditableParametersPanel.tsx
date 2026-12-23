@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
-
 import {
   formatNumber,
   formatRange,
@@ -33,9 +31,7 @@ export function EditableParametersPanel({ parameters, onPreview }: EditableParam
     <PanelShell
       storageKey="editparams"
       title="Edit dimensions"
-      icon={<SlidersHorizontal className="h-4 w-4" aria-hidden="true" />}
       status={<span className="editparams-count">{safeParameters.length}</span>}
-      summary={`${safeParameters.length} editable`}
     >
       {groups.map((group) => (
         <div key={group.scope} className="editparams-group">
@@ -86,7 +82,7 @@ function ParameterRow({ param, onPreview }: {
       <div className="ep-row-main">
         <span className="ep-name" title={`${param.parameter_name} (constant ${param.cad_parameter_name})`}>
           {param.parameter_name.replace(/_/g, " ")}
-          <small>{[param.feature_name, range].filter(Boolean).join(" · ")}</small>
+          <small>{[param.feature_name, range].filter(Boolean).join(", ")}</small>
         </span>
         <input
           type="number"

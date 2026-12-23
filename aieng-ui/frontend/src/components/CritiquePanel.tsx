@@ -9,8 +9,6 @@ import {
   SEVERITY_LABEL,
   type Severity,
 } from "../app/critiqueFindings";
-import { ClipboardList } from "lucide-react";
-
 import type { CredibilityStamp, CritiqueFinding, StandardFastenerPlanSummary } from "../types";
 import { CredibilityBadge } from "./CredibilityBadge";
 import { PanelShell } from "./PanelShell";
@@ -44,7 +42,6 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
     <PanelShell
       storageKey="critique"
       title="Engineering critique"
-      icon={<ClipboardList className="h-4 w-4" aria-hidden="true" />}
       status={
         <span className="critique-headstatus">
           <CredibilityBadge credibility={credibility} />
@@ -53,7 +50,6 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
           </span>
         </span>
       }
-      summary={`${safeFindings.length} finding${safeFindings.length !== 1 ? "s" : ""}`}
     >
       {fastenerPlan ? (
         <div className="critique-fastener-plan">

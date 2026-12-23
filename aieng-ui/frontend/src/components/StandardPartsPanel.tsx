@@ -120,89 +120,29 @@ export function StandardPartsPanel({ projectId, onNotice }: StandardPartsPanelPr
 
   return (
     <section className="standard-parts-panel" aria-label="Standard parts library">
-      <div className="panel-head" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
-          <strong style={{ fontSize: "14px", color: "var(--text-primary, #e5e5e5)" }}>Standard Parts</strong>
-          <span style={{ fontSize: "11px", color: "var(--text-secondary, #a3a3a3)" }}>
-            {categories.length} categories
-          </span>
-        </div>
-
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              className={cat.id === activeCategory ? "compact-button" : "ghost-button compact-button"}
-              onClick={() => setActiveCategory(cat.id)}
-              style={{ fontSize: "11px", padding: "4px 10px", borderRadius: "999px" }}
-            >
-              {cat.displayName}
-            </button>
-          ))}
-        </div>
+      <h3>Standard parts</h3>
+      <select aria-label="Part category" value={activeCategory} onChange={(e) => setActiveCategory(e.target.value)}>
+        {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.displayName}</option>)}
+      </select>
+      {error && <p className="wb-note is-bad" role="alert">{humanizeApiError(error, "Couldn't load standard parts.")}</p>}
+      {loading && <p className="wb-empty">Loading…</p>}
+      <div>
+        {activePartTypes.map((pt) => {
+          const spec = specs[pt.name];
+          return spec ? (
+            <StandardPartCard
+              key={pt.name}
+              spec={spec}
+              selectedPreset={selectedPresets[pt.name] ?? null}
+              onPresetSelect={(name) => handlePresetSelect(pt.name, name)}
+              onParameterChange={(key, value) => handleParamChange(pt.name, key, value)}
+              currentParameters={currentParams[pt.name]}
+              onInsert={(params) => void handleInsert(pt.name, params)}
+            />
+          ) : <p key={pt.name} className="wb-empty">Loading {pt.displayName}…</p>;
+        })}
+        {!loading && activePartTypes.length === 0 && <p className="wb-empty">No part types in this category.</p>}
       </div>
-
-      {error && (
-        <div
-          style={{
-            padding: "10px",
-            borderRadius: "8px",
-            background: "rgba(239, 68, 68, 0.08)",
-            border: "1px solid rgba(239, 68, 68, 0.3)",
-            color: "#fca5a5",
-            fontSize: "12px",
-          }}
-        >
-          {humanizeApiError(error, "Couldn't load standard parts.")}
-        </div>
-      )}
-
-      {loading ? (
-        <div style={{ padding: "20px", textAlign: "center", color: "var(--text-tertiary, #737373)", fontSize: "12px" }}>
-          Loading categories…
-        </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          {activePartTypes.map((pt) => {
-            const spec = specs[pt.name];
-            if (!spec) {
-              return (
-                <div
-                  key={pt.name}
-                  style={{
-                    padding: "16px",
-                    borderRadius: "10px",
-                    border: "1px solid var(--glass-line, rgba(180, 196, 218, 0.16))",
-                    background: "rgba(255, 255, 255, 0.04)",
-                    color: "var(--text-tertiary, #737373)",
-                    fontSize: "12px",
-                    textAlign: "center",
-                  }}
-                >
-                  Loading {pt.displayName}…
-                </div>
-              );
-            }
-            return (
-              <StandardPartCard
-                key={pt.name}
-                spec={spec}
-                selectedPreset={selectedPresets[pt.name] ?? null}
-                onPresetSelect={(name) => handlePresetSelect(pt.name, name)}
-                onParameterChange={(key, value) => handleParamChange(pt.name, key, value)}
-                currentParameters={currentParams[pt.name]}
-                onInsert={(params) => void handleInsert(pt.name, params)}
-              />
-            );
-          })}
-          {activePartTypes.length === 0 && (
-            <div style={{ textAlign: "center", color: "var(--text-tertiary, #737373)", fontSize: "12px", padding: "16px" }}>
-              No part types in this category.
-            </div>
-          )}
-        </div>
-      )}
     </section>
   );
 }

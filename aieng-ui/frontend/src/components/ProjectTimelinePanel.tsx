@@ -1,6 +1,6 @@
-import { Activity, AlertTriangle, CheckCircle2, Clock3, Copy, FileText, History, ListTree, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Copy, History } from "lucide-react";
 
-import type { ProjectTimeline, ProjectTimelineEntry, ProjectTimelineEntryKind, TimelineNextAction, TimelineSnapshot } from "../app/projectTimeline";
+import type { ProjectTimeline, ProjectTimelineEntry, TimelineNextAction, TimelineSnapshot } from "../app/projectTimeline";
 import { PanelShell } from "./PanelShell";
 
 type ProjectTimelinePanelProps = {
@@ -9,16 +9,6 @@ type ProjectTimelinePanelProps = {
   onApproveRun?(runId: string): void;
   onRejectRun?(runId: string): void;
   onCopyNextAction?(text: string): void;
-};
-
-const KIND_ICON: Record<ProjectTimelineEntryKind, typeof Activity> = {
-  run: Clock3,
-  approval: ShieldCheck,
-  tool: Activity,
-  snapshot: History,
-  artifact: FileText,
-  next_action: Activity,
-  failure: AlertTriangle,
 };
 
 function fmtTime(value: string): string {
@@ -99,7 +89,7 @@ function snapshotMeta(snapshot: TimelineSnapshot): string {
     snapshot.partCount === null ? null : `${snapshot.partCount} part${snapshot.partCount === 1 ? "" : "s"}`,
     snapshot.createdAt ? fmtTime(snapshot.createdAt) : null,
   ].filter(Boolean);
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 export function ProjectTimelinePanel({
@@ -113,7 +103,7 @@ export function ProjectTimelinePanel({
   const visible = timeline.entries.slice(0, 12);
 
   const runSummary = `${timeline.runCount} run${timeline.runCount === 1 ? "" : "s"}${
-    timeline.activityCount ? ` · ${timeline.activityCount} event${timeline.activityCount === 1 ? "" : "s"}` : ""
+    timeline.activityCount ? `, ${timeline.activityCount} event${timeline.activityCount === 1 ? "" : "s"}` : ""
   }`;
   const statusBadge = timeline.warningCount ? (
     <span className="project-timeline-warning">
@@ -141,18 +131,13 @@ export function ProjectTimelinePanel({
     <PanelShell
       storageKey="timeline"
       title="Project timeline"
-      icon={<ListTree className="h-4 w-4" aria-hidden="true" />}
       status={statusBadge}
       summary={runSummary}
     >
       <ol className="project-timeline-list">
         {visible.map((entry) => {
-          const Icon = KIND_ICON[entry.kind] ?? Activity;
           return (
             <li key={entry.id} className={`project-timeline-entry ${tone(entry)}`}>
-              <div className="project-timeline-icon" aria-hidden="true">
-                <Icon className="h-4 w-4" />
-              </div>
               <div className="project-timeline-body">
                 <div className="project-timeline-row">
                   <strong>{entry.title}</strong>

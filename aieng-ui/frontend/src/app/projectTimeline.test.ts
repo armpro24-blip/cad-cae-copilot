@@ -470,7 +470,7 @@ describe("buildProjectTimeline", () => {
       id: "activity:call_1:tool_failed:2026-06-25T14:00:00.000Z",
       kind: "failure",
       status: "tool_failed",
-      title: "tool failed: cae.run_solver",
+      title: "Solve: failed",
       detail: "CalculiX returned a non-zero exit code.",
       sourceRunId: "activity",
     }));

@@ -90,7 +90,7 @@ function Comparison({ state, materials, outlineShown, onOutline }: {
     { label: "Mass", unit: "g", before: mass(geometry.before), after: mass(geometry.after) },
     { label: "Volume", unit: "mm³", before: volume(geometry.before), after: volume(geometry.after) },
     ...comparison.comparison.map((row) => ({
-      label: metricLabel(row.metric) + (cases > 1 && row.load_case_id ? ` · ${row.load_case_id}` : ""),
+      label: metricLabel(row.metric) + (cases > 1 && row.load_case_id ? `, ${row.load_case_id}` : ""),
       unit: row.unit ?? "", before: row.before, after: row.after,
     })),
     { label: "Solve time", unit: "s", before: cost.before.seconds, after: cost.after.seconds, digits: 3 },
@@ -142,8 +142,7 @@ function Comparison({ state, materials, outlineShown, onOutline }: {
         {outlineShown ? "Hide the earlier shape" : "Outline the earlier shape in 3D"}
       </button>
       <p className="wb-hint">
-        Stress and displacement are the peak of each run and may sit at different places. The colour plot shows the latest
-        run only; the backend does not serve fields of earlier runs.
+        Each run's peak may sit at a different place. The colours in 3D show the latest run only.
         {density !== null && " Mass uses the current material for both runs."}
       </p>
     </>

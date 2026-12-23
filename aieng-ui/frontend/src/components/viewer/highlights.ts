@@ -6,7 +6,7 @@ import { modelToDisplayVec, type DisplayTransform } from "./coordinateFrames";
 // Face-highlight overlay generation: build translucent meshes that sit on top of
 // the displayed geometry to mark selected B-Rep faces, plus the disposal helper.
 
-const SELECTION_COLOR = 0x7dd3fc;
+const SELECTION_COLOR = 0xb9d6f2;
 
 export function disposeHighlightObject(child: THREE.Object3D) {
   if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {

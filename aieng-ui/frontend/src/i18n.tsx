@@ -77,7 +77,20 @@ const workbenchLabels: Record<string, string> = {
   "Deny": "拒绝",
   "Activity": "执行记录",
   "Hide look-ups": "隐藏查询",
-  "Nothing has run on this project since the backend started.": "后端启动以来，这个工程还没有执行记录。",
+  "Nothing has run yet.": "还没有执行记录。",
+  "Show 1 look-up": "显示 1 次查询",
+  "Materials": "材料",
+  "Standard parts": "标准件",
+  "Bill of materials": "物料清单",
+  "All categories": "全部类别",
+  "Yield, MPa": "屈服强度 MPa",
+  "Density, kg/m³": "密度 kg/m³",
+  "Assign": "指定",
+  "Remove from comparison": "移出对比",
+  "Choose a standard size": "选择标准规格",
+  "Insert into project": "插入工程",
+  "Applying a value changes the model only after you approve it.": "只有在你批准后，选定的数值才会改动模型。",
+  "Each run's peak may sit at a different place. The colours in 3D show the latest run only.": "两次求解的峰值位置可能不同。三维颜色只显示最近一次求解。",
   "Live": "实时",
   "Connecting": "连接中",
   "Reconnecting": "重新连接中",
@@ -86,7 +99,7 @@ const workbenchLabels: Record<string, string> = {
   "Peak stress": "最大应力",
   "Load case": "工况",
   "Selected": "已选对象",
-  "Whole model. Click a part, face, load or hot spot to narrow it; Shift adds more.": "整个模型。点选零件、面、载荷或热点可缩小范围，按住 Shift 可多选。",
+  "Whole model. Click something in it to narrow the task.": "整个模型。在模型上点选可缩小任务范围。",
   "Goal": "目标",
   "Start with an analysis setup": "先设置分析",
   "May change": "允许修改",
@@ -96,7 +109,7 @@ const workbenchLabels: Record<string, string> = {
   "Keep loads, supports and material": "保持载荷、约束和材料不变",
   "Copy task for agent": "复制任务给 AI",
   "Copied. Paste it into your agent; its steps appear below as it works.": "已复制。粘贴给你的 AI，它的执行步骤会显示在下方。",
-  "The workbench cannot start an agent. Paste the task into Claude Code, Codex or another agent connected to it.": "工作台不能启动 AI。请把任务粘贴到已连接的 Claude Code、Codex 或其他 AI。",
+  "Paste it into your agent; the workbench cannot start one.": "请粘贴到你的 AI 助手；工作台不能启动它。",
   "How to connect an agent": "如何连接 AI",
   "Nothing recorded yet. Ask your agent for a manufacturability check, a mesh convergence study or a tolerance stack-up.": "还没有记录。可以让 AI 做可制造性检查、网格收敛性研究或公差累积分析。",
   "What the agent receives": "AI 收到的内容",
@@ -163,6 +176,57 @@ const workbenchLabels: Record<string, string> = {
   "Expected impact": "预期影响",
   "Last edit": "上次修改",
   "Project timeline": "工程时间线",
+  "Name": "名称",
+  "Search": "搜索",
+  "Search materials": "搜索材料",
+  "Search projects": "搜索项目",
+  "Disp.": "位移",
+  "Stress": "应力",
+  "Type": "类型",
+  "Qty": "数量",
+  "Material": "材料",
+  "Colormap": "配色",
+  "Bands": "分级",
+  "Range": "范围",
+  "Reset": "重置",
+  "Isolate": "只看高值",
+  "Result field": "结果类型",
+  "Fit model (F)": "适应窗口（F）",
+  "Iso view (1)": "轴测（1）",
+  "Front view (2)": "前视（2）",
+  "Right view (3)": "右视（3）",
+  "Top view (4)": "俯视（4）",
+  "Peak and minimum": "峰值和最小值",
+  "Switch project": "切换项目",
+  "Delete project": "删除项目",
+  "Refresh": "刷新",
+  "Bearing": "轴承",
+  "Fastener": "紧固件",
+  "Shaft": "轴",
+  "Hole": "孔",
+  "Structural Profile": "型材",
+  "Stainless Steel": "不锈钢",
+  "Aluminum Alloy": "铝合金",
+  "Copper Alloy": "铜合金",
+  "Nickel Alloy": "镍合金",
+  "Magnesium Alloy": "镁合金",
+  "Titanium Alloy": "钛合金",
+  "Carbon / Alloy Steel": "碳钢与合金钢",
+  "Composite": "复合材料",
+  "Engineering Plastic": "工程塑料",
+  "Other Metal": "其他金属",
+  "Mass uses the current material for both runs.": "两次计算的质量都按当前材料算。",
+  "# faces": "# 个面",
+  "# face": "# 个面",
+  "Show # look-ups": "显示 # 条查询",
+  "Show # look-up": "显示 # 条查询",
+  "fixed": "固定",
+  "fixed (#)": "固定（#）",
+  "#m ago": "# 分钟前",
+  "#h ago": "# 小时前",
+  "#d ago": "# 天前",
+  "# runs, # events": "# 次运行，# 个事件",
+  "e.g. Cut the peak stress by 30% without adding more than 50 g": "例如：峰值应力降低 30%，增重不超过 50 g",
 };
 
 const zhToEn: Record<string, string> = {
@@ -597,8 +661,21 @@ function toGbkMojibake(text: string) {
   }
 }
 
+/** Exact match, or a match with every number written as "#" ("15 faces" uses "# faces"). */
+function translateLabel(text: string): string | null {
+  if (Object.hasOwn(workbenchLabels, text)) return workbenchLabels[text];
+  const numbers = text.match(/\d+/g);
+  const pattern = text.replace(/\d+/g, "#");
+  if (!numbers || !Object.hasOwn(workbenchLabels, pattern)) return null;
+  let index = 0;
+  return workbenchLabels[pattern].replace(/#/g, () => numbers[index++]);
+}
+
 export function translateText(text: string, language = activeLanguage): string {
-  if (language !== "en" && Object.hasOwn(workbenchLabels, text)) return workbenchLabels[text];
+  if (language !== "en") {
+    const label = translateLabel(text);
+    if (label !== null) return label;
+  }
   if (language !== "en") return applyDictionary(text, enToZh);
 
   const translated = applyDictionary(text, zhToEn);

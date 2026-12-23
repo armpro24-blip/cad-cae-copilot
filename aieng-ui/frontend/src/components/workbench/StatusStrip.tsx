@@ -20,7 +20,7 @@ const LIVE: Record<string, [string, string]> = {
   offline: ["Offline", "failed"],
 };
 
-/** Units, load case, headline numbers, and the three separate verdicts. */
+/** Load case (when there is a choice), headline numbers, and the three separate verdicts. */
 export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripProps) {
   const [open, setOpen] = useState<Verdict["key"] | null>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -68,8 +68,10 @@ export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripPro
         {stress && <span title="Peak of nodal-averaged stress">Peak stress <b>{formatFieldValue(stress.value, stress.unit)}</b></span>}
         {displacement && <span>Max displacement <b>{formatFieldValue(displacement.value, displacement.unit)}</b></span>}
         {loadCase && <span className="wb-status-minor">Load case <b data-i18n-skip>{loadCase}</b></span>}
-        <span className="wb-status-minor">mm · N · MPa</span>
-        <span><i className={`wb-dot is-${liveTone}`} aria-hidden /> <span>{liveLabel}</span></span>
+        {/* A working connection needs no words. */}
+        <span title={liveLabel} role="status" aria-label={liveLabel}>
+          <i className={`wb-dot is-${liveTone}`} aria-hidden />{live !== "live" && <> <span>{liveLabel}</span></>}
+        </span>
       </div>
     </footer>
   );

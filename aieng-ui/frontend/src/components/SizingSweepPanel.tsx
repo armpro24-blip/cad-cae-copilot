@@ -1,7 +1,5 @@
 import { useMemo } from "react";
 
-import { TrendingUp } from "lucide-react";
-
 import {
   isSizingSweepReportMeaningful,
   sizingSweepRunDraft,
@@ -40,12 +38,13 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
 
   if (!isSizingSweepReportMeaningful(report)) return null;
   const withdrawal = sizingSweepWithdrawal(report!);
+  // Usually the objective is the mass, which has its own column.
+  const showObjective = rows.some((row) => row.objectiveValue !== row.mass);
 
   return (
     <PanelShell
       storageKey="sizingsweep"
       title="Sizing sweep"
-      icon={<TrendingUp className="h-4 w-4" aria-hidden="true" />}
       summary={sizingSweepSummary(report!)}
     >
       {withdrawal && (
@@ -84,10 +83,9 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
         <table className="sizing-sweep-table">
           <thead>
             <tr>
-              <th>Rank</th>
               <th>Value</th>
               <th>Status</th>
-              <th>Objective</th>
+              {showObjective && <th>Objective</th>}
               <th>Stress</th>
               <th>Disp.</th>
               <th>Mass</th>
@@ -99,14 +97,13 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
                 key={row.rank}
                 className={row.isRecommended ? "sizing-sweep-recommended" : undefined}
               >
-                <td>{row.rank}</td>
                 <td>{fmt(row.value)}</td>
                 <td>
                   <span className={`sizing-sweep-status ${STATUS_CLASS[row.status] ?? "sizing-status-warn"}`}>
                     {row.status}
                   </span>
                 </td>
-                <td>{fmt(row.objectiveValue)}</td>
+                {showObjective && <td>{fmt(row.objectiveValue)}</td>}
                 <td>{fmt(row.stress)}</td>
                 <td>{fmt(row.displacement)}</td>
                 <td>{fmt(row.mass)}</td>
@@ -117,7 +114,7 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
       </div>
 
       <div className="sizing-sweep-foot">
-        Read-only ranking; applying the winner still flows through the approval-gated <code>cad.edit_parameter</code> path.
+        Applying a value changes the model only after you approve it.
       </div>
     </PanelShell>
   );

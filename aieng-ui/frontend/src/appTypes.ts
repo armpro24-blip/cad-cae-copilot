@@ -99,6 +99,8 @@ export type PickedFace = {
   kind?: "part" | "load" | "support" | "hotspot";
   /** Faces to highlight; a plain face highlights the one named by its pointer. */
   faceIds?: string[];
+  /** The few words the tree shows; the rest is in `detail`. */
+  brief?: string;
   /** Measured facts shown to the user and handed to the agent, e.g. "500 N −Z". */
   detail?: string;
   /** Model-frame point the view centres on (hot spots). */

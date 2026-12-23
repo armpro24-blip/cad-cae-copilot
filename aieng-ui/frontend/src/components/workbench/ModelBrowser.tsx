@@ -37,7 +37,7 @@ export function ModelBrowser({ brep, setup, regions, selection, onSelect }: Mode
         >
           <Icon aria-hidden />
           <span className="wb-ellipsis" data-i18n-skip>{item.label}</span>
-          <small className="wb-ellipsis" data-i18n-skip>{item.detail}</small>
+          <small className="wb-ellipsis" data-i18n-skip>{item.brief}</small>
         </button>
       </div>
     );

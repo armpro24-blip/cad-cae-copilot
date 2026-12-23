@@ -1,8 +1,7 @@
 import { useMemo } from "react";
-import { GitCompare } from "lucide-react";
-
 import { shapeEditDiff } from "../app/editDiff";
 import type { EntitySurvivalView } from "../app/editDiff";
+import { toolTitle } from "../app/runFeed";
 import type { EditDiffResponse } from "../types";
 import { InfoTip } from "./InfoTip";
 import { PanelShell } from "./PanelShell";
@@ -27,7 +26,6 @@ export function EditDiffPanel({ editDiff }: EditDiffPanelProps) {
     <PanelShell
       storageKey="editdiff"
       title="Last edit"
-      icon={<GitCompare className="h-4 w-4" aria-hidden="true" />}
       status={
         view.needsAttention ? (
           <span className="editdiff-flag editdiff-flag-bad">needs review</span>
@@ -35,7 +33,7 @@ export function EditDiffPanel({ editDiff }: EditDiffPanelProps) {
           <span className="editdiff-flag editdiff-flag-good">clean</span>
         )
       }
-      summary={view.tool ?? undefined}
+      summary={view.tool ? toolTitle(view.tool) : undefined}
     >
       {view.regression ? (
         <div className="editdiff-section">
@@ -137,6 +135,8 @@ function EntitySurvivalRow({
   survival: EntitySurvivalView | null;
 }) {
   if (!survival) return null;
+  // Survivors are counted above; name only the references that need a look.
+  const changed = survival.referenced.filter((ref) => ref.status !== "survived");
   return (
     <div className="editdiff-topo-changes">
       <span>
@@ -145,9 +145,9 @@ function EntitySurvivalRow({
       {survival.survived > 0 ? <span>{survival.survived} survived</span> : null}
       {survival.added > 0 ? <span>+ {survival.added} added</span> : null}
       {survival.removed > 0 ? <span>− {survival.removed} removed</span> : null}
-      {survival.referenced.length > 0 ? (
+      {changed.length > 0 ? (
         <span className="editdiff-referenced">
-          {survival.referenced.map((ref) => {
+          {changed.map((ref) => {
             const statusClass = ["lost", "survived", "new", "unknown"].includes(ref.status)
               ? `editdiff-ref-${ref.status}`
               : "editdiff-ref-unknown";

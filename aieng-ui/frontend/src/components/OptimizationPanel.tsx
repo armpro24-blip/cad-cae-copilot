@@ -14,8 +14,6 @@ import { isConvergenceMeaningful, type OptimizationConvergence } from "../app/op
 import { ConvergenceChart } from "./ConvergenceChart";
 import { PanelShell } from "./PanelShell";
 import { EditComparison, readComparison } from "./EditComparison";
-import { Sigma } from "lucide-react";
-
 type OptimizationPanelProps = {
   study: OptimizationStudy | null;
   editComparison?: unknown;
@@ -56,7 +54,6 @@ export function OptimizationPanel(props: OptimizationPanelProps) {
     <PanelShell
       storageKey="optimization"
       title="Optimization study"
-      icon={<Sigma className="h-4 w-4" aria-hidden="true" />}
       summary={comparison ? `Edit comparison · ${comparison.status}` : `${count} candidate${count !== 1 ? "s" : ""}`}
     >
       {comparison && <EditComparison review={comparison} />}
