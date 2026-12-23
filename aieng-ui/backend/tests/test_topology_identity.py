@@ -231,3 +231,26 @@ def test_cae_binding_survives_a_real_hole_cut(tmp_path: Path) -> None:
     assert verdict["face_character_mismatches"] == []
     assert verdict["references_reverified"] is True
     assert verdict["valid"] is True
+
+
+def test_resized_bore_keeps_its_id_when_its_axis_reverses() -> None:
+    """Filling and recutting one bore of a pattern reversed its axis; the support on it was lost."""
+    kept = _cyl("face_007", (0, 0, -1), (-33, -3, -5, -27, 3, 5), 188.5, 3.0)
+    old = _topo(*_BEAM, kept, _cyl("face_008", (0, 0, -1), (27, -3, -5, 33, 3, 5), 188.5, 3.0))
+    new = _topo(*map(dict, _BEAM), _cyl("face_007", (0, 0, 1), (28, -2, -5, 32, 2, 5), 125.7, 2.0),
+                {**kept, "id": "face_008"})
+    report = stabilize_topology_face_ids(old, new)
+
+    faces = {f["id"]: f for f in new["entities"]}
+    assert faces["face_008"]["radius"] == 2.0
+    assert faces["face_007"]["radius"] == 3.0
+    assert report["retired_ids"] == []
+
+
+def test_reversed_cone_is_not_the_same_face() -> None:
+    def cone(fid, z):
+        return {**_cyl(fid, (0, 0, z), (0, 0, 0, 6, 6, 4), 80.0, 3.0), "surface_type": "cone"}
+
+    report = stabilize_topology_face_ids(_topo(*_BEAM, cone("face_007", 1)),
+                                         _topo(*map(dict, _BEAM), cone("face_007", -1)))
+    assert report["retired_ids"] == ["face_007"]

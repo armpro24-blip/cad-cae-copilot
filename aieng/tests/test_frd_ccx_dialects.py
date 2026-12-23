@@ -94,7 +94,23 @@ def test_real_buckling_frd_with_analysis_type() -> None:
         [155.8898, 155.8898, 1469.311], rel=1e-6
     )
     assert cases["buckling_001"]["lowest_buckling_factor"] == pytest.approx(155.8898, rel=1e-6)
+    assert cases["buckling_001"]["lowest_positive_buckling_factor"] == 155.8898091
     assert len(cases) == 2
+
+
+def test_frd_buckling_direction_excludes_reference_step(tmp_path: Path) -> None:
+    frd = tmp_path / "mixed.frd"
+    text = (CCX / "buckling.frd").read_text().replace(" 155.8898091", "-155.8898091")
+    frd.write_text(text)
+    result = extract_computed_metrics(frd, analysis_type="buckling")
+    metrics = _metrics(result)["buckling_001"]
+    assert metrics["lowest_buckling_factor"] == -155.889809
+    assert metrics["lowest_positive_buckling_factor"] == 1469.311421
+
+    frd.write_text(text.replace(" 1469.311421", "-1469.311421"))
+    result = extract_computed_metrics(frd, analysis_type="buckling")
+    assert "lowest_positive_buckling_factor" not in _metrics(result)["buckling_001"]
+    assert any("inconclusive" in w for w in result["warnings"])
 
 
 def test_real_buckling_frd_without_analysis_type_is_qualified() -> None:
