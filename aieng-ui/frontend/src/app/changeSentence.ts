@@ -14,7 +14,6 @@ const WORDS = {
     earlier: "Other edits came before this one. ",
     unexpected: (parts: string) => `Also changed, though not asked for: ${parts}.`,
     nothingElse: "Nothing else changed.",
-    unverified: "Whether anything else changed is not confirmed.",
     unknown: "The model changed, but what changed could not be determined.",
     faces: (count: number) => `${count} ${count === 1 ? "face" : "faces"} changed, marked in the view. `,
     none: "The shape did not change.",
@@ -28,7 +27,6 @@ const WORDS = {
     earlier: "在这之前还有其他修改。",
     unexpected: (parts: string) => `这些零件也变了，但不在要求之内：${parts}。`,
     nothingElse: "其他部分没有变化。",
-    unverified: "其他部分是否变化，未能确认。",
     unknown: "模型已改动，但无法确定改了什么。",
     faces: (count: number) => `${count} 个面有变化，已在模型上标出。`,
     none: "形状没有变化。",
@@ -76,6 +74,6 @@ export function changeSentence(change: ChangeRecord, language: Language, missedE
   if (!facts.length) return (earlier + (unexpected || (verified ? words.none : words.unknown))).trim();
   const shown = facts.slice(0, MAX_FACTS).map((fact) => factText(fact, words) + words.stop).join("");
   const more = facts.length > MAX_FACTS ? words.more(facts.length - MAX_FACTS) : "";
-  const rest = unexpected || (verified ? (missedEdits ? "" : words.nothingElse) : words.unverified);
+  const rest = unexpected || (verified && !missedEdits ? words.nothingElse : "");
   return (shown + more + earlier + rest).trim();
 }
