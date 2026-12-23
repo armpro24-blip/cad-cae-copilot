@@ -18,6 +18,14 @@ it("keeps solved, credible and acceptable apart", () => {
   expect(read(result({ claim_tier: "stale_geometry" }))[1]).toEqual(["Outdated: model changed", "bad"]);
 });
 
+it("does not carry a pass or a failure over to a changed model", () => {
+  for (const targets of [{ total: 1, pass: 1, fail: 0 }, { total: 1, pass: 0, fail: 1 }]) {
+    const acceptance = resolveVerdicts(result({ claim_tier: "stale_geometry" }, targets))[2];
+    expect(acceptance).toMatchObject({ value: "Solve again to know", tone: "idle" });
+    expect(acceptance.detail[0]).toContain(targets.pass ? "1 of 1 pass" : "1 of 1 fail");
+  }
+});
+
 it("shows the backend's qualifications instead of an unqualified pass", () => {
   const [, credibility] = resolveVerdicts(result({ qualifications: ["Mesh study did not converge"] }));
   expect(credibility).toMatchObject({ value: "With reservations", tone: "warn" });

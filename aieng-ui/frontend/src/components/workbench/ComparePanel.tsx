@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { useRunComparison, type RunComparisonState } from "../../app/useRunComparison";
+import { usePreviousShape, useRunComparison, type RunComparisonState } from "../../app/useRunComparison";
 import type { RunGeometry } from "../../app/runGeometry";
 import { resultFieldLabel } from "../viewer/resultFields";
 
@@ -26,7 +26,8 @@ export function ComparePanel({ projectId, runs, version, materials, outlineShown
   const [chosen, setChosen] = useState<{ before?: string; after?: string }>({});
   useEffect(() => setChosen({}), [projectId]);
   const after = chosen.after && runs.includes(chosen.after) ? chosen.after : runs.at(-1) ?? null;
-  const before = chosen.before && runs.includes(chosen.before) ? chosen.before : runs.at(-2) ?? null;
+  const previous = usePreviousShape(projectId, runs, after, version);
+  const before = chosen.before && runs.includes(chosen.before) ? chosen.before : previous ?? null;
   const state = useRunComparison(projectId, before, after, version);
   // An outline belongs to the pair it was opened for.
   useEffect(() => () => onOutline(null), [before, after, projectId, onOutline]);
@@ -46,6 +47,7 @@ export function ComparePanel({ projectId, runs, version, materials, outlineShown
     <label>
       <span>{label}</span>
       <select value={value ?? ""} onChange={(event) => setChosen({ ...chosen, [side]: event.target.value })}>
+        {value === null && <option value="" />}
         {runs.map((run) => <option key={run}>{run}</option>)}
       </select>
     </label>
@@ -59,7 +61,7 @@ export function ComparePanel({ projectId, runs, version, materials, outlineShown
         {picker("After", "after", after)}
       </div>
       {before === after && <p className="wb-empty">Choose two different runs.</p>}
-      {state.status === "loading" && <p className="wb-empty" role="status">Reading both runs…</p>}
+      {(state.status === "loading" || previous === undefined) && <p className="wb-empty" role="status">Reading both runs…</p>}
       {state.status === "error" && <p className="wb-note is-bad" role="alert">{state.message}</p>}
       {state.status === "ready" && (
         <Comparison state={state} materials={materials} outlineShown={outlineShown} onOutline={onOutline} />

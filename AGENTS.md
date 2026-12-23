@@ -384,6 +384,8 @@ Right: one inspector with Task / Compare / Checks / Library tabs
 Bottom: three separate verdicts — did it solve, can it be trusted, does it pass
 ([`verdicts.ts`](aieng-ui/frontend/src/app/verdicts.ts)). They only word
 `result_contract` and `design_target_comparisons`; never derive one from another.
+The one exception: after a model change (`claim_tier: "stale_geometry"`) the third
+reads "Solve again to know", because its comparison describes the earlier shape.
 - **Task.** One selection model covers the tree and the 3D view. The tab turns
   selection + goal + allowed scope into text for the connected agent
   ([`agentTask.ts`](aieng-ui/frontend/src/app/agentTask.ts)). The workbench cannot
@@ -395,7 +397,8 @@ Bottom: three separate verdicts — did it solve, can it be trusted, does it pas
 - **Compare.** Two runs via `cae.compare_runs`, with size, volume and mass read
   from the CAD snapshot that recorded the same geometry revision
   ([`runGeometry.ts`](aieng-ui/frontend/src/app/runGeometry.ts)). No matching
-  snapshot reads "not recorded"; a neighbouring one is never substituted.
+  snapshot reads "not recorded"; a neighbouring one is never substituted. It opens
+  on the latest run against the last one that solved another geometry revision.
 - **Imported STEP previews** are written by trimesh (Z-up, mm, one merged mesh),
   unlike build123d previews (Y-up, metres, one primitive per face).
   `inGlbFrame` aligns them on load; picking then goes by the hit point.

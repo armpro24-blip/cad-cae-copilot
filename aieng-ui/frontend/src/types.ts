@@ -1586,6 +1586,19 @@ export type SizingSweepReport = {
   recommended?: SizingSweepVariant | null;
   recommendation_reason?: string;
   safe_to_apply?: boolean;
+  /** One extra solve of the winner under a changed load; anything but a pass withdraws the recommendation. */
+  load_margin?: {
+    status: "no_margin" | "passes_tested_load" | "unknown";
+    reason?: string;
+    screening_winner?: number;
+    load_factor?: number;
+    rotation_deg?: number;
+    limits?: Record<string, number>;
+    metrics?: Record<string, number | null>;
+    violations?: string[];
+  };
+  /** Finer-mesh check of the winner; an unverified one is not recommended. */
+  convergence?: { screening_winner?: number | null; verified?: boolean };
   next_step?: string;
   credibility?: CredibilityStamp;
   honesty?: Record<string, unknown>;
