@@ -124,7 +124,7 @@ Results are for engineering review. They are not certified for production.
 - **Recommendations can be withdrawn.** A beam passed at 0.558 mm. With 10% more load, tilted by 5°, it moved 0.611 mm against a 0.58 mm limit, so the recommendation was dropped.
 - **The solver path is tested.** CI compares CalculiX results with [closed-form references](aieng/benchmarks/datasets/analytical_fea) within stated tolerances.
 
-**Supported:** linear static, modal, linear buckling, steady-state heat and one-way thermal stress.
+**Supported:** linear static, modal, linear buckling, steady-state heat and one-way thermal stress with steady or time-varying prescribed temperatures.
 
 **Not supported:** fatigue and durability. There is nowhere to enter cycles or a required life. General assemblies use simplified joints without contact or bolt preload. 3D topology optimization is experimental, and converting meshes to CAD works best on flat and cylindrical shapes.
 

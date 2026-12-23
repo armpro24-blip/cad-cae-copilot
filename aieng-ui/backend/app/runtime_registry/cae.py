@@ -4003,7 +4003,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "materials, boundary conditions, loads, and the face-to-NSET mapping "
             "(simulation/cae_mapping.json). Load/BC targets must be NSET names; "
             "bind NSETs to faces with cae_mapping.json. Writes only to allowed setup paths; "
-            "rejects results/ and path traversal."
+            "rejects results/ and path traversal. "
+            "For transient thermal strain, set simulation/solver_settings.json analysis_type "
+            "to thermal_structural with reference_temperature (initial °C) and thermal_cycle: "
+            "{time_step_s: dt, temperatures_c: {NSET: [[0, initial], [seconds, degC], ...]}}. "
+            "Use linear ramps, shared end time and knots on the dt grid (max 100 increments). "
+            "Prescribe DOF 11 at the initial temperature on each named set. Other temperature "
+            "sets stay at the reference. Include density_kg_m3, specific_heat_j_kg_k, "
+            "thermal_conductivity_w_mk, thermal_expansion_per_k and elastic properties."
         ),
         input_schema=_schema("cae.apply_setup_patch"),
     )
@@ -4166,7 +4173,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if "force_balance" in solver_result:
             findings["force_balance"] = solver_result["force_balance"]
         extracted = solver_result.get("extracted_metrics") or {}
-        for key in ("load_set_displacements", "boundary_set_displacements"):
+        for key in ("load_set_displacements", "boundary_set_displacements", "thermal_cycle"):
             if samples := extracted.get(key):
                 findings[key] = samples
         cases = extracted.get("load_cases") or []
@@ -4566,6 +4573,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Ux/Uy/Uz nodal extrema per LOAD set in mm, not continuous bounds. "
             "Verified steady thermal-structural runs include boundary_set_displacements "
             "with the same extrema per temperature BC set. "
+            "For heating and cooling use cae.apply_setup_patch with thermal_cycle. Compare "
+            "thermal_cycle.samples by time_s and signed axis in sets, allowing for datum motion. "
+            "Missing samples cannot establish a fit. Peaks are sampled in space and time. "
             "Pass task_description only to derive the setup with AI preprocessing (needs an API key)."
         ),
         input_schema=_schema("cae.run_simulation_pipeline"),

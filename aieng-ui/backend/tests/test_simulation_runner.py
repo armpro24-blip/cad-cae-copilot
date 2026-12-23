@@ -2326,10 +2326,12 @@ def test_canonical_material_carries_thermal_properties() -> None:
     from app import simulation_runner as sr
 
     m = sr._canonical_material(
-        {"name": "al", "thermal_conductivity_w_mk": 167.0, "thermal_expansion_per_k": 2.4e-5}
+        {"name": "al", "thermal_conductivity_w_mk": 167.0, "thermal_expansion_per_k": 2.4e-5,
+         "specific_heat_j_kg_k": 900.0}
     )
     assert m["conductivity"] == 167.0
     assert m["expansion"] == 2.4e-5
+    assert m["specific_heat_j_kg_k"] == 900.0
 
 
 def test_canonical_material_leaves_canonical_form_untouched() -> None:

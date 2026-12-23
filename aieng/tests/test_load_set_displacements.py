@@ -15,7 +15,7 @@ def _row(i, xyz):
     return f" -1{i:10d}" + "".join(f"{v:12.5E}" for v in xyz) + "\n"
 
 
-def _run(zf, run_id, *, members="1,2", fault="", analysis="static"):
+def _run(zf, run_id, *, members="1,2", fault="", analysis="static", cycle=False):
     base = f"simulation/runs/{run_id}/"
     inp, result = base + "solver_input.inp", base + "outputs/result.frd"
     title = f"AIENG generated solver input - model_id=test run_id={run_id}"
@@ -56,6 +56,12 @@ NALL, 20
 NT, U
 *END STEP
 """
+        if cycle:
+            deck = deck.replace("MOTOR, 11, 11, 80\n", "").replace(
+                "*BOUNDARY", "*DENSITY\n7e-9\n*SPECIFIC HEAT\n5e8\n"
+                "*AMPLITUDE, NAME=HOT\n0,20\n1,80\n*BOUNDARY"
+            ).replace("STEADY STATE", "DIRECT\n0.5, 1\n*BOUNDARY, AMPLITUDE=HOT\nMOTOR,11,11,1")
+            deck = deck.replace("*END STEP", "*EL FILE\nS\n*END STEP")
         setup = {} if fault == "no_ids" else {"MOTOR": ["hot"], "SUPPORT": ["fixed"]}
         if fault == "no_conductivity":
             deck = deck.replace("*CONDUCTIVITY\n45\n", "")
@@ -125,6 +131,27 @@ U
             block = block.replace("D1", "D2")
         if fault == "step":
             block = block.replace("0    1           1", "0    2           1")
+    if cycle:
+        stress = ("  100CL  103 1.000000000           3                     0    1           1\n"
+                  " -4  STRESS      6    1\n"
+                  + "".join(f" -5  {c}\n" for c in "SXX SYY SZZ SXY SYZ SZX".split())
+                  + "".join(_row(i, (50, 0, 0, 0, 0, 0)) for i in range(1, 4))
+                  + " -3\n")
+        first = (block + stress).replace("1.000000000", "0.500000000").replace(
+            "8.00000E+01", "5.00000E+01"
+        ).replace("-9.90000E+01", "-1.00000E+01")
+        second = block + stress.replace("5.00000E+01", "2.00000E+01")
+        if fault == "off_grid":
+            second = second.replace("1.000000000", "1.100000000")
+        if fault == "mispaired":
+            second = second.replace("102 1.000000000", "102 0.500000000")
+        if fault == "missing_header":
+            second = "".join(s for s in second.splitlines(True) if "100CL  102" not in s)
+        if fault == "wrong_temperature":
+            second = second.replace("8.00000E+01", "7.00000E+01")
+        if fault == "no_stress":
+            second = second.split("  100CL  103")[0]
+        block = first + ("" if fault == "truncated" else second)
     frd = (
         f"    1C\n    1U{title}\n    1UGenerated at: {stamp}\n"
         f"    2C                         3                                     1\n{coords} -3\n"
@@ -203,3 +230,39 @@ def test_temperature_boundary_samples(tmp_path, fault):
     assert motor["Ux"]["max"] == {"value": 2, "node": 2}
     assert motor["Uy"]["min"] == {"value": -1, "node": 2}
     assert motor["Uz"] == {"min": {"value": -99, "node": 3}, "max": {"value": 1, "node": 2}}
+
+
+@pytest.mark.parametrize("fault", [
+    "", "failed", "regenerated", "mesh", "missing", "partial_temp", "duplicate", "axis",
+    "mispaired", "missing_header", "wrong_temperature", "truncated", "multiple", "no_stress",
+    "different_file", "nan", "transform", "off_grid", "no_expansion", "no_initial",
+])
+def test_cycle_requires_complete_paired_run_output(tmp_path, fault):
+    package, staged = tmp_path / "test.aieng", tmp_path / "out.frd"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm"}}')
+        zf.writestr("simulation/solver_settings.json", '{"analysis_type":"static"}')
+        data = _run(zf, "run_001", members="1", fault=fault, analysis="thermal_structural", cycle=True)
+        staged.write_bytes(data + (b"\n" if fault == "different_file" else b""))
+    if fault:
+        with pytest.raises(ValueError):
+            write_computed_metrics_package(package, staged, run_id="run_001")
+        with zipfile.ZipFile(package) as zf:
+            assert "results/computed_metrics.json" not in zf.namelist()
+        return
+    result = write_computed_metrics_package(package, staged, run_id="run_001")
+    assert "boundary_set_displacements" not in result
+    assert len(result["load_cases"]) == 1
+    metrics = result["load_cases"][0]["metrics"]
+    assert metrics["max_displacement"]["value"] == 99
+    assert metrics["max_temperature"]["value"] == 80
+    assert metrics["max_von_mises_stress"]["value"] == 50
+    cycle = result["thermal_cycle"]
+    assert (cycle["frame"], cycle["unit"], cycle["run_id"]) == ("global", "mm", "run_001")
+    assert [s["time_s"] for s in cycle["samples"]] == [0.5, 1]
+    for sample, z in zip(cycle["samples"], [-10, -99]):
+        assert set(sample["sets"]) == {"FRAME", "MOTOR"}
+        motor = sample["sets"]["MOTOR"]
+        assert motor["node_count"] == 2 and motor["targets"] == ["hot"]
+        assert motor["Uz"]["min"] == {"node": 3, "value": z}
+        assert motor["Ux"]["max"] == {"node": 2, "value": 2}
