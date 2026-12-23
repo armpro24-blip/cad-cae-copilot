@@ -3532,7 +3532,7 @@ def _extract_metrics(frd_path: Path) -> dict[str, Any]:
     ensure_aieng_on_path()
     from aieng.simulation.frd_result_extractor import extract_computed_metrics
 
-    return extract_computed_metrics(frd_path)
+    return extract_computed_metrics(frd_path, static_deck=frd_path.with_suffix(".inp").read_text())
 
 
 def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
@@ -3571,6 +3571,7 @@ def solve_package_static(
     allow_crash_retry: bool = True,
     inspect_stress_peak: bool = False,
     local_grid: LocalGrid | None = None,
+    retain_deck: bool = False,
     recipe_intent: dict | None = None,
 ) -> dict[str, Any]:
     """Mesh + solve a package's CURRENT static geometry; return scalar metrics.
@@ -3662,6 +3663,7 @@ def solve_package_static(
             allow_crash_retry=allow_crash_retry,
             inspect_stress_peak=inspect_stress_peak,
             local_grid=local_grid,
+            retain_deck=retain_deck,
             recipe_intent=recipe_intent,
         )
 
@@ -3679,6 +3681,7 @@ def _solve_package_static_normalized(
     allow_crash_retry: bool = True,
     inspect_stress_peak: bool = False,
     local_grid: LocalGrid | None = None,
+    retain_deck: bool = False,
     recipe_intent: dict | None = None,
 ) -> dict[str, Any]:
     """``solve_package_static`` on a package whose CAE bindings are normalized."""
@@ -3931,6 +3934,8 @@ def _solve_package_static_normalized(
         # Full computed_metrics doc (carries metrics_source.software=CalculiX) — used
         # by the design-study candidate solver to write candidate-local results.
         "computed_metrics": extracted,
+        "force_balance": extracted.get("force_balance", {"status": "unknown"}),
+        **({"static_deck": deck_text} if retain_deck else {}),
         # The band `cae.generate_mesh` would report for this mesh — without it a
         # batch caller cannot tell a trustworthy stress from an under-predicted one.
         "mesh_accuracy": mesh_accuracy,
@@ -4211,6 +4216,10 @@ def _run_simulation_core(
                 von_mises_max, displacement_max, design_targets, str(material_name)
             )
 
+        balance = full_metrics.get("force_balance", {"status": "unknown"})
+        if balance["status"] != "balanced":
+            verdict = {"status": "fail" if balance["status"] == "unbalanced" else "unknown",
+                       "reason": "force_balance"}
         results_summary: dict[str, Any] = {
             "schema_version": "0.1",
             "solver": "CalculiX",
@@ -4224,6 +4233,7 @@ def _run_simulation_core(
             "displacement_max_mm": displacement_max,
             "warnings": warnings,
             "full_metrics": full_metrics,
+            "force_balance": balance,
             "verdict": verdict,
         }
 
@@ -4248,6 +4258,7 @@ def _run_simulation_core(
             "mesh_size_mm": mesh_size_mm,
             "written_artifacts": written,
             "warnings": warnings,
+            "force_balance": balance,
             "verdict": verdict,
         }
         if returncode != 0:

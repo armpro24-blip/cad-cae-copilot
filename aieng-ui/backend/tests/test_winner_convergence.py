@@ -95,6 +95,27 @@ def test_exact_winner_only(study, kind):
         assert evidence["screening_winner"] == {"f#A": 2, "g#B": 4}
 
 
+def test_margin_requires_explicit_permission_and_evidence(study):
+    default = run("sweep", displacement_limit=11)
+    assert default["load_margin"] == {"status": "unknown", "reason": "not_authorized", "extra_solves": 0}
+    assert default["recommended"]
+    study.apply.reset_mock()
+    unsupported = run("sweep", check_margin=True, displacement_limit=11)
+    assert unsupported["load_margin"]["status"] == "unknown"
+    assert unsupported["load_margin"]["extra_solves"] == 0
+    assert unsupported["recommended"] is None and not unsupported["safe_to_apply"]
+    study.apply.assert_not_called()
+    assert run("sweep", check_margin="false")["code"] == "bad_input"
+
+
+def test_full_doe_budget_blocks_margin(study):
+    report = run("doe", budget=3, check_margin=True, displacement_limit=11)
+    assert len(study.screens) == 3
+    assert report["load_margin"]["reason"] == "budget_exhausted"
+    assert report["load_margin"]["extra_solves"] == 0
+    assert not report["safe_to_apply"] and report["recommended"] is None
+
+
 def test_stable_tie(study):
     study.mode = "tie"
     report = run("doe", verify_convergence=True, displacement_limit=11)

@@ -287,6 +287,8 @@ def make_default_evaluate_design_point(
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
                 repair_marginal_tets=True,
+                retain_deck=bool(convergence and convergence.check_margin),
+                allow_crash_retry=not (convergence and convergence.check_margin),
             )
             record = {
                 **candidate,
@@ -318,6 +320,7 @@ def run_doe_sizing_study(
     seed: int | None = None,
     cnc_access: dict[str, Any] | None = None,
     verify_convergence: bool = False,
+    check_margin: bool = False,
     evaluate_design_point: EvaluateDesignPoint | None = None,
 ) -> dict[str, Any]:
     """Run a multi-parameter DOE sizing study.
@@ -334,6 +337,8 @@ def run_doe_sizing_study(
     from .project_io import get_project, resolve_project_path
 
     try:
+        if not isinstance(check_margin, bool):
+            raise ValueError("check_margin must be a boolean")
         validate_verification(verify_convergence, stress_limit, displacement_limit, evaluate_design_point)
         validate_sizing_access(cnc_access, evaluate_design_point)
     except ValueError as exc:
@@ -388,6 +393,8 @@ def run_doe_sizing_study(
         design_points = _generate_design_points(
             parameter_values, method, budget, seed=seed, bounds=bounds
         )
+        if check_margin and verify_convergence and len(design_points) + MAX_EXTRA_SOLVES > budget:
+            raise ValueError("Reserve three DOE budget slots for verify_convergence when checking margin")
         if verify_convergence and len(design_points) > MAX_DOE_BUDGET - MAX_EXTRA_SOLVES:
             raise ValueError(
                 f"verify_convergence permits at most {MAX_DOE_BUDGET - MAX_EXTRA_SOLVES} "
@@ -398,7 +405,7 @@ def run_doe_sizing_study(
         return {"status": "error", "code": "bad_input",
                 "message": str(exc).removeprefix("bad_input: ")}
 
-    convergence = WinnerConvergence(rank) if verify_convergence else None
+    convergence = WinnerConvergence(rank, check_margin) if verify_convergence or check_margin else None
     if evaluate_design_point is None:
         evaluate_design_point = make_default_evaluate_design_point(
             settings,
@@ -414,8 +421,13 @@ def run_doe_sizing_study(
     variants = [evaluate_design_point(point) for point in design_points]
 
     report = rank(variants)
-    if convergence is not None:
+    if convergence is not None and verify_convergence:
         convergence.verify(report, Path(pkg), timeout)
+    if convergence is not None and check_margin:
+        remaining = budget - len(design_points) - (report.get("convergence") or {}).get("extra_solves", 0)
+        convergence.check_load(report, timeout, remaining)
+    else:
+        report["load_margin"] = {"status": "unknown", "extra_solves": 0, "reason": "not_authorized"}
 
     warnings: list[str] = []
     if objective == "min_mass" and stress_limit is None and displacement_limit is None:
@@ -446,7 +458,7 @@ def run_doe_sizing_study(
             "Apply the recommended design point through approval-gated cad.edit_parameter "
             "calls (one per parameter). This study modified nothing."
             if report.get("recommended") is not None and report.get("safe_to_apply")
-            else "Screening winner not verified — see convergence."
+            else "Screening winner not verified. See recommendation_reason."
             if report["feasible_count"]
             else "No feasible design point found — see recommendation_reason."
         ),

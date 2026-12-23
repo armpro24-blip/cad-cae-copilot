@@ -1911,6 +1911,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
         if isinstance(result, dict):
             result.setdefault("frd_source", frd_source)
+            if balance := (result.get("metrics") or {}).get("force_balance"):
+                result["force_balance"] = balance
             if project_id and result.get("status") != "error":
                 from .. import target_comparison as _targets
 
@@ -3231,12 +3233,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     warnings.append(f"Failed to write {artifact_path}: {exc}")
                 return False
 
-            _write_safe(f"{run_prefix}/solver_input.inp", local_inp)
+            deck_saved = _write_safe(f"{run_prefix}/solver_input.inp", local_inp)
             _write_safe(f"{run_prefix}/solver_log.txt", log_path)
 
             run_json_path = work_dir / "solver_run.json"
             run_json_path.write_text(json.dumps(solver_run, indent=2), encoding="utf-8")
-            _write_safe(f"{run_prefix}/solver_run.json", run_json_path)
+            run_saved = _write_safe(f"{run_prefix}/solver_run.json", run_json_path)
 
             frd_member = f"{run_prefix}/outputs/result.frd"
             frd_in_package = False
@@ -3297,7 +3299,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         # existing result), that member is the PREVIOUS run's
                         # file, and naming it would point the record at an
                         # artifact these metrics did not come from.
-                        run_id=run_id if frd_in_package else None,
+                        run_id=run_id if frd_in_package and deck_saved and run_saved else None,
                     )
                     extracted_metrics = ext_result.get("metrics")
                     changed_artifacts.extend(ext_result.get("artifacts", []))
@@ -3460,6 +3462,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 result["message"] = solver_subprocess_error
             if extracted_metrics is not None:
                 result["extracted_metrics"] = extracted_metrics
+            if analysis_type == "static":
+                result["force_balance"] = (extracted_metrics or {}).get("force_balance", {"status": "unknown"})
             if refreshed_summaries:
                 result["refreshed_summaries"] = refreshed_summaries
             if auto_import_result is not None:
@@ -4097,6 +4101,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             findings["setup"] = _describe_cae_setup(package_path)
         except Exception:  # noqa: BLE001 - a description must never fail a completed run
             pass
+        if "force_balance" in solver_result:
+            findings["force_balance"] = solver_result["force_balance"]
         cases = (solver_result.get("extracted_metrics") or {}).get("load_cases") or []
         findings["metrics"] = {
             case.get("id"): {

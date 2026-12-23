@@ -1020,6 +1020,12 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
     if not isinstance(load_cases_metrics, list):
         load_cases_metrics = []
 
+    balance = raw.get("force_balance")
+    if balance is None and metrics_source.get("tool") == "frd_parser_v1":
+        if any(isinstance(case, dict) and isinstance(case.get("metrics"), dict)
+               and "max_von_mises_stress" in case["metrics"] for case in load_cases_metrics):
+            balance = {"status": "unknown", "reason": "No recorded force evidence"}
+
     return {
         "schema_version": raw.get("schema_version", FRD_COMPUTED_METRICS_SCHEMA),
         "metrics_source": {
@@ -1027,6 +1033,7 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
             "software": metrics_source.get("software"),
             "source_files": metrics_source.get("source_files") or [],
         },
+        "force_balance": balance,
         "load_cases": load_cases_metrics,
         "warnings": raw.get("warnings") or [],
     }
@@ -1094,6 +1101,7 @@ def _legacy_rest_summary_to_computed_metrics(
 
     return {
         "schema_version": FRD_COMPUTED_METRICS_SCHEMA,
+        "force_balance": legacy["raw"].get("force_balance", {"status": "unknown"}),
         "metrics_source": {
             "tool": "legacy_rest_simulation_runner",
             "software": legacy.get("solver"),
@@ -1718,6 +1726,8 @@ def _compare_design_targets(
             met = "unknown"
         else:
             met = _compare_numeric(float(actual), str(operator), float(target_value))
+        if met is True and (gate := _balance_gate(computed_values)):
+            met = False if gate == "fail" else "unknown"
         items.append({
             "id": target_id,
             "metric": metric,
@@ -2001,6 +2011,16 @@ def _evaluate_design_target(
     return item
 
 
+def _balance_gate(computed_values: dict) -> str | None:
+    balance = computed_values.get("force_balance")
+    if balance is None:
+        return None
+    status = balance.get("status") if isinstance(balance, dict) else None
+    if status != "balanced":
+        return "fail" if status == "unbalanced" else "unknown"
+    return None
+
+
 def _build_design_target_comparisons(
     design_targets: dict[str, Any] | None,
     computed_values: dict[str, Any],
@@ -2042,7 +2062,10 @@ def _build_design_target_comparisons(
         "unknown": 0,
         "not_evaluated": 0,
     }
+    gate = _balance_gate(computed_values)
     for it in items:
+        if gate and it.get("status") == "pass":
+            it.update(status=gate, notes="Static force balance precludes acceptance.")
         s = it.get("status")
         if isinstance(s, str) and s in summary_counts:
             summary_counts[s] += 1
@@ -2052,6 +2075,8 @@ def _build_design_target_comparisons(
         "summary": summary_counts,
         "items": items,
     }
+    if gate:
+        out["force_balance_gate"] = gate
     target_set_id = design_targets.get("target_set_id")
     if isinstance(target_set_id, str) and target_set_id:
         out["target_set_id"] = target_set_id
@@ -2145,6 +2170,7 @@ def _build_computed_values(
 
     if not top_metrics:
         return {
+            "force_balance": computed_metrics.get("force_balance"),
             "extrema_computed": False,
             "max_displacement": None,
             "max_von_mises_stress": None,
@@ -2158,6 +2184,7 @@ def _build_computed_values(
     return {
         "extrema_computed": True,
         "source": source,
+        "force_balance": computed_metrics.get("force_balance"),
         "computed_by": (metrics_source.get("tool") if isinstance(metrics_source, dict) else None) or "external_postprocessor",
         "metrics_source": metrics_source,
         "by_load_case": by_load_case,

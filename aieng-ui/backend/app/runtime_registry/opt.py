@@ -1022,6 +1022,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 timeout=int(inp.get("timeout", 180)),
                 density=inp.get("density"),
                 cnc_access=inp.get("cnc_access"),
+                check_margin=inp.get("check_margin", False),
                 verify_convergence=inp.get("verify_convergence", False),
                 verify_edits=inp.get("verify_edits", False),
                 apply_winner=bool(inp.get("apply_winner", False)),
@@ -1052,7 +1053,8 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Optional cnc_access requires a clear sampled screen before solving. "
             "For proposed mass reductions use verify_edits=true to check protected faces, CNC access, "
             "stress and displacement against the baseline. This mode never applies an edit. "
-            "Use verify_convergence separately for winner-only checks."
+            "Use verify_convergence separately for winner-only checks. "
+            "Set check_margin=true to authorize one winner sensitivity solve (+10%, 5 degrees)."
         ),
         input_schema=_schema("opt.sizing_sweep"),
         requires_approval=True,
@@ -1087,6 +1089,7 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 timeout=int(inp.get("timeout", 180)),
                 density=inp.get("density"),
                 cnc_access=inp.get("cnc_access"),
+                check_margin=inp.get("check_margin", False),
                 verify_convergence=inp.get("verify_convergence", False),
                 seed=inp.get("seed"),
             )
@@ -1104,7 +1107,8 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "to stress/displacement constraints. The baseline is never modified; the recommended "
             "design point is applied through approval-gated cad.edit_parameter. Budget is capped "
             "at 64 solver executions. Optional cnc_access requires a clear sampled screen before solving. "
-            "Set verify_convergence to check the winner against specified limits before recommendation."
+            "Set verify_convergence to check the winner against specified limits before recommendation. "
+            "Set check_margin=true to authorize one winner sensitivity solve (+10%, 5 degrees)."
         ),
         input_schema=_schema("opt.doe_sizing_study"),
         requires_approval=True,
