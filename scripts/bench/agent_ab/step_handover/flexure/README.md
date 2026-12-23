@@ -2,6 +2,19 @@
 
 **Keep R22 on hold.** The two new meshes pass the stress and displacement limits. The negative shoulder still fails the location criterion and the global winner switches shoulders.
 
+## Can the final field guide another mesh?
+
+**Yes, with a higher-precision displacement print.** The archived ASCII FRD rounds displacement to six significant digits. Differentiating those values on small elements amplifies rounding error. On the final mesh two component errors among 15,855 competing integration points exceeded 0.2 MPa. An independent calculation using quadratic barycentric derivatives, the curved Jacobian and isotropic Hooke's law reproduced the absolute component errors across all three fields within 7 × 10⁻¹¹ MPa.
+
+We replayed both adaptive decks in CalculiX 2.23 with only `*NODE PRINT,NSET=NALL` and `U` added before `*END STEP`. All previous DAT results and FRD displacement records matched. Using the seven-digit displacement print reduced the maximum component errors:
+
+| Mesh (elements) | Competitors | Archived FRD (MPa), competitors | NODE PRINT (MPa), competitors | NODE PRINT (MPa), all points |
+| --- | ---: | ---: | ---: | ---: |
+| 18,214 | 8,449 | 0.1961 | 0.0182 | 0.0424 |
+| 29,777 | 15,855 | 0.2089 | 0.0216 | 0.0431 |
+
+[Adaptive solves](extend.py) now request this print. [Recovery](surface.py) checks the load time, node IDs and agreement with FRD. The archived final field still fails the original sizing check. The replay passes it and leaves both coverage and the drift failures unchanged. The grid comparisons below use the original fields.
+
 ## Does adaptive refinement resolve the R22 cores?
 
 [Extend the guarded trial](extend.py) from its last solved field. On each shoulder, center a Gmsh ball at the arithmetic mean of eligible integration points at or above 135 MPa. Cover the farthest such point plus 0.5 mm, with a 2 mm transition. Recompute both balls after the first solve. Take the minimum size across these balls and the eight original guards. The guards remain fixed for measurement.

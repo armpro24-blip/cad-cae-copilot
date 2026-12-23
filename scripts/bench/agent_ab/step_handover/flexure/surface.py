@@ -1,6 +1,7 @@
 """Recover unaveraged tapered flexure face stresses from verified C3D10 nodal displacements."""
 import argparse
 import hashlib
+import io
 from itertools import combinations
 import json
 import math
@@ -17,6 +18,22 @@ from aieng.simulation.field_region_extractor import _extract_node_coords_from_fr
 from aieng.simulation.frd_result_extractor import parse_frd_steps
 from aieng.simulation.scoped_measurements import _printed_fields
 from aieng.simulation.surface_loads import parse_mesh
+
+NODE_PRINT = "*NODE PRINT,NSET=NALL\nU\n"
+
+
+def _printed_displacements(data, ids, frd):
+    # CCX prints seven significant digits here versus six in ASCII FRD.
+    header = "displacements (vx,vy,vz) for set NALL and time"
+    _, block = data.decode("ascii").replace("\r\n", "\n").split(header)
+    time, body = block.split("\n", 1)
+    rows = np.loadtxt(io.StringIO(body.strip()), comments=None, ndmin=2)
+    if (float(time) != 1 or rows.shape != (len(ids), 4) or not np.isfinite(rows).all()
+            or not np.array_equal(rows[:, 0], ids)):
+        raise ValueError("Invalid NALL displacement print")
+    values = rows[:, 1:]
+    np.testing.assert_allclose(values, frd, rtol=5.5e-6, atol=0)
+    return values
 
 
 def stress_tensor(basis, displacement, young, poisson):
@@ -74,14 +91,16 @@ def verified_field(index, level, material):
     assert disp["components"][:3] == ["D1", "D2", "D3"] and disp["step"]["value"] == 1
     nodal = np.array([disp["node_data"][n][:3] for n in ids])
     assert np.isfinite(nodal).all()
+    data = Path(f"{index}.dat").read_bytes()
+    if NODE_PRINT in deck:
+        nodal = _printed_displacements(data, ids, nodal)
     u = np.empty_like(mesh.p.T)
     u[dofs] = nodal[conn]
     np.testing.assert_array_equal(u[dofs], nodal[conn])
     u = u.ravel()  # ElementVector interleaves D1,D2,D3.
 
     # Check all six components at the four CCX integration points, in print order.
-    printed, points = _printed_fields(Path(f"{index}.dat").read_bytes(),
-                                      [e[0] for e in elements], coords[conn.T])
+    printed, points = _printed_fields(data, [e[0] for e in elements], coords[conn.T])
     bary = np.eye(4) * math.sqrt(.2) + (1 - math.sqrt(.2)) / 4
     basis = Basis(mesh, ElementVector(ElementTetP2()), quadrature=(bary[:, 1:].T, np.ones(4)))
     stress = stress_tensor(basis, u, *material)
