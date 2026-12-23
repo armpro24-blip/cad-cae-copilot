@@ -42,7 +42,8 @@ wraps tier 1 below with CalculiX and client registration.
 
 Choose one tier:
 
-1. **Headless local-install MCP tools** - no React viewer. The MCP server runs
+1. **Local-install MCP tools** - no separate backend; `aieng.open_workbench` serves
+   the browser workbench from the MCP server while the session lasts. The MCP server runs
    in-process and stores projects under a local data directory. This is the
    lowest-friction BYO-agent path.
 2. **Full backend + live viewer** - run the FastAPI backend/viewer and point the

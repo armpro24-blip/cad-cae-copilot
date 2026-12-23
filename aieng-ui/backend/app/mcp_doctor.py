@@ -10,6 +10,7 @@ A first-time user juggling agent + MCP + conda + backend needs a single
 4. **Analysis stack** — can this Python import the mesher (gmsh) and the
    thumbnail renderer (matplotlib, Pillow)?
 5. **Solver** — does the CalculiX command resolve?
+6. **Workbench** — is the built browser interface in this install?
 
 Each check carries a status (``ok`` / ``warn`` / ``fail`` / ``skipped``) and an
 actionable fix hint. The logic is pure: the filesystem root, backend URL, tool
@@ -71,7 +72,7 @@ def _check_backend(backend_url: str | None, http_get: Callable[[str], Any]) -> d
         return {
             "name": "backend",
             "status": "skipped",
-            "detail": "No backend URL configured — the MCP server runs self-contained (headless). Live viewer is off.",
+            "detail": "No backend URL configured — the MCP server runs self-contained and serves the workbench itself when asked.",
             "fix": None,
         }
     try:
@@ -178,6 +179,23 @@ def _check_solver(ccx: tuple[list[str] | None, str] | None) -> dict[str, Any]:
     }
 
 
+def _check_workbench(installed: bool | None) -> dict[str, Any]:
+    if installed is None:
+        return {"name": "workbench", "status": "skipped", "detail": "not checked", "fix": None}
+    if installed:
+        return {"name": "workbench", "status": "ok",
+                "detail": "browser workbench installed; ask the agent to open it", "fix": None}
+    return {
+        "name": "workbench",
+        "status": "warn",
+        "detail": "the browser workbench is not in this install; all other tools work",
+        "fix": (
+            "Reinstall with access to registry.npmjs.org (add --refresh after uvx); in a checkout, "
+            "run `npm ci` and `npm run build` in aieng-ui/frontend."
+        ),
+    }
+
+
 def run_doctor(
     *,
     root: str | Path,
@@ -186,11 +204,12 @@ def run_doctor(
     http_get: Callable[[str], Any],
     missing_modules: dict[str, str] | list[str] | None = None,
     ccx: tuple[list[str] | None, str] | None = None,
+    workbench: bool | None = None,
 ) -> dict[str, Any]:
     """Run all wiring checks and return a structured report. Pure.
 
-    ``missing_modules`` (module -> failure reason, or bare names) and ``ccx`` are
-    the caller's measurements; ``None`` skips that check.
+    ``missing_modules`` (module -> failure reason, or bare names), ``ccx`` and
+    ``workbench`` are the caller's measurements; ``None`` skips that check.
     """
     checks = [
         _check_mcp_config(Path(root)),
@@ -198,6 +217,7 @@ def run_doctor(
         _check_tools(tool_count),
         _check_analysis_stack(missing_modules),
         _check_solver(ccx),
+        _check_workbench(workbench),
     ]
     statuses = {c["status"] for c in checks}
     if "fail" in statuses:

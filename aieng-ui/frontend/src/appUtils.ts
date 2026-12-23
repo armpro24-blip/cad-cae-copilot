@@ -132,7 +132,7 @@ const CAD_STAGE_LABELS: Record<CadStageId, string> = {
   coding: "Code generation",
   building: "Build geometry",
   retrying: "AI fix attempt",
-  writing: "Write artifacts",
+  writing: "Save the model",
   done: "Complete",
 };
 
@@ -292,7 +292,7 @@ export function applyAgentActivityEvent(
     const stages: CadStageState[] = [
       { id: "coding", label: "Agent wrote build123d code", status: "completed" },
       { id: "building", label: "Build geometry", status: "active", message: "Agent build started…" },
-      { id: "writing", label: "Write artifacts", status: "pending" },
+      { id: "writing", label: "Save the model", status: "pending" },
       { id: "done", label: "Complete", status: "pending" },
     ];
     return {

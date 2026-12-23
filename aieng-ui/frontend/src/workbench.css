@@ -151,7 +151,9 @@
 .wb .viewer-overlay { position: absolute; inset: auto auto 50% 50%; z-index: 5; display: grid; gap: 4px; width: max-content; max-width: 360px; padding: 10px 14px; border: 1px solid var(--border-medium); border-radius: 6px; background: var(--bg-elevated); transform: translate(-50%, 50%); }
 .wb .viewer-overlay.state-error { border-color: var(--danger); }
 .wb .viewer-warning { position: absolute; top: 52px; left: 12px; z-index: 6; max-width: 340px; padding: 8px 10px; border-left: 2px solid var(--warning); background: var(--bg-elevated); font-size: 12px; }
-.wb .viewer-cad-progress-overlay { position: absolute; inset: auto auto 64px 12px; width: 320px; max-width: calc(100% - 24px); }
+.wb .viewer-cad-progress { position: absolute; inset: 12px auto auto 50%; z-index: 5; display: flex; align-items: center; gap: 8px; width: max-content; padding: 6px 12px; border-radius: 6px; background: var(--bg-elevated); color: var(--text-primary); font-size: 13px; transform: translateX(-50%); }
+.wb .viewer-cad-progress small { color: var(--text-secondary); font-size: 12px; }
+.wb .viewer-cad-progress.is-failed { border: 1px solid var(--danger); }
 .wb .viewer-fields { position: absolute; top: 10px; left: 12px; z-index: 6; display: flex; gap: 6px; }
 .wb .viewer-fields select { background: var(--float); }
 

@@ -286,11 +286,17 @@ export function useAgentActivityStream({
     if (!selectedId) return;
     const shouldPoll = shouldPollActivityFallback({ selectedId, liveSyncStatus, agentBusy, cadGenerationProgress });
     if (!shouldPoll) return;
-    setLiveSyncStatus("polling");
+    // "offline" stays until a request succeeds, so the message does not flicker.
+    setLiveSyncStatus((status) => (status === "offline" ? status : "polling"));
     setLiveSyncDetail("Live stream unavailable; polling project state every 2.5s.");
     const timer = window.setInterval(() => {
       const current = selectedIdRef.current;
-      if (current) void refreshProjectsRef.current(current);
+      if (current) {
+        void refreshProjectsRef.current(current).then(
+          () => setLiveSyncStatus((status) => (status === "offline" ? "polling" : status)),
+          () => setLiveSyncStatus((status) => (status === "live" ? status : "offline")),
+        );
+      }
       const runId = activeRunIdRef.current;
       if (runId) {
         void api.getAutopilotRun(runId)

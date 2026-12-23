@@ -26,6 +26,7 @@ from .routers.runtime import register_runtime_routes
 from .routers.settings import register_settings_routes
 from .routers.system import register_system_routes
 from .runtime_tool_registry import register_runtime_tools
+from .workbench_server import workbench_build
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,8 +51,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.mount("/assets", StaticFiles(directory=str(active_settings.data_root)), name="assets")
 
-    frontend_dist = active_settings.platform_root / "frontend" / "dist"
-    if frontend_dist.is_dir():
+    frontend_dist = workbench_build(active_settings.platform_root)
+    if frontend_dist:
         app.mount("/app", StaticFiles(directory=str(frontend_dist), html=True), name="workbench")
 
         from fastapi.responses import RedirectResponse
