@@ -50,7 +50,10 @@ def _destination(settings: Settings, pid: str, output: str) -> Path:
             raise ValueError("STEP export cannot use links or junctions.")
         if entry == target and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
             raise ValueError("STEP export needs a regular file without hard links.")
-    source = resolve_project_path(settings, pid, get_project(settings, pid).get("source_step"))
+    project = get_project(settings, pid)
+    if any(path.name.casefold() == name.casefold() for name in project.get("imported_exports", [])):
+        raise ValueError("Cannot replace a previously imported STEP.")
+    source = resolve_project_path(settings, pid, project.get("source_step"))
     if source and (source == target.resolve() or (source.exists() and target.exists() and source.samefile(target))):
         raise ValueError("Cannot replace the project's source STEP.")
     return target

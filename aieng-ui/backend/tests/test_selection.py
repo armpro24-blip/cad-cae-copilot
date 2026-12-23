@@ -44,7 +44,8 @@ def test_invalid_view(right):
         View(right=right, up=VIEW["up"])
 
 
-def test_viewer_selection(tmp_path: Path):
+@pytest.fixture
+def viewer(tmp_path: Path):
     settings = Settings(tmp_path, tmp_path, tmp_path, WORKSPACE_ROOT / "aieng", tmp_path / "sample.step")
     project = save_project(settings, {**default_project("test"), "aieng_file": "packages/test.aieng"})
     pid = project["id"]
@@ -52,12 +53,71 @@ def test_viewer_selection(tmp_path: Path):
     write_package(package)
     client = TestClient(create_app(settings))
     url = f"/api/projects/{pid}"
+    return client, url, package
+
+
+def test_model_without_change_record_accepts_viewer_selection(viewer):
+    client, url, package = viewer
+    data = client.get(url + "/edit-diff").json()
+    assert data == {
+        "available": False, "reason": "no_edit_yet", "geometry_id": compute_topology_hash(TOPOLOGY),
+        "revision_id": "0", "can_undo": False, "can_redo": False,
+    }
+    payload = {key: data[key] for key in ("geometry_id", "revision_id")}
+    payload.update(items=[FACE], selected_at="2026-01-01T12:00:00Z", view=VIEW)
+    assert client.put(url + "/selection", json=payload).status_code == 200
+
+
+def test_nonface_replaces_hole(viewer):
+    client, url, package = viewer
+    topology = {"entities": [
+        {"type": "face", "id": face, "body_id": "body_1"} for face in ["face_009", "f2"]
+    ]}
+    write_package(package, topology=topology)
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("graph/feature_graph.json", '{"features":[{"id":"feat_1"}]}')
+        archive.writestr("simulation/setup.yaml", "loads: [{id: load_001}]\nboundary_conditions: [{id: bc_1}, {id: bc_2}]")
+        archive.writestr("results/field_regions.json", '{"clusters":[{"id":"cluster_001"}]}')
+    endpoint = url + "/selection"
+    payload = {**model_identity(package), "selected_at": "2026-01-01T12:00:00Z", "items": [FACE]}
+    assert client.put(endpoint, json=payload).status_code == 200
+    faces = ["face_009", "f2"]
+    for i, (kind, pointer, ids) in enumerate([
+        ("part", "@group:feat_1", faces), ("part", "body_1", faces),
+        ("support", "bc_1, bc_2", faces), ("load", "load_001", []),
+        ("hotspot", "cluster_001", []), ("group", "@group:feat_1", faces),
+        ("feature", "@feature:feat_1", faces),
+    ], 1):
+        item = {"kind": kind, "pointer": pointer, "face_ids": ids}
+        update = {**payload, "selected_at": f"2026-01-01T12:00:0{i}Z", "items": [{**FACE, **item}]}
+        assert client.put(endpoint, json=update).status_code == 200
+        assert client.put(endpoint, json=payload).status_code == 409
+        context = client.get(url + "/agent-context").json()
+        assert context["selection"]["items"] == [item]
+        assert "not individual face targets" in context["selection_guidance"]
+
+    for bad in [
+        {"kind": "part", "pointer": "@face:face_009", "face_ids": faces},
+        {"kind": "part", "pointer": "body_1", "face_ids": ["face_009", "gone"]},
+        {"kind": "load", "pointer": "bc_1", "face_ids": []},
+        {"kind": "support", "pointer": "bc_1, run commands", "face_ids": []},
+        {"kind": "hotspot", "pointer": "cluster_999", "face_ids": []},
+    ]:
+        assert client.put(endpoint, json={**update, "items": [bad]}).status_code == 422
+    write_package(package, 1, topology)
+    stale = client.get(url + "/agent-context").json()
+    assert stale["selection_state"] == "stale" and stale["selection"] is None
+
+
+def test_viewer_selection(viewer, tmp_path: Path):
+    client, url, package = viewer
+    pid = url.split("/")[-1]
     endpoint = url + "/selection"
 
     def context():
         return client.get(url + "/agent-context").json()
 
-    identity = {"geometry_id": compute_topology_hash(TOPOLOGY), "revision_id": 0}
+    identity = {"geometry_id": compute_topology_hash(TOPOLOGY), "revision_id": "0"}
     assert model_identity(package) == identity
     for data in [client.get(url + "/brep-graph").json(),
                  client.post(url + "/brep-graph/build", json={"write_files": False}).json(), context()]:
@@ -93,7 +153,7 @@ print(json.dumps([c['selection_state'], c['selection'], c['view']]))
                                   cwd=Path(__file__).resolve().parents[1], timeout=30, text=True)
     state, saved, view = json.loads(out.splitlines()[-1])
     assert state == "current"
-    assert saved["revision_id"] == 0 and view == VIEW
+    assert saved["revision_id"] == "0" and view == VIEW
     assert saved["items"] == [{"pointer": "@face:face_009", "kind": "face", "face_ids": ["face_009"]}]
     assert package.read_bytes() == original
     for i, bad in enumerate([
@@ -130,5 +190,5 @@ print(json.dumps([c['selection_state'], c['selection'], c['view']]))
         assert client.put(endpoint, json={**payload, "items": []}).status_code == 409
         stale = context()
         assert stale["selection_state"] == "stale" and stale["selection"] is None
-        assert stale["revision_id"] == revision
+        assert stale["revision_id"] == str(revision)
         assert stale["view"] is None

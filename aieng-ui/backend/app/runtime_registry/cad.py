@@ -831,6 +831,25 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         ),
     )
 
+    def _tool_cad_undo(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..snapshots import undo
+
+        return undo(active_settings, inp.get("project_id"),
+                    {key: value for key, value in inp.items() if key != "project_id"})
+
+    rt.register_tool(
+        "cad.undo",
+        _tool_cad_undo,
+        read_only=False,
+        requires_approval=False,
+        input_schema=_schema("cad.undo"),
+        description=(
+            "Reverse only the latest reversible CAD edit in the authorized project. "
+            "Pass the current decimal revision_id as expected_revision_id. Set redo=true "
+            "to reapply an undone edit. Retained analysis needs revalidation."
+        ),
+    )
+
     def _tool_cad_restore_snapshot(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import snapshots as _snap
 

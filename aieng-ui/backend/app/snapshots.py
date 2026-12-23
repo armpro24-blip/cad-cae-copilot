@@ -18,6 +18,7 @@ user an undo timeline without growing the package itself.
 from __future__ import annotations
 
 import filecmp
+import hashlib
 import json
 import re
 import shutil
@@ -149,7 +150,8 @@ def record_snapshot(settings: Any, project_id: str, tool_name: str) -> dict[str,
         # A damaged manifest must never cause us to overwrite an existing backup.
         with pkg_path.open("rb") as src, dest.open("xb") as dst:
             shutil.copyfileobj(src, dst)
-        if tool_name == "cad.restore_snapshot" and not filecmp.cmp(pkg_path, dest, shallow=False):
+        restoring = tool_name in {"cad.restore_snapshot", "cad.undo"}
+        if restoring and not filecmp.cmp(pkg_path, dest, shallow=False):
             return None
 
         meta = _package_metadata(dest)
@@ -163,7 +165,7 @@ def record_snapshot(settings: Any, project_id: str, tool_name: str) -> dict[str,
         with manifest_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record) + "\n")
         # Restore must not prune its own input before the commit succeeds.
-        if tool_name != "cad.restore_snapshot":
+        if not restoring:
             _prune(snap_dir, manifest_path, records + [record])
         return record
     except Exception:
@@ -242,7 +244,7 @@ def _snapshot_cad_members(archive: zipfile.ZipFile) -> dict[str, bytes]:
     return changes
 
 
-def _stage_cad_restore(package: Path, snapshot: Path, staged: Path) -> int:
+def _stage_cad_restore(package: Path, snapshot: Path, staged: Path, tool: str = "cad.restore_snapshot") -> int:
     """Build a CAD-only replacement without changing either input."""
     from .core_dependencies import _core_record_geometry_edit_status
     from .part_materials import FEATURE_GRAPH_PATH, assigned_materials
@@ -297,7 +299,7 @@ def _stage_cad_restore(package: Path, snapshot: Path, staged: Path) -> int:
                     revision = max(revision, saved)
         state["current_geometry_revision"] = revision
         state = _core_record_geometry_edit_status(
-            state, triggering_tool="cad.restore_snapshot",
+            state, triggering_tool=tool,
             affected_artifacts=["results/*", "simulation/mesh/*", "simulation/runs/*", "cae/*", "analysis/field_regions.json"],
         )
         changes[state_path] = json.dumps(state, indent=2).encode()
@@ -311,46 +313,271 @@ def _stage_cad_restore(package: Path, snapshot: Path, staged: Path) -> int:
         return state["current_geometry_revision"]
 
 
+def _revision(package: Path) -> str:
+    with zipfile.ZipFile(package) as archive:
+        member = "state/revalidation_status.json"
+        state = json.loads(archive.read(member)) if member in archive.namelist() else {}
+        revision = state.get("current_geometry_revision", 0)
+        if type(revision) is not int or revision < 0:
+            raise ValueError("Invalid geometry revision")
+        return str(revision)
+
+
+def _cad_digest(package: Path) -> str:
+    # Bind the live CAD, not analysis, preview caches or material assignments.
+    with zipfile.ZipFile(package) as archive:
+        if len(set(archive.namelist())) != len(archive.namelist()):
+            raise ValueError("Duplicate package members")
+        members = _snapshot_cad_members(archive)
+        graph = json.loads(members["graph/feature_graph.json"])
+        for feature in graph["features"]:
+            params = feature.get("parameters") or {}
+            params.pop("material", None)
+            params.pop("material_properties", None)
+        parts = {name: hashlib.sha256(data).hexdigest() for name, data in members.items()
+                 if name.endswith((".step", ".py", "topology_map.json", "shape_ir.json"))}
+        return hashlib.sha256(json.dumps([graph, parts], sort_keys=True).encode()).hexdigest()
+
+
+def _backup_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _write_history(directory: Path, project_id: str, current: Path, before: dict[str, Any], redo: bool) -> None:
+    # Project-local, never read an undo pointer out of an uploaded package.
+    sid = before["snapshot_id"]
+    target = directory / f"{sid}.aieng"
+    record = {
+        "project_id": project_id, "revision_id": _revision(current), "redo": redo,
+        "cad": _cad_digest(current), "snapshot_id": sid, "sha256": _backup_digest(target),
+    }
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        staged = Path(tmp) / "undo.json"
+        staged.write_text(json.dumps(record), encoding="utf-8")
+        staged.replace(directory / "undo.json")
+
+
+def before_edit(settings: Any, project_id: str, tool: str) -> dict[str, Any] | None:
+    """Reuse the last post-edit snapshot only when it is the exact current package."""
+    from .project_io import require_project_package
+
+    try:
+        directory = _snapshots_dir(settings, project_id)
+        package = require_project_package(settings, project_id)
+        rows = _read_manifest(directory / _MANIFEST_NAME)
+        if rows:
+            sid = rows[-1].get("snapshot_id", "")
+            path = directory / f"{sid}.aieng"
+            if (_SNAPSHOT_ID_RE.fullmatch(sid) and path.is_file() and not path.is_symlink()
+                    and filecmp.cmp(package, path, shallow=False)):
+                return rows[-1]
+    except Exception:
+        return None
+    return record_snapshot(settings, project_id, tool)
+
+
+def record_undo(settings: Any, project_id: str, before: dict[str, Any] | None) -> None:
+    """Bind the immediately preceding snapshot to the committed edit under its package lock."""
+    from .project_io import require_project_package
+
+    if not before:
+        return
+    try:
+        directory = _snapshots_dir(settings, project_id)
+        package = require_project_package(settings, project_id)
+        target = directory / f"{before['snapshot_id']}.aieng"
+        if int(_revision(target)) < int(_revision(package)) or _revision(package) == "0":
+            _cad_digest(target)
+            _write_history(directory, project_id, package, before, False)
+    except Exception:
+        # Like record_snapshot, never fail a committed edit. Older history is
+        # revision-bound, so it cannot be applied to this newer edit.
+        return
+
+
+def _history(directory: Path, project_id: str, package: Path) -> tuple[Path, bool]:
+    entry = json.loads((directory / "undo.json").read_text(encoding="utf-8"))
+    sid = entry["snapshot_id"]
+    if not (_SNAPSHOT_ID_RE.fullmatch(sid) and entry["project_id"] == project_id
+            and type(entry["redo"]) is bool and entry["revision_id"] == _revision(package)
+            and entry["cad"] == _cad_digest(package)):
+        raise ValueError("No matching reversible edit")
+    target = directory / f"{sid}.aieng"
+    rows = _read_manifest(directory / _MANIFEST_NAME)
+    if (sum(row.get("snapshot_id") == sid for row in rows) != 1
+            or target.is_symlink() or entry["sha256"] != _backup_digest(target)):
+        raise ValueError("Missing or damaged undo snapshot")
+    return target, entry["redo"]
+
+
+def history_flags(settings: Any, project_id: str) -> dict[str, bool]:
+    """Return only the operation currently available for the project's live CAD."""
+    from .project_io import require_project_package
+
+    try:
+        package = require_project_package(settings, project_id)
+        _, redo = _history(_snapshots_dir(settings, project_id), project_id, package)
+        return {"can_undo": not redo, "can_redo": redo}
+    except Exception:
+        return {"can_undo": False, "can_redo": False}
+
+
+def _stage_change(package: Path, staged: Path, revision: int, redo: bool) -> dict[str, Any]:
+    """Include the change record in the same commit as the restored geometry."""
+    from .cad_generation import _LAST_EDIT_DIFF_MEMBER
+    from .last_edit_diff import compute_last_edit_diff
+
+    with zipfile.ZipFile(package) as live, zipfile.ZipFile(staged, "a") as out:
+        key = "geometry/topology_map.json"
+        change = compute_last_edit_diff(
+            json.loads(live.read(key)), json.loads(out.read(key)),
+            tool="cad.redo" if redo else "cad.undo",
+            from_revision_id=int(_revision(package)), to_revision_id=revision,
+        )
+        out.writestr(_LAST_EDIT_DIFF_MEMBER, json.dumps(change).encode())
+    return change
+
+
+def undo(settings: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Reverse only the server-bound latest edit; callers cannot select a snapshot."""
+    expected = payload.get("expected_revision_id")
+    redo = payload.get("redo", False)
+    if (not isinstance(project_id, str) or not project_id or type(redo) is not bool
+            or not isinstance(expected, str) or not re.fullmatch(r"0|[1-9][0-9]*", expected)
+            or payload.keys() - {"expected_revision_id", "redo"}):
+        return {"status": "error", "code": "invalid_request",
+                "message": "Provide project_id, canonical decimal expected_revision_id and optional boolean redo."}
+    return _restore(settings, project_id, expected=expected, redo=redo)
+
+
 def restore_snapshot(settings: Any, project_id: str, snapshot_id: str) -> dict[str, Any]:
     """Save current state, atomically restore CAD and republish the preview."""
-    from . import cad_generation as _cg
-    from .project_io import get_project, resolve_project_path, save_project
-
     if not snapshot_id or not _SNAPSHOT_ID_RE.match(str(snapshot_id)):
         return {"status": "error", "code": "invalid_snapshot_id",
                 "message": "snapshot_id must look like 'snap_0001'."}
 
+    return _restore(settings, project_id, snapshot_id=snapshot_id)
+
+
+def _unbound(archive: zipfile.ZipFile, validation: dict[str, Any]) -> list[str]:
+    """Name known broken bindings; an empty list does not clear revalidation."""
+    import yaml
+    from aieng.simulation.cae_mapping_writer import mapping_target_id
+
+    failed = set(validation["missing_face_ids"])
+    failed.update(row["face_id"] for row in validation.get("face_character_mismatches", []))
+    if not failed:
+        return []
+
+    # Setup can bind faces directly or by target_feature through a mapping.
+    by_target: dict[str, set[str]] = {}
+    if "simulation/cae_mapping.json" in archive.namelist():
+        mapping = json.loads(archive.read("simulation/cae_mapping.json"))
+        for row in mapping.get("mappings") or []:
+            if not isinstance(row, dict):
+                continue
+            target = mapping_target_id(row) or row.get("cae_entity")
+            if target:
+                by_target.setdefault(str(target), set()).update(map(str, row.get("face_ids") or []))
+
+    try:
+        setup = yaml.safe_load(archive.read("simulation/setup.yaml"))
+    except (KeyError, yaml.YAMLError, UnicodeError):
+        setup = None
+    names: list[str] = []
+    covered: set[str] = set()
+    if isinstance(setup, dict):
+        for section, kind in (("loads", "Load"), ("boundary_conditions", "Support")):
+            items = setup.get(section)
+            if not isinstance(items, list):
+                continue
+            for index, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    continue
+                target = item.get("target_feature") or item.get("id")
+                ids = item.get("target_face_ids")
+                faces = set(map(str, ids)) if isinstance(ids, list) else set()
+                faces.update(by_target.get(str(target), ()))
+                if failed.intersection(faces):
+                    names.append(str(item.get("name") or item.get("id") or target or f"{kind} {index}"))
+                    covered.update(faces)
+    # Legacy mappings and load-case pointers may have no corresponding setup row.
+    remaining = failed - covered
+    for target, faces in by_target.items():
+        if remaining.intersection(faces):
+            names.append(target)
+            covered.update(faces)
+    return list(dict.fromkeys(names + sorted(failed - covered)))
+
+
+def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
+             expected: str | None = None, redo: bool = False) -> dict[str, Any]:
+    from . import agent_activity, cad_generation as _cg
+    from .project_io import get_project, resolve_project_path, save_project, validate_cae_topology_references
+
+    tool = "cad.undo" if expected is not None else "cad.restore_snapshot"
     try:
         project = get_project(settings, project_id)
+        if project["id"] != project_id:
+            raise ValueError("Project identity mismatch")
+        pkg_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     except Exception as exc:
         return {"status": "error", "code": "project_not_found", "message": f"{exc}"}
 
-    snap_path = _snapshots_dir(settings, project_id) / f"{snapshot_id}.aieng"
-    if not snap_path.exists():
+    directory = _snapshots_dir(settings, project_id)
+    snap_path = directory / f"{snapshot_id}.aieng"
+    if snapshot_id is not None and not snap_path.exists():
         return {"status": "error", "code": "snapshot_not_found",
                 "message": f"No snapshot '{snapshot_id}' for this project."}
 
-    pkg_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     if pkg_path is None or not pkg_path.is_file():
-        return {"status": "error", "code": "restore_failed", "message": "No current package to back up."}
+        return {"status": "error", "code": "cannot_save_current" if expected else "restore_failed",
+                "message": "No current package to back up."}
 
     try:
         with FileLock(str(pkg_path) + ".lock", timeout=30), tempfile.TemporaryDirectory(dir=pkg_path.parent) as tmp:
             original = pkg_path.stat()
+            if expected is not None:
+                if expected != _revision(pkg_path):
+                    return {"status": "error", "code": "revision_changed", "message": "Refresh the current revision."}
+                snap_path, available_redo = _history(directory, project_id, pkg_path)
+                if redo != available_redo:
+                    return {"status": "error", "code": "wrong_direction", "message": "Operation not available."}
             staged = Path(tmp) / "restore.aieng"
-            revision = _stage_cad_restore(pkg_path, snap_path, staged)
+            revision = _stage_cad_restore(pkg_path, snap_path, staged, tool)
+            if expected is not None:
+                change = _stage_change(pkg_path, staged, revision, redo)
+                validation = validate_cae_topology_references(staged)
             with zipfile.ZipFile(staged) as archive:
                 if archive.testzip() is not None:
                     raise ValueError("Corrupt staged package")
+                if expected is not None:
+                    unbound = _unbound(archive, validation)
                 glb_bytes = archive.read("geometry/preview.glb") if "geometry/preview.glb" in archive.namelist() else None
                 stl_bytes = archive.read("geometry/preview.stl") if "geometry/preview.stl" in archive.namelist() else None
-            backup = record_snapshot(settings, project_id, "cad.restore_snapshot")
+            backup = record_snapshot(settings, project_id, tool)
             if not backup:
+                if expected is not None:
+                    return {"status": "error", "code": "cannot_save_current", "message": "Could not back up current CAD."}
                 raise OSError("Could not save current package before restoring")
-            current = pkg_path.stat()
-            if current.st_ino != original.st_ino or current.st_mtime_ns != original.st_mtime_ns:
-                raise OSError("Package changed during restore; retry")
-            staged.replace(pkg_path)
+            if expected is not None:
+                previous = (directory / "undo.json").read_bytes()
+                _write_history(directory, project_id, staged, backup, not redo)
+            try:
+                if expected is not None:
+                    project = get_project(settings, project_id)
+                    if (project["id"] != project_id
+                            or resolve_project_path(settings, project_id, project.get("aieng_file")) != pkg_path):
+                        raise OSError("Project package changed during undo; retry")
+                current = pkg_path.stat()
+                if current.st_ino != original.st_ino or current.st_mtime_ns != original.st_mtime_ns:
+                    raise OSError("Package changed during restore; retry")
+                staged.replace(pkg_path)
+            except Exception:
+                if expected is not None:
+                    (directory / "undo.json").write_bytes(previous)
+                raise
     except Exception as exc:
         return {"status": "error", "code": "restore_failed", "message": f"{exc}"}
 
@@ -370,6 +597,17 @@ def restore_snapshot(settings: Any, project_id: str, snapshot_id: str) -> dict[s
         _cg._publish_preview_to_viewer(settings, project_id, project, glb_bytes, stl_bytes)
     else:
         save_project(settings, project)
+        if expected is not None:
+            agent_activity.publish({"type": "project_changed", "project_id": project_id,
+                                    "source": tool, "status": "ok"})
+    if expected is not None:
+        return {
+            "status": "ok", "project_id": project_id, "geometry_id": validation["topology_hash_current"],
+            "revision_id": str(revision), "undone": not redo, "can_undo": redo, "can_redo": not redo,
+            "change": change, "requires_revalidation": True, "unbound": unbound,
+            "missing_face_ids": validation.get("missing_face_ids", []),
+            "face_character_mismatches": validation.get("face_character_mismatches", []),
+        }
     return {
         "status": "ok",
         "project_id": project_id,

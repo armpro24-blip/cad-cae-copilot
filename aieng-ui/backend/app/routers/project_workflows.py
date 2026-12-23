@@ -706,26 +706,34 @@ def register_project_workflow_routes(
         mutation tool's response (which the web viewer never sees). Missing /
         never-edited geometry is a valid 200 with `available: false`, not a 404."""
         import json as _json
-        import zipfile as _zipfile
-
         from ..cad_generation import _LAST_EDIT_DIFF_MEMBER
+        from ..model_identity import model_snapshot
+        from ..package_inspection import PackageReadCache
         from ..project_io import get_project, resolve_project_path
+        from ..snapshots import history_flags
 
+        model = {"geometry_id": None, "revision_id": None, "can_undo": False, "can_redo": False}
         try:
             project = get_project(active_settings, project_id)
         except Exception:
-            return {"available": False, "reason": "project_not_found"}
+            return {**model, "available": False, "reason": "project_not_found"}
         pkg_path = resolve_project_path(active_settings, project_id, project.get("aieng_file"))
         if pkg_path is None or not pkg_path.exists():
-            return {"available": False, "reason": "no_package"}
+            return {**model, "available": False, "reason": "no_package"}
         try:
-            with _zipfile.ZipFile(pkg_path, "r") as zf:
-                if _LAST_EDIT_DIFF_MEMBER not in zf.namelist():
-                    return {"available": False, "reason": "no_edit_yet"}
-                payload = _json.loads(zf.read(_LAST_EDIT_DIFF_MEMBER).decode("utf-8"))
+            with PackageReadCache(pkg_path) as reader:
+                identity, _ = model_snapshot(reader)
+                model.update(identity)
+                model.update(history_flags(active_settings, project_id))
+                if not reader.has_member(_LAST_EDIT_DIFF_MEMBER):
+                    return {**model, "available": False, "reason": "no_edit_yet"}
+                payload = _json.loads(reader.read(_LAST_EDIT_DIFF_MEMBER))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid change record")
         except Exception:
-            return {"available": False, "reason": "read_failed"}
+            return {**model, "available": False, "reason": "read_failed"}
         return {
+            **model,
             "available": True,
             **{key: payload[key] for key in (
                 "format", "from_geometry_id", "to_geometry_id", "from_revision_id",

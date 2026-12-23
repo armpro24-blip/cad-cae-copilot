@@ -1646,6 +1646,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
     },
+    "cad.undo": {
+        "type": "object",
+        "required": ["project_id", "expected_revision_id"],
+        "properties": {
+            "project_id": {"type": "string"},
+            "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+            "redo": {"type": "boolean", "default": False},
+        },
+        "additionalProperties": False,
+    },
     "cad.restore_snapshot": {
         "type": "object",
         "required": ["project_id", "snapshot_id"],

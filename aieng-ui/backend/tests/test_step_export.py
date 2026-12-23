@@ -89,3 +89,6 @@ def test_imported_step(project, tmp_path):
     reimported = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(path)})
     assert reimported["status"] == "completed", reimported
     assert runtime.invoke_tool("cad.export_step", {**inp, "overwrite": True})["code"] == "invalid_output_path"
+    from app.project_io import get_project, save_project
+    save_project(settings, {**get_project(settings, pid), "source_step": None})
+    assert runtime.invoke_tool("cad.export_step", {**inp, "overwrite": True})["code"] == "invalid_output_path"

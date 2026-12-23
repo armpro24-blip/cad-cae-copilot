@@ -1326,7 +1326,7 @@ def test_cad_refine_tool_uses_server_env_key_and_mocked_refinement(
 
     assert out["status"] == "ok"
     assert out["mode"] == "refine"
-    assert out["last_edit_diff"]["to_revision_id"] == 1
+    assert out["last_edit_diff"]["to_revision_id"] == "1"
     assert out["named_parts"] == ["torso", "thigh_L"]
     assert out["parts_added"] == ["thigh_L"]
     # #285: topology_summary.bounding_box is the union over ALL solids (whole model),
@@ -1512,7 +1512,7 @@ def test_execute_build123d_code_exact_cache_hit_skips_executor(tmp_path: Path) -
     assert second["topology_summary"] == first["topology_summary"]
     assert second["written_artifacts"] == first["written_artifacts"]
     assert second["last_edit_diff"]["from_geometry_id"] == first["last_edit_diff"]["to_geometry_id"]
-    assert second["last_edit_diff"]["to_revision_id"] == 1
+    assert second["last_edit_diff"]["to_revision_id"] == "1"
 
 
 def test_recompile_shape_ir_cache_hit_restores_execution_manifest(tmp_path: Path) -> None:
@@ -2866,11 +2866,15 @@ def test_edit_build123d_parameter_end_to_end(tmp_path: Path) -> None:
     assert persisted["tool"] == "cad.edit_parameter"
     assert persisted == edited["last_edit_diff"]
     assert persisted["format"] == "aieng.last_edit_diff.v1"
-    assert (persisted["from_revision_id"], persisted["to_revision_id"]) == (0, 1)
+    assert (persisted["from_revision_id"], persisted["to_revision_id"]) == ("0", "1")
     assert persisted["changed_face_ids"]
     with TestClient(create_app(settings)) as client:
         response = client.get(f"/api/projects/{pid}/edit-diff")
-        assert response.json() == {"available": True, **persisted}
+        assert response.json() == {
+            "available": True, **persisted,
+            "geometry_id": persisted["to_geometry_id"], "revision_id": "1",
+            "can_undo": True, "can_redo": False,
+        }
     assert persisted["regression_diff"]["verdict"] == diff["verdict"]
 
     # A cached return to the exact original shape must not revive its revision.
@@ -2879,7 +2883,7 @@ def test_edit_build123d_parameter_end_to_end(tmp_path: Path) -> None:
     back = restored["last_edit_diff"]
     assert back["to_geometry_id"] == persisted["from_geometry_id"]
     assert back["from_geometry_id"] == persisted["to_geometry_id"]
-    assert (back["from_revision_id"], back["to_revision_id"]) == (1, 2)
+    assert (back["from_revision_id"], back["to_revision_id"]) == ("1", "2")
     with zipfile.ZipFile(pkg) as package:
         status = json.loads(package.read("state/revalidation_status.json"))
         assert json.loads(package.read(_LAST_EDIT_DIFF_MEMBER)) == back
@@ -2895,11 +2899,12 @@ def test_last_edit_diff_measures_bore_pattern(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     pid = _make_project(settings, "bore-pattern")
 
-    def build(radius, offset):
+    def build(radius, offset, position=(0, 0, 0)):
         code = f"""from build123d import *
 plate = Box(80, 40, 8)
 for x in (-20, 20):
     plate = plate - Pos(x, {offset}, 0) * Cylinder({radius}, 12)
+plate = Pos{position} * plate
 plate.label = 'plate'
 result = Compound(children=[plate])
 """
@@ -2908,9 +2913,9 @@ result = Compound(children=[plate])
         return result["last_edit_diff"], _load_topology_map(settings, pid)
 
     first, before = build(3, 0)
-    assert first["to_revision_id"] == 0
+    assert first["to_revision_id"] == "0"
     diff, after = build(4, 0)
-    assert (diff["from_revision_id"], diff["to_revision_id"]) == (0, 1)
+    assert (diff["from_revision_id"], diff["to_revision_id"]) == ("0", "1")
     pkg = resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
     with zipfile.ZipFile(pkg) as package:
         status = json.loads(package.read("state/revalidation_status.json"))
@@ -2934,6 +2939,33 @@ result = Compound(children=[plate])
     assert set(moved["changed_face_ids"]) == {
         f["id"] for f in topology["entities"] if f.get("cylinder_facing") == "inward"
     }
+
+    translated, shifted = build(4, 5, (7, -3, 12))
+    faces = sorted(f["id"] for f in shifted["entities"] if f["type"] == "face")
+    assert translated["facts"] == [{
+        "kind": "position", "part": "plate", "count": 1, "unit": "mm",
+        "before": [0, 0, 0], "after": [7, -3, 12], "face_ids": faces,
+    }]
+    assert translated["changed_face_ids"] == faces
+    assert translated["certainty"] == "partial"
+
+    # Same solid size, volume, area and center shift, but the holes also moved.
+    from app.last_edit_diff import compute_last_edit_diff
+
+    mixed = compute_last_edit_diff(
+        after, shifted, tool="cad.execute_build123d", from_revision_id=0, to_revision_id=123,
+    )
+    assert not mixed["facts"]
+    assert (mixed["from_revision_id"], mixed["to_revision_id"]) == ("0", "123")
+
+    def without_walls(topo):
+        return {"entities": [e for e in topo["entities"] if e.get("surface_type") != "cylinder"]}
+
+    incomplete = compute_last_edit_diff(
+        without_walls(after), without_walls(shifted), tool="cad.execute_build123d",
+        from_revision_id=0, to_revision_id=1,
+    )
+    assert not incomplete["facts"]
 
 
 @pytest.mark.parametrize("before", [None, {"entities": [{"type": "solid", "id": "import"}]}])
@@ -3230,7 +3262,7 @@ def test_remove_part_drops_named_part(tmp_path: Path) -> None:
     assert sorted(out["named_parts"]) == ["arm_L", "torso"]
     assert "head" in out["regression_diff"]["removed"]
     diff = out["last_edit_diff"]
-    assert (diff["from_revision_id"], diff["to_revision_id"]) == (0, 1)
+    assert (diff["from_revision_id"], diff["to_revision_id"]) == ("0", "1")
     assert diff["removed_face_count"] > 0
     assert [(f["kind"], f["part"]) for f in diff["facts"]] == [("part_removed", "head")]
     status = _read_revalidation_status(pkg)

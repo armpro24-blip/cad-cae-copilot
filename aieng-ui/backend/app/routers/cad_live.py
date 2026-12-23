@@ -141,6 +141,13 @@ def register_cad_live_routes(
             "latest_ts": latest_ts,
         }
 
+    @app.post("/api/projects/{project_id}/undo")
+    def undo_endpoint(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Undo or redo the project's latest reversible CAD change."""
+        from ..snapshots import undo
+
+        return undo(active_settings, project_id, payload)
+
     @app.post("/api/agent/invoke-tool")
     def agent_invoke_tool(payload: dict[str, Any] = Body(default=None)) -> dict[str, Any]:
         """Run a runtime tool on behalf of an external agent and publish activity.

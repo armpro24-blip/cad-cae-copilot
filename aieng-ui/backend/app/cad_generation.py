@@ -36,6 +36,7 @@ from fastapi import HTTPException
 from filelock import FileLock
 
 from .config import ensure_aieng_on_path
+from .snapshots import before_edit, record_undo
 from .process_limits import MemoryCapExceeded, contain, memory_cap_message, run_limited
 
 ensure_aieng_on_path()
@@ -3673,20 +3674,23 @@ def _finish_execute_build123d_response(
             project["aieng_file"] = pkg_name
             _save_project(settings, project)
 
-        previous = _write_cad_artifacts(
-            edit_tool="cad.execute_build123d",
-            pkg_path=pkg_path,
-            step_bytes=step_bytes,
-            stl_bytes=stl_bytes or b"",
-            topology_map=topo,
-            feature_graph=feature_graph,
-            generated_code=code,
-            glb_bytes=glb_bytes,
-        )
-        edit_diff = _write_last_edit_diff(
-            pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
-            critique_diff=critique_diff,
-        )
+        with FileLock(str(pkg_path) + ".lock", timeout=30):
+            snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
+            previous = _write_cad_artifacts(
+                edit_tool="cad.execute_build123d",
+                pkg_path=pkg_path,
+                step_bytes=step_bytes,
+                stl_bytes=stl_bytes or b"",
+                topology_map=topo,
+                feature_graph=feature_graph,
+                generated_code=code,
+                glb_bytes=glb_bytes,
+            )
+            edit_diff = _write_last_edit_diff(
+                pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
+                critique_diff=critique_diff,
+            )
+            record_undo(settings, project_id, snapshot_record)
 
         try:
             from .main import save_project as _save_project2, now_iso as _now_iso
@@ -7913,20 +7917,23 @@ def execute_build123d_code(
             project["aieng_file"] = pkg_name
             _save_project(settings, project)
 
-        previous = _write_cad_artifacts(
-            edit_tool="cad.execute_build123d",
-            pkg_path=pkg_path,
-            step_bytes=step_bytes,
-            stl_bytes=stl_bytes or b"",
-            topology_map=topo,
-            feature_graph=feature_graph,
-            generated_code=storage_code,
-            glb_bytes=glb_bytes,
-        )
-        edit_diff = _write_last_edit_diff(
-            pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
-            critique_diff=append_critique_diff,
-        )
+        with FileLock(str(pkg_path) + ".lock", timeout=30):
+            snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
+            previous = _write_cad_artifacts(
+                edit_tool="cad.execute_build123d",
+                pkg_path=pkg_path,
+                step_bytes=step_bytes,
+                stl_bytes=stl_bytes or b"",
+                topology_map=topo,
+                feature_graph=feature_graph,
+                generated_code=storage_code,
+                glb_bytes=glb_bytes,
+            )
+            edit_diff = _write_last_edit_diff(
+                pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
+                critique_diff=append_critique_diff,
+            )
+            record_undo(settings, project_id, snapshot_record)
 
         # Mark the project as having viewable geometry and bump updated_at so the
         # UI project list reflects the new model (not stuck at status "empty").
@@ -8144,17 +8151,20 @@ def refine_cad_generation(
 
     written: list[str] = []
     if write_files:
-        previous = _write_cad_artifacts(
-            edit_tool="cad.refine",
-            pkg_path=package_path,
-            step_bytes=step_bytes,
-            stl_bytes=stl_bytes,
-            topology_map=topo,
-            feature_graph=feature_graph,
-            generated_code=refined_code,
-            glb_bytes=glb_bytes or None,
-        )
-        edit_diff = _write_last_edit_diff(package_path, tool="cad.refine", previous=previous, topology=topo)
+        with FileLock(str(package_path) + ".lock", timeout=30):
+            snapshot_record = before_edit(settings, project_id, "cad.refine")
+            previous = _write_cad_artifacts(
+                edit_tool="cad.refine",
+                pkg_path=package_path,
+                step_bytes=step_bytes,
+                stl_bytes=stl_bytes,
+                topology_map=topo,
+                feature_graph=feature_graph,
+                generated_code=refined_code,
+                glb_bytes=glb_bytes or None,
+            )
+            edit_diff = _write_last_edit_diff(package_path, tool="cad.refine", previous=previous, topology=topo)
+            record_undo(settings, project_id, snapshot_record)
         written = [
             "geometry/generated.step",
             "geometry/preview.stl",
@@ -9919,36 +9929,38 @@ def edit_build123d_parameter(
     geometry_verification = preview["geometry_verification"]
     modified_source = preview["modified_source"]
 
-    # 4. Record a pre-edit snapshot (restore point) before mutating the package.
-    snapshot_record = record_snapshot(settings, project_id, "cad.edit_parameter")
+    with FileLock(str(pkg_path) + ".lock", timeout=30):
+        # 4. Record a pre-edit snapshot (restore point) before mutating the package.
+        snapshot_record = record_snapshot(settings, project_id, "cad.edit_parameter")
 
-    # 5. Write artifacts back into the package atomically
-    previous = _write_cad_artifacts(
-        edit_tool="cad.edit_parameter",
-        pkg_path=pkg_path,
-        step_bytes=step_bytes,
-        stl_bytes=stl_bytes or b"",
-        topology_map=topo,
-        feature_graph=feature_graph,
-        generated_code=modified_source,
-        glb_bytes=glb_bytes,
-    )
-    edit_diff = _write_last_edit_diff(
-        pkg_path, tool="cad.edit_parameter", previous=previous, topology=topo,
-        regression_diff=regression_diff, critique_diff=critique_diff,
-        geometry_verification=geometry_verification,
-    )
-    _append_parametric_edit_audit_log(
-        pkg_path,
-        project_id=project_id,
-        feature_id=feature_id,
-        parameter_name=parameter_name,
-        cad_parameter_name=cad_parameter_name,
-        previous_value=previous_value,
-        new_value=new_value,
-        proposal_id=proposal_id,
-        snapshot_id=snapshot_record.get("snapshot_id") if snapshot_record else None,
-    )
+        # 5. Write artifacts back into the package atomically
+        previous = _write_cad_artifacts(
+            edit_tool="cad.edit_parameter",
+            pkg_path=pkg_path,
+            step_bytes=step_bytes,
+            stl_bytes=stl_bytes or b"",
+            topology_map=topo,
+            feature_graph=feature_graph,
+            generated_code=modified_source,
+            glb_bytes=glb_bytes,
+        )
+        edit_diff = _write_last_edit_diff(
+            pkg_path, tool="cad.edit_parameter", previous=previous, topology=topo,
+            regression_diff=regression_diff, critique_diff=critique_diff,
+            geometry_verification=geometry_verification,
+        )
+        _append_parametric_edit_audit_log(
+            pkg_path,
+            project_id=project_id,
+            feature_id=feature_id,
+            parameter_name=parameter_name,
+            cad_parameter_name=cad_parameter_name,
+            previous_value=previous_value,
+            new_value=new_value,
+            proposal_id=proposal_id,
+            snapshot_id=snapshot_record.get("snapshot_id") if snapshot_record else None,
+        )
+        record_undo(settings, project_id, snapshot_record)
 
     # 6. Mark project as updated
     try:
@@ -10222,21 +10234,24 @@ def _rebuild_after_part_edit(
         glb_bytes=glb_bytes,
     )
 
-    previous = _write_cad_artifacts(
-        edit_tool=f"cad.{action}",
-        pkg_path=pkg_path,
-        step_bytes=step_bytes,
-        stl_bytes=stl_bytes or b"",
-        topology_map=topo,
-        feature_graph=feature_graph,
-        generated_code=new_source,
-        glb_bytes=glb_bytes,
-    )
-    edit_diff = _write_last_edit_diff(
-        pkg_path, tool=f"cad.{action}", previous=previous, topology=topo,
-        regression_diff=regression_diff, critique_diff=critique_diff,
-        geometry_verification=geometry_verification,
-    )
+    with FileLock(str(pkg_path) + ".lock", timeout=30):
+        snapshot_record = before_edit(settings, project_id, f"cad.{action}")
+        previous = _write_cad_artifacts(
+            edit_tool=f"cad.{action}",
+            pkg_path=pkg_path,
+            step_bytes=step_bytes,
+            stl_bytes=stl_bytes or b"",
+            topology_map=topo,
+            feature_graph=feature_graph,
+            generated_code=new_source,
+            glb_bytes=glb_bytes,
+        )
+        edit_diff = _write_last_edit_diff(
+            pkg_path, tool=f"cad.{action}", previous=previous, topology=topo,
+            regression_diff=regression_diff, critique_diff=critique_diff,
+            geometry_verification=geometry_verification,
+        )
+        record_undo(settings, project_id, snapshot_record)
 
     try:
         from .main import save_project as _save_project, now_iso as _now_iso

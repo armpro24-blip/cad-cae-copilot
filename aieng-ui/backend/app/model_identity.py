@@ -19,7 +19,7 @@ def model_snapshot(reader: PackageReadCache) -> tuple[dict, dict]:
     revision = member(REVALIDATION_STATUS_PATH).get("current_geometry_revision", 0)
     if type(revision) is not int or revision < 0:
         raise ValueError("current_geometry_revision must be a non-negative integer")
-    return {"geometry_id": compute_topology_hash(topology), "revision_id": revision}, topology
+    return {"geometry_id": compute_topology_hash(topology), "revision_id": str(revision)}, topology
 
 
 def model_identity(package_path: Path) -> dict:

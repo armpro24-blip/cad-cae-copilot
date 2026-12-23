@@ -666,6 +666,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     imported = source_path.resolve()
                     if imported.parent == project_dir(active_settings, project_id).resolve() / "exports":
                         proj["source_step"] = f"exports/{imported.name}"
+                        # A restore can clear source_step. Keep protecting imported originals.
+                        sources = proj.setdefault("imported_exports", [])
+                        if imported.name not in sources:
+                            sources.append(imported.name)
                 proj["status"] = "converted"
                 save_project(active_settings, proj)
                 if shape_ir_execution and shape_ir_execution.get("status") == "ok":
