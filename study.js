@@ -21,9 +21,6 @@ link(document.querySelector('.study'), 'view', view => {
   get('wipe').hidden = view !== 'compare';
   document.querySelector('.stage').classList.toggle('compare', view === 'compare');
 });
-link(document.querySelector('.withdrawn'), 'load', view => {
-  document.querySelector('.withdrawn').classList.toggle('varied', view === 'varied');
-});
 
 function compare() {
   slider.setAttribute('aria-valuetext', slider.value + '% before, ' + (100 - slider.value) + '% after');
@@ -32,10 +29,11 @@ function compare() {
 slider.addEventListener('input', compare);
 compare();
 
-/* The first two stories play once when they come into view, until the visitor takes over. */
-for (const [id, name] of [['operations', 'operation'], ['workflow', 'step']]) {
+/* These stories play once when they come into view, until the visitor takes over. */
+const tilt = view => get('withdrawn').classList.toggle('varied', view === 'varied');
+for (const [id, name, after] of [['operations', 'operation'], ['workflow', 'step'], ['withdrawn', 'load', tilt]]) {
   const scope = get(id);
-  const show = link(scope, name);
+  const show = link(scope, name, after);
   const figure = scope.querySelector('figure');
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
   const radios = [...scope.querySelectorAll(`[name=${name}]`)];
