@@ -500,6 +500,7 @@ def test_pipeline_without_a_run_id_writes_a_new_run_and_overwrites_nothing(tmp_p
 @pytest.mark.parametrize(("key", "nset"), [
     ("load_set_displacements", "LOAD_001"),
     ("boundary_set_displacements", "MOTOR"),
+    ("thermal_cycle", "END"),
 ])
 def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_change(
     tmp_path: Path, key: str, nset: str,
@@ -529,6 +530,9 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
         "run_id": "run_002", "unit": "mm",
         "sets": {nset: {"Uz": {"min": {"value": -0.18, "node": 5}}}},
     }
+
+    if key == "thermal_cycle":
+        samples["samples"] = [{"time_s": 1.0, "sets": samples.pop("sets")}]
 
     def _recording(tool: str, inp: dict[str, Any]) -> Any:
         calls[tool] = dict(inp)

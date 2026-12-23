@@ -19,7 +19,9 @@ import re
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -533,6 +535,9 @@ def _eigen_load_case(kind: str, values: list[float], warnings: list[str]) -> dic
     return {"id": "buckling_001", "metrics": metrics}
 
 
+_DIRECT = "*UNCOUPLEDTEMPERATURE-DISPLACEMENT,DIRECT"
+
+
 def _generated_step(deck: str, text: str, run_id: str, analysis_type: str) -> bool:
     # ccx echoes the generated heading. Check both run and generation,
     # since regenerating an input under the same id can leave an old FRD.
@@ -554,6 +559,11 @@ def _generated_step(deck: str, text: str, run_id: str, analysis_type: str) -> bo
     if analysis_type == "thermal_structural":
         procedure = "*UNCOUPLEDTEMPERATURE-DISPLACEMENT,STEADYSTATE"
         allowed.update({"*CONDUCTIVITY", "*EXPANSION", "*INITIALCONDITIONS", "*CFLUX"})
+        if _DIRECT in cards:
+            procedure = _DIRECT
+            allowed.update({"*SPECIFICHEAT", "*AMPLITUDE"})
+            if not {"*DENSITY", "*SPECIFICHEAT"} <= set(cards):
+                return False
         # A solved step alone does not establish that thermal strain was set up.
         if ("*CONDUCTIVITY" not in cards
                 or not any(re.fullmatch(r"\*EXPANSION,ZERO=[^,]+", card) for card in cards)
@@ -588,6 +598,293 @@ def _temperature_sets(deck: str) -> set[str]:
     return names
 
 
+def _verified_run(zf: zipfile.ZipFile, run_id: str, analysis_type: str) -> dict:
+    prefix = f"simulation/runs/{run_id}/"
+    inp = prefix + "solver_input.inp"
+    frd = prefix + "outputs/result.frd"
+    names = zf.namelist()
+    if len(names) != len(set(names)):
+        raise ValueError("Unverified solver run")
+    units = json.loads(zf.read("manifest.json"))["units"]
+    run = json.loads(zf.read(prefix + "solver_run.json"))
+    provenance = json.loads(zf.read(prefix + "deck_provenance.json"))
+    if not (
+        units["length"] == "mm"
+        and run["run_id"] == provenance["run_id"] == run_id
+        and run["solver"] == "CalculiX" and run["analysis_type"] == analysis_type
+        and run["state"] == "completed" and run["solved"] is True
+        and run["return_code"] == 0 and run.get("converged") is not False
+        and not run.get("errors")
+        and datetime.fromisoformat(provenance["generated_at_utc"])
+        <= datetime.fromisoformat(run["started_at"])
+        and provenance["solver_input"] == inp and run["input_files"] == [inp]
+        and isinstance(run["output_files"], list) and frd in run["output_files"]
+    ):
+        raise ValueError("Unverified solver run")
+    return provenance
+
+
+def _signed_regions(selected: list[str], sets: dict, provenance: dict,
+                    values: dict, thermal: bool) -> dict:
+    regions = {}
+    for name in selected:
+        ids = sorted(set(sets[name]))
+        if not ids:
+            return {}
+        region = {"node_count": len(ids)}
+        targets = provenance.get("setup_nsets", {}).get(name)
+        if isinstance(targets, list) and targets and all(isinstance(t, str) and t for t in targets):
+            region["targets"] = targets
+        elif not thermal:
+            return {}
+        for axis, component in enumerate(("Ux", "Uy", "Uz")):
+            samples = {i: values[i][axis] for i in ids}
+            region[component] = {
+                op: {"value": samples[node], "node": node}
+                for op, node in (("min", min(samples, key=samples.get)),
+                                 ("max", max(samples, key=samples.get)))
+            }
+        regions[name] = region
+    return regions
+
+
+def _cycle_schedule(deck: str) -> tuple[list[float], dict[str, list[float]]]:
+    """Recover the output grid and prescribed temperatures from the solved cards."""
+    dt = total = reference = math.nan
+    initial = name = ""
+    zeroes = []
+    curves = {}
+    varying = {}
+    fixed = {}
+    card = ""
+    for raw in deck.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("**"):
+            continue
+        if line.startswith("*"):
+            card = line.upper().replace(" ", "")
+            if card.startswith("*EXPANSION,ZERO="):
+                zeroes.append(float(card.split("=")[1]))
+            if card.startswith("*AMPLITUDE"):
+                name = card.removeprefix("*AMPLITUDE,NAME=")
+                if name in curves:
+                    raise ValueError("Duplicate amplitude")
+                curves[name] = []
+            elif card.startswith("*BOUNDARY") and not re.fullmatch(
+                r"\*BOUNDARY(?:,AMPLITUDE=[^,]+)?", card
+            ):
+                raise ValueError("Unsupported cycle boundary")
+            continue
+        parts = [v.strip() for v in line.split(",")]
+        if card == _DIRECT:
+            dt, total = map(float, parts)
+        elif card == "*INITIALCONDITIONS,TYPE=TEMPERATURE":
+            initial, value = parts
+            reference = float(value)
+        elif card.startswith("*AMPLITUDE"):
+            numbers = list(map(float, parts))
+            curves[name].extend(zip(numbers[::2], numbers[1::2], strict=True))
+        elif card.startswith("*BOUNDARY"):
+            region, start, end, value = parts
+            region = region.upper()
+            if card == "*BOUNDARY" and 1 <= int(start) <= int(end) <= 3:
+                continue
+            if start != "11" or end != "11":
+                raise ValueError("Unsupported cycle boundary range")
+            if card == "*BOUNDARY":
+                fixed[region] = float(value)
+            elif float(value) == 1 and region not in varying:
+                varying[region] = card.split("=")[1]
+            else:
+                raise ValueError("Invalid amplitude boundary")
+
+    count = round(total / dt)
+    if not (dt > 0 and 1 <= count <= 100 and math.isclose(count * dt, total)
+            and initial.upper() == "NALL" and math.isfinite(reference)
+            and all(value == reference for value in [*zeroes, *fixed.values()])
+            and varying and set(varying.values()) == curves.keys()):
+        raise ValueError("Invalid cycle grid or reference")
+    times = [i * dt for i in range(1, count + 1)]
+    prescribed = {key: [reference] * count for key in fixed}
+    for key, amplitude in varying.items():
+        points = curves[amplitude]
+        if (not 2 <= len(points) <= 101 or points[0] != (0, reference)
+                or not math.isclose(points[-1][0], total)
+                or any(not math.isfinite(v) for pair in points for v in pair)
+                or any(not math.isclose(t / dt, round(t / dt)) for t, _ in points)
+                or any(a[0] >= b[0] for a, b in zip(points, points[1:]))):
+            raise ValueError("Invalid temperature amplitude")
+        values = []
+        for t in times:
+            for (a, x), (b, y) in zip(points, points[1:]):
+                if t <= b or math.isclose(t, b):
+                    values.append(y if math.isclose(t, b) else x + (y - x) * ((t - a) / (b - a)))
+                    break
+        prescribed[key] = values
+    return times, prescribed
+
+
+def _cycle_rows(lines: Iterator[str], nodes: dict, width: int, columns: int) -> dict:
+    data = {}
+    for line in lines:
+        if line.strip() == "-3":
+            if data.keys() != nodes.keys():
+                raise ValueError("Incomplete cycle node coverage")
+            return data
+        if not line.startswith(" -1"):
+            raise ValueError("Malformed cycle row")
+        node = int(line[3:3 + width])
+        values = _slice_values(line, 3 + width, columns)
+        if (node not in nodes or node in data
+                or any(v is None or not math.isfinite(v) for v in values)):
+            raise ValueError("Invalid cycle node or value")
+        data[node] = values
+    raise ValueError("Unterminated cycle block")
+
+
+def _cycle_fields(lines: Iterator[str], nodes: dict) -> Iterator[dict]:
+    """Stream generated ccx blocks. Each field must have its OWN time header."""
+    for line in lines:
+        if line.strip().startswith("2C"):
+            coords = _cycle_rows(lines, nodes, 5 if line.split()[-1] == "0" else 10, 3)
+            if any(not math.isclose(x, y, rel_tol=6e-6, abs_tol=1e-9)
+                   for i in nodes for x, y in zip(nodes[i], coords[i])):
+                raise ValueError("Cycle mesh mismatch")
+            del coords
+            break
+        if line.strip().startswith(("100C", "-4")):
+            raise ValueError("Missing cycle mesh")
+    else:
+        raise ValueError("Missing cycle mesh")
+
+    started = False
+    for line in lines:
+        if line.strip() == "9999":
+            if any(s.strip() for s in lines):
+                raise ValueError("Trailing cycle data")
+            return
+        header = _parse_step_header(line)
+        if not header:
+            if (line.strip().startswith(("-4", "2C"))
+                    or started and line.strip() and not line.strip().startswith("1P")):
+                raise ValueError("Missing cycle field header")
+            continue
+        started = True
+        field = next(lines, "").split()
+        body = line.split("100C", 1)[1]
+        if (header["format"] not in (0, 1) or header["analysis_code"] not in (0, 1)
+                or int(body[18:30]) != len(nodes)
+                or len(field) < 3 or field[0] != "-4"):
+            raise ValueError("Invalid cycle field header")
+        name, count = field[1], int(field[2])
+        if not 1 <= count <= 6:
+            raise ValueError("Invalid cycle component count")
+        components = []
+        for _ in range(count):
+            component = next(lines, "").split()
+            if len(component) < 2 or component[0] != "-5":
+                raise ValueError("Missing cycle component")
+            components.append(component[1])
+        columns = count - int(components[-1:] == ["ALL"])
+        if not 1 <= columns <= 6:
+            raise ValueError("Invalid cycle components")
+        yield {"step": header, "field_name": name, "components": components,
+               "node_data": _cycle_rows(lines, nodes, 5 if header["format"] == 0 else 10, columns)}
+    raise ValueError("Missing FRD terminator")
+
+
+def _cycle_metrics(deck: str, lines: Iterator[str], provenance: dict,
+                   source: dict, case_id: str) -> dict:
+    from .surface_loads import parse_mesh
+
+    run_id = source["run_id"]
+    heading = "".join(next(lines, "") for _ in range(3))
+    if not _generated_step(deck, heading, run_id, "thermal_structural"):
+        raise ValueError("Cycle deck or FRD heading mismatch")
+    times, prescribed = _cycle_schedule(deck)
+    nodes, _, sets = parse_mesh(deck, strict_nsets=True)
+    sets = {name.upper(): ids for name, ids in sets.items()}
+    if not nodes or set(sets["NALL"]) != nodes.keys() or any(not sets[k] for k in prescribed):
+        raise ValueError("Invalid cycle sets")
+    required = {"DISP", "NDTEMP"}
+    if "*ELFILE" in deck.upper().replace(" ", ""):
+        required.add("STRESS")
+    samples = []
+    peaks = {}
+    warnings = []
+    frames = groupby(_cycle_fields(lines, nodes), key=lambda field: field["step"])
+    for index, (header, frame) in enumerate(frames):
+        if (index >= len(times) or header["step_number"] not in (1, index + 1)
+                or not math.isclose(header["value"], times[index], rel_tol=6e-6)):
+            raise ValueError("Unexpected cycle time or step")
+        fields = {}
+        for dataset in frame:
+            name = dataset["field_name"]
+            name = {"S": "STRESS", "TEMP": "NDTEMP"}.get(name, name)
+            if name in fields or name not in required | {"ERROR"}:
+                raise ValueError("Duplicate or unexpected cycle field")
+            fields[name] = dataset
+        if not required <= fields.keys():
+            raise ValueError("Incomplete cycle fields")
+        temp, disp = fields["NDTEMP"], fields["DISP"]
+        if temp["components"] != ["T"] or any(
+            not math.isclose(temp["node_data"][node][0], values[index],
+                             rel_tol=6e-6, abs_tol=1e-8)
+            for key, values in prescribed.items() for node in sets[key]
+        ):
+            raise ValueError("Cycle temperatures disagree with solved boundaries")
+        if disp["components"] not in (["D1", "D2", "D3"], ["D1", "D2", "D3", "ALL"]):
+            raise ValueError("Invalid cycle displacement axes")
+        regions = _signed_regions(sorted(prescribed), sets, provenance, disp["node_data"], True)
+        samples.append({"time_s": header["value"], "sets": regions})
+        metrics = _extract_step_metrics(disp, fields.get("STRESS"), warnings, temp)
+        if "STRESS" in required and "max_von_mises_stress" not in metrics:
+            raise ValueError("Invalid cycle stress tensor")
+        for key, metric in metrics.items():
+            choose = min if key.startswith("min_") else max
+            peaks[key] = choose(metric, peaks.get(key, metric), key=lambda m: m["value"])
+        del fields, temp, disp
+    if len(samples) != len(times):
+        raise ValueError("Incomplete cycle output")
+    for metric in peaks.values():
+        metric["basis"] += "; over all recorded cycle increments"
+    return {
+        "schema_version": FRD_COMPUTED_METRICS_SCHEMA,
+        "metrics_source": source,
+        "load_cases": [{"id": case_id, "metrics": peaks}],
+        "warnings": list(dict.fromkeys(warnings)),
+        "thermal_cycle": {
+            "run_id": run_id, "frame": "global", "unit": "mm",
+            "scope": "signed nodal samples at output increments only, not continuous bounds",
+            "samples": samples,
+        },
+    }
+
+
+def _package_cycle(package: Path, path: Path, source: dict, case_id: str) -> dict | None:
+    run_id = source["run_id"]
+    prefix = f"simulation/runs/{run_id}/"
+    with zipfile.ZipFile(package) as zf:
+        if prefix + "solver_input.inp" not in zf.namelist():
+            return None
+        deck = zf.read(prefix + "solver_input.inp").decode()
+        if _DIRECT not in deck.upper().replace(" ", ""):
+            return None
+        try:
+            provenance = _verified_run(zf, run_id, "thermal_structural")
+            with zf.open(prefix + "outputs/result.frd") as stored, path.open("rb") as staged:
+                for chunk in iter(lambda: stored.read(1024 * 1024), b""):
+                    if staged.read(len(chunk)) != chunk:
+                        raise ValueError("Cycle FRD mismatch")
+                if staged.read(1):
+                    raise ValueError("Trailing staged FRD data")
+                staged.seek(0)
+                return _cycle_metrics(deck, (line.decode() for line in staged), provenance,
+                                      source, case_id)
+        except (KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+            raise ValueError("Unverified thermal cycle") from exc
+
+
 def _set_displacements(
     package: Path, run_id: str, frd_path: Path, text: str, datasets: list[dict],
     analysis_type: str,
@@ -597,32 +894,15 @@ def _set_displacements(
     from .surface_loads import parse_mesh
 
     prefix = f"simulation/runs/{run_id}/"
-    inp = prefix + "solver_input.inp"
-    frd = prefix + "outputs/result.frd"
     try:
         with zipfile.ZipFile(package) as zf:
-            names = zf.namelist()
-            if len(names) != len(set(names)):
+            provenance = _verified_run(zf, run_id, analysis_type)
+            if zf.read(prefix + "outputs/result.frd").decode() != text:
                 return {}
-            units = json.loads(zf.read("manifest.json"))["units"]
-            run = json.loads(zf.read(prefix + "solver_run.json"))
-            provenance = json.loads(zf.read(prefix + "deck_provenance.json"))
-            if not (
-                units["length"] == "mm"
-                and run["run_id"] == provenance["run_id"] == run_id
-                and run["solver"] == "CalculiX" and run["analysis_type"] == analysis_type
-                and run["state"] == "completed" and run["solved"] is True
-                and run["return_code"] == 0 and run.get("converged") is not False
-                and not run.get("errors")
-                and datetime.fromisoformat(provenance["generated_at_utc"])
-                <= datetime.fromisoformat(run["started_at"])
-                and provenance["solver_input"] == inp and run["input_files"] == [inp]
-                and isinstance(run["output_files"], list) and frd in run["output_files"]
-                and zf.read(frd).decode() == text
-            ):
-                return {}
-            deck = zf.read(inp).decode()
+            deck = zf.read(prefix + "solver_input.inp").decode()
 
+        if _DIRECT in deck.upper().replace(" ", ""):
+            return {}
         if not _generated_step(deck, text, run_id, analysis_type):
             return {}
         fields = [d for d in datasets if d["field_name"] == "DISP"]
@@ -655,25 +935,7 @@ def _set_displacements(
         else:
             selected = [name for name in provenance["setup_nsets"] if name.startswith("LOAD_")]
 
-        regions = {}
-        for name in selected:
-            ids = sorted(set(sets[name]))
-            if not ids:
-                return {}
-            region = {"node_count": len(ids)}
-            targets = provenance.get("setup_nsets", {}).get(name)
-            if isinstance(targets, list) and targets and all(isinstance(t, str) and t for t in targets):
-                region["targets"] = targets
-            elif not thermal:
-                return {}
-            for axis, component in enumerate(("Ux", "Uy", "Uz")):
-                samples = {i: values[i][axis] for i in ids}
-                region[component] = {
-                    op: {"value": samples[node], "node": node}
-                    for op, node in (("min", min(samples, key=samples.get)),
-                                     ("max", max(samples, key=samples.get)))
-                }
-            regions[name] = region
+        regions = _signed_regions(selected, sets, provenance, values, thermal)
         if regions:
             return {"run_id": run_id, "unit": "mm", "frame": "global",
                     "scope": "signed nodal samples only, not continuous bounds",
@@ -701,6 +963,10 @@ def extract_computed_metrics(
     Returns a dict matching the ``results/computed_metrics.json`` schema
     (version ``"0.1"``).  Multi-step FRDs produce one load case per step.
 
+    Run-bound DIRECT thermal cycles instead return one load case of extrema
+    across all output increments and signed set samples in thermal_cycle.
+    Unverified or incomplete cycle evidence raises ValueError.
+
     Eigenmode steps (modal, and buckling when ``analysis_type`` says so) are not
     reported as ``max_displacement`` / ``max_von_mises_stress``: a mode shape is a
     normalised eigenvector, so its amplitude in "mm" and its "stress" in "MPa"
@@ -726,6 +992,23 @@ def extract_computed_metrics(
         Dict with ``schema_version``, ``metrics_source``, ``load_cases``,
         and ``warnings``.
     """
+    # `frd_path` is wherever the caller staged the file — usually a temp
+    # directory that no longer exists by the time anyone reads the package. A
+    # caller that knows the in-package artifact and the run should say so, or
+    # an exported package cannot answer "which run produced this number".
+    metrics_source: dict[str, Any] = {
+        "tool": "frd_parser_v1",
+        "software": software,
+        "source_files": list(source_files) if source_files else [str(frd_path)],
+    }
+    if run_id:
+        metrics_source["run_id"] = run_id
+    if run_package and run_id and analysis_type == "thermal_structural" and software == "CalculiX":
+        cycle = _package_cycle(run_package, frd_path, metrics_source,
+                               load_case_ids[0] if load_case_ids else load_case_id)
+        if cycle is not None:
+            return cycle
+
     text = _read_frd_text(frd_path)
     datasets = _parse_frd_text(text)
     groups = _step_groups(datasets) or [{"step": None, "fields": {}}]
@@ -788,17 +1071,6 @@ def extract_computed_metrics(
 
         warnings.append(_NO_POSITIVE)
 
-    # `frd_path` is wherever the caller staged the file — usually a temp
-    # directory that no longer exists by the time anyone reads the package. A
-    # caller that knows the in-package artifact and the run should say so, or
-    # an exported package cannot answer "which run produced this number".
-    metrics_source: dict[str, Any] = {
-        "tool": "frd_parser_v1",
-        "software": software,
-        "source_files": list(source_files) if source_files else [str(frd_path)],
-    }
-    if run_id:
-        metrics_source["run_id"] = run_id
     evidence = {}
     if (run_package and run_id and analysis_type in ("static", "thermal_structural")
             and software == "CalculiX"):
@@ -922,14 +1194,13 @@ def write_computed_metrics_package(
                 f"{METRICS_PATH} already exists; use overwrite=True to replace"
             )
         manifest = json.loads(zf.read("manifest.json")) if "manifest.json" in existing else {}
-        members: list[tuple[zipfile.ZipInfo, bytes]] = []
+        members: list[zipfile.ZipInfo] = []
         seen: set[str] = set()
         for info in zf.infolist():
             if info.filename in seen or info.filename in (METRICS_PATH, "manifest.json"):
                 continue
             seen.add(info.filename)
-            data = b"" if info.is_dir() else zf.read(info.filename)
-            members.append((info, data))
+            members.append(info)
 
     manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
 
@@ -941,8 +1212,10 @@ def write_computed_metrics_package(
     try:
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as out:
             out.writestr("manifest.json", manifest_bytes)
-            for info, data in members:
-                out.writestr(info, data)
+            with zipfile.ZipFile(package_path) as original:
+                for info in members:
+                    with original.open(info) as src, out.open(info, "w") as dst:
+                        shutil.copyfileobj(src, dst)
             out.writestr(METRICS_PATH, metrics_bytes)
         shutil.move(str(tmp_path), package_path)
     finally:

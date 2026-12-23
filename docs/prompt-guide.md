@@ -279,10 +279,16 @@ result as a layout and load-path check, not as a qualified analysis.
   true when the hollow-body case was fixed — a cold-start agent trial reported
   the guarantee as silently absent on exactly the part it was asked to size.)
 
+For a heating and cooling cycle, specify the initial temperature, how each
+heated face changes temperature over time, the restraints, the material
+(including density and specific heat), and the sampling interval. To assess
+clearance, identify the two surfaces, direction, cold gap and required
+remaining gap. The workbench reports sampled motion during the cycle.
+
 ## What it is not
 
 Linear static, modal, linear buckling, steady-state thermal and one-way
-thermal-stress. No fatigue, no contact, no bolt preload, no transient, no
+steady or transient thermal stress. No fatigue, no contact, no bolt preload, no
 temperature-dependent properties. (This line used to say "no buckling", which
 contradicted the CAE guide's analysis-type table — a cold-start agent trial
 reported it could not tell which document stated the real boundary.)

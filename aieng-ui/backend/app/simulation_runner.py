@@ -1757,6 +1757,9 @@ def _canonical_material(m: dict[str, Any]) -> dict[str, Any]:
     elif m.get("density_kg_m3") is not None:
         out["density"] = float(f"{float(m['density_kg_m3']) * 1e-12:.8g}")  # kg/m^3 -> t/mm^3
 
+    if "specific_heat_j_kg_k" in m:
+        out["specific_heat_j_kg_k"] = m["specific_heat_j_kg_k"]
+
     ys = m.get("yield_strength_pa")
     if ys is not None:
         out["yield_strength"] = float(ys) / 1e6               # Pa -> MPa

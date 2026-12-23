@@ -50,6 +50,7 @@ from __future__ import annotations
 import json
 import math
 import shutil
+import sys
 import tempfile
 import zipfile
 from datetime import datetime, timezone
@@ -235,6 +236,9 @@ def generate_solver_input_package(
         )
 
     analysis_type = normalize_analysis_type(solver_settings, setup)
+    cycling = isinstance(solver_settings, dict) and "thermal_cycle" in solver_settings
+    if cycling and analysis_type != "thermal_structural":
+        raise DeckGenerationError("thermal_cycle requires a thermal_structural analysis.")
 
     if source_deck_text is None:
         missing.append("mesh_source_deck")
@@ -272,7 +276,7 @@ def generate_solver_input_package(
             "cae.generate_mesh, then generate the deck again."
         )
 
-    materials = _resolve_materials(setup, parsed_materials)
+    materials = _resolve_materials(setup, parsed_materials, cycling=cycling)
     if not materials:
         missing.append("materials")
     for material in materials:
@@ -419,6 +423,8 @@ def generate_solver_input_package(
 def _resolve_materials(
     setup: dict[str, Any] | None,
     parsed_materials: dict[str, Any] | None,
+    *,
+    cycling: bool = False,
 ) -> list[dict[str, Any]]:
     """Return a list of material dicts, preferring setup.yaml over parsed JSON."""
     if isinstance(setup, dict):
@@ -433,6 +439,10 @@ def _resolve_materials(
                 nu = props.get("poisson_ratio")
                 if e is not None or nu is not None:
                     entry["elastic"] = {"youngs_modulus": e, "poisson_ratio": nu}
+                if cycling:
+                    entry.update(_cycle_material(props))
+                    result.append(entry)
+                    continue
                 rho = props.get("density_kg_m3")
                 if rho is not None:
                     entry["density"] = _density_kg_m3_to_tonne_mm3(rho)
@@ -478,7 +488,9 @@ def _resolve_materials(
                             elastic["youngs_modulus"] = modulus
                     if elastic:
                         entry["elastic"] = elastic
-                if entry.get("density") is None and entry.get("density_kg_m3") is not None:
+                if cycling:
+                    entry.update(_cycle_material(material, parsed_density=material.get("density")))
+                elif entry.get("density") is None and entry.get("density_kg_m3") is not None:
                     entry["density"] = _density_kg_m3_to_tonne_mm3(entry["density_kg_m3"])
                 result.append(entry)
             return result
@@ -489,6 +501,39 @@ def _resolve_materials(
 def _density_kg_m3_to_tonne_mm3(value: Any) -> float:
     """Convert SI density to the mm-N-MPa-tonne system used by CalculiX decks."""
     return float(f"{float(value) * 1e-12:.8g}")
+
+
+def _cycle_number(value: Any, field: str) -> float:
+    if type(value) not in (int, float) or not abs(value) <= sys.float_info.max:
+        raise DeckGenerationError(f"thermal_cycle requires a finite number for {field}.")
+    return float(value)
+
+
+def _cycle_material(props: dict[str, Any], *, parsed_density: Any = None) -> dict[str, float]:
+    """Convert heat storage to the deck's mm, N, tonne, second system."""
+    def positive(field: str, raw: Any, scale: float = 1) -> float:
+        value = _cycle_number(raw, field) * scale
+        if not math.isfinite(value) or value <= 0:
+            raise DeckGenerationError(f"thermal_cycle requires positive finite {field}.")
+        return value
+
+    return {
+        "density": (
+            positive("density", parsed_density)
+            if "density_kg_m3" not in props and parsed_density is not None
+            else positive("density_kg_m3", props.get("density_kg_m3"), 1e-12)
+        ),
+        # 1 J/kg = 1000 N mm / 0.001 tonne.
+        "specific_heat": positive("specific_heat_j_kg_k", props.get("specific_heat_j_kg_k"), 1e6),
+        "conductivity": positive(
+            "thermal_conductivity_w_mk",
+            props.get("thermal_conductivity_w_mk", props.get("conductivity", props.get("thermal_conductivity"))),
+        ),
+        "expansion": _cycle_number(
+            props.get("thermal_expansion_per_k", props.get("expansion", props.get("thermal_expansion"))),
+            "thermal_expansion_per_k",
+        ),
+    }
 
 
 def _resolve_boundary_conditions(
@@ -991,6 +1036,84 @@ def _fmt_card_number(value: Any) -> str:
     return str(value)
 
 
+def _cycle_cards(
+    cycle: Any, reference: float, bcs: list[dict[str, Any]], surfaces: _LoadSurfaces,
+) -> tuple[list[str], list[str]]:
+    """Build model amplitudes and the transient procedure with its in-step BCs."""
+    if not isinstance(cycle, dict) or set(cycle) != {"time_step_s", "temperatures_c"}:
+        raise DeckGenerationError("thermal_cycle requires exactly time_step_s and temperatures_c.")
+    dt = _cycle_number(cycle["time_step_s"], "time_step_s")
+    if dt <= 0:
+        raise DeckGenerationError("thermal_cycle time_step_s must be positive.")
+    curves = cycle["temperatures_c"]
+    if not isinstance(curves, dict) or not curves:
+        raise DeckGenerationError("thermal_cycle temperatures_c requires at least one NSET curve.")
+
+    nsets = {name.upper(): nodes for name, nodes in surfaces.nsets.items()}
+    if not surfaces.nodes or set(nsets.get("NALL", [])) != surfaces.nodes.keys():
+        raise DeckGenerationError("thermal_cycle requires NALL covering all nodes for initial temperature.")
+    thermal = {}
+    for bc in bcs:
+        start, end = bc.get("dof_start", 1), bc.get("dof_end", 3)
+        if type(start) is not int or type(end) is not int:
+            raise DeckGenerationError("thermal_cycle requires integer boundary DOFs.")
+        if start < 11 and end < 11:
+            continue
+        if not isinstance(bc.get("target"), str):
+            raise DeckGenerationError("thermal_cycle requires a named NSET for DOF 11.")
+        name = bc["target"].upper()
+        if start != 11 or end != 11 or name in thermal or not nsets.get(name):
+            raise DeckGenerationError(f"thermal_cycle requires one DOF 11 BC per temperature NSET: {name}.")
+        if any(node not in surfaces.nodes for node in nsets[name]):
+            raise DeckGenerationError(f"thermal_cycle NSET {name} has unknown nodes.")
+        if _cycle_number(bc.get("value"), name) != reference:
+            raise DeckGenerationError(f"DOF 11 BC on {name} must equal reference_temperature.")
+        thermal[name] = bc
+
+    amplitudes = []
+    boundaries = []
+    varied = set()
+    total = None
+    for i, (target, pairs) in enumerate(curves.items(), 1):
+        name = target.upper()
+        if name not in thermal or name in varied:
+            raise DeckGenerationError(f"thermal_cycle needs a unique DOF 11 BC for {target}.")
+        varied.add(name)
+        if not isinstance(pairs, list) or not 2 <= len(pairs) <= 101:
+            raise DeckGenerationError(f"{target} requires 2 to 101 thermal_cycle knots.")
+        amp = f"CYCLE_{i}"
+        amplitudes.append(f"*AMPLITUDE, NAME={amp}")
+        previous = -1
+        for pair in pairs:
+            if not isinstance(pair, list) or len(pair) != 2:
+                raise DeckGenerationError(f"{target} needs [time_s, absolute_temp_C] knots.")
+            time = _cycle_number(pair[0], "time_s")
+            temperature = _cycle_number(pair[1], "absolute_temp_C")
+            if previous == -1 and (time != 0 or temperature != reference):
+                raise DeckGenerationError(f"{target} must start at [0, reference_temperature].")
+            ratio = time / dt
+            if not 0 <= ratio < 101 or not math.isclose(ratio, round(ratio), rel_tol=1e-12):
+                raise DeckGenerationError(f"{target} must align to time_step_s within 100 increments.")
+            if not previous < round(ratio) <= 100:
+                raise DeckGenerationError(f"{target} times must strictly increase within 100 increments.")
+            previous = round(ratio)
+            amplitudes.append(f"{time:.12g}, {_fmt_card_number(temperature)}")
+        if total is not None and not math.isclose(total, time, rel_tol=1e-12):
+            raise DeckGenerationError("thermal_cycle curves must have the same end time.")
+        total = time
+        boundaries += [f"*BOUNDARY, AMPLITUDE={amp}", f"{thermal[name]['target']}, 11, 11, 1"]
+
+    varying_nodes = set()
+    for name in varied:
+        if varying_nodes.intersection(nsets[name]):
+            raise DeckGenerationError(f"Overlapping thermal_cycle NSETs at {name}.")
+        varying_nodes.update(nsets[name])
+    for name in thermal.keys() - varied:
+        if varying_nodes.intersection(nsets[name]):
+            raise DeckGenerationError(f"Fixed temperature {name} overlaps a thermal_cycle NSET.")
+    return amplitudes, ["*UNCOUPLED TEMPERATURE-DISPLACEMENT, DIRECT", f"{dt:.12g}, {total:.12g}", *boundaries]
+
+
 def _assemble_deck(
     manifest: dict[str, Any],
     run_id: str,
@@ -1008,10 +1131,21 @@ def _assemble_deck(
 
     # Strain-free reference temperature for thermal expansion (thermal-structural).
     _ss = solver_settings if isinstance(solver_settings, dict) else {}
-    try:
-        _ref_temp = float(_ss.get("reference_temperature", _ss.get("ref_temperature", 0.0)) or 0.0)
-    except (TypeError, ValueError):
-        _ref_temp = 0.0
+    surfaces = _LoadSurfaces(source_deck_text or "")
+    cycle_step = None
+    if "thermal_cycle" in _ss:
+        _ref_temp = _cycle_number(_ss.get("reference_temperature"), "reference_temperature")
+        amplitudes, cycle_step = _cycle_cards(_ss["thermal_cycle"], _ref_temp, boundary_conditions, surfaces)
+        varying = {target.upper() for target in _ss["thermal_cycle"]["temperatures_c"]}
+        boundary_conditions = [
+            bc for bc in boundary_conditions
+            if bc.get("dof_start") != 11 or bc["target"].upper() not in varying
+        ]
+    else:
+        try:
+            _ref_temp = float(_ss.get("reference_temperature", _ss.get("ref_temperature", 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            _ref_temp = 0.0
 
     lines: list[str] = []
 
@@ -1078,6 +1212,8 @@ def _assemble_deck(
                 lines += ["*ELASTIC", f"{e}, {nu}"]
             if density is not None:
                 lines += ["*DENSITY", f"{_fmt_card_number(density)}"]
+            if cycle_step:
+                lines += ["*SPECIFIC HEAT", _fmt_card_number(mat["specific_heat"])]
             # Thermal conductivity (*CONDUCTIVITY) — required for a heat-transfer
             # analysis; harmless extra material data for a structural one.
             if conductivity is not None:
@@ -1094,7 +1230,8 @@ def _assemble_deck(
         lines.append("** WARNING: No material definitions available.")
 
     # ---- Boundary conditions ----
-    surfaces = _LoadSurfaces(source_deck_text or "")
+    if cycle_step:
+        lines += amplitudes
     if boundary_conditions:
         lines.append("** --- Boundary conditions ---")
         whole_dofs = [bc for bc in boundary_conditions if bc.get("dof_start") != 0]
@@ -1105,6 +1242,8 @@ def _assemble_deck(
             dof_start = bc.get("dof_start", 1)
             dof_end = bc.get("dof_end", 3)
             value = bc.get("value", 0.0)
+            if cycle_step and dof_start == 11:
+                value = _fmt_card_number(_ref_temp)
             lines.append(f"{target}, {dof_start}, {dof_end}, {value}")
         try:
             lines += constraint_lines(
@@ -1150,7 +1289,7 @@ def _assemble_deck(
     # ---- Step (analysis-type-specific; CalculiX *CLOAD is step-dependent, so
     #      loads are emitted inside the step here, not before it) ----
     lines.append(f"** --- Step ({analysis_type}) ---")
-    lines += _step_block(analysis_type, solver_settings, loads, warnings, surfaces)
+    lines += _step_block(analysis_type, solver_settings, loads, warnings, surfaces, cycle_step)
 
     return "\n".join(lines) + "\n"
 
@@ -1389,6 +1528,7 @@ def _step_block(
     loads: list[dict[str, Any]],
     warnings: list[str],
     surfaces: _LoadSurfaces | None = None,
+    cycle_step: list[str] | None = None,
 ) -> list[str]:
     """Build the analysis-type-specific *STEP block.
 
@@ -1488,9 +1628,8 @@ def _step_block(
 
     if analysis_type == "thermal_structural":
         # Sequential thermal stress in one *UNCOUPLED step: solve the temperature
-        # field, then the displacement field it induces. Temperature BCs
-        # (*BOUNDARY DOF 11) and structural BCs (*BOUNDARY DOF 1-3) both live in
-        # the model definition; material *EXPANSION + the reference *INITIAL
+        # field, then the displacement field it induces. Only varying temperature
+        # BCs move into the step; material *EXPANSION + the reference *INITIAL
         # CONDITIONS turn (T - T_ref) into thermal strain → stress. Outputs the
         # temperature (NT), displacement (U) and stress (S) fields.
         #
@@ -1498,10 +1637,8 @@ def _step_block(
         # (AGENTS.md: a heat flux is a load on DOF 11) rather than all being
         # read as heat: a DOF-11 load is a *CFLUX, a DOF 1-3 force a *CLOAD,
         # and a pressure a *DLOAD. Every force used to become a heat flux.
-        block = [
-            f"*STEP, NAME={step_name}",
-            "*UNCOUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE",
-        ]
+        block = [f"*STEP, NAME={step_name}"]
+        block += cycle_step or ["*UNCOUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE"]
         heat = [ld for ld in force_loads if ld.get("dof") == 11]
         mechanical = [ld for ld in force_loads if ld.get("dof") != 11]
         if heat:

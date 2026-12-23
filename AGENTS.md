@@ -221,8 +221,12 @@ Stresses are compared peak to peak: check `peak_location` from
 `cae.extract_field_regions` before saying a change happened "at" a place.
 
 **Analysis types** (`analysis_type` via `cae.apply_setup_patch`): `static`,
-`modal`, `buckling`, `thermal`, `thermal_structural`. Nothing else exists:
-no fatigue or durability, transient, nonlinear contact, bolt preload, or loads
+`modal`, `buckling`, `thermal`, `thermal_structural`. For prescribed heating and cooling, add `thermal_cycle` to `thermal_structural`
+via `cae.apply_setup_patch`. Supply the initial reference temperature, density,
+specific heat and time-temperature curves. Check `thermal_cycle.samples` for
+signed nodal motion at each recorded time.
+
+No fatigue or durability, nonlinear contact, bolt preload, or loads
 and restraints on edges or points. Say so instead of substituting another
 analysis — a yield-based sizing sweep is not a fatigue answer.
 
@@ -1073,6 +1077,7 @@ extraction to the right file:
 | `modal` / `frequency` | `*FREQUENCY` + `num_modes` (default 10) | material (**+ density**), constraints — **no loads** | `.dat` | `natural_frequencies_hz`, `first_natural_frequency_hz` |
 | `buckling` / `buckle` | `*BUCKLE` + `num_factors` (default 5) | material, **loads** (reference), constraints | `.dat` | `buckling_factors`, `lowest_buckling_factor` |
 | `thermal` / `heat_transfer` | `*HEAT TRANSFER, STEADY STATE` | material (**conductivity**), temperature constraints (**`*BOUNDARY` DOF 11**); heat flux load optional | `.frd` (NDTEMP) | `max_temperature`, `min_temperature` |
+| `thermal_structural` with `thermal_cycle` | `*UNCOUPLED TEMPERATURE-DISPLACEMENT, DIRECT` | steady inputs below plus density, specific heat, reference temperature and temperature curves | `.frd` per increment | sampled peaks and `thermal_cycle.samples` |
 | `thermal_structural` / `thermal_stress` | `*UNCOUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE` | material (**conductivity + elastic + expansion**), temperature constraints (DOF 11) **and** structural constraints (DOF 1-3) | `.frd` (NDTEMP/DISP/S) | `max_temperature`, `max_displacement`, `max_von_mises_stress` |
 
 For a `thermal` analysis the material carries `thermal_conductivity_w_mk` (W/m·K,
@@ -1091,6 +1096,24 @@ structural BCs (DOF 1-3) — fix the part so its restrained thermal growth produ
 stress. It runs CalculiX `*UNCOUPLED TEMPERATURE-DISPLACEMENT` (solve temperature,
 then the displacement it induces) and returns temperature, displacement and von
 Mises stress in one pass.
+
+For heating and cooling, use `thermal_structural` with `thermal_cycle` in
+`simulation/solver_settings.json`. Set `reference_temperature` to the initial
+uniform temperature in °C. Add `density_kg_m3` and `specific_heat_j_kg_k` to
+the material. For example, with a 20 °C start and a MOTOR temperature boundary:
+
+```json
+{"time_step_s": 5, "temperatures_c": {"MOTOR": [[0,20], [60,70], [120,35]]}}
+```
+
+This is the value of `thermal_cycle`. Each named set needs a DOF 11 boundary
+at the initial temperature. Curves start there at zero seconds, interpolate
+linearly between grid points and end together within 100 increments. Other
+prescribed temperatures stay at the reference. Read `thermal_cycle.samples`
+from the pipeline. Compare signed displacement toward the stop at each
+`time_s`, accounting for motion of the reference. Report the worst sampled
+time and residual gap. Missing samples cannot establish clearance, and the
+peak between samples can be larger.
 
 **These five are the whole list, and the boundary is by QUESTION, not only by
 card.** A request this generator cannot express is refused rather than aliased:
@@ -1111,9 +1134,9 @@ millimetre number: a cold-start agent trial identified that substitution as the
 most likely wrong answer this toolset can produce with a perfect credibility
 stamp on it.
 
-Honesty boundary: steady-state linear conduction / sequential (one-way)
-thermal-stress only — no transient, no radiation, no temperature-dependent
-properties, and no fully-coupled (two-way) thermomechanics.
+Honesty boundary: steady conduction and one-way thermal stress with steady
+or prescribed transient temperatures. No radiation, temperature-dependent
+properties or fully-coupled (two-way) thermomechanics.
 
 Honesty boundary: modal results are **linear undamped** natural frequencies (no
 damping / prestress); buckling results are **linear (eigenvalue / Euler)** load
