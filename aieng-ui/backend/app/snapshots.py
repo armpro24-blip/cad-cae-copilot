@@ -10,19 +10,23 @@ user an undo timeline without growing the package itself.
   not fail the CAD tool that triggered it.
 - ``list_snapshots`` returns only the tiny manifest metadata (never package
   bytes into agent context).
-- ``restore_snapshot`` copies a snapshot back over the project package and
-  republishes the viewer preview (approval-gated at the tool layer).
+- ``restore_snapshot`` saves the current package, restores CAD only and marks
+  downstream analysis stale (approval-gated at the tool layer).
 - Snapshots are bounded to the most recent ``_MAX_SNAPSHOTS`` to cap disk use;
   older ones are pruned (files + manifest rows).
 """
 from __future__ import annotations
 
+import filecmp
 import json
 import re
 import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+
+from filelock import FileLock
 
 from .config import now_iso
 
@@ -109,7 +113,7 @@ def _prune(snap_dir: Path, manifest_path: Path, records: list[dict[str, Any]]) -
     keep = records[len(records) - _MAX_SNAPSHOTS :]
     for rec in drop:
         sid = rec.get("snapshot_id")
-        if sid:
+        if isinstance(sid, str) and _SNAPSHOT_ID_RE.fullmatch(sid):
             try:
                 (snap_dir / f"{sid}.aieng").unlink(missing_ok=True)
             except Exception:
@@ -137,9 +141,16 @@ def record_snapshot(settings: Any, project_id: str, tool_name: str) -> dict[str,
         manifest_path = _manifest_path(settings, project_id)
         records = _read_manifest(manifest_path)
 
-        snapshot_id = f"snap_{_next_seq(records):04d}"
+        seq = _next_seq(records)
+        while (snap_dir / f"snap_{seq:04d}.aieng").exists():
+            seq += 1
+        snapshot_id = f"snap_{seq:04d}"
         dest = snap_dir / f"{snapshot_id}.aieng"
-        shutil.copy2(pkg_path, dest)
+        # A damaged manifest must never cause us to overwrite an existing backup.
+        with pkg_path.open("rb") as src, dest.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+        if tool_name == "cad.restore_snapshot" and not filecmp.cmp(pkg_path, dest, shallow=False):
+            return None
 
         meta = _package_metadata(dest)
         record = {
@@ -151,7 +162,9 @@ def record_snapshot(settings: Any, project_id: str, tool_name: str) -> dict[str,
         }
         with manifest_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record) + "\n")
-        _prune(snap_dir, manifest_path, records + [record])
+        # Restore must not prune its own input before the commit succeeds.
+        if tool_name != "cad.restore_snapshot":
+            _prune(snap_dir, manifest_path, records + [record])
         return record
     except Exception:
         return None
@@ -187,15 +200,121 @@ def list_snapshots(settings: Any, project_id: str, limit: int = _MAX_SNAPSHOTS) 
     }
 
 
-def restore_snapshot(settings: Any, project_id: str, snapshot_id: str) -> dict[str, Any]:
-    """Replace the project package with a snapshot and republish the viewer.
+# Restore each CAD source family as a unit. Never inherit a higher-priority
+# STEP, cached preview or last-edit verdict from the outgoing package.
+_CAD_MEMBERS = {
+    "geometry/generated.step", "geometry/source.py", "geometry/topology_map.json",
+    "geometry/source.step", "geometry/normalized.step", "graph/aag.json",
+    "geometry/shape_ir.json",
+    "geometry/preview.glb", "geometry/preview.stl", "graph/feature_graph.json",
+    "graph/brep_graph.json", "graph/entity_index.json", "ai/brep_digest.md",
+    "diagnostics/topology_id_stability.json",
+}
+_INVALIDATED = {
+    "geometry/model.step", "geometry/part.step", "state/last_edit_diff.json",
+    "preview.glb", "preview.stl", "viewer/model.glb", "viewer/model.stl",
+}
 
-    Approval-gated at the tool layer. Validates the id, copies the snapshot back
-    over the live package, then reuses the standard preview-publish path so the
-    UI viewer and project metadata reflect the restored geometry.
-    """
+
+def _snapshot_cad_members(archive: zipfile.ZipFile) -> dict[str, bytes]:
+    members = _CAD_MEMBERS.intersection(archive.namelist())
+    # A generated edit can coexist with the original import. Missing pieces
+    # must not silently fall back to that older STEP pair.
+    generated = "geometry/generated.step" in members or "geometry/source.py" in members
+    if generated:
+        members.difference_update({"geometry/source.step", "geometry/normalized.step", "graph/aag.json"})
+    else:
+        members.discard("geometry/shape_ir.json")
+    changes = {name: archive.read(name) for name in members}
+    if generated:
+        if not (
+            changes.get("geometry/source.py", b"").decode().strip()
+            and (changes.get("geometry/preview.glb") or changes.get("geometry/preview.stl"))
+        ):
+            raise ValueError("Incomplete generated CAD snapshot")
+        required = ("geometry/generated.step",)
+    else:
+        required = ("geometry/source.step", "geometry/normalized.step")
+    for member in required:
+        step = changes.get(member, b"").strip()
+        if not (step.startswith(b"ISO-10303-21;") and step.endswith(b"END-ISO-10303-21;")):
+            raise ValueError(f"Missing or invalid {member}")
+    return changes
+
+
+def _stage_cad_restore(package: Path, snapshot: Path, staged: Path) -> int:
+    """Build a CAD-only replacement without changing either input."""
+    from .core_dependencies import _core_record_geometry_edit_status
+    from .part_materials import FEATURE_GRAPH_PATH, assigned_materials
+    from .project_io import compute_topology_hash
+
+    state_path = "state/revalidation_status.json"
+    mapping_path = "simulation/cae_mapping.json"
+    with zipfile.ZipFile(snapshot) as old, zipfile.ZipFile(package) as live:
+        if len(set(old.namelist())) != len(old.namelist()) or old.testzip() is not None:
+            raise ValueError("Invalid snapshot archive")
+        changes = _snapshot_cad_members(old)
+        topology = json.loads(changes["geometry/topology_map.json"])
+        graph = json.loads(changes[FEATURE_GRAPH_PATH])
+        if not (
+            isinstance(topology.get("entities"), list) and topology["entities"]
+            and all(isinstance(e, dict) and e.get("type") for e in topology["entities"])
+            and isinstance(graph.get("features"), list)
+        ):
+            raise ValueError("Incomplete CAD snapshot")
+
+        # Material assignments share the feature graph with CAD parameters.
+        names = set(live.namelist())
+        current = assigned_materials(json.loads(live.read(FEATURE_GRAPH_PATH))) if FEATURE_GRAPH_PATH in names else {}
+        for feature in graph["features"]:
+            params = feature.get("parameters")
+            if isinstance(params, dict):
+                params.pop("material", None)
+                params.pop("material_properties", None)
+            if feature.get("name") in current:
+                feature["parameters"] = {**(params or {}), **current[feature["name"]]}
+        changes[FEATURE_GRAPH_PATH] = json.dumps(graph, indent=2).encode()
+
+        if mapping_path in names or "simulation/setup.yaml" in names or any(
+            name.startswith("simulation/load_cases/") for name in names
+        ):
+            mapping = json.loads(live.read(mapping_path)) if mapping_path in names else {"mappings": []}
+            mapping.update(
+                stale=True, stale_at=now_iso(), stale_reason="CAD snapshot restored; revalidate face bindings",
+                topology_hash_at_stale=compute_topology_hash(topology),
+            )
+            changes[mapping_path] = json.dumps(mapping, indent=2).encode()
+
+        state = json.loads(live.read(state_path)) if state_path in names else {}
+        # Some CAD rebuilds clear the status. Never reuse a retained deck or mesh revision.
+        revision = state.get("current_geometry_revision", 0)
+        for name in names:
+            if name == "simulation/mesh/mesh_metadata.json" or (
+                name.startswith("simulation/runs/") and name.endswith("/deck_provenance.json")
+            ):
+                saved = json.loads(live.read(name)).get("geometry_revision")
+                if isinstance(saved, int):
+                    revision = max(revision, saved)
+        state["current_geometry_revision"] = revision
+        state = _core_record_geometry_edit_status(
+            state, triggering_tool="cad.restore_snapshot",
+            affected_artifacts=["results/*", "simulation/mesh/*", "simulation/runs/*", "cae/*", "analysis/field_regions.json"],
+        )
+        changes[state_path] = json.dumps(state, indent=2).encode()
+        replaced = _CAD_MEMBERS | _INVALIDATED | changes.keys()
+        with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as out:
+            for item in live.infolist():
+                if item.filename not in replaced:
+                    out.writestr(item, live.read(item))
+            for name, data in changes.items():
+                out.writestr(name, data)
+        return state["current_geometry_revision"]
+
+
+def restore_snapshot(settings: Any, project_id: str, snapshot_id: str) -> dict[str, Any]:
+    """Save current state, atomically restore CAD and republish the preview."""
     from . import cad_generation as _cg
-    from .project_io import get_project, resolve_project_path
+    from .project_io import get_project, resolve_project_path, save_project
 
     if not snapshot_id or not _SNAPSHOT_ID_RE.match(str(snapshot_id)):
         return {"status": "error", "code": "invalid_snapshot_id",
@@ -212,57 +331,56 @@ def restore_snapshot(settings: Any, project_id: str, snapshot_id: str) -> dict[s
                 "message": f"No snapshot '{snapshot_id}' for this project."}
 
     pkg_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
-    if pkg_path is None:
-        from .main import project_dir as _project_dir, save_project as _save_project
-
-        pkg_name = f"{project_id}.aieng"
-        pkg_path = _project_dir(settings, project_id) / pkg_name
-        project["aieng_file"] = pkg_name
-        _save_project(settings, project)
+    if pkg_path is None or not pkg_path.is_file():
+        return {"status": "error", "code": "restore_failed", "message": "No current package to back up."}
 
     try:
-        shutil.copy2(snap_path, pkg_path)
+        with FileLock(str(pkg_path) + ".lock", timeout=30), tempfile.TemporaryDirectory(dir=pkg_path.parent) as tmp:
+            original = pkg_path.stat()
+            staged = Path(tmp) / "restore.aieng"
+            revision = _stage_cad_restore(pkg_path, snap_path, staged)
+            with zipfile.ZipFile(staged) as archive:
+                if archive.testzip() is not None:
+                    raise ValueError("Corrupt staged package")
+                glb_bytes = archive.read("geometry/preview.glb") if "geometry/preview.glb" in archive.namelist() else None
+                stl_bytes = archive.read("geometry/preview.stl") if "geometry/preview.stl" in archive.namelist() else None
+            backup = record_snapshot(settings, project_id, "cad.restore_snapshot")
+            if not backup:
+                raise OSError("Could not save current package before restoring")
+            current = pkg_path.stat()
+            if current.st_ino != original.st_ino or current.st_mtime_ns != original.st_mtime_ns:
+                raise OSError("Package changed during restore; retry")
+            staged.replace(pkg_path)
     except Exception as exc:
         return {"status": "error", "code": "restore_failed", "message": f"{exc}"}
 
-    # Republish the restored geometry to the viewer (mirrors the build path).
-    glb_bytes: bytes | None = None
-    stl_bytes: bytes | None = None
     try:
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            names = zf.namelist()
-            if "geometry/preview.glb" in names:
-                glb_bytes = zf.read("geometry/preview.glb")
-            if "geometry/preview.stl" in names:
-                stl_bytes = zf.read("geometry/preview.stl")
-    except Exception:
-        pass
-
-    try:
-        from .config import now_iso as _now_iso
-        from .main import save_project as _save_project2
-
-        project["status"] = "viewer_ready_glb" if glb_bytes else "viewer_ready_stl"
-        project["updated_at"] = _now_iso()
-        _save_project2(settings, project)
-    except Exception:
-        pass
-
-    _cg._publish_preview_to_viewer(settings, project_id, project, glb_bytes, stl_bytes)
-    try:
-        _cg._clear_revalidation_status(pkg_path)
+        manifest = _manifest_path(settings, project_id)
+        _prune(snap_path.parent, manifest, _read_manifest(manifest))
     except Exception:
         pass
 
     meta = _package_metadata(pkg_path)
+    project.update(
+        **meta, source_step=None, web_asset=None, web_asset_format=None,
+        preview_info=None, last_validation_ok=None, status="converted",
+    )
+    if glb_bytes or stl_bytes:
+        project["status"] = "viewer_ready_glb" if glb_bytes else "viewer_ready_stl"
+        _cg._publish_preview_to_viewer(settings, project_id, project, glb_bytes, stl_bytes)
+    else:
+        save_project(settings, project)
     return {
         "status": "ok",
         "project_id": project_id,
         "restored_from": snapshot_id,
+        "backup_snapshot_id": backup["snapshot_id"],
+        "current_geometry_revision": revision,
+        "requires_revalidation": True,
         "part_count": meta["part_count"],
         "named_parts": meta["named_parts"],
         "message": (
-            f"Restored snapshot '{snapshot_id}'. The package and viewer now reflect "
-            "that earlier state; stale-artifact flags were cleared."
+            f"Restored CAD from '{snapshot_id}'. Current CAE setup and runs retained; "
+            "revalidate face bindings and rerun before using results."
         ),
     }

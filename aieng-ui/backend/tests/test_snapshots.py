@@ -95,6 +95,182 @@ def test_restore_validates_id_and_existence(tmp_path: Path) -> None:
     assert snapshots.restore_snapshot(settings, pid, "snap_0099")["code"] == "snapshot_not_found"
 
 
+@pytest.fixture
+def recovery_project(tmp_path: Path):
+    from app import snapshots
+    from app.project_io import default_project, project_dir, save_project
+
+    settings = _make_settings(tmp_path)
+    project = save_project(settings, {**default_project("restore"), "aieng_file": "part.aieng"})
+    pid = project["id"]
+    package = project_dir(settings, pid) / project["aieng_file"]
+    for version, material in [(1, "steel"), (2, "aluminum")]:
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("manifest.json", "{}")
+            archive.writestr("geometry/generated.step", f"ISO-10303-21;\nDATA;\n#{version};\nEND-ISO-10303-21;")
+            archive.writestr("geometry/source.py", f"length = {version}")
+            archive.writestr("geometry/preview.stl", f"preview {version}")
+            archive.writestr("geometry/topology_map.json", json.dumps({
+                "entities": [{"type": "face", "id": f"face_{version}"}],
+            }))
+            archive.writestr("graph/feature_graph.json", json.dumps({
+                "features": [{"name": "base", "parameters": {"length": version, "material": material}}],
+            }))
+            archive.writestr("simulation/setup.yaml", (
+                f"material: {material}\nloads: [{{target_face_ids: [face_{version}]}}]\n"
+                "boundary_conditions: [{type: fixed}]"
+            ))
+            archive.writestr("simulation/cae_mapping.json", json.dumps({
+                "mappings": [{"face_ids": [f"face_{version}"]}],
+            }))
+        if version == 1:
+            assert snapshots.record_snapshot(settings, pid, "cad.execute_build123d")
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/preview.glb", "later preview")
+        archive.writestr("graph/brep_graph.json", "{}")
+        for rid, revision in [("run_001", 4), ("run_002", 5)]:
+            prefix = f"simulation/runs/{rid}/"
+            archive.writestr(prefix + "solver_run.json", json.dumps({
+                "run_id": rid, "state": "completed", "solved": True,
+            }))
+            archive.writestr(prefix + "deck_provenance.json", json.dumps({"geometry_revision": revision}))
+            archive.writestr(prefix + "outputs/result.frd", rid)
+        archive.writestr("results/computed_metrics.json", '{"metrics_source":{"run_id":"run_002"}}')
+    return settings, pid, package
+
+
+def test_restore_preserves_current_analysis(recovery_project) -> None:
+    from app import snapshots
+    from app.project_io import validate_cae_topology_references
+    from aieng.cae_result_summary import generate_cae_result_summary
+    from aieng.cae_simulation_run_summary import generate_simulation_run_summary
+
+    settings, pid, package = recovery_project
+    with zipfile.ZipFile(package) as archive:
+        evidence = {name: archive.read(name) for name in archive.namelist()
+                    if name.startswith(("simulation/runs/", "results/", "simulation/setup.yaml"))}
+    for revision in (6, 7):
+        original = package.read_bytes()
+        result = snapshots.restore_snapshot(settings, pid, "snap_0001")
+        assert result["status"] == "ok", result
+        summary = generate_simulation_run_summary(package)
+        assert summary["status"]["latest_run_id"] == "run_002"
+        with zipfile.ZipFile(package) as archive:
+            assert {name: archive.read(name) for name in evidence} == evidence
+            assert archive.read("geometry/source.py") == b"length = 1"
+            assert "geometry/preview.glb" not in archive.namelist()
+            assert "graph/brep_graph.json" not in archive.namelist()
+            graph = json.loads(archive.read("graph/feature_graph.json"))
+            assert graph["features"][0]["parameters"] == {"length": 1, "material": "aluminum"}
+            state = json.loads(archive.read("state/revalidation_status.json"))
+            assert state["current_geometry_revision"] == revision and state["requires_revalidation"]
+        validation = validate_cae_topology_references(package)
+        assert validation["cae_mapping_stale"] and not validation["valid"]
+        assert validation["missing_face_ids"] == ["face_2"]
+        assert generate_cae_result_summary(package)["result_contract"]["claim_tier"] == "stale_geometry"
+        backup = package.parent / "snapshots" / f"{result['backup_snapshot_id']}.aieng"
+        assert backup.read_bytes() == original
+
+
+def _imported_snapshot(package: Path, extra: dict[str, bytes]) -> bytes:
+    step = b"ISO-10303-21;\nDATA;\n#1;\nEND-ISO-10303-21;"
+    with zipfile.ZipFile(package.parent / "snapshots/snap_0001.aieng", "w") as archive:
+        archive.writestr("geometry/source.step", step)
+        archive.writestr("geometry/normalized.step", step)
+        archive.writestr("geometry/topology_map.json", '{"entities":[{"type":"face","id":"imported"}]}')
+        archive.writestr("graph/feature_graph.json", '{"features":[]}')
+        archive.writestr("graph/aag.json", '{"arcs":[]}')
+        for name, data in extra.items():
+            archive.writestr(name, data)
+    return step
+
+
+def test_restore_import_after_generated_edit(recovery_project, tmp_path) -> None:
+    from app import snapshots
+    from app.project_io import ensure_step_source, get_project, save_project
+    from app.simulation_runner import _extract_step
+
+    settings, pid, package = recovery_project
+    step = _imported_snapshot(package, {})
+    project = get_project(settings, pid)
+    project.update(status="viewer_ready_glb", source_step="source/old.step", web_asset="viewer/model.glb",
+                   web_asset_format="glb", preview_info={"format": "glb"})
+    save_project(settings, project)
+    with zipfile.ZipFile(package, "a") as archive:
+        for path in ("geometry/source.step", "geometry/normalized.step", "geometry/model.step",
+                     "geometry/part.step", "preview.glb", "state/last_edit_diff.json", "geometry/shape_ir.json"):
+            archive.writestr(path, b"old")
+    result = snapshots.restore_snapshot(settings, pid, "snap_0001")
+    assert result["status"] == "ok", result
+    assert _extract_step(package, tmp_path).read_bytes() == step
+    with zipfile.ZipFile(package) as archive:
+        assert archive.read("geometry/source.step") == archive.read("geometry/normalized.step") == step
+        assert json.loads(archive.read("graph/aag.json")) == {"arcs": []}
+        assert not set(archive.namelist()).intersection({
+            "geometry/source.py", "geometry/generated.step", "geometry/shape_ir.json",
+            "geometry/preview.stl", "geometry/preview.glb", "preview.glb", "state/last_edit_diff.json",
+        })
+    restored = get_project(settings, pid)
+    assert restored["status"] == "converted"
+    assert all(restored[key] is None for key in ("source_step", "web_asset", "web_asset_format", "preview_info"))
+    assert ensure_step_source(settings, pid, restored).read_bytes() == step
+
+    # The generated edit's package still contained its original import. Do not
+    # expose that older STEP as a second source when restoring the edit.
+    edited = snapshots.restore_snapshot(settings, pid, result["backup_snapshot_id"])
+    assert edited["status"] == "ok", edited
+    with zipfile.ZipFile(package) as archive:
+        assert archive.read("geometry/source.py") == b"length = 2"
+        assert _extract_step(package, tmp_path).read_bytes() == archive.read("geometry/generated.step")
+        assert "geometry/source.step" not in archive.namelist()
+        assert "geometry/normalized.step" not in archive.namelist()
+
+
+@pytest.mark.parametrize("extra", [
+    {"geometry/source.py": b"result = 1", "geometry/preview.stl": b"preview"},
+    {"geometry/generated.step": b"bad", "geometry/source.py": b"result = 1", "geometry/preview.stl": b"preview"},
+    {"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;", "geometry/source.py": b"result = 1"},
+    {"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;", "geometry/preview.stl": b"preview"},
+])
+def test_incomplete_generated_edit_cannot_fall_back_to_import(recovery_project, extra) -> None:
+    from app import snapshots
+
+    settings, pid, package = recovery_project
+    original = package.read_bytes()
+    _imported_snapshot(package, extra)
+    assert snapshots.restore_snapshot(settings, pid, "snap_0001")["status"] == "error"
+    assert package.read_bytes() == original
+
+
+@pytest.mark.parametrize("failure", ["corrupt", "missing_cad", "backup", "short_copy", "replace"])
+def test_restore_failure_preserves_package(recovery_project, monkeypatch, failure) -> None:
+    from app import snapshots
+
+    settings, pid, package = recovery_project
+    original = package.read_bytes()
+    target = package.parent / "snapshots/snap_0001.aieng"
+    if failure == "corrupt":
+        target.write_bytes(b"not a zip")
+    elif failure == "missing_cad":
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr("manifest.json", "{}")
+    elif failure == "backup":
+        monkeypatch.setattr(snapshots, "record_snapshot", lambda *args: None)
+    elif failure == "short_copy":
+        monkeypatch.setattr(snapshots.shutil, "copyfileobj", lambda src, dst: dst.write(src.read(1)))
+    else:
+        replace = Path.replace
+
+        def fail_commit(self, dest):
+            if dest == package:
+                raise OSError("cannot commit")
+            return replace(self, dest)
+
+        monkeypatch.setattr(Path, "replace", fail_commit)
+    assert snapshots.restore_snapshot(settings, pid, "snap_0001")["status"] == "error"
+    assert package.read_bytes() == original
+
+
 # ── end-to-end roundtrip (needs build123d) ───────────────────────────────────
 
 def test_snapshot_record_list_restore_roundtrip(tmp_path: Path) -> None:
