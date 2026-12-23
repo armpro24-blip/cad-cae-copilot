@@ -548,7 +548,7 @@ to it is excluded from the artifact listing to avoid self-referential entries.
 ## Evidence lifecycle rollup
 
 `GET /api/projects/{id}/evidence-lifecycle` builds a read-only lifecycle view
-over the same package artifacts. It is intended for Mission Control, reports,
+over the same package artifacts. It is intended for the workbench, reports,
 and MCP agents that need to answer two questions quickly:
 
 - What evidence exists, and is it current or stale?

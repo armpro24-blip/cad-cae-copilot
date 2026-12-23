@@ -7,10 +7,11 @@ enough evidence context to continue review safely.
 
 ## What To Hand Off
 
-Send two artifacts when possible:
+Hand off two things when possible:
 
 1. The project `.aieng` package.
-2. The review support packet exported from the Workbench report surface.
+2. The review support packet. "Export evidence packet" in the Workbench header
+   writes it into the package under `reports/review_support/`.
 
 The `.aieng` package is the source of package evidence. The review packet is a
 human-readable summary that cites package members and makes missing, stale, and
@@ -18,8 +19,8 @@ unsupported evidence visible.
 
 ## Export
 
-From a running backend, the Workbench report surface uses these read-only /
-report-export endpoints:
+"Export evidence packet" in the Workbench header uses these read-only /
+report-export endpoints of the running backend:
 
 ```text
 GET  /api/projects/{project_id}/review-support-packet/preview
@@ -39,10 +40,11 @@ The exported packet should include:
 
 ## Send
 
-1. Open the project and check the three verdicts in the status bar and the Checks
-   tab, so you know what the package does and does not support.
-2. Export the review support packet.
-3. Send the `.aieng` package plus the review packet.
+1. Open the project. Read the three verdicts in the status bar ("Did it solve?",
+   "Can it be trusted?", "Does it pass?") and open the Checks tab, so you know
+   what the package does and does not support.
+2. Export the review support packet. This adds it to the package.
+3. Send the `.aieng` package.
 4. Include this note:
 
 ```text
