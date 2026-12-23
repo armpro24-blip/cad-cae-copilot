@@ -237,7 +237,7 @@ def size_clearance(
     """Try gaps in preference order until nominal mean end travel meets the limit.
 
     Calling authorizes up to solve_budget local CalculiX launches. See
-    docs/contact-sizing.md for model definitions and required allowances.
+    scripts/bench/agent_ab/step_handover/bolted_contact/contact-sizing.md for model definitions and required allowances.
     """
     _check_scope(revision, allowance_revision, solve_budget)
     if not isinstance(gaps_mm, list) or not gaps_mm:

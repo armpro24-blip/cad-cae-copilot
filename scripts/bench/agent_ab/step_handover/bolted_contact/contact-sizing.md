@@ -30,7 +30,7 @@ job consumes one slot. Each trial records elapsed seconds and deck hashes.
   the unloaded right stop. Keep the applied stress below or at 1% of both
   moduli across the load envelope.
 - `fixed_square_neck`: omit `bars` for the
-  [80 x 24 x 4 mm slotted polymer strip](../scripts/bench/agent_ab/step_handover/bolted_contact/README.md).
+  [80 x 24 x 4 mm slotted polymer strip](README.md).
   The left end is fixed and the right end carries up to 600 N nominal pull.
   The left slot wall faces the fixed neck. The gap including tolerance
   must stay positive and at most 1 mm. The free mesh uses 2 mm spacing
