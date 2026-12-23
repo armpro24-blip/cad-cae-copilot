@@ -441,3 +441,68 @@ def test_a_retry_reuses_the_import_and_a_bad_material_stops_before_meshing(
                                  "fix": "somewhere"}, {})   # stops at setup, no solver
     assert "aieng.convert" not in calls and calls[0] == "cae.setup_static"
     assert foreign["stopped_at"] == "setup"
+
+
+def _contact():
+    return {
+        "type": "frictionless", "max_gap_mm": .1, "penalty_n_mm3": 200000,
+        "materials": [{"young_mpa": 1000, "nu": 0}, {"young_mpa": 2000, "nu": 0}],
+        "motions": [
+            {"part": 1, "normal": [0, 0, -1], "point_mm": [2, 2, 0], "u_mm": [0, 0, 0]},
+            {"part": 2, "normal": [0, 0, 1], "point_mm": [2, 2, 4.04], "u_mm": [0, 0, -.06]},
+        ],
+    }
+
+
+def test_contact_rejects_mixed_and_unsupported_setups(runtime, tmp_path):
+    step = tmp_path / "pair.step"
+    step.touch()
+    request = {"step_path": str(step), "mesh_size_mm": 1, "contact": _contact()}
+    for inp in (dict(request, contact=dict(_contact(), type="bonded")),
+                dict(request, load={"at": "top", "force_n": 10})):
+        out = runtime.invoke_tool("cae.analyze_step", inp)
+        assert out["code"] == "bad_input" and "project_id" not in out
+
+
+def test_step_contact_reactions_and_refusal(runtime, tmp_path):
+    import hashlib
+    import json
+    import zipfile
+
+    cq = pytest.importorskip("cadquery")
+    pytest.importorskip("gmsh")
+    if not _ccx_available():
+        pytest.skip("CalculiX is not runnable here")
+    step = tmp_path / "pair.step"
+    blocks = [cq.Solid.makeBox(4, 4, 2, cq.Vector(0, 0, z)) for z in (0, 2.04)]
+    cq.Compound.makeCompound(blocks).exportStep(str(step))
+    contact = _contact()
+    request = {"step_path": str(step), "mesh_size_mm": 1, "contact": contact}
+    for travel in (.06, .01):
+        contact["motions"][1]["u_mm"][2] = -travel
+        out = runtime.invoke_tool("cae.analyze_step", request)
+        assert out["status"] == "ok", out
+        assert out["reused_import"] == ("project_id" in request)
+        request["project_id"] = out["project_id"]
+        report = out["contact"]
+        assert report["source_sha256"] == hashlib.sha256(step.read_bytes()).hexdigest()
+        assert report["load_fraction"] == 1
+        pair, = report["pairs"]
+        assert (pair["a"]["part"], pair["b"]["part"]) == (1, 2)
+        assert pair["engaged"] == (travel > .04)
+        # Uniform compression: series compliance of both blocks plus the penalty layer.
+        pressure = max(0, travel - .04) / (2/1000 + 2/2000 + 1/200000)
+        assert pair["peak_pressure_MPa"] == pytest.approx(pressure, rel=.05)
+        for reaction, sign in zip(report["part_reactions_N"], (1, -1)):
+            assert reaction[2] == pytest.approx(sign * 16 * pressure, rel=.05, abs=1e-5)
+        assert report["residual_N"] == pytest.approx([0, 0, 0], abs=1e-3)
+        package = next((tmp_path / "data" / "projects" / out["project_id"]).rglob("*.aieng"))
+        with zipfile.ZipFile(package) as zf:
+            assert json.loads(zf.read(out["evidence_path"])) == report
+
+    contact["max_gap_mm"] = .01
+    refused = runtime.invoke_tool("cae.analyze_step", request)
+    assert refused["status"] == "error" and refused["stopped_at"] == "contact"
+    assert "No planar contact candidates" in refused["message"]
+    with zipfile.ZipFile(package) as zf:
+        assert not any(name.startswith("simulation/runs/") for name in zf.namelist())

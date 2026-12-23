@@ -2323,13 +2323,44 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # ── simulation pipeline ──────────────────────────────────────────────────
     "cae.analyze_step": {
         "type": "object",
-        "required": ["step_path", "material", "fix"],
+        "required": ["step_path"],
         "description": (
             "[APPROVAL REQUIRED] Analyse an existing STEP part in one call: import, static setup "
-            "from engineering words, mesh, CalculiX solve, results. Supply exactly one of load or load_cases."
+            "from engineering words, mesh, CalculiX solve, results. Supply material, fix and either load "
+            "or load_cases. For planar contact supply contact and mesh_size_mm instead."
         ),
         "properties": {
             "step_path": {"type": "string", "description": "Absolute path of the .step/.stp file to analyse."},
+            "contact": {
+                "type": "object", "additionalProperties": False,
+                "description": ("Frictionless planar pairs in mm STEP. Prescribe motions restraining each solid "
+                                "independently. No force loads, bonding or preload."),
+                "required": ["type", "max_gap_mm", "penalty_n_mm3", "materials", "motions"],
+                "properties": {
+                    "type": {"type": "string", "enum": ["frictionless"]},
+                    "max_gap_mm": {"type": "number", "minimum": 0},
+                    "penalty_n_mm3": {"type": "number", "exclusiveMinimum": 0},
+                    "materials": {
+                        "description": "One elastic material per solid in STEP traversal order, starting at part 1.",
+                        "type": "array", "minItems": 2,
+                        "items": {"type": "object", "additionalProperties": False,
+                                  "required": ["young_mpa", "nu"],
+                                  "properties": {"young_mpa": {"type": "number"}, "nu": {"type": "number"}}},
+                    },
+                    "motions": {
+                        "type": "array", "minItems": 2,
+                        "description": "Select by part number, outward unit normal and point on plane. Global XYZ displacement, null frees a component.",
+                        "items": {"type": "object", "additionalProperties": False,
+                                  "required": ["part", "normal", "point_mm", "u_mm"],
+                                  "properties": {
+                                      "part": {"type": "integer", "minimum": 1},
+                                      **{k: {"type": "array", "minItems": 3, "maxItems": 3,
+                                             "items": {"type": ["number", "null"] if k == "u_mm" else "number"}}
+                                         for k in ("normal", "point_mm", "u_mm")},
+                                  }},
+                    },
+                },
+            },
             "material": {"type": ["string", "object"],
                          "description": "Library material name (e.g. \"Al6061-T6\") or explicit properties, as in cae.setup_static."},
             "fix": {"type": ["string", "array", "object"],
