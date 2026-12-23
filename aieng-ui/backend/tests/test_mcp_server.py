@@ -1136,3 +1136,28 @@ def test_cad_tools_default_to_compact_over_mcp(monkeypatch) -> None:
         assert seen == ["compact", "full"]
     finally:
         _rt._REGISTRY.pop("cae.compact_probe", None)
+
+
+@pytest.mark.parametrize("operator_value, seen", [(None, "4"), ("16", "16")])
+def test_preload_caps_blas_memory_without_leaking_to_subprocesses(
+    tmp_path, monkeypatch, operator_value, seen
+) -> None:
+    """Native libraries load under the cap; solver subprocesses never inherit it."""
+    import os
+    import sys
+
+    from app import mcp_server
+
+    (tmp_path / "blas_probe.py").write_text(
+        "import os\nseen = os.environ.get('OPENBLAS_NUM_THREADS')\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "blas_probe", raising=False)
+    monkeypatch.setenv("AIENG_MCP_PRELOAD_NATIVE", "blas_probe,not_an_installed_module")
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+    if operator_value:
+        monkeypatch.setenv("OPENBLAS_NUM_THREADS", operator_value)
+
+    mcp_server._preload_native_runtime()
+
+    assert sys.modules["blas_probe"].seen == seen
+    assert os.environ.get("OPENBLAS_NUM_THREADS") == operator_value
