@@ -17,7 +17,7 @@ UI_CONTROLS = {
     "Can it be trusted?": "app/verdicts.ts",
     "Does it pass?": "app/verdicts.ts",
     "Checks": "components/workbench/Inspector.tsx",
-    "Export evidence packet": "app/AppChrome.tsx",
+    "Evidence packet": "components/workbench/ExportMenu.tsx",
 }
 
 

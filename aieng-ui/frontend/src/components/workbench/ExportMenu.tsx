@@ -69,7 +69,7 @@ export function ExportMenu({ projectId, packetBusy, onEvidencePacket, setNotice 
             title="Evidence packet — the traceability files behind the report"
             onClick={() => { setOpen(false); onEvidencePacket(); }}
           >
-            <span>Evidence packet</span>
+            <span>{packetBusy ? "Preparing…" : "Evidence packet"}</span>
           </button>
         </div>
       )}
