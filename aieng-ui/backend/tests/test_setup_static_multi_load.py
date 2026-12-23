@@ -85,6 +85,48 @@ def test_forces_on_different_faces_stay_separate(beam, tmp_path: Path) -> None:
     assert sorted(w["value_n"] for w in written) == pytest.approx([50.0, 100.0])
 
 
+@pytest.mark.parametrize("case", ["same", "moved", "partial", "invalid"])
+def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, case: str) -> None:
+    from app.project_io import validate_cae_topology_references
+    from app.simulation_runner import normalize_cae_bindings
+
+    runtime, project_id, _ = beam
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    path = "simulation/cae_mapping.json"
+
+    def mapping():
+        with zipfile.ZipFile(package) as zf:
+            return json.loads(zf.read(path))
+
+    loads = [{"at": "right", "force_n": 55, "direction": "-Z"},
+             {"at": "top", "force_n": 35, "direction": "-Z"}]
+    assert _setup(runtime, project_id, loads)["status"] == "ok"
+    normalize_cae_bindings(package)
+    stale = {"stale": True, "stale_reason": "CAD edit", "stale_at": "then", "topology_hash_at_stale": "old"}
+    patch = runtime.invoke_tool("cae.apply_setup_patch", {
+        "project_id": project_id,
+        "patches": [{"action_type": "create_file", "path": path, "content": {**mapping(), **stale}}],
+    })
+    assert patch["status"] == "ok", patch
+    if case == "partial":
+        loads.pop()
+    elif case == "invalid":
+        loads[1]["at"] = "@face:missing"
+    elif case == "moved":
+        loads[1]["at"] = "bottom"
+    result = _setup(runtime, project_id, loads)
+    assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
+    doc = mapping()
+    if case in {"partial", "invalid"}:
+        assert stale.items() <= doc.items()
+        return
+    assert not stale.keys() & doc.keys()
+    assert validate_cae_topology_references(package)["hash_status"] == "ok"
+    resolved = result["resolved"]
+    expected = [entry["face_pointers"][0][6:] for entry in [resolved["fix"], *resolved["load"]]]
+    assert [row["face_ids"] for row in doc["mappings"]] == [[fid] for fid in expected]
+
+
 def test_a_bad_entry_is_named_by_its_index(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, [

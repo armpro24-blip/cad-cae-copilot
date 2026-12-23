@@ -152,6 +152,7 @@ def _write_package(
     path: Path,
     *,
     include_source_deck: bool = True,
+    model_id: str = "deck_gen_test",
     setup: dict | None = None,
     cae_mapping: dict | None = None,
     parsed_materials: dict | None = None,
@@ -162,7 +163,7 @@ def _write_package(
     """Write a minimal .aieng package that can drive deck generation."""
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         manifest = {
-            "model_id": "deck_gen_test",
+            "model_id": model_id,
             "format_version": "0.1.0",
             "units": {"length": "mm", "mass": "kg", "force": "N", "stress": "MPa"},
             "resources": {"simulation": {}, "results": {}},
@@ -246,6 +247,28 @@ def _read_deck(pkg: Path, run_id: str) -> str:
     out_path = SOLVER_INPUT_PATH_TEMPLATE.format(run_id=run_id)
     with zipfile.ZipFile(pkg) as zf:
         return zf.read(out_path).decode("utf-8")
+
+
+@pytest.mark.parametrize("model_id", ["short", "m" * 11, "m" * 12, "m" * 100, "módèle"])
+def test_heading_keeps_run_id_in_frd_echo(tmp_path, model_id):
+    pkg = _write_package(tmp_path / "heading.aieng", model_id=model_id,
+                         setup=_SETUP_WITH_FEATURE_REFS, cae_mapping=_CAE_MAPPING_WITH_FEATURES)
+    generate_solver_input_package(pkg, run_id="run_001")
+    title = _read_deck(pkg, "run_001").splitlines()[1]
+    assert len(title.encode("ascii")) <= 66
+    assert title.endswith(" run_id=run_001")
+    original = f"AIENG generated solver input - model_id={model_id} run_id=run_001"
+    if original.isascii() and len(original) <= 66:
+        assert title == original
+
+
+def test_heading_warns_without_truncating_oversized_run_id(tmp_path):
+    pkg = _write_package(tmp_path / "heading.aieng", setup=_SETUP_WITH_FEATURE_REFS,
+                         cae_mapping=_CAE_MAPPING_WITH_FEATURES)
+    run_id = "r" * 64
+    result = generate_solver_input_package(pkg, run_id=run_id)
+    assert _read_deck(pkg, run_id).splitlines()[1].endswith(" run_id=" + run_id)
+    assert any("66-byte" in warning for warning in result["warnings"])
 
 
 def test_static_step_block_unchanged(tmp_path: Path) -> None:

@@ -1149,10 +1149,19 @@ def _assemble_deck(
 
     lines: list[str] = []
 
-    # ---- Header ----
+    # CalculiX echoes only 66 bytes per FRD 1U record. Keep the run suffix
+    # intact; the manifest already identifies the model.
+    title = f"AIENG generated solver input - model_id={model_id} run_id={run_id}"
+    if not title.isascii() or len(title) > 66:
+        title = f"AIENG run_id={run_id}"
+        if not title.isascii() or len(title) > 66:
+            warnings.append(
+                "The full run_id cannot fit the 66-byte ASCII FRD heading. "
+                "Use a shorter ASCII run_id for verifiable set displacements."
+            )
     lines += [
         "*HEADING",
-        f"AIENG generated solver input - model_id={model_id} run_id={run_id}",
+        title,
         f"Generated at: {now}",
         "**",
         "** This deck was assembled by aieng.simulation.deck_generator.",

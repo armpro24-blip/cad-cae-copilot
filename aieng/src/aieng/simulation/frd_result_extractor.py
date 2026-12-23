@@ -538,14 +538,42 @@ def _eigen_load_case(kind: str, values: list[float], warnings: list[str]) -> dic
 _DIRECT = "*UNCOUPLEDTEMPERATURE-DISPLACEMENT,DIRECT"
 
 
-def _generated_step(deck: str, text: str, run_id: str, analysis_type: str) -> bool:
+def _unique_static_echo(zf: zipfile.ZipFile, provenance: dict, title: str,
+                        stamp: str, headings: list[str]) -> bool:
+    # CalculiX 1U records carry 66 bytes. The run suffix can be lost, so
+    # require the intact generation stamp and rule out competing run decks.
+    width = 66
+    if (not title.startswith("AIENG generated solver input - model_id=")
+            or not title.isascii() or len(title) <= width
+            or headings[:2] != [title[:width].rstrip(), stamp]
+            # The generator timestamps provenance after assembling the deck.
+            or datetime.fromisoformat(stamp.removeprefix("Generated at: "))
+            > datetime.fromisoformat(provenance["generated_at_utc"])):
+        return False
+    for name in zf.namelist():
+        if (name != provenance["solver_input"]
+                and re.fullmatch(r"simulation/runs/[^/]+/solver_input\.inp", name)):
+            with zf.open(name) as other:
+                other.readline()
+                other_title = other.readline()[:width].rstrip()
+                other_stamp = other.readline()[:width].rstrip()
+            if [other_title, other_stamp] == [h.encode() for h in headings[:2]]:
+                return False
+    return True
+
+
+def _generated_step(deck: str, text: str, run_id: str, analysis_type: str,
+                    zf: zipfile.ZipFile | None = None, provenance: dict | None = None) -> bool:
     # ccx echoes the generated heading. Check both run and generation,
     # since regenerating an input under the same id can leave an old FRD.
     _, title, stamp, _ = deck.split("\n", 3)
     headings = [s[6:].rstrip() for s in text[:512].splitlines() if s.startswith("    1U")]
-    if not (title.endswith(" run_id=" + run_id) and stamp.startswith("Generated at: ")
-            and headings[:2] == [title, stamp]):
+    if not (title.endswith(" run_id=" + run_id) and stamp.startswith("Generated at: ")):
         return False
+    if headings[:2] != [title, stamp]:
+        if not (analysis_type == "static" and zf is not None and provenance is not None
+                and _unique_static_echo(zf, provenance, title, stamp, headings)):
+            return False
     cards = [s.strip().upper().replace(" ", "") for s in deck.splitlines()
              if s.strip().startswith("*") and not s.strip().startswith("**")]
     keywords = [card.split(",")[0] for card in cards]
@@ -901,10 +929,10 @@ def _set_displacements(
                 return {}
             deck = zf.read(prefix + "solver_input.inp").decode()
 
-        if _DIRECT in deck.upper().replace(" ", ""):
-            return {}
-        if not _generated_step(deck, text, run_id, analysis_type):
-            return {}
+            if _DIRECT in deck.upper().replace(" ", ""):
+                return {}
+            if not _generated_step(deck, text, run_id, analysis_type, zf, provenance):
+                return {}
         fields = [d for d in datasets if d["field_name"] == "DISP"]
         if (len(fields) != 1 or fields[0]["components"][:3] != ["D1", "D2", "D3"]
                 or not text.rstrip().endswith("9999")
