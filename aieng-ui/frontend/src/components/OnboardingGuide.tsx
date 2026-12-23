@@ -11,15 +11,22 @@ type OnboardingGuideProps = {
   children: ReactNode;
 };
 
+const TITLES = {
+  welcome: "Open a model to start",
+  "empty-project": "This project has no model yet",
+  unreadable: "No model could be read from this file",
+};
+
 /** The two ways to get a model into an empty workbench. */
 export function OnboardingGuide({ guide, projectId, children }: OnboardingGuideProps) {
   const prompt = translateText(EMPTY_PROJECT_PROMPT);
   return (
     <section className="wb-start">
-      <h2>{guide.kind === "welcome" ? "Open a model to start" : "This project has no model yet"}</h2>
+      <h2>{TITLES[guide.kind]}</h2>
+      {guide.kind === "unreadable" && <p>Export it again from your CAD program as STEP with solid bodies, then choose the new file.</p>}
       {children}
       <p>Or ask your connected agent to build one:</p>
-      <CommandChip command={projectId ? `${prompt}. Use project_id ${projectId}.` : prompt} />
+      <CommandChip command={projectId ? `${prompt} (project_id: ${projectId})` : prompt} />
       <ConnectAgentLink />
     </section>
   );
