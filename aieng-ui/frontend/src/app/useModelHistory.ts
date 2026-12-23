@@ -44,7 +44,10 @@ export function useModelHistory({ revision, setNotice, refresh }: UseModelHistor
     setStepping(true);
     try {
       const result = await api.undo(revision.projectId, revision.revisionId, redo);
-      if (result.code || result.status === "error") throw new Error(result.code ?? result.message ?? "");
+      if (result.code || result.status === "error") {
+        const known = REFUSALS.some(([code]) => code === result.code);
+        throw new Error((known ? result.code : result.message ?? result.code) ?? "");
+      }
       await refresh(revision.projectId);
       if (result.unbound?.length) {
         setNotice({

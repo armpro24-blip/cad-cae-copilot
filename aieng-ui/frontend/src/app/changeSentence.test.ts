@@ -25,6 +25,11 @@ describe("changeSentence", () => {
     expect(changeSentence(change, "en", missed)).not.toMatch(/Nothing else|did not change/);
   });
 
+  it("states only the confirmed change when the rest was not verified", () => {
+    expect(changeSentence(record({ certainty: "partial" }), "en")).toBe("base_plate: diameter 6 → 8 mm (4 places).");
+    expect(changeSentence(record({ certainty: "partial" }), "zh-CN")).toBe("base_plate：直径 6 → 8 mm（4 处）。");
+  });
+
   it("names parts that moved without being asked", () => {
     expect(changeSentence(record({ unexpected_parts: ["rib_main", "boss"] }), "en")).toContain("not asked for: rib_main, boss.");
   });
@@ -33,6 +38,12 @@ describe("changeSentence", () => {
     const move = (after: number[]) => record({ facts: [{ kind: "position", part: "rib", before: [0, 0, 0], after, unit: "mm" }] });
     expect(changeSentence(move([-5, 0, 0]), "en")).toMatch(/^rib: moved 5 mm along −X\./);
     expect(changeSentence(move([3, 4, 0]), "en")).toMatch(/^rib: moved 5 mm\./);
+  });
+
+  it("points at the marked faces when no dimension was recorded", () => {
+    const faces = record({ certainty: "partial", facts: [], changed_face_ids: ["face_001", "face_002"] });
+    expect(changeSentence(faces, "en")).toBe("2 faces changed, marked in the view.");
+    expect(changeSentence(faces, "zh-CN")).toBe("2 个面有变化，已在模型上标出。");
   });
 
   it("counts the changes it leaves out", () => {
