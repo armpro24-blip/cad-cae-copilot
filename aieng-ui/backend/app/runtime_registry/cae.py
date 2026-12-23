@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,12 @@ LOGGER = logging.getLogger("app.app_factory")
 
 # Windows NTSTATUS failure codes (e.g. 0xC0000005 access violation) are >= this.
 _WINDOWS_CRASH_THRESHOLD = 0xC0000000
+
+_RECOVERY_CONSTRAINTS = (
+    "Stay within existing approval and remaining budget. Preserve physics and load case. "
+    "For a fresh pipeline run omit task_description, run_id and overwrite. "
+    "Never use partial results as evidence."
+)
 
 
 def rebind_warnings_for(source_deck_synthesis: Any) -> list[str]:
@@ -3140,6 +3147,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         stdout = ""
         stderr = ""
         solver_subprocess_error: str | None = None
+        timed_out = False
         analysis_type = "static"
 
         try:
@@ -3171,11 +3179,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 stdout = proc.stdout or ""
                 stderr = proc.stderr or ""
             except _subprocess.TimeoutExpired as exc:
+                timed_out = True
                 return_code = -1
                 stdout = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
                 stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
                 errors.append(f"Solver timed out after {timeout_seconds} seconds.")
-                warnings.append("Solver execution was terminated due to timeout.")
+                warnings.append("Check for lingering solver processes; child termination is not confirmed.")
             except Exception as exc:
                 return_code = -1
                 solver_subprocess_error = f"Failed to run solver subprocess: {exc}"
@@ -3197,11 +3206,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
             # Locate generated FRD in temp working directory
             result_frd = work_dir / f"{stem}.frd"
-            if result_frd.exists():
+            # A timed-out job may leave parseable but incomplete results. Keep
+            # them out of both run comparisons and the latest package metrics.
+            if not timed_out and result_frd.exists():
                 frd_path = result_frd
 
             # Steer past the silent "bare ccx.exe can't load its DLLs" crash.
-            _crash_hint = _ccx_dll_crash_hint(return_code, stdout, result_frd.exists())
+            _crash_hint = None if timed_out else _ccx_dll_crash_hint(return_code, stdout, result_frd.exists())
             if _crash_hint:
                 warnings.append(_crash_hint)
                 errors.append(_crash_hint)
@@ -3224,14 +3235,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             else:
                 analysis_type = "static"
             result_dat = work_dir / f"{stem}.dat"
-            dat_path = result_dat if result_dat.exists() else None
+            dat_path = result_dat if not timed_out and result_dat.exists() else None
 
             # Build diagnosis from solver log when the solve did not succeed.
             from ..simulation_runner import _diagnose_solver_log
 
             diagnosis: list[str] = []
             if not solved:
-                diagnosis = _diagnose_solver_log(stdout + "\n" + stderr)
+                diagnosis = _diagnose_solver_log(
+                    stdout + "\n" + stderr, timeout_message=errors[0] if timed_out else None,
+                )
 
             # Build solver_run.json
             solver_run = {
@@ -3412,7 +3425,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
             # Refresh summaries if requested
             refreshed_summaries: list[str] = []
-            if refresh_summary:
+            if refresh_summary and not timed_out:
                 try:
                     aieng_bridge.refresh_cae_result_summary(
                         str(package_path),
@@ -3513,6 +3526,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "errors": errors,
                 "diagnosis": diagnosis,
             }
+            if timed_out:
+                result["timed_out"] = True
             if solver_subprocess_error:
                 result["code"] = "solver_subprocess_error"
                 result["message"] = solver_subprocess_error
@@ -3614,7 +3629,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             {"path": p, "kind": "fe_mesh", "role": "calculix_mesh"}
             for p in result.get("written_artifacts", [])
         ]
-        return {
+        response = {
             "ok": ok,
             "tool": "cae.generate_mesh",
             "status": "completed" if ok else status,
@@ -3634,6 +3649,20 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "missing_tools": result.get("missing_tools"),
             "artifacts": artifacts,
         }
+        size = result.get("target_size_mm") or mesh_size_mm
+        if (not ok and result.get("code") in ("empty_mesh", "inverted_elements")
+                and isinstance(size, (int, float)) and math.isfinite(size) and size / 2 > 0):
+            response["recovery"] = {
+                "reason": result["code"],
+                "attempted": {"mesh_size_mm": size},
+                "adjustment": {"mesh_size_mm": size / 2},
+                "guidance": (
+                    "If features look under-resolved and cost permits, consider a finer mesh once. "
+                    "If already tried, stop and inspect geometry instead of repeatedly halving."
+                ),
+                "constraints": _RECOVERY_CONSTRAINTS,
+            }
+        return response
 
     def _tool_cae_mesh_diagnostics(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from pathlib import Path as _Path
@@ -4417,13 +4446,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             mesh_result = _invoke("cae.generate_mesh", mesh_inp)
             phase_results["generate_mesh"] = mesh_result
             if not mesh_result.get("ok"):
-                return {
+                failure = {
                     "status": "error",
                     "code": "mesh_failed",
                     "message": mesh_result.get("message") or "Mesh generation failed.",
                     "tool": "cae.run_simulation_pipeline",
                     "phase_results": phase_results,
                 }
+                if "recovery" in mesh_result:
+                    failure["recovery"] = mesh_result["recovery"]
+                return failure
 
         # Generate the solver input deck.
         deck_result = _invoke(
@@ -4486,6 +4518,26 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if not ok:
             result["code"] = solver_result.get("code") or "solver_failed"
             result["phase_results"] = phase_results
+            if solver_result.get("timed_out") is True:
+                # Only the first diagnosis is the timeout itself.
+                adjustment = None
+                if solver_result["diagnosis"][1:]:
+                    guidance = "Stop and inspect the solver diagnosis and log before considering more time."
+                elif 0 < timeout_seconds < 3600:
+                    adjustment = {"timeout_seconds": min(3600, timeout_seconds * 2)}
+                    guidance = (
+                        "Check for lingering processes. Only increase time; "
+                        "omit mesh_size_mm to reuse a valid current mesh."
+                    )
+                else:
+                    guidance = "Stop: timeout must be within 1–3600 s and cannot be increased past that limit."
+                result["recovery"] = {
+                    "reason": "solver_timeout",
+                    "attempted": {"timeout_seconds": timeout_seconds},
+                    "adjustment": adjustment,
+                    "guidance": guidance,
+                    "constraints": _RECOVERY_CONSTRAINTS,
+                }
             return result
         # What the agent needs to judge the run, in the call that produced it;
         # each stage's full output stays available from its own tool.
