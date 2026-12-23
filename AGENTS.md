@@ -222,11 +222,7 @@ Stresses are compared peak to peak: check `peak_location` from
 `cae.extract_field_regions` before saying a change happened "at" a place.
 
 **Analysis types** (`analysis_type` via `cae.apply_setup_patch`): `static`,
-`modal`, `buckling`, `thermal`, `thermal_structural`. For prescribed heating and cooling, add `thermal_cycle` to `thermal_structural`
-via `cae.apply_setup_patch`. Supply the initial reference temperature, density,
-specific heat and time-temperature curves. Check `thermal_cycle.samples` for
-signed nodal motion at each recorded time.
-
+`modal`, `buckling`, `thermal`, `thermal_structural` (optional `thermal_cycle`).
 No fatigue or durability, nonlinear contact, bolt preload, or loads
 and restraints on edges or points. Say so instead of substituting another
 analysis — a yield-based sizing sweep is not a fatigue answer.
