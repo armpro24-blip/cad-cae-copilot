@@ -9,7 +9,7 @@ import { canonicalResultField, formatFieldValue } from "./viewer/resultFields";
 import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace } from "../appTypes";
 import type {
   CaeSetupOverlayResponse, DesignReview, FieldOverlayConfig, FieldRegionsDocument, MeshDiagnosticsResponse,
-  ProjectRecord, SolverFieldDescriptor,
+  ProjectRecord, SolverFieldDescriptor, ViewAxes,
 } from "../types";
 
 type LoadCaseOption = {
@@ -41,6 +41,9 @@ type ViewerPaneProps = {
   onClearSelection(): void;
   cadGenerationProgress: CadGenerationProgress | null;
   highlightedFaceIds: Set<string>;
+  changedFaceIds?: string[];
+  changeNote?: ReactNode;
+  onViewChange?(view: ViewAxes): void;
   brepSnapshot: BrepGraphSnapshot | null;
   fieldOverlayConfig?: FieldOverlayConfig | null;
   onFieldOverlayConfigChange?(config: FieldOverlayConfig | null): void;
@@ -70,6 +73,9 @@ export function ViewerPane({
   onClearSelection,
   cadGenerationProgress,
   highlightedFaceIds,
+  changedFaceIds,
+  changeNote,
+  onViewChange,
   brepSnapshot,
   fieldOverlayConfig,
   onFieldOverlayConfigChange,
@@ -123,6 +129,9 @@ export function ViewerPane({
           onClearSelection={onClearSelection}
           cadGenerationProgress={cadGenerationProgress}
           highlightedFaceIds={highlightedFaceIds}
+          changedFaceIds={changedFaceIds}
+          changeNote={changeNote}
+          onViewChange={onViewChange}
           brepSnapshot={brepSnapshot}
         />
         {onboarding}

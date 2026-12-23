@@ -472,3 +472,30 @@ it("clears for no field or no project without fetching", async () => {
   expect(result.current.activeFieldDescriptor).toBeNull();
   expect(api.getFieldDescriptor).toHaveBeenCalledTimes(calls);
 });
+
+it("offers undo only when the backend can do it, and explains the change that follows", async () => {
+  const { refresh } = setup();
+  const view = render(<TestViewer />);
+  await view.findByRole("button", { name: "Settings" });
+  expect(view.queryByRole("button", { name: "Undo" })).toBeNull();
+
+  const state = (revision: string, from: string, before: number, after: number) => ({
+    available: true, revision_id: revision, geometry_id: "g", can_undo: true, can_redo: false,
+    from_revision_id: from, to_revision_id: revision, certainty: "known" as const, changed_face_ids: ["face_009"],
+    facts: [{ kind: "diameter" as const, part: "plate", count: 4, before, after, unit: "mm" }],
+  });
+  const diff = vi.spyOn(api, "getEditDiff").mockResolvedValue(state("r1", "r0", 5, 6));
+  await refresh("v2");
+  const undo = await view.findByRole("button", { name: "Undo" });
+  expect(view.queryByText(/diameter/)).toBeNull();
+  diff.mockResolvedValue(state("r2", "r1", 6, 8));
+  await refresh("v3");
+  expect(view.getByRole("button", { name: "Redo" })).toHaveProperty("disabled", true);
+  await waitFor(() => expect(api.getEditDiff).toHaveBeenLastCalledWith("p1", expect.anything()));
+
+  const post = vi.spyOn(api, "undo").mockResolvedValue({ status: "ok" });
+  fireEvent.click(undo);
+  await waitFor(() => expect(post).toHaveBeenCalledWith("p1", "r2", false));
+  fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
