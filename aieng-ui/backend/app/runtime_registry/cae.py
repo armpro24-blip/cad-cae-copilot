@@ -4014,7 +4014,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Parse a CalculiX FRD result file and write computed_metrics.json "
             "(max displacement, max von Mises stress) into a .aieng package. "
             "For verified package linear static runs, metrics.load_set_displacements "
-            "gives signed global Ux/Uy/Uz nodal minima/maxima (mm) per LOAD set, not continuous bounds."
+            "gives signed global Ux/Uy/Uz nodal minima/maxima (mm) per LOAD set, not continuous bounds. "
+            "Verified steady thermal-structural runs give the same per temperature BC set "
+            "in metrics.boundary_set_displacements."
         ),
         input_schema=_schema("cae.extract_solver_results"),
     )
@@ -4164,8 +4166,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if "force_balance" in solver_result:
             findings["force_balance"] = solver_result["force_balance"]
         extracted = solver_result.get("extracted_metrics") or {}
-        if samples := extracted.get("load_set_displacements"):
-            findings["load_set_displacements"] = samples
+        for key in ("load_set_displacements", "boundary_set_displacements"):
+            if samples := extracted.get(key):
+                findings[key] = samples
         cases = extracted.get("load_cases") or []
         findings["metrics"] = {
             case.get("id"): {
@@ -4561,6 +4564,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "metrics, mesh accuracy band, acceptance_verdict and change_since_previous_run. "
             "Verified linear static runs include load_set_displacements: signed global "
             "Ux/Uy/Uz nodal extrema per LOAD set in mm, not continuous bounds. "
+            "Verified steady thermal-structural runs include boundary_set_displacements "
+            "with the same extrema per temperature BC set. "
             "Pass task_description only to derive the setup with AI preprocessing (needs an API key)."
         ),
         input_schema=_schema("cae.run_simulation_pipeline"),

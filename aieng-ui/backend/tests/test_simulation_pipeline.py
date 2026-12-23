@@ -497,7 +497,13 @@ def test_pipeline_without_a_run_id_writes_a_new_run_and_overwrites_nothing(tmp_p
     assert calls["cae.generate_solver_input"].get("overwrite") is False
 
 
-def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_change(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("key", "nset"), [
+    ("load_set_displacements", "LOAD_001"),
+    ("boundary_set_displacements", "MOTOR"),
+])
+def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_change(
+    tmp_path: Path, key: str, nset: str,
+) -> None:
     """Edit -> one pipeline call is the whole re-analysis.
 
     The caller passes no mesh size and no run id. A mesh older than the geometry
@@ -521,13 +527,13 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
 
     samples = {
         "run_id": "run_002", "unit": "mm",
-        "sets": {"LOAD_001": {"Uz": {"min": {"value": -0.18, "node": 5}}}},
+        "sets": {nset: {"Uz": {"min": {"value": -0.18, "node": 5}}}},
     }
 
     def _recording(tool: str, inp: dict[str, Any]) -> Any:
         calls[tool] = dict(inp)
         if tool == "cae.run_solver":
-            return {**fake(tool, inp), "extracted_metrics": {"load_set_displacements": samples, "load_cases": [
+            return {**fake(tool, inp), "extracted_metrics": {key: samples, "load_cases": [
                 {"id": "load_case_001", "metrics": {"max_displacement": {"value": 0.29, "unit": "mm", "basis": "x"}}},
             ]}}
         if tool == "cae.compare_runs":
@@ -546,7 +552,7 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
     assert result["mesh_regenerated"] == {"done": True, "reason": "mesh predates the current geometry"}
     assert calls["cae.generate_mesh"]["mesh_size_mm"] == 3.0
     assert result["run_id"] == "run_002"
-    assert result["load_set_displacements"] == samples
+    assert result[key] == samples
     assert result["metrics"] == {"load_case_001": {"max_displacement": {"value": 0.29, "unit": "mm"}}}
     change = result["change_since_previous_run"]
     assert (change["baseline_run"], change["geometry_changed"]) == ("run_001", True)

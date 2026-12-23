@@ -1,4 +1,4 @@
-"""Signed LOAD-set readings must come from the selected run, not the latest setup."""
+"""Signed set readings must come from the selected run, not the latest setup."""
 import json
 import zipfile
 
@@ -15,7 +15,7 @@ def _row(i, xyz):
     return f" -1{i:10d}" + "".join(f"{v:12.5E}" for v in xyz) + "\n"
 
 
-def _run(zf, run_id, *, members="1,2", fault=""):
+def _run(zf, run_id, *, members="1,2", fault="", analysis="static"):
     base = f"simulation/runs/{run_id}/"
     inp, result = base + "solver_input.inp", base + "outputs/result.frd"
     title = f"AIENG generated solver input - model_id=test run_id={run_id}"
@@ -31,6 +31,48 @@ Generated at: {stamp}
 {members}
 *NSET,NSET=LOAD_002,GENERATE
 2,3,1
+"""
+    setup = {"LOAD_001": ["load_001"], "LOAD_002": ["load_002"]}
+    if analysis == "thermal_structural":
+        deck = deck.replace("LOAD_001", "FRAME").replace("LOAD_002", "MOTOR")
+        deck += """*NSET,NSET=SUPPORT
+1
+*NSET,NSET=NALL
+1,2,3
+*MATERIAL, NAME=steel
+*CONDUCTIVITY
+45
+*EXPANSION, ZERO=20
+1.2e-5
+*BOUNDARY
+SUPPORT, 1, 3, 0
+FRAME, 11, 11, 20
+MOTOR, 11, 11, 80
+*INITIAL CONDITIONS, TYPE=TEMPERATURE
+NALL, 20
+*STEP, NAME=thermal_structural
+*UNCOUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE
+*NODE FILE
+NT, U
+*END STEP
+"""
+        setup = {} if fault == "no_ids" else {"MOTOR": ["hot"], "SUPPORT": ["fixed"]}
+        if fault == "no_conductivity":
+            deck = deck.replace("*CONDUCTIVITY\n45\n", "")
+        if fault == "no_expansion":
+            deck = deck.replace("*EXPANSION, ZERO=20\n1.2e-5\n", "")
+        if fault == "no_initial":
+            deck = deck.replace("*INITIAL CONDITIONS, TYPE=TEMPERATURE\nNALL, 20\n", "")
+        if fault == "initial_stress":
+            deck = deck.replace("TYPE=TEMPERATURE", "TYPE=STRESS")
+        if fault == "transient":
+            deck = deck.replace(", STEADY STATE", "")
+        if fault == "transform":
+            deck = deck.replace("*BOUNDARY", "*TRANSFORM,NSET=MOTOR\n*BOUNDARY")
+        if fault == "absent_set":
+            deck = deck.replace("FRAME, 11", "UNKNOWN, 11")
+    else:
+        deck += """\
 *STEP, NAME=static
 *STATIC
 1.0,1.0
@@ -52,10 +94,10 @@ U
     zf.writestr(inp, deck)
     zf.writestr(base + "deck_provenance.json", json.dumps({
         "run_id": run_id, "solver_input": inp, "generated_at_utc": stamp,
-        "setup_nsets": {"LOAD_001": ["load_001"], "LOAD_002": ["load_002"]},
+        "setup_nsets": setup,
     }))
     zf.writestr(base + "solver_run.json", json.dumps({
-        "run_id": run_id, "solver": "CalculiX", "analysis_type": "static",
+        "run_id": run_id, "solver": "CalculiX", "analysis_type": analysis,
         "state": "completed", "solved": fault != "failed", "return_code": 0,
         "started_at": stamp, "input_files": [inp], "output_files": [result],
     }))
@@ -71,6 +113,18 @@ U
         "  100CL  101 1.000000000           3                     0    1           1\n"
         " -4  DISP        3    1\n -5  D1\n -5  D2\n -5  D3\n" + data + " -3\n"
     )
+    if analysis == "thermal_structural":
+        temps = _row(1, (20,)) + _row(2, (80,))
+        if fault != "partial_temp":
+            temps += _row(3, (80,))
+        block += (
+            "  100CL  102 1.000000000           3                     0    1           1\n"
+            " -4  NDTEMP      1    1\n -5  T\n" + temps + " -3\n"
+        )
+        if fault == "axis":
+            block = block.replace("D1", "D2")
+        if fault == "step":
+            block = block.replace("0    1           1", "0    2           1")
     frd = (
         f"    1C\n    1U{title}\n    1UGenerated at: {stamp}\n"
         f"    2C                         3                                     1\n{coords} -3\n"
@@ -119,3 +173,33 @@ def test_unverified_side_has_no_signed_values(tmp_path, fault):
     comparison = compare_runs(package)
     assert comparison["status"] == "ok" and KEY not in comparison["baseline"]
     assert (KEY in comparison["current"]) == (fault != "units")
+
+
+@pytest.mark.parametrize("fault", [
+    "", "no_ids", "transient", "transform", "absent_set", "regenerated", "failed",
+    "mesh", "multiple", "missing", "partial_temp", "axis", "step", "nan",
+    "no_conductivity", "no_expansion", "no_initial", "initial_stress",
+])
+def test_temperature_boundary_samples(tmp_path, fault):
+    package, staged = tmp_path / "test.aieng", tmp_path / "out.frd"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm"}}')
+        staged.write_bytes(_run(zf, "run_001", members="1", fault=fault, analysis="thermal_structural"))
+    metrics = write_computed_metrics_package(package, staged, run_id="run_001")
+    assert KEY not in metrics and "force_balance" not in metrics
+    if fault not in ("", "no_ids"):
+        assert "boundary_set_displacements" not in metrics
+        return
+    result = metrics["boundary_set_displacements"]
+    assert result["frame"] == "global" and result["unit"] == "mm" and result["run_id"] == "run_001"
+    assert set(result["sets"]) == {"FRAME", "MOTOR"}
+    frame, motor = result["sets"]["FRAME"], result["sets"]["MOTOR"]
+    assert "targets" not in frame and frame["Ux"]["max"] == {"value": -3, "node": 1}
+    if fault == "no_ids":
+        assert "targets" not in motor
+    else:
+        assert motor["targets"] == ["hot"]
+    assert motor["node_count"] == 2
+    assert motor["Ux"]["max"] == {"value": 2, "node": 2}
+    assert motor["Uy"]["min"] == {"value": -1, "node": 2}
+    assert motor["Uz"] == {"min": {"value": -99, "node": 3}, "max": {"value": 1, "node": 2}}

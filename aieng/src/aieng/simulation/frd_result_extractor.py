@@ -533,7 +533,7 @@ def _eigen_load_case(kind: str, values: list[float], warnings: list[str]) -> dic
     return {"id": "buckling_001", "metrics": metrics}
 
 
-def _generated_static(deck: str, text: str, run_id: str) -> bool:
+def _generated_step(deck: str, text: str, run_id: str, analysis_type: str) -> bool:
     # ccx echoes the generated heading. Check both run and generation,
     # since regenerating an input under the same id can leave an old FRD.
     _, title, stamp, _ = deck.split("\n", 3)
@@ -547,20 +547,50 @@ def _generated_static(deck: str, text: str, run_id: str) -> bool:
     allowed = {
         "*HEADING", "*NODE", "*ELEMENT", "*SOLIDSECTION", "*NSET", "*ELSET",
         "*MATERIAL", "*ELASTIC", "*DENSITY", "*BOUNDARY", "*EQUATION",
-        "*STEP", "*STATIC", "*CLOAD", "*DLOAD", "*NODEFILE", "*ELFILE",
+        "*STEP", "*CLOAD", "*DLOAD", "*NODEFILE", "*ELFILE",
         "*NODEPRINT", "*ELPRINT", "*ENDSTEP",
     }
+    procedure = "*STATIC"
+    if analysis_type == "thermal_structural":
+        procedure = "*UNCOUPLEDTEMPERATURE-DISPLACEMENT,STEADYSTATE"
+        allowed.update({"*CONDUCTIVITY", "*EXPANSION", "*INITIALCONDITIONS", "*CFLUX"})
+        # A solved step alone does not establish that thermal strain was set up.
+        if ("*CONDUCTIVITY" not in cards
+                or not any(re.fullmatch(r"\*EXPANSION,ZERO=[^,]+", card) for card in cards)
+                or "*INITIALCONDITIONS,TYPE=TEMPERATURE" not in cards):
+            return False
+    keyword = procedure.split(",")[0]
     return (
-        set(keywords) <= allowed
-        and [k for k in keywords if k in {"*STEP", "*STATIC", "*ENDSTEP"}]
-        == ["*STEP", "*STATIC", "*ENDSTEP"]
-        and "*STATIC" in cards and cards[-1] == "*ENDSTEP"
+        set(keywords) <= allowed | {keyword}
+        and [k for k in keywords if k in {"*STEP", keyword, "*ENDSTEP"}]
+        == ["*STEP", keyword, "*ENDSTEP"]
+        and procedure in cards and cards[-1] == "*ENDSTEP"
         and re.fullmatch(r"\*STEP(?:,NAME=[^,]+)?", cards[keywords.index("*STEP")]) is not None
     )
 
 
-def _load_set_displacements(
+def _temperature_sets(deck: str) -> set[str]:
+    """Only sets prescribed on DOF 11, not supports or heat-flux loads."""
+    names = set()
+    in_boundary = False
+    for raw in deck.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("**"):
+            continue
+        if line.startswith("*"):
+            in_boundary = line.upper() == "*BOUNDARY"
+        elif in_boundary:
+            name, start, end, value = (part.strip() for part in line.split(","))
+            if start == end == "11" and math.isfinite(float(value)):
+                names.add(name)
+            elif not 1 <= int(start) <= int(end) <= 3:
+                raise ValueError("Unsupported boundary range")
+    return names
+
+
+def _set_displacements(
     package: Path, run_id: str, frd_path: Path, text: str, datasets: list[dict],
+    analysis_type: str,
 ) -> dict:
     """Only measure generated runs whose own deck, record and full field agree."""
     from .field_region_extractor import _extract_node_coords_from_frd
@@ -580,7 +610,7 @@ def _load_set_displacements(
             if not (
                 units["length"] == "mm"
                 and run["run_id"] == provenance["run_id"] == run_id
-                and run["solver"] == "CalculiX" and run["analysis_type"] == "static"
+                and run["solver"] == "CalculiX" and run["analysis_type"] == analysis_type
                 and run["state"] == "completed" and run["solved"] is True
                 and run["return_code"] == 0 and run.get("converged") is not False
                 and not run.get("errors")
@@ -593,7 +623,7 @@ def _load_set_displacements(
                 return {}
             deck = zf.read(inp).decode()
 
-        if not _generated_static(deck, text, run_id):
+        if not _generated_step(deck, text, run_id, analysis_type):
             return {}
         fields = [d for d in datasets if d["field_name"] == "DISP"]
         if (len(fields) != 1 or fields[0]["components"][:3] != ["D1", "D2", "D3"]
@@ -612,16 +642,30 @@ def _load_set_displacements(
                 or any(len(v) < 3 or not all(map(math.isfinite, v[:3])) for v in values.values())):
             return {}
 
-        regions = {}
-        for name, targets in provenance["setup_nsets"].items():
-            if not name.startswith("LOAD_"):
-                continue
-            ids = sorted(set(sets[name]))
-            if not ids or not isinstance(targets, list) or not targets or not all(
-                isinstance(t, str) and t for t in targets
-            ):
+        thermal = analysis_type == "thermal_structural"
+        if thermal:
+            temps = [d for d in datasets if d["field_name"] in {"NDTEMP", "TEMP"}]
+            if (len(temps) != 1 or temps[0]["components"] != ["T"]
+                    or temps[0]["node_data"].keys() != nodes.keys()
+                    or any(not v or not math.isfinite(v[0]) for v in temps[0]["node_data"].values())):
                 return {}
-            region = {"node_count": len(ids), "targets": targets}
+            # The solved deck identifies the sets even when mapping entries
+            # had no setup IDs. Never infer those IDs from current settings.
+            selected = sorted(_temperature_sets(deck))
+        else:
+            selected = [name for name in provenance["setup_nsets"] if name.startswith("LOAD_")]
+
+        regions = {}
+        for name in selected:
+            ids = sorted(set(sets[name]))
+            if not ids:
+                return {}
+            region = {"node_count": len(ids)}
+            targets = provenance.get("setup_nsets", {}).get(name)
+            if isinstance(targets, list) and targets and all(isinstance(t, str) and t for t in targets):
+                region["targets"] = targets
+            elif not thermal:
+                return {}
             for axis, component in enumerate(("Ux", "Uy", "Uz")):
                 samples = {i: values[i][axis] for i in ids}
                 region[component] = {
@@ -676,7 +720,7 @@ def extract_computed_metrics(
             package can still say which run supports which number.
         analysis_type: The analysis the run performed, when known (e.g. from
             ``solver_run.json``). Needed to recognise buckling modes.
-        run_package: Verify signed LOAD-set samples against this run's artifacts.
+        run_package: Verify signed nodal set samples against this run's artifacts.
 
     Returns:
         Dict with ``schema_version``, ``metrics_source``, ``load_cases``,
@@ -756,10 +800,12 @@ def extract_computed_metrics(
     if run_id:
         metrics_source["run_id"] = run_id
     evidence = {}
-    if run_package and run_id and analysis_type == "static" and software == "CalculiX":
-        samples = _load_set_displacements(run_package, run_id, frd_path, text, datasets)
+    if (run_package and run_id and analysis_type in ("static", "thermal_structural")
+            and software == "CalculiX"):
+        samples = _set_displacements(run_package, run_id, frd_path, text, datasets, analysis_type)
         if samples:
-            evidence["load_set_displacements"] = samples
+            key = "load_set_displacements" if analysis_type == "static" else "boundary_set_displacements"
+            evidence[key] = samples
     if static_deck is not None or analysis_type == "static":
         from .force_balance import force_balance
 
@@ -857,7 +903,7 @@ def write_computed_metrics_package(
     metrics = extract_computed_metrics(
         frd_path, static_deck=static_deck, load_case_id=load_case_id, software=software,
         source_files=source_files, run_id=run_id, analysis_type=analysis_type,
-        run_package=package_path if static_deck else None,
+        run_package=package_path if static_deck or analysis_type == "thermal_structural" else None,
     )
     if analysis_type is None and "force_balance" not in metrics:
         metrics["force_balance"] = {"status": "unknown", "reason": "No matching static run"}

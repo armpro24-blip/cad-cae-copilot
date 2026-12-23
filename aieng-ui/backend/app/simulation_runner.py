@@ -1672,7 +1672,8 @@ _SYNTH_MARKER_PATH = "simulation/cae_imports/.source_deck_synth.json"
 #: Bump when face -> node binding changes, so synthesized decks are rebuilt.
 #: v2: exact mesh-surface binding (`_FaceNodeResolver`) replaced the band.
 #: v3: internal-only / area-ambiguous matches are refused, not banded.
-_NSET_BINDER_VERSION = "nset-binder:v3"
+#: v4: planar area includes curved quadratic edges.
+_NSET_BINDER_VERSION = "nset-binder:v4"
 
 
 def _topology_face_ids(topology: dict[str, Any]) -> set[str]:
@@ -2797,20 +2798,8 @@ class _FaceNodeResolver:
         members = {n for tri in triangles for n in tri if n in nodes}
         if not members:
             return
-        area = 0.0
-        for tri in triangles:
-            if all(c in nodes for c in tri[:3]):
-                p0, p1, p2 = (nodes[c] for c in tri[:3])
-                u = [p1[k] - p0[k] for k in range(3)]
-                v = [p2[k] - p0[k] for k in range(3)]
-                cx = u[1] * v[2] - u[2] * v[1]
-                cy = u[2] * v[0] - u[0] * v[2]
-                cz = u[0] * v[1] - u[1] * v[0]
-                area += 0.5 * (cx * cx + cy * cy + cz * cz) ** 0.5
         self.surfaces.append({
-            # Flat-triangle area: exact on a plane, a chord approximation on
-            # a curved surface (used only for the planar area check).
-            "area": area,
+            "triangles": triangles,
             "name": name,
             "nodes": members,
             "corners": {n for tri in triangles for n in tri[:3] if n in nodes},
@@ -2886,6 +2875,9 @@ class _FaceNodeResolver:
             # Parallel surfaces at different offsets inside the box are
             # different faces; the one nearest the recorded plane is this one.
             group = groups[min(groups, key=lambda k: abs(k - d_face))]
+            for surface in group:
+                if "area" not in surface:
+                    surface["area"] = _planar_mesh_area(surface["triangles"], self.nodes)
             return _area_consistent(group, face.get("area"))
 
         if surface_type == "cylinder" and _cylinder_axis(face) is not None:
@@ -2925,9 +2917,24 @@ class _FaceNodeResolver:
         return []
 
 
+def _planar_mesh_area(triangles, nodes) -> float:
+    """Include quadratic hole edges: corner chords underestimate the cutouts."""
+    from aieng.simulation.surface_loads import Facet, _t6_nodal_integrals, facet_area
+
+    area = 0.0
+    for tri in triangles:
+        corners = tuple(tri[:3])
+        if not all(c in nodes for c in corners):
+            continue
+        mids = tuple(tri[3:]) if len(tri) == 6 and all(c in nodes for c in tri[3:]) else ()
+        # Surface elements have no opposite vertex. Orientation is immaterial
+        # for scalar area; the shape functions sum to one.
+        facet = Facet(0, 0, corners, mids, corners[0])
+        area += sum(_t6_nodal_integrals(facet, nodes).values()) if mids else facet_area(facet, nodes)
+    return area
+
+
 #: Relative tolerance for "these coplanar mesh surfaces add up to the face".
-#: Planar mesh-surface areas are exact (flat triangles on a plane), so this only
-#: has to absorb the 4-decimal rounding of the recorded topology area.
 _AREA_MATCH_RTOL = 0.005
 
 
