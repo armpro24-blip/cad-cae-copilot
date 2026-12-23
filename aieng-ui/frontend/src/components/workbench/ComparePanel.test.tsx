@@ -101,3 +101,24 @@ it("reports a refused comparison and never compares a single run", async () => {
   expect(show({ runs: ["run_001"] }).getByText(/One solved run so far/)).toBeTruthy();
   expect(api.compareRuns).not.toHaveBeenCalled();
 });
+
+it("opens on the last design change, not on a mesh refinement of the same shape", async () => {
+  const revisions = { run_001: 0, run_002: 1, run_003: 1 } as Record<string, number | undefined>;
+  const opensOn = async () => {
+    backend(0);
+    vi.mocked(api.getProjectArtifact).mockImplementation(async (_id, path) => {
+      const run = /runs\/(run_\d+)\/deck_provenance/.exec(path)?.[1];
+      return { exists: Boolean(run), parsed_json: run ? { geometry_revision: revisions[run] } : null } as never;
+    });
+    const view = show({ runs: ["run_001", "run_002", "run_003"] });
+    await view.findByRole("table");
+    const pair = vi.mocked(api.compareRuns).mock.calls.map((call) => [call[1], call[2]]);
+    cleanup();
+    vi.restoreAllMocks();
+    return pair;
+  };
+  expect(await opensOn()).toEqual([["run_001", "run_003"]]);
+  // Nothing says the shapes differ, so the previous run stays the default.
+  revisions.run_001 = undefined;
+  expect(await opensOn()).toEqual([["run_002", "run_003"]]);
+});

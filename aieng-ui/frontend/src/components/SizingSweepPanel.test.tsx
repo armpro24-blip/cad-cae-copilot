@@ -8,7 +8,7 @@ import { SizingSweepPanel } from "./SizingSweepPanel";
 import { openPanel } from "../test/openPanel";
 import type { SizingSweepReport } from "../types";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 const makeReport = (): SizingSweepReport => ({
   status: "ok",
@@ -76,6 +76,47 @@ describe("SizingSweepPanel", () => {
     expect(onUseInChat).toHaveBeenCalledWith(
       "Run opt.sizing_sweep project_id=proj_1 featureId=feat_wall parameterName=thickness values=[2, 3] objective=min_mass stress_limit=250 safety_factor=1.5 apply_winner=false",
     );
+  });
+
+  it("says why a value that met the limits is not recommended", () => {
+    const onUseInChat = vi.fn();
+    render(<SizingSweepPanel onUseInChat={onUseInChat} report={{
+      ...makeReport(), parameter_name: "thickness_mm", recommended: null, safe_to_apply: false,
+      recommendation_reason: "Load sensitivity: no_margin. See load_margin.",
+      load_margin: {
+        status: "no_margin", screening_winner: 3, load_factor: 1.1, rotation_deg: 5,
+        limits: { max_displacement: 0.58 }, metrics: { max_displacement: 0.611465 }, violations: ["max_displacement"],
+      },
+    }} />);
+    expect(screen.getByText("Recommendation withdrawn")).toBeTruthy();
+    openPanel(/Sizing sweep/i);
+    expect(screen.getByText(/thickness 3 mm passes under the load you gave\. With 10% more load, tilted 5°, displacement reaches 0.611 mm, above the 0.58 mm limit/)).toBeTruthy();
+    expect(screen.getByText("withdrawn")).toBeTruthy();
+    expect(screen.queryByText("feasible")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply winner" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    expect(onUseInChat).toHaveBeenCalledWith(expect.stringContaining("check_margin=true"));
+  });
+
+  it("says when the load check itself did not finish", () => {
+    render(<SizingSweepPanel report={{
+      ...makeReport(), recommended: null, safe_to_apply: false,
+      recommendation_reason: "Load sensitivity: unknown. See load_margin.",
+      load_margin: { status: "unknown", screening_winner: 3, reason: "budget_exhausted" },
+    }} />);
+    openPanel(/Sizing sweep/i);
+    expect(screen.getByText("The check with a changed load could not be completed: budget exhausted.")).toBeTruthy();
+  });
+
+  it("gives the backend's reason when the finer mesh did not confirm the value", () => {
+    render(<SizingSweepPanel report={{
+      ...makeReport(), recommended: null, safe_to_apply: false,
+      recommendation_reason: "Screening winner not verified: solver_error.",
+      convergence: { screening_winner: 3, verified: false },
+    }} />);
+    openPanel(/Sizing sweep/i);
+    expect(screen.getByText("Screening winner not verified: solver_error.")).toBeTruthy();
+    expect(screen.getByText("withdrawn")).toBeTruthy();
   });
 
   it("drafts the winner on button click", () => {

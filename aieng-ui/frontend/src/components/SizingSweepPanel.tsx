@@ -8,6 +8,7 @@ import {
   sizingSweepRows,
   sizingSweepSummary,
   sizingSweepWinnerDraft,
+  sizingSweepWithdrawal,
 } from "../app/sizingSweepReport";
 import type { SizingSweepReport } from "../types";
 import { PanelShell } from "./PanelShell";
@@ -27,6 +28,7 @@ function fmt(value: number | null | undefined): string {
 const STATUS_CLASS: Record<string, string> = {
   feasible: "sizing-status-ok",
   infeasible: "sizing-status-bad",
+  withdrawn: "sizing-status-warn",
   unknown: "sizing-status-warn",
   error: "sizing-status-warn",
 };
@@ -37,6 +39,7 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
   const runDraft = useMemo(() => (report ? sizingSweepRunDraft(report) : null), [report]);
 
   if (!isSizingSweepReportMeaningful(report)) return null;
+  const withdrawal = sizingSweepWithdrawal(report!);
 
   return (
     <PanelShell
@@ -45,6 +48,11 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
       icon={<TrendingUp className="h-4 w-4" aria-hidden="true" />}
       summary={sizingSweepSummary(report!)}
     >
+      {withdrawal && (
+        <p className="wb-note is-warn">
+          <strong>No value is recommended.</strong> <span>{withdrawal}</span>
+        </p>
+      )}
       {runDraft || winnerDraft ? (
         <div className="insp-panel-actions">
           {winnerDraft ? (

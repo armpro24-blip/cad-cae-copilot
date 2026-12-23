@@ -56,18 +56,21 @@ export function resolveVerdicts(result: ResultSummary | null | undefined): Verdi
   const targets = result?.design_target_comparisons?.summary;
   const total = targets?.total ?? 0;
   const undecided = (targets?.unknown ?? 0) + (targets?.not_evaluated ?? 0);
+  const compared = !total
+    ? "No targets set"
+    : targets!.fail
+      ? `${targets!.fail} of ${total} fail`
+      : undecided
+        ? `${undecided} of ${total} unknown`
+        : `${total} of ${total} pass`;
+  // The comparison describes the shape that was solved, not the one on screen.
+  const outdated = total > 0 && contract?.claim_tier === "stale_geometry";
   const acceptance: Verdict = {
     key: "acceptance",
     question: "Does it pass?",
-    value: !total
-      ? "No targets set"
-      : targets!.fail
-        ? `${targets!.fail} of ${total} fail`
-        : undecided
-          ? `${undecided} of ${total} unknown`
-          : `${total} of ${total} pass`,
-    tone: !total ? "idle" : targets!.fail ? "bad" : undecided ? "warn" : "ok",
-    detail: total ? [] : ["Record a limit such as a safety factor or maximum displacement to get a pass or fail."],
+    value: outdated ? "Solve again to know" : compared,
+    tone: !total || outdated ? "idle" : targets!.fail ? "bad" : undecided ? "warn" : "ok",
+    detail: outdated ? [`Before the model changed: ${compared}.`] : total ? [] : ["Record a limit such as a safety factor or maximum displacement to get a pass or fail."],
   };
   return [solve, credibility, acceptance];
 }
