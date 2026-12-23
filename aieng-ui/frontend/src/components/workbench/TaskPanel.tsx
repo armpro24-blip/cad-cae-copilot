@@ -3,6 +3,7 @@ import { Copy, Play, X } from "lucide-react";
 
 import { agentTaskText, CHANGE_SCOPES, type ChangeScope } from "../../app/agentTask";
 import { partNodes } from "../../app/modelTree";
+import { translateText } from "../../i18n";
 import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
 import type { EditableParameter, ProjectRecord } from "../../types";
 import { ConnectAgentLink } from "../ConnectAgentLink";
@@ -71,8 +72,8 @@ export function TaskPanel({
           <ul className="wb-chips">
             {selection.map((item) => (
               <li key={item.pointer} title={item.detail}>
-                <span className="wb-ellipsis" data-i18n-skip>{item.label}</span>
-                <small className="wb-ellipsis" data-i18n-skip>{item.brief}</small>
+                <span className="wb-ellipsis" data-i18n-skip={item.kind === "load" || item.kind === "support" ? undefined : true}>{item.label}</span>
+                <small className="wb-ellipsis">{item.brief}</small>
                 <button type="button" className="wb-icon-button" aria-label={`Remove ${item.label}`} onClick={() => onSelect(item, true)}>
                   <X aria-hidden />
                 </button>
@@ -97,7 +98,7 @@ export function TaskPanel({
           />
         </label>
         {!hasSetup && !goal && (
-          <button type="button" className="wb-link" onClick={() => onGoal(SETUP_GOAL)}>Start with an analysis setup</button>
+          <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
         )}
         <label className="wb-field">
           <span>May change</span>

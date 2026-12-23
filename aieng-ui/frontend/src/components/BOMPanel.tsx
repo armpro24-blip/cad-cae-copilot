@@ -66,7 +66,7 @@ export function BOMPanel({ projectId, onNotice }: BOMPanelProps) {
             <tbody>
               {bom.items.map((item) => (
                 <tr key={item.id}>
-                  <td>{item.name}</td>
+                  <td data-i18n-skip>{item.name}</td>
                   <td>{item.quantity}</td>
                   <td>{item.material ?? "—"}</td>
                   <td>{item.isStandardPart ? item.standardPartType ?? "Standard" : "Custom"}</td>

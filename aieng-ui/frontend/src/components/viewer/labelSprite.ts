@@ -1,7 +1,10 @@
 import * as THREE from "three";
 
+import { translateText } from "../../i18n";
+
 /** A callout of constant size on screen: 22 CSS pixels high at any zoom, model unit or pixel ratio. */
-export function createLabelSprite(text: string): THREE.Sprite {
+export function createLabelSprite(label: string): THREE.Sprite {
+  const text = translateText(label);
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   const material = new THREE.SpriteMaterial({ transparent: true, depthTest: false, sizeAttenuation: false });

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { translateText } from "../../i18n";
 import { useBrowserStorageState } from "../../app/useBrowserStorageState";
 import type { useWorkbenchApp } from "../../app/useWorkbenchApp";
 import { BOMPanel } from "../BOMPanel";
@@ -34,7 +35,7 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
 
   // Suggestions from checks and studies become the goal of the next task.
   const draftGoal = (draft: string) => {
-    setGoal(draft.trim());
+    setGoal(translateText(draft.trim()));
     setTab("task");
   };
   const notify = (title: string, detail: string) => app.setNotice({ tone: "info", title, detail });

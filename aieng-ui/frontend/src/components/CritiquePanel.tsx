@@ -46,7 +46,7 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
         <span className="critique-headstatus">
           <CredibilityBadge credibility={credibility} />
           <span className="critique-count">
-            {safeFindings.length} finding{safeFindings.length !== 1 ? "s" : ""}
+            {`${safeFindings.length} finding${safeFindings.length !== 1 ? "s" : ""}`}
           </span>
         </span>
       }

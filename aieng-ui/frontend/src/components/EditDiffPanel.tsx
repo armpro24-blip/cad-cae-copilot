@@ -78,11 +78,11 @@ export function EditDiffPanel({ editDiff }: EditDiffPanelProps) {
           <p className="editdiff-headline">{view.critique.headline}</p>
           {view.critique.introducedCount > 0 ? (
             <span className="editdiff-flag editdiff-flag-bad">
-              {view.critique.introducedCount} new finding{view.critique.introducedCount !== 1 ? "s" : ""}
+              {`${view.critique.introducedCount} new finding${view.critique.introducedCount !== 1 ? "s" : ""}`}
             </span>
           ) : view.critique.resolvedCount > 0 ? (
             <span className="editdiff-flag editdiff-flag-good">
-              {view.critique.resolvedCount} resolved
+              {`${view.critique.resolvedCount} resolved`}
             </span>
           ) : null}
         </div>
