@@ -103,6 +103,60 @@ def test_forces_that_cancel_are_refused(beam) -> None:
     assert out["status"] == "error" and out["code"] == "zero_force"
 
 
+@pytest.mark.parametrize(("analysis", "count"), [("modal", 3), ("frequency", None)])
+def test_modal_setup_to_deck(beam, tmp_path, analysis, count) -> None:
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+    args = {"project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": analysis}
+    if count is not None:
+        args["num_modes"] = count
+    setup = runtime.invoke_tool("cae.setup_static", args)
+    assert setup["status"] == "ok", setup
+    mesh = runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 6})
+    assert mesh["status"] == "completed", mesh
+    result = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
+    assert result["status"] == "completed", result
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    with zipfile.ZipFile(package) as zf:
+        lines = zf.read("simulation/runs/run_001/solver_input.inp").decode().splitlines()
+    assert "*BOUNDARY" in lines and "*DENSITY" in lines
+    assert lines[lines.index("*FREQUENCY, STORAGE=YES") + 1] == str(count or 10)
+
+
+def test_modal_controls_before_writing(beam, tmp_path) -> None:
+    runtime, project_id, _ = beam
+    args = {"project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "modal"}
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    before = package.read_bytes()
+    for bad in (0, 101, True, 2.5, "3", None):
+        result = runtime.invoke_tool("cae.setup_static", {**args, "num_modes": bad})
+        assert result["code"] == "invalid_num_modes", (bad, result)
+    steel = {"youngs_modulus_mpa": 210000, "poisson_ratio": 0.3}
+    for overrides, code in [
+        ({"analysis_type": "static", "num_modes": 3}, "invalid_num_modes"),
+        ({"material": steel}, "material_incomplete"),
+        ({"material": {**steel, "density_kg_m3": 0}}, "material_incomplete"),
+        ({"material": {**steel, "density_kg_m3": True}}, "material_incomplete"),
+        ({"fix": []}, "missing_fix"),
+    ]:
+        result = runtime.invoke_tool("cae.setup_static", {**args, **overrides})
+        assert result["code"] == code, result
+    assert package.read_bytes() == before
+    for n in (1, 100):
+        result = runtime.invoke_tool("cae.setup_static", {**args, "num_modes": n})
+        assert result["status"] == "ok", result
+
+
+def test_modal_partial_support_warns(beam) -> None:
+    runtime, project_id, _ = beam
+    result = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "analysis_type": "modal",
+        "fix": {"at": "left", "type": "symmetry"},
+    })
+    assert result["status"] == "ok", result
+    assert any("rigid-body" in warning for warning in result["warnings"])
+
+
 def _ccx_available() -> bool:
     from app.simulation_runner import _find_ccx
 

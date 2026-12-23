@@ -2039,7 +2039,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "material", "fix"],
         "description": (
-            "Author a complete static CAE setup in one engineering-language call. Replaces "
+            "Author a static or modal CAE setup in one engineering-language call. Replaces "
             "hand-writing four JSON patches: it resolves the material from the library, "
             "resolves 'where it is held' and 'where the load acts' from ordinary engineering "
             "words to real topology faces, writes every setup artifact in the shape the deck "
@@ -2095,9 +2095,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
-                    "Default \"static\". Use cae.apply_setup_patch for thermal/modal "
-                    "setups. Constrained on purpose — see cae.setup_static."
+                    "Default \"static\". For modal or frequency, supply material density and "
+                    "supports (fix), omit load and optionally set num_modes. Use cae.apply_setup_patch for thermal."
                 ),
+            },
+            "num_modes": {
+                "type": "integer", "minimum": 1, "maximum": 100,
+                "description": "Number of natural frequencies to request for modal or frequency only (default 10).",
             },
             "mesh_size_mm": {
                 "type": "number",
