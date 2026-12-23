@@ -193,7 +193,7 @@ def _compact_standard_fastener_plan(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# ── AGENTS.md resolution (single source of truth for build123d capabilities) ──
+# â”€â”€ AGENTS.md resolution (single source of truth for build123d capabilities) â”€â”€
 
 def _resolve_agents_md_path() -> Path | None:
     """Find AGENTS.md in the workspace or backend root."""
@@ -220,7 +220,7 @@ def _load_agents_md() -> str | None:
         return None
 
 
-# ── CAD execution resource limits (#182) ────────────────────────────────────────
+# â”€â”€ CAD execution resource limits (#182) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # User/agent-supplied build123d code already runs in a separate subprocess, so it
 # gets process isolation and a parent-side wall-clock timeout. On POSIX we
 # additionally cap address space, CPU time, and output file size via
@@ -229,7 +229,7 @@ def _load_agents_md() -> str | None:
 # macOS can reject the address-space cap (the child then runs without it, as the
 # preamble ignores the error), so there the memory cap is best-effort. On platforms without the ``resource`` module (Windows) they are a
 # no-op and the wall-clock timeout remains the only guard. This is NOT a full
-# untrusted-code sandbox — see docs/cad_execution_boundary.md for the honest
+# untrusted-code sandbox â€” see docs/cad_execution_boundary.md for the honest
 # boundary, threat model, and non-goals.
 
 # Generous defaults: large enough for real OCP/build123d models, small enough to
@@ -317,7 +317,7 @@ def _build_resource_limit_preamble(limits: CadResourceLimits) -> str:
     )
 
 
-# ── build123d runner template ──────────────────────────────────────────────────
+# â”€â”€ build123d runner template â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Placeholder __AIENG_GENERATED_CODE__ is replaced (not .format()-substituted)
 # so all { } inside this string are literal Python syntax.
 
@@ -350,9 +350,9 @@ class Compound(_AIENG_ORIGINAL_COMPOUND):
 _aieng_build123d.Compound = Compound
 
 
-# ── bd_warehouse standard parts (ISO/DIN/ANSI fasteners, bearings, gears, …) ──
+# â”€â”€ bd_warehouse standard parts (ISO/DIN/ANSI fasteners, bearings, gears, â€¦) â”€â”€
 # Pre-bind the standard-parts modules so agent code can produce spec-compliant
-# parts — e.g. ``fastener.SocketHeadCapScrew("M6-1", length=10)`` — instead of
+# parts â€” e.g. ``fastener.SocketHeadCapScrew("M6-1", length=10)`` â€” instead of
 # approximating with primitives, and so the geometry is semantically a screw/
 # bearing/gear rather than an anonymous cylinder. Guarded per-module: a missing
 # or broken submodule is skipped and never breaks a build. Agent code may also
@@ -444,7 +444,7 @@ def _aieng_standard_part_metadata(part, name):
     return {k: v for k, v in metadata.items() if v not in (None, "")}
 
 
-# ── aieng high-level modelling helpers ──────────────────────────────────────
+# â”€â”€ aieng high-level modelling helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Injected into the runner namespace so agent-authored code can produce smooth,
 # designed forms with one call instead of stacking primitives. Each helper wraps
 # the error-prone build123d boilerplate (BuildSketch/Plane/loft/sweep) that LLMs
@@ -692,7 +692,7 @@ def organic_blend(solids, radius, label=None, color=None):
     return _aieng_finish(fused, label, color)
 
 
-# ── domain primitives (common engineering / vehicle shapes) ──────────────────
+# â”€â”€ domain primitives (common engineering / vehicle shapes) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Higher-level than the generic helpers above: one call for a shape that would
 # otherwise take a fragile hand-rolled sketch. Same _aieng_finish(label, color)
 # contract; each returns a labelled, colourable Part.
@@ -827,10 +827,10 @@ def ribbed_plate(length, width, thickness, rib_count=2, rib_height=None, label=N
     return _aieng_finish(_bp.part, label, color)
 
 
-# ── mechanical / engineering helper family ───────────────────────────────────
+# â”€â”€ mechanical / engineering helper family â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Common manufacturable primitives the engineering audience reaches for, in the
 # same _aieng_finish(label, color) contract. Template-driven generation is the
-# most reliable execution pattern (fewer LLM build failures) — these wrap the
+# most reliable execution pattern (fewer LLM build failures) â€” these wrap the
 # boilerplate for hollow sections, hex stock, chamfered enclosures, and L-brackets.
 
 def tube(outer_radius, inner_radius, length, axis="Z", label=None, color=None):
@@ -1068,8 +1068,8 @@ def mounting_tab(length, width, thickness, hole_dia, fillet_radius=None, label=N
     return _aieng_finish(_bp.part, label, color)
 
 
-# ── source-level positioning helpers ─────────────────────────────────────────
-# Place a part RELATIVE to another instead of guessing raw Location(x, y, z) —
+# â”€â”€ source-level positioning helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# Place a part RELATIVE to another instead of guessing raw Location(x, y, z) â€”
 # the #1 cause of parts that look close but aren't actually mated. All are
 # bounding-box based (robust, no face selection) and return the moved part; pair
 # them with the cad.define_mate predicates (these ACHIEVE the relationship, the
@@ -1137,6 +1137,19 @@ def _aieng_seat(part, radius, normal, seat_radius):
     return axis.position + n * (planes[0].center() - axis.position).dot(n), n
 
 
+_aieng_mates = []
+
+
+def _aieng_brep_signature(part):
+    # Copy to ignore ownership flags changed by insertion into a Compound.
+    import hashlib, io
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from OCP.BinTools import BinTools
+    stream = io.BytesIO()
+    BinTools.Write_s(BRepBuilderAPI_Copy(part.wrapped).Shape(), stream)
+    return hashlib.sha256(stream.getvalue()).hexdigest()
+
+
 def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
                           moving_normal=(0, 0, -1), fixed_normal=(0, 0, 1),
                           moving_seat_radius=None, fixed_seat_radius=None):
@@ -1145,7 +1158,17 @@ def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
     dst, dst_n = _aieng_seat(fixed, fixed_radius, fixed_normal, fixed_seat_radius)
     source = Plane(origin=src, z_dir=src_n).location
     target = Plane(origin=dst, z_dir=-dst_n).location
-    return moving.moved(target * source.inverse())
+    placed = moving.moved(target * source.inverse())
+    try:
+        import hashlib
+        inputs = (_aieng_brep_signature(moving), moving_radius, fixed_radius,
+                  moving_seat_radius, fixed_seat_radius, tuple(src_n), tuple(dst_n))
+        signature = hashlib.sha256(repr(inputs).encode()).hexdigest()
+        _aieng_mates.append((placed, fixed, _aieng_brep_signature(placed),
+                             _aieng_brep_signature(fixed), signature, list(dst)))
+    except Exception:
+        pass  # Optional diff evidence must not prevent a valid placement.
+    return placed
 
 
 def stack_on(part, ref, gap=0.0, center=True, label=None, color=None):
@@ -1161,10 +1184,10 @@ def stack_on(part, ref, gap=0.0, center=True, label=None, color=None):
     return _aieng_finish(part.moved(Location((dx, dy, dz))), label, color)
 
 
-# ── design-rule assertions ───────────────────────────────────────────────────
+# â”€â”€ design-rule assertions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Let authored code embed design constraints that deterministically FAIL the
 # build (verified by construction) instead of being hoped for. A failed
-# require() — or a bare `assert` — is caught and surfaced to the parent process
+# require() â€” or a bare `assert` â€” is caught and surfaced to the parent process
 # as a single clean marker line, which the tool layer turns into a structured
 # `design_rule_violation` error rather than a raw traceback.
 
@@ -1218,7 +1241,7 @@ __AIENG_GENERATED_CODE__
 
 _AIENG_SOURCE_LABEL_HINTS = __AIENG_SOURCE_LABEL_HINTS__
 
-# normalise: BuildPart context → Part
+# normalise: BuildPart context â†’ Part
 if hasattr(result, "part"):
     result = result.part
 
@@ -1468,7 +1491,7 @@ def _face_entity(face, fid, body_id):
     else:
         # Free-form face (loft / sweep / sphere / spline) from the high-level
         # helpers. Still record a PROXY normal + true face centre so the face is
-        # usable for face-picking and approximate CAE binding — downstream code
+        # usable for face-picking and approximate CAE binding â€” downstream code
         # only had a plane/cylinder path and fell back to a broken axis-aligned
         # heuristic when neither was present. The proxy is the surface normal at
         # the UV midpoint; `freeform: true` flags that it is an approximation.
@@ -1584,6 +1607,24 @@ def _collect_parts(shape, include_assemblies=False):
     return out
 
 
+def _aieng_verified_mates(shape):
+    evidence = {}
+    if not _aieng_mates:
+        return evidence
+    leaves = {id(part): name for name, part, assembly in _collect_parts(shape, True)
+              if name and not assembly}
+    for placed, fixed, placed_sig, fixed_sig, signature, seat in _aieng_mates:
+        if id(placed) not in leaves or id(fixed) not in leaves:
+            continue
+        try:
+            if (_aieng_brep_signature(placed) == placed_sig
+                    and _aieng_brep_signature(fixed) == fixed_sig):
+                evidence[id(placed)] = {"fixed": leaves[id(fixed)], "inputs": signature, "seat": seat}
+        except Exception:
+            continue  # No credit for unverifiable final geometry.
+    return evidence
+
+
 def _extract_topology(shape):
     entities = []
     face_counter = 0
@@ -1610,11 +1651,13 @@ def _extract_topology(shape):
             body["standard_part_metadata"] = dict(standard_part)
         if is_assembly:
             body["assembly"] = True
+        elif id(part) in _aieng_mate_evidence:
+            body["mate_concentric_flush"] = _aieng_mate_evidence[id(part)]
         entities.append(body)
         if is_assembly:
             continue
         # Faces + edges. Edges are gathered per-face and deduped by geometry so a
-        # shared edge becomes ONE entity carrying both adjacent face ids — that is
+        # shared edge becomes ONE entity carrying both adjacent face ids â€” that is
         # what lets @edge:* pointers resolve and drives face_has_edge /
         # face_adjacent_face relations in the brep graph (#287).
         edge_index = {}  # signature -> {"entity": {...}, "faces": [fid, ...]}
@@ -1675,9 +1718,10 @@ def _export(kind, obj, path, **kwargs):
     return fn(obj, str(path), **kwargs)
 
 
+_aieng_mate_evidence = _aieng_verified_mates(result)
 _export("step", result, out_step)
 
-# Per-body STL export — concatenate into the combined STL while recording each
+# Per-body STL export â€” concatenate into the combined STL while recording each
 # body's triangle range + color, so the thumbnail renderer can colorize parts.
 # Falls back to whole-result STL if any per-body export fails (mesh_meta empty).
 import struct as _aieng_struct
@@ -1737,7 +1781,7 @@ if _aieng_use_combined and _aieng_combined_count > 0:
     _aieng_hdr = b"aieng-stl".ljust(80, b" ")
     out_stl.write_bytes(_aieng_hdr + _aieng_struct.pack("<I", _aieng_combined_count) + b"".join(_aieng_combined_tris))
 else:
-    # Per-body path failed for at least one part — write whole-result STL and
+    # Per-body path failed for at least one part â€” write whole-result STL and
     # keep a fallback mesh_meta with body names/colors so the thumbnail can still
     # pick a reasonable tint instead of falling back to the generic palette.
     _export("stl", result, out_stl)
@@ -1780,7 +1824,7 @@ out_topo.write_text(json.dumps(topo, indent=2))
 _RUNNER_TEMPLATE_SHA256 = hashlib.sha256(_RUNNER_TEMPLATE.encode("utf-8")).hexdigest()
 
 
-# ── helpers ────────────────────────────────────────────────────────────────────
+# â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 _EXPORT_CALL_RE = re.compile(
     r"^\s*(export_step|export_stl|export_gltf|result\.export_|\.export_step|\.export_stl|\.export_gltf)",
@@ -1985,7 +2029,7 @@ def _render_mesh_thumbnail_basic(triangles: Any, size: int) -> str | None:
 
 # Four review views: front, side, top, iso. Tiled into a 2x2 contact sheet so the
 # agent can judge silhouette + alignment + proportion at once, not just the iso.
-# (elev, azim, label) — matplotlib 3D convention.
+# (elev, azim, label) â€” matplotlib 3D convention.
 _REVIEW_VIEWS: tuple[tuple[float, float, str], ...] = (
     (10.0, -90.0, "front"),
     (10.0, 0.0, "side"),
@@ -2016,7 +2060,7 @@ def _build_face_colors_from_mesh_meta(mesh_meta: Any) -> Any:
     When ``mesh_meta`` carries a fallback marker (per-body STL export failed),
     the whole mesh is tinted with the first available body color instead of
     defaulting to the generic palette.
-    Returns None when mesh_meta is missing or invalid — caller then falls back
+    Returns None when mesh_meta is missing or invalid â€” caller then falls back
     to the default uniform tint inside render_mesh_thumbnail.
     """
     if not isinstance(mesh_meta, dict):
@@ -2079,7 +2123,7 @@ def render_mesh_thumbnail(
     (front / side / top / iso) so silhouette and alignment can be judged at once.
     When ``reference_image_bytes`` is supplied, the contact sheet expands to a
     2x3 layout with the reference image in the rightmost column spanning both
-    rows — the agent compares its build against the reference at every iteration.
+    rows â€” the agent compares its build against the reference at every iteration.
 
     Uses matplotlib's 3D toolkit (Agg backend) because trimesh's GL-based
     ``save_image`` requires pyglet/OpenGL, which is unavailable headless on Windows.
@@ -2094,7 +2138,7 @@ def render_mesh_thumbnail(
         reference_image_bytes: optional encoded image (PNG/JPEG) to display in
             the rightmost column for side-by-side comparison. Decoded via PIL.
 
-    Returns None on any failure — a thumbnail is best-effort and must never break
+    Returns None on any failure â€” a thumbnail is best-effort and must never break
     the build.
     """
     if not stl_bytes:
@@ -2117,7 +2161,7 @@ def render_mesh_thumbnail(
         verts = np.asarray(triangles).reshape((-1, 3))
 
         # Two-light (key + fill) shading with a strong ambient floor so the form
-        # reads CLEARLY and BRIGHTLY — an agent (and the user) must be able to see
+        # reads CLEARLY and BRIGHTLY â€” an agent (and the user) must be able to see
         # the model to judge it. A single light floored at 0.25 left faces facing
         # away nearly black; key+fill+ambient keeps every face well-lit while still
         # conveying 3D shape. Clarity over photorealism.
@@ -2171,7 +2215,7 @@ def render_mesh_thumbnail(
         for i, (elev, azim, label) in enumerate(_REVIEW_VIEWS):
             row, col = divmod(i, 2)
             ax = fig.add_subplot(gs[row, col], projection="3d")
-            # Use a fresh Poly3DCollection per axis — sharing one across multiple
+            # Use a fresh Poly3DCollection per axis â€” sharing one across multiple
             # 3D axes causes matplotlib to render only on the last one.
             coll = Poly3DCollection(
                 triangles,
@@ -2186,7 +2230,7 @@ def render_mesh_thumbnail(
             ax.set_box_aspect((1, 1, 1))
             ax.view_init(elev=elev, azim=azim)
             ax.set_axis_off()
-            # Tile label in the top-left corner — agent uses it to map findings
+            # Tile label in the top-left corner â€” agent uses it to map findings
             # to a specific view ("right shoulder misaligned in front view").
             ax.text2D(
                 0.03, 0.95, label,
@@ -2222,7 +2266,7 @@ def render_mesh_thumbnail(
         return _render_mesh_thumbnail_basic(triangles, size)
 
 
-# Canonical engineering labels (from feature_graph.schema.json) — their presence
+# Canonical engineering labels (from feature_graph.schema.json) â€” their presence
 # signals a mechanical part where bolt-pattern / base-plate heuristics are wanted.
 _ENGINEERING_LABEL_HINTS: tuple[str, ...] = (
     "base_plate", "back_plate", "mount_plate", "mounting_hole", "rib", "boss",
@@ -2231,7 +2275,7 @@ _ENGINEERING_LABEL_HINTS: tuple[str, ...] = (
     "chassis", "plate", "bearing", "bolt", "gusset",
 )
 
-# Organic/industrial-design helper calls in the source — their presence signals
+# Organic/industrial-design helper calls in the source â€” their presence signals
 # a character/vehicle/product where the mechanical heuristics misfire (they tag
 # limb cylinders as "mounting_hole_pattern" and the bottom face as "base_plate").
 _ORGANIC_HELPER_HINTS: tuple[str, ...] = (
@@ -2242,7 +2286,7 @@ _ORGANIC_HELPER_HINTS: tuple[str, ...] = (
 
 # Cylindrical features at or below this radius are treated as bolt/screw holes
 # (mounting candidates); larger ones are bores (bearing seats / pilot / register /
-# clearance bores), not mounting holes (#289). ~8mm radius ≈ an M16 clearance hole.
+# clearance bores), not mounting holes (#289). ~8mm radius â‰ˆ an M16 clearance hole.
 _MOUNTING_HOLE_MAX_RADIUS_MM = 8.0
 
 
@@ -2250,7 +2294,7 @@ def _infer_model_kind(named_solids: list[dict[str, Any]], source_code: str | Non
     """Decide whether a model is 'organic' or 'mechanical' for heuristic gating.
 
     Mechanical wins if any named part uses a canonical engineering label.
-    Otherwise, using the organic helper functions (loft/capsule/sweep/…) marks
+    Otherwise, using the organic helper functions (loft/capsule/sweep/â€¦) marks
     the model organic. Default when neither signal fires: mechanical (preserves
     prior behaviour for plain primitive parts).
     """
@@ -2310,7 +2354,7 @@ _MACHINED_FEATURE_NOUNS = frozenset(
 def _canonical_standard_type_from_text(text: str) -> str | None:
     lower = text.lower()
     # A label naming a machined feature describes geometry that HOLDS a standard part,
-    # not the part itself — do not classify it as a standard part. Token match (not
+    # not the part itself â€” do not classify it as a standard part. Token match (not
     # substring) so e.g. "mounting_bolt_M6" is unaffected.
     if {tok for tok in re.split(r"[^a-z0-9]+", lower) if tok} & _MACHINED_FEATURE_NOUNS:
         return None
@@ -2384,10 +2428,10 @@ def _standard_part_metadata_for_body(
     metadata = {
         "standard_part": True,
         "canonical_type": canonical,
-        # Designation comes from the part NAME only — scanning the whole source
+        # Designation comes from the part NAME only â€” scanning the whole source
         # scraped unrelated M-numbers from comments (e.g. a tap-drill note) into a
         # bogus designation. Real standard parts carry explicit metadata (handled
-        # above via _clean_standard_part_metadata). Underscores → spaces so the
+        # above via _clean_standard_part_metadata). Underscores â†’ spaces so the
         # word-boundary match fires on names like "mounting_bolt_M6".
         "designation": _designation_from_text(name.replace("_", " ")),
         "original_label": name,
@@ -2459,8 +2503,8 @@ def _is_quarter_round_fillet(face: dict[str, Any]) -> bool:
 def _is_convex_outer_cylinder(face: dict[str, Any], body_bbox_by_id: dict[str, list[float]]) -> bool:
     """True if a cylinder face is a boss/pin/shaft OUTER surface, not a hole.
 
-    A hole is concave — a small cylinder cut into a much larger body. A boss/pin is
-    convex — the body IS essentially that cylinder, so the body's cross-section
+    A hole is concave â€” a small cylinder cut into a much larger body. A boss/pin is
+    convex â€” the body IS essentially that cylinder, so the body's cross-section
     perpendicular to the cylinder axis is ~the cylinder diameter. Adjacency-free,
     works on real OCC topology. Keeps boss/pin outer faces out of the bolt-pattern
     grouping while leaving genuine holes (body cross-section >> diameter) untouched.
@@ -2499,7 +2543,7 @@ def _topology_to_feature_graph(
     ``"mechanical"`` runs them, ``"organic"`` skips them, ``"auto"`` (default)
     infers from labels + helper usage. On a character/vehicle the bolt-pattern
     heuristic otherwise mislabels limb cylinders as "mounting_hole_pattern" and
-    the bottom face as a "base_plate" — noise that pollutes the feature graph.
+    the bottom face as a "base_plate" â€” noise that pollutes the feature graph.
     """
     entities = topo.get("entities", [])
     faces = [e for e in entities if e.get("type") == "face"]
@@ -2509,7 +2553,7 @@ def _topology_to_feature_graph(
     features: list[dict[str, Any]] = []
     feat_counter = 0
 
-    # named parts — surface agent-supplied build123d labels as first-class features
+    # named parts â€” surface agent-supplied build123d labels as first-class features
     # so later calls can reference them (e.g. "enlarge motor_pod_FL"). The feature
     # id is derived from the body id so it stays stable across rebuilds.
     named_solids = [
@@ -2544,7 +2588,7 @@ def _topology_to_feature_graph(
     # Run the core topology-only recognizer once up front so its edge-blend
     # signals are available before the cylinder-grouping heuristic. A quarter-round
     # fillet is a cylinder face; without this its faces would be swept into a
-    # mounting_hole/bore pattern (#297 Phase 2). Best-effort — never fail the build.
+    # mounting_hole/bore pattern (#297 Phase 2). Best-effort â€” never fail the build.
     core_graph: dict[str, Any] = {}
     core_blend_faces: set[str] = set()
     try:
@@ -2569,7 +2613,7 @@ def _topology_to_feature_graph(
                 _body_bbox[str(_e.get("id"))] = _bb
 
     if run_mechanical_heuristics:
-        # bolt pattern detection — group cylinders by radius (±8% tolerance).
+        # bolt pattern detection â€” group cylinders by radius (Â±8% tolerance).
         # Reject outer cylinders and short blends as in the core recognizer.
         # Keep the bbox checks for legacy maps without oriented surface data.
         cylinders = [
@@ -2616,8 +2660,8 @@ def _topology_to_feature_graph(
                     "intent": {"role": "mounting_candidate"},
                 })
             else:
-                # Large cylindrical features are BORES — bearing seats, pilot/register
-                # bores, clearance bores — not bolt holes. Labelling them
+                # Large cylindrical features are BORES â€” bearing seats, pilot/register
+                # bores, clearance bores â€” not bolt holes. Labelling them
                 # mounting_hole(_pattern) mis-advised CAE/BOM and tripped the
                 # standard-drill DfM check (#289). Tag them as bores instead.
                 features.append({
@@ -2629,7 +2673,7 @@ def _topology_to_feature_graph(
                     "intent": {"role": "feature_reference"},
                 })
 
-        # base plate — largest planar face in the bottom 20% of Z range.
+        # base plate â€” largest planar face in the bottom 20% of Z range.
         # Skip the heuristic entirely for degenerate Z extents (flat shells / no
         # Z thickness) so we never advertise a 0 mm-thick "base plate" feature.
         planes = [f for f in faces if f.get("surface_type") == "plane"]
@@ -2659,7 +2703,7 @@ def _topology_to_feature_graph(
                 "intent": {"role": "structural_base"},
             })
 
-        # Hollow body / shell detection — candidate-level recognition for
+        # Hollow body / shell detection â€” candidate-level recognition for
         # enclosures and housings. This uses the solid volume against its bbox
         # volume, so it only fires when the topology carries real volume
         # evidence; source helper usage can raise confidence but cannot invent
@@ -2699,7 +2743,7 @@ def _topology_to_feature_graph(
                 },
             })
 
-    # ── Merge topology-only heuristics from the core recognizer (#297).
+    # â”€â”€ Merge topology-only heuristics from the core recognizer (#297).
     # The workbench runtime already handles named parts, bolt patterns, base plate,
     # and hollow_body; here we pull in slot / pocket / rib / fillet / chamfer
     # candidates that do not overlap with any of those existing features.
@@ -2731,7 +2775,7 @@ def _topology_to_feature_graph(
     # reference faces already claimed by a mounting_hole, so they bypass the dedup
     # guard above and never consume faces. Surfacing them lets cad.critique recognize
     # the tapped hole and stop advising "round to a standard drill" on a tap-drill
-    # diameter — advice that would destroy the thread (#323). Restricted to recognized
+    # diameter â€” advice that would destroy the thread (#323). Restricted to recognized
     # mounting-hole faces so a large bore is never mislabeled a thread. Dogfood finding.
     try:
         mounting_hole_faces: set[str] = set()
@@ -2779,8 +2823,8 @@ def _slim_feature_graph_for_response(feature_graph: dict[str, Any]) -> dict[str,
     aieng.inspect_package. Echoing all of those face ids back on *every* build is
     the dominant token cost of a cad.execute_build123d response, and the agent
     never needs the raw face lists to decide the next step. This keeps what the
-    agent actually uses — feature id/type/name, editable ``parameters``, intent,
-    and the ``body`` ref — and collapses each ``geometry_refs.faces`` array to a
+    agent actually uses â€” feature id/type/name, editable ``parameters``, intent,
+    and the ``body`` ref â€” and collapses each ``geometry_refs.faces`` array to a
     ``face_count``. Does not mutate the input.
     """
     if not isinstance(feature_graph, dict):
@@ -2813,7 +2857,7 @@ def _available_named_parts_from_topology(topology_map: dict[str, Any]) -> list[s
     ]
 
 
-# ── quantitative geometry report ───────────────────────────────────────────────
+# â”€â”€ quantitative geometry report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # The agent judges form badly from a blurry thumbnail but reasons well over
 # numbers. This report converts "does it look right?" into deterministic signals
 # the agent can self-correct against: part proportions, symmetry residuals, and
@@ -2832,7 +2876,7 @@ _MIRROR_TOKEN_PAIRS: tuple[tuple[str, str], ...] = (
 def _mirror_partner_name(name: str) -> str | None:
     """Return the expected mirror-partner name for a part, or None.
 
-    e.g. motor_pod_FL → motor_pod_FR, left_arm → right_arm.
+    e.g. motor_pod_FL â†’ motor_pod_FR, left_arm â†’ right_arm.
     Direction-agnostic: maps either side to the other.
     """
     low = name.lower()
@@ -2863,7 +2907,7 @@ def _bbox_volume(bb: list[float]) -> float:
 
 
 def _union_solid_bbox(topology_map: dict[str, Any]) -> list[float] | None:
-    """Union AABB over ALL solids — the whole-model bounding box (#285).
+    """Union AABB over ALL solids â€” the whole-model bounding box (#285).
 
     `topology_summary.bounding_box` previously used only the first solid, which
     under-reported any multi-body model (e.g. an L-bracket whose tall part is a
@@ -2993,10 +3037,10 @@ def _compute_geometry_report(
     """Produce a deterministic, agent-readable geometry report from topology.
 
     Sections:
-      overall_bbox / overall_proportions  — model size + normalized H:W:D
-      parts            — per-named-part dims, max-dim, ratio to largest part
-      symmetry         — for detected left/right name pairs, size + mirror residual
-      gaps             — each part's nearest-neighbour gap (touching vs floating)
+      overall_bbox / overall_proportions  â€” model size + normalized H:W:D
+      parts            â€” per-named-part dims, max-dim, ratio to largest part
+      symmetry         â€” for detected left/right name pairs, size + mirror residual
+      gaps             â€” each part's nearest-neighbour gap (touching vs floating)
     Every number is in millimetres unless noted. Designed to be small enough to
     travel in the MCP text response so the agent can cite specifics like
     "arm_len/torso_len = 0.42, too short".
@@ -3077,7 +3121,7 @@ def _compute_geometry_report(
                 "part": name,
                 "expected_partner": partner,
                 "status": "missing_partner",
-                "note": "mirror partner not found — symmetry likely broken",
+                "note": "mirror partner not found â€” symmetry likely broken",
             })
             continue
         key = tuple(sorted((name.lower(), partner.lower())))
@@ -3085,12 +3129,12 @@ def _compute_geometry_report(
             continue
         seen_pairs.add(key)
         _pn, _pbody_id, _pbb, pc, psz, _pmx, _pentity = named[pidx]
-        # Size residual — mirror parts should be the same size.
+        # Size residual â€” mirror parts should be the same size.
         size_res = max(abs(sz[0] - psz[0]), abs(sz[1] - psz[1]), abs(sz[2] - psz[2]))
         # Mirror axis = the axis along which the two centers are most separated
         # (the symmetry plane is normal to it). Robust to a skewed global center
         # because it only looks at the pair. For a true mirror, the OTHER two
-        # axes should align — that misalignment is the residual.
+        # axes should align â€” that misalignment is the residual.
         seps = [abs(c[ax] - pc[ax]) for ax in range(3)]
         mirror_ax = max(range(3), key=lambda ax: seps[ax])
         align_res = max(seps[o] for o in range(3) if o != mirror_ax)
@@ -3120,13 +3164,13 @@ def _compute_geometry_report(
             # copy-paste typo (the side's coordinate was never negated).
             rec["ok"] = False
             rec["status"] = "coincident"
-            rec["note"] = "left/right parts occupy the same place — mirror offset missing"
+            rec["note"] = "left/right parts occupy the same place â€” mirror offset missing"
         symmetry.append(rec)
     if symmetry:
         report["symmetry"] = symmetry
 
-    # Gap matrix: each part's nearest-neighbour approximate gap. Negative ⇒
-    # overlapping/touching (good for an assembly); large positive ⇒ floating.
+    # Gap matrix: each part's nearest-neighbour approximate gap. Negative â‡’
+    # overlapping/touching (good for an assembly); large positive â‡’ floating.
     if len(named) >= 2:
         gap_recs: list[dict[str, Any]] = []
         spatial_recs: list[dict[str, Any]] = []
@@ -3686,7 +3730,7 @@ def _execute_build123d_cached(
 
 def _helper_adjustments_from_mesh_meta(mesh_meta: Any) -> list[dict[str, Any]]:
     """Helper substitutions (clamped radius, skipped fillet, degraded blend) the
-    runner recorded for this build — what was built instead of what was asked."""
+    runner recorded for this build â€” what was built instead of what was asked."""
     if not isinstance(mesh_meta, dict):
         return []
     adjustments = mesh_meta.get("helper_adjustments")
@@ -3884,12 +3928,57 @@ def _face_layout_changed(
     return False
 
 
+def _mate_links(topology: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Keep only unambiguous named leaves, including potential drivers."""
+    links = {}
+    seen = set()
+    for body in topology.get("entities", []):
+        if body.get("type") != "solid":
+            continue
+        name = body.get("name") or body.get("id")
+        if name in seen:
+            links.pop(name, None)
+        elif body.get("name") and not body.get("assembly"):
+            mate = body.get("mate_concentric_flush")
+            links[name] = mate if isinstance(mate, dict) else {}
+        seen.add(name)
+    return links
+
+
+def _verified_follow(old: dict, new: dict, a: dict, b: dict) -> bool:
+    signature = old.get("inputs")
+    if not isinstance(signature, str) or not re.fullmatch("[0-9a-f]{64}", signature):
+        return False
+    if new.get("inputs") != signature or old.get("fixed") != new.get("fixed"):
+        return False
+    seats = old.get("seat"), new.get("seat")
+    for seat in seats:
+        if not isinstance(seat, list) or len(seat) != 3 or not all(
+            isinstance(v, (int, float)) and math.isfinite(v) for v in seat
+        ):
+            return False
+    delta = [y - x for x, y in zip(*seats)]
+    if not all(a[k] is not None and a[k] == b[k] for k in ("area", "volume")):
+        return False
+    if not a["face_boxes"] or len(a["face_boxes"]) != len(b["face_boxes"]):
+        return False
+    # Cross-check the evidence against the saved topology, rounded to four
+    # decimal places. A changed face order is conservatively unverified.
+    return max(map(abs, delta)) > 1e-4 and all(
+        abs(y - x - d) <= 0.00011
+        for left, right in zip([a["bbox"], *a["face_boxes"]], [b["bbox"], *b["face_boxes"]])
+        for x, y, d in zip(left, right, delta * 2)
+    )
+
+
 def _diff_topology(
     before: dict[str, Any],
     after: dict[str, Any],
     expected_parts: set[str] | None = None,
     eps_mm: float = 0.05,
     rel_eps_pct: float = 0.5,
+    *,
+    parameter_edit: bool = False,
 ) -> dict[str, Any]:
     """Diff two topology maps by named part.
 
@@ -3903,8 +3992,9 @@ def _diff_topology(
 
     ``expected_parts`` is the set of part names the caller intended to affect
     (e.g. the edited feature's part, or all parts for a global constant). Any
-    changed part NOT in that set is flagged as `collateral` — a likely
-    regression. When ``expected_parts`` is None, no collateral judgment is made.
+    changed part NOT in that set is flagged as `collateral` â€” a likely
+    regression. Parameter edits also allow verified translations following
+    changed expected parts. With no expected set, no collateral judgment is made.
     """
     a = _solids_by_name(before)
     b = _solids_by_name(after)
@@ -3967,6 +4057,21 @@ def _diff_topology(
             rec["expected"] = name in expected_parts
         changed.append(rec)
 
+    if parameter_edit and expected_parts and changed:
+        old, new = _mate_links(before), _mate_links(after)
+        pending = {c["part"]: c for c in changed if c["part"] in old and c["part"] in new}
+        drivers = expected_parts.intersection(pending)
+        while drivers:
+            followers = set()
+            for name, record in pending.items():
+                fixed = old[name].get("fixed")
+                if record["expected"] or not isinstance(fixed, str) or fixed not in drivers:
+                    continue
+                if _verified_follow(old[name], new[name], a[name], b[name]):
+                    record["expected"] = True
+                    followers.add(name)
+            drivers = followers
+
     collateral = (
         [c["part"] for c in changed if c.get("expected") is False]
         if expected_parts is not None else []
@@ -3986,12 +4091,12 @@ def _diff_topology(
         headline = (
             f"WARNING: {len(collateral)} unrelated part(s) also changed: "
             f"{', '.join(collateral)}. The edit likely affected geometry it "
-            "shouldn't have — verify the constant isn't shared across parts."
+            "shouldn't have â€” verify the constant isn't shared across parts."
         )
     elif added or removed:
         verdict = "topology_changed"
         headline = (
-            f"Part set changed (added: {added or '—'}, removed: {removed or '—'}). "
+            f"Part set changed (added: {added or 'â€”'}, removed: {removed or 'â€”'}). "
             "A dimensional edit normally preserves the part set; review if unexpected."
         )
     else:
@@ -4307,16 +4412,16 @@ def _diff_critique(
     Runs the deterministic critique (``critique_geometry``) on the before and
     after geometry and diffs the violation counts by severity. Where
     ``_diff_topology`` only catches *where* geometry moved, this catches an edit
-    that quietly introduces a manufacturability violation — a new floating part,
+    that quietly introduces a manufacturability violation â€” a new floating part,
     a wall driven below the minimum, a hole off a standard size, a broken mirror
     pair.
 
     Verdict:
-      - ``fail``     — high-severity violations increased.
-      - ``warn``     — medium/low violations increased (no new high).
-      - ``improved`` — violations decreased and none increased.
-      - ``clean``    — no change in violation counts.
-      - ``skipped``  — either side lacks solids or could not be critiqued.
+      - ``fail``     â€” high-severity violations increased.
+      - ``warn``     â€” medium/low violations increased (no new high).
+      - ``improved`` â€” violations decreased and none increased.
+      - ``clean``    â€” no change in violation counts.
+      - ``skipped``  â€” either side lacks solids or could not be critiqued.
 
     Pure and read-only: it executes no CAD and mutates nothing. Critique failures
     degrade to ``skipped`` so a best-effort diff never breaks the driving edit.
@@ -4422,8 +4527,8 @@ def _append_mode_critique_diff(
 ) -> dict[str, Any] | None:
     """Engineering-diagnostics diff for an append-mode build, or None.
 
-    Append-mode ``cad.execute_build123d`` adds geometry onto a prior model, so —
-    like an edit — it can quietly introduce a manufacturability violation (a new
+    Append-mode ``cad.execute_build123d`` adds geometry onto a prior model, so â€”
+    like an edit â€” it can quietly introduce a manufacturability violation (a new
     floating part, a broken mirror pair). When there is a prior model to compare
     against, return a ``critique_diff``; otherwise (replace mode, or a first
     build) return None.
@@ -4433,7 +4538,7 @@ def _append_mode_critique_diff(
     return _diff_critique(prior_topo, prior_feature_graph, topo, feature_graph)
 
 
-# ── parametric editing: extract editable parameters from source.py ─────────────
+# â”€â”€ parametric editing: extract editable parameters from source.py â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 _PARAM_ASSIGNMENT_RE = re.compile(r"^([ \t]*)([A-Z][A-Z0-9_]*)([ \t]*=[ \t]*)(.+)$")
 _SAFE_MATH_FUNCS: dict[str, Callable[..., float]] = {
@@ -4696,13 +4801,13 @@ def _match_constant_to_feature(const_name: str, feature_name: str) -> bool:
 
     Matching rules (all case-insensitive):
     1. The constant's first word appears in the feature name.
-       e.g. MOTOR_POD_RADIUS → motor_pod_FL (motor matches).
+       e.g. MOTOR_POD_RADIUS â†’ motor_pod_FL (motor matches).
     2. The feature's first word appears in the constant name.
-       e.g. BODY_LENGTH → body (body matches).
+       e.g. BODY_LENGTH â†’ body (body matches).
     3. Global / shared prefixes.
-       e.g. FILLET_RADIUS, GLOBAL_WALL, DEFAULT_…
+       e.g. FILLET_RADIUS, GLOBAL_WALL, DEFAULT_â€¦
     4. The constant contains the feature name verbatim.
-       e.g. FUSELAGE_LENGTH → fuselage
+       e.g. FUSELAGE_LENGTH â†’ fuselage
     """
     c_parts = const_name.lower().split("_")
     f_parts = feature_name.lower().replace("-", "_").split("_")
@@ -4727,7 +4832,7 @@ def _constants_to_part_labels(source_code: str, constant_names: Any) -> dict[str
     constant binds to the part it actually builds, instead of name-token overlap
     (which gave both gearbox gears *both* gear-diameter constants). A constant used
     by exactly one labelled part binds there precisely; one used by several is
-    shared. Same-line use only — multi-line/contextual builds fall back to tokens.
+    shared. Same-line use only â€” multi-line/contextual builds fall back to tokens.
     """
     names = {str(n) for n in (constant_names or [])}
     if not names:
@@ -4757,7 +4862,7 @@ def _constants_to_part_labels(source_code: str, constant_names: Any) -> dict[str
 def _builder_block_constants(
     source_code: str, names: set[str], var_to_label: dict[str, str]
 ) -> dict[str, str]:
-    """Constants used inside a ``with BuildPart() as bp:`` block → that part's label.
+    """Constants used inside a ``with BuildPart() as bp:`` block â†’ that part's label.
 
     The bare same-line scan above only sees ``<var> = ...CONST...`` assignments,
     but the dominant build123d idiom puts the primary body's dimensions on
@@ -4769,8 +4874,8 @@ def _builder_block_constants(
         base_plate.label = "base_plate"
 
     Without this pass those constants have no usage binding at all, so a merely
-    incidental use by ANOTHER part — e.g. positioning a rib with
-    ``rib_main = rib_main.moved(Location((0, 0, PLATE_THICKNESS)))`` — becomes
+    incidental use by ANOTHER part â€” e.g. positioning a rib with
+    ``rib_main = rib_main.moved(Location((0, 0, PLATE_THICKNESS)))`` â€” becomes
     the only usage found and captures the constant outright (measured: editing
     the rib's "thickness_mm" resized the plate, `regression_diff` verdict
     `collateral_change`). Reading the builder block binds each constant to the
@@ -4876,7 +4981,7 @@ def _detect_advanced_features(features: list[dict[str, Any]], source_code: str) 
         _add(
             "fillet",
             f"Fillet ({len(_fillet_radii)} operation{'s' if len(_fillet_radii) > 1 else ''}, "
-            f"r={min(_fillet_radii):.1f}–{max(_fillet_radii):.1f}mm)",
+            f"r={min(_fillet_radii):.1f}â€“{max(_fillet_radii):.1f}mm)",
             {"fillet_radius_mm": round(sum(_fillet_radii) / len(_fillet_radii), 2)},
             "edge_rounding",
         )
@@ -4893,7 +4998,7 @@ def _detect_advanced_features(features: list[dict[str, Any]], source_code: str) 
         _add("mirror", f"Mirror symmetry ({mirror_count} operation{'s' if mirror_count > 1 else ''})", {}, "symmetric_copy")
 
     # Quality helpers imply finishing / shaped bodies even when the user's source
-    # never literally calls fillet()/loft() — the operation lives inside the helper.
+    # never literally calls fillet()/loft() â€” the operation lives inside the helper.
     # Credit them so the modeling-fidelity check reflects the actual intent.
     _finish_helpers = ("rounded_box(", "chamfered_box(", "housing(", "mounting_tab(")
     _shaped_helpers = (
@@ -5034,7 +5139,7 @@ def _enrich_feature_graph_with_source_params(
 
     features = feature_graph.get("features", [])
     # Advanced-feature + quality-helper detection is independent of declared
-    # constants — run it BEFORE the no-constants early return so a model built
+    # constants â€” run it BEFORE the no-constants early return so a model built
     # purely from helpers (housing(), rounded_box(), lofted_stack(), ...) is still
     # credited for edge-breaking / shaped bodies by the modeling-fidelity check.
     _detect_advanced_features(features, source_code)
@@ -5087,7 +5192,7 @@ def _enrich_feature_graph_with_source_params(
 
     # Source-usage binding (#288): which part(s) actually use each constant.
     const_to_labels = _constants_to_part_labels(source_code, constants.keys())
-    # A constant used by 2+ labelled parts is shared — treat it like a global so it
+    # A constant used by 2+ labelled parts is shared â€” treat it like a global so it
     # lands in Global Parameters (shared_dimensions) instead of being mis-attributed
     # to one part (this is what split the gearbox's GEAR_WIDTH from per-gear dims).
     shared_by_usage = {c for c, labels in const_to_labels.items() if len(labels) > 1}
@@ -5115,14 +5220,14 @@ def _enrich_feature_graph_with_source_params(
                 continue
             usage = const_to_labels.get(cname)
             if usage:
-                # bound to exactly one part by usage → attach only to that part
+                # bound to exactly one part by usage â†’ attach only to that part
                 if fname not in usage:
                     continue
             elif not _match_constant_to_feature(cname, fname):
                 continue
             pname = _infer_param_name(cname)
             if pname in matched:
-                # Same inferred name from two constants — key the 2nd by its
+                # Same inferred name from two constants â€” key the 2nd by its
                 # constant name so both stay addressable instead of dropping one.
                 pname = cname.lower()
             matched[pname] = _param_entry(cval, cname)
@@ -5177,7 +5282,7 @@ def _enrich_feature_graph_with_source_params(
     return feature_graph
 
 
-# ── LLM API calls ──────────────────────────────────────────────────────────────
+# â”€â”€ LLM API calls â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _merge_llm_config(
     llm_config: dict[str, Any] | None,
@@ -5225,7 +5330,7 @@ def _generate_llm_text(
         return provider.generate(system_prompt=system_prompt, user_prompt=user_prompt)
 
 
-# ── build123d subprocess execution ────────────────────────────────────────────
+# â”€â”€ build123d subprocess execution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 _DESIGN_RULE_MARKER = "__AIENG_DESIGN_RULE_VIOLATION__"
 
@@ -5314,7 +5419,7 @@ def _runner_subprocess_env() -> dict[str, str]:
 
     On Windows, in-process gmsh use corrupts the NATIVE Win32 environment block
     that a child inherits when ``env=None`` (PATH loses even System32) while
-    Python's ``os.environ`` stays intact — the same failure class fixed for the
+    Python's ``os.environ`` stays intact â€” the same failure class fixed for the
     solver launches in simulation_runner (#467). Every CAD runner spawn hands
     the child a snapshot of ``os.environ`` so a prior in-process mesh (or the
     MCP server's gmsh preload) can never poison the build subprocess.
@@ -5322,7 +5427,7 @@ def _runner_subprocess_env() -> dict[str, str]:
     Every runner spawn must ALSO pass ``stdin=subprocess.DEVNULL``: under the
     MCP stdio server the parent's stdin is the JSON-RPC protocol pipe, and on
     Windows a child that inherits it blocks at interpreter startup and never
-    executes at all (measured 2026-08-10 — even ``python -c "print('hi')"``
+    executes at all (measured 2026-08-10 â€” even ``python -c "print('hi')"``
     hangs until its timeout; with DEVNULL it returns instantly).
     """
     return dict(os.environ)
@@ -5469,7 +5574,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     """Run an isolated fragment, returning stdout and optional solid validation.
 
     Runs the fragment through the same sandboxed subprocess as
-    ``cad.execute_build123d`` but in a throwaway temp dir — **no project is
+    ``cad.execute_build123d`` but in a throwaway temp dir â€” **no project is
     touched and no package artifact is written**. It answers "would this
     sub-structure build into a usable solid?" so an agent can verify a sketch->
     solid, a boolean, or one sub-assembly *before* committing it to a complex
@@ -5569,7 +5674,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             "detail": (
                 f"total solid volume {total_vol} mm^3"
                 if non_empty
-                else "no solid with positive volume — the fragment produced an empty/degenerate shape."
+                else "no solid with positive volume â€” the fragment produced an empty/degenerate shape."
             ),
         },
         {
@@ -5585,7 +5690,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             "status": "unknown",
             "detail": (
                 "Full BRep validity (self-intersection / watertightness via BRepCheck) is not "
-                "verified here — 'builds + non-empty solid' is a sanity proxy, not a manifold guarantee."
+                "verified here â€” 'builds + non-empty solid' is a sanity proxy, not a manifold guarantee."
             ),
         },
     ]
@@ -5689,7 +5794,7 @@ def define_assembly_mate(settings: Any, project_id: str, inp: dict[str, Any]) ->
 
 
 def define_assembly_interface(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[str, Any]:
-    """Add/update one interface (part ↔ @face binding) in the assembly IR."""
+    """Add/update one interface (part â†” @face binding) in the assembly IR."""
     from aieng.converters import assembly_ir as _air
 
     pkg, err = _resolve_package_for_assembly(settings, project_id)
@@ -5724,7 +5829,7 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     targets = inp.get("targets")
     targets_source = "explicit"
     if not isinstance(targets, list) or not targets:
-        # fall back to the CAD brief's targets (#290) — closes the plan→verify loop
+        # fall back to the CAD brief's targets (#290) â€” closes the planâ†’verify loop
         brief = load_cad_brief(settings, project_id)
         if brief and isinstance(brief.get("validation_targets"), list) and brief["validation_targets"]:
             targets = brief["validation_targets"]
@@ -5752,7 +5857,7 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
         return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
     if not topo.get("entities"):
         return {"status": "error", "code": "no_geometry",
-                "message": "No geometry to validate — build the model with cad.execute_build123d first."}
+                "message": "No geometry to validate â€” build the model with cad.execute_build123d first."}
 
     brep_results: dict[str, Any] | None = None
     brep_error: str | None = None
@@ -5840,7 +5945,7 @@ def author_brief(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[st
 
     Stores it as a project-dir sidecar (cad_brief.json). The derived
     validation_targets are auto-used by cad.validate_targets after the build,
-    closing the plan→build→verify loop. Pure planning artifact — no geometry, no
+    closing the planâ†’buildâ†’verify loop. Pure planning artifact â€” no geometry, no
     guarantee the built model meets it.
     """
     from aieng.converters.cad_brief import normalize_cad_brief
@@ -5870,7 +5975,7 @@ def get_brief(settings: Any, project_id: str, _inp: dict[str, Any] | None = None
     brief = load_cad_brief(settings, project_id)
     if brief is None:
         return {"status": "not_found", "project_id": project_id,
-                "message": "No CAD brief authored yet — call cad.author_brief first."}
+                "message": "No CAD brief authored yet â€” call cad.author_brief first."}
     return {"status": "ok", "project_id": project_id, **brief}
 
 
@@ -5904,57 +6009,15 @@ def _assembly_feedback(
     }}
 
 
-def diagnose(
-    settings: Any, project_id: str, inp: dict[str, Any] | None = None,
-    *, expected_step: bytes | None = None,
-) -> dict[str, Any]:
-    """Read-only diagnostic snapshot + repair verdict for a build (#293, #296).
-
-    Composes the verification signals (design_review = critique + symmetry +
-    fidelity + fix targets; structural geometry checks including exact B-Rep
-    interference; the CAD brief's validation_targets) into ONE snapshot,
-    classifies the build's risk triggers, and returns a ``ready`` /
-    ``needs_repair`` verdict + prioritized repair actions. The repair-loop
-    contract: for a high-risk build, fix every blocking issue and re-diagnose
-    until ``ready`` before presenting. Mutates nothing.
-    """
+def _assembly_checks(
+    project_id: str, topo: dict[str, Any], fg: dict[str, Any], step_bytes: bytes | None,
+    brief_targets: list[dict[str, Any]], max_pairs: int | str, inp: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     from aieng.converters.geometry_targets import validate_geometry_targets
     from .brep_geometry_checks import run_brep_checks
 
-    inp = inp or {}
-    dr = design_review(settings, project_id, {"response_detail": "full"})
-    if dr.get("status") != "ok":
-        return dr
-
-    pkg, err = _resolve_package_for_assembly(settings, project_id)
-    if err is not None:
-        return err
-    topo: dict[str, Any] = {}
-    fg: dict[str, Any] = {}
-    members: set[str] = set()
-    step_bytes: bytes | None = None
-    try:
-        with zipfile.ZipFile(pkg, "r") as zf:
-            members = set(zf.namelist())
-            if "geometry/topology_map.json" in members:
-                topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
-            if "graph/feature_graph.json" in members:
-                fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
-            if "geometry/generated.step" in members:
-                step_bytes = zf.read("geometry/generated.step")
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
-
     solids = [e for e in topo.get("entities", []) if isinstance(e, dict) and e.get("type") == "solid"]
     part_count = len(solids)
-
-    if expected_step is not None and step_bytes != expected_step:
-        return {"status": "error", "code": "assembly_changed"}
-
-    brief = load_cad_brief(settings, project_id)
-    brief_targets = (brief or {}).get("validation_targets")
-    if not isinstance(brief_targets, list):
-        brief_targets = []
     explicit_results = None
 
     # Run exact B-Rep interference checks for multi-part models (#296).
@@ -5965,13 +6028,6 @@ def diagnose(
     if part_count >= 2:
         leaf_count = sum(s.get("assembly") is not True for s in solids)
         total_pairs = leaf_count * (leaf_count - 1) // 2
-        max_pairs = "auto"
-        if "max_brep_interference_pairs" in inp:
-            try:
-                max_pairs = max(0, int(inp["max_brep_interference_pairs"]))
-            except (TypeError, ValueError, OverflowError):
-                max_pairs = 10
-
         filtered = unchecked = reused = 0
         if total_pairs and step_bytes is not None:
             try:
@@ -6030,6 +6086,86 @@ def diagnose(
         t["detail"] for t in struct["targets"]
         if t["kind"] == "no_interference" and t["status"] == "fail"
     ]
+
+    snapshot: dict[str, Any] = {}
+    if brep_honesty:
+        snapshot["brep_honesty"] = brep_honesty
+    if brep_pair_coverage:
+        snapshot["brep_pair_coverage"] = brep_pair_coverage
+        if total_pairs:
+            snapshot["interference"] = {
+                "status": "collision" if collisions else "incomplete" if brep_honesty else "no_interference",
+                "complete": not brep_honesty,
+                "collision_count": len(collisions),
+                "examples": collisions[:3],
+            }
+    return snapshot, struct, explicit_results
+
+
+def diagnose(
+    settings: Any, project_id: str, inp: dict[str, Any] | None = None,
+    *, expected_step: bytes | None = None,
+) -> dict[str, Any]:
+    """Read-only diagnostic snapshot + repair verdict for a build (#293, #296).
+
+    Composes the verification signals (design_review = critique + symmetry +
+    fidelity + fix targets; structural geometry checks including exact B-Rep
+    interference; the CAD brief's validation_targets) into ONE snapshot,
+    classifies the build's risk triggers, and returns a ``ready`` /
+    ``needs_repair`` verdict + prioritized repair actions. The repair-loop
+    contract: for a high-risk build, fix every blocking issue and re-diagnose
+    until ``ready`` before presenting. Mutates nothing.
+    """
+    from aieng.converters.geometry_targets import validate_geometry_targets
+
+    inp = inp or {}
+    # Defer the sweep to combine it with the brief's targets and diagnosis budget.
+    dr = design_review(settings, project_id, {"response_detail": "full"}, None)
+    if dr.get("status") != "ok":
+        return dr
+
+    pkg, err = _resolve_package_for_assembly(settings, project_id)
+    if err is not None:
+        return err
+    topo: dict[str, Any] = {}
+    fg: dict[str, Any] = {}
+    members: set[str] = set()
+    step_bytes: bytes | None = None
+    try:
+        with zipfile.ZipFile(pkg, "r") as zf:
+            members = set(zf.namelist())
+            if "geometry/topology_map.json" in members:
+                topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
+            if "graph/feature_graph.json" in members:
+                fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
+            if "geometry/generated.step" in members:
+                step_bytes = zf.read("geometry/generated.step")
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
+
+    solids = [e for e in topo.get("entities", []) if isinstance(e, dict) and e.get("type") == "solid"]
+    part_count = len(solids)
+
+    if expected_step is not None and step_bytes != expected_step:
+        return {"status": "error", "code": "assembly_changed"}
+
+    brief = load_cad_brief(settings, project_id)
+    brief_targets = (brief or {}).get("validation_targets")
+    if not isinstance(brief_targets, list):
+        brief_targets = []
+    max_pairs = "auto"
+    if "max_brep_interference_pairs" in inp:
+        try:
+            max_pairs = max(0, int(inp["max_brep_interference_pairs"]))
+        except (TypeError, ValueError, OverflowError):
+            max_pairs = 10
+
+    evidence, struct, explicit_results = _assembly_checks(
+        project_id, topo, fg, step_bytes, brief_targets, max_pairs, inp,
+    )
+    brep_honesty = evidence.get("brep_honesty")
+    brep_pair_coverage = evidence.get("brep_pair_coverage")
+    collisions = evidence.get("interference", {}).get("examples", [])
 
     tv = None
     brief_results = []
@@ -6157,18 +6293,9 @@ def diagnose(
         "brief_targets": (tv.get("summary") if isinstance(tv, dict) else None),
         "reference_image": has_ref,
     }
-    if brep_honesty:
-        snapshot["brep_honesty"] = brep_honesty
-    if brep_pair_coverage:
-        snapshot["brep_pair_coverage"] = brep_pair_coverage
-        if total_pairs:
-            snapshot["interference"] = {
-                "status": "collision" if collisions else "incomplete" if brep_honesty else "no_interference",
-                "complete": not brep_honesty,
-                "collision_count": len(collisions),
-                "examples": collisions[:3],
-            }
-            snapshot["bbox_advisory"] = dr["summary"].get("spatial_summary") or {}
+    snapshot.update(evidence)
+    if "interference" in evidence:
+        snapshot["bbox_advisory"] = dr["summary"].get("spatial_summary") or {}
 
     return {
         "status": "ok",
@@ -6325,14 +6452,14 @@ def _execute_build123d_code_streaming(
                     pass
 
 
-# ── package write ──────────────────────────────────────────────────────────────
+# â”€â”€ package write â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def _new_package_manifest(pkg_path: Path) -> bytes:
     """The manifest a NEW .aieng package starts with.
 
     Built by the format library rather than hand-rolled here. The hand-rolled
-    version was `{"schema_version": "0.1"}` — which the format's own schema
+    version was `{"schema_version": "0.1"}` â€” which the format's own schema
     rejects twice over: it omits `model_id`, `format_version`, `units` and
     `created_by`, and `schema_version` is not a declared property at all. Every
     package the agent CAD path produced therefore failed `aieng.validate`, and
@@ -6380,8 +6507,8 @@ def _write_cad_artifacts(
     # Stable face identity across rebuilds. Face ids come from enumeration
     # order, and a topology-CHANGING edit (e.g. cutting a hole) re-enumerates:
     # measured on the reference beam, face_002 (the +X load face) came back
-    # denoting the -Y side face. Every downstream binding — CAE mappings,
-    # @face: pointers, assembly interfaces — depends on these ids, so
+    # denoting the -Y side face. Every downstream binding â€” CAE mappings,
+    # @face: pointers, assembly interfaces â€” depends on these ids, so
     # previously-known faces are re-identified against the package's prior
     # topology and keep their ids; only genuinely new faces get new ids.
     # MUTATES topology_map/feature_graph in place ON PURPOSE: the caller's
@@ -6436,7 +6563,7 @@ def _write_cad_artifacts(
     # the viewer's pick/highlight reads a stale, partial face list (e.g. only the
     # parts that existed at the first explicit build). Primitives for the newly
     # added parts then have no matching face and fall back to the nearest stale
-    # face — selecting a face on the wrong part. Rebuilding here keeps the graph
+    # face â€” selecting a face on the wrong part. Rebuilding here keeps the graph
     # consistent with the geometry on every execute/edit/replace/remove. If the
     # rebuild fails, DROP the stale artifacts so the serving path rebuilds them
     # on demand from topology instead of trusting an outdated file.
@@ -6464,7 +6591,7 @@ def _write_cad_artifacts(
         # carries a stub manifest. Upgrade it here rather than only in a
         # migration script: every rewrite is a chance to repair it, so the fix
         # reaches any project still being worked on without anyone running
-        # anything. Additive — declared fields are kept (#513).
+        # anything. Additive â€” declared fields are kept (#513).
         if "manifest.json" not in artifacts:
             upgraded = _upgraded_package_manifest(pkg_path)
             if upgraded is not None:
@@ -6510,7 +6637,7 @@ def _is_placeholder_project_name(name: Any) -> bool:
 def _derive_project_name(named_parts: list[str], limit: int = 3) -> str | None:
     """Derive a human-recognizable name from part labels.
 
-    Groups by the token before the first underscore — parts in an assembly share a
+    Groups by the token before the first underscore â€” parts in an assembly share a
     prefix (``optimus_torso`` / ``bee_torso`` -> "Optimus + Bee"); labels without
     an underscore are used whole. Returns None when nothing usable is present.
     """
@@ -6524,7 +6651,7 @@ def _derive_project_name(named_parts: list[str], limit: int = 3) -> str | None:
             prefixes.append(token)
     # Clean assembly case: a few shared prefixes (optimus_*/bee_* -> "Optimus + Bee").
     # When labels are flat with no shared scheme, prefix-joining is noisy, so fall
-    # back to a plain count — agents should pass an explicit `name` for these.
+    # back to a plain count â€” agents should pass an explicit `name` for these.
     if 1 <= len(prefixes) <= limit:
         return " + ".join(t[:1].upper() + t[1:] for t in prefixes)
     return f"{len(parts)}-part model"
@@ -6557,7 +6684,7 @@ def _publish_preview_to_viewer(
     project's ``web_asset`` at it.
 
     The frontend's primary viewer URL (``projectViewerUrl``) resolves to
-    ``/assets/projects/{id}/{web_asset}`` — so without a populated ``web_asset``
+    ``/assets/projects/{id}/{web_asset}`` â€” so without a populated ``web_asset``
     an agent-built model never appears in the UI viewer even though the package
     holds a valid preview. Mirrors the ``aieng.generate_preview`` publish step so
     every agent build (execute / edit / replace / remove) shows up immediately.
@@ -6578,7 +6705,7 @@ def _publish_preview_to_viewer(
         project["web_asset_format"] = fmt
         # Discoverability: stash the named parts on project metadata and auto-name
         # placeholder projects from their parts, so list_projects / part search are
-        # meaningful. Best-effort — never blocks publishing the preview.
+        # meaningful. Best-effort â€” never blocks publishing the preview.
         try:
             from .project_io import resolve_project_path as _resolve_path
             pkg_path = _resolve_path(settings, project_id, project.get("aieng_file"))
@@ -6837,7 +6964,7 @@ def build_geometry_execution_record(
     errors: list[str] | None = None,
     executed_at: str | None = None,
 ) -> dict[str, Any]:
-    """Build the normalized ``geometry_execution`` record — the backend source of
+    """Build the normalized ``geometry_execution`` record â€” the backend source of
     truth for what geometry was generated, by which runtime/representation, and
     which artifacts exist. Honesty guards: ``executed`` is only true when a real
     geometry artifact is present, and ``geometry_kind`` is forced to ``none`` when
@@ -6959,7 +7086,7 @@ def reconcile_shape_ir_provenance(
     Executing the converter-generated ``source.py`` overwrites topology_map.json /
     feature_graph.json with REAL build123d geometry, but the converter's
     ``objects/object_registry.json`` and ``provenance/conversion_manifest.json``
-    still describe the PROJECTED (pre-execution) entities — leaving dangling ids
+    still describe the PROJECTED (pre-execution) entities â€” leaving dangling ids
     and a manifest that claims geometry is projected-only. This:
 
       1. rebuilds the object registry against the executed entities, and
@@ -7026,7 +7153,7 @@ def reconcile_shape_ir_provenance(
         print(f"[shape_ir] provenance reconcile failed: {exc}", file=sys.stderr)
 
 
-# ── implicit SDF runner (Shape IR representation: implicit_sdf) ──────────────
+# â”€â”€ implicit SDF runner (Shape IR representation: implicit_sdf) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Executes fogleman/sdf source (binds `f`), meshes via marching cubes, exports
 # STL + GLB, and projects a region-level mesh topology. Runs in the backend's
 # interpreter (aieng311, where `sdf` + scikit-image are installed); under any
@@ -7169,7 +7296,7 @@ def _write_mesh_artifacts(
     feature_graph: dict[str, Any],
 ) -> None:
     """Write executed mesh artifacts into the package (no STEP / build123d
-    source.py — mesh backends are mesh-only). Regenerates the brep graph from the
+    source.py â€” mesh backends are mesh-only). Regenerates the brep graph from the
     mesh topology so face pick/highlight still resolves (region-level). Shared by
     the SDF and Manifold runners."""
     artifacts: dict[str, bytes] = {
@@ -7212,7 +7339,7 @@ def _write_mesh_artifacts(
         raise
 
 
-# ── manifold mesh runner (Shape IR representation: manifold_mesh) ────────────
+# â”€â”€ manifold mesh runner (Shape IR representation: manifold_mesh) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Executes manifold3d source (binds `result`), converts the manifold to a
 # trimesh, exports STL + GLB, and projects a region-level mesh topology. Runs in
 # the backend interpreter (aieng311, where `manifold3d` + trimesh are installed).
@@ -7333,7 +7460,7 @@ def _run_mesh_analysis_chain(package_path: Path) -> dict[str, Any]:
     A mesh result only stays referenceable downstream through
     ``graph/mesh_region_graph.json`` and the fit/readiness artifacts built on
     top of it. This must therefore run on EVERY path that lands a mesh in a
-    package — including a GeometryCache HIT, which restores the binary
+    package â€” including a GeometryCache HIT, which restores the binary
     artifacts but used to return before this chain, silently yielding a
     package with no regions. Whether a topology-optimization writeback
     produced a usable result then depended on whether that geometry hash had
@@ -7401,7 +7528,7 @@ def _run_mesh_analysis_chain(package_path: Path) -> dict[str, Any]:
         # graph a mesh result needs to stay referenceable downstream
         # (and every fit/readiness step after it). Swallowing without a
         # record left an optimized mesh with no regions, no counts, and
-        # no reason — invisible to the user and undiagnosable from a
+        # no reason â€” invisible to the user and undiagnosable from a
         # failing test.
         out["mesh_analysis_error"] = f"{type(_mesh_exc).__name__}: {_mesh_exc}"
         LOGGER.warning(
@@ -7433,7 +7560,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
     with zipfile.ZipFile(package_path, "r") as zf:
         payload = json.loads(zf.read("geometry/shape_ir.json").decode("utf-8"))
 
-    # ── GeometryCache integration ───────────────────────────────────────────
+    # â”€â”€ GeometryCache integration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if use_cache:
         try:
             from aieng.cache.geometry_cache import GeometryCache, compute_shape_ir_hash
@@ -7490,7 +7617,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
                 }
                 # A cache hit restores the binary artifacts but NOT the derived
                 # mesh analysis, so the region graph (and every fit/readiness
-                # artifact built on it) has to be rebuilt here too — otherwise a
+                # artifact built on it) has to be rebuilt here too â€” otherwise a
                 # mesh result is referenceable or not depending purely on
                 # whether its geometry hash had been seen before.
                 if geometry_kind == "mesh":
@@ -7516,7 +7643,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
             fg = _topology_to_feature_graph(topo, source_code=source, model_kind=str(payload.get("model_kind") or "auto"))
             _write_cad_artifacts(package_path, step_bytes=step, stl_bytes=stl, topology_map=topo,
                                  feature_graph=fg, generated_code=source, glb_bytes=glb)
-            # ── Write to GeometryCache ──────────────────────────────────────────
+            # â”€â”€ Write to GeometryCache â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             if use_cache:
                 try:
                     from aieng.cache.geometry_cache import CachedGeometry, GeometryCache, compute_shape_ir_hash
@@ -7556,7 +7683,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
             stl, glb, topo = runner(source, timeout=timeout)
             fg = _mesh_feature_graph(topo)
             _write_mesh_artifacts(package_path, stl, glb, topo, fg)
-            # ── Write to GeometryCache ──────────────────────────────────────────
+            # â”€â”€ Write to GeometryCache â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             if use_cache:
                 try:
                     from aieng.cache.geometry_cache import CachedGeometry, GeometryCache, compute_shape_ir_hash
@@ -7616,7 +7743,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
         except Exception:  # noqa: BLE001
             pass
     # Optional Assembly IR v0: if the package carries assembly/assembly_ir.json, refresh its
-    # registry / connection graph / validation / CAE draft. Gated on presence — single-part
+    # registry / connection graph / validation / CAE draft. Gated on presence â€” single-part
     # packages are untouched. Best-effort; never raises, never runs a solver.
     try:
         from aieng.converters.assembly_ir import process_assembly_package
@@ -7638,7 +7765,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
     except Exception:  # noqa: BLE001 - assembly processing is best-effort
         pass
     # Optional design study v0: if the package carries analysis/design_study_problem.json,
-    # validate the problem + any candidate patches (contract + validation ONLY — never applies a
+    # validate the problem + any candidate patches (contract + validation ONLY â€” never applies a
     # patch, never recompiles geometry, never runs CAE). Gated on presence; best-effort.
     try:
         from aieng.converters.design_study import process_design_study_package
@@ -7653,7 +7780,7 @@ def recompile_shape_ir_package(package_path: Path, *, timeout: int = 120, use_ca
 
 def make_candidate_recompiler(baseline_package_path: Path) -> Any:
     """Build a recompiler for design-study candidate execution that compiles a candidate's
-    DERIVED Shape IR in a THROWAWAY copy of the baseline package — the baseline is never touched.
+    DERIVED Shape IR in a THROWAWAY copy of the baseline package â€” the baseline is never touched.
 
     The returned callable matches the contract expected by
     ``design_study_execution.execute_design_study_candidate``:
@@ -7744,7 +7871,7 @@ def make_candidate_recompiler(baseline_package_path: Path) -> Any:
     return _recompiler
 
 
-# ── backend class ─────────────────────────────────────────────────────────────
+# â”€â”€ backend class â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class Build123dBackend:
     def __init__(self, settings: Any) -> None:
@@ -7762,7 +7889,7 @@ class Build123dBackend:
             return False
 
 
-# ── caller-supplied code execution (no LLM) ──────────────────────────────────
+# â”€â”€ caller-supplied code execution (no LLM) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def execute_build123d_code(
     settings: Any,
@@ -7770,7 +7897,7 @@ def execute_build123d_code(
     payload: dict[str, Any],
     on_progress: "Callable[[dict[str, Any]], None] | None" = None,
 ) -> dict[str, Any]:
-    """Execute caller-supplied build123d code — no LLM involved.
+    """Execute caller-supplied build123d code â€” no LLM involved.
 
     This is the entry point an external agent (Claude Code, Codex, Copilot)
     uses to drive CAD modelling without our backend needing an API key: the
@@ -7781,7 +7908,7 @@ def execute_build123d_code(
     Payload:
         code (str, required): the full build123d script. The script must build
             a result object exposing ``export_step`` / ``export_stl`` /
-            ``export_gltf`` — i.e. the same contract the LLM-generated code
+            ``export_gltf`` â€” i.e. the same contract the LLM-generated code
             obeys. The variable bound to the model must be named ``result``.
         write_files (bool, optional): write artifacts to the package (default true).
         timeout (int, optional): subprocess timeout in seconds (default 60).
@@ -7791,7 +7918,7 @@ def execute_build123d_code(
 
     Args:
         on_progress: optional callback invoked with progress dicts as the build
-            runs — used by the live-UI bridge to stream build heartbeats to
+            runs â€” used by the live-UI bridge to stream build heartbeats to
             subscribers. Shapes:
               {"phase": "building", "elapsed_s": int}
               {"phase": "writing"}
@@ -7849,7 +7976,7 @@ def execute_build123d_code(
         return {
             "status": "error",
             "code": "build123d_unavailable",
-            "message": "build123d is not installed in the backend Python — cannot execute CAD code.",
+            "message": "build123d is not installed in the backend Python â€” cannot execute CAD code.",
         }
 
     # Incremental modeling: in "append" mode, run the previously-stored source
@@ -8172,7 +8299,7 @@ def execute_build123d_code(
     # Opt out with {"thumbnail": false}; compact mode keeps it (see _should_render_thumbnail).
     if _should_render_thumbnail(payload, response_detail):
         face_colors = _build_face_colors_from_mesh_meta(mesh_meta)
-        # Resolve the project package via `project.get("aieng_file")` — after a
+        # Resolve the project package via `project.get("aieng_file")` â€” after a
         # write_files run, that pointer is up-to-date; before any build it
         # already points at the package set by cad.set_reference_image.
         ref_aieng_file = project.get("aieng_file")
@@ -8199,7 +8326,7 @@ def execute_build123d_code(
                 pass
 
 
-# ── iterative refinement ──────────────────────────────────────────────────────
+# â”€â”€ iterative refinement â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def call_claude_for_build123d_refinement(
     existing_code: str,
@@ -8276,7 +8403,7 @@ def refine_cad_generation(
         pass
 
     if not existing_code:
-        raise HTTPException(status_code=404, detail="No CAD source code found — generate a model first")
+        raise HTTPException(status_code=404, detail="No CAD source code found â€” generate a model first")
 
     backend = Build123dBackend(settings)
     if not backend.can_generate():
@@ -8522,7 +8649,7 @@ def insert_fasteners(
     return {"status": "ok", "project_id": project_id, **report}
 
 
-# ── Stale mapping marker ──────────────────────────────────────────────────────
+# â”€â”€ Stale mapping marker â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _mark_cae_mapping_stale(pkg_path: Path) -> None:
     """If the package contains a cae_mapping.json, mark it stale atomically.
@@ -8549,7 +8676,7 @@ def _mark_cae_mapping_stale(pkg_path: Path) -> None:
         return
 
     data["stale"] = True
-    data["stale_reason"] = "CAD geometry changed since mapping was created — re-run AI preprocessing"
+    data["stale_reason"] = "CAD geometry changed since mapping was created â€” re-run AI preprocessing"
     from datetime import datetime, timezone
     data["stale_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     if topo_raw is not None:
@@ -8574,13 +8701,13 @@ def _mark_cae_mapping_stale(pkg_path: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
-# ── CAD source readback ──────────────────────────────────────────────────────
+# â”€â”€ CAD source readback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _read_reference_image_bytes(pkg_path: Path | None) -> bytes | None:
     """Read geometry/reference.png from a project package, if present.
 
     Returns the raw PNG bytes for rendering. None when no package, no
-    reference set, or any read error — best-effort, never blocks the build.
+    reference set, or any read error â€” best-effort, never blocks the build.
     """
     if pkg_path is None or not pkg_path.exists():
         return None
@@ -8613,7 +8740,7 @@ def _reference_url_refusal(image_url: str) -> dict[str, Any] | None:
     """Why this URL may not be fetched, or None if it may.
 
     `urlopen` also speaks file:// and ftp://, so without a scheme check the
-    parameter reads any local file the backend can — while its own docstring and
+    parameter reads any local file the backend can â€” while its own docstring and
     error message promise HTTP(S). A contract a tool states and does not enforce
     is worse than no contract, and this one is reached from
     `cad.search_reference_image`, whose URLs come from a web search.
@@ -8621,7 +8748,7 @@ def _reference_url_refusal(image_url: str) -> dict[str, Any] | None:
     The address check is the other half. The response body never reaches the
     caller (it must decode as an image or the call fails), but the *error code*
     does, and `fetch_failed` vs `invalid_image` distinguishes a closed port from
-    an open one — a port-scanning oracle aimed at whatever the backend can
+    an open one â€” a port-scanning oracle aimed at whatever the backend can
     reach. Refusing loopback / private / link-local destinations removes it,
     including the cloud metadata address.
     """
@@ -8651,7 +8778,7 @@ def _blocked_address_refusal(hostname: str) -> dict[str, Any] | None:
     """Refuse a host that resolves anywhere but the public internet.
 
     Honest boundary: this resolves the name and checks the addresses it gets,
-    which does NOT close DNS rebinding — a name may resolve differently between
+    which does NOT close DNS rebinding â€” a name may resolve differently between
     this check and the connection. It removes the straightforward cases (an
     explicit `127.0.0.1`, `169.254.169.254`, an internal hostname) and is not a
     substitute for network policy on a deployment that cares.
@@ -8743,7 +8870,7 @@ def set_reference_image(
             "status": "error",
             "code": "ambiguous_input",
             "message": (
-                "Provide image_url OR image_path, not both — it is not clear "
+                "Provide image_url OR image_path, not both â€” it is not clear "
                 "which one you meant to attach."
             ),
         }
@@ -8760,7 +8887,7 @@ def set_reference_image(
         if image_url:
             import urllib.request
 
-            # Identifying UA — Wikimedia and others reject generic urllib UAs.
+            # Identifying UA â€” Wikimedia and others reject generic urllib UAs.
             req = urllib.request.Request(
                 image_url,
                 headers={
@@ -8925,7 +9052,7 @@ def set_reference_image(
     }
 
 
-# ── reference image search (Wikimedia Commons) ───────────────────────────────
+# â”€â”€ reference image search (Wikimedia Commons) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 _WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
 _REFERENCE_SEARCH_UA = (
@@ -9103,7 +9230,7 @@ def search_reference_image(
     }
 
 
-# ── critique: deterministic engineering audit ────────────────────────────────
+# â”€â”€ critique: deterministic engineering audit â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def critique(
@@ -9170,7 +9297,7 @@ def critique(
     return result
 
 
-# ── design review: critique + structure + concrete fix targets (read-only) ───
+# â”€â”€ design review: critique + structure + concrete fix targets (read-only) â”€â”€â”€
 
 # Extra dimension keywords per critique rule, unioned with the finding's feature
 # name to bind it to a concrete editable parameter. critique itself only knows
@@ -9221,7 +9348,7 @@ def _symmetry_findings(geometry_report: dict[str, Any]) -> list[dict[str, Any]]:
                 "feature": str(part),
                 "feature_id": None,
                 "observation": (
-                    f"{part}: expected mirror partner '{expected}' not found — "
+                    f"{part}: expected mirror partner '{expected}' not found â€” "
                     "left/right symmetry is likely broken."
                 ),
                 "suggested_fix": (
@@ -9238,12 +9365,12 @@ def _symmetry_findings(geometry_report: dict[str, Any]) -> list[dict[str, Any]]:
             residual_txt = f"{residual}mm" if residual is not None else "non-zero"
             observation = (
                 f"{pair_label}: mirror pair is not symmetric across {axis} "
-                f"(alignment residual {residual_txt}) — likely a coordinate typo."
+                f"(alignment residual {residual_txt}) â€” likely a coordinate typo."
             )
             if item.get("status") == "coincident":
                 observation = (
                     f"{pair_label}: both sides occupy the same place "
-                    f"(separation {item.get('mirror_separation_mm')}mm) — the mirror "
+                    f"(separation {item.get('mirror_separation_mm')}mm) â€” the mirror "
                     "offset was never applied."
                 )
             out.append({
@@ -9385,7 +9512,7 @@ def _bind_finding_to_parameter(
     """Resolve the concrete editable parameter a finding points at, or None.
 
     Reuses parameter_binding's token-overlap matcher (and its honesty rules:
-    no index → unverified, no overlap → not found, tie → ambiguous). The slot
+    no index â†’ unverified, no overlap â†’ not found, tie â†’ ambiguous). The slot
     query unions the finding's feature name with rule-specific dimension words.
     """
     from .agent_autopilot.parameter_binding import bind_parameter_slots
@@ -9414,7 +9541,7 @@ def _bind_finding_to_parameter(
     if binding.get("candidates"):
         return {"known": False, "reason": binding.get("reason"), "candidates": binding["candidates"]}
     # No overlap / no index: stay quiet rather than emit a noisy "not found" per
-    # finding — the absence of a target already says "no fast parametric fix".
+    # finding â€” the absence of a target already says "no fast parametric fix".
     return None
 
 
@@ -9422,6 +9549,7 @@ def design_review(
     settings: Any,
     project_id: str,
     payload: dict[str, Any],
+    _pair_limit: int | str | None = "auto",
 ) -> dict[str, Any]:
     """Read-only self-review: critique + structural checks + concrete fix targets.
 
@@ -9430,7 +9558,7 @@ def design_review(
     only fixing what the user explicitly points out. It:
 
       1. runs ``critique`` (manufacturing rules, floating components, ...),
-      2. adds the symmetry checks critique lacks (from ``geometry_report``),
+      2. adds symmetry checks and resolves box warnings with complete STEP evidence,
       3. binds each fixable finding to the concrete ``cad.edit_parameter``
          target the agent would edit (featureId / parameterName / range).
 
@@ -9445,6 +9573,9 @@ def design_review(
     from .project_io import get_project, resolve_project_path
 
     detail = _normalize_response_detail(payload.get("response_detail"))
+    evidence: dict[str, Any] = {}
+    step: bytes | None = None
+    check_assembly = False
 
     crit = critique(settings, project_id, payload)
     if crit.get("status") != "ok":
@@ -9465,12 +9596,18 @@ def design_review(
                 if "geometry/topology_map.json" in names:
                     topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
                     geometry_report = _compute_geometry_report(topo)
+                    check_assembly = _pair_limit is not None and sum(
+                        e.get("type") == "solid" and e.get("assembly") is not True
+                        for e in topo.get("entities", []) if isinstance(e, dict)
+                    ) >= 2
+                    if check_assembly and "geometry/generated.step" in names:
+                        step = zf.read("geometry/generated.step")
                 if "graph/feature_graph.json" in names:
                     from .agent_autopilot.parameter_binding import build_parameter_index
 
                     feature_graph = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
                     # Scope enrichment is a bonus, so its failure must not cost
-                    # the review its graph-based edit targets — an undecodable
+                    # the review its graph-based edit targets â€” an undecodable
                     # source.py would otherwise raise into the outer handler and
                     # leave parameter_index None.
                     try:
@@ -9479,22 +9616,53 @@ def design_review(
                         source_code = None
                     parameter_index = build_parameter_index(feature_graph, source_code)
     except Exception:
-        # Critique already succeeded; degrade to critique-only findings rather
-        # than fail the whole review on a structural-signal read error.
-        geometry_report = {}
+        # Preserve any structural signals already loaded.
+        pass
+
+    if check_assembly and _pair_limit is not None:
+        try:
+            evidence, _, _ = _assembly_checks(project_id, topo, feature_graph or {}, step, [], _pair_limit, {})
+            # A concurrent rebuild must not let old STEP results clear warnings.
+            if step is not None:
+                project = get_project(settings, project_id)
+                current_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
+                with zipfile.ZipFile(current_path) as current:
+                    if (current.read("geometry/generated.step") != step
+                            or json.loads(current.read("geometry/topology_map.json")) != topo):
+                        evidence = {
+                            "interference": {"status": "incomplete", "complete": False},
+                            "brep_honesty": "Assembly changed during review; re-run cad.design_review.",
+                        }
+        except Exception as exc:
+            evidence = {
+                "interference": {"status": "incomplete", "complete": False},
+                "brep_honesty": f"STEP checks unavailable: {type(exc).__name__}",
+            }
 
     standard_fastener_plan = _standard_fastener_plan_from_feature_graph(feature_graph)
 
-    findings = (
-        list(crit.get("findings") or [])
-        + _symmetry_findings(geometry_report)
-        + _spatial_findings(geometry_report)
-    )
+    findings = list(crit.get("findings") or []) + _symmetry_findings(geometry_report)
+    interference = evidence.get("interference", {})
+    if not interference.get("complete"):
+        findings.extend(_spatial_findings(geometry_report))
+    for i, observation in enumerate(interference.get("examples", [])):
+        findings.append({
+            "id": f"collision_{i:03d}",
+            "severity": "high",
+            "category": "structure",
+            "rule": "brep_interference",
+            "feature": observation,
+            "feature_id": None,
+            "observation": observation,
+            "suggested_fix": "Reposition parts or subtract overlapping material; re-run cad.diagnose.",
+        })
 
     # Bind fix targets and build the prioritized, actionable subset.
     severity_rank = {"high": 0, "medium": 1, "low": 2}
     actions: list[dict[str, Any]] = []
     for finding in findings:
+        if finding.get("rule") in {"bbox_interference", "contained_part", "brep_interference"}:
+            continue  # Pair labels do not identify a safe edit parameter.
         target = _bind_finding_to_parameter(
             finding, parameter_index, features=(feature_graph or {}).get("features"),
             topology=topo, source=source_code,
@@ -9525,10 +9693,11 @@ def design_review(
         f["feature"] for f in findings if f.get("rule") == "broken_symmetry"
     ]
     spatial_issues = [
-        f["feature"] for f in findings if f.get("rule") in {"bbox_interference", "contained_part"}
+        f["feature"] for f in findings
+        if f.get("rule") in {"bbox_interference", "contained_part", "brep_interference"}
     ]
 
-    # Modeling fidelity is a separate axis (crude vs designed) — kept out of the
+    # Modeling fidelity is a separate axis (crude vs designed) â€” kept out of the
     # DfM verdict, but surfaced so the agent self-corrects crude output too.
     fidelity = crit.get("fidelity") or {}
     fidelity_level = fidelity.get("level")
@@ -9541,9 +9710,11 @@ def design_review(
             "Issues without a parameter target need a geometry edit "
             "(cad.execute_build123d / replace_part)."
         )
+    elif evidence.get("brep_honesty"):
+        recommendation = "Run cad.diagnose to resolve incomplete STEP checks before editing."
     elif findings:
         recommendation = (
-            "No finding maps to a single editable parameter — address them with a "
+            "No finding maps to a single editable parameter â€” address them with a "
             "geometry edit (cad.execute_build123d / cad.replace_part) and re-review."
         )
     elif verdict == "skipped":
@@ -9551,12 +9722,17 @@ def design_review(
     else:
         recommendation = "No issues found by the manufacturability/structural review."
 
+    if interference.get("collision_count"):
+        recommendation += " Exact B-Rep interference detected; inspect the reported pairs."
+    if evidence.get("brep_honesty"):
+        recommendation += " Interference checks incomplete; bounding boxes alone do not justify edits."
+
     if fidelity_level in ("crude", "basic"):
         fixes = "; ".join(f.get("suggested_fix", "") for f in fidelity_findings if f.get("suggested_fix"))
         recommendation += (
             f" Modeling fidelity is '{fidelity_level}' (score {fidelity.get('score')}/100): the model "
             "is structurally valid but reads as primitive/unfinished. Improve it with a geometry edit "
-            f"(cad.execute_build123d / cad.replace_part) — {fixes}"
+            f"(cad.execute_build123d / cad.replace_part) â€” {fixes}"
         )
     elif fidelity_level == "designed":
         recommendation += f" Modeling fidelity is 'designed' (score {fidelity.get('score')}/100)."
@@ -9581,6 +9757,7 @@ def design_review(
             "floating_parts": floating_parts,
             "broken_symmetry": broken_symmetry,
             "spatial_issues": spatial_issues,
+            **evidence,
             "spatial_summary": spatial_summary,
             "modeling_fidelity": {"level": fidelity_level, "score": fidelity.get("score")},
             "standard_fastener_matches": fastener_matches,
@@ -9596,7 +9773,7 @@ def design_review(
         "fidelity": fidelity,
         "recommendation": recommendation,
         "message": (
-            "Read-only review — nothing was changed. Apply any fix through the "
+            "Read-only review â€” nothing was changed. Apply any fix through the "
             "modeling-plan-approved cad.edit_parameter (parameter targets) or "
             "cad.execute_build123d / cad.replace_part path."
         ),
@@ -9655,7 +9832,7 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
     }
 
 
-# ── CAD preview (serve STL from package) ─────────────────────────────────────
+# â”€â”€ CAD preview (serve STL from package) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def serve_cad_preview(settings: Any, project_id: str) -> tuple[bytes, str]:
     """Extract the best available CAD preview from the .aieng package.
@@ -9681,10 +9858,10 @@ def serve_cad_preview(settings: Any, project_id: str) -> tuple[bytes, str]:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
-    raise HTTPException(status_code=404, detail="No CAD preview in package — generate a model first")
+    raise HTTPException(status_code=404, detail="No CAD preview in package â€” generate a model first")
 
 
-# ── parametric edit: fast text replacement in source.py ────────────────────────
+# â”€â”€ parametric edit: fast text replacement in source.py â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _constant_is_shared_in_source(pkg_path: Any, constant_name: str) -> bool:
     """Does this constant dimension more than one NAMED part in the live source?
@@ -9796,7 +9973,7 @@ def _compute_parameter_edit_preview(
         return {
             "status": "error",
             "code": "build123d_unavailable",
-            "message": "build123d is not installed — cannot re-execute CAD code.",
+            "message": "build123d is not installed â€” cannot re-execute CAD code.",
         }
 
     try:
@@ -9823,7 +10000,7 @@ def _compute_parameter_edit_preview(
             "status": "error",
             "code": "execution_failed",
             "message": (
-                f"Parameter edit caused build failure — the value {new_value} may be "
+                f"Parameter edit caused build failure â€” the value {new_value} may be "
                 f"geometrically invalid for this feature. Error: {exc}"
             ),
             "previous_value": previous_value,
@@ -9842,7 +10019,7 @@ def _compute_parameter_edit_preview(
         expected_parts = {edited_feature["name"]}
     else:
         expected_parts = None
-    regression_diff = _diff_topology(before_topo, topo, expected_parts=expected_parts)
+    regression_diff = _diff_topology(before_topo, topo, expected_parts=expected_parts, parameter_edit=True)
     critique_diff = _diff_critique(before_topo, before_fg, topo, feature_graph)
 
     referenced_face_ids = (
@@ -9917,7 +10094,7 @@ def preview_build123d_parameter_edit(
         return {
             "status": "error",
             "code": "package_not_found",
-            "message": ".aieng package not found — generate a model first",
+            "message": ".aieng package not found â€” generate a model first",
         }
 
     try:
@@ -9983,7 +10160,7 @@ def edit_build123d_parameter(
         8. Return a thumbnail so the caller can visually verify the change.
 
     This is deterministic and fast (sub-second to a few seconds) because it
-    bypasses the LLM entirely — only a text substitution + rebuild.
+    bypasses the LLM entirely â€” only a text substitution + rebuild.
     """
     from .project_io import (
         _validate_cad_parameter_edit_contract,
@@ -10005,7 +10182,7 @@ def edit_build123d_parameter(
         return {
             "status": "error",
             "code": "package_not_found",
-            "message": ".aieng package not found — generate a model first",
+            "message": ".aieng package not found â€” generate a model first",
         }
 
     # 2. Validate contract (reads feature_graph.json, checks min/max bounds)
@@ -10097,11 +10274,11 @@ def edit_build123d_parameter(
     elif _constant_is_shared_in_source(pkg_path, cad_parameter_name):
         # The two checks above read the STORED feature graph, which can predate
         # the binder that wrote it. Measured on a bracket built before the
-        # constant→part fix of 2026-08-11: PLATE_THICKNESS dimensions the plate
+        # constantâ†’part fix of 2026-08-11: PLATE_THICKNESS dimensions the plate
         # AND positions the rib, yet the graph still attached it to `rib_main` as
-        # a named_part — so this gate saw "local", asked for no confirmation, and
+        # a named_part â€” so this gate saw "local", asked for no confirmation, and
         # editing "the rib's thickness" resized the plate. regression_diff still
-        # reported `collateral_change`, but afterwards. Constant→part binding is
+        # reported `collateral_change`, but afterwards. Constantâ†’part binding is
         # pure text analysis, so the live answer is available right here.
         scope_risk = {
             "scope": "global",
@@ -10351,14 +10528,14 @@ def _append_parametric_edit_audit_log(
             tmp_path.unlink()
 
 
-# ── part-level edits: remove / replace a named part (F2) ──────────────────────
+# â”€â”€ part-level edits: remove / replace a named part (F2) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # append-mode can only ADD geometry; to refine a character/product the agent
 # also needs to drop or swap a single part by label without resubmitting the
 # whole script. Both operations transform source.py so it stays self-consistent
 # (the stored script still rebuilds the current model), then re-execute + diff.
 
 # Snippet appended after the prior source to drop the named child(ren). Robust to
-# a single-body result (no children) — it treats the whole result as one part.
+# a single-body result (no children) â€” it treats the whole result as one part.
 _REMOVE_PART_SNIPPET = """
 
 # --- aieng remove_part: drop '{label}' ---
@@ -10554,13 +10731,13 @@ def _read_source_and_state(
         return {"status": "error", "code": "project_not_found", "message": f"{exc}"}
     pkg_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     if pkg_path is None or not pkg_path.exists():
-        return {"status": "error", "code": "package_not_found", "message": ".aieng package not found — build a model first"}
+        return {"status": "error", "code": "package_not_found", "message": ".aieng package not found â€” build a model first"}
     try:
         with zipfile.ZipFile(pkg_path, "r") as zf:
             names = zf.namelist()
             source = stored_source(zf)
             if source is None:
-                return {"status": "error", "code": "no_source", "message": "No geometry/source.py — generate a model first"}
+                return {"status": "error", "code": "no_source", "message": "No geometry/source.py â€” generate a model first"}
             ref_bytes = zf.read("geometry/reference.png") if "geometry/reference.png" in names else None
             before_topo = (
                 json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
