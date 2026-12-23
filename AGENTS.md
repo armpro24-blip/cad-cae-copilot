@@ -88,12 +88,13 @@ are in `cad-reference`, helpers in `cad-helpers`, design/engineering modes in
 `cad-modes`.
 Refusals return a `code` and a message that say what to do next — follow them.
 
-**Approval.** Before the first CAD mutation of a new request, show a short
+**Approval.** Before a new request's first CAD mutation, show a
 modeling plan (parts, key dimensions, assumptions) through your native question
 tool (Claude Code `AskUserQuestion`, Codex `request_user_input`) with Approve /
 Revise / Cancel; without one, call `cad.confirm_modeling_plan`. A printed "please
-confirm" is not a confirmation. After approval, iterate within the plan without
-asking again; ask again only if the goal or scope changes materially.
+confirm" is not a confirmation. After approval, iterate within it; ask
+again only if the goal or scope changes.
+If several like features fit and none is selected, ask which.
 `cad.restore_snapshot`, `aieng.apply_shape_ir_patch`, `aieng.delete_project` and
 `cae.run_solver` are approved individually.
 
@@ -127,7 +128,7 @@ asking again; ask again only if the goal or scope changes materially.
 **Editing.**
 - Pure dimension change: `cad.edit_parameter {featureId, parameterName,
   newValue}`. Your own part label and constant work (`featureId: "beam",
-  parameterName: "THICKNESS"`) when they are unambiguous; otherwise
+  parameterName: "THICKNESS"`) when unambiguous; otherwise
   `cad.list_editable_parameters` lists the ids. A parameter with
   `scope: "global"` moves several parts.
 - Read `regression_diff.verdict`: `clean`; `collateral_change` (parts you did
