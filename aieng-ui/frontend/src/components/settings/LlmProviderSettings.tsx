@@ -98,11 +98,11 @@ export function LlmProviderSettings({
     <section className="drawer-section">
       <div className="drawer-section-heading">
         <div>
-          <h3>LLM Provider</h3>
-          <p>Agent plans, workflows, and benchmarks share this model configuration.</p>
+          <h3>LLM Provider (optional)</h3>
+          <p>Your connected agent does not need this. It is for the workbench's own AI features.</p>
         </div>
         <div className={`llm-readiness-pill ${llmReady ? "ready" : "degraded"}`}>
-          {llmReady ? "Configured" : "Needs config"}
+          {llmReady ? "Configured" : "Not set"}
         </div>
       </div>
 

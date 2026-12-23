@@ -475,6 +475,7 @@ def _selection_groups(faces: list[dict[str, Any]], feature_graph: dict[str, Any]
             "kind": "group",
             "pointer": f"@group:{gid}",
             "label": str(feat.get("name") or ftype),
+            "feature_type": ftype,
             "role": _feature_type_to_role(ftype),
             "members": face_ids,
             "source": "feature_graph",

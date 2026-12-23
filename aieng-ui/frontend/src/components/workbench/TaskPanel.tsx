@@ -5,6 +5,7 @@ import { agentTaskText, CHANGE_SCOPES, type ChangeScope } from "../../app/agentT
 import { partNodes } from "../../app/modelTree";
 import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
 import type { EditableParameter, ProjectRecord } from "../../types";
+import { ConnectAgentLink } from "../ConnectAgentLink";
 import { EditableParametersPanel } from "../EditableParametersPanel";
 import { ParametricEditProposalPanel } from "../ParametricEditProposalPanel";
 
@@ -18,6 +19,8 @@ type TaskPanelProps = {
   brep: BrepGraphSnapshot | null;
   parameters: EditableParameter[];
   hasSetup: boolean;
+  /** A mesh-and-solve run is waiting for approval or working. */
+  solvePending: boolean;
   onGeometryEdited(): void;
   /** Ask for a mesh-and-solve run; it still waits for approval. */
   onRequestSolve(): void;
@@ -28,7 +31,7 @@ const SETUP_GOAL =
 
 /** State a goal about the selected objects and hand it to the connected agent. */
 export function TaskPanel({
-  project, goal, onGoal, selection, onSelect, loadCase, brep, parameters, hasSetup, onGeometryEdited, onRequestSolve,
+  project, goal, onGoal, selection, onSelect, loadCase, brep, parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
 }: TaskPanelProps) {
   const [scope, setScope] = useState<ChangeScope>("adjacent");
   const [keepSetup, setKeepSetup] = useState(true);
@@ -118,7 +121,10 @@ export function TaskPanel({
           </div>
         )}
         {!copyState && (
-          <p className="wb-hint">The workbench cannot start an agent. Paste the task into Claude Code, Codex or another agent connected to it.</p>
+          <p className="wb-hint">
+            <span>The workbench cannot start an agent. Paste the task into Claude Code, Codex or another agent connected to it.</span>{" "}
+            <ConnectAgentLink />
+          </p>
         )}
         {goal.trim() && (
           <details className="wb-more">
@@ -141,12 +147,12 @@ export function TaskPanel({
           />
         )}
         {hasSetup ? (
-          <button type="button" className="wb-button" onClick={onRequestSolve}>
+          <button type="button" className="wb-button" disabled={solvePending} onClick={onRequestSolve}>
             <Play aria-hidden />
             <span>Mesh and solve…</span>
           </button>
         ) : (
-          <p className="wb-hint">Solving needs a material, a support and a load first.</p>
+          <p className="wb-hint">Solving needs a material, a support and a load first. Your agent sets them from a plain sentence.</p>
         )}
       </section>
     </>

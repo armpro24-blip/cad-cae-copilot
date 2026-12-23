@@ -409,7 +409,8 @@ export function buildProjectTimeline(runs: RuntimeRun[], activityEvents: AgentAc
         || (typeof result.error === "string" && error.message.includes(result.error))
       ));
       const fallbackError = asString(result.error);
-      if (result.output !== undefined && output === null) warningCount += 1;
+      // A run that is waiting or still working has no output yet; that is not a bad one.
+      if (result.output != null && output === null) warningCount += 1;
       const artifacts = [
         ...collectArtifacts(output),
         ...collectArtifacts(receipt),

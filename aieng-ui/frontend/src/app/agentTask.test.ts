@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import type { BrepGraphSnapshot } from "../appTypes";
 import type { FieldRegionsDocument, ProjectSummary } from "../types";
+import { parseBrepGraphSnapshot } from "../appUtils";
 import { agentTaskText } from "./agentTask";
 import { hotspotItems, partNodes, setupFromSummary, setupItems } from "./modelTree";
 
@@ -25,6 +26,14 @@ it("names a solid only when a group holds exactly its faces", () => {
     ["base_plate", "@group:feat_1", ["f1", "f2"]],
     ["body_2", "body_2", ["f3"]],
   ]);
+});
+
+it("does not name a solid after a guess that it is hollow", () => {
+  const guessed = parseBrepGraphSnapshot({
+    entities: { faces: [{ id: "f1", body_id: "body_1" }] },
+    selection_groups: [{ id: "h", label: "Hollow body body_1", feature_type: "hollow_body", members: ["f1"], source: "feature_graph" }],
+  });
+  expect(partNodes(guessed)[0].item).toMatchObject({ label: "body_1", pointer: "body_1" });
 });
 
 it("places setup_static loads on their faces and marks a face that no longer exists", () => {
