@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import * as THREE from "three";
 
+import { useLanguage } from "../../../i18n";
 import type { CaeSetupOverlayResponse } from "../../../types";
 import type { BrepGraphSnapshot } from "../../../appTypes";
 import { type DisplayTransform } from "../coordinateFrames";
@@ -22,6 +23,7 @@ export function useCaeSetupOverlay(
   displayTransformRef: React.MutableRefObject<DisplayTransform>,
   objectReadyKey: number,
 ) {
+  const language = useLanguage(); // The callouts hold words.
   useEffect(() => {
     const group = caeSetupGroupRef.current;
     if (!group) return;
@@ -49,6 +51,7 @@ export function useCaeSetupOverlay(
     showCaeSetup,
     caeSetupOverlay,
     objectReadyKey,
+    language,
     caeSetupGroupRef,
     faceMeshesRef,
     objectRef,

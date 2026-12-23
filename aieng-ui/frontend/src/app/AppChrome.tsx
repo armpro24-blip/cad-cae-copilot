@@ -6,7 +6,6 @@ import { NoticeCenter } from "../components/common";
 import { OnboardingGuide } from "../components/OnboardingGuide";
 import { PendingApprovals } from "../components/PendingApprovals";
 import { PointerProvider } from "../components/PointerText";
-import { GlobalSettingsDrawer } from "../components/settings/GlobalSettingsDrawer";
 import { RuntimeSettingsDrawer } from "../components/settings/RuntimeSettingsDrawer";
 import { ViewerPane } from "../components/ViewerPane";
 import { ChangeNote } from "../components/workbench/ChangeNote";
@@ -309,7 +308,6 @@ export function AppChrome({ app }: AppChromeProps) {
         onLocalAgentChange={(key, value) => app.setLocalAgentConfig((prev) => ({ ...prev, [key]: value }))}
         onProbeLocalAgents={() => undefined}
       />
-      <GlobalSettingsDrawer open={app.globalSettingsOpen} onClose={() => app.setGlobalSettingsOpen(false)} />
     </PointerProvider>
   );
 }

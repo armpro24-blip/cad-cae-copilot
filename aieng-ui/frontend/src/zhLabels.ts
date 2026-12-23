@@ -749,10 +749,7 @@ export const zhLabels: Record<string, string> = {
   "Limitations": "限制",
   "Dismiss notification": "关闭通知",
   "Delete": "删除",
-  "Global Settings": "全局设置",
-  "Workbench preferences and interface display.": "工作台偏好与界面显示。",
   "Interface": "界面",
-  "Choose the display language for the workbench.": "选择工作台的显示语言。",
   "Current:": "当前：",
   "Configuration usable": "配置可用",
   "Configuration not usable": "配置不可用",
@@ -974,4 +971,5 @@ export const zhLabels: Record<string, string> = {
   "{}: denied": "{~}：已拒绝",
   "{}: cancelled": "{~}：已取消",
   "{}: error": "{~}：出错",
+  "Chinese (Simplified)": "简体中文",
 };

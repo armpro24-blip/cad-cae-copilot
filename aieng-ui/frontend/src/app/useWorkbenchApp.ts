@@ -62,8 +62,6 @@ export function useWorkbenchApp() {
   const {
     settingsOpen,
     setSettingsOpen,
-    globalSettingsOpen,
-    setGlobalSettingsOpen,
     sidebarCollapsed,
     setSidebarCollapsed,
   } = useSettingsUI();
@@ -603,8 +601,6 @@ export function useWorkbenchApp() {
     restoreRuntimeDefaults,
     localAgentConfig,
     setLocalAgentConfig,
-    globalSettingsOpen,
-    setGlobalSettingsOpen,
     optimizationStudy,
     editComparison,
     optimizationConvergence,

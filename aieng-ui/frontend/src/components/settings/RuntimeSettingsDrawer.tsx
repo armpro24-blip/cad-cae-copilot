@@ -1,6 +1,7 @@
 import type { Notice } from "../../appTypes";
 import type { LLMConfig, LocalAgentCapability, LocalAgentConfig, RuntimeConfig, RuntimeConfigSnapshot } from "../../types";
 import { ActionIcon } from "../common";
+import { LanguageSetting } from "./LanguageSetting";
 import { LlmProviderSettings } from "./LlmProviderSettings";
 
 type RuntimeSettingsDrawerProps = {
@@ -244,6 +245,8 @@ export function RuntimeSettingsDrawer({
         </div>
 
         <div className="drawer-body">
+          <LanguageSetting />
+
           <LlmProviderSettings
             llmConfig={llmConfig}
             llmReady={llmReady}

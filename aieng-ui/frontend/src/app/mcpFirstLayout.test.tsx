@@ -43,9 +43,6 @@ vi.mock("../components/BOMPanel", () => ({
 vi.mock("../components/OptimizationPanel", () => ({
   OptimizationPanel: () => null,
 }));
-vi.mock("../components/settings/GlobalSettingsDrawer", () => ({
-  GlobalSettingsDrawer: () => null,
-}));
 vi.mock("../components/settings/RuntimeSettingsDrawer", () => ({
   RuntimeSettingsDrawer: () => null,
 }));
@@ -105,8 +102,6 @@ function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]
     restoreRuntimeDefaults: vi.fn(),
     localAgentConfig: {},
     setLocalAgentConfig: vi.fn(),
-    globalSettingsOpen: false,
-    setGlobalSettingsOpen: vi.fn(),
     optimizationStudy: null,
     optimizationConvergence: null,
     ...overrides,

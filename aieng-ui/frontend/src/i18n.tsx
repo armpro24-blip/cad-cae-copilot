@@ -574,7 +574,7 @@ type I18nContextValue = {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguageState] = useState<Language>(getInitialLanguage);
+  const [language, setLanguageState] = useState<Language>(() => (activeLanguage = getInitialLanguage()));
 
   const setLanguage = useCallback((nextLanguage: Language) => {
     activeLanguage = nextLanguage;
@@ -645,6 +645,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       {children}
     </I18nContext.Provider>
   );
+}
+
+/** The interface language, for drawing outside the DOM; English where there is no provider. */
+export function useLanguage(): Language {
+  return useContext(I18nContext)?.language ?? "en";
 }
 
 export function useI18n() {
