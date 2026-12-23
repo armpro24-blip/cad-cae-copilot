@@ -67,10 +67,13 @@ def _bores(faces: dict[str, Any]) -> dict[tuple, dict[str, Any]]:
                 and face.get("cylinder_facing") == "inward"
                 and face.get("sweep_radians", 0) >= math.tau - 1e-6
                 and 0 < face.get("radius", 0) < math.inf
-                and len(face.get("center", [])) == len(face.get("axis", [])) == 3):
+                and len(face.get("bounding_box", [])) == 6 and len(face.get("axis", [])) == 3):
+            # An imported STEP records no face center, and its box differs by 1e-7.
+            box = face["bounding_box"]
+            center = tuple(round((lo + hi) / 2, 4) for lo, hi in zip(box, box[3:]))
             # A recut bore can point its axis the other way.
-            axis = tuple(face["axis"])
-            sites[tuple(face["center"]), max(axis, tuple(-v for v in axis))].append(face)
+            axis = tuple(round(v, 5) for v in face["axis"])
+            sites[center, max(axis, tuple(-v for v in axis))].append(face)
     return {site: group[0] for site, group in sites.items() if len(group) == 1}
 
 
@@ -81,6 +84,13 @@ def _changes(
     facts, changed, removed = [], set(), 0
     if not old or not new:
         return facts, [], removed
+    if len(old) == len(new) == 1 and old.keys() != new.keys():
+        # Naming an imported part (or undoing that) doesn't replace it.
+        (was, before_part), (now, after_part) = *old.items(), *new.items()
+        unnamed = not (before_part[0].get("name") and after_part[0].get("name"))
+        kept = {_exact_key(f) for f in before_part[1].values()} & {_exact_key(f) for f in after_part[1].values()}
+        if unnamed and kept - {None}:
+            old = {now: before_part}
     for part in sorted(old.keys() | new.keys()):
         old_solid, a = old.get(part, ({}, {}))
         new_solid, b = new.get(part, ({}, {}))

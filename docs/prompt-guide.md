@@ -260,6 +260,52 @@ result as a layout and load-path check, not as a qualified analysis.
 
 ---
 
+## A full specification to copy
+
+When every dimension is fixed, write it all down. The agent builds to it and adds nothing.
+
+<details>
+<summary>Motor mounting fixture</summary>
+
+```text
+Create a fully specified industrial motor mounting fixture using millimeters.
+
+Coordinate system:
+- X is the fixture width, Y is the fixture depth, and Z is vertical.
+- Center the complete fixture on X=0.
+- Place the bottom face of the base plate at Z=0.
+
+Base plate:
+- Create a 180 × 140 × 14 mm base plate.
+- Add four Ø11 mm vertical through-holes at X=±70 mm and Y=±50 mm.
+- Add an Ø18 mm, 5 mm deep counterbore to the top of every mounting hole.
+- Add a 3 mm fillet to the four outside vertical corners.
+
+Motor support:
+- Add a centered rear vertical support plate, 130 mm wide, 14 mm thick,
+  and 120 mm tall above the base.
+- Add a Ø72 mm horizontal locating bore through the plate along Y.
+- Position its center at X=0 and Z=78 mm.
+- Add four Ø8.5 mm horizontal mounting holes on a Ø100 mm bolt circle.
+
+Reinforcement and rails:
+- Add two mirrored 12 mm thick triangular gussets extending 45 mm forward
+  and rising 65 mm above the base.
+- Add two separate 110 × 12 × 8 mm guide rails centered at X=±38 mm, Y=-12 mm.
+- Add one centered 70 × 6 mm longitudinal slot to each rail.
+
+Modeling requirements:
+- Create named parts "fixture_body", "guide_rail_left", and "guide_rail_right".
+- Color the fixture body dark blue-gray and both guide rails orange.
+- Declare all major dimensions as editable UPPER_SNAKE_CASE constants.
+- Preserve exact left/right symmetry.
+- Verify overall dimensions, named parts, and stable topology pointers.
+- Run the deterministic engineering critique after modeling.
+- Do not add a motor, fasteners, logos, decorative features, or unspecified geometry.
+```
+
+</details>
+
 ## What the agent will always do
 
 - **Ask before it changes geometry** (once per modeling plan, not per step) and

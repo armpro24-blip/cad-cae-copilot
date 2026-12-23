@@ -246,3 +246,59 @@ def test_mcp_block_and_restore_approval(tmp_path, monkeypatch):
     assert not info["cad.undo"]["requires_approval"] and not info["cad.undo"]["read_only"]
     result = asyncio.run(server.call_tool("cad_undo", {"project_id": "p1", "expected_revision_id": "0"}))
     assert "approval_blocked" in getattr(result, "content", result)[0].text
+
+
+def test_imported_step_is_edited_from_the_package(tmp_path):
+    b3d = pytest.importorskip("build123d")
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    pid = _make_project(settings, "Imported")
+    step = tmp_path / "vendor.step"
+    holes = [b3d.Pos(x, 0, 0) * b3d.Cylinder(3, 10) for x in (-30, 30)]
+    b3d.export_step(b3d.Box(100, 40, 10) - holes, str(step))
+    assert runtime.invoke_tool("aieng.convert", {"project_id": pid, "source_path": str(step)})["status"] != "error"
+    step.unlink()
+    package = require_project_package(settings, pid)
+
+    def diameters():
+        with zipfile.ZipFile(package) as archive:
+            topology = json.loads(archive.read("geometry/topology_map.json"))
+        return sorted(round(2 * e["radius"], 3) for e in topology["entities"] if e.get("surface_type") == "cylinder")
+
+    def build(code):
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            "project_id": pid, "mode": "append", "code": code, "thumbnail": False,
+        })
+        assert out["status"] == "ok", out
+        return out
+
+    def step_history(action, expected):
+        with zipfile.ZipFile(package) as archive:
+            revision = json.loads(archive.read("state/revalidation_status.json"))["current_geometry_revision"]
+        out = client.post(f"/api/projects/{pid}/undo", json={"expected_revision_id": str(revision), "redo": action == "redo"})
+        assert out.status_code == 200, out.text
+        assert diameters() == expected
+
+    assert diameters() == [6, 6]
+    assert runtime.invoke_tool("cad.get_source", {"project_id": pid})["has_base"] is True
+
+    build("HOLE_DIAMETER = 8.0\nresult = previous_result - Pos(30, 0, 0) * Cylinder(HOLE_DIAMETER / 2, 10)\n"
+          "result.label = 'bracket'\n")
+    assert diameters() == [6, 8]
+    facts = client.get(f"/api/projects/{pid}/edit-diff").json()["facts"]
+    assert [(f["kind"], f["count"], f["before"], f["after"]) for f in facts] == [("diameter", 1, 6.0, 8.0)]
+    step_history("undo", [6, 6])
+    step_history("redo", [6, 8])
+
+    contract = runtime.invoke_tool("cad.list_editable_parameters", {"project_id": pid})["parameters"][0]
+    edited = runtime.invoke_tool("cad.edit_parameter", {
+        "project_id": pid, "featureId": contract["featureId"], "parameterName": contract["parameterName"],
+        "newValue": 9.0, "confirmScopeRisk": True, "thumbnail": False,
+    })
+    assert edited["status"] == "ok", edited
+    assert diameters() == [6, 9]
+
+    step_history("undo", [6, 8])
+    # The restored edit still has the import it builds on.
+    build("result = previous_result - Pos(-30, 0, 0) * Cylinder(5, 10)\n")
+    assert diameters() == [8, 10]

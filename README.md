@@ -1,607 +1,191 @@
-<!-- SEO Keywords: AI CAD, AI CAE, AI CAX, Text-to-CAD, Text-to-CAE, Text-to-CAX, Generative CAD, AI Engineering Workbench, MCP CAD, build123d, OpenCASCADE, CalculiX -->
-
 <div align="center">
 
 # CAD/CAE Copilot
 
 ### Say what you need. Your agent does the CAD and the simulation.
 
-**[See it work in your browser](https://armpro24-blip.github.io/cad-cae-copilot/)** · No installation or sign-in
-
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
-  <img src="docs/assets/gripper/carrier.gif" width="100%" alt="The four-cup gripper drops from 698 g to 399 g. Under an uneven 600 N load, peak displacement on the finer mesh is 0.0843 mm against a 0.10 mm limit."/>
+  <img src="docs/assets/images/say-it.gif" width="100%" alt="Five sentences build an L-bracket: make it, thicken the base, open the holes, add a rib, bolt it down and pull with 800 N. A sixth asks for a check. The top moves 0.101 mm, the agent thickens the wall, and the second check gives 0.068 mm against a 0.08 mm limit."/>
 </a>
 
-[Download the solved project](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng) · [Check the simulation results](scripts/bench/agent_ab/step_handover/robot_plate/README.md)
-
-[Quick start](#quick-start) · [Install](INSTALL.md) · [Connect an agent](aieng-ui/backend/MCP_SETUP.md) · [中文](README.zh.md)
+**[See it in your browser](https://armpro24-blip.github.io/cad-cae-copilot/)** · [Quick start](#quick-start) · [What to say](docs/prompt-guide.md) · [中文](README.zh.md)
 
 </div>
 
-## Why keep this design?
+You describe the part, the load or the change in plain words. Claude Code, Codex, Cursor, Copilot or another MCP agent does the modeling with [build123d](https://github.com/gumyr/build123d) and the simulation with [CalculiX](http://www.calculix.de/). You get real STEP files and solver results. Everything runs on your computer, and your agent's provider sees what the agent reads.
 
-> Two cups carry 200 N each. The other two carry 100 N each. Can you remove 40% of the mass without thinning the five mounting rings or exceeding 0.10 mm of displacement?
-
-| Design decision | Evidence |
-| :--- | :--- |
-| Keep material between each cup and the hub | Two crossed arms weigh **399.3 g**, **42.8% less** than the drilled blank. All five rings retain the full 12 mm thickness. |
-| Check the heavier side before accepting the cut | CalculiX predicts **0.0841 mm** peak displacement. A finer mesh gives **0.0843 mm**, still below the limit. |
-| Keep the profile for machining review | A 6 mm cutter could reach all 3,044 sampled points. The screen does not check fixtures, holders or actual toolpaths. |
-
-Connect Codex, Claude Code, Cursor or Copilot over MCP. Your client provides the model.
-
-<details>
-<summary>More engineering cases: stress singularities, rejected designs and independent review</summary>
-
-[Open a solved beam](docs/assets/cantilever/beam.aieng) · [Browse industrial CAD](#industrial-cad-examples) · [Compare benchmarks](#quantitative-benchmarking)
-
-```text
-You:    Model a 120 x 80 x 6 mm aluminium bracket with a 25 mm rib. Bolt the
-        bottom down, put 500 N on the rib top and tell me the peak stress.
-Agent:  builds the part -> binds "bottom" and "rib_main top" -> meshes -> solves
-        in CalculiX -> reports displacement and stress with their credibility,
-        and flags that the peak sits at the sharp rib root, where refining the
-        mesh would only raise it.
-```
-
-<img src="docs/assets/images/demo.gif" width="100%" alt="A real run of that request: the agent builds the bracket, binds the bottom and the rib top, solves in CalculiX and flags the 3.18 MPa peak at the sharp rib root as singular"/>
-
-<sub>A real run of the request above: every number is from the tool responses (CalculiX, 18,716 quadratic tetrahedra).</sub>
-
-**[Try a real STEP file](scripts/bench/agent_ab/step_handover/README.md)**: Can you cut 12.5% of the mass? Check the answer with one solve, or inspect the recorded results.
-
-**[Explore three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md)**: Download the STEP models and see why one lighter part missed the convergence check.
-
-**[Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)** Compare separate X and Y loads with both forces acting together.
-
-**[Can another engineer audit the post from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)** Compare blind reviews before and after the package included named cases and design limits.
-
-**[Why reject a lighter pull fixture?](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)** Replay the stiffness and mesh checks without running a solver. Compare with [a lighter tie that passed review](scripts/bench/agent_ab/step_handover/edit_control/README.md).
-
-</details>
+<sub>The geometry and numbers above come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. Movement is drawn 100 times larger.</sub>
 
 ## Quick start
 
-You need an agent that can run commands and use MCP tools (Claude Code, Codex,
-Cursor, Copilot, …).
-
-**1. Ask your agent to install it.** Paste this into the agent:
+**1. Let your agent install it.** Paste this into the agent:
 
 ```text
 Install the CAD/CAE Copilot MCP server by following
 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
-It installs the MCP server straight from this repository (no clone), installs
-the CalculiX solver and registers the server with your client. It asks before
-anything that needs administrator rights. [INSTALL.md](INSTALL.md) is the exact
-procedure, if you would rather do it by hand.
+It installs the server and the CalculiX solver, connects them to your agent, and asks before anything that needs administrator rights. You can also follow [INSTALL.md](INSTALL.md) by hand.
 
-**2. Restart the agent and ask for something.** For example:
+**2. Restart the agent and ask for something.**
 
 ```text
 Model a 200 x 20 x 10 mm aluminium cantilever, fix one end, put 100 N
 downwards on the other and tell me the tip deflection.
 ```
 
-The agent shows a modeling plan for your approval before it builds, and each
-build comes back with a four-view picture of the part. The latest pre-release is
-[`v0.1.0-alpha.6`](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6).
+The agent shows its plan before it builds and asks again before it runs the solver. The latest pre-release is [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6). The pictures below show the current source.
 
-**Running a series of analyses?** In the live workbench, [approve a set of calls](aieng-ui/backend/MCP_SETUP.md#approve-a-bounded-analysis-task) for one project and MCP session. The default covers three tool calls, including the first, for up to 30 minutes. A single mesh study can run several solves.
+## What you can ask for
 
-## Run from source
+| | Say, for example |
+| :--- | :--- |
+| **Model** | "Make an L-bracket, 120 × 80 × 80 mm, 8 mm thick, with four 9 mm holes." |
+| **Change** | "Make the wall 12 mm thick." "Undo that." |
+| **Start from a STEP file** | "Analyse this STEP file in aluminium, fixed at the bolt holes, 800 N on top." |
+| **Standard parts** | "Insert an M8 bolt and list the parts." |
+| **Simulate** | "Fix the bottom, put 25 N·m on the shaft end, include its own weight." |
+| **Optimize** | "Find the lightest thickness that moves 0.58 mm at most." |
+| **Hand over** | "Make a drawing and write the report." |
 
-For contributors, and for the browser viewer (live 3D model, stress colours,
-approval cards). Prerequisites: a conda env named **exactly `aieng311`**
-(Python ≥ 3.11) with **build123d** — the MCP configs and run scripts assume this
-name — Node.js for the viewer, and [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx) only for new solves. You can inspect the saved gripper without it.
+Ordinary words such as "bottom", "bolt holes" or "the top of the rib" are enough to say where a part is held and loaded. If two faces fit, the agent asks you which one you mean. The [phrase guide](docs/prompt-guide.md) has more examples.
 
-```bash
-conda create -n aieng311 python=3.11 -y
-conda activate aieng311
-python -m pip install -e ./aieng -e "./aieng-ui/backend[cad]"
-```
+## Point at what you mean
 
-Then start both services in one terminal (Ctrl+C stops both):
+The workbench shows the model, loads and results in your browser. Three questions stay in view: did it solve, can the result be trusted, and does the design pass?
 
-```bash
-make dev                  # macOS / Linux / WSL
-.\dev.ps1                 # Windows PowerShell
-python scripts/dev.py     # cross-platform fallback
-```
+<img src="docs/assets/images/workbench.webp" width="100%" alt="The workbench with a solved bracket. Loads and supports are listed on the left, coloured movement fills the middle, the task for the agent is on the right. The bottom bar reads: solved, trusted with reservations, 1 of 1 pass."/>
 
-Backend → FastAPI on `http://127.0.0.1:8000`; viewer → Vite on
-`http://localhost:5173`. Custom ports: `BACKEND_PORT=8080 FRONTEND_PORT=3000 make dev`.
-The repository's `.mcp.json` connects Claude Code to this backend.
-
-<details>
-<summary>Start services individually / run tests</summary>
-
-```bash
-make backend     # or: cd aieng-ui/backend && uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-make frontend    # or: cd aieng-ui/frontend && npm install && npm run dev
-cd aieng-ui/backend && python -m pytest    # backend test suite
-```
-
-</details>
-
-## What is this? — architecture & information flow
-
-In one picture: a natural-language engineering spec becomes optimized, verified
-CAD/CAE, driven end-to-end by **your own MCP agent** and preserved in one
-reproducible `.aieng` package.
-
-<a href="docs/cad_cae_copilot_architecture_information_flow.png">
-  <img src="docs/cad_cae_copilot_architecture_information_flow.png" width="100%" alt="CAD/CAE Copilot system architecture and information flow: user requirement → agent (plan/reason) → MCP tool layer → CAD modeling → CAE setup & simulation → result evaluation → closed-loop optimization, with a human-in-the-loop trust/approval layer and an .aieng engineering package"/>
-</a>
-
-**User requirement → agent (plan & reason) → MCP tool layer → CAD modeling &
-editing → CAE setup & simulation → result evaluation → closed-loop
-optimization.** A human-in-the-loop **trust & approval** layer gates every
-mutation, a **credibility tier** is stamped on every result, and all artifacts
-land in a self-describing `.aieng` package — so any MCP-capable agent can design,
-analyze, optimize, and deliver verified, reproducible CAD/CAE solutions.
-
-## Quantitative benchmarking
-
-The project includes a machine-readable analytical FEA benchmark corpus at
-[`aieng/benchmarks/datasets/analytical_fea`](aieng/benchmarks/datasets/analytical_fea).
-It builds runnable `.aieng` cases, compares solver metrics against documented
-closed-form references, and emits an
-`aieng.benchmark.analytical_fea.scorecard` JSON artifact. The harness reports
-"agreement within tolerance"; it is not certification or a production-safety
-claim.
-
-```bash
-cd aieng
-python -m aieng.benchmarks.analytical_fea --out analytical_fea_scorecard.json
-```
-
-CI runs the analytical benchmark corpus tests so corpus/reference drift and
-scorecard regressions fail fast.
-
-## From specification to verified CAD
-
-The hero model above was built from an explicit industrial fixture
-specification — fixed dimensions, named parts, exact hole and slot locations,
-required symmetry, and no permission to invent extra geometry. The agent
-executes and verifies the spec; it does not silently fill in the engineering.
-
-<details>
-<summary><strong>Copy the motor mounting fixture prompt</strong></summary>
-
-```text
-Create a fully specified industrial motor mounting fixture using millimeters.
-
-Coordinate system:
-- X is the fixture width, Y is the fixture depth, and Z is vertical.
-- Center the complete fixture on X=0.
-- Place the bottom face of the base plate at Z=0.
-
-Base plate:
-- Create a 180 × 140 × 14 mm base plate.
-- Add four Ø11 mm vertical through-holes at X=±70 mm and Y=±50 mm.
-- Add an Ø18 mm, 5 mm deep counterbore to the top of every mounting hole.
-- Add a 3 mm fillet to the four outside vertical corners.
-
-Motor support:
-- Add a centered rear vertical support plate, 130 mm wide, 14 mm thick,
-  and 120 mm tall above the base.
-- Add a Ø72 mm horizontal locating bore through the plate along Y.
-- Position its center at X=0 and Z=78 mm.
-- Add four Ø8.5 mm horizontal mounting holes on a Ø100 mm bolt circle.
-
-Reinforcement and rails:
-- Add two mirrored 12 mm thick triangular gussets extending 45 mm forward
-  and rising 65 mm above the base.
-- Add two separate 110 × 12 × 8 mm guide rails centered at X=±38 mm, Y=-12 mm.
-- Add one centered 70 × 6 mm longitudinal slot to each rail.
-
-Modeling requirements:
-- Create named parts "fixture_body", "guide_rail_left", and "guide_rail_right".
-- Color the fixture body dark blue-gray and both guide rails orange.
-- Declare all major dimensions as editable UPPER_SNAKE_CASE constants.
-- Preserve exact left/right symmetry.
-- Verify overall dimensions, named parts, and stable topology pointers.
-- Run the deterministic engineering critique after modeling.
-- Do not add a motor, fasteners, logos, decorative features, or unspecified geometry.
-```
-
-</details>
-
-## Industrial CAD examples
-
-<a href="docs/assets/images/hero.webp">
-  <img src="docs/assets/images/hero.webp" width="100%" alt="A fully specified industrial motor mounting fixture modeled and inspected with aieng"/>
-</a>
-
-Each example starts from explicit dimensions, feature locations, and modeling
-constraints — the agent executes and verifies the specification rather than
-inventing the requirements.
+Click a hole and tell your agent "make this 13 mm". The workbench marks the faces that changed and states the old and new size. One click undoes the edit.
 
 <table>
   <tr>
-    <td width="33%" align="center">
-      <a href="docs/assets/images/example1.webp">
-        <img src="docs/assets/images/example1.webp" width="100%" alt="aieng generating and verifying a fully specified machined bearing support bracket"/>
-      </a>
-      <br>
-      <strong>Machined Bearing Bracket</strong>
-      <br>
-      <sub>Datums, bore, mounting pattern, gussets, fillets, and critique</sub>
-    </td>
-    <td width="33%" align="center">
-      <a href="docs/assets/images/example2.webp">
-        <img src="docs/assets/images/example2.webp" width="100%" alt="aieng generating and auditing a fully specified six-port pneumatic manifold"/>
-      </a>
-      <br>
-      <strong>Six-Port Pneumatic Manifold</strong>
-      <br>
-      <sub>Exact envelope, port spacing, counterbores, and editable dimensions</sub>
-    </td>
-    <td width="33%" align="center">
-      <a href="docs/assets/images/example3.webp">
-        <img src="docs/assets/images/example3.webp" width="100%" alt="aieng generating a named-part industrial junction-box assembly with stable face pointers"/>
-      </a>
-      <br>
-      <strong>Industrial Junction Box</strong>
-      <br>
-      <sub>Named assembly parts, exported artifacts, and stable face pointers</sub>
-    </td>
+    <td width="50%"><img src="docs/assets/images/point.webp" width="100%" alt="One bolt hole of the bracket is selected and outlined in blue."/></td>
+    <td width="50%"><img src="docs/assets/images/changed.webp" width="100%" alt="The hole is larger. Changed faces are tinted, and a note reads: bracket, diameter 11 to 13 mm."/></td>
+  </tr>
+  <tr>
+    <td align="center">Select a hole</td>
+    <td align="center">See what the edit changed</td>
   </tr>
 </table>
 
-<details>
-<summary><strong>What these examples verify</strong></summary>
+The workbench currently [runs from source](#run-the-workbench).
 
-- **Machined bearing support bracket** — one manufacturable solid with a
-  specified base envelope, horizontal bearing bore, symmetric mounting pattern,
-  mirrored gussets, fillets, and chamfers. The workbench caught and corrected
-  construction errors, then verified the final datums, topology, editable
-  parameters, and engineering critique.
-- **Six-port pneumatic manifold** — a specification-driven manifold with an
-  exact `160 × 50 × 40 mm` envelope, six equally spaced outlets, axial inlet
-  ports, counterbored mounting holes, edge fillets, opening chamfers, and
-  editable dimensions.
-- **Industrial junction-box assembly** — a two-part enclosure assembly with
-  named base and lid solids, internal mounting bosses, cable-gland openings,
-  separated lid placement, generated STEP/STL/GLB artifacts, and a selectable
-  stable face pointer for precise follow-up work.
+## Give it a goal
+
+> Remove 40% of the mass from this gripper plate. Under 600 N it may move 0.10 mm at most.
+
+<table>
+  <tr>
+    <td width="33%"><img src="demo/before.webp" width="100%" alt="A rectangular aluminium plate drilled for four cups and a central hub."/></td>
+    <td width="33%"><img src="demo/after.webp" width="100%" alt="Two diagonal arms connect opposite cup holes through the hub."/></td>
+    <td width="33%"><img src="demo/field.webp" width="100%" alt="Movement rises from zero at the fixed hub to its peak at the outer edge of the more heavily loaded arms."/></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>698 g</strong><br>The drilled plate</td>
+    <td align="center"><strong>399 g</strong><br>Mounting rings keep their full thickness</td>
+    <td align="center"><strong>0.084 mm</strong><br>Peak movement on two meshes</td>
+  </tr>
+</table>
+
+The calculation assumes a rigid hub. Strength, fatigue and mount flexibility still need review. [Check the results](scripts/bench/agent_ab/step_handover/robot_plate/README.md) or [download the solved project](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng).
+
+<details>
+<summary>More worked examples</summary>
+
+- [Cut 12.5% of the mass from a real STEP part](scripts/bench/agent_ab/step_handover/README.md) and check the answer with one solve.
+- [Three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md), including a lighter part that missed the convergence check.
+- [Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)
+- [Why a lighter pull fixture was rejected](scripts/bench/agent_ab/step_handover/pull_fixture/README.md), beside [a lighter tie that passed](scripts/bench/agent_ab/step_handover/edit_control/README.md).
+- [Can another engineer audit a design from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)
+- [A solved cantilever from start to report](docs/cad-cae-value-demo.md)
 
 </details>
 
-## Why aieng — beyond text-to-CAD
-
-Most AI CAD and text-to-CAD demos stop when a model appears. aieng treats
-geometry generation as one step in a **reviewable engineering workflow** built
-around self-describing `.aieng` packages: editable parameters, stable topology,
-provenance, and a full CAD → CAE path all survive after the picture.
-
-Think of `.aieng` as a portable engineering evidence passport. It is not a CAD
-kernel, solver, PLM database, or certification stamp; it is the shared package
-where humans and MCP-capable agents can inspect what geometry exists, what CAE
-setup is present, what result evidence was written, which claims cite evidence,
-and what provenance explains how the package got there. A package can be handed
-to another engineer or agent without losing the CAD/CAE context that matters for
-review; see the [package handoff runbook](docs/aieng-package-handoff.md) for the
-safe send/receive flow.
-
-| Capability | Typical text-to-CAD demo | aieng |
-|------------|:------------------------:|:-----:|
-| Generate real CAD exports (STEP/STL/GLB) | Yes | Yes |
-| Execute explicit dimensions and datums | Partial | Yes |
-| Preserve editable source and parameters | Partial | Yes |
-| Name parts and expose stable topology references | Rarely | Yes |
-| Verify geometry and run deterministic critique | Rarely | Yes |
-| Diff every edit (topology drift + manufacturability) | No | Yes |
-| Design-rule assertions that fail the build (`require`) | No | Yes |
-| Stamp a credibility tier on every result (V&V-40) | No | Yes |
-| Preserve artifacts and provenance in one package | Rarely | Yes |
-| Continue from CAD into CAE workflows | Rarely | Yes |
-| Require approval for gated engineering actions | Rarely | Yes |
-| Standard parts library | No | Yes |
-| Extended material database (51 materials) | No | Yes |
-| BOM generation | No | Yes |
-
-What that buys you:
-
-- **Real, exportable CAD** — agent-written build123d / OpenCASCADE geometry
-  produces STEP, STL, GLB, topology maps, feature graphs, and 4-view thumbnails.
-  Not a stub.
-- **Specification-driven execution** — agents follow explicit dimensions,
-  datums, feature positions, symmetry, and manufacturing constraints instead of
-  freely inventing a design.
-- **Inspect and correct** — geometry reports, deterministic critiques, named
-  parts, and stable `@face:*` pointers support precise verification and
-  follow-up edits.
-- **Workshop drawings** — three views, dimensions, hole callouts and a title
-  block as PDF and DXF, redrawn when the model changes.
-- **Reproducible engineering packages** — `.aieng` packages preserve geometry,
-  generated source, analysis state, artifacts, metadata, and provenance, so a
-  result is reviewable instead of opaque.
-- **Agent-independent MCP tools** — Claude Code, GitHub Copilot, OpenAI Codex,
-  Cursor, and other MCP-capable agents drive the same backend.
-- **CAD → CAE path** — material, boundary conditions, mesh, solver runs, result
-  mappings, and evidence live beside the CAD model.
-
-**Who it's for:** AI agent / MCP developers wanting engineering tools beyond
-text and code; mechanical engineers exploring AI-assisted CAD/CAE with real
-geometry; and makers, researchers, and open-source contributors interested in
-CAD, CAE, MCP, VS Code extensions, or build123d / OpenCASCADE.
-
 ## Proof, not just screenshots
 
-Each successful CAD run can preserve inspectable artifacts, not just a rendered
-image:
+<img src="docs/assets/images/drawing.webp" width="100%" alt="An automatic A3 drawing of the bracket with three views, an isometric view, dimensions, a hole callout for four 11 mm through holes and a title block. It lists one slanted face without a dimension and says: check before manufacture."/>
 
-- generated build123d source,
-- STEP/STL/GLB exports,
-- named parts and editable parameters,
-- topology maps and stable `@face:*` pointers when mapping succeeds,
-- preview thumbnails,
-- critique and geometry-check results,
-- provenance and package metadata inside the `.aieng` evidence package.
+The drawing comes from the model and is redrawn when the model changes. It also lists what it could not dimension. Each project keeps:
 
-That means another engineer or MCP-capable agent can inspect, modify, rerun, and
-review the result instead of trusting a static render.
+- generated build123d source with named dimensions you can edit,
+- STEP/STL/GLB exports, plus drawings as PDF and DXF,
+- the mesh, solver input, raw results and an [engineering report](demo/report.html),
+- topology maps and stable `@face:*` pointers, so a load stays on its face after most edits.
 
-## Trust layer — verified & explainable by construction
+Model, setup and results travel together in one `.aieng` file, a portable engineering evidence passport. Another engineer or agent can inspect, change and rerun the work instead of trusting a static render. The [handoff guide](docs/aieng-package-handoff.md) explains how to send and check one.
 
-The crowded field is *generation*; the empty field is *trust*. Every
-AI-suggested change here is checked and explainable, not just rendered:
+## How far to trust a result
 
-- **Diff on every edit** — each parametric edit / part swap / append returns a
-  `regression_diff` (did unintended parts move?) and a `critique_diff` (did the
-  edit worsen min-wall / hole-spacing / floating-part / symmetry rules?),
-  re-surfaced as a first-class before→after diff in the viewer.
-- **Design-rule assertions** — author `require(WALL >= 3, "wall below 3mm")` (or a
-  bare `assert`) in build123d code; a violation fails the build deterministically
-  with a structured `design_rule_violation`, so constraints are verified by
-  construction instead of hoped for.
-- **V&V-40 credibility tiering** — every result-bearing output carries one ordered
-  tier (`critique_finding` < `surrogate_prediction` < `proxy_assembly_result` <
-  `executed_solver_result`); a claim is never presented as more credible than its
-  evidence, and `production_ready` is never assumed. Running the solver is not
-  enough: a completed run on a mesh whose measured accuracy band is `unreliable`
-  is stamped `unreliable_mesh`, not `executed_solver_result`.
-- **Mesh accuracy by measurement, not hope** — FE meshes default to quadratic
-  tetrahedra (C3D10; linear tets under-predicted bending stress ~2× in
-  calibration), and every mesh carries a measured `accuracy` verdict
-  (reliable / marginal / unreliable) plus an optional GCI/Richardson
-  convergence study (`cae.mesh_convergence`). For displacement, set
-  `auto_order: true` to let the tool refine, switch element order or stop
-  within six solves. [See the spacer trial](scripts/bench/agent_ab/step_handover/blind_suite/README.md#automatic-order-selection-under-a-six-solve-budget).
-  For stress, [compare sharp and rounded notches](scripts/bench/agent_ab/step_handover/stress_trial/README.md)
-  to see when the copilot withholds reinforcement advice.
-- **Surrogate error-band discipline** — a surrogate-predicted number is never shown
-  without its uncertainty band + a leave-one-out validation error.
-- **Consistency-gated agency** — low cross-sample agreement on an LLM-judged step
-  routes to *ask the user* instead of acting on a guess.
-- **NAFEMS-style V&V suite** — analytically-backed linear-static benchmarks guard
-  the solver path in CI (results are *verified against reference within tolerance*,
-  never "certified").
+Results are for engineering review. They are not certified for production.
+
+- **Old results are marked.** After an edit, earlier results read as outdated until you solve again.
+- **Weak results are flagged.** A mesh too coarse to trust lowers the rating of its result. A stress peak at a sharp corner is reported as unreliable.
+- **Recommendations can be withdrawn.** A beam passed at 0.558 mm. With 10% more load, tilted by 5°, it moved 0.611 mm against a 0.58 mm limit, so the recommendation was dropped.
+- **The solver path is tested.** CI compares CalculiX results with [closed-form references](aieng/benchmarks/datasets/analytical_fea) within stated tolerances.
+
+**Supported:** linear static, modal, linear buckling, steady-state heat and one-way thermal stress with steady or time-varying prescribed temperatures.
+
+**Not supported:** fatigue and durability. There is nowhere to enter cycles or a required life. General assemblies use simplified joints without contact or bolt preload. 3D topology optimization is experimental, and converting meshes to CAD works best on flat and cylindrical shapes.
+
+[How results are rated](docs/cae-credibility-ladder.md) · [How edits are controlled](docs/parametric-edit-governance.md) · [What runs on your computer](docs/cad_execution_boundary.md)
 
 ## How it works
 
-1. Provide a mechanical specification with explicit dimensions and constraints.
-2. An MCP-capable agent uses aieng tools to create real CAD geometry.
-3. aieng exports the model and records named parts, topology, editable
-   parameters, source, and provenance.
-4. Inspect the result visually and numerically, then reference exact parts,
-   features, or faces (`@face:*`) for follow-up changes.
-5. Query the extended material database (51 engineering materials) to assign
-   accurate mechanical and thermal properties to parts.
-6. Insert standard parts — fasteners, bearings, shafts, structural profiles,
-   and standard holes — directly from the library into the model.
-7. Generate a Bill of Materials (BOM) from the assembled parts for review
-   and procurement.
-8. Continue into CAE setup and solver workflows once the required engineering
-   inputs are available.
-
-**Materials & standard parts workflow:**
-```
-aieng.list_materials { category: "Aluminum Alloy" }
-aieng.get_material_details { material_name: "Al6061-T6" }
-aieng.compare_materials { material_names: ["Al6061-T6", "Steel-316L"] }
-
-aieng.list_standard_parts { category: "fastener" }
-aieng.get_standard_part_specs { part_type: "hex_bolt", preset_name: "M8" }
-aieng.insert_standard_part { part_type: "hex_bolt", preset_name: "M8", position: [0,0,0] }
-
-aieng.generate_bom { format: "markdown" }
+```mermaid
+flowchart TB
+    you(["You"]) -->|"a sentence"| agent["Your agent"]
+    agent -->|"MCP"| tools["CAD/CAE Copilot"]
+    tools --> cad["build123d<br/>geometry"]
+    tools --> cae["Gmsh + CalculiX<br/>simulation"]
+    cad --> file[(".aieng project")]
+    cae --> file
+    file --> bench["Workbench"]
+    bench -->|"what you click"| agent
 ```
 
-The workbench UI provides visual inspection for live backend projects and
-`.aieng` packages.
+Your agent supplies the language model, so the server needs no API key. [Connect an agent](aieng-ui/backend/MCP_SETUP.md) covers each client, approvals and [approving a series of analyses at once](aieng-ui/backend/MCP_SETUP.md#approve-a-bounded-analysis-task).
 
-## Drive aieng from AI agents via MCP
+## Run the workbench
 
-The backend exposes its tool registry as an **MCP server** (`aieng-workbench`),
-so agents drive the workbench through their own harnesses — no API key needed on
-our side. Connection configs are committed and load automatically for a fresh
-clone, assuming the `aieng311` env exists:
-
-| Agent | Config file |
-|-------|-------------|
-| Claude Code | `.mcp.json` |
-| VS Code / GitHub Copilot | `.vscode/mcp.json` |
-| Cursor | `.cursor/mcp.json` |
-| Cline | its own `cline_mcp_settings.json` (copy the block from MCP_SETUP) |
-| OpenAI Codex | `.codex/config.toml` (trusted project) or `~/.codex/config.toml` (user) |
-
-**Approval works three ways** (`--approval-mode`): your client's own prompt
-(`client`), the workbench viewer's approval card (`managed`), or
-**headless MCP elicitation** (`elicit`) for agents with no UI — with a fail-safe
-deny when no surface can answer. Run `aieng-workbench-mcp --doctor` to check that
-your MCP config, backend, and tool set are wired before you start. Full matrix
-of tested-vs-documented clients:
-[MCP client compatibility](aieng-ui/backend/docs/mcp_client_compatibility.md).
-
-**First three calls every session:**
-```
-1. aieng.agent_readme                  -> compact operational onboarding
-2. aieng.list_projects                 -> discover project IDs
-3. aieng.agent_context { project_id }  -> geometry state, pointers, next steps
-```
-
-Use `aieng.guide { topic }` for task-specific detail, or
-`aieng.agent_readme { detail: "full" }` (returned in parts) when the complete
-canonical [`AGENTS.md`](AGENTS.md) is genuinely required.
-
-**The sustainable modeling loop:**
-```
-cad.get_source            -> see accumulated source, named parts, has_base
-cad.execute_build123d     -> build/extend geometry (mode=replace|append)
-                            - set .label on parts -> semantic names you can reference
-                            - mode=append builds onto `previous_result`
-                            - returns a thumbnail + named_parts / parts_added
-(inspect the result, repeat)
-```
-
-Full tool details, pointer syntax, and approval-gated operations live in
-[AGENTS.md](AGENTS.md); MCP wiring by client in
-[aieng-ui/backend/MCP_SETUP.md](aieng-ui/backend/MCP_SETUP.md).
-
-## Showcase demos
-
-Canonical backend demos, each runnable as a single test:
-
-### 1. CAD Generation → Structural FEA → Topology Optimization
-
-Runs the CAD → FEA → topology optimization loop and writes back editable
-optimized geometry.
-
-<img src="docs/assets/showcase/geometry_cae_flow.svg" width="800" alt="CAD Generation to Structural FEA to Topology Optimization"/>
+You need Node.js and a conda environment named `aieng311`. New simulations also need [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx). Saved results open without it.
 
 ```bash
-pytest aieng/tests/test_topology_optimization.py -q
+git clone https://github.com/armpro24-blip/cad-cae-copilot.git
+cd cad-cae-copilot
+conda create -n aieng311 python=3.11 -y
+conda activate aieng311
+python -m pip install -e ./aieng -e "./aieng-ui/backend[cad]"
+python scripts/dev.py
 ```
 
-**Key artifacts:** `analysis/topology_optimization.json`, `geometry/shape_ir.json`
-**Boundary:** 2D plane-stress; 3D SIMP is experimental/reference only.
-[Details →](aieng/docs/showcase_gallery.md)
+Open `http://localhost:5173`. The backend runs at `http://127.0.0.1:8000`, and Ctrl+C stops both. Claude Code connects through the repository's `.mcp.json`. For another environment name, see [MCP_SETUP.md](aieng-ui/backend/MCP_SETUP.md).
 
-### 2. Rebuild CAD from Mesh → Export STEP
-
-Reconstructs analytic CAD from a mesh and exports STEP when the shell validates.
-
-<img src="docs/assets/showcase/mesh_to_cad_flow.svg" width="880" alt="Mesh to Region Segmentation to Surface Fitting to Face Generation to Sew Shell to Export STEP"/>
+<details>
+<summary>Other ways to start, and tests</summary>
 
 ```bash
-pytest aieng/tests/test_mesh_brep_solidification.py -q
+make dev                                             # macOS, Linux, WSL
+.\dev.ps1                                            # Windows PowerShell
+BACKEND_PORT=8080 FRONTEND_PORT=3000 make dev        # other ports
+make backend                                         # backend only
+make frontend                                        # workbench only
+cd aieng-ui/backend && python -m pytest              # backend tests
 ```
 
-**Key artifacts:** `geometry/reconstructed.step` (when valid),
-`graph/mesh_brep_stitching_plan.json`
-**Boundary:** Mesh-derived/lossy; plane/cylinder dominant; freeform/NURBS
-future work; partial shells do not produce STEP.
-[Details →](aieng/docs/showcase_gallery.md)
+</details>
 
-### 3. Assembly Model → Selected-Part Optimization
+## Find your way around
 
-Builds a proxy assembly analysis model and optimizes one selected design part.
+| | |
+| :--- | :--- |
+| [Phrase guide](docs/prompt-guide.md) | Sentences that work, and a full specification to copy |
+| [Connect an agent](aieng-ui/backend/MCP_SETUP.md) | Setup for Claude Code, Codex, Copilot, Cursor and Cline |
+| [AGENTS.md](AGENTS.md) | The guide agents read: tools, rules and workflows |
+| [Engineering scenarios](docs/canonical_engineering_scenarios.md) | Reproducible cases with commands and results |
+| [Showcase](aieng/docs/showcase_gallery.md) | Topology optimization, mesh to CAD, assemblies and design studies |
+| [All documentation](docs/README.md) | The full index |
 
-<img src="docs/assets/showcase/assembly_optimization_flow.svg" width="880" alt="Assembly Model to Resolve Interfaces to Simplified Analysis to Topopt Problem to Optimized Part"/>
+`aieng-ui/` holds the backend, MCP server and workbench. `aieng/` holds the project file format and its checks. `aieng-agent-skills/` teaches agents how to use both.
 
-```bash
-pytest aieng-ui/backend/tests/test_assembly_topopt_demo.py -q
-```
-
-**Key artifacts:** `analysis/assembly_topology_optimization.json`,
-`parts/bracket/geometry/optimized_shape_ir.json`
-**Boundary:** Proxy connections only; no real contact/friction/bolt preload;
-one design part only; not production-certified.
-[Details →](aieng/docs/showcase_gallery.md)
-
-### 4. Design Study: Adjustable Dimensions → Compare → Adopt
-
-Validates, executes, compares, and optionally adopts parameterized design
-candidates without overwriting the baseline.
-
-<img src="docs/assets/showcase/design_study_flow.svg" width="960" alt="Setup Problem to Propose Candidate to Safety Checks to Build Design Copy to Compare Options to Adopt Best"/>
-
-```bash
-pytest aieng-ui/backend/tests/test_design_study_demo.py -q
-```
-
-**Key artifacts:** `analysis/design_study_candidate_ranking.json`,
-`analysis/design_study_acceptance.json`,
-`accepted/candidate_good/geometry/shape_ir.json`
-**Boundary:** Static metrics in demo; no autonomous optimization; no baseline
-overwrite; ranking is advisory.
-[Details →](aieng/docs/showcase_gallery.md)
-
-### 5. Real CAD->CAE Value Demo
-
-Runs one canonical single-solid cantilever through CAD creation, face-pointer
-selection, approval-gated CalculiX execution, a GCI/Richardson mesh-convergence
-study, FRD-derived viewer fields, and a shareable engineering report.
-
-```bash
-python aieng-ui/backend/scripts/value_demo_packet.py --format markdown
-```
-
-**Key artifacts:** `simulation/runs/value_demo_run_001/outputs/result.frd`,
-`results/computed_metrics.json`, `analysis/mesh_convergence_report.json`,
-engineering report HTML.
-**Boundary:** Requires real Gmsh/CalculiX; linear static — discretization
-uncertainty is bounded by the GCI study (measured 1.31% on the reference
-cantilever), not assumed away; no synthetic fallback counts as a successful demo.
-[Runbook ->](docs/cad-cae-value-demo.md)
-
-## Current limitations
-
-Honesty boundaries — outputs are review material, not production sign-off:
-
-- Not production-certified CAD/CAE. Outputs still require human engineering judgment.
-- **No fatigue or durability analysis.** Supported: linear static, modal, linear buckling, steady-state thermal, one-way thermal stress with steady or time-varying prescribed temperatures. A cyclic load, a cycle count and a required life have nowhere to be entered, and the material library carries no endurance or S-N data. A cold-start agent trial found this boundary stated in exactly one document, so it is stated here too.
-- Assembly contact and bolt preload are proxy-only; real nonlinear contact is future work.
-- 3D SIMP is experimental/reference, not production-certified.
-- Mesh-to-CAD works best for plane/cylinder-dominant geometry; broader freeform
-  and NURBS fitting is future work.
-- Design study is agent-guided explicit execution, not autonomous global optimization.
-
-## Repository layout
-
-| Path | Status | What it is |
-|------|--------|------------|
-| **`aieng-ui/`** | **Active** | FastAPI backend, React workbench, and MCP server — the active CAD/CAE engine (build123d) |
-| `aieng/` | Core library | `.aieng` semantic package format engine, schemas, validation, CLI, Shape IR, and evidence model |
-| `aieng-agent-skills/` | Active | `SKILL.md` contracts teaching agents how to use the ecosystem |
-
-## Documentation
-
-| Doc | Purpose |
-|-----|---------|
-| [AGENTS.md](AGENTS.md) | Canonical agent guide — tools, workflows, and conventions |
-| [docs/prompt-guide.md](docs/prompt-guide.md) | Plain sentences to type at your connected agent — the user-facing phrasing guide |
-| [aieng-ui/backend/MCP_SETUP.md](aieng-ui/backend/MCP_SETUP.md) | Per-agent MCP wiring for Claude Code, Copilot, Cursor, and Codex |
-| [docs/cad_execution_boundary.md](docs/cad_execution_boundary.md) | Local-first execution boundary, privacy posture, approval gates, and sandbox limits |
-| [docs/parametric-edit-governance.md](docs/parametric-edit-governance.md) | Reviewable, reversible CAD parameter edit workflow and honesty boundaries |
-| [docs/cae-credibility-ladder.md](docs/cae-credibility-ladder.md) | CAE evidence tiers from artifact presence to benchmark calibration and review support |
-| [docs/canonical_engineering_scenarios.md](docs/canonical_engineering_scenarios.md) | Canonical engineering scenarios - reproducible packs, verification commands, artifacts, and honesty boundaries |
-| [aieng/docs/showcase_gallery.md](aieng/docs/showcase_gallery.md) | Showcase gallery — demo talking points, visual guidance, and honesty boundaries |
-| [aieng/docs/demo_catalog.md](aieng/docs/demo_catalog.md) | Backend demo catalog — run commands, expected artifacts, and maturity levels |
-| [aieng/docs/backend_capability_matrix.md](aieng/docs/backend_capability_matrix.md) | Capability status snapshot |
-| [aieng/docs/roadmap.md](aieng/docs/roadmap.md) | Phase-by-phase development roadmap |
-| [CLAUDE.md](CLAUDE.md) | Claude Code entry pointer |
-| [.github/copilot-instructions.md](.github/copilot-instructions.md) | GitHub Copilot entry pointer |
-
-## Contributing
-
-Contributions are welcome across the package format, backend workflows, MCP
-tooling, and VS Code front-end. Work that improves reproducibility, visual
-inspection, engineering honesty boundaries, or agent usability is especially in
-scope.
-
-## Notes
-
-- Public repo. No secrets are committed; runtime data (`data/projects/`),
-  virtual environments, `node_modules`, and embedded conda envs are gitignored.
-- If your CAD env is not named `aieng311`, edit the `-n aieng311` argument in
-  the MCP configs or point `command` directly at your interpreter — see
-  [aieng-ui/backend/MCP_SETUP.md](aieng-ui/backend/MCP_SETUP.md).
-- A running backend at `http://127.0.0.1:8000` enables live UI updates when an
-  agent drives a build; if it is down, the MCP server falls back to in-process
-  execution.
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to test a change.
