@@ -456,6 +456,111 @@ def _package_member(settings: Settings, project_id: str, member: str) -> bytes:
         return zf.read(member)
 
 
+def test_mate_concentric_flush_rebuilds_saved_geometry(tmp_path: Path, monkeypatch) -> None:
+    from build123d import GeomType, import_step
+
+    from app.cad_generation import edit_build123d_parameter, execute_build123d_code
+
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path)
+    pid = _project(settings, "mates")
+    code = """from build123d import *
+PLATE_THICKNESS = 6
+HOLE_X = 9
+BORE_Y_MM = -5
+cut = Pos(HOLE_X, BORE_Y_MM, 0) * Cylinder(3, 30)
+plate = Box(60, 40, PLATE_THICKNESS) - cut
+plate.label = 'plate'
+washer = Cylinder(7, 2) - Cylinder(3.2, 4)
+washer.label = 'washer'
+washer = mate_concentric_flush(washer, plate, moving_radius=3.2, fixed_radius=3)
+center = washer.bounding_box().center()
+require(abs(center.X - HOLE_X) < 1e-6 and abs(center.Y - BORE_Y_MM) < 1e-6, "washer alignment")
+result = Compound(children=[plate, washer])
+"""
+    out = execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})
+    assert out["status"] == "ok", out
+
+    def check_step(x, y, z):
+        path = tmp_path / "assembly.step"
+        path.write_bytes(_package_member(settings, pid, "geometry/generated.step"))
+        parts = {p.label: p for p in import_step(str(path)).children}
+        for label, radius, sign in (("plate", 3, 1), ("washer", 3.2, -1)):
+            faces = parts[label].faces()
+            cylinder, = [f for f in faces.filter_by(GeomType.CYLINDER) if f.radius == pytest.approx(radius)]
+            axis = cylinder.axis_of_rotation
+            assert abs(axis.direction.Z) == pytest.approx(1)
+            assert (axis.position.X, axis.position.Y) == pytest.approx((x, y))
+            seat, = [f for f in faces.filter_by(GeomType.PLANE) if sign * f.normal_at().Z > 0.999999]
+            assert seat.center().Z == pytest.approx(z)
+
+    check_step(9, -5, 3)
+    for parameter, value, expected in (
+        ("HOLE_X", -12, (-12, -5, 3)),
+        ("HOLE_X", 0, (0, -5, 3)),
+        ("BORE_Y_MM", 7, (0, 7, 3)),
+        ("PLATE_THICKNESS", 10, (0, 7, 5)),
+    ):
+        graph = json.loads(_package_member(settings, pid, "graph/feature_graph.json"))
+        feature_id, name = next(
+            (f["id"], key) for f in graph["features"]
+            for key, p in f.get("parameters", {}).items()
+            if isinstance(p, dict) and p.get("cad_parameter_name") == parameter
+        )
+        if parameter == "PLATE_THICKNESS":
+            rejected = edit_build123d_parameter(settings, pid, feature_id, name, 0, thumbnail=False)
+            assert rejected["code"] == "invalid_contract" and "min_value" in rejected["message"]
+        edited = edit_build123d_parameter(settings, pid, feature_id, name, value, thumbnail=False,
+                                          confirm_scope_risk=True)
+        assert edited["status"] == "ok", edited
+        assert b"mate_concentric_flush(" in _package_member(settings, pid, "geometry/source.py")
+        check_step(*expected)
+
+
+def test_mate_concentric_flush_stepped_seats(h: dict) -> None:
+    from build123d import Cylinder, GeomType, Pos
+
+    mate = h["mate_concentric_flush"]
+    for length in (8, 15):
+        # Two opposed shoulders: a flanged pin seats against a counterbore floor.
+        pin = Cylinder(2, length) + Pos(0, 0, length / 2 + 1) * Cylinder(5, 2)
+        block = Cylinder(12, 20) - Cylinder(3, 22) - Pos(0, 0, 9) * Cylinder(6, 6)
+        with pytest.raises(ValueError, match="one plane .*found 2"):
+            mate(pin, block, moving_radius=2, fixed_radius=3)
+        with pytest.raises(ValueError, match="one plane .*found 2"):
+            mate(pin, block, moving_radius=2, fixed_radius=3, moving_seat_radius=5)
+        placed = mate(pin, block, moving_radius=2, fixed_radius=3,
+                      moving_seat_radius=5, fixed_seat_radius=3)
+        down = [f.center().Z for f in placed.faces().filter_by(GeomType.PLANE) if f.normal_at().Z < 0]
+        assert sorted(down) == pytest.approx([6 - length, 6])
+
+
+def test_mate_concentric_flush_rotates_offset_moving_bore(h: dict) -> None:
+    from build123d import Box, Cylinder, GeomType, Pos, Rot
+
+    fixed = Pos(12, 4, 9) * Rot(0, 90, 0) * Cylinder(3, 10)
+    moving = Box(20, 20, 4) - Pos(3, 2, 0) * Cylinder(2, 8)
+    placed = h["mate_concentric_flush"](moving, fixed, moving_radius=2, fixed_radius=3,
+                                        fixed_normal=(1, 0, 0))
+    bore, = placed.faces().filter_by(GeomType.CYLINDER)
+    axis = bore.axis_of_rotation
+    assert abs(axis.direction.X) == pytest.approx(1)
+    assert (axis.position.Y, axis.position.Z) == pytest.approx((4, 9))
+    assert placed.bounding_box().min.X == pytest.approx(17)
+
+
+def test_mate_concentric_flush_rejects_missing_or_ambiguous_faces(h: dict) -> None:
+    from build123d import Box, Cylinder, Pos
+
+    fixed = Box(40, 20, 5) - Cylinder(2, 8) - Pos(10, 0, 0) * Cylinder(2, 8)
+    for radius, count in ((2, 2), (3, 0)):
+        with pytest.raises(ValueError, match=f"radius {radius} .*found {count}"):
+            h["mate_concentric_flush"](Cylinder(1, 3), fixed, moving_radius=1, fixed_radius=radius)
+    with pytest.raises(ValueError, match="perpendicular"):
+        h["mate_concentric_flush"](Cylinder(1, 3), Box(20, 20, 5) - Cylinder(2, 8),
+                                    moving_radius=1, fixed_radius=2, fixed_normal=(1, 0, 0))
+
+
 def test_execute_response_surfaces_helper_adjustments(tmp_path: Path, monkeypatch) -> None:
     from app.cad_generation import execute_build123d_code
 

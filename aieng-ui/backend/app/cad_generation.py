@@ -1110,6 +1110,44 @@ def coaxial(part, ref, axis="Z", label=None, color=None):
     return _aieng_finish(part.moved(Location(d)), label, color)
 
 
+def _aieng_seat(part, radius, normal, seat_radius):
+    _aieng_require_positive("mate_concentric_flush", radius=radius)
+    direction = Vector(normal).normalized()
+    faces = part.faces()
+    def cylinder(r):
+        matches = [f for f in faces.filter_by(GeomType.CYLINDER) if abs(f.radius - r) <= 1e-7]
+        if len(matches) != 1:
+            raise ValueError(f"mate_concentric_flush: {part.label!r} needs exactly one cylinder "
+                             f"of radius {r} (found {len(matches)})")
+        return matches[0]
+
+    axis = cylinder(radius).axis_of_rotation
+    planes = [f for f in faces.filter_by(GeomType.PLANE) if (f.normal_at() - direction).length <= 1e-7]
+    if seat_radius is not None:
+        _aieng_require_positive("mate_concentric_flush", seat_radius=seat_radius)
+        rim = cylinder(seat_radius).edges()
+        planes = [f for f in planes if any(e.is_same(r) for e in f.edges() for r in rim)]
+    if len(planes) != 1:
+        raise ValueError(f"mate_concentric_flush: {part.label!r} needs exactly one plane "
+                         f"with outward normal {normal}, seat_radius={seat_radius} (found {len(planes)})")
+    n = planes[0].normal_at()
+    if axis.direction.cross(n).length > 1e-7:
+        raise ValueError(f"mate_concentric_flush: {part.label!r} axis must be perpendicular to seat")
+    # Project the cylinder axis origin onto the seat, not the face centroid onto the part.
+    return axis.position + n * (planes[0].center() - axis.position).dot(n), n
+
+
+def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
+                          moving_normal=(0, 0, -1), fixed_normal=(0, 0, 1),
+                          moving_seat_radius=None, fixed_seat_radius=None):
+    '''Return a moved copy with coincident cylinder axes and opposed, flush seats.'''
+    src, src_n = _aieng_seat(moving, moving_radius, moving_normal, moving_seat_radius)
+    dst, dst_n = _aieng_seat(fixed, fixed_radius, fixed_normal, fixed_seat_radius)
+    source = Plane(origin=src, z_dir=src_n).location
+    target = Plane(origin=dst, z_dir=-dst_n).location
+    return moving.moved(target * source.inverse())
+
+
 def stack_on(part, ref, gap=0.0, center=True, label=None, color=None):
     \"\"\"Sit ``part`` on top of ``ref`` (+Z): part's bottom at ref's top + ``gap``.
     Centers in X/Y by default. Use for a cover on a housing; validate with a
@@ -3256,7 +3294,7 @@ def _geometry_report_for_response(report: dict[str, Any], response_detail: str) 
     return report
 
 
-_BUILD123D_CACHE_FORMAT_VERSION = "2"
+_BUILD123D_CACHE_FORMAT_VERSION = "4"
 def _parse_cache_env(key: str, default: int) -> int:
     try:
         return int(os.environ[key])
@@ -4501,7 +4539,10 @@ def _safe_eval_param_expression(expr: str, constants: dict[str, float] | None = 
 
 def _validate_cad_parameter_rhs(expr: str) -> None:
     """Validate a replacement RHS as a restricted numeric/arithmetic expression."""
-    if _safe_eval_param_expression(expr, {}) is not None:
+    value = _safe_eval_param_expression(expr, {})
+    if value is not None:
+        if not math.isfinite(value):
+            raise ValueError("CAD parameter must be finite")
         return
     try:
         tree = ast.parse(expr.strip(), mode="eval")
@@ -4568,6 +4609,8 @@ def _cad_parameter_rhs_source(new_value: Any) -> str:
     if isinstance(new_value, int):
         return str(new_value)
     if isinstance(new_value, float):
+        if not math.isfinite(new_value):
+            raise ValueError("CAD parameter must be finite")
         return repr(new_value)
     if isinstance(new_value, str):
         expr = new_value.strip()
@@ -4921,6 +4964,49 @@ def _detect_advanced_features(features: list[dict[str, Any]], source_code: str) 
         )
 
 
+def _predicate_reads(node: ast.AST) -> set[ast.Name]:
+    """Ignore arithmetic checks, but not dimensions passed to constructors inside require."""
+    if isinstance(node, ast.Name):
+        return {node}
+    if isinstance(node, ast.Call) and not (
+        isinstance(node.func, ast.Name) and node.func.id in {"abs", "min", "max", "round"}
+    ):
+        return set()
+    return set().union(*(_predicate_reads(child) for child in ast.iter_child_nodes(node)))
+
+
+def _placement_coordinates(source: str) -> set[str]:
+    """Only direct coordinate uses are signed; e.g. COUNT_X or a reused box size is not."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    coordinates = set()
+    checks = set()
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+        if isinstance(call.func, ast.Name) and name == "require":
+            condition = call.args[0] if call.args else next(
+                (k.value for k in call.keywords if k.arg == "condition"), None
+            )
+            if condition is not None:
+                checks.update(_predicate_reads(condition))
+        if name == "Pos":
+            coordinates.update(call.args)
+            coordinates.update(k.value for k in call.keywords if k.arg in ("X", "Y", "Z"))
+        if name in ("Pos", "Location", "Locations"):
+            for arg in call.args if name == "Locations" else call.args[:1]:
+                if isinstance(arg, (ast.List, ast.Tuple)):
+                    coordinates.update(arg.elts)
+    other_uses = {n.id for n in ast.walk(tree)
+                  if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+                  and n not in coordinates and n not in checks}
+    return {n.id for n in coordinates if isinstance(n, ast.Name)
+            and re.search(r"(?:^|_)[XYZ](?:_MM)?$", n.id)} - other_uses
+
+
 def _enrich_feature_graph_with_source_params(
     source_code: str,
     feature_graph: dict[str, Any],
@@ -4943,7 +5029,7 @@ def _enrich_feature_graph_with_source_params(
             name = m.group(2)
             expr, _, _ = _split_rhs_comment(m.group(4))
             val = _safe_eval_param_expression(expr, constants)
-            if val is not None:
+            if val is not None and math.isfinite(val):
                 constants[name] = val
 
     features = feature_graph.get("features", [])
@@ -4956,13 +5042,17 @@ def _enrich_feature_graph_with_source_params(
     if not constants:
         return feature_graph
 
+    coordinates = _placement_coordinates(source_code)
+
     def _param_entry(cval: float, cname: str) -> dict[str, Any]:
+        signed = cname in coordinates
+        upper = max((abs(cval) if signed else cval) * 5.0, 1000.0)
         return {
             "current_value": cval,
             "cad_parameter_name": cname,
             "type": "number",
-            "min_value": max(0.01, cval * 0.05),
-            "max_value": max(cval * 5.0, 1000.0),
+            "min_value": -upper if signed else max(0.01, cval * 0.05),
+            "max_value": upper,
         }
 
     def _attach(feature: dict[str, Any], params: dict[str, Any]) -> None:
@@ -4984,6 +5074,11 @@ def _enrich_feature_graph_with_source_params(
                     while target in existing:
                         target = f"{base}_{suffix}"
                         suffix += 1
+                previous = existing.get(target)
+                if isinstance(previous, dict) and previous.get("cad_parameter_name") == value["cad_parameter_name"]:
+                    for bound in ("min_value", "max_value"):
+                        if bound in previous:
+                            value[bound] = previous[bound]
                 existing[target] = value
             feature["parameters"] = existing
         elif isinstance(existing, list):

@@ -1933,6 +1933,42 @@ def test_union_solid_bbox_spans_all_solids() -> None:
     assert _union_solid_bbox({"entities": []}) is None
 
 
+def test_param_binding_signed_positions_preserve_dimension_and_explicit_limits() -> None:
+    from app.cad_generation import _enrich_feature_graph_with_source_params
+
+    source = """ANCHOR_X = 18
+ANCHOR_Y = -9
+ANCHOR_Z = 0
+SPAN_X = 20
+STOP_Y = 2
+SIZE_Z = 4
+part = Pos(ANCHOR_X, ANCHOR_Y, ANCHOR_Z) * Box(SPAN_X, 10, 5)
+part.label = "part"
+other = Location((SPAN_X, STOP_Y, SIZE_Z))
+require(condition=abs(ANCHOR_X) < 50 and ANCHOR_Y < 0 and SPAN_X > 0)
+require(Box(10, 10, SIZE_Z).volume > 0)
+"""
+    graph = {"features": [{"name": "part", "type": "named_part", "parameters": {
+        "anchor_z_mm": {"cad_parameter_name": "ANCHOR_Z", "min_value": -2, "max_value": 4}
+    }}]}
+    enriched = _enrich_feature_graph_with_source_params(source, graph)
+    limits = {p["cad_parameter_name"]: (p["min_value"], p["max_value"])
+              for f in enriched["features"] for p in f["parameters"].values()}
+    for name in ("ANCHOR_X", "ANCHOR_Y", "STOP_Y"):
+        assert limits[name][0] < -18 < 0 < 18 < limits[name][1]
+    assert limits["ANCHOR_Z"] == (-2, 4)
+    assert limits["SPAN_X"] == (1, 1000)
+    assert limits["SIZE_Z"] == (0.2, 1000)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "1e999"])
+def test_param_binding_rejects_nonfinite_edits(value) -> None:
+    from app.cad_generation import _cad_parameter_rhs_source
+
+    with pytest.raises(ValueError, match="finite"):
+        _cad_parameter_rhs_source(value)
+
+
 def test_param_binding_uses_source_usage_not_name_token() -> None:
     # #288: both gearbox gears used to carry BOTH gear-diameter constants because
     # "gear" name-tokens matched both. Source-usage binding fixes that.
