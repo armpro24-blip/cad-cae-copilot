@@ -174,9 +174,11 @@ def _checked_selection(reader: PackageReadCache, path: Path, selection: Selectio
 
 def save_selection(settings: Settings, project_id: str, selection: Selection) -> dict:
     """Replace only this project's sidecar, including for a clear."""
-    package = require_project_package(settings, project_id)
     path = project_dir(settings, project_id) / "selection.json"
+    if not path.parent.is_dir():
+        raise HTTPException(404, "project not found")
     with FileLock(str(path) + ".lock"):
+        package = require_project_package(settings, project_id)
         try:
             with PackageReadCache(package) as reader:
                 saved = _checked_selection(reader, path, selection)

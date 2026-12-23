@@ -6,9 +6,13 @@ Extracted from runtime_tool_registry.py to keep domain logic focused.
 from __future__ import annotations
 
 import logging
+from contextlib import ExitStack
+from tempfile import TemporaryDirectory
 from typing import Any
+from zipfile import BadZipFile
 
 from fastapi import HTTPException
+from filelock import FileLock
 
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
@@ -406,7 +410,16 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         }
 
     def _tool_aieng_convert(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        try:
+            with ExitStack() as stack:
+                return _convert(inp, stack)
+        except (BadZipFile, OSError, ValueError) as exc:
+            return {"ok": False, "tool": "aieng.convert", "status": "error",
+                    "code": "conversion_failed", "message": str(exc)}
+
+    def _convert(inp: dict[str, Any], stack: ExitStack) -> dict[str, Any]:
         from .. import aieng_bridge
+        from ..model_identity import model_identity
         from pathlib import Path as _Path
 
         source_path_str: str | None = inp.get("sourcePath") or inp.get("source_path")
@@ -461,6 +474,22 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         out_path = _Path(out_path_str)
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
+        destination = out_path
+        next_revision = None
+        if project_id:
+            folder = project_dir(active_settings, project_id)
+            # Serialize package switches with other imports and viewer writes.
+            stack.enter_context(FileLock(str(folder / "selection.json.lock")))
+            proj = get_project(active_settings, project_id)
+            current = resolve_project_path(active_settings, project_id, proj.get("aieng_file"))
+            if current and current.exists() and out_path.resolve().is_relative_to(folder.resolve()):
+                stack.enter_context(FileLock(str(current) + ".lock", timeout=30))
+                next_revision = int(model_identity(current)["revision_id"]) + 1
+                if overwrite and out_path.resolve() == current:
+                    # Never expose a transient revision zero at the live path.
+                    stage = stack.enter_context(TemporaryDirectory(dir=out_path.parent))
+                    out_path = _Path(stage) / destination.name
+
         try:
             result = aieng_bridge.convert_source_to_package(
                 source_path,
@@ -471,14 +500,6 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 overwrite=overwrite,
                 runtime_mode=runtime_mode,
             )
-        except (FileNotFoundError, ValueError) as exc:
-            return {
-                "ok": False,
-                "tool": "aieng.convert",
-                "status": "error",
-                "code": "conversion_failed",
-                "message": str(exc),
-            }
         except RuntimeError as exc:
             return {
                 "ok": False,
@@ -657,6 +678,19 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 shape_ir_object_registry = write_shape_ir_object_registry(out_path)
             except Exception as exc:  # noqa: BLE001
                 shape_ir_object_registry = {"error": f"{type(exc).__name__}: {exc}"}
+
+        if next_revision is not None:
+            from aieng.revalidation_status import default_revalidation_status
+            from ..project_io import _write_revalidation_status_dict
+
+            # A fresh conversion has no validation history from the prior model.
+            status = default_revalidation_status()
+            status.update(current_geometry_revision=next_revision, triggering_tool="aieng.convert")
+            _write_revalidation_status_dict(out_path, status)
+            if out_path != destination:
+                out_path.replace(destination)
+                out_path = destination
+                result["out_path"] = str(destination)
 
         preview_result: dict[str, Any] | None = None
 

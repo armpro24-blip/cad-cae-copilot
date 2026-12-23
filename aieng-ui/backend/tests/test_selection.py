@@ -109,6 +109,61 @@ def test_nonface_replaces_hole(viewer):
     assert stale["selection_state"] == "stale" and stale["selection"] is None
 
 
+def test_identical_step_replacement_expires_selection(tmp_path, monkeypatch):
+    cad = pytest.importorskip("build123d")
+    from app import runtime
+
+    monkeypatch.chdir(tmp_path)
+    settings = Settings(tmp_path, tmp_path, tmp_path, WORKSPACE_ROOT / "aieng", tmp_path / "sample.step")
+    client = TestClient(create_app(settings))
+    pid = runtime.invoke_tool("aieng.create_project", {"name": "replacement"})["id"]
+    url = f"/api/projects/{pid}"
+    original = tmp_path / "original.step"
+    cad.export_step(cad.Box(10, 20, 30), str(original))
+    fresh = tmp_path / "fresh.step"
+    fresh.write_bytes(original.read_bytes())
+
+    def convert(source, overwrite=False):
+        result = runtime.invoke_tool("aieng.convert", {
+            "project_id": pid, "sourcePath": str(source), "overwrite": overwrite,
+        })
+        assert result["status"] == "completed", result
+        data = client.get(url + "/edit-diff").json()
+        return {key: data[key] for key in ("geometry_id", "revision_id")}
+
+    initial = identity = convert(original)
+    assert initial["revision_id"] == "0"
+    item = {"pointer": "@face:face_001", "kind": "face", "face_ids": ["face_001"]}
+    click = {"items": [item], "selected_at": "2026-01-01T12:00:00Z", "view": VIEW}
+    endpoint = url + "/selection"
+    assert client.put(endpoint, json={**identity, **click}).status_code == 200
+    refused = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(original)})
+    assert refused["status"] == "error"
+    assert client.get(url + "/agent-context").json()["selection_state"] == "current"
+    for revision, overwrite in enumerate((False, True), start=1):
+        old = identity
+        identity = convert(fresh, overwrite)
+        assert identity == {**initial, "revision_id": str(revision)}
+        context = client.get(url + "/agent-context").json()
+        assert context["selection_state"] == "stale"
+        assert context["selection"] is None and context["view"] is None
+        assert context.items() >= identity.items()
+        assert context["edit_impact"]["stale"] is False
+        assert context["edit_impact"]["last_validated_geometry_revision"] is None
+        assert "Use clear natural language alone" in context["selection_guidance"]
+        assert client.put(endpoint, json={**old, **click}).status_code == 409
+        assert client.put(endpoint, json={**identity, **click}).status_code == 200
+        assert client.put(endpoint, json={**old, **click, "items": []}).status_code == 409
+        assert client.get(url + "/agent-context").json()["selection"]["items"] == [item]
+    assert client.put(endpoint, json={**initial, **click}).status_code == 409
+    setup = runtime.invoke_tool("cae.setup_static", {
+        "project_id": pid, "material": "Al6061-T6", "fix": "left",
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"},
+    })
+    assert setup["status"] == "ok", setup
+    assert client.get(url + "/agent-context").json().items() >= identity.items()
+
+
 def test_viewer_selection(viewer, tmp_path: Path):
     client, url, package = viewer
     pid = url.split("/")[-1]
