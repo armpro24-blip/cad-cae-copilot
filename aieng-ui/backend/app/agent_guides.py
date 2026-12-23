@@ -54,24 +54,15 @@ No separate `cae.compare_runs` needed. Manual steps reject outdated inputs
 (`stale_mesh`, `stale_deck`).
 
 If no preset fits, offer **Draft with my agent**. Use `cae.preview_recipe`
-for one solid: face areas and global displacement, or loaded-face Uz bound
-and scoped stress. Check footprints, units and limits. Stop on unsupported
-metrics. Show bindings and budget before requesting `cae.run_recipe` approval.
-Scoped checks require the authorized project lifetime `total_solver_budget`.
-Show used and remaining calls. Failed launches count. Never raise the cap
-without explicit approval and a new preview. Review evidence before saving.
-Preview each edit before replay. For local sensitivity, use
-`draft.local_hotspot="seed_plus_two"` and `solver_budget=3` per run.
-Check drift and design limits separately. Neither a single mesh nor local
-refinement establishes global convergence.
-
-For simultaneous forces, import the millimetre STEP into a separate geometry-only
-project and extract OCC topology. Do not reuse the solved archive or its face IDs.
-Use draft.loads (not load_at or checks), one normal and interior XYZ point_mm per
-distinct full-height vertical rectangular face. Fix one such face. Review limits on
-absolute global nodal components, not continuous bounds. Use solver_budget=1.
-After a thickness edit, reimport and extract OCC topology in that isolated project;
-repeat replay_thickness_mm on saved preview and replay only if the top Z stays fixed.
+on one solid: areas, displacement, scoped stress or simultaneous forces
+(draft.loads). Verify footprints, units and limits. Stop on unsupported metrics.
+Show bindings and budget before `cae.run_recipe` approval.
+Scoped `total_solver_budget` spans the project lifetime. Report used and remaining
+calls including failed launches. Raising it requires approval and a new preview.
+Review evidence before saving; preview each edit before replay.
+Local sensitivity: `draft.local_hotspot="seed_plus_two"`, `solver_budget=3`.
+Check drift and limits separately. Local refinement or one mesh cannot prove
+global convergence.
 
 Long tools (CAD builds, solves) keep running; do not repeat a call that has not
 returned. CAD responses are compact over MCP; pass `response_detail: "full"` for
