@@ -15,11 +15,13 @@ def _row(i, xyz):
     return f" -1{i:10d}" + "".join(f"{v:12.5E}" for v in xyz) + "\n"
 
 
-def _run(zf, run_id, *, members="1,2", fault="", analysis="static", cycle=False):
+def _run(zf, run_id, *, members="1,2", fault="", analysis="static", cycle=False,
+         model_id="test", stamp="2026-01-01T10:00:00Z", echo_width=66):
     base = f"simulation/runs/{run_id}/"
     inp, result = base + "solver_input.inp", base + "outputs/result.frd"
-    title = f"AIENG generated solver input - model_id=test run_id={run_id}"
-    stamp = "2026-01-01T10:00:00Z"
+    title = f"AIENG generated solver input - model_id={model_id} run_id={run_id}"
+    if fault == "compact":
+        title = f"AIENG run_id={run_id}"
     deck = f"""*HEADING
 {title}
 Generated at: {stamp}
@@ -153,12 +155,42 @@ U
             second = second.split("  100CL  103")[0]
         block = first + ("" if fault == "truncated" else second)
     frd = (
-        f"    1C\n    1U{title}\n    1UGenerated at: {stamp}\n"
+        f"    1C\n    1U{title[:echo_width]}\n    1UGenerated at: {stamp}\n"
         f"    2C                         3                                     1\n{coords} -3\n"
         + block * (2 if fault == "multiple" else 1) + " 9999\n"
     ).encode()
     zf.writestr(result, frd)
     return frd
+
+
+@pytest.mark.parametrize("width, stamp, expected", [
+    (66, "2026-01-01T09:59:59Z", True),
+    (65, "2026-01-01T09:59:59Z", False),
+    (66, "2026-01-01T10:00:00Z", False),  # identical echoed title and stamp
+])
+def test_static_fixed_width_heading(tmp_path, width, stamp, expected):
+    package, staged = tmp_path / "test.aieng", tmp_path / "out.frd"
+    model = "123456789abc"  # 67-byte title; 1U drops the distinguishing digit
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm"}}')
+        staged.write_bytes(_run(zf, "run_001", model_id=model, echo_width=width, stamp=stamp))
+        _run(zf, "run_002", model_id=model)
+    metrics = write_computed_metrics_package(package, staged, run_id="run_001")
+    assert (KEY in metrics) == expected
+    baseline = compare_runs(package)["baseline"]
+    assert (KEY in baseline) == expected
+    if expected:
+        assert baseline[KEY] == metrics[KEY]
+        assert baseline[KEY]["sets"]["LOAD_001"]["Uz"]["min"]["value"] == -4
+
+
+def test_truncated_compact_title_is_not_legacy_evidence(tmp_path):
+    package, staged = tmp_path / "test.aieng", tmp_path / "out.frd"
+    run_id = "r" * 64
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm"}}')
+        staged.write_bytes(_run(zf, run_id, fault="compact"))
+    assert KEY not in write_computed_metrics_package(package, staged, run_id=run_id)
 
 
 def test_extract_and_compare_own_sets(tmp_path):

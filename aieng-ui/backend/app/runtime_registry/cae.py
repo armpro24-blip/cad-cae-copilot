@@ -482,6 +482,40 @@ def _find_package_frd(
         return None
 
 
+def _refresh_stale_setup_mapping(
+    mapping: dict[str, Any], bindings: list[dict[str, Any]], topology: dict[str, Any],
+) -> bool:
+    """Rebind only a complete set of setup-authored, single-face NSETs."""
+    from ..project_io import compute_topology_hash
+
+    rows = mapping.get("mappings")
+    if not isinstance(rows, list) or not rows or mapping.get("source_files"):
+        return False
+    # These are fresh setup resolutions, not the previous mapping's face IDs.
+    # The patch writer checks all new IDs against the package topology.
+    remaining = {item["id"]: item["target"].removeprefix("@face:") for item in bindings
+                 if item["target"].startswith("@face:")}
+    for row in rows:
+        target = mapping_target_id(row)
+        if not target or target not in remaining:
+            return False
+        role = "fixed_support" if target.startswith("bc_") else "load_application"
+        if (row.get("maps_to") != {"cae_target_id": target, "role": role}
+                or row.get("cae_entity") != target.upper()
+                or row.get("mapping_method") != "resolved_from_pointer"
+                or row.get("mapping_status") != "mapped"
+                or not isinstance(row.get("face_ids"), list) or len(row["face_ids"]) != 1):
+            return False
+        row["face_ids"] = [remaining.pop(target)]
+        row.pop("face_signatures", None)  # re-annotated after the patch
+    if remaining:
+        return False
+    mapping["topology_hash"] = compute_topology_hash(topology)
+    for key in ("stale", "stale_reason", "stale_at", "topology_hash_at_stale"):
+        mapping.pop(key, None)
+    return True
+
+
 def _validate_cae_mapping_for_solver(package_path: Path) -> dict[str, Any]:
     """Check that loads/BCs reference NSETs which are defined and non-empty.
 
@@ -1168,6 +1202,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 prior_setup_raw = (
                     zf.read("simulation/setup.yaml") if "simulation/setup.yaml" in names else None
                 )
+                mapping_path = "simulation/cae_mapping.json"
+                mapping = _json.loads(zf.read(mapping_path)) if mapping_path in names else None
                 feature_graph = (
                     _json.loads(zf.read(_parts.FEATURE_GRAPH_PATH))
                     if _parts.FEATURE_GRAPH_PATH in names else {}
@@ -1494,6 +1530,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "content": authored_setup_document(
                     "loads", loads, authored_by="cae.setup_static"),
             })
+
+        if isinstance(mapping, dict) and mapping.get("stale"):
+            if _refresh_stale_setup_mapping(mapping, boundary_conditions + loads, topology):
+                patches.append({"action_type": "create_file", "path": mapping_path, "content": mapping})
+            else:
+                setup_warnings.append("CAE mapping remains stale: setup did not rebind the entire mapping.")
 
         # Every reader prefers a non-empty simulation/setup.yaml (written by AI
         # preprocessing or a hand patch) over the parsed_* artifacts written here:
