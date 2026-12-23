@@ -1145,6 +1145,21 @@ def require(condition, message="design-rule assertion failed"):
         raise _AiengDesignRuleError(str(message))
 
 
+def imported_step(sha256):
+    \"\"\"The STEP file this project was imported from, as a shape.\"\"\"
+    import hashlib
+
+    path = Path(__file__).with_name("imported.step")
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
+        raise RuntimeError("the STEP file this model was imported from is missing or changed")
+    shape = import_step(str(path))
+    solids = shape.solids()
+    if len(solids) == 1:
+        solids[0].label = ""  # a STEP product name is not a part label
+        return solids[0]
+    return shape
+
+
 _AIENG_PREV_EXCEPTHOOK = sys.excepthook
 
 
@@ -3539,6 +3554,7 @@ def _execute_build123d_cached(
     mode: str = "replace",
     model_kind: str = "auto",
     timeout: int = 60,
+    **inputs: Any,
 ) -> dict[str, Any]:
     """Execute build123d code with exact-content caching (shared by all mutation paths).
 
@@ -3598,7 +3614,9 @@ def _execute_build123d_cached(
                 "cache_hit": True,
             }
 
-        step_bytes, stl_bytes, glb_bytes, topo, mesh_meta = _execute_build123d_code(code, timeout=timeout)
+        step_bytes, stl_bytes, glb_bytes, topo, mesh_meta = _execute_build123d_code(
+            code, timeout=timeout, **inputs,
+        )
         feature_graph = _topology_to_feature_graph(
             topo, source_code=code, model_kind=model_kind,
         )
@@ -5215,6 +5233,32 @@ def _runner_subprocess_env() -> dict[str, str]:
     return dict(os.environ)
 
 
+_IMPORTED_STEP = "geometry/source.step"
+
+
+def stored_source(archive: zipfile.ZipFile) -> str | None:
+    """The model's build123d source. An imported STEP is its own one-line base."""
+    names = set(archive.namelist())
+    if "geometry/source.py" in names:
+        return archive.read("geometry/source.py").decode("utf-8")
+    if _IMPORTED_STEP not in names or names & {"geometry/generated.step", "geometry/shape_ir.json"}:
+        return None
+    digest = hashlib.sha256(archive.read(_IMPORTED_STEP)).hexdigest()
+    return (
+        "from build123d import *\n"
+        "# The part as imported. Change it with mode=append, starting from previous_result.\n"
+        f'result = imported_step("{digest}")\n'
+    )
+
+
+def imported_step_input(package: Path | None, code: str) -> dict[str, bytes]:
+    """Executor argument carrying the packaged import, when ``code`` builds on it."""
+    if "imported_step(" not in code or package is None or not package.exists():
+        return {}
+    with zipfile.ZipFile(package) as archive:
+        return {"imported_step": archive.read(_IMPORTED_STEP)} if _IMPORTED_STEP in archive.namelist() else {}
+
+
 def _build_build123d_runner_script(code: str, timeout: int) -> str:
     source_hints = json.dumps(_extract_source_label_map(code), sort_keys=True)
     return (
@@ -5230,6 +5274,7 @@ def _execute_build123d_code(
     timeout: int = 60,
     *,
     stdout_sink: list[str] | None = None,
+    imported_step: bytes | None = None,
 ) -> tuple[bytes, bytes, bytes, dict[str, Any], Any]:
     """Execute build123d code in a subprocess (blocking).
 
@@ -5250,6 +5295,8 @@ def _execute_build123d_code(
         tmp = Path(tmpdir)
         runner_path = tmp / "runner.py"
         runner_path.write_text(runner_script, encoding="utf-8")
+        if imported_step is not None:
+            (tmp / "imported.step").write_bytes(imported_step)
         out_step = tmp / "result.step"
         out_topo = tmp / "topology.json"
         out_stl = tmp / "result.stl"
@@ -6055,6 +6102,8 @@ def _execute_build123d_code_streaming(
     code: str,
     timeout: int = 60,
     heartbeat_interval_s: float = 2.0,
+    *,
+    imported_step: bytes | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Execute build123d code as a subprocess, yielding heartbeat dicts while it runs.
 
@@ -6073,6 +6122,8 @@ def _execute_build123d_code_streaming(
         tmp = Path(tmpdir)
         runner_path = tmp / "runner.py"
         runner_path.write_text(runner_script, encoding="utf-8")
+        if imported_step is not None:
+            (tmp / "imported.step").write_bytes(imported_step)
         out_step = tmp / "result.step"
         out_topo = tmp / "topology.json"
         out_stl = tmp / "result.stl"
@@ -7719,17 +7770,16 @@ def execute_build123d_code(
     execution_code = code  # what we actually run
     prior_step_path: str | None = None
     append_step_cache = bool(payload.get("append_step_cache", False))
+    existing_pkg = project.get("aieng_file")
+    pkg = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
     if mode == "append":
-        existing_pkg = project.get("aieng_file")
-        pkg = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
         prior_source: str | None = None
         prior_step_bytes: bytes | None = None
         if pkg is not None and pkg.exists():
             try:
                 with zipfile.ZipFile(pkg, "r") as zf:
                     names = zf.namelist()
-                    if "geometry/source.py" in names:
-                        prior_source = zf.read("geometry/source.py").decode("utf-8")
+                    prior_source = stored_source(zf)
                     if "graph/feature_graph.json" in names:
                         prior_fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
                         prior_named_parts = _named_parts_from_feature_graph(prior_fg)
@@ -7746,7 +7796,7 @@ def execute_build123d_code(
                 "status": "error",
                 "code": "append_without_base",
                 "message": (
-                    "mode=append requires an existing model with geometry/source.py. "
+                    "mode=append requires an existing model or an imported STEP. "
                     "Run once with mode=replace (the default) first."
                 ),
             }
@@ -7848,7 +7898,9 @@ def execute_build123d_code(
     last_error: str | None = None
     design_rule_message: str | None = None
     result_evt: dict[str, Any] | None = None
-    for evt in _execute_build123d_code_streaming(execution_code, timeout=timeout):
+    for evt in _execute_build123d_code_streaming(
+        execution_code, timeout=timeout, **imported_step_input(pkg, execution_code),
+    ):
         kind = evt.get("kind")
         if kind == "heartbeat":
             _emit({"phase": "building", "elapsed_s": evt.get("elapsed_s", 0)})
@@ -9394,7 +9446,7 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
     Read-only. Lets an agent decide replace vs append, see which named parts
     already exist, and avoid re-adding prior logic. Shape:
         {status, project_id, mode, source, named_parts, has_base}
-    ``has_base`` is True when a source exists (i.e. append is possible).
+    ``has_base`` is True when a source or an imported STEP exists (append is possible).
     """
     from .project_io import get_project, resolve_project_path
 
@@ -9420,8 +9472,7 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
     try:
         with zipfile.ZipFile(pkg, "r") as zf:
             names = zf.namelist()
-            if "geometry/source.py" in names:
-                source = zf.read("geometry/source.py").decode("utf-8")
+            source = stored_source(zf)
             if "graph/feature_graph.json" in names:
                 fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
                 named_parts = _named_parts_from_feature_graph(fg)
@@ -9589,6 +9640,7 @@ def _compute_parameter_edit_preview(
             mode="replace",
             model_kind=contract.get("model_kind", "auto"),
             timeout=timeout,
+            **imported_step_input(pkg_path, modified_source),
         )
     except DesignRuleViolation as exc:
         return {
@@ -10205,6 +10257,7 @@ def _rebuild_after_part_edit(
             mode="replace",
             model_kind=model_kind,
             timeout=timeout,
+            **imported_step_input(pkg_path, new_source),
         )
     except DesignRuleViolation as exc:
         return {
@@ -10339,9 +10392,9 @@ def _read_source_and_state(
     try:
         with zipfile.ZipFile(pkg_path, "r") as zf:
             names = zf.namelist()
-            if "geometry/source.py" not in names:
+            source = stored_source(zf)
+            if source is None:
                 return {"status": "error", "code": "no_source", "message": "No geometry/source.py — generate a model first"}
-            source = zf.read("geometry/source.py").decode("utf-8")
             ref_bytes = zf.read("geometry/reference.png") if "geometry/reference.png" in names else None
             before_topo = (
                 json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))

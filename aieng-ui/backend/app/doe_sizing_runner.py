@@ -261,6 +261,7 @@ def make_default_evaluate_design_point(
                     mode="replace",
                     model_kind=first_contract.get("model_kind", "auto"),
                     timeout=timeout,
+                    **_cg.imported_step_input(tmp_pkg, modified_source),
                 )
             except Exception as exc:  # noqa: BLE001
                 return _failed(point, f"build failed: {type(exc).__name__}: {exc}")
