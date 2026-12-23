@@ -4,7 +4,7 @@ import type { AutopilotRunState } from "../types";
 import { isTerminalAutopilotStatus } from "./chatTranscript";
 
 export function nextStatusAfterStreamError(current: LiveSyncStatus): LiveSyncStatus {
-  return current === "polling" ? "polling" : "reconnecting";
+  return current === "polling" || current === "offline" ? current : "reconnecting";
 }
 
 export function shouldPollActivityFallback({
@@ -20,7 +20,7 @@ export function shouldPollActivityFallback({
 }): boolean {
   if (!selectedId) return false;
   if (liveSyncStatus === "live") return false;
-  return liveSyncStatus === "reconnecting" || liveSyncStatus === "polling" || agentBusy || Boolean(cadGenerationProgress);
+  return liveSyncStatus !== "connecting" || agentBusy || Boolean(cadGenerationProgress);
 }
 
 export function isTerminalAutopilotRun(run: AutopilotRunState | null | undefined): boolean {

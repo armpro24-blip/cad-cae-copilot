@@ -204,6 +204,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             ),
         }
 
+    def _tool_open_workbench(_inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        """The MCP server opens the workbench itself; a REST caller already has this backend."""
+        return {"status": "error", "code": "mcp_only",
+                "message": "aieng.open_workbench runs in the MCP server. This backend serves the workbench at /app/."}
+
     def _tool_recent_activity(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Recent CAD build/activity events for a project (#227).
 
@@ -1427,6 +1432,25 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         read_only=True,
         description="Return the most recent audit log entries for this project",
         input_schema=_schema("aieng.read_audit_log"),
+    )
+    rt.register_tool(
+        "aieng.open_workbench",
+        _tool_open_workbench,
+        read_only=True,
+        description=(
+            "Open the 3D workbench in the user's browser: the live model, loads, stress "
+            "colours, and selecting faces to refer to. Call it when the user asks to see, "
+            "open or show the model or the workbench. It runs locally while this session "
+            "lasts and follows your later tool calls. Returns the `url`; give it to the "
+            "user if no browser opened."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Project to show."},
+                "open_browser": {"type": "boolean", "description": "Default true. false only returns the address."},
+            },
+        },
     )
     rt.register_tool(
         "aieng.recent_activity",

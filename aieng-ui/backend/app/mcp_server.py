@@ -166,6 +166,31 @@ def _guide_required_result(tool_name: str, topic: str, read_topics: set[str]) ->
     }
 
 
+def _open_workbench(app: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Serve the workbench if no backend does, and show it in the user's browser."""
+    global _BACKEND_URL
+    from . import workbench_server
+    from .config import Settings
+
+    if not (_BACKEND_URL and _backend_is_responsive()):
+        if workbench_server.workbench_build(Settings.from_env().platform_root) is None:
+            return {
+                "status": "error",
+                "code": "workbench_not_installed",
+                "message": (
+                    "This install has no built workbench. Reinstall as INSTALL.md describes, or in "
+                    "a checkout run `npm ci` and `npm run build` in aieng-ui/frontend. All other tools work."
+                ),
+            }
+        try:
+            _BACKEND_URL = workbench_server.serve(app)
+        except Exception as exc:  # noqa: BLE001 - reported to the agent
+            return {"status": "error", "code": "workbench_start_failed", "message": f"{type(exc).__name__}: {exc}"}
+    url = workbench_server.page_url(_BACKEND_URL, args.get("project_id"))
+    opened = args.get("open_browser") is not False and workbench_server.open_in_browser(url)
+    return {"status": "ok", "url": url, "browser_opened": opened}
+
+
 _BACKEND_HEALTH_TIMEOUT_SECONDS = 5
 
 
@@ -274,6 +299,9 @@ since the previous run.
 Already have a STEP file? cae.analyze_step analyses it in one call (import,
 setup in the same words, mesh, CalculiX, results) instead of a hand-written
 gmsh + CalculiX script.
+
+aieng.open_workbench shows the live 3D model in the user's browser. Offer it after
+the first build.
 
 CAD responses are compact over MCP and include a 4-view thumbnail
 (front/side/top/iso, ~300 image tokens): look at it. Set `.label` and
@@ -846,7 +874,7 @@ def _build_mcp_server(
     """Instantiate FastMCP and register runtime tools from the workbench.
 
     Side effect: triggers ``create_app()`` so the runtime tool registry is
-    populated before we read it. The FastAPI app is otherwise discarded.
+    populated before we read it. ``aieng.open_workbench`` serves that app.
 
     Args:
         compact_surface: If True, expose only the curated subset of tools for
@@ -866,7 +894,7 @@ def _build_mcp_server(
     from .app_factory import create_app
     from . import runtime as _rt
 
-    create_app()  # populates runtime._REGISTRY
+    app = create_app()  # populates runtime._REGISTRY
     tool_defs = _rt.list_tools_for_mcp()
     if not experimental_tools:
         tool_defs = [t for t in tool_defs if not mcp_tool_surface.is_experimental_mcp_tool(t["name"])]
@@ -966,6 +994,8 @@ def _build_mcp_server(
                 return _finalize_result(value)
 
             def _execute(args: dict[str, Any], scoped: bool) -> Any:
+                if name_ == "aieng.open_workbench":
+                    return _coerce_result(_open_workbench(app, args))
                 if scoped:
                     # The backend may already have started the operation when
                     # forwarding fails. Never retry under a different runtime.
@@ -1196,6 +1226,8 @@ def _run_doctor_cli(mcp: FastMCP) -> int:
     doctor mode (we exit before any transport starts).
     """
     from . import mcp_doctor
+    from .config import Settings
+    from .workbench_server import workbench_build
 
     def _http_get(url: str) -> Any:
         with urllib.request.urlopen(url, timeout=5) as resp:
@@ -1224,6 +1256,7 @@ def _run_doctor_cli(mcp: FastMCP) -> int:
         http_get=_http_get,
         missing_modules=_failed_imports(mcp_doctor.ANALYSIS_MODULES),
         ccx=resolve_ccx_command(),
+        workbench=workbench_build(Settings.from_env().platform_root) is not None,
     )
     print(mcp_doctor.format_report(report))
     return 1 if report["overall"] == "fail" else 0
@@ -1348,7 +1381,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             mcp.run("stdio")
         finally:
-            if session and _BACKEND_URL:
+            from . import workbench_server
+
+            served = workbench_server.is_running()
+            workbench_server.stop()
+            if session and _BACKEND_URL and not served:
                 # Cleanup is best effort. Even after an abrupt exit the next
                 # transport has a different identity and cannot use old grants.
                 try:

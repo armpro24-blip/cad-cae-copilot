@@ -118,7 +118,9 @@ Documentation = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aien
 "Core package" = "https://github.com/armpro24-blip/cad-cae-copilot/tree/main/aieng"
 
 [build-system]
-requires = ["setuptools>=68"]
+# nodejs-wheel-binaries brings the Node.js that builds the workbench (setup.py),
+# so installing does not need one.
+requires = ["setuptools>=68", "nodejs-wheel-binaries>=22.13,<25"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -126,7 +128,7 @@ where = ["."]
 include = ["app*", "aieng_workbench_mcp*"]
 
 [tool.setuptools.package-data]
-app = ["data/skill_templates/*", "data/AGENTS.md"]
+app = ["data/skill_templates/*", "data/AGENTS.md", "data/workbench/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -29,6 +29,7 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "aieng.inspect_package",
     "aieng.value_demo_check",
     "aieng.convert",
+    "aieng.open_workbench",
 
     # CAD authoring / inspection
     "cad.confirm_modeling_plan",

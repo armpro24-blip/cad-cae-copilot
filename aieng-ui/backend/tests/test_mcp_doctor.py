@@ -19,11 +19,18 @@ def test_all_green(tmp_path) -> None:
         encoding="utf-8",
     )
     report = run_doctor(root=tmp_path, backend_url="http://127.0.0.1:8000", tool_count=74, http_get=_ok_health,
-                        missing_modules=[], ccx=(["/usr/bin/ccx"], "found 'ccx' on PATH"))
+                        missing_modules=[], ccx=(["/usr/bin/ccx"], "found 'ccx' on PATH"), workbench=True)
     assert report["overall"] == "ok"
     names = {c["name"]: c["status"] for c in report["checks"]}
     assert names == {"mcp_config": "ok", "backend": "ok", "tools": "ok",
-                     "analysis_stack": "ok", "solver": "ok"}
+                     "analysis_stack": "ok", "solver": "ok", "workbench": "ok"}
+
+
+def test_missing_workbench_warns_but_does_not_fail(tmp_path) -> None:
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=74, http_get=_ok_health, workbench=False)
+    check = next(c for c in report["checks"] if c["name"] == "workbench")
+    assert check["status"] == "warn" and "npm run build" in check["fix"]
+    assert report["overall"] == "warn"
 
 
 def test_missing_mcp_config_warns_with_fix(tmp_path) -> None:

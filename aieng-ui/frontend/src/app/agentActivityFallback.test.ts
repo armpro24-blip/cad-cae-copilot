@@ -11,6 +11,12 @@ test("agent activity fallback", () => {
 
 expectEqual(nextStatusAfterStreamError("live"), "reconnecting", "live error status");
 expectEqual(nextStatusAfterStreamError("polling"), "polling", "polling error status");
+expectEqual(nextStatusAfterStreamError("offline"), "offline", "a retry does not hide that the server is gone");
+expectEqual(
+  shouldPollActivityFallback({ selectedId: "project-1", liveSyncStatus: "offline", agentBusy: false, cadGenerationProgress: null }),
+  true,
+  "keep asking while offline, so a returning server is noticed",
+);
 expectEqual(
   shouldPollActivityFallback({
     selectedId: "project-1",

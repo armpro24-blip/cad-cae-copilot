@@ -29,11 +29,7 @@ export function ViewerOverlays({ viewerState, fieldProbe, onClearFieldProbe, cad
           <small>node ({fieldProbe.coord.map((value) => value.toFixed(1)).join(", ")}) mm</small>
         </div>
       )}
-      {cadGenerationProgress && (
-        <div className="viewer-cad-progress-overlay">
-          <CadProgressPanel progress={cadGenerationProgress} />
-        </div>
-      )}
+      {cadGenerationProgress && <CadProgressPanel progress={cadGenerationProgress} />}
     </>
   );
 }

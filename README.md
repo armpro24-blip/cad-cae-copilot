@@ -34,7 +34,11 @@ Model a 200 x 20 x 10 mm aluminium cantilever, fix one end, put 100 N
 downwards on the other and tell me the tip deflection.
 ```
 
-The agent shows its plan before it builds and asks again before it runs the solver. The latest pre-release is [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6). The pictures below show the current source.
+The agent shows its plan before it builds and asks again before it runs the solver.
+
+**3. Say "open the workbench"** to see the model in your browser and point at parts of it. The page follows the agent's work and stops when the agent session ends.
+
+The latest pre-release is [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6). It does not include the browser workbench. The install above tracks the current source and does.
 
 ## What you can ask for
 
@@ -68,8 +72,6 @@ Click a hole and tell your agent "make this 13 mm". The workbench marks the face
     <td align="center">See what the edit changed</td>
   </tr>
 </table>
-
-The workbench currently [runs from source](#run-the-workbench).
 
 ## Give it a goal
 
@@ -146,9 +148,9 @@ flowchart TB
 
 Your agent supplies the language model, so the server needs no API key. [Connect an agent](aieng-ui/backend/MCP_SETUP.md) covers each client, approvals and [approving a series of analyses at once](aieng-ui/backend/MCP_SETUP.md#approve-a-bounded-analysis-task).
 
-## Run the workbench
+## Develop from source
 
-You need Node.js and a conda environment named `aieng311`. New simulations also need [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx). Saved results open without it.
+Use this to change the workbench or the server. You need Node.js and a conda environment named `aieng311`. New simulations also need [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx). Saved results open without it.
 
 ```bash
 git clone https://github.com/armpro24-blip/cad-cae-copilot.git

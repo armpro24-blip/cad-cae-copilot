@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import pytest
+import re
 import shutil
 import subprocess
 import sys
@@ -170,6 +171,8 @@ assert 'include-system-site-packages = false' in (Path(sys.prefix) / 'pyvenv.cfg
     ignore = shutil.ignore_patterns("__pycache__", "*.egg-info", "dist", "build", ".pytest_cache", ".venv")
     shutil.copytree(BACKEND_ROOT, backend, ignore=ignore)
     shutil.copytree(AIENG_ROOT, core, ignore=ignore)
+    frontend_ignore = shutil.ignore_patterns("node_modules", "dist")
+    shutil.copytree(BACKEND_ROOT.parent / "frontend", source / "aieng-ui" / "frontend", ignore=frontend_ignore)
     canonical = BACKEND_ROOT.parents[1] / "AGENTS.md"
     shutil.copyfile(canonical, source / "AGENTS.md")
     expected = outside / "expected-guide.md"
@@ -256,6 +259,19 @@ print('installed-guide-ok sha256=' + hashlib.sha256(resource.read_bytes()).hexdi
         print(run(python_bin, "-I", "-c", probe, expected).stdout.strip())
         with zipfile.ZipFile(wheel) as archive:
             assert archive.read("app/data/AGENTS.md") == canonical.read_bytes()
+            page = archive.read("app/data/workbench/index.html").decode("utf-8")
+            scripts = re.findall(r'src="/app/([^"]+)"', page)
+            assert scripts and all(f"app/data/workbench/{s}" in archive.namelist() for s in scripts)
+        assert run(python_bin, "-I", "-c", """
+import json, urllib.request
+from app import mcp_server
+from app.app_factory import create_app
+opened = mcp_server._open_workbench(create_app(), {"open_browser": False})
+assert opened["status"] == "ok", opened
+page = urllib.request.urlopen(opened["url"], timeout=20).read().decode()
+assert 'src="/app/assets/' in page
+print("installed-workbench-ok")
+""").stdout.strip().endswith("installed-workbench-ok")
     sdist, = sdist_dist.glob("*.tar.gz")
     with tarfile.open(sdist) as archive:
         members = [m for m in archive.getmembers() if m.name.endswith("/app/data/AGENTS.md")]

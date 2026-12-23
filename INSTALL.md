@@ -59,14 +59,15 @@ uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad
 ```
 
 This tracks `main`. To pin a release, add `@<tag>` after both `.git`, for
-example `.git@v0.1.0-alpha.6`. Do not pin alpha.5 or earlier: they lack the
-mesher and thumbnail dependencies. `uvx` keeps the environment it built, so to
+example `.git@v0.1.0-alpha.6`. That release has no browser workbench, and
+alpha.5 or earlier also lack the mesher and thumbnail dependencies. `uvx` keeps the environment it built, so to
 update later run any of these commands once with `--refresh` after `uvx`. The
 server expands `~` in `--data-dir` itself; any absolute path works too.
 
 Run the doctor once. On a cold cache the first run
-downloads the CAD kernel and mesher (up to a few hundred MB); doing it here keeps
-the client's first start from timing out:
+downloads the CAD kernel and mesher (up to a few hundred MB) and builds the
+browser workbench, which brings its own Node.js. Doing it here keeps the client's
+first start from timing out:
 
 ```bash
 uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --doctor
@@ -76,7 +77,8 @@ Required result:
 `[OK] tools`, `[OK] analysis_stack` and `[OK] solver`. `[WARN] mcp_config`
 is expected: it only looks for config files in the current directory, and a
 user-scope registration lives elsewhere. `[SKIP] backend` is normal. Fix any `FAIL` from its
-`-> fix:` line before going on.
+`-> fix:` line before going on. `[WARN] workbench` means only the browser view is
+missing; its `-> fix:` line says how to add it.
 
 ## 5. Register the server with the agent client
 
@@ -117,6 +119,10 @@ starts. Tell the user:
    (E = 69 GPa), Euler-Bernoulli beam theory gives about 2.3 mm when the 10 mm
    side is vertical and about 0.58 mm when the 20 mm side is.
 
+3. Say "open the workbench" to see the model in the browser. The agent calls
+   `aieng.open_workbench`. The page runs on this computer, follows the agent's
+   work, and stops when the agent session ends.
+
 ## If something fails
 
 | Symptom | Fix |
@@ -125,12 +131,11 @@ starts. Tell the user:
 | The doctor reports `[FAIL] solver` | The command lacks `--with cad-ccx==2.23.0`, or `AIENG_CCX_CMD` names a command the server cannot find: remove it or use an absolute path. |
 | The doctor reports `[FAIL] analysis_stack` | The server was installed without the `[full]` (or `[cad]`) extra: use the command from step 4 exactly. |
 | The solver exits immediately with no output on Windows | `AIENG_CCX_CMD` points at a conda environment's `ccx.exe`: remove it, or use `<absolute path to conda> run -n <env> ccx`. |
+| The doctor reports `[WARN] workbench` | The build could not reach `registry.npmjs.org`. Allow it, then run the step 4 doctor with `--refresh` after `uvx`. |
+| The browser says "Not connected" | The agent session that served the page has ended. Ask the agent to open the workbench again. |
 | `uvx` fails to resolve build123d / OCP | Add `--python 3.12` after `uvx` (the CAD kernel ships wheels for Python 3.10-3.12). |
 
-## Optional: the 3D viewer
+## Working on the code
 
-The MCP server alone is enough to model and analyse; each build comes back in
-the chat with a four-view picture. The browser viewer (live 3D model, stress
-colours, approval cards) needs a clone of the repository, a conda environment
-with Python 3.11 and Node.js:
-<https://github.com/armpro24-blip/cad-cae-copilot#run-from-source>.
+To change the workbench or the server, run them from a clone:
+<https://github.com/armpro24-blip/cad-cae-copilot#develop-from-source>.

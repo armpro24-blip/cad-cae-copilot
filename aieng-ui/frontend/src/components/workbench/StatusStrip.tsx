@@ -17,7 +17,7 @@ const LIVE: Record<string, [string, string]> = {
   connecting: ["Connecting", "idle"],
   reconnecting: ["Reconnecting", "warn"],
   polling: ["Polling", "warn"],
-  offline: ["Offline", "failed"],
+  offline: ["Not connected. Ask your agent to open the workbench.", "failed"],
 };
 
 /** Load case (when there is a choice), headline numbers, and the three separate verdicts. */

@@ -34,7 +34,11 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 告诉我端部挠度。
 ```
 
-助手建模前会先给你看方案，求解前会再问一次。最新的预发布版本是 [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6)，下面的截图来自当前源码。
+助手建模前会先给你看方案，求解前会再问一次。
+
+**3. 说“打开工作台”**，就能在浏览器里看模型、点选零件。页面随助手的操作更新，助手会话结束后停止。
+
+最新的预发布版本是 [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6)，还不含浏览器工作台。按上面的方法安装的是当前源码，已经包含。
 
 ## 可以让它做什么
 
@@ -69,7 +73,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
   </tr>
 </table>
 
-工作台目前需要[从源码运行](#运行工作台)，界面默认英文，可在设置里切换为中文。
+界面默认英文，可在设置里切换为中文。
 
 ## 给它一个目标
 
@@ -146,9 +150,9 @@ flowchart TB
 
 语言模型由你的 AI 助手提供，服务器不需要 API 密钥。各客户端的设置、审批方式，以及[一次批准多次分析](aieng-ui/backend/MCP_SETUP.md#approve-a-bounded-analysis-task)，见[连接 AI 助手](aieng-ui/backend/MCP_SETUP.md)。
 
-## 运行工作台
+## 从源码开发
 
-需要 Node.js 和一个名为 `aieng311` 的 conda 环境。重新仿真还需要 [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx)，查看已有结果不需要。
+要修改工作台或服务器时使用。需要 Node.js 和一个名为 `aieng311` 的 conda 环境。重新仿真还需要 [CalculiX](INSTALL.md#3-install-the-calculix-solver-ccx)，查看已有结果不需要。
 
 ```bash
 git clone https://github.com/armpro24-blip/cad-cae-copilot.git
