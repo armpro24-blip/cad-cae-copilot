@@ -375,6 +375,8 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
                     f" (E={modulus_gpa:.4g} GPa)" if modulus_gpa else "",
                 )
             )
+    for label, name in (materials.get("part_materials") or {}).items():
+        lines.append(f"material of {label}: {name}")
     for bc in (bcs.get("boundary_conditions") or []):
         if isinstance(bc, dict):
             lines.append(
@@ -1129,6 +1131,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
         from .. import cae_setup_intent as _intent
         from .. import materials_bridge as _mb
+        from .. import part_materials as _parts
         from .. import simulation_runner as _sr
 
         package_path: str | None = inp.get("packagePath") or inp.get("package_path")
@@ -1155,6 +1158,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 prior_setup_raw = (
                     zf.read("simulation/setup.yaml") if "simulation/setup.yaml" in names else None
                 )
+                feature_graph = (
+                    _json.loads(zf.read(_parts.FEATURE_GRAPH_PATH))
+                    if _parts.FEATURE_GRAPH_PATH in names else {}
+                )
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "code": "package_unreadable", "message": str(exc)}
         if not topo_raw:
@@ -1171,8 +1178,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # ── Material ────────────────────────────────────────────────────────
         material = inp.get("material")
         if isinstance(material, str) and material.strip():
-            details = _mb.get_material_details(material.strip())
-            if details.get("status") != "ok":
+            material_record = _parts.library_record(material.strip())
+            if material_record is None:
                 return {
                     "status": "error",
                     "code": "material_not_found",
@@ -1180,23 +1187,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         f"Material {material!r} is not in the library. "
                         "Call aieng.list_materials, or pass explicit properties."
                     ),
-                    "detail": details,
+                    "detail": _mb.get_material_details(material.strip()),
                 }
-            props = details.get("properties") or {}
-            material_record = {
-                "name": details.get("name") or material.strip(),
-                "density_kg_m3": props.get("density_kg_m3"),
-                "youngs_modulus_pa": (
-                    float(props["youngs_modulus_mpa"]) * 1e6
-                    if props.get("youngs_modulus_mpa") is not None else None
-                ),
-                "poisson_ratio": props.get("poisson_ratio"),
-                "yield_strength_pa": (
-                    float(props["yield_strength_mpa"]) * 1e6
-                    if props.get("yield_strength_mpa") is not None else None
-                ),
-            }
-            material_record = {k: v for k, v in material_record.items() if v is not None}
         elif isinstance(material, dict) and material:
             material_record = dict(material)
             # Checked here, before anything is written or meshed: a dict whose
@@ -1358,6 +1350,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         from .. import simulation_runner as _sr
 
         material_record = _sr._canonical_material(material_record)
+        try:
+            materials, part_materials = _parts.compose_setup(material_record, feature_graph, topology)
+        except _parts.PartMaterialError as exc:
+            return {"status": "error", "code": "part_material_invalid", "message": str(exc)}
+        materials_doc = authored_setup_document("materials", materials, authored_by="cae.setup_static")
+        if part_materials:
+            materials_doc["part_materials"] = part_materials
 
         # `authored_by`, not a `source_file`: these were written from engineering
         # intent, never parsed from the synthesised source deck.
@@ -1365,8 +1364,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             {"action_type": "create_file", "path": "simulation/solver_settings.json",
              "content": solver_settings},
             {"action_type": "create_file", "path": "simulation/cae_imports/parsed_materials.json",
-             "content": authored_setup_document(
-                 "materials", [material_record], authored_by="cae.setup_static")},
+             "content": materials_doc},
             {"action_type": "create_file",
              "path": "simulation/cae_imports/parsed_boundary_conditions.json",
              "content": authored_setup_document(
@@ -1375,6 +1373,19 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         loads: list[dict[str, Any]] = []
         share_bases: list[str] = []
         setup_warnings: list[str] = []
+        replaced = {k: v for k, v in part_materials.items() if v.upper() != material_record["name"].upper()}
+        if replaced:
+            setup_warnings.append(
+                "Parts keep the material set with set_part_material instead of "
+                f"{material_record['name']}: "
+                + ", ".join(f"{label} = {name}" for label, name in replaced.items())
+                + "."
+            )
+        if len(materials) > 1:
+            setup_warnings.append(
+                "Several materials: nodal stresses are averaged across the joints between "
+                "them, and no single yield strength applies, so judge strength part by part."
+            )
         face_area = {
             str(e.get("id")): float(e.get("area") or 0.0)
             for e in (topology.get("entities") or [])
@@ -1501,6 +1512,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 f"{_mat_e_gpa:.4g}" if _mat_e_gpa is not None else "unknown",
                 _mat_nu,
             ),
+            *(f"material of {label}: {name}" for label, name in part_materials.items()),
             "fixed (all DOF 1-3): " + "; ".join(
                 _intent.describe_face(faces_by_id[fid], body_names)
                 for fid in fix_hit["face_ids"] if fid in faces_by_id
@@ -1547,6 +1559,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 # One load: an object, as before. Several: one entry per face set.
                 "load": (resolved_loads[0] if len(resolved_loads) == 1 else resolved_loads or None),
                 "material": material_record,
+                "part_materials": part_materials,
             },
             "written_artifacts": [p["path"] for p in patches if p["action_type"] != "delete_file"],
             "replaced_setup_yaml": replaced_setup,
@@ -2766,6 +2779,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             from .. import simulation_runner
 
             source_deck_synthesis = simulation_runner.ensure_source_deck_from_mesh(package_path)
+        except simulation_runner.PartMaterialError as exc:
+            return {
+                "ok": False,
+                "tool": "cae.generate_solver_input",
+                "status": "error",
+                "code": "part_material_mismatch",
+                "message": str(exc),
+            }
         except Exception as exc:  # noqa: BLE001 — best-effort; deck gen reports the real gap
             source_deck_synthesis = {"created": False, "status": "error", "message": str(exc)}
 

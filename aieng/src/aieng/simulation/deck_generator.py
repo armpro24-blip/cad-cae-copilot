@@ -552,6 +552,7 @@ def _resolve_loads(
                 if _is_pressure(load):
                     mapped_loads.append({**_pressure_entry(load), "target": nset})
                     continue
+                _refuse_unsupported_loads([load])
                 direction = load.get("direction", [0, -1, 0])
                 value = float(load.get("value_n", 0.0) or 0.0)
                 components = _load_components(direction, value)
@@ -635,6 +636,7 @@ def _normalize_parsed_loads(loads: list[Any]) -> list[dict[str, Any]]:
         if _is_pressure(load):
             out.append(_pressure_entry(load))
             continue
+        _refuse_unsupported_loads([load])
         if "dof" in load:
             out.append(load)
             continue
@@ -660,6 +662,22 @@ def _normalize_parsed_loads(loads: list[Any]) -> list[dict[str, Any]]:
                 }
             )
     return out
+
+
+#: A load with no type is a force; a heat flux is a load on DOF 11.
+_LOAD_TYPES = ("force", "pressure", "heat_flux")
+
+
+def _refuse_unsupported_loads(loads: list[dict[str, Any]]) -> None:
+    """A load type with no card here was read as a force, usually of 0 N."""
+    for load in loads:
+        kind = str(load.get("type") or "force").strip().lower()
+        if kind not in _LOAD_TYPES:
+            raise MissingSetupError(
+                f"Load '{load.get('id', 'unknown')}' has type {load['type']!r}, which this "
+                f"generator cannot emit. Supported: {', '.join(_LOAD_TYPES)}. Remove it, or "
+                "state it as an equivalent force or pressure."
+            )
 
 
 def _is_pressure(load: dict[str, Any]) -> bool:
@@ -947,7 +965,7 @@ def _assemble_deck(
             )
             materials[0]["name"] = solid_name
     elif solid_mats:
-        setup_names = {m.get("name", "") for m in materials}
+        setup_names = {str(m.get("name", "")).upper() for m in materials}
         for sm in solid_mats:
             if sm not in setup_names:
                 warnings.append(

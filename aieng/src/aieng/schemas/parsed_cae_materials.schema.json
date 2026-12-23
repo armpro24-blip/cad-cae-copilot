@@ -60,6 +60,14 @@
         "additionalProperties": false
       }
     },
+    "part_materials": {
+      "$comment": "Part label -> material name, for parts not made of the first material.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "parser": {
       "type": "object",
       "required": [
