@@ -890,6 +890,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 
     # ── read-only inspection ──────────────────────────────────────────────────
     "aieng.inspect_package": _project_id_schema({"properties": {
+        "compare_step_pair": {
+            "type": "boolean", "enum": [True],
+            "description": (
+                "Compare geometry/source.step to geometry/generated.step (one solid each): "
+                "SHA256, volumes and added/removed XYZ bounds in mm. Exclusive of face_query and displacement_peak_run."
+            ),
+        },
         "displacement_peak_run": {
             "type": "string",
             "description": (
