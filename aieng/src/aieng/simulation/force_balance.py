@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 
 from .surface_loads import facet_area, free_facets, outward_normal, parse_mesh
@@ -113,7 +114,7 @@ def _loads_and_supports(deck: str):
         supports[str(node)].update((node, i) for i in axes)
     if steps != ["*STEP", "*STATIC"] or not supports or not any(loads.values()):
         raise ValueError("expected one static step with forces and restraints")
-    return nodes, supports, loads, equations, sets, gravity
+    return nodes, elements, supports, loads, equations, sets, gravity
 
 
 def _load_set_resultants(deck, sets, names, loads, gravity):
@@ -143,6 +144,77 @@ def _load_set_resultants(deck, sets, names, loads, gravity):
     return {"load_sets_n": totals}
 
 
+def _face_block(rows, shares: dict[int, float]) -> list[float]:
+    """Match one generator block before shared node contributions are added."""
+    low, high = -math.inf, math.inf
+    axis = None
+    values = []
+    for node in sorted(shares):
+        target, dof, field = next(rows)
+        if target != str(node) or dof not in ("1", "2", "3") or axis not in (None, dof):
+            raise ValueError("Unexpected CLOAD node or component")
+        axis = dof
+        value = float(field)
+        if not math.isfinite(value) or not value or field != f"{value:.8g}":
+            raise ValueError("Expected nonzero generated force")
+        values.append(value)
+        # All rows must admit the same total at the generator's .8g precision.
+        # Reformatting the rounded rows' sum alone can shift a last digit.
+        mantissa, exponent = f"{abs(value):.7e}".split("e")
+        half_step = 0.5 * 10.0 ** (int(exponent) - 7)
+        share = shares[node]
+        # At a power of ten the preceding decimal step is ten times smaller.
+        inward = half_step / 10 if mantissa == "1.0000000" else half_step
+        sign = math.copysign(1, value)
+        a = (value - sign * inward) / share
+        b = (value + sign * half_step) / share
+        low, high = max(low, min(a, b)), min(high, max(a, b))
+    total = math.fsum(values)
+    candidate = low + (high - low) / 2
+    if (low > high or not math.isclose(total, candidate, rel_tol=1e-7)
+            or any(f"{candidate * shares[n]:.8g}" != f"{v:.8g}"
+                   for n, v in zip(sorted(shares), values))):
+        raise ValueError("Inconsistent uniform traction")
+    return [total if i == axis else 0.0 for i in ("1", "2", "3")]
+
+
+def _uniform_blocks(deck, names, nodes, elements, sets):
+    """Optional consistency check, independent of the nodal partition."""
+    from .deck_generator import _LoadSurfaces
+    from .static_mesh_summary import _check_coverage
+
+    cards = [line.strip().upper() for line in deck.splitlines()
+             if line.strip().startswith("*") and not line.strip().startswith("**")]
+    step = [card for card in cards if card.startswith(
+        ("*STEP", "*STATIC", "*CLOAD", "*DLOAD", "*END STEP"))]
+    if (len(step) != 4 or not re.fullmatch(r"\*STEP(?:,\s*NAME=[^,]+)?", step[0])
+            or step[1:] != ["*STATIC", "*CLOAD", "*END STEP"]
+            or names != sorted(k for k in sets if k.upper().startswith("LOAD_"))):
+        return {}
+    _check_coverage(deck, len(nodes), len(elements))
+    if (len({eid for eid, _, _ in elements}) != len(elements)
+            or any(len(set(ids)) != len(ids) or any(n not in nodes for n in ids)
+                   for _, _, ids in elements)):
+        return {}
+    surfaces = _LoadSurfaces(deck)
+    rows = (fields for card, fields in _cards(deck) if card == "*CLOAD")
+    seen = set()
+    totals = {}
+    for name in names:
+        faces = surfaces.facets(name)
+        covered = {n for face in faces for n in face.corners + face.midsides}
+        if (not faces or covered != set(sets[name]) or len(covered) != len(sets[name])
+                or not seen.isdisjoint(faces)
+                or any(not facet_area(face, nodes) > 0 for face in faces)):
+            return {}
+        seen.update(faces)
+        shares = surfaces.nodal_shares(name)
+        if not shares:
+            return {}
+        totals[name] = _face_block(rows, shares)
+    return totals if next(rows, None) is None else {}
+
+
 def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float], float]:
     """Sum r cross F and the uncancelled scale of the nodal moments (N mm)."""
     terms = [[], [], []]
@@ -157,7 +229,7 @@ def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float]
 def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] | None = None) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
-        nodes, supports, loads, equations, sets, gravity = _loads_and_supports(deck)
+        nodes, elements, supports, loads, equations, sets, gravity = _loads_and_supports(deck)
         fields = [d for d in datasets if d["field_name"] == "FORC"]
         if not fields:
             return {
@@ -217,6 +289,14 @@ def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] 
                     raise ValueError("inconsistent *EQUATION reaction")
         split = (_load_set_resultants(deck, sets, load_set_names, loads, gravity)
                  if load_set_names is not None else {})
+        if load_set_names and not gravity:
+            try:
+                blocks = _uniform_blocks(deck, load_set_names, nodes, elements, sets)
+            except (ArithmeticError, KeyError, StopIteration, ValueError):
+                # Unsupported meshes or incomplete blocks do not invalidate equilibrium.
+                blocks = {}
+            if blocks:
+                split["uniform_face_loads_n"] = blocks
         return {"status": "balanced" if balanced else "unbalanced", **split,
                 "moment_origin_mm": origin, "applied_moment_n_mm": applied_moment,
                 "reaction_moment_n_mm": reaction_moment,

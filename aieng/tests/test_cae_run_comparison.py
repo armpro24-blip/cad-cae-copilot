@@ -612,7 +612,8 @@ def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):
     assert result["current"]["geometry_relation"] == "unknown"
 
 
-def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None):
+def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None,
+                first_set="2", cload_rows=None, provenance=None):
     prefix = f"simulation/runs/{run_id}/"
     inp, frd = prefix + "solver_input.inp", prefix + "outputs/result.frd"
     stamp = "2026-01-01T10:00:00Z"
@@ -629,15 +630,18 @@ def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None):
         setup["LOAD_002"] = ["load_002"]
         extra_set = f"*NSET,NSET=LOAD_002\n{second_set}\n"
         loads = f"*CLOAD\n2,1,{force}\n1,1,{100 - force}\n"
+    if cload_rows is not None:
+        loads = f"*CLOAD\n{cload_rows}\n"
     zf.writestr(prefix + "deck_provenance.json", json.dumps({
         "run_id": run_id, "solver_input": inp, "generated_at_utc": stamp,
         "geometry_revision": 0, "setup_nsets": setup,
+        **(provenance or {}),
     }))
     material = ("*SOLID SECTION, ELSET=EALL, MATERIAL=TEST\n*MATERIAL, NAME=TEST\n"
                 f"*ELASTIC\n70000,0.3\n*DENSITY\n{density}\n") if density is not None else ""
     zf.writestr(inp, f"*HEADING\n{title}\nGenerated at: {stamp}\n*NODE\n1,0,0,0\n2,1,0,0\n"
                 "3,0,2,0\n4,0,0,3\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n1,1,2,3,4\n"
-                f"{material}*NSET,NSET=BC_001\n1,3,4\n*NSET,NSET=LOAD_001\n2\n"
+                f"{material}*NSET,NSET=BC_001\n1,3,4\n*NSET,NSET=LOAD_001\n{first_set}\n"
                 f"{extra_set}*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n"
                 f"{loads}*NODE FILE\nU,RF\n*END STEP\n")
 
@@ -657,6 +661,49 @@ def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None):
                 + row(1, reaction) + ("" if fault == "partial" else row(2, force))
                 + row(3, 0) + row(4, 0)
                 + " -3\n 9999\n")
+
+
+@pytest.mark.parametrize("invalid", [
+    {}, {"element_size_mm": True}, {"element_size_mm": 0}, {"element_size_mm": -1},
+    {"element_size_mm": "2"}, {"element_size_mm": float("inf")},
+    {"element_size_mm": 3, "solver_input": "other.inp"},
+    {"element_size_mm": 3, "run_id": "run_001"},
+])
+def test_target_size_only_from_matching_provenance(tmp_path, invalid):
+    pkg = tmp_path / "sizes.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        _static_run(zf, "run_001", 50, provenance={"element_size_mm": 2.5})
+        _static_run(zf, "run_002", 50, provenance=invalid)
+    result = compare_runs(pkg)
+    assert result["baseline"]["recorded_target_element_size_mm"] == 2.5
+    assert "recorded_target_element_size_mm" not in result["current"]
+
+
+@pytest.mark.parametrize("rows, second", [
+    ("1,1,30\n2,1,30\n3,1,10\n4,1,20", "1,2,4"),  # merged
+    ("1,1,11\n2,1,9\n3,1,10\n1,1,19\n2,1,21\n4,1,20", "1,2,4"),  # same nodal sums
+    ("1,1,10\n2,1,10\n3,1,10\n1,1,20\n2,1,20\n3,1,20", "1,2,3"),  # identical
+    ("1,1,20\n2,1,20\n4,1,20\n1,1,10\n2,1,10\n3,1,10", "1,2,4"),  # swapped
+    ("2,1,10\n1,1,10\n3,1,10\n1,1,20\n2,1,20\n4,1,20", "1,2,4"),  # node order
+    ("1,1,10\n2,2,10\n3,1,10\n1,1,20\n2,1,20\n4,1,20", "1,2,4"),  # mixed DOF
+    ("1,1,10\n2,1,10\n3,1,10\n1,1,20\n2,1,20", "1,2,4"),  # missing
+    ("1,1,10\n2,1,10\n3,1,10\n1,1,20\n2,1,20", "1,2"),  # line
+    ("1,1,10\n2,1,10\n3,1,10\n*CLOAD\n1,1,20\n2,1,20\n4,1,20", "1,2,4"),
+])
+def test_shared_face_evidence_requires_separate_uniform_blocks(tmp_path, rows, second):
+    pkg = tmp_path / "shared.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 30, first_set="1,2,3", second_set="1,2,4",
+                    cload_rows="1,1,10\n2,1,10\n3,1,10\n1,1,20\n2,1,20\n4,1,20")
+        _static_run(zf, "run_002", 30, first_set="1,2,3", second_set=second, cload_rows=rows)
+    result = compare_runs(pkg)
+    before, after = (result[role]["force_balance"] for role in ("baseline", "current"))
+    assert before["uniform_face_loads_n"] == {"LOAD_001": [30, 0, 0], "LOAD_002": [60, 0, 0]}
+    assert "uniform_face_loads_n" not in after
+    for balance in (before, after):
+        assert "shared" in balance["load_sets_reason"]
+        assert "load_sets_n" not in balance
 
 
 def test_comparison_uses_each_runs_material_and_supports(tmp_path):
