@@ -480,12 +480,15 @@ def _generated_inputs(source: zipfile.ZipFile) -> tuple[bytes, bytes, bytes]:
     if not _schema_validator("manifest.schema.json").is_valid(manifest) or manifest["units"] != DEFAULT_UNITS:
         raise ValueError("Invalid generated package manifest or units.")
     resources = manifest["resources"]
-    # An edited import retains the original resource index and source STEP.
-    # Redo can omit the normalized copy. Neither is the current geometry.
-    expected = {"source": _SOURCE, "normalized": _STEP, "topology_map": _TOPOLOGY} if _SOURCE in names else {}
-    if (resources.get("geometry") != expected or resources.get("simulation") != {}
-            or manifest.get("source_mode") != ("step" if expected else None)
-            or _STEP in names and (not expected or source.read(_STEP) != source.read(_SOURCE))):
+    # Legacy edits index the normalized copy even after redo removes it.
+    # New edits retire both the copy and its index, keeping the original STEP.
+    imported = _SOURCE in names
+    expected = [{"source": _SOURCE, "normalized": _STEP, "topology_map": _TOPOLOGY}] if imported else [{}]
+    if imported and _STEP not in names:
+        expected.append({"source": _SOURCE, "topology_map": _TOPOLOGY})
+    if (resources.get("geometry") not in expected or resources.get("simulation") != {}
+            or manifest.get("source_mode") != ("step" if imported else None)
+            or _STEP in names and (not imported or source.read(_STEP) != source.read(_SOURCE))):
         raise ValueError("Ambiguous generated package manifest or STEP inputs.")
     return source.read(_GENERATED), source.read(_TOPOLOGY), raw
 

@@ -4965,6 +4965,7 @@ def _detect_advanced_features(features: list[dict[str, Any]], source_code: str) 
         feature = {
             "id": f"feat_{ftype}_{counter['n']:03d}",
             "type": ftype, "name": name, "parameters": params, "intent": {"role": role},
+            "geometry_refs": {},  # Source patterns do not identify topology entities.
         }
         if recognition:
             feature["recognition"] = recognition
@@ -6666,12 +6667,29 @@ def _manifest_bytes(manifest: dict[str, Any]) -> bytes:
     return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _upgraded_package_manifest(pkg_path: Path) -> bytes | None:
-    """A conforming manifest for an existing package, or None if it already has one.
+def _stale_step_derivatives(archive: zipfile.ZipFile) -> set[str]:
+    # Markdown summaries can contain hand-written notes. Only invalidate
+    # structured geometry derivatives and the importer's generated status.
+    stale = {"geometry/normalized.step", "graph/aag.json", "validation/completeness_report.json"}
+    status = "validation/status.yaml"
+    if status in archive.namelist() and archive.read(status).startswith(b"generated_by: aieng "):
+        stale.add(status)
+    return stale
 
-    Returns None for a manifest that already declares `model_id` so a rewrite
-    does not churn `created_by` on every build.
-    """
+
+def _remove_resource_paths(resources: dict[str, Any], paths: set[str]) -> None:
+    """Resource paths may occur in nested groups or lists, including aliases."""
+    for key, value in list(resources.items()):
+        if isinstance(value, dict):
+            _remove_resource_paths(value, paths)
+        elif isinstance(value, list):
+            resources[key] = [v for v in value if not isinstance(v, str) or v not in paths]
+        elif isinstance(value, str) and value in paths:
+            del resources[key]
+
+
+def _upgraded_package_manifest(pkg_path: Path, drop: set[str] | None = None) -> bytes | None:
+    """Upgrade legacy manifests and unindex retired artifacts without changing provenance."""
     try:
         with zipfile.ZipFile(pkg_path, "r") as zf:
             if "manifest.json" not in zf.namelist():
@@ -6679,9 +6697,15 @@ def _upgraded_package_manifest(pkg_path: Path) -> bytes | None:
             manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
     except Exception:  # noqa: BLE001 - an unreadable manifest is not a build failure
         return None
-    if not isinstance(manifest, dict) or manifest.get("model_id"):
+    if not isinstance(manifest, dict):
         return None
-    return _manifest_bytes(_upgrade_aieng_manifest(manifest, pkg_path.stem))
+    if not manifest.get("model_id"):
+        manifest = _upgrade_aieng_manifest(manifest, pkg_path.stem)
+    elif not drop:
+        return None
+    if drop and isinstance(manifest.get("resources"), dict):
+        _remove_resource_paths(manifest["resources"], drop)
+    return _manifest_bytes(manifest)
 
 
 def _write_cad_artifacts(
@@ -6696,6 +6720,7 @@ def _write_cad_artifacts(
 ) -> tuple[dict[str, Any] | None, int]:
     previous_topology = None
     previous_revision = 0
+    drop: set[str] = set()
     # Stable face identity across rebuilds. Face ids come from enumeration
     # order, and a topology-CHANGING edit (e.g. cutting a hole) re-enumerates:
     # measured on the reference beam, face_002 (the +X load face) came back
@@ -6713,6 +6738,9 @@ def _write_cad_artifacts(
 
             with zipfile.ZipFile(pkg_path, "r") as _prev_zf:
                 _names = set(_prev_zf.namelist())
+                # Keep the original STEP for replay, not its superseded geometry or assessments.
+                if _IMPORTED_STEP in _names:
+                    drop.update(_stale_step_derivatives(_prev_zf))
                 previous_topology = (
                     json.loads(_prev_zf.read("geometry/topology_map.json"))
                     if "geometry/topology_map.json" in _names
@@ -6759,7 +6787,6 @@ def _write_cad_artifacts(
     # consistent with the geometry on every execute/edit/replace/remove. If the
     # rebuild fails, DROP the stale artifacts so the serving path rebuilds them
     # on demand from topology instead of trusting an outdated file.
-    drop: set[str] = set()
     try:
         from .brep_graph import (
             BREP_DIGEST_MEMBER,
@@ -6774,20 +6801,14 @@ def _write_cad_artifacts(
         artifacts[BREP_DIGEST_MEMBER] = _bg["digest"].encode("utf-8")
     except Exception as _bg_err:  # noqa: BLE001
         print(f"[cad] brep_graph regen failed, invalidating stale copy: {_bg_err}", file=sys.stderr)
-        drop = {"graph/brep_graph.json", "graph/entity_index.json", "ai/brep_digest.md"}
+        drop.update({"graph/brep_graph.json", "graph/entity_index.json", "ai/brep_digest.md"})
 
     pkg_path.parent.mkdir(parents=True, exist_ok=True)
 
     if pkg_path.exists():
-        # A package created before this path used the format library's builder
-        # carries a stub manifest. Upgrade it here rather than only in a
-        # migration script: every rewrite is a chance to repair it, so the fix
-        # reaches any project still being worked on without anyone running
-        # anything. Additive â€” declared fields are kept (#513).
-        if "manifest.json" not in artifacts:
-            upgraded = _upgraded_package_manifest(pkg_path)
-            if upgraded is not None:
-                artifacts["manifest.json"] = upgraded
+        upgraded = _upgraded_package_manifest(pkg_path, drop)
+        if upgraded is not None:
+            artifacts["manifest.json"] = upgraded
 
         tmp = pkg_path.with_suffix(".tmp.aieng")
         try:
