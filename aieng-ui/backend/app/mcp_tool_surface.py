@@ -7,7 +7,8 @@ Two filters, applied in this order:
    panels and other tools that call them internally keep working; an agent just
    does not see them by default. Every tool listed costs context in every
    session, and these families are off the core CAD -> CAE loop (#579).
-2. The compact surface (``--compact-tool-surface`` or
+2. The CAD surface (``--cad-tool-surface``) keeps everyday CAD tools only.
+   The compact surface (``--compact-tool-surface`` or
    ``AIENG_MCP_COMPACT_SURFACE=1``) keeps only a curated subset, for clients
    with a small active-tool budget such as Cursor.
 """
@@ -16,10 +17,7 @@ from __future__ import annotations
 
 import os
 
-# Curated subset of high-frequency agent-facing tools. Keep this list under ~35
-# items to stay within Cursor-style ~40-tool caps while preserving the core
-# onboarding → CAD → CAE → results workflow.
-ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
+_CAD_CORE = frozenset({
     # Onboarding + context
     "aieng.agent_readme",
     "aieng.guide",
@@ -27,7 +25,6 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "aieng.agent_context",
     "aieng.create_project",
     "aieng.inspect_package",
-    "aieng.value_demo_check",
     "aieng.convert",
     "aieng.open_workbench",
 
@@ -44,6 +41,21 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "cad.edit_parameters",
     "cad.author_brief",
     "cad.get_brief",
+})
+
+CAD_MCP_TOOLS = _CAD_CORE | {
+    "cad.propose_edit_parameter",
+    "cad.get_named_part_bbox",
+    "cad.validate_subpart",
+    "cad.validate_targets",
+    "cad.undo",
+    "cad.export_step",
+    "cad.generate_drawing",
+}
+
+# Keep the compact CAD → CAE → results workflow within Cursor-style ~40-tool caps.
+ESSENTIAL_MCP_TOOLS: frozenset[str] = _CAD_CORE | {
+    "aieng.value_demo_check",
     "cad.set_reference_image",
     "cad.search_reference_image",
 
@@ -66,7 +78,7 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "list_materials",
     "get_material_details",
     "compare_materials",
-})
+}
 
 
 # Hidden from the tool list unless experimental tools are enabled. Each family

@@ -890,8 +890,12 @@ def _set_registration_signature(handler: Any, schema: dict[str, Any]) -> None:
     handler.__signature__ = signature.replace(parameters=params)
 
 
-def _server_instructions(experimental_tools: bool) -> str:
-    """Server instructions; say how to list experimental tools when they are hidden."""
+def _server_instructions(experimental_tools: bool, *, cad_surface: bool = False) -> str:
+    if cad_surface:
+        return (
+            "CAD-only editing. Call aieng_agent_readme first. Guides cover the full "
+            "workbench; only tools returned by tools/list are available here."
+        )
     if experimental_tools:
         return _SERVER_DESCRIPTION
     return _SERVER_DESCRIPTION + "\n" + mcp_tool_surface.EXPERIMENTAL_TOOLS_HINT + "\n"
@@ -901,6 +905,7 @@ def _build_mcp_server(
     name: str = "aieng-workbench",
     *,
     compact_surface: bool | None = None,
+    cad_surface: bool = False,
     experimental_tools: bool | None = None,
     managed_session: str | None = None,
 ) -> FastMCP:
@@ -912,8 +917,8 @@ def _build_mcp_server(
     Args:
         compact_surface: If True, expose only the curated subset of tools for
             clients with a small active-tool budget (e.g. Cursor). If None,
-            the value is read from ``AIENG_MCP_COMPACT_SURFACE``. The full
-            surface is exposed when both are false.
+            the value is read from ``AIENG_MCP_COMPACT_SURFACE``.
+        cad_surface: Expose only everyday CAD tools, overriding environment defaults.
         experimental_tools: If True, also list the experimental tools in
             ``mcp_tool_surface.EXPERIMENTAL_MCP_TOOLS``. If None, the value is
             read from ``AIENG_MCP_EXPERIMENTAL_TOOLS``.
@@ -931,10 +936,12 @@ def _build_mcp_server(
     tool_defs = _rt.list_tools_for_mcp()
     if not experimental_tools:
         tool_defs = [t for t in tool_defs if not mcp_tool_surface.is_experimental_mcp_tool(t["name"])]
-    if compact_surface:
+    if cad_surface:
+        tool_defs = [t for t in tool_defs if t["name"] in mcp_tool_surface.CAD_MCP_TOOLS]
+    elif compact_surface:
         tool_defs = [t for t in tool_defs if mcp_tool_surface.is_essential_mcp_tool(t["name"])]
 
-    mcp = FastMCP(name, instructions=_server_instructions(experimental_tools))
+    mcp = FastMCP(name, instructions=_server_instructions(experimental_tools, cad_surface=cad_surface))
     _register_mcp_first_prompts_and_resources(mcp)
     read_guide_topics: set[str] = set()
 
@@ -1353,6 +1360,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Server log level. stdio transport requires WARNING+ so logs don't corrupt the framed protocol.",
     )
     parser.add_argument(
+        "--cad-tool-surface",
+        action="store_true",
+        help=(
+            "List only everyday CAD tools: project setup, editing, validation, undo, "
+            "STEP and drawings. Overrides surface environment settings; incompatible "
+            "with --compact-tool-surface and --experimental-tools."
+        ),
+    )
+    parser.add_argument(
         "--compact-tool-surface",
         action="store_true",
         help=(
@@ -1370,6 +1386,8 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if args.cad_tool_surface and (args.compact_tool_surface or args.experimental_tools):
+        parser.error("--cad-tool-surface cannot be combined with --compact-tool-surface or --experimental-tools")
     _apply_cli_runtime_options(
         backend_url=args.backend_url,
         approval_mode=args.approval_mode,
@@ -1391,7 +1409,9 @@ def main(argv: list[str] | None = None) -> int:
     # One private identity per stdio transport, never shared by SSE clients
     # or sourced from the MCP tool arguments / public activity session.
     session = secrets.token_hex(32) if not args.http and _managed_approval_mode() and not _agentic_mode() else None
-    mcp = _build_mcp_server(compact_surface=args.compact_tool_surface, managed_session=session)
+    mcp = _build_mcp_server(
+        compact_surface=args.compact_tool_surface, cad_surface=args.cad_tool_surface, managed_session=session
+    )
     logger.info("registered %d tools", len(mcp._tool_manager._tools))  # type: ignore[attr-defined]
 
     if args.doctor:
