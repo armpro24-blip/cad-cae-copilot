@@ -108,14 +108,16 @@ The calculation assumes a rigid hub. Strength, fatigue and mount flexibility sti
 
 <img src="docs/assets/images/drawing.webp" width="100%" alt="An automatic A3 drawing of the bracket with three views, an isometric view, dimensions, a hole callout for four 11 mm through holes and a title block. It lists one slanted face without a dimension and says: check before manufacture."/>
 
-The drawing comes from the model and is redrawn when the model changes. It also lists what it could not dimension. Each project keeps:
+The drawing comes from the model and is redrawn when the model changes. It also lists what it could not dimension. Depending on the workflow, a project can contain:
 
 - generated build123d source with named dimensions you can edit,
 - STEP/STL/GLB exports, plus drawings as PDF and DXF,
 - the mesh, solver input, raw results and an [engineering report](demo/report.html),
 - topology maps and stable `@face:*` pointers, so a load stays on its face after most edits.
 
-Model, setup and results travel together in one `.aieng` file, a portable engineering evidence passport. Another engineer or agent can inspect, change and rerun the work instead of trusting a static render. The [handoff guide](docs/aieng-package-handoff.md) explains how to send and check one.
+A full `.aieng` project can serve as a portable engineering evidence passport. Open the [transfer fork decision](scripts/bench/agent_ab/transfer_fork/DECISION.md) to check three archived runs against the editable model instead of trusting a static render.
+
+A lightweight multi-load export carries geometry and check conditions only. See [what to send and how to verify it](docs/aieng-package-handoff.md).
 
 ## How far to trust a result
 
