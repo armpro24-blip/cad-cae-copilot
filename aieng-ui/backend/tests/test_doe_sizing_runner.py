@@ -289,6 +289,79 @@ def test_inversion_refusal_precedes_patch(marginal_mesh):
     solver.assert_not_called()
 
 
+@pytest.mark.parametrize("case", [
+    "valid", "curvature_ok", "ordinary", "patch", "budget", "binding",
+    "unavailable", "error", "inverted", "nonfinite", "partial", "moved", "rewired",
+])
+def test_multi_load_netgen_retry(marginal_mesh, monkeypatch, case):
+    from unittest.mock import Mock, call
+
+    import numpy as np
+    from app import recipe_deck, simulation_runner as sr
+
+    pkg, gmsh, repair, deck, solver = marginal_mesh
+    reserve = Mock()
+    intent = None if case == "ordinary" else {"reserve_multi": reserve}
+    monkeypatch.setattr(recipe_deck, "verify_authored_setup", lambda *_: None)
+    monkeypatch.setattr(sr, "_run_calculix", lambda *_a, **_kw: pytest.fail("unexpected launch"))
+    monkeypatch.setattr(sr, "_mapped_surfaces", lambda *_: {"fixed": {"Surface1"}})
+    mesh = gmsh.model.mesh
+    mesh.getElementQualities.side_effect = [
+        [0.2 if case == "valid" else -0.2], [0.3 if case == "curvature_ok" else -0.1],
+        [{"inverted": 0.0, "nonfinite": float("nan")}.get(case, 0.4)],
+    ]
+    gmsh.option.getString.return_value = "Mesh" if case == "unavailable" else "Mesh Netgen"
+    if case == "error":
+        mesh.optimize.side_effect = RuntimeError("optimization failed")
+    gmsh.model.getEntities.side_effect = lambda dim: [(3, 1), (3, 2)] if dim == 3 else [(2, 1)]
+
+    def elements(dim, tag=None):
+        if dim == 2:
+            return [9], [[1]], [[1, 2, 3, 5, 6, 7]]
+        if case == "partial" and mesh.optimize.called and tag == 2:
+            return [], [], []
+        return mesh.getElements.return_value
+
+    mesh.getElements.side_effect = elements
+    tri = np.array([1, 2, 3, 5, 6, 7])
+    xyz = mesh.getNodes.return_value[1].reshape(-1, 3)[tri - 1].ravel()
+    mesh.getNodes.side_effect = [(tri, xyz, []), (tri, xyz + int(case == "moved"), [])]
+    after = tri[[0, 1, 2, 4, 3, 5]] if case == "rewired" else tri
+    mesh.getElementsByType.side_effect = [([1], tri), ([1], after)]
+    result = sr.solve_package_static(pkg, recipe_intent=intent, repair_marginal_tets=case == "patch",
+                                     refinement_counts=(None, 1 if case == "binding" else 0))
+    assert not result["solver_executed"]
+    repair.assert_not_called()
+    deck.assert_not_called()
+    solver.assert_not_called()
+    reserve.assert_not_called()
+    quality = result["mesh_accuracy"]["jacobian"]
+    if case in {"valid", "curvature_ok", "ordinary", "patch"}:
+        assert result["status"] == ("mesh_budget" if case in {"valid", "curvature_ok"} else "inverted_elements")
+        mesh.optimize.assert_not_called()
+        mesh.getNodes.assert_not_called()
+        assert "netgen_retry" not in quality
+        return
+    report = quality["netgen_retry"]
+    assert report["initial_min_scaled_jacobian"] == -0.1
+    assert mesh.generate.call_count == 2
+    if case == "unavailable":
+        mesh.optimize.assert_not_called()
+    else:
+        mesh.optimize.assert_called_once_with("Netgen")
+        if case != "error":
+            assert mesh.setOrder.call_args_list == [call(2), call(2), call(1), call(2)]
+    if case in {"budget", "binding"}:
+        assert report["status"] == "positive" and quality["min_scaled_jacobian"] == 0.4
+        assert "CAD binding" in result["error"] if case == "binding" else result["status"] == "mesh_budget"
+    else:
+        gmsh.write.assert_not_called()
+        assert result["status"] == "inverted_elements" and quality["inverted_element_count"] == 1
+        assert report["status"] == ("inverted" if case == "inverted" else "failed")
+        if case in {"moved", "rewired"}:
+            assert "changed the quadratic boundary" in report["error"]
+
+
 @pytest.mark.parametrize("reason", ["nonfinite", "missing", "partial", "band", "legacy"])
 def test_retry_refuses_invalid_candidate_before_solver(marginal_mesh, reason):
     import zipfile
