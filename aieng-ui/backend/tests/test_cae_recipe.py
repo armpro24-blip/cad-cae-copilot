@@ -284,6 +284,11 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
             samples["load_001"]["sampled_max"] = fine
             for sample in samples.values():
                 sample["deck_sha256"] = "a" * 64
+                sample["element_count"] = 6400
+            result["mesh_accuracy"].update(element_type="C3D10", jacobian={"element_count": 6400})
+            result["warnings"] = ["The mesh records no geometry revision, private details"] * 2 + ["private path"]
+        else:
+            result["mesh_accuracy"]["element_type"] = "C3D4 private"
         return result
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", simulated)
@@ -306,6 +311,13 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
     assert history["verdict_flip"] is (fine <= 0.12)
     assert history["limit_crossings"] == (["load_001"] if fine <= 0.12 else [])
     coarse, blocked, last = history["attempts"]
+    archived_sample = json.loads(original.splitlines()[0])["evidence"]["loads"]["load_001"]
+    assert coarse["deck_sha256"] == archived_sample["deck_sha256"] != last["deck_sha256"] == "a" * 64
+    assert coarse["element_count"] == archived_sample["element_count"]
+    assert "element_type" not in coarse and coarse["warnings"] == "none recorded"
+    assert last["element_count"] == 6400 and last["element_type"] == "C3D10"
+    assert last["warnings"] == "mesh revision missing (2), unclassified (1)"
+    assert "private" not in json.dumps(history)
     assert [coarse["mesh_size_mm"], last["mesh_size_mm"]] == [3, 1.5]
     assert [c["actual"] for c in coarse["checks"]] == pytest.approx([0.126543, 0.0861338])
     assert [c["limit"] for c in last["checks"]] == [0.12, 0.09]
@@ -321,7 +333,14 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
         del rows[1]["evidence"]["deck_verified"]
         log.write_text("".join(json.dumps(row) + "\n" for row in rows))
         assert preview(**request, imported=True)["mesh_sensitivity"] == history
+
+    def conflicting_readings(rows):
+        for sample in rows[0]["evidence"]["loads"].values():
+            sample.update(deck_sha256="A" * 64, element_count=6400)
+
     for edit in (
+        conflicting_readings,
+        lambda rows: rows[2]["mesh_accuracy"].update(element_count=6401),
         lambda rows: rows[0]["evidence"]["nodal_balance"].update(residual_n=1),
         lambda rows: rows[1].update(solver_calls=1 - launched),
         lambda rows: rows[1]["evidence"].update(deck_verified=not launched),
