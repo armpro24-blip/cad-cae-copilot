@@ -1720,8 +1720,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "package, set newRevision=true with a STEP/STP sourcePath to switch to a fresh "
             "package without overwriting originals. Omit overwrite, outPath and converterId. "
             "Then check geometry in aieng.agent_context and revalidate conditions. "
-            "For imported STEP edits check "
-            "cad.get_source for has_base; for measurement only use cad.validate_subpart instead."
+            "Before editing an imported STEP check cad.get_source for has_base. "
+            "For initial dimensions use aieng.inspect_package with a targeted face_query. "
+            "Check intermediate dimensions inside builds with require(condition, message). "
+            "Reimport the final exported STEP in cad.validate_subpart to verify delivery."
         ),
         input_schema=_schema("aieng.convert"),
     )
