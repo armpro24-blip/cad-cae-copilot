@@ -1186,6 +1186,40 @@ def test_cad_preview_endpoint_falls_back_to_stl(tmp_path: Path) -> None:
     assert resp.headers["content-type"] == "model/stl"
 
 
+def test_cad_preview_renders_import_without_publishing_or_using_stale_viewer(tmp_path: Path) -> None:
+    bd = pytest.importorskip("build123d")
+    trimesh = pytest.importorskip("trimesh")
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id = _make_project(settings, "restored-import")
+    step = tmp_path / "box.step"
+    bd.export_step(bd.Box(10, 20, 30), str(step))
+    members = {"geometry/source.step": step.read_bytes(), "geometry/normalized.step": step.read_bytes()}
+    package = _attach_package(settings, project_id, members)
+    stale = package.parent / "viewer" / "model.stl"
+    stale.write_bytes(_FAKE_STL)
+    before = package.read_bytes()
+    response = client.get(f"/api/projects/{project_id}/cad-preview")
+    assert response.status_code == 200 and response.headers["content-type"] == "model/gltf-binary"
+    mesh = tmp_path / "preview.glb"
+    mesh.write_bytes(response.content)
+    assert trimesh.load_scene(mesh).extents == pytest.approx((10, 20, 30))
+    assert stale.read_bytes() == _FAKE_STL and package.read_bytes() == before
+
+
+@pytest.mark.parametrize("member", ["geometry/source.py", "geometry/generated.step"])
+def test_cad_preview_never_renders_generated_models_base(tmp_path: Path, member: str) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id = _make_project(settings, "edited-import")
+    _attach_package(settings, project_id, {
+        "geometry/source.step": _FAKE_STEP, "geometry/normalized.step": _FAKE_STEP, member: b"not a preview",
+    })
+    with patch("app.services.platform_logic._step_to_stl_via_build123d") as render:
+        assert client.get(f"/api/projects/{project_id}/cad-preview").status_code == 404
+        render.assert_not_called()
+
+
 def test_cad_preview_endpoint_404_without_package(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings), raise_server_exceptions=False)

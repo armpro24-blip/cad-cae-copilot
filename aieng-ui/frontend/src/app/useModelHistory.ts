@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
 import type { Notice } from "../appTypes";
-import type { ChangeRecord } from "../types";
+import { useBrowserStorageState } from "./useBrowserStorageState";
 import { humanizeApiError } from "./apiError";
 import type { ModelRevision } from "./useEditDiff";
 
@@ -17,27 +17,31 @@ const REFUSALS: Array<[string, string]> = [
   ["cannot_save_current", "The current model could not be saved first, so it was left as it is."],
 ];
 
-/** Shows each change made while the project is open, and steps back and forth through them. */
+/** Show the current edit until dismissed, including when reopening a project. */
 export function useModelHistory({ revision, setNotice, refresh }: UseModelHistoryArgs) {
   const seen = useRef<{ projectId: string; revisionId: string } | null>(null);
-  const [shown, setShown] = useState<{ change: ChangeRecord; missedEdits: boolean } | null>(null);
+  const [missedEdits, setMissedEdits] = useState(false);
+  const [dismissed, setDismissed] = useBrowserStorageState<Record<string, string>>(
+    "aieng.dismissedChanges", {}, { storage: "local" },
+  );
   const [stepping, setStepping] = useState(false);
 
   useEffect(() => {
     if (!revision) return;
     const last = seen.current;
     seen.current = revision;
-    if (last?.projectId !== revision.projectId) {
-      setShown(null); // Opening a project is not a change.
-    } else if (last.revisionId !== revision.revisionId) {
-      setShown(revision.change && {
-        change: revision.change,
-        missedEdits: revision.change.from_revision_id !== last.revisionId,
-      });
+    if (last?.projectId !== revision.projectId || last.revisionId !== revision.revisionId) {
+      setMissedEdits(last?.projectId === revision.projectId && revision.change?.from_revision_id !== last.revisionId);
     }
   }, [revision]);
 
-  const dismissChange = useCallback(() => setShown(null), []);
+  const projectId = revision?.projectId;
+  const identity = revision?.change ? `${revision.revisionId}:${revision.geometryId}` : null;
+  const dismissChange = useCallback(() => {
+    if (projectId && identity) setDismissed(previous => ({ ...previous, [projectId]: identity }));
+  }, [projectId, identity, setDismissed]);
+  const shownChange = revision?.change && dismissed?.[revision.projectId] !== identity
+    ? { change: revision.change, missedEdits } : null;
 
   async function step(redo: boolean) {
     if (!revision || stepping) return;
@@ -69,5 +73,5 @@ export function useModelHistory({ revision, setNotice, refresh }: UseModelHistor
     }
   }
 
-  return { shownChange: shown?.change.to_revision_id === revision?.revisionId ? shown : null, dismissChange, step, stepping };
+  return { shownChange, dismissChange, step, stepping };
 }
