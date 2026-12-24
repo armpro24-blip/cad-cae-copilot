@@ -307,6 +307,29 @@ def test_runs_are_ordered_numerically_not_lexically(tmp_path: Path) -> None:
     assert result["current"]["run_id"] == "run_10"
 
 
+@pytest.mark.parametrize("finish, newest", [
+    ("2026-09-06T09:30:00Z", "run_001"),
+    (None, "run_002"),
+])
+def test_numeric_gap_uses_finish_times_only_when_comparable(tmp_path, finish, newest):
+    pkg = tmp_path / "gap.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        _run_members(zf, "run_002", displacement=2, stress=100, geometry_revision=2,
+                     finished_at="2026-09-06T10:00:00+01:00")
+        _run_members(zf, "run_001", displacement=1, stress=100, geometry_revision=3,
+                     finished_at=finish)
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": 3, "requires_revalidation": False,
+            "validated_by_run_id": "run_001",
+        }))
+
+    result = compare_runs(pkg)
+    assert result["current"]["run_id"] == newest
+    assert result["baseline"]["run_id"] != newest
+    explicit = compare_runs(pkg, baseline_run="run_001", current_run="run_002")
+    assert explicit["current"]["run_id"] == "run_002"
+
+
 @pytest.mark.parametrize("pending", [False, True])
 def test_imported_history_uses_deck_revisions_not_id_suffixes(tmp_path, pending):
     pkg = tmp_path / "imported.aieng"

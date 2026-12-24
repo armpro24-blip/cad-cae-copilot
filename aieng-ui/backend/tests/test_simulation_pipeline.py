@@ -598,6 +598,41 @@ def test_pipeline_without_a_run_id_writes_a_new_run_and_overwrites_nothing(tmp_p
     assert calls["cae.generate_solver_input"].get("overwrite") is False
 
 
+@pytest.mark.parametrize(("first", "previous", "current", "incomplete"), [
+    ("value_demo_run_001", "run_002", "run_001", ()),
+    ("value_demo_run_020", "run_002", "run_001", ("run_998", "run_999")),
+    ("run_2", "run_10", "run_11", ()),
+    ("run_002", "run_001", "run_003", ()),
+])
+def test_pipeline_compares_latest_prior_result(tmp_path: Path, first, previous, current, incomplete) -> None:
+    from app import runtime as _rt
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings, "pipeline-history")
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        for day, run in enumerate((first, previous, current, *incomplete), 1):
+            root = f"simulation/runs/{run}"
+            zf.writestr(f"{root}/solver_run.json", json.dumps({
+                "state": "completed", "solved": run != "run_998",
+                "finished_at": f"2026-01-0{day}T00:00:00+00:00",
+            }))
+            if run != "run_999":
+                zf.writestr(f"{root}/outputs/result.frd", "fixture")
+
+    fake = _fake_invoke_tool(_rt.invoke_tool)
+
+    def invoke(tool, inp):
+        if tool == "cae.compare_runs":
+            assert inp["current_run"] == current
+            return {"status": "ok"}
+        return fake(tool, inp)
+
+    with patch("app.runtime.invoke_tool", side_effect=invoke):
+        result = _rt.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "run_id": current})
+    assert result["change_since_previous_run"]["baseline_run"] == previous
+
+
 @pytest.mark.parametrize(("key", "nset"), [
     ("load_set_displacements", "LOAD_001"),
     ("boundary_set_displacements", "MOTOR"),
@@ -620,7 +655,8 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
     with zipfile.ZipFile(pkg_path, "a") as zf:
         zf.writestr("simulation/mesh/mesh.inp", "*NODE\n")
         zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({"target_size_mm": 3.0}))
-        zf.writestr("simulation/runs/run_001/solver_run.json", json.dumps({"state": "completed"}))
+        zf.writestr("simulation/runs/run_001/solver_run.json", json.dumps({"state": "completed", "solved": True}))
+        zf.writestr("simulation/runs/run_001/outputs/result.frd", "fixture")
 
     from app import runtime as _rt
 

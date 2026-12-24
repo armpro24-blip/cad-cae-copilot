@@ -4264,7 +4264,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             }
             for case in cases if isinstance(case, dict)
         }
-        previous: list[str] = []
+        from aieng.cae_run_comparison import _active_geometry, _order_results, list_runs
+
+        baseline = None
         try:
             with _zipfile.ZipFile(package_path) as zf:
                 names = zf.namelist()
@@ -4278,17 +4280,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "accuracy_band": accuracy.get("band"),
                         "accuracy_reason": accuracy.get("reason"),
                     }
-                for name in names:
-                    parts = name.split("/")
-                    if (len(parts) == 4 and parts[:2] == ["simulation", "runs"]
-                            and parts[3] == "solver_run.json" and parts[2] != run_id):
-                        record = json.loads(zf.read(name))
-                        if "completed" in (record.get("state"), record.get("status")):
-                            previous.append(parts[2])
+                active, _, validator = _active_geometry(zf)
+            previous = [
+                run for run in list_runs(package_path)
+                if run["run_id"] != run_id and run["solver_executed"] and run["frd_member"]
+            ]
+            if previous:
+                _order_results(previous, active, validator)
+                baseline = previous[-1]["run_id"]
         except Exception:  # noqa: BLE001 - findings are best-effort; the run itself succeeded
             pass
-        if previous:
-            baseline = max(previous)
+        if baseline:
             comparison = invoke("cae.compare_runs", {
                 "project_id": project_id, "baseline_run": baseline, "current_run": run_id,
             })
