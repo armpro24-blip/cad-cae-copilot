@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import zipfile
@@ -115,6 +116,27 @@ def _write_demo_package(path: Path, *, complete: bool = True, synthetic_summary:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for member, content in members.items():
             zf.writestr(member, content)
+
+
+def test_published_cantilever_is_valid_and_preserves_recorded_solve() -> None:
+    from aieng.validate import validate_package
+
+    pkg = ROOT / "docs" / "assets" / "cantilever" / "beam.aieng"
+    validation = validate_package(pkg)
+    assert validation.ok, validation.render()
+    report = _load_packet_module().check_package(pkg)
+    assert {c["id"]: c["status"] for c in report["checks"] if c["status"] != "pass"} == {
+        "engineering_report": "warn",  # The tutorial saves HTML outside the package.
+    }
+
+    run = "simulation/runs/value_demo_run_001/"
+    with zipfile.ZipFile(pkg) as zf:
+        assert hashlib.sha256(zf.read(run + "solver_input.inp")).hexdigest() == (
+            "f20472552c0c13442e0680de9875cc003b0a10658ac42055fb9d115fd3170c05"
+        )
+        assert hashlib.sha256(zf.read(run + "outputs/result.frd")).hexdigest() == (
+            "4fbfe2602f3eb5e7624f50c342c4ccb2273b38eebbfa19cbacf5ed2cdc40a749"
+        )
 
 
 def test_value_demo_package_checker_passes_complete_real_frd_package(tmp_path: Path) -> None:
