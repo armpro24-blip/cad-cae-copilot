@@ -114,7 +114,7 @@ def _loads_and_supports(deck: str):
         supports[str(node)].update((node, i) for i in axes)
     if steps != ["*STEP", "*STATIC"] or not supports or not any(loads.values()):
         raise ValueError("expected one static step with forces and restraints")
-    return nodes, elements, supports, loads, equations, sets, gravity
+    return nodes, supports, loads, equations, sets, gravity, elements
 
 
 def _load_set_resultants(deck, sets, names, loads, gravity):
@@ -229,7 +229,7 @@ def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float]
 def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] | None = None) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
-        nodes, elements, supports, loads, equations, sets, gravity = _loads_and_supports(deck)
+        nodes, supports, loads, equations, sets, gravity, elements = _loads_and_supports(deck)
         fields = [d for d in datasets if d["field_name"] == "FORC"]
         if not fields:
             return {
