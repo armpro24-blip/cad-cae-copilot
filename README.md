@@ -95,6 +95,7 @@ The calculation assumes a rigid hub. Strength, fatigue and mount flexibility sti
 <details>
 <summary>More worked examples</summary>
 
+- [How far can you extend two slots while keeping 4 mm of material?](scripts/bench/agent_ab/everyday_commands/slots/README.md) Try the STEP task in English or Chinese.
 - [Cut 12.5% of the mass from a real STEP part](scripts/bench/agent_ab/step_handover/README.md) and check the answer with one solve.
 - [Three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md), including a lighter part that missed the convergence check.
 - [Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)
