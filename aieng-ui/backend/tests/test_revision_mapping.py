@@ -24,6 +24,7 @@ def _import(source):
 
 
 def test_reopen_edited_beam(tmp_path):
+    pytest.importorskip("build123d")
     settings = _make_patch_settings(tmp_path)
     create_app(settings)
     pid, package = _import(BEAM)
