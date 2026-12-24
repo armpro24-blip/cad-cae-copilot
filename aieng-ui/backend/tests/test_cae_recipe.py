@@ -590,6 +590,8 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert "force and moment balance checked for consistency" in page
     assert "original fields" in page and "strength" in page and "convergence" in page
     assert "Al6082-T6, 3.0 mm mesh target" in page
+    assert "Recorded E: 70000 MPa, Poisson ratio: 0.33, density: 2700 kg/m³" in page
+    assert page.count("Recorded element type: unknown. Warnings: none recorded.") == 2
     assert "simultaneously" in page and "fixed linear stiffness" in page
     assert "load_001: normal +X at (120.0, 20.0, -2.0), Uz (mm) | 55.0 N -Z | 0.12" in page
     assert "load_002: normal +X at (120.0, -20.0, -2.0), Uz (mm) | 35.0 N -Z | 0.09" in page
@@ -652,6 +654,27 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         def counted_history():
             log.write_text("".join(json.dumps(row) + "\n" for row in rows))
             return compare()
+
+        rows = list(map(json.loads, original.splitlines()))
+        rows[0]["mesh_accuracy"]["element_type"] = "C3D10"
+        rows[0]["warnings"] = [
+            "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked.",
+            *(f"Load 'secret' target_feature 'face_{i}' has no CAE mapping; falling back to parsed loads."
+              for i in range(2)),
+            "BC 'secret' target_feature 'base' has no CAE mapping; falling back to parsed boundary conditions.",
+        ]
+        rows[2]["mesh_accuracy"]["element_type"] = "[secret](file:///private)"
+        rows[2]["warnings"] = [
+            "Renaming setup material 'secret' to 'X' so it matches the *SOLID SECTION reference in the source deck.",
+            "[secret](file:///private)", {"detail": "secret"},
+        ]
+        report = counted_history()["decision_markdown"]
+        assert "secret" not in report and "private" not in report
+        baseline, current = [line for line in report.splitlines() if "STEP SHA-256" in line]
+        assert "C3D10. Warnings: mesh revision missing (1), load mapping fallback (2), BC mapping fallback (1)." in baseline
+        assert "unknown. Warnings: material rename (1), unclassified (2)." in current
+        rows[2]["warnings"] = None
+        assert "Warnings: unknown (invalid record)" in counted_history()["decision_markdown"]
 
         rows = list(map(json.loads, original.splitlines()))
         for event, count in ((rows[0], 5066), (rows[2], 4805)):
