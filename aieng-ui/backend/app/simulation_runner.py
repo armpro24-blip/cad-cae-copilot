@@ -237,6 +237,59 @@ class _SolveMesh:
     original_surfaces: dict[str, set[str]] | None = None
     scoped_recipe: bool = False
     recipe_local: dict | None = None
+    multi_load_recipe: bool = False
+
+
+def _quadratic_boundary(gmsh: Any) -> dict:
+    """Compare oriented Tri6 connectivity by exact coordinates: promotion can renumber nodes."""
+    mesh = gmsh.model.mesh
+    if list(mesh.getElements(2)[0]) != [9] or list(mesh.getElements(3)[0]) != [11]:
+        raise ValueError("Expected quadratic triangles and tetrahedra")
+    boundary = {}
+    owners = {}
+    for _, tag in gmsh.model.getEntities(2):
+        ids, xyz, _ = mesh.getNodes(2, tag, True)
+        nodes = dict(zip(ids, map(tuple, xyz.reshape(-1, 3)), strict=True))
+        for node, point in nodes.items():
+            if owners.setdefault(point, node) != node:
+                raise ValueError("Ambiguous coincident boundary nodes")
+        _, conn = mesh.getElementsByType(9, tag)
+        if not len(conn) or set(conn) != nodes.keys():
+            raise ValueError(f"Incomplete quadratic boundary on surface {tag}")
+        boundary[tag] = sorted(tuple(nodes[i] for i in tri) for tri in conn.reshape(-1, 6))
+    if not boundary:
+        raise ValueError("Missing surface mesh")
+    return boundary
+
+
+def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
+    """Only replace the rejected quality report after checking the new quadratic mesh."""
+    report = {
+        "status": "failed",
+        "initial_min_scaled_jacobian": quality["min_scaled_jacobian"],
+        "initial_inverted_element_count": quality["inverted_element_count"],
+        "initial_element_count": quality["element_count"],
+    }
+    quality["netgen_retry"] = report
+    try:
+        if "Netgen" not in gmsh.option.getString("General.BuildOptions").split():
+            raise RuntimeError("Gmsh was built without Netgen")
+        boundary = _quadratic_boundary(gmsh)
+        mesh = gmsh.model.mesh
+        mesh.setOrder(1)
+        mesh.optimize("Netgen")
+        mesh.setOrder(2)
+        candidate = _validate_element_jacobians(gmsh)
+        report.update(candidate)
+        if not candidate["element_count"]:
+            raise ValueError("No solid elements after Netgen retry")
+        _check_volume_coverage(gmsh, volumes)
+        if _quadratic_boundary(gmsh) != boundary:
+            raise ValueError("Netgen changed the quadratic boundary")
+        quality.update(candidate)
+        report["status"] = "inverted" if candidate["inverted_element_count"] else "positive"
+    except Exception as exc:
+        report["error"] = str(exc) or type(exc).__name__
 
 
 def _mesh_with_gmsh(
@@ -384,6 +437,10 @@ def _mesh_with_gmsh(
                 if quality_out is not None:
                     quality_out.update(quality)
                 raise InvertedElementsError(quality) from exc
+            if (quality["inverted_element_count"] and solve_mesh and solve_mesh.multi_load_recipe
+                    and not solve_mesh.scoped_recipe and solve_mesh.recipe_local is None
+                    and sizing_patch is None and element_order == 2):
+                _retry_netgen(gmsh, volumes, quality)
         minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
@@ -3813,7 +3870,8 @@ def _solve_package_static_normalized(
             }
         patch = _SizingPatch() if repair_marginal_tets else None
         solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent),
-                                recipe_local=recipe_intent.get("local") if recipe_intent else None)
+                                recipe_local=recipe_intent.get("local") if recipe_intent else None,
+                                multi_load_recipe=bool(recipe_intent and "reserve_multi" in recipe_intent))
         try:
             options = {} if element_order is None else {"element_order": element_order}
             if local_grid:
