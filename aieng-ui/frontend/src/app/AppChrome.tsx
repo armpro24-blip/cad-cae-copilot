@@ -202,6 +202,7 @@ export function AppChrome({ app }: AppChromeProps) {
           {showBrowser && (
             <ModelBrowser
               brep={app.brepSnapshot}
+              planStatus={app.summary?.project.id === app.selectedId ? app.summary?.package?.inspection_plan?.status : undefined}
               setup={app.caeSetupOverlay}
               regions={app.designReview ? null : app.fieldRegions}
               selection={app.selection}

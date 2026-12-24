@@ -3,10 +3,11 @@ import { Anchor, ArrowDownToLine, Box, ChevronRight, Flame, Square } from "lucid
 
 import { hotspotItems, partNodes, setupItems } from "../../app/modelTree";
 import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
-import type { CaeSetupOverlayResponse, FieldRegionsDocument } from "../../types";
+import type { CaeSetupOverlayResponse, FieldRegionsDocument, InspectionPlanStatus } from "../../types";
 
 type ModelBrowserProps = {
   brep: BrepGraphSnapshot | null;
+  planStatus?: InspectionPlanStatus;
   setup: CaeSetupOverlayResponse | null;
   regions: FieldRegionsDocument | null;
   selection: PickedFace[];
@@ -16,7 +17,7 @@ type ModelBrowserProps = {
 const ICONS = { part: Box, load: ArrowDownToLine, support: Anchor, hotspot: Flame, face: Square };
 
 /** What can be selected, by name. Shares its selection with the 3D view. */
-export function ModelBrowser({ brep, setup, regions, selection, onSelect }: ModelBrowserProps) {
+export function ModelBrowser({ brep, planStatus, setup, regions, selection, onSelect }: ModelBrowserProps) {
   const parts = useMemo(() => partNodes(brep), [brep]);
   const physics = useMemo(() => setupItems(setup), [setup]);
   const hotspots = useMemo(() => hotspotItems(regions, brep), [regions, brep]);
@@ -70,7 +71,15 @@ export function ModelBrowser({ brep, setup, regions, selection, onSelect }: Mode
       </Section>
       <Section title="Loads and supports" count={physics.length}>
         {physics.map((item) => row(item))}
-        {!physics.length && <p className="wb-empty">No analysis set up</p>}
+        {planStatus === "unverified" ? (
+          <div className="wb-note">
+            <strong>Imported checks: unverified</strong>
+            <p>Import did not apply or run them.</p>
+            <p>Ask your agent for a read-only preview of the imported loads and limits.</p>
+          </div>
+        ) : planStatus === "invalid_or_unreadable" ? (
+          <p className="wb-note">Cannot read imported checks. Ask the sender for a fresh export.</p>
+        ) : !physics.length && <p className="wb-empty">No analysis set up</p>}
       </Section>
       <Section title="Hot spots" count={hotspots.length}>
         {hotspots.map((item) => row(item))}
