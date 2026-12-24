@@ -494,13 +494,9 @@ def test_fork_controls_before_solve(fork, monkeypatch):
     assert "geometry-only" in preview(**args)["message"]
 
 
-def test_generated_multi_load_uses_isolated_occ(fork, monkeypatch):
+def generated_members(package):
     from aieng.package import build_manifest
-    from app.recipe_deck import verify_authored_setup
 
-    args, package, _ = fork
-    args["draft"]["max_mass_g"] = 165
-    imported = preview(**args)
     with zipfile.ZipFile(package) as z:
         step = z.read("geometry/normalized.step")
         topology = json.loads(z.read("geometry/topology_map.json"))
@@ -513,9 +509,20 @@ def test_generated_multi_load_uses_isolated_occ(fork, monkeypatch):
             e["id"] = "old_" + e["id"]
         for field in ("edge_ids", "adjacent_entity_ids", "face_ids"):
             e.pop(field, None)
-    files = {"manifest.json": json.dumps(build_manifest("fork").to_dict()),
-             "geometry/generated.step": step, "geometry/source.py": "# inert CAD source",
-             "geometry/topology_map.json": json.dumps(topology)}
+    return {"manifest.json": json.dumps(build_manifest("fork").to_dict()),
+            "geometry/generated.step": step, "geometry/source.py": "# inert CAD source",
+            "geometry/topology_map.json": json.dumps(topology)}
+
+
+def test_generated_multi_load_uses_isolated_occ(fork, monkeypatch):
+    from app.recipe_deck import verify_authored_setup
+
+    args, package, _ = fork
+    args["draft"]["max_mass_g"] = 165
+    imported = preview(**args)
+    files = generated_members(package)
+    step = files["geometry/generated.step"]
+    topology = json.loads(files["geometry/topology_map.json"])
 
     def write(members):
         with zipfile.ZipFile(package, "w") as out:
@@ -619,9 +626,12 @@ def test_mass_requires_current_volume_units_and_density(fork, monkeypatch):
     assert "millimetres" in preview(**args)["message"]
 
 
-@pytest.mark.parametrize("fix,budgeted", [("left", False), ("left", True),
-                                         (dict(normal="-X", point_mm=[0, 0, -4]), False)])
-def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch, fix, budgeted):
+@pytest.mark.parametrize("fix,budgeted,reimport", [
+    ("left", False, False), ("left", True, False),
+    (dict(normal="-X", point_mm=[0, 0, -4]), False, False),
+    pytest.param("left", True, True, id="generated-reimport"),
+])
+def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch, fix, budgeted, reimport):
     cq = pytest.importorskip("cadquery")
     args, package, revision = fork
     if budgeted:
@@ -665,6 +675,11 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
     args.pop("draft")
     revision(FORK / "fork.step")
+    if reimport:
+        members = generated_members(package)
+        with zipfile.ZipFile(package, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
     assert preview(**args)["status"] == "blocked"
     assert preview(**args, replay_thickness_mm=6)["status"] == "blocked"
     args["replay_thickness_mm"] = 12
@@ -725,6 +740,36 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         assert equilibrium["reaction_n"] == [0, 0, 90]
         assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
     assert log.read_bytes() == original
+    if reimport:
+        inspect = dict(project_id=args["project_id"], solver_budget=0, replay_thickness_mm=12)
+        expected = preview(**inspect)
+        assert expected.pop("binding_scope") == replay["binding_scope"]
+        assert expected["previous_replay"] == history["previous_replay"]
+        assert expected["status"] == "inspection_only" and "token" not in expected and "passed" not in expected
+        snapshots = package.parent / "snapshots"
+        snapshots.mkdir(exist_ok=True)
+        (snapshots / "snap_0001.aieng").write_bytes(package.read_bytes())
+        revision(FORK / "fork.step")
+        imported = package.read_bytes()
+        assert "previous_replay" not in preview(**inspect)  # No indexed generated inputs yet.
+        (snapshots / "manifest.jsonl").write_text('{"snapshot_id":"snap_0001"}\n')
+        assert preview(**inspect) == expected
+        assert compare() == pair and "not live" in pair["face_id_scope"]
+        assert package.read_bytes() == imported and log.read_bytes() == original
+        for edit in (
+            lambda e: e.update(binding_scope="live"),
+            lambda e: e.update(token="a" * 64),
+            lambda e: e.update(step_sha256=trial["step_sha256"]),
+            lambda e: e["properties"].update(density_kg_m3=1),
+            lambda e: e["bindings"]["load_001"].update(id="wrong"),
+            lambda e: e["checks"][0].update(actual=0),
+        ):
+            rows = list(map(json.loads, original.splitlines()))
+            edit(rows[-1])
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            assert "previous_replay" not in preview(**inspect)
+            assert compare()["code"] == "not_enough_runs"
+        return
     if budgeted:
         first, save, final = map(json.loads, original.splitlines())
         blocked = dict(result, action="replay", status="blocked", message="private", intervention="private",

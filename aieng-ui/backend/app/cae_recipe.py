@@ -15,7 +15,7 @@ from fractions import Fraction
 from itertools import combinations
 from uuid import UUID, uuid4
 from pathlib import Path
-from typing import Annotated, Callable, Literal
+from typing import Annotated, Callable, Iterator, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -613,7 +613,7 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
     preview.update(properties=record["properties"], units=record["units"], frame=record["frame"],
                    fixed_dofs=record["fixed_dofs"], step_sha256=geometry)
     if generated:
-        preview["binding_scope"] = "Isolated OCC generated STEP; face IDs are not live project pointers."
+        preview["binding_scope"] = _GENERATED_SCOPE
     if isinstance(draft, _MultiDraft):
         preview["scope"] = _MULTI_SCOPE
         if inspect_history:
@@ -798,6 +798,7 @@ def _study(setup, draft, step, topo, intent, preview):
             evidence["sensitivity"] = _local_decision(rows, rules)
 
 
+_GENERATED_SCOPE = "Isolated OCC generated STEP; face IDs are not live project pointers."
 _MULTI_SCOPE = "One simultaneous solve. Maximum absolute global nodal samples per loaded face, not continuous bounds."
 _SAVE_EVENT = dict(action="save", intervention=None, status="saved", solver_calls=0, evidence={"solver_calls": 0})
 
@@ -815,14 +816,15 @@ def _history_tail(log: Path, count: int | None = 3) -> list[bytes]:
     return data[:-1].rsplit(b"\n", count)[-count:]
 
 
-def _previous_trial(log: Path, preview: dict, record: dict, trial_preview: dict | None) -> dict | None:
+def _previous_trial(settings, log: Path, preview: dict, record: dict, saved: dict,
+                    trial_preview: dict | None) -> dict | None:
     try:
         lines = _history_tail(log)
         if not lines:
             return None
         event = json.loads(lines[-1].decode(), object_pairs_hook=_unique)
         if event["action"] == "replay":
-            return _checked_history(event, "replay", preview, record)
+            return _checked_replay(settings, event, preview, record, saved)
         if trial_preview is not None and len(lines) >= 2 and _digest(event) == _digest(_SAVE_EVENT):
             event = json.loads(lines[-2].decode(), object_pairs_hook=_unique)
             return _checked_history(event, "trial", trial_preview, record)
@@ -1187,15 +1189,15 @@ def _snapshot_path_ok(path: Path, limit: int | None = None) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit
 
 
-def _baseline_step(settings, project_id: str, digest: str) -> tuple[str, str, bytes] | None:
+def _snapshot_steps(settings, project_id: str, digest: str) -> Iterator[tuple[Path, str, bytes]]:
     manifest = snapshots._manifest_path(settings, project_id)
     try:
         if (not _snapshot_path_ok(manifest.parent.parent) or not _snapshot_path_ok(manifest.parent)
                 or not _snapshot_path_ok(manifest, 1024 * 1024)):
-            return None
+            return
         rows = snapshots._read_manifest(manifest)
     except OSError:
-        return None
+        return
     for row in reversed(rows[-snapshots._MAX_SNAPSHOTS:]):
         sid = row.get("snapshot_id")
         if not isinstance(sid, str) or not sid.isascii() or not snapshots._SNAPSHOT_ID_RE.fullmatch(sid):
@@ -1221,10 +1223,35 @@ def _baseline_step(settings, project_id: str, digest: str) -> tuple[str, str, by
                         or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
                     continue
                 step = source.read(info)
-                if hashlib.sha256(step).hexdigest() == digest:
-                    return sid, member, step
+            if hashlib.sha256(step).hexdigest() == digest:
+                yield path, member, step
         except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, StopIteration):
             continue
+
+
+def _checked_replay(settings, event: dict, preview: dict, record: dict, saved: dict,
+                    mesh_row: dict | None = None) -> dict | None:
+    if "binding_scope" in preview or event.get("binding_scope") != _GENERATED_SCOPE:
+        return _checked_history(event, "replay", preview, record, mesh_row=mesh_row)
+
+    # Reimport drops the generated manifest and topology covered by the replay token.
+    # Recover those inputs only for history; never change the live preview or its token.
+    pid = record["project_id"]
+    draft = _MultiDraft.model_validate(record["draft"])
+    for path, member, _ in _snapshot_steps(settings, pid, preview["step_sha256"]):
+        if member != _GENERATED:
+            continue
+        try:
+            generated, original, *_ = _prepare(path, pid, draft)
+            historical = _replay_preview(generated, saved, original, preview.get("replay_thickness_mm"))
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, RuntimeError,
+                zipfile.BadZipFile, zlib.error, EOFError, IndexError, AttributeError, ZeroDivisionError, StopIteration):
+            continue
+        expected = dict(preview, binding_scope=_GENERATED_SCOPE, token=historical["token"])
+        if _digest(original) == _digest(record) and _digest(historical) == _digest(expected):
+            result = _checked_history(event, "replay", historical, record, mesh_row=mesh_row)
+            if result:
+                return result
     return None
 
 
@@ -1239,11 +1266,12 @@ def _solid_volume(step: bytes) -> float:
 
 
 def _baseline_geometry(settings, project_id: str, digest: str, current_step: bytes, checks: list) -> dict:
-    match = _baseline_step(settings, project_id, digest)
+    match = next(_snapshot_steps(settings, project_id, digest), None)
     if not match:
         return dict(status="unverified", message="Baseline geometry unverified: no readable retained "
                     "snapshot with an active STEP matching the trial SHA-256.")
-    sid, member, step = match
+    path, member, step = match
+    sid = path.stem
     try:
         measured = _solid_volume(step)
         latest = checks[0]["volume_mm3"] if checks else _solid_volume(current_step)
@@ -1456,7 +1484,7 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             return None
         current = _replay_preview(preview, saved, record, thickness)
         replay_mesh = dict(checks=replay["checks"]) if later else None
-        if not _checked_history(replay, "replay", current, record, mesh_row=replay_mesh):
+        if not _checked_replay(settings, replay, current, record, saved, mesh_row=replay_mesh):
             return None
 
         baseline = dict(preview, bindings=saved["bindings"], step_sha256=trial["step_sha256"], checks=[])
@@ -1575,7 +1603,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         trial_preview = preview
         preview = _replay_preview(preview, previous, record, thickness)
         if action == "preview" and not exporting and isinstance(draft, _MultiDraft):
-            history = _previous_trial(base / "recipe_runs.jsonl", preview, record,
+            history = _previous_trial(settings, base / "recipe_runs.jsonl", preview, record, previous,
                                       trial_preview if _digest(previous) == _digest(record) else None)
             if history:
                 preview.update(history)
