@@ -1096,6 +1096,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         if inspection:
             preview.pop("stop")
             return {**preview, "status": "inspection_only", "solver_budget": 0,
+                    "project_multi_load_slots_consumed": _budget(base, 0, "multi_load")["consumed"],
                     "scope": "Inspection only. No solve, current simulation result or execution authorization."}
         return {**preview, "status": "ready"}
     if isinstance(draft, _Draft) and preview["checks"] and not preview["checks"][-1]["passed"]:
@@ -1267,6 +1268,8 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
                      "per-face absolute nodal component limits. For multi-load inspection without solver tools "
                      "or execution token, use solver_budget=0 and omit total_solver_budget. "
+                     "Inspection counts local budgeted multi-load slots, including failed launches. "
+                     "It does not establish an authorized ceiling. "
                      "Requires geometry-only OCC STEP import or "
                      "verified workbench generated STEP (isolated OCC IDs, not live pointers), and "
                      "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "

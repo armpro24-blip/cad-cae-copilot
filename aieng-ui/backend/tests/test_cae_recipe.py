@@ -114,6 +114,7 @@ def test_zero_budget_inspection(fork, monkeypatch):
     inspection = preview(**args)
     assert inspection["status"] == "inspection_only", inspection
     assert inspection["solver_calls"] == inspection["solver_budget"] == 0
+    assert inspection["project_multi_load_slots_consumed"] == 0
     assert not {"token", "tested_token", "passed", "budget", "tools"} & inspection.keys()
     for key in ("draft", "bindings", "properties", "step_sha256", "checks", "units", "frame", "fixed_dofs"):
         assert inspection[key] == ready[key]
@@ -692,6 +693,9 @@ def test_fork_verifies_both_loads_before_single_launch(fork, monkeypatch, budget
     assert "simulated failure" in trial["message"]
     assert trial["evidence"]["deck_verified"] and "tested_token" not in trial
     assert trial["evidence"]["resultant_n"] == pytest.approx([0, 35, -55])
+    inspection = preview(**dict(args, solver_budget=0))
+    assert inspection["project_multi_load_slots_consumed"] == (1 if budgeted else 0)
+    assert inspection["solver_calls"] == 0 and "token" not in inspection
     if budgeted:
         assert trial["budget"] == dict(total_solver_budget=2, consumed=1, remaining=1)
         assert "Preview changed" in run("trial", token, **request)["message"]
