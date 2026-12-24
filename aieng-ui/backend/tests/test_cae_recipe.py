@@ -47,6 +47,25 @@ def recipe(tmp_path, monkeypatch):
     return dict(project_id=pid, draft=draft, solver_budget=1), package, topology, revision
 
 
+@pytest.mark.parametrize("tool,fields", [
+    ("cae.preview_recipe", dict(solver_budget=1)),
+    ("cae.run_recipe", dict(action="replay", solver_budget=1, token="stale")),
+    ("cae.export_recipe", dict(token="stale")),
+])
+def test_project_refusal_precedes_recipe_validation(recipe, tool, fields):
+    args, package, _, _ = recipe
+    unknown = package.parent.parent / "123456abcdef"
+    unknown.mkdir()
+    for params in ({}, fields):
+        for project, code in [({}, "missing_project_id"), ({"project_id": "../bad"}, "not_found"),
+                              ({"project_id": unknown.name}, "not_found")]:
+            result = runtime.invoke_tool(tool, {**project, **params})
+            assert result["status"] == "error" and result["code"] == code and result["solver_calls"] == 0
+    assert not list(unknown.iterdir())
+    invalid = runtime.invoke_tool(tool, {"project_id": args["project_id"]})
+    assert invalid["status"] == "blocked" and invalid["code"] == "unsupported_recipe"
+
+
 def preview(**args):
     return runtime.invoke_tool("cae.preview_recipe", args)
 
@@ -81,6 +100,87 @@ def fork(tmp_path, monkeypatch):
              for y, f, limit in [(20, 55, 0.12), (-20, 35, 0.09)]]
     draft = dict(material="Al6082-T6", fix="left", mesh_size_mm=3, loads=loads)
     return dict(project_id=pid, draft=draft, solver_budget=1), package, revision
+
+
+def test_multi_load_handoff(fork, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    args, package, _ = fork
+    pid = args["project_id"]
+    monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+    # Seed the local tested-record format without running a solver.
+    _, record, step, _ = cae_recipe._prepare(package, pid, cae_recipe._MultiDraft(**args["draft"]))
+    saved = package.parent / "static_recipe.json"
+    saved.write_text(json.dumps(record))
+    with zipfile.ZipFile(package, "a") as source:
+        source.writestr("ai/private.py", "private local history")
+    original = package.read_bytes()
+    before = preview(project_id=pid, solver_budget=1)
+    tools = {t["name"]: t for t in runtime.list_tools_for_mcp()}
+    assert tools["cae.export_recipe"]["requires_approval"]
+    assert "imported" in tools["cae.preview_recipe"]["input_schema"]["properties"]
+    assert "cae.export_recipe" in runtime.invoke_tool("aieng.agent_readme", {})["content"]
+
+    def export(**changes):
+        return runtime.invoke_tool("cae.export_recipe", dict(dict(project_id=pid, token=before["token"]), **changes))
+
+    for edit in (dict(token="stale"), dict(replay_thickness_mm=5), dict(filename="../bad.aieng")):
+        assert export(**edit)["status"] == "blocked"
+    result = export()
+    assert result["status"] == "exported" and not result["solver_calls"], result
+    output = Path(result["path"])
+    assert output.parent == package.parent / "exports"
+    contents = output.read_bytes()
+    assert export()["path"] != str(output) and output.read_bytes() == contents
+    assert original == package.read_bytes() and json.loads(saved.read_bytes()) == record
+    member = "engineering_context/multi_load.json"
+    with zipfile.ZipFile(output) as out:
+        files = {n: out.read(n) for n in out.namelist() if not n.endswith("/")}
+    assert files["geometry/source.step"] == files["geometry/normalized.step"] == step
+    assert set(files) == {member, "manifest.json", "geometry/source.step", "geometry/normalized.step",
+                          "geometry/topology_map.json"}
+    intent = json.loads(files[member])
+    assert set(intent) == {"format", "step_sha256", "properties_sha256", "draft"}
+    assert intent["draft"] == args["draft"] and intent["step_sha256"] == before["step_sha256"]
+    for private in (pid, before["token"], record["intent_digest"], str(tmp_path), "private local history"):
+        assert private.encode() not in b"".join(files.values())
+
+    settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "recipient",
+                        aieng_root=FORK.parents[3] / "aieng", sample_step=tmp_path / "x.step")
+    client = TestClient(create_app(settings))
+    fresh = save_project(settings, default_project("fresh"))["id"]
+    upload = client.post(f"/api/projects/{fresh}/upload", files={"file": (output.name, contents)})
+    assert upload.status_code == 200
+    base = project_dir(settings, fresh)
+    uploaded = base / upload.json()["aieng_file"]
+    local = dict(project_id=fresh, solver_budget=1)
+    assert preview(**local)["status"] == "blocked"
+    inspection = preview(**local, imported=True)
+    assert inspection["status"] == "ready" and not inspection["solver_calls"], inspection
+    assert "token" not in inspection
+    for key in ("draft", "bindings", "properties", "step_sha256"):
+        assert inspection[key] == before[key]
+    assert uploaded.read_bytes() == contents and not list(base.glob("*recipe*"))
+    draft = inspection["draft"]
+    assert preview(**local, draft=draft)["token"] != before["token"]
+    assert run("trial", before["token"], **local, draft=draft)["status"] == "blocked"
+    assert run("replay", before["token"], **local)["status"] == "blocked"
+    assert preview(**local, imported=True, draft=draft)["status"] == "blocked"
+
+    def replace(name, value):
+        with zipfile.ZipFile(uploaded, "w") as archive:
+            for path, data in files.items():
+                archive.writestr(path, value if path == name else data)
+        assert preview(**local, imported=True)["status"] == "blocked"
+
+    replace(member, b'{"draft":{},' + files[member][1:])
+    replace(member, b" " * 32768 + files[member])
+    replace("geometry/source.step", step + b" ")
+    replace("geometry/topology_map.json", b"{}")
+    for edit in (dict(format="unknown"), dict(step_sha256="0"*64), dict(properties_sha256="0"*64),
+                 dict(token="bad"), dict(draft=dict(draft, script="bad")), dict(draft=dict(draft, material="missing")),
+                 dict(draft=dict(draft, loads=draft["loads"] * 17))):
+        replace(member, json.dumps(dict(intent, **edit)))
 
 
 def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):

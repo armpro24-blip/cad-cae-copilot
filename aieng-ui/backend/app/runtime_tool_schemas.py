@@ -135,6 +135,16 @@ _LOAD_PROPERTIES = {
 
 
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
+    "cae.export_recipe": {
+        "type": "object",
+        "properties": {
+            "project_id": {"type": "string"},
+            "token": {"type": "string", "description": "Current saved multi-load preview token."},
+            "replay_thickness_mm": {"type": "number", "exclusiveMinimum": 0},
+        },
+        "required": ["project_id", "token"],
+        "additionalProperties": False,
+    },
     # ── agent onboarding ──────────────────────────────────────────────────────
     "aieng.list_projects": {
         "type": "object",
