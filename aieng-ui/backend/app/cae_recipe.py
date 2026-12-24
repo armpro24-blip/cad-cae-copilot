@@ -824,12 +824,22 @@ def _previous_trial(settings, log: Path, preview: dict, record: dict, saved: dic
             return None
         event = json.loads(lines[-1].decode(), object_pairs_hook=_unique)
         if event["action"] == "replay":
+            if (trial_preview is not None and "replay_thickness_mm" not in preview
+                    and event["step_sha256"] != preview["step_sha256"]):
+                trial, replay, _, later = _history_pair(log)
+                saved = _saved_multi_load(log.parent, record["project_id"])
+                if (not later and trial["step_sha256"] == preview["step_sha256"]
+                        and _rollback_reference(settings, trial, replay, trial_preview, record, saved)):
+                    return {"previous_trial": dict(status="historical_unverified",
+                                                   checks=trial["checks"], passed=trial["passed"])}
+                return None
             return _checked_replay(settings, event, preview, record, saved)
         if trial_preview is not None and len(lines) >= 2 and _digest(event) == _digest(_SAVE_EVENT):
             event = json.loads(lines[-2].decode(), object_pairs_hook=_unique)
             return _checked_history(event, "trial", trial_preview, record)
         return None
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError,
+            StopIteration, AttributeError, IndexError):
         return None
 
 
@@ -1270,7 +1280,10 @@ def _baseline_geometry(settings, project_id: str, digest: str, current_step: byt
     if not match:
         return dict(status="unverified", message="Baseline geometry unverified: no readable retained "
                     "snapshot with an active STEP matching the trial SHA-256.")
-    path, member, step = match
+    return _volume_comparison(*match, current_step, checks, "trial")
+
+
+def _volume_comparison(path: Path, member: str, step: bytes, current_step: bytes, checks: list, action: str) -> dict:
     sid = path.stem
     try:
         measured = _solid_volume(step)
@@ -1280,9 +1293,11 @@ def _baseline_geometry(settings, project_id: str, digest: str, current_step: byt
                     message=f"Baseline STEP hash matched `{sid}`, but solid volumes remain unverified. "
                             "Check both STEP solids and units.")
     delta = round(latest - measured, 4)
+    current_volume = "replay_volume_mm3" if action == "trial" else "trial_volume_mm3"
+    source = "active STEP" if action == "trial" else "snapshot STEP"
     return dict(status="matched", snapshot_id=sid, member=member, volume_mm3=measured,
-                replay_volume_mm3=latest, volume_change_mm3=delta,
-                message=f"Baseline geometry: `{sid}` active STEP matches the trial SHA-256. "
+                volume_change_mm3=delta, **{current_volume: latest},
+                message=f"Baseline geometry: `{sid}` {source} matches the {action} SHA-256. "
                         f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).")
 
 
@@ -1312,7 +1327,7 @@ def _recorded_warnings(warnings: object) -> str:
     return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
 
 
-def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict, blocked: int,
+def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geometry: dict, blocked: int,
                        attempts: list[dict]) -> str:
     def run_summary(label: str, event: dict) -> str:
         element = event["mesh_accuracy"].get("element_type")
@@ -1322,7 +1337,7 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
                 f"Recorded element type: {element}. Warnings: {_recorded_warnings(event.get('warnings'))}.")
 
     def property_value(key: str, unit: str = "") -> str:
-        value = trial["properties"].get(key)
+        value = baseline["properties"].get(key)
         if type(value) not in (int, float) or not math.isfinite(value):
             return "unknown"
         return f"{value}{unit}"
@@ -1342,7 +1357,8 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
         failed = [check.get("target", "mass") for check in checks if not check["passed"]]
         return "over limit: " + ", ".join(failed) if failed else "within recorded limits"
 
-    before, after = trial["checks"], replay["checks"]
+    rollback = current["action"] == "trial"
+    before, after = baseline["checks"], current["checks"]
     mass = "Nominal mass unchecked in both revisions."
     if draft.max_mass_g is not None:
         change = Decimal(str(after[0]["actual"])) - Decimal(str(before[0]["actual"]))
@@ -1351,6 +1367,7 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
     lines = [
         "# Historical static load review",
         "",
+        *(["Rollback: historical replay (Baseline) → active STEP (Current, original trial).", ""] if rollback else []),
         f"**Recorded nominal loads.** Baseline {nominal(before)}. Current {nominal(after)}. {mass}",
         "",
         geometry["message"],
@@ -1361,8 +1378,8 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
         "**Check first:** Match each mesh to its STEP. Review the original warnings. "
         "Verify load and support faces and material assignment in each deck.",
         "",
-        run_summary("Baseline trial", trial),
-        run_summary("Current replay", replay),
+        run_summary("Historical replay" if rollback else "Baseline trial", baseline),
+        run_summary("Active STEP, original trial" if rollback else "Current replay", current),
         *([f"- Earlier replay attempts blocked before solver launch: {blocked}."] if blocked else []),
         "",
         f"Both revisions: {draft.material}, {draft.mesh_size_mm} mm mesh target. "
@@ -1413,7 +1430,7 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
             if row["outcome"] != "completed":
                 lines.append(target + "**" + row["outcome"].replace("_", " ") + "**; no result.")
                 continue
-            changed = "**verdict changed from replay**; " if row["passed"] != replay["passed"] else ""
+            changed = "**verdict changed from replay**; " if row["passed"] != current["passed"] else ""
             readings = ", ".join(f"{c['target']}: {reading(c)}" for c in row["checks"] if "target" in c)
             lines.append(f"{target}{changed}{nominal(row['checks'])}. Displacements (mm): {readings}. "
                          f"Warnings: {row['warnings']}.")
@@ -1442,6 +1459,76 @@ def _blocked_replay(event: dict, replay: dict) -> bool:
     return _digest(event) == _digest(expected)
 
 
+def _history_pair(log: Path) -> tuple[dict, dict, int, list]:
+    """Require a contiguous trial/save/replay chain, allowing only known intervening events."""
+    lines = _history_tail(log, count=None)
+    events = (json.loads(line.decode(), object_pairs_hook=_unique) for line in reversed(lines))
+    replay = next(events)
+    later = []
+    while replay["action"] == "trial":
+        later.append(replay)
+        replay = next(events)
+    if replay["action"] != "replay" or replay["status"] != "completed":
+        raise ValueError("Inconsistent recipe history.")
+    blocked = 0
+    while _digest(event := next(events)) != _digest(_SAVE_EVENT):
+        if not _blocked_replay(event, replay):
+            raise ValueError("Inconsistent recipe history.")
+        blocked += 1
+    trial = next(events)
+    if blocked:
+        tools = _TrialTools.model_validate(replay["tools"]).model_dump()
+        if _digest(tools) != _digest(trial["tools"]):
+            raise ValueError("Inconsistent recipe history.")
+    if (trial["action"] != "trial"
+            or trial["step_sha256"] == replay["step_sha256"] or trial.get("tools") != replay.get("tools")):
+        raise ValueError("Inconsistent recipe history.")
+    for key in ("step_sha256", "token"):
+        value = trial[key]
+        if len(value) != 64 or bytes.fromhex(value).hex() != value:
+            raise ValueError("Inconsistent recipe history.")
+    if "budget" in trial and replay["budget"]["consumed"] != trial["budget"]["consumed"] + 1:
+        raise ValueError("Inconsistent recipe history.")
+    thickness = replay.get("replay_thickness_mm")
+    if thickness is not None and (type(thickness) is not float or thickness <= 0):
+        raise ValueError("Inconsistent recipe history.")
+    return trial, replay, blocked, later
+
+
+def _rollback_reference(settings, trial: dict, replay: dict, preview: dict, record: dict,
+                        saved: dict) -> tuple[Path, str, bytes] | None:
+    # Unlike a forward comparison, the live inputs can reproduce the exact trial token.
+    if _digest(saved) != _digest(record) or not _checked_history(trial, "trial", preview, record):
+        return None
+    pid = record["project_id"]
+    draft = _MultiDraft.model_validate(record["draft"])
+    for path, member, step in _snapshot_steps(settings, pid, replay["step_sha256"]):
+        try:
+            if member != _GENERATED:
+                with zipfile.ZipFile(path) as source:
+                    if source.getinfo(_TOPOLOGY).file_size > 32 * 1024 * 1024:
+                        continue
+            original, historical, *_ = _prepare(path, pid, draft)
+            expected = _replay_preview(original, saved, historical, replay.get("replay_thickness_mm"))
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, RuntimeError,
+                zipfile.BadZipFile, zlib.error, EOFError, IndexError, AttributeError, ZeroDivisionError, StopIteration):
+            continue
+        if _checked_history(replay, "replay", expected, historical):
+            return path, member, step
+    return None
+
+
+def _reverse_mapping(mapping: dict) -> dict:
+    result = {}
+    for role, face in mapping.items():
+        reverse = dict(face, axial_shift_mm=-face["axial_shift_mm"])
+        for suffix in ("", "_area_mm2", "_thickness_mm"):
+            if "from" + suffix in face:
+                reverse["from" + suffix], reverse["to" + suffix] = face["to" + suffix], face["from" + suffix]
+        result[role] = reverse
+    return result
+
+
 def compare_recipe_history(settings, package: Path, project_id: str) -> dict | None:
     """Compare a contiguous local trial/save/replay sequence ending at this package."""
     try:
@@ -1449,39 +1536,23 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             return None
         base = project_dir(settings, project_id)
         saved = _saved_multi_load(base, project_id)
-        lines = _history_tail(base / "recipe_runs.jsonl", count=None)
-        events = (json.loads(line.decode(), object_pairs_hook=_unique) for line in reversed(lines))
-        replay = next(events)
-        later = []
-        while replay["action"] == "trial":
-            later.append(replay)
-            replay = next(events)
-        if replay["action"] != "replay" or replay["status"] != "completed":
-            return None
-        blocked = 0
-        while _digest(event := next(events)) != _digest(_SAVE_EVENT):
-            if not _blocked_replay(event, replay):
-                return None
-            blocked += 1
-        trial = next(events)
-        if blocked:
-            tools = _TrialTools.model_validate(replay["tools"]).model_dump()
-            if _digest(tools) != _digest(trial["tools"]):
-                return None
-        if (trial["action"] != "trial"
-                or trial["step_sha256"] == replay["step_sha256"] or trial.get("tools") != replay.get("tools")):
-            return None
-        for key in ("step_sha256", "token"):
-            value = trial[key]
-            if len(value) != 64 or bytes.fromhex(value).hex() != value:
-                return None
-        if "budget" in trial and replay["budget"]["consumed"] != trial["budget"]["consumed"] + 1:
-            return None
+        trial, replay, blocked, later = _history_pair(base / "recipe_runs.jsonl")
         draft = _MultiDraft.model_validate(saved["draft"])
         preview, record, current_step, _, token_for = _prepare(package, project_id, draft)
         thickness = replay.get("replay_thickness_mm")
-        if thickness is not None and (type(thickness) is not float or thickness <= 0):
-            return None
+        if preview["step_sha256"] == trial["step_sha256"]:
+            if later:
+                return None
+            reference = _rollback_reference(settings, trial, replay, preview, record, saved)
+            if not reference:
+                return None
+            path, member, step = reference
+            geometry = _volume_comparison(path, member, step, current_step, preview["checks"], "replay")
+            if draft.max_mass_g is not None and geometry["status"] == "matched":
+                geometry["mass_g"] = replay["checks"][0]["actual"]
+            return _comparison(draft, replay, trial, geometry, blocked, [], record,
+                               _reverse_mapping(replay["revalidation"]))
+
         current = _replay_preview(preview, saved, record, thickness)
         replay_mesh = dict(checks=replay["checks"]) if later else None
         if not _checked_replay(settings, replay, current, record, saved, mesh_row=replay_mesh):
@@ -1516,26 +1587,33 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             if not attempts:
                 return None
 
-        def side(event):
-            result = {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
-            result["equilibrium"] = {k: event["evidence"][k] for k in _Equilibrium.model_fields}
-            return result
-
-        return dict(status="historical_unverified", source="recipe_runs.jsonl", solver_calls=0,
-                    message="Untrusted recorded results only; original results not reverified. "
-                            "Not current validation, approval or evidence of which dimensions caused changes.",
-                    scope=_MULTI_SCOPE, baseline=side(trial), current=side(replay),
-                    baseline_geometry=geometry,
-                    decision_markdown=_decision_markdown(draft, trial, replay, geometry, blocked, attempts),
-                    matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
-                    face_mapping=current["revalidation"],
-                    face_id_scope="Historical OCC IDs, not live project pointers.")
+        return _comparison(draft, trial, replay, geometry, blocked, attempts, record, current["revalidation"])
     except (_HistoryBalanceError, _HistoryMeshError) as exc:
         return dict(status="error", code=exc.code, solver_calls=0, message=str(exc))
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, RuntimeError,
             ImportError, zipfile.BadZipFile, zlib.error, EOFError, IndexError, AttributeError,
             ZeroDivisionError, StopIteration):
         return None
+
+
+def _comparison(draft: _MultiDraft, baseline: dict, current: dict, geometry: dict, blocked: int,
+                attempts: list, record: dict, mapping: dict) -> dict:
+    def side(event):
+        result = {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
+        result["equilibrium"] = {k: event["evidence"][k] for k in _Equilibrium.model_fields}
+        return result
+
+    rollback = current["action"] == "trial"
+    return dict(status="historical_unverified", source="recipe_runs.jsonl", solver_calls=0,
+                message="Untrusted recorded results only; original results not reverified. "
+                        "Not current validation, approval or evidence of which dimensions caused changes.",
+                **({"comparison_direction": "Historical replay → active STEP (original trial)"} if rollback else {}),
+                scope=_MULTI_SCOPE, baseline=side(baseline), current=side(current),
+                baseline_geometry=geometry,
+                decision_markdown=_decision_markdown(draft, baseline, current, geometry, blocked, attempts),
+                matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
+                face_mapping=mapping,
+                face_id_scope="Historical OCC IDs, not live project pointers.")
 
 
 def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict) -> dict:

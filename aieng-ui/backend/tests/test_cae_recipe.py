@@ -626,6 +626,61 @@ def test_mass_requires_current_volume_units_and_density(fork, monkeypatch):
     assert "millimetres" in preview(**args)["message"]
 
 
+def check_rollback(package, revision, original_step, trial, replay, compare, pid):
+    snapshots = package.parent / "snapshots"
+    snapshots.mkdir(exist_ok=True)
+    reference = snapshots / "snap_0002.aieng"
+    reference.write_bytes(package.read_bytes())
+    revision(original_step)
+    active = package.read_bytes()
+    log = package.parent / "recipe_runs.jsonl"
+    original = log.read_bytes()
+    inspect = dict(project_id=pid, solver_budget=0)
+
+    def rejected():
+        assert compare()["code"] == "not_enough_runs"
+        assert not {"previous_trial", "previous_replay"}.intersection(preview(**inspect))
+
+    rejected()  # Unindexed replay snapshot.
+    manifest = snapshots / "manifest.jsonl"
+    manifest.write_text('{"snapshot_id":"snap_0002"}\n')
+    pair = compare()
+    assert pair["status"] == "historical_unverified" and pair["solver_calls"] == 0, pair
+    assert "active STEP" in pair["comparison_direction"]
+    assert pair["current"]["action"] == "trial" and pair["baseline"]["action"] == "replay"
+    for key, event in (("current", trial), ("baseline", replay)):
+        for field in ("step_sha256", "checks", "passed"):
+            assert pair[key][field] == event[field]
+    geometry = pair["baseline_geometry"]
+    assert geometry["snapshot_id"] == reference.stem
+    assert geometry["volume_change_mm3"] == geometry["trial_volume_mm3"] - geometry["volume_mm3"] < 0
+    face = pair["face_mapping"]["load_001"]
+    assert (face["from_area_mm2"], face["to_area_mm2"]) == pytest.approx((240, 100))
+    assert "not live" in pair["face_id_scope"]
+    page = pair["decision_markdown"]
+    assert "historical replay (Baseline) → active STEP (Current, original trial)" in page
+    assert "Current replay" not in page and "No current validation or approval" in page
+    if not replay["passed"]:
+        assert "Baseline over limit: mass. Current within recorded limits. Nominal mass change: -102.06 g." in page
+    view = preview(**inspect)
+    assert view["previous_trial"] == dict(status="historical_unverified", checks=trial["checks"], passed=True)
+    assert not {"previous_replay", "token", "passed"}.intersection(view)
+    assert view["solver_calls"] == 0 and view["status"] == "inspection_only"
+    assert log.read_bytes() == original and package.read_bytes() == active
+
+    for index, field in ((0, "token"), (0, "step_sha256"), (-1, "token")):
+        rows = list(map(json.loads, original.splitlines()))
+        rows[index][field] = "a" * 64
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        rejected()
+    log.write_bytes(original)
+    original_step.write_bytes(original_step.read_bytes() + b" ")
+    revision(original_step)
+    rejected()  # Identical shape and recipe, different active STEP bytes.
+    package.write_bytes(reference.read_bytes())
+    manifest.write_bytes(b"")
+
+
 @pytest.mark.parametrize("fix,budgeted,reimport", [
     ("left", False, False), ("left", True, False),
     (dict(normal="-X", point_mm=[0, 0, -4]), False, False),
@@ -740,6 +795,10 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         assert equilibrium["reaction_n"] == [0, 0, 90]
         assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
     assert log.read_bytes() == original
+    if reimport or isinstance(fix, dict):
+        step = tmp_path / "rollback.step"
+        step.write_bytes(original_step)
+        check_rollback(package, revision, step, trial, replay, compare, args["project_id"])
     if reimport:
         inspect = dict(project_id=args["project_id"], solver_budget=0, replay_thickness_mm=12)
         expected = preview(**inspect)
