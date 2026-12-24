@@ -83,7 +83,9 @@ class _Request(_Input):
 class _Preview(_Request):
     imported: bool = Field(default=False, description="Inspect the uploaded handoff only, without draft or replay options.")
     draft: _Recipe | None = Field(default=None, description="Omit to preview the saved recipe.")
-    solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot.")
+    solver_budget: int = Field(
+        ge=0, le=3, description="0 for multi-load inspection only (omit total_solver_budget; "
+        "no execution token), 1 normally, 3 for local_hotspot.")
 
 
 class _Run(_Request):
@@ -1037,7 +1039,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             raise ValueError("Trial changed. Review the latest trial before saving.")
         pending.replace(saved)
         return {"status": "saved"}
-    if not request.solver_budget:
+    if isinstance(request, _Run) and not request.solver_budget:
         raise ValueError("Solver budget exhausted. Authorize one solve before running.")
     if (action == "trial" and not draft) or (action == "replay" and draft):
         raise ValueError("Include draft for trial only. Replay uses the saved recipe.")
@@ -1053,6 +1055,12 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             raise ValueError("No saved recipe. Preview and test a draft first.")
         previous = _read_tested(saved)
         draft = TypeAdapter(_Recipe).validate_python(previous["draft"])
+    inspection = request.solver_budget == 0
+    if inspection:
+        if not isinstance(draft, _MultiDraft):
+            raise ValueError("Solver budget exhausted. Authorize one solve before running.")
+        if request.total_solver_budget is not None:
+            raise ValueError("Omit total_solver_budget for zero-budget multi-load inspection.")
     if thickness is not None and isinstance(draft, _Draft):
         raise ValueError("Thickness replay requires a multi-load draft.")
     if exporting and not isinstance(draft, _MultiDraft):
@@ -1064,7 +1072,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         preview.update(local_rules=record["local_rules"], solver_budget=3)
         if previous and previous.get("local_rules") != record["local_rules"]:
             raise ValueError("Local rules changed. Run a fresh trial.")
-    if request.solver_budget != preview["solver_budget"]:
+    if not inspection and request.solver_budget != preview["solver_budget"]:
         raise ValueError(f"Authorize solver_budget={preview['solver_budget']} for this recipe.")
     if previous is not None:
         trial_preview = preview
@@ -1081,9 +1089,15 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if imported:
         if imported.step_sha256 != preview["step_sha256"] or imported.properties_sha256 != _digest(record["properties"]):
             raise ValueError("Imported STEP or local material properties changed.")
+        preview.update(imported=True,
+                       next="Untrusted intent only. Review, then preview the explicit draft locally before approved trial.")
+    if inspection or imported:
         preview.pop("token")
-        return {**preview, "status": "ready", "imported": True,
-                "next": "Untrusted intent only. Review, then preview the explicit draft locally before approved trial."}
+        if inspection:
+            preview.pop("stop")
+            return {**preview, "status": "inspection_only", "solver_budget": 0,
+                    "scope": "Inspection only. No solve, current simulation result or execution authorization."}
+        return {**preview, "status": "ready"}
     if isinstance(draft, _Draft) and preview["checks"] and not preview["checks"][-1]["passed"]:
         return {**preview, "status": "blocked", "message": "Area below minimum. Revise geometry before solving."}
     tools = simulation_runner.check_simulation_tools()
@@ -1251,7 +1265,9 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      input_schema=_Preview.model_json_schema(),
                      description="Draft with my agent when no preset fits. Preview static uniform traction. "
                      "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
-                     "per-face absolute nodal component limits. Requires geometry-only OCC STEP import or "
+                     "per-face absolute nodal component limits. For multi-load inspection without solver tools "
+                     "or execution token, use solver_budget=0 and omit total_solver_budget. "
+                     "Requires geometry-only OCC STEP import or "
                      "verified workbench generated STEP (isolated OCC IDs, not live pointers), and "
                      "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
                      "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
@@ -1260,7 +1276,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "unverified history, not a current result. "
                      "For saved replay with a fixed top, "
                      "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
-                     "After handoff upload set imported=true and solver_budget=1 for inspection only. "
+                     "After handoff upload set imported=true for inspection only. "
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "

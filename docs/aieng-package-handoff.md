@@ -1,5 +1,7 @@
 # Hand off an .aieng project
 
+**Starting from two STEP files?** Try the [window plate review](../scripts/bench/agent_ab/step_handover/window_plate/README.md). Compare geometry and preview the proposed loads in separate projects before authorizing a solve.
+
 **Need to inspect a previous solve?** Send a project that contains the runs and
 a short decision note. The [transfer fork example](../scripts/bench/agent_ab/transfer_fork/DECISION.md)
 links the editable project and identifies the governing tip across three runs.
@@ -12,7 +14,9 @@ with a local saved trial.
 
 ## Repeat a saved multi-load check
 
-1. **Sender:** Ask your agent to preview the saved check and export a copy.
+1. **Sender:** Start with a geometry-only OCC STEP import and a saved multi-load check.
+   For a generated model, use the two-STEP route above.
+   Ask your agent to preview the saved check and export a copy.
    The agent calls `cae_preview_recipe` with the project ID and
    `solver_budget=1`, omitting the draft. The preview uses zero solves.
    If present, `previous_trial` reports unverified local history. Review
@@ -29,9 +33,10 @@ with a local saved trial.
    > Stop if anything differs or is missing.
 
    The agent uses `cae_preview_recipe` with `imported=true` and
-   `solver_budget=1`. This read-only preview grants no approval.
+   `solver_budget=0`, omitting `total_solver_budget`. This inspection requires
+   no solver installation and returns no execution token.
 4. **To reproduce the decision**, preview the reviewed conditions as an
-   explicit local draft. Authorize one trial if the bindings match.
+   explicit local draft with `solver_budget=1`. Authorize one trial if the bindings match.
    Check the applied loads and reactions, then compare each face separately.
    A repeated value on one mesh does not establish convergence.
 

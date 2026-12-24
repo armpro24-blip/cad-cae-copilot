@@ -103,6 +103,37 @@ def fork(tmp_path, monkeypatch):
     return dict(project_id=pid, draft=draft, solver_budget=1), package, revision
 
 
+def test_zero_budget_inspection(fork, monkeypatch):
+    args, package, _ = fork
+    args["draft"]["max_mass_g"] = 165
+    ready = preview(**args)
+    assert ready["status"] == "ready" and ready["token"]
+    monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: pytest.fail("solver probe"))
+    args["solver_budget"] = 0
+    original = package.read_bytes()
+    inspection = preview(**args)
+    assert inspection["status"] == "inspection_only", inspection
+    assert inspection["solver_calls"] == inspection["solver_budget"] == 0
+    assert not {"token", "tested_token", "passed", "budget", "tools"} & inspection.keys()
+    for key in ("draft", "bindings", "properties", "step_sha256", "checks", "units", "frame", "fixed_dofs"):
+        assert inspection[key] == ready[key]
+    assert not inspection["checks"][0]["passed"]
+    for total in (0, 1):
+        refused = preview(**args, total_solver_budget=total)
+        assert refused["status"] == "blocked" and "total_solver_budget" in refused["message"]
+    assert package.read_bytes() == original and not list(package.parent.glob("*recipe*"))
+    assert not list(package.parent.glob("multi_load_attempt_*"))
+
+
+def test_zero_budget_requires_multi_load(recipe):
+    args, _, _, _ = recipe
+    args["solver_budget"] = 0
+    assert "budget exhausted" in preview(**args)["message"]
+    args["draft"]["checks"] = [dict(metric="loaded_face_abs_uz_bound_mm", limit=1),
+                               dict(metric="peak_ip_mises_mpa", exclusion_mm=2, limit=100)]
+    assert "budget exhausted" in preview(**args, total_solver_budget=1)["message"]
+
+
 @pytest.mark.parametrize("fix", ["left", dict(normal="-X", point_mm=[0, 0, -2])])
 def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
     from fastapi.testclient import TestClient
@@ -163,6 +194,8 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
     inspection = preview(**local, imported=True)
     assert inspection["status"] == "ready" and not inspection["solver_calls"], inspection
     assert "token" not in inspection
+    zero = preview(project_id=fresh, solver_budget=0, imported=True)
+    assert zero["status"] == "inspection_only" and zero["imported"] and "token" not in zero
     for key in ("draft", "bindings", "properties", "step_sha256", "checks"):
         assert inspection[key] == before[key]
     if isinstance(fix, dict):
@@ -182,6 +215,7 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
             for path, data in files.items():
                 archive.writestr(path, value if path == name else data)
         assert preview(**local, imported=True)["status"] == "blocked"
+        assert preview(project_id=fresh, solver_budget=0, imported=True)["status"] == "blocked"
 
     replace(member, b'{"draft":{},' + files[member][1:])
     replace(member, b" " * 32768 + files[member])
@@ -238,6 +272,10 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path, budg
     log = package.parent / "recipe_runs.jsonl"
     original = log.read_bytes()
     saved = preview(**args)
+    inspection = preview(**dict(args, solver_budget=0))
+    assert inspection["status"] == "inspection_only" and "token" not in inspection
+    for key in ("previous_trial", "revalidation"):
+        assert inspection[key] == saved[key]
     assert log.read_bytes() == original
     assert saved.pop("previous_trial") == dict(status="historical_unverified", passed=False,
                                                 checks=trial["checks"])
@@ -319,6 +357,7 @@ def test_fork_controls_before_solve(fork, monkeypatch):
                  dict(normal="-X"), dict(limit_mm=0), dict(component="magnitude"), dict(force_n=-1)):
         changed = dict(draft, loads=[first, dict(second, **edit)])
         assert preview(**dict(args, draft=changed))["status"] == "blocked", edit
+        assert preview(**dict(args, draft=changed, solver_budget=0))["status"] == "blocked", edit
         out = run("trial", token, **dict(args, draft=changed))
         assert out["status"] == "blocked" and not out["solver_calls"], edit
     for edit in (dict(force_n=40), dict(limit_mm=0.1)):
