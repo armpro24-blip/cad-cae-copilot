@@ -1025,7 +1025,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "sourcePath": {
                 "type": "string",
-                "description": "Absolute path to a .step / .stp / .FCStd / .shape.json / .shape_ir.json source file to import.",
+                "description": "Absolute path to .step, .stp, .FCStd, .shape.json, .shape_ir.json or a local .aieng package (empty project only, 512 MiB each compressed and expanded, 10000 entries maximum).",
             },
             "newRevision": {
                 "type": "boolean",

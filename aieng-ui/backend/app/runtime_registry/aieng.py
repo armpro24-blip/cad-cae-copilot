@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import ExitStack
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import BadZipFile
@@ -19,6 +20,54 @@ from ..logging_utils import log_exception
 from .cad import STEP_EDIT_HINT
 
 LOGGER = logging.getLogger("app.app_factory")
+_MAX_RECEIVE_BYTES = 512 * 1024**2
+_MAX_RECEIVE_MEMBERS = 10_000
+
+
+def _copy_valid_package(source: Path, destination: Path) -> None:
+    with source.open("rb") as src:
+        # Exclusive creation protects originals even if another writer races the project lock.
+        dst = destination.open("xb")
+        try:
+            with dst:
+                while chunk := src.read(1024 * 1024):
+                    if dst.tell() + len(chunk) > _MAX_RECEIVE_BYTES:
+                        raise ValueError("Package exceeds 512 MiB")
+                    dst.write(chunk)
+            _validate_received_package(destination)
+        except Exception as exc:
+            destination.unlink()
+            raise ValueError(f"Cannot receive .aieng package: {exc}") from exc
+
+
+def _validate_received_package(path: Path) -> None:
+    import json
+    import stat
+    from zipfile import ZipFile
+
+    from ..project_io import _is_safe_artifact_path
+    from aieng.validate import Level, validate_package
+
+    with ZipFile(path) as archive:
+        members = archive.infolist()
+        if len(members) > _MAX_RECEIVE_MEMBERS or sum(m.file_size for m in members) > _MAX_RECEIVE_BYTES:
+            raise ValueError("Package exceeds 10,000 entries or 512 MiB expanded")
+        seen = set()
+        for info in members:
+            name = info.filename.removesuffix("/")
+            if (info.filename != info.orig_filename or ":" in name or not _is_safe_artifact_path(name)
+                    or stat.S_ISLNK(info.external_attr >> 16) or name.casefold() in seen):
+                raise ValueError("Unsafe or duplicate package member")
+            seen.add(name.casefold())
+        if archive.testzip() is not None:
+            raise ValueError("Corrupt package member")
+        # Core treats JSON null like an absent parse result without recording a failure.
+        if not isinstance(json.loads(archive.read("manifest.json")), dict):
+            raise ValueError("Expected a manifest.json object")
+    report = validate_package(path)
+    if not report.ok:
+        failure = next(m for m in report.messages if m.level is Level.FAIL)
+        raise ValueError(failure.render()[:300])
 
 
 def _convergence_scope(analysis: dict[str, Any]) -> dict[str, Any] | None:
@@ -502,6 +551,55 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             return {"ok": False, "tool": "aieng.convert", "status": "error",
                     "code": "conversion_failed", "message": str(exc)}
 
+    def _receive_package(inp: dict[str, Any], source: Path) -> dict[str, Any]:
+        pid = inp.get("project_id")
+        if not isinstance(pid, str) or not pid:
+            raise ValueError("Receiving a .aieng package requires the ID of an empty project")
+        if inp.get("overwrite", False) is not False or any(
+            key in inp for key in ("outPath", "out_path", "converterId", "converter_id")
+        ):
+            raise ValueError("Package receipt cannot use overwrite, outPath or converterId")
+        if not source.is_absolute() or source.drive.startswith("\\\\") or not source.is_file():
+            raise ValueError("Provide an absolute local .aieng file path")
+
+        folder = project_dir(active_settings, pid)
+        if folder.resolve() != active_settings.projects_root.resolve() / pid:
+            raise ValueError("Invalid project directory")
+        metadata = folder / "metadata.json"
+        lock = folder / "selection.json.lock"
+        if (not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_nlink != 1
+                or lock.is_symlink() or (lock.exists() and lock.stat().st_nlink != 1)):
+            raise ValueError("Invalid or missing project metadata or lock")
+        with FileLock(str(lock), timeout=30):
+            project = get_project(active_settings, pid)
+            if (project["id"] != pid or project["status"] != "empty"
+                    or any(project.get(key) for key in ("source_step", "aieng_file", "web_asset"))):
+                raise ValueError("Receive into a fresh project created with aieng_create_project")
+            for entry in folder.iterdir():
+                if entry in (metadata, lock):
+                    continue
+                if (entry.name not in {"packages", "source", "viewer", "logs"}
+                        or entry.resolve() != folder.resolve() / entry.name
+                        or not entry.is_dir() or any(entry.iterdir())):
+                    raise ValueError("Project is not empty; use aieng_create_project first")
+
+            destination = folder / "packages" / f"{source.stem}.aieng"
+            _copy_valid_package(source, destination)
+            relative = project_relpath(active_settings, pid, destination)
+            project.update(aieng_file=relative, status="converted")
+            save_project(active_settings, project)
+            if get_project(active_settings, pid).get("aieng_file") != relative:
+                raise ValueError("Project did not retain the received package")
+        return {
+            "ok": True, "tool": "aieng.convert", "status": "completed",
+            "source_type": "aieng", "out_path": str(destination),
+            "message": (
+                "Copied unchanged. Inspect with aieng_inspect_package before editing. "
+                "External history and sidecars were not imported; request missing evidence "
+                "from the sender. No code ran and no approvals were granted."
+            ),
+        }
+
     def _convert(inp: dict[str, Any], stack: ExitStack) -> dict[str, Any]:
         from .. import aieng_bridge
         from ..model_identity import model_identity
@@ -549,6 +647,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             }
 
         source_path = _Path(source_path_str)
+        if source_path.suffix.lower() == ".aieng":
+            return _receive_package(inp, source_path)
         if not source_path.exists():
             return {
                 "ok": False,
@@ -1713,6 +1813,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.convert",
         _tool_aieng_convert,
         description=(
+            "To open a local .aieng project package, call aieng_create_project, then pass "
+            "its project_id and absolute sourcePath here. Copies unchanged without "
+            "running code or granting approval. Omit newRevision, overwrite, outPath and "
+            "converterId. Next call aieng_inspect_package. "
             "Convert a CAD/Shape source file (.step/.stp/.FCStd/.shape.json/.shape_ir.json) "
             "to a .aieng package. Shape IR sources also generate build123d source.py and, "
             "by default, execute it to publish STEP/STL/GLB viewer artifacts. "

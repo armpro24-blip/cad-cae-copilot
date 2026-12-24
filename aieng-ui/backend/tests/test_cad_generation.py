@@ -1160,6 +1160,87 @@ def _attach_package(settings: Settings, project_id: str, members: dict[str, byte
     return pkg_path
 
 
+def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path) -> None:
+    bd = pytest.importorskip("build123d")
+    from app.aieng_bridge import enrich_imported_package, import_step_to_aieng
+    from app.cad_generation import edit_build123d_parameter, execute_build123d_code
+    from app.cae_recipe import _generated_inputs
+    from aieng.validate import validate_package
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "Imported")
+    pkg = _attach_package(settings, pid, {})
+    step = tmp_path / "vendor.step"
+    bd.export_step(bd.Box(100, 40, 10), str(step))
+    import_step_to_aieng(step, pkg, aieng_root=settings.aieng_root)
+    enrich_imported_package(pkg, aieng_root=settings.aieng_root)
+    with zipfile.ZipFile(pkg) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert "validation/completeness_report.json" in archive.namelist()
+        notes = {name: archive.read(name) + b"\nUser notes\n" for name in ("README_FOR_AI.md", "ai/summary.md")}
+    for name, content in notes.items():
+        _replace_package_member(pkg, name, content)
+    manifest["resources"]["task"]["notes"] = ["task/notes.txt", "graph/aag.json"]
+    _replace_package_member(pkg, "task/notes.txt", b"Keep me")
+    _replace_package_member(pkg, "manifest.json", json.dumps(manifest).encode())
+    assert validate_package(pkg).ok
+
+    def check(length: int) -> None:
+        report = validate_package(pkg)
+        assert report.ok, report.render()
+        with zipfile.ZipFile(pkg) as archive:
+            current = json.loads(archive.read("manifest.json"))
+            assert current["source_mode"] == "step"
+            assert current["resources"]["geometry"]["source"] == "geometry/source.step"
+            assert current["resources"]["task"]["notes"] == ["task/notes.txt"]
+            for name, content in notes.items():
+                assert archive.read(name) == content
+            assert archive.read("task/notes.txt") == b"Keep me"
+            assert archive.read("geometry/source.step") == step.read_bytes()
+            assert not set(archive.namelist()) & {
+                "geometry/normalized.step", "graph/aag.json",
+                "validation/completeness_report.json", "validation/status.yaml",
+            }
+            features = json.loads(archive.read("graph/feature_graph.json"))["features"]
+            assert next(f for f in features if f["type"] == "pocket")["geometry_refs"] == {}
+            generated = tmp_path / "current.step"
+            generated.write_bytes(archive.read("geometry/generated.step"))
+            assert _generated_inputs(archive)[0] == generated.read_bytes()
+        assert bd.import_step(generated).volume == pytest.approx(40000 - length * 10 * 4)
+
+    built = execute_build123d_code(settings, pid, {
+        "mode": "append", "thumbnail": False,
+        "code": (
+            "BODY_LENGTH = 20\n"
+            "pocket_cut = Pos(0, 0, 3) * Box(BODY_LENGTH, 10, 4)\n"
+            "result = previous_result - pocket_cut\n"
+            "result.label = 'base_plate'\n"
+        ),
+    })
+    assert built["status"] == "ok", built
+    check(20)
+    part = next(f for f in built["feature_graph"]["features"] if f["name"] == "base_plate")
+    edited = edit_build123d_parameter(
+        settings, pid, part["id"], "length_mm", 30, thumbnail=False, confirm_scope_risk=True,
+    )
+    assert edited["status"] == "ok", edited
+    check(30)
+
+    # An undeclared normalized copy is ambiguous even if its bytes match.
+    _replace_package_member(pkg, "geometry/normalized.step", step.read_bytes())
+    with zipfile.ZipFile(pkg) as archive:
+        with pytest.raises(ValueError, match="Ambiguous generated"):
+            _generated_inputs(archive)
+        legacy = json.loads(archive.read("manifest.json"))
+    legacy["resources"]["geometry"]["normalized"] = "geometry/normalized.step"
+    _replace_package_member(pkg, "manifest.json", json.dumps(legacy).encode())
+    with zipfile.ZipFile(pkg) as archive:
+        assert _generated_inputs(archive)[0] == archive.read("geometry/generated.step")
+    _replace_package_member(pkg, "geometry/normalized.step", (tmp_path / "current.step").read_bytes())
+    with zipfile.ZipFile(pkg) as archive, pytest.raises(ValueError, match="Ambiguous generated"):
+        _generated_inputs(archive)
+
+
 # -- cad-preview endpoint ------------------------------------------------------
 
 def test_cad_preview_endpoint_prefers_glb(tmp_path: Path) -> None:
@@ -2546,6 +2627,7 @@ threaded_hole = thread.IsoThread(major_diameter=6, pitch=1)
     for feature_type in ("rib", "boss", "slot", "pocket", "thread"):
         assert feature_type in by_type
         assert by_type[feature_type]["recognition"]["method"] == "source_pattern"
+        assert by_type[feature_type]["geometry_refs"] == {}
         assert by_type[feature_type]["recognition"]["confidence"] == "medium"
         assert "Source-intent signal only" in by_type[feature_type]["recognition"]["limitations"]
 

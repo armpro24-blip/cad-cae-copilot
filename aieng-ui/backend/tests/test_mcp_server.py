@@ -91,6 +91,114 @@ def test_mcp_server_registers_runtime_tools(mcp_server) -> None:
     assert _mcp_name("postprocess.generate_computed_metrics") in tools
 
 
+@pytest.fixture
+def receive_project(tmp_path, monkeypatch):
+    import asyncio
+    from pathlib import Path
+    from app import mcp_server as ms
+
+    data = tmp_path / "data"
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(data))
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    server = _build_mcp_server()
+    _read_guide(server, "full")
+
+    def call(tool, **args):
+        return json.loads(_tool_text(asyncio.run(server.call_tool(tool, args))))
+
+    pid = call("aieng_create_project", name="Receiver")["id"]
+    source = tmp_path / "received.aieng"
+    fork = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
+    source.write_bytes(fork.read_bytes())
+    return call, data / "projects" / pid, source
+
+
+def test_receive_project_package(receive_project) -> None:
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    call, project, source = receive_project
+    original = source.read_bytes()
+    args = dict(project_id=project.name, sourcePath=str(source))
+    result = call("aieng_convert", **args)
+    assert result["status"] == "completed" and result["source_type"] == "aieng", result
+    assert "sidecar" in result["message"] and "history" in result["message"]
+    active = Path(result["out_path"])
+    assert active.parent == project / "packages"
+    summary = call("aieng_inspect_package", project_id=project.name)
+    assert summary["project"]["aieng_file"] == f"packages/{active.name}"
+    assert {"geometry/generated.step", "geometry/source.py",
+            "simulation/runs/run_003/outputs/result.frd"} <= set(summary["members"])
+    with ZipFile(source) as archive:
+        assert summary["manifest"] == json.loads(archive.read("manifest.json"))
+    other = source.with_name("another.aieng")
+    other.write_bytes(original)
+    assert call("aieng_convert", project_id=project.name, sourcePath=str(other))["status"] == "error"
+    assert source.read_bytes() == active.read_bytes() == original
+    assert list((project / "packages").iterdir()) == [active]
+
+
+def test_receive_archive_limits(receive_project, monkeypatch) -> None:
+    from zipfile import ZipFile
+    from app.runtime_registry import aieng
+
+    call, project, source = receive_project
+    original = source.read_bytes()
+    metadata = project / "metadata.json"
+    before = metadata.read_bytes()
+    with ZipFile(source) as archive:
+        count = len(archive.infolist())
+        expanded = sum(member.file_size for member in archive.infolist())
+    assert len(original) < expanded
+    args = dict(project_id=project.name, sourcePath=str(source))
+    for size, entries, reason in (
+        (len(original) - 1, count, "exceeds 512 MiB"),
+        (expanded - 1, count, "expanded"),
+        (expanded, count - 1, "entries"),
+    ):
+        monkeypatch.setattr(aieng, "_MAX_RECEIVE_BYTES", size)
+        monkeypatch.setattr(aieng, "_MAX_RECEIVE_MEMBERS", entries)
+        result = call("aieng_convert", **args)
+        assert result["status"] == "error" and reason in result["message"], result
+        assert metadata.read_bytes() == before and not any((project / "packages").iterdir())
+        assert source.read_bytes() == original
+    monkeypatch.setattr(aieng, "_MAX_RECEIVE_MEMBERS", count)
+    assert call("aieng_convert", **args)["status"] == "completed"
+
+
+def test_receive_refuses_invalid_or_occupied(receive_project) -> None:
+    from zipfile import ZipFile
+
+    call, project, source = receive_project
+    original = source.read_bytes()
+    metadata = project / "metadata.json"
+    before = metadata.read_bytes()
+    packages = project / "packages"
+    args = dict(project_id=project.name, sourcePath=str(source))
+    for options in ({"newRevision": True}, {"outPath": str(source)}, {"overwrite": True},
+                    {"converterId": "step"}):
+        assert call("aieng_convert", **args, **options)["status"] == "error", options
+    bad = source.with_name("broken.aieng")
+    for manifest in (b"null", b"{}"):
+        with ZipFile(bad, "w") as archive:
+            archive.writestr("manifest.json", manifest)
+        assert call("aieng_convert", project_id=project.name, sourcePath=str(bad))["status"] == "error"
+    for member in ("../outside", "MANIFEST.JSON", "extra.txt"):
+        bad.write_bytes(original)
+        with ZipFile(bad, "a") as archive:
+            archive.writestr(member, b"crc-marker")
+        if member == "extra.txt":
+            bad.write_bytes(bad.read_bytes().replace(b"crc-marker", b"crc-broken"))
+        failed = call("aieng_convert", project_id=project.name, sourcePath=str(bad))
+        assert failed["status"] == "error", member
+    assert not any(packages.iterdir())
+    occupied = packages / source.name
+    occupied.write_bytes(b"keep")
+    assert call("aieng_convert", **args)["status"] == "error"
+    assert occupied.read_bytes() == b"keep"
+    assert metadata.read_bytes() == before and source.read_bytes() == original
+
+
 def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> None:
     import asyncio
     from pathlib import Path
