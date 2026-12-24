@@ -45,9 +45,12 @@ class _Draft(_Input):
     checks: list[_Check] = Field(min_length=2, max_length=4)
 
 
-class _FaceLoad(_Input):
+class _FaceRegion(_Input):
     normal: Literal["+X", "-X", "+Y", "-Y"]
     point_mm: list[float] = Field(min_length=3, max_length=3, description="Global XYZ strictly inside the face.")
+
+
+class _FaceLoad(_FaceRegion):
     force_n: float = Field(ge=1e-9)
     direction: Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
     component: Literal["Ux", "Uy", "Uz"]
@@ -56,8 +59,11 @@ class _FaceLoad(_Input):
 
 class _MultiDraft(_Input):
     material: str
-    fix: Literal["left", "right", "front", "back"]
+    fix: Literal["left", "right", "front", "back"] | _FaceRegion
     mesh_size_mm: float = Field(ge=1)
+    max_mass_g: float | None = Field(
+        default=None, gt=0, description="Inclusive maximum mass in grams. Preview measures current STEP solid "
+        "volume (mm³) with material density (kg/m³); a failed mass check fails the overall verdict.")
     loads: list[_FaceLoad] = Field(min_length=2, description="Simultaneous uniform forces on distinct vertical rectangles.")
 
 
@@ -155,7 +161,7 @@ def _export(base: Path, preview: dict, step: bytes) -> dict:
 
     intent = _Handoff(format="aieng.multi-load.v1", draft=preview["draft"],
                       properties_sha256=_digest(preview["properties"]), step_sha256=preview["step_sha256"])
-    data = intent.model_dump_json().encode()
+    data = intent.model_dump_json(exclude_none=True).encode()
     if len(data) > _MAX_INTENT:
         raise ValueError("Handoff exceeds 32 KiB.")
     exports = base / "exports"
@@ -192,8 +198,8 @@ def _coordinates(entity: dict, field: str, size: int) -> list:
     return [round(x, 7) for x in values]
 
 
-def _region(load: _FaceLoad, faces: dict) -> str:
-    sign, axis = load.normal
+def _region(region: _FaceRegion, faces: dict, role: str) -> str:
+    sign, axis = region.normal
     i = "XY".index(axis)
     normal = [0, 0, 0]
     normal[i] = 1 if sign == "+" else -1
@@ -203,12 +209,12 @@ def _region(load: _FaceLoad, faces: dict) -> str:
             continue
         box = _coordinates(face, "bounding_box", 6)
         # OCC pads STEP boxes by ~1e-7 mm. Never accept a point on a trim.
-        if abs(load.point_mm[i] - (box[i] + box[i + 3]) / 2) <= 1e-6 and all(
-            box[j] + 1e-6 < load.point_mm[j] < box[j + 3] - 1e-6 for j in (1 - i, 2)
+        if abs(region.point_mm[i] - (box[i] + box[i + 3]) / 2) <= 1e-6 and all(
+            box[j] + 1e-6 < region.point_mm[j] < box[j + 3] - 1e-6 for j in (1 - i, 2)
         ):
             hits.append(face["id"])
     if len(hits) != 1:
-        raise ValueError(f"Load region {load.point_mm} with normal {load.normal} matched {len(hits)} faces.")
+        raise ValueError(f"{role} region {region.point_mm} with normal {region.normal} matched {len(hits)} faces.")
     return "@face:" + hits[0]
 
 
@@ -249,9 +255,9 @@ def _bind(topology: dict, draft: _Recipe) -> tuple[dict, list]:
     bounds = _coordinates(body, "bounding_box", 6)
     bound = {}
     selections = {}
-    selectors = {"fix": draft.fix}
+    selectors = {"fix": _region(draft.fix, faces, "Fix") if isinstance(draft.fix, _FaceRegion) else draft.fix}
     if isinstance(draft, _MultiDraft):
-        selectors.update({f"load_{i:03d}": _region(load, faces) for i, load in enumerate(draft.loads, 1)})
+        selectors.update({f"load_{i:03d}": _region(load, faces, "Load") for i, load in enumerate(draft.loads, 1)})
     else:
         selectors["load"] = draft.load_at
     for role, selector in selectors.items():
@@ -363,6 +369,47 @@ def _area_gates(draft: _Draft) -> list[_Check]:
     return areas
 
 
+def _mass_check(step: bytes, stored: dict, parsed: dict, properties: dict, limit: float) -> dict:
+    from io import BytesIO
+
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TColStd import TColStd_SequenceOfAsciiString as Units
+    from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
+    from OCP.TopoDS import TopoDS_Iterator
+
+    # Topology extraction supplies OCC volume but doesn't certify solid validity.
+    reader = STEPControl_Reader()
+    if reader.ReadStream("mass.step", BytesIO(step)) != IFSelect_RetDone:
+        raise ValueError("Cannot read STEP for mass check.")
+    lengths = Units()
+    reader.FileUnits(lengths, Units(), Units())
+    if reader.NbRootsForTransfer() != 1 or not reader.TransferRoots():
+        raise ValueError("Mass requires one transferable STEP root.")
+    if lengths.Size() != 1 or lengths.Value(1).ToCString() != "millimetre" or reader.SystemLengthUnit() != 1:
+        raise ValueError("Mass requires unambiguous STEP millimetres.")
+    shape = reader.OneShape()
+    while shape.ShapeType() == TopAbs_COMPOUND and shape.NbChildren() == 1:
+        shape = TopoDS_Iterator(shape).Value()
+    if shape.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(shape).IsValid():
+        raise ValueError("Mass requires one valid STEP solid.")
+
+    def volume(topology):
+        return next(e for e in topology["entities"] if e["type"] == "solid").get("volume")
+
+    measured, saved = volume(parsed), volume(stored)
+    density = properties.get("density_kg_m3")
+    if saved != measured or not all(type(v) in (int, float) and math.isfinite(v) and v > 0
+                                    for v in (saved, measured, density)):
+        raise ValueError("Mass requires matching positive solid volume (mm³) and positive material density (kg/m³).")
+    grams = measured * density / 1_000_000
+    if not math.isfinite(grams) or grams <= 0:
+        raise ValueError("Invalid computed mass in grams.")
+    return dict(metric="mass_g", volume_mm3=measured, density_kg_m3=density,
+                actual=grams, limit=limit, passed=grams <= limit)
+
+
 def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool = False) -> tuple[dict, dict, bytes, bytes]:
     areas = _area_gates(draft) if isinstance(draft, _Draft) else []
     material = materials_bridge.get_material_details(draft.material)
@@ -407,6 +454,8 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
             record["local_rules"].update(competition_rules())
     record["intent_digest"] = _digest(record)
     evidence = []
+    if isinstance(draft, _MultiDraft) and draft.max_mass_g is not None:
+        evidence.append(_mass_check(step, stored, parsed, record["properties"], draft.max_mass_g))
     for check in areas:
         area = sum(f["area_mm2"] for role, f in bound.items() if role.startswith(check.metric.split("_")[0]))
         evidence.append({**check.model_dump(exclude_none=True), "actual": area, "passed": area >= check.limit})
@@ -640,7 +689,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         preview.pop("token")
         return {**preview, "status": "ready", "imported": True,
                 "next": "Untrusted intent only. Review, then preview the explicit draft locally before approved trial."}
-    if preview["checks"] and not preview["checks"][-1]["passed"]:
+    if isinstance(draft, _Draft) and preview["checks"] and not preview["checks"][-1]["passed"]:
         return {**preview, "status": "blocked", "message": "Area below minimum. Revise geometry before solving."}
     tools = simulation_runner.check_simulation_tools()
     if not tools["ready"]:
@@ -783,7 +832,10 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      description="Draft with my agent when no preset fits. Preview static uniform traction. "
                      "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
                      "per-face absolute nodal component limits. Requires geometry-only OCC STEP import and "
-                     "full-height vertical rectangular fix/load faces. For saved replay with a fixed top, "
+                     "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
+                     "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
+                     "Optional draft.max_mass_g checks mass at preview without solving and counts toward the verdict. "
+                     "For saved replay with a fixed top, "
                      "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
                      "After handoff upload set imported=true and solver_budget=1 for inspection only. "
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "

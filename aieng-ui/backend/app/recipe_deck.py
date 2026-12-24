@@ -24,6 +24,8 @@ def selectors(draft: dict, bindings: dict) -> tuple[str, list[dict]]:
     fix = draft["fix"]
     if fix == "two_bottom":
         fix = " ".join("@face:" + bindings[k]["id"] for k in ("fix", "fix2"))
+    elif isinstance(fix, dict):
+        fix = "@face:" + bindings["fix"]["id"]
     loads = []
     for i, spec in enumerate(draft.get("loads", [draft]), 1):
         role = f"load_{i:03d}" if "loads" in draft else "load"
@@ -209,20 +211,40 @@ def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
             raise ValueError("Invalid recipe support reaction")
         vectors.append(vector)
     reaction = [math.fsum(axis) for axis in zip(*vectors)]
-    residual = math.dist(reaction, [-x for x in evidence["resultant_n"]])
     draft = intent["draft"]
+    if "loads" in draft:
+        from aieng.simulation.force_balance import _loads_and_supports
+
+        # DAT RF includes applied loads on restrained DOFs. Subtract their
+        # emitted (rounded and superposed) values, not the whole face force.
+        _, supports, applied, _ = _loads_and_supports(deck)
+        held = set().union(*supports.values())
+        for axis in range(3):
+            reaction[axis] -= math.fsum(v for dof, v in applied.items() if dof in held and dof[1] == axis)
+    residual = math.dist(reaction, [-x for x in evidence["resultant_n"]])
     tolerance = sum(load["force_n"] for load in draft.get("loads", [draft])) * 1e-5
     evidence.update(reaction_n=reaction, residual_n=residual, balance_tolerance_n=tolerance)
     if residual > tolerance:
         raise ValueError("Recipe support reactions do not balance the applied force")
     if "loads" in draft:
+        from aieng.simulation.force_balance import force_balance
         from aieng.simulation.frd_result_extractor import parse_frd_steps
         from aieng.simulation.scoped_measurements import _StaticResults
 
         # A duplicate FRD node can otherwise overwrite its first value in the face sampler.
-        fields = parse_frd_steps(frd).get("DISP", [])
+        datasets = parse_frd_steps(frd)
+        fields = datasets.get("DISP", [])
         if len(fields) != 1 or fields[0].get("invalid_block") or not frd.read_bytes().rstrip().endswith(b"9999"):
             raise ValueError("Missing, ambiguous or incomplete displacement results")
+        # A force total cannot detect a missing couple. Require the complete
+        # nodal RF field from the same static step as the displacement.
+        forces = datasets.get("FORC", [])
+        if len(forces) != 1 or forces[0].get("invalid_block") or forces[0]["step"] != fields[0]["step"]:
+            raise ValueError("Missing, ambiguous or incomplete nodal forces")
+        balance = force_balance(deck, forces)
+        evidence["nodal_balance"] = balance
+        if balance["status"] != "balanced":
+            raise ValueError("Recipe nodal force and moment balance not verified")
         run = _StaticResults(deck)
         samples = {}
         for i, load in enumerate(draft["loads"], 1):

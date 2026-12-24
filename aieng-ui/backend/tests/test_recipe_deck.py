@@ -147,3 +147,65 @@ def test_recipe_crash_never_retried(case, monkeypatch):
     monkeypatch.setattr(sr, "_run_calculix", crash)
     assert run()["status"] == "solver_error"
     assert len(calls) == evidence["solver_calls"] == 1
+
+
+def test_multi_load_requires_balanced_couple(tmp_path):
+    from app.recipe_deck import read_results
+
+    # One quadratic tetrahedron. Both loaded faces share midside node 5.
+    xyz = [(0, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0, 0), (0, .5, 0),
+           (0, .5, .5), (0, 0, .5), (.5, 0, 0), (.5, .5, 0), (.5, 0, .5)]
+    deck = "*NODE\n" + "".join(f"{i},{x},{y},{z}\n" for i, (x, y, z) in enumerate(xyz, 1))
+    deck += """*ELEMENT,TYPE=C3D10,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10
+*NSET,NSET=BC_001
+1,3,4,7,8,10
+*NSET,NSET=LOAD_001
+1,2,3,5,6,7
+*NSET,NSET=LOAD_002
+1,2,4,5,8,9
+*BOUNDARY
+BC_001,1,3,0
+*STEP
+*STATIC
+1.,1.
+*CLOAD
+5,3,-1
+6,3,-1
+7,3,-1
+5,3,-1
+8,3,-1
+9,3,-1
+*END STEP
+"""
+    dat, frd = tmp_path / "result.dat", tmp_path / "result.frd"
+    # Nodes 7 and 8 each carry -1 N at the clamp, so raw RF sums to +4 N.
+    dat.write_text("total force (fx,fy,fz) for set BC_001 and time 1.0\n0 0 4\n")
+
+    def rows(values):
+        return "".join(f" -1{i:10}{x:12.5E}{y:12.5E}{z:12.5E}\n"
+                       for i, (x, y, z) in enumerate(values, 1)) + " -3\n"
+
+    def read(couple):
+        # Applied moment (-2,1,0) N mm; only the opposed Y pair balances Mx.
+        forces = [(0, couple, 5), (0, 0, 0), (0, -couple, 0), (0, 0, 1),
+                  (0, 0, -2)] + [(0, 0, -1)] * 4 + [(0, 0, 0)]
+        header = "  100CL  101 1.00000E+00          10                     0    1           1\n"
+        frd.write_text("    2C 10 1\n" + rows(xyz)
+                       + header + " -4  DISP 3\n -5  D1\n -5  D2\n -5  D3\n" + rows([(0, 0, 0)] * 10)
+                       + header + " -4  FORC 3\n -5  F1\n -5  F2\n -5  F3\n" + rows(forces) + " 9999\n")
+        intent = dict(draft=dict(loads=[dict(force_n=3, component="Uz")] * 2),
+                      bindings={k: dict(id=k) for k in ("fix", "load_001", "load_002")},
+                      evidence=dict(resultant_n=[0, 0, -6]))
+        read_results(intent, deck, frd, dat)
+        return intent["evidence"]
+
+    evidence = read(2)
+    assert evidence["reaction_n"] == [0, 0, 6]
+    assert evidence["nodal_balance"]["status"] == "balanced"
+    assert evidence["nodal_balance"]["moment_residual_n_mm"] == pytest.approx(0)
+    with pytest.raises(ValueError, match="moment balance"):
+        read(0)
+    dat.write_text("total force (fx,fy,fz) for set BC_001 and time 1.0\n0 0 4.0001\n")
+    with pytest.raises(ValueError, match="support reactions"):
+        read(2)
