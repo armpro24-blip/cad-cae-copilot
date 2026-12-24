@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 import tempfile
 import time
@@ -1216,30 +1217,74 @@ def _snapshot_steps(settings, project_id: str, digest: str) -> Iterator[tuple[Pa
         if not isinstance(sid, str) or not sid.isascii() or not snapshots._SNAPSHOT_ID_RE.fullmatch(sid):
             continue
         path = manifest.parent / f"{sid}.aieng"
-        try:
-            if not _snapshot_path_ok(path, 64 * 1024 * 1024):
-                continue
-            with zipfile.ZipFile(path) as source:
-                names = source.namelist()
-                if (len(set(n.lower() for n in names)) != len(names)
-                        or any(m.filename != m.orig_filename or stat.S_ISLNK(m.external_attr >> 16)
-                               or "\\" in m.filename or set(m.filename.rstrip("/").split("/")) & {"", ".", ".."}
-                               for m in source.infolist())):
-                    continue
-                # Never fall back to an embedded import in an edited package.
-                if any(n.lower().endswith(("generated.step", "geometry/source.py")) for n in names):
-                    member = _GENERATED
-                else:
-                    member = next(n for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in names)
-                info = source.getinfo(member)
-                if (info.file_size > 32 * 1024 * 1024
-                        or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
-                    continue
-                step = source.read(info)
-            if hashlib.sha256(step).hexdigest() == digest:
-                yield path, member, step
-        except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, StopIteration):
-            continue
+        match = _matching_step(path, digest, "snapshot")
+        if match:
+            yield path, *match
+
+
+def _matching_step(path: Path, digest: str, kind: Literal["snapshot", "previous_import"]) -> tuple[str, bytes] | None:
+    try:
+        if not _snapshot_path_ok(path, 64 * 1024 * 1024):
+            return None
+        with zipfile.ZipFile(path) as source:
+            names = source.namelist()
+            if (len(set(n.lower() for n in names)) != len(names)
+                    or any(m.filename != m.orig_filename or stat.S_ISLNK(m.external_attr >> 16)
+                           or "\\" in m.filename or set(m.filename.rstrip("/").split("/")) & {"", ".", ".."}
+                           for m in source.infolist())):
+                return None
+            # Never fall back to an embedded import in an edited package.
+            if any(n.lower().endswith(("generated.step", "geometry/source.py")) for n in names):
+                member = _GENERATED
+            else:
+                member = next(n for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in names)
+            if kind == "previous_import":
+                if (member != _STEP or _SOURCE not in names
+                        or any(":" in n or any(part.endswith((" ", ".")) for part in n.split("/"))
+                               or (n.lower().startswith("geometry/") and not n.endswith("/")
+                                   and n not in {_STEP, _SOURCE, _TOPOLOGY}) for n in names)):
+                    return None
+                manifest = source.getinfo("manifest.json")
+                if (manifest.file_size > 1024 * 1024
+                        or manifest.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                    return None
+                data = json.loads(source.read(manifest), object_pairs_hook=_unique)
+                geometry = data["resources"]["geometry"]
+                if (data["source_mode"] != "step" or geometry["normalized"] != _STEP
+                        or geometry["source"] != _SOURCE):
+                    return None
+            info = source.getinfo(member)
+            if (info.file_size > 32 * 1024 * 1024
+                    or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                return None
+            step = source.read(info)
+        if hashlib.sha256(step).hexdigest() == digest:
+            return member, step
+    except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError,
+            StopIteration, TypeError, OverflowError):
+        return None
+    return None
+
+
+def _previous_import(settings, project_id: str, digest: str) -> tuple[str, bytes] | None:
+    metadata = metadata_path(settings, project_id)
+    base = metadata.parent
+    try:
+        if not _snapshot_path_ok(base) or not _snapshot_path_ok(metadata, 1024 * 1024):
+            return None
+        project = json.loads(metadata.read_bytes(), object_pairs_hook=_unique)
+        ref = project["previous_aieng_file"]
+        if (project["id"] != project_id or not isinstance(ref, str)
+                or not re.fullmatch(r'packages/[^/\\:\x00-\x1f<>?"*|]+\.aieng', ref)):
+            return None
+        path = base / ref
+        if (path.is_reserved() or not _snapshot_path_ok(path.parent)
+                or not _snapshot_path_ok(path, 64 * 1024 * 1024)
+                or str(path.resolve(strict=True)) != str(base.resolve(strict=True) / ref)):
+            return None
+        return _matching_step(path, digest, "previous_import")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return None
 
 
 def _checked_replay(settings, event: dict, preview: dict, record: dict, saved: dict,
@@ -1280,27 +1325,32 @@ def _solid_volume(step: bytes) -> float:
 
 def _baseline_geometry(settings, project_id: str, digest: str, current_step: bytes, checks: list) -> dict:
     match = next(_snapshot_steps(settings, project_id, digest), None)
-    if not match:
-        return dict(status="unverified", message="Baseline geometry unverified: no readable retained "
-                    "snapshot with an active STEP matching the trial SHA-256.")
-    return _volume_comparison(*match, current_step, checks, "trial")
+    if match:
+        return _volume_comparison(*match, current_step, checks, "trial")
+    previous = _previous_import(settings, project_id, digest)
+    if previous:
+        return _volume_comparison(None, *previous, current_step, checks, "trial")
+    return dict(status="unverified", message="Baseline geometry unverified: no readable retained snapshot "
+                "or previous import with an active STEP matching the trial SHA-256.")
 
 
-def _volume_comparison(path: Path, member: str, step: bytes, current_step: bytes, checks: list, action: str) -> dict:
-    sid = path.stem
+def _volume_comparison(path: Path | None, member: str, step: bytes, current_step: bytes, checks: list, action: str) -> dict:
+    reference = dict(snapshot_id=path.stem) if path else dict(source="previous_import")
+    label = f"`{path.stem}`" if path else "the previous import"
     try:
         measured = _solid_volume(step)
         latest = checks[0]["volume_mm3"] if checks else _solid_volume(current_step)
     except Exception:
-        return dict(status="unverified", snapshot_id=sid, member=member,
-                    message=f"Baseline STEP hash matched `{sid}`, but solid volumes remain unverified. "
+        return dict(status="unverified", **reference, member=member,
+                    message=f"Baseline STEP hash matched {label}, but solid volumes remain unverified. "
                             "Check both STEP solids and units.")
     delta = round(latest - measured, 4)
     current_volume = "replay_volume_mm3" if action == "trial" else "trial_volume_mm3"
     source = "active STEP" if action == "trial" else "snapshot STEP"
-    return dict(status="matched", snapshot_id=sid, member=member, volume_mm3=measured,
+    description = f"{label} {source}" if path else "active STEP from the previous import"
+    return dict(status="matched", **reference, member=member, volume_mm3=measured,
                 volume_change_mm3=delta, **{current_volume: latest},
-                message=f"Baseline geometry: `{sid}` {source} matches the {action} SHA-256. "
+                message=f"Baseline geometry: {description} matches the {action} SHA-256. "
                         f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).")
 
 
@@ -1600,9 +1650,10 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             volume = trial["checks"][0]["volume_mm3"]
             measured = geometry.get("volume_mm3", volume)
             if measured != volume:
+                source = f"{geometry['snapshot_id']} STEP" if "snapshot_id" in geometry else "the previous import"
                 return dict(status="error", code="inconsistent_recipe_geometry", solver_calls=0,
-                            message=f"Baseline trial volume disagrees with {geometry['snapshot_id']} "
-                                    f"STEP ({measured} mm³). Check the original geometry and mass record.")
+                            message=f"Baseline trial volume disagrees with {source} "
+                                    f"({measured} mm³). Check the original geometry and mass record.")
             check = _volume_mass_check(measured, saved["properties"], draft.max_mass_g)
             baseline["checks"].append(check)
             if geometry["status"] == "matched":

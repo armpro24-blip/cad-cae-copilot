@@ -681,6 +681,95 @@ def check_rollback(package, revision, original_step, trial, replay, compare, pid
     manifest.write_bytes(b"")
 
 
+def simulated_fork(path, recipe_intent, **options):
+    recipe_intent["reserve_multi"]([__file__])
+    balance = dict(status="balanced", applied_n=[0, 0, -90], reaction_n=[0, 0, 90],
+                   supports_n={"BC_001": [0, 0, 90]}, residual_n=0, tolerance_n=0.09,
+                   moment_origin_mm=[0, 0, -2], applied_moment_n_mm=[-400, 10800, 0],
+                   reaction_moment_n_mm=[400, -10800, 0], moment_residual_n_mm=0,
+                   moment_tolerance_n_mm=11)
+    recipe_intent["evidence"].update(units="mm-N-MPa-tonne", frame="global",
+                                     resultant_n=[0, 0, -90], reaction_n=[0, 0, 90],
+                                     residual_n=0, balance_tolerance_n=90 * 1e-5, nodal_balance=balance)
+    recipe_intent["evidence"]["loads"] = {
+        k: dict(sampled_max=0.01, component="Uz", face_ids=[v["id"]], target=k, deck_sha256="0" * 64,
+                frame="global", load_case="static:step=1,time=1", unit="mm", reduction="max_abs", sampling="nodes")
+        for k, v in recipe_intent["bindings"].items() if k.startswith("load")}
+    return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
+
+
+def test_compare_previous_import(fork, tmp_path, monkeypatch):
+    cq = pytest.importorskip("cadquery")
+    args, package, _ = fork
+    pid = args["project_id"]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(simulation_runner, "solve_package_static", simulated_fork)
+    step = tmp_path / "private.step"
+    points = [(0, -30), (120, -30), (120, -10), (30, -10), (30, 10), (120, 10), (120, 30), (0, 30)]
+    cq.Workplane("XY").polyline(points).close().extrude(-5).val().exportStep(str(step))
+    first = runtime.invoke_tool("aieng.convert", dict(project_id=pid, sourcePath=str(step)))
+    assert first["status"] == "completed", first
+    previous = Path(first["out_path"])
+    args["draft"]["max_mass_g"] = 165
+    trial = run("trial", preview(**args)["token"], **args)
+    assert run("save", trial["tested_token"], project_id=pid, solver_budget=0)["status"] == "saved"
+    second = runtime.invoke_tool("aieng.convert", dict(project_id=pid, sourcePath=str(FORK / "fork.step"),
+                                                      newRevision=True))
+    assert second["status"] == "completed", second
+    request = dict(project_id=pid, solver_budget=1, replay_thickness_mm=12)
+    assert run("replay", preview(**request)["token"], **request)["status"] == "completed"
+    monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+
+    def compare():
+        result = runtime.invoke_tool("cae.compare_runs", dict(project_id=pid))
+        assert result["solver_calls"] == 0 and "private" not in str(result)
+        return result
+
+    base = package.parent
+    assert not (base / "snapshots" / "manifest.jsonl").exists()
+    log = base / "recipe_runs.jsonl"
+    metadata = base / "metadata.json"
+    files = (log, metadata, previous, Path(second["out_path"]))
+    before = [f.read_bytes() for f in files]
+    pair = compare()
+    assert [f.read_bytes() for f in files] == before
+    assert pair["status"] == "historical_unverified"
+    geometry = pair["baseline_geometry"]
+    assert geometry["status"] == "matched" and geometry["source"] == "previous_import", geometry
+    assert "snapshot_id" not in geometry and geometry["member"] == "geometry/normalized.step"
+    assert geometry["volume_mm3"] == 27000 and geometry["volume_change_mm3"] == 37800
+    assert geometry["mass_g"] == 72.9 and "previous import" in pair["decision_markdown"]
+    rows = list(map(json.loads, before[0].splitlines()))
+    rows[0]["checks"][0].update(volume_mm3=28000.0, actual=75.6)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert compare()["code"] == "inconsistent_recipe_geometry"
+    log.write_bytes(before[0])
+
+    def unverified():
+        result = compare()
+        assert result["status"] == "historical_unverified" and result["baseline_geometry"]["status"] == "unverified"
+
+    project = json.loads(before[1])
+    project.pop("previous_aieng_file")
+    metadata.write_text(json.dumps(project))
+    unverified()
+    for ref in ("packages/../packages/private.aieng", "packages//private.aieng", str(previous), 42):
+        metadata.write_text(json.dumps(dict(project, previous_aieng_file=ref)))
+        unverified()
+    metadata.write_bytes(before[1])
+    alias = previous.with_name("alias.aieng")
+    alias.hardlink_to(previous)
+    unverified()
+    alias.unlink()
+    previous.write_bytes(before[3])
+    unverified()
+    for member in ("geometry/generated.step", "geometry/generated.step.", "geometry/Normalized.step"):
+        previous.write_bytes(before[2])
+        with zipfile.ZipFile(previous, "a") as archive:
+            archive.writestr(member, step.read_bytes())
+        unverified()
+
+
 @pytest.mark.parametrize("fix,budgeted,reimport", [
     ("left", False, False), ("left", True, False),
     (dict(normal="-X", point_mm=[0, 0, -4]), False, False),
@@ -703,23 +792,7 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         cq.Workplane("XY", origin=(0, 0, top)).polyline(points).close().extrude(-height).val().exportStep(str(step))
         revision(step)
 
-    def solved(path, recipe_intent, **options):
-        recipe_intent["reserve_multi"]([__file__])
-        balance = dict(status="balanced", applied_n=[0, 0, -90], reaction_n=[0, 0, 90],
-                       supports_n={"BC_001": [0, 0, 90]}, residual_n=0, tolerance_n=0.09,
-                       moment_origin_mm=[0, 0, -2], applied_moment_n_mm=[-400, 10800, 0],
-                       reaction_moment_n_mm=[400, -10800, 0], moment_residual_n_mm=0,
-                       moment_tolerance_n_mm=11)
-        recipe_intent["evidence"].update(units="mm-N-MPa-tonne", frame="global",
-                                         resultant_n=[0, 0, -90], reaction_n=[0, 0, 90],
-                                         residual_n=0, balance_tolerance_n=90 * 1e-5, nodal_balance=balance)
-        recipe_intent["evidence"]["loads"] = {
-            k: dict(sampled_max=0.01, component="Uz", face_ids=[v["id"]], target=k, deck_sha256="0" * 64,
-                    frame="global", load_case="static:step=1,time=1", unit="mm", reduction="max_abs", sampling="nodes")
-            for k, v in recipe_intent["bindings"].items() if k.startswith("load")}
-        return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
-
-    monkeypatch.setattr(simulation_runner, "solve_package_static", solved)
+    monkeypatch.setattr(simulation_runner, "solve_package_static", simulated_fork)
     change(5)
     with zipfile.ZipFile(package) as archive:
         original_step = archive.read("geometry/normalized.step")
@@ -865,7 +938,7 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
             if options["mesh_size_mm"] == 2:
                 recipe_intent["reserve_multi"]([__file__])
                 return dict(status="error", error="private failure", solver_executed=True)
-            output = solved(path, recipe_intent, **options)
+            output = simulated_fork(path, recipe_intent, **options)
             samples = recipe_intent["evidence"]["loads"]
             for sample in samples.values():
                 sample["deck_sha256"] = "1" * 64

@@ -1,5 +1,6 @@
 """Safe STEP revision imports through the registered runtime tool."""
 
+import json
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -72,6 +73,8 @@ def test_same_name_revision_switch_preserves_packages(project, tmp_path):
     result = convert(**request, newRevision=True)
     assert result["status"] == "completed", result
     active = Path(result["out_path"])
+    metadata = active.parent.parent / "metadata.json"
+    assert json.loads(metadata.read_bytes())["previous_aieng_file"] == f"packages/{original.name}"
     assert active.parent == original.parent and active not in preserved
     with ZipFile(active) as package:
         assert package.read("geometry/source.step") == preserved[other]
@@ -83,6 +86,7 @@ def test_same_name_revision_switch_preserves_packages(project, tmp_path):
     alias.write_bytes(preserved[other])
     assert convert(**{**request, "sourcePath": str(alias)}, newRevision=True)["status"] == "completed"
     assert context(project)["revision_id"] == "2"
+    assert json.loads(metadata.read_bytes())["previous_aieng_file"] == f"packages/{active.name}"
     for path, data in preserved.items():
         assert path.read_bytes() == data
 
