@@ -979,7 +979,7 @@ def _verified_set_evidence(
         from .force_balance import force_balance
 
         evidence["force_balance"] = (
-            force_balance(deck, datasets) if force_unit == "N"
+            force_balance(deck, datasets, load_set_names=selected) if force_unit == "N"
             else {"status": "unknown", "reason": "Expected force units in N"}
         )
         if evidence["force_balance"]["status"] in {"balanced", "unbalanced"}:

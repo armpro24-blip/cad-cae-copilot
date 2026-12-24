@@ -217,7 +217,7 @@ def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
 
         # DAT RF includes applied loads on restrained DOFs. Subtract their
         # emitted (rounded and superposed) values, not the whole face force.
-        _, supports, applied, _ = _loads_and_supports(deck)
+        _, supports, applied, *_ = _loads_and_supports(deck)
         held = set().union(*supports.values())
         for axis in range(3):
             reaction[axis] -= math.fsum(v for dof, v in applied.items() if dof in held and dof[1] == axis)

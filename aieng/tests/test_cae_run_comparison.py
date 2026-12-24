@@ -538,7 +538,7 @@ def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):
     assert result["current"]["geometry_relation"] == "unknown"
 
 
-def _static_run(zf, run_id, force, fault="", *, density=None):
+def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None):
     prefix = f"simulation/runs/{run_id}/"
     inp, frd = prefix + "solver_input.inp", prefix + "outputs/result.frd"
     stamp = "2026-01-01T10:00:00Z"
@@ -548,17 +548,24 @@ def _static_run(zf, run_id, force, fault="", *, density=None):
         "solved": fault != "failed", "return_code": 0, "started_at": stamp,
         "input_files": [inp], "output_files": [frd],
     }))
+    setup = {"LOAD_001": ["load_001"]}
+    extra_set = ""
+    loads = f"*CLOAD\nLOAD_001,1,{force}\n"
+    if second_set is not None:
+        setup["LOAD_002"] = ["load_002"]
+        extra_set = f"*NSET,NSET=LOAD_002\n{second_set}\n"
+        loads = f"*CLOAD\n2,1,{force}\n1,1,{100 - force}\n"
     zf.writestr(prefix + "deck_provenance.json", json.dumps({
         "run_id": run_id, "solver_input": inp, "generated_at_utc": stamp,
-        "geometry_revision": 0, "setup_nsets": {"LOAD_001": ["load_001"]},
+        "geometry_revision": 0, "setup_nsets": setup,
     }))
     material = ("*SOLID SECTION, ELSET=EALL, MATERIAL=TEST\n*MATERIAL, NAME=TEST\n"
                 f"*ELASTIC\n70000,0.3\n*DENSITY\n{density}\n") if density is not None else ""
     zf.writestr(inp, f"*HEADING\n{title}\nGenerated at: {stamp}\n*NODE\n1,0,0,0\n2,1,0,0\n"
                 "3,0,2,0\n4,0,0,3\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n1,1,2,3,4\n"
                 f"{material}*NSET,NSET=BC_001\n1,3,4\n*NSET,NSET=LOAD_001\n2\n"
-                "*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n"
-                f"*CLOAD\nLOAD_001,1,{force}\n*NODE FILE\nU,RF\n*END STEP\n")
+                f"{extra_set}*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n"
+                f"{loads}*NODE FILE\nU,RF\n*END STEP\n")
 
     def row(node, x, y=0, z=0):
         return f" -1{node:10d}{x:12.5E}{y:12.5E}{z:12.5E}\n"
@@ -620,6 +627,26 @@ def test_static_balance_requires_own_verified_run(tmp_path, fault, status):
     missing = compare_runs(pkg, load_case_id="other")
     assert all("force_balance" not in missing[k] for k in ("baseline", "current"))
     assert pkg.read_bytes() == original
+
+
+@pytest.mark.parametrize("second_set, reason", [("1", None), ("1,2", "shared"), ("3", "outside")])
+def test_same_net_force_with_swapped_or_uncertain_load_sets(tmp_path, second_set, reason):
+    pkg = tmp_path / "split.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 25, second_set="1")
+        _static_run(zf, "run_002", 75, second_set=second_set)
+    result = compare_runs(pkg)
+    before, after = (result[role]["force_balance"] for role in ("baseline", "current"))
+    assert before["status"] == after["status"] == "balanced"
+    assert before["applied_n"] == after["applied_n"] == [100, 0, 0]
+    assert before["load_sets_n"] == {"LOAD_001": [25, 0, 0], "LOAD_002": [75, 0, 0]}
+    if reason:
+        assert reason in after["load_sets_reason"]
+        assert "load_sets_n" not in after
+    else:
+        assert after["load_sets_n"] == {"LOAD_001": [75, 0, 0], "LOAD_002": [25, 0, 0]}
+        assert "load_sets_reason" not in after
 
 
 def test_equal_resultants_do_not_establish_setup_equivalence(tmp_path):
