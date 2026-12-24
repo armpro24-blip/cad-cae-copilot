@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from . import cae_setup_intent, materials_bridge, simulation_runner
 from .config import PROJECT_ID
-from .project_io import metadata_path, project_dir, require_project_package
+from .project_io import compute_topology_hash, metadata_path, project_dir, require_project_package
 from .step_import_summary import declared_length_unit
 
 
@@ -115,6 +115,7 @@ _MAX_INTENT = 32 * 1024
 _STEP = "geometry/normalized.step"
 _SOURCE = "geometry/source.step"
 _TOPOLOGY = "geometry/topology_map.json"
+_GENERATED = "geometry/generated.step"
 
 
 def _unique(items: list) -> dict:
@@ -392,7 +393,7 @@ def _area_gates(draft: _Draft) -> list[_Check]:
     return areas
 
 
-def _mass_check(step: bytes, stored: dict, parsed: dict, properties: dict, limit: float) -> dict:
+def _validated_solid(step: bytes):
     from io import BytesIO
 
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -404,20 +405,24 @@ def _mass_check(step: bytes, stored: dict, parsed: dict, properties: dict, limit
 
     # Topology extraction supplies OCC volume but doesn't certify solid validity.
     reader = STEPControl_Reader()
-    if reader.ReadStream("mass.step", BytesIO(step)) != IFSelect_RetDone:
-        raise ValueError("Cannot read STEP for mass check.")
+    if reader.ReadStream("part.step", BytesIO(step)) != IFSelect_RetDone:
+        raise ValueError("Cannot read STEP for solid validation.")
     lengths = Units()
     reader.FileUnits(lengths, Units(), Units())
     if reader.NbRootsForTransfer() != 1 or not reader.TransferRoots():
-        raise ValueError("Mass requires one transferable STEP root.")
+        raise ValueError("Require one transferable STEP root.")
     if lengths.Size() != 1 or lengths.Value(1).ToCString() != "millimetre" or reader.SystemLengthUnit() != 1:
-        raise ValueError("Mass requires unambiguous STEP millimetres.")
+        raise ValueError("Require unambiguous STEP millimetres.")
     shape = reader.OneShape()
     while shape.ShapeType() == TopAbs_COMPOUND and shape.NbChildren() == 1:
         shape = TopoDS_Iterator(shape).Value()
     if shape.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(shape).IsValid():
-        raise ValueError("Mass requires one valid STEP solid.")
+        raise ValueError("Require one valid STEP solid.")
 
+    return shape
+
+
+def _mass_check(stored: dict, parsed: dict, properties: dict, limit: float) -> dict:
     def volume(topology):
         return next(e for e in topology["entities"] if e["type"] == "solid").get("volume")
 
@@ -433,11 +438,86 @@ def _mass_check(step: bytes, stored: dict, parsed: dict, properties: dict, limit
                 actual=grams, limit=limit, passed=grams <= limit)
 
 
+def _generated_inputs(source: zipfile.ZipFile) -> tuple[bytes, bytes, bytes]:
+    from aieng.package import DEFAULT_UNITS
+    from aieng.validate import _schema_validator
+
+    names = set(source.namelist())
+    allowed = {_GENERATED, _TOPOLOGY, _SOURCE, _STEP, "geometry/source.py",
+               "geometry/preview.stl", "geometry/preview.glb"}
+    for member in source.infolist():
+        name = member.filename
+        if (name != member.orig_filename or "\\" in name or name.startswith("/")
+                or set(name.rstrip("/").split("/")) & {"", ".", ".."}
+                or not member.is_dir() and name not in allowed
+                and (name.lower().startswith("geometry/") or name.lower().endswith((".step", ".stp")))
+                or name.lower().startswith("simulation/") and not member.is_dir()
+                or name.lower() == "manifest.json" and name != "manifest.json"):
+            raise ValueError("Require unambiguous generated geometry without simulation history.")
+    if len({n.lower() for n in names}) != len(source.infolist()) or not source.getinfo("geometry/source.py").file_size:
+        raise ValueError("Require one workbench generated STEP and its CAD source.")
+    if any(source.getinfo(n).file_size > 32 * 1024 * 1024 for n in
+           names & {_GENERATED, _TOPOLOGY, _SOURCE, _STEP, "manifest.json", "state/last_edit_diff.json"}):
+        raise ValueError("Generated geometry members must each fit in 32 MiB.")
+    raw = source.read("manifest.json")
+    manifest = json.loads(raw, object_pairs_hook=_unique)
+    if not _schema_validator("manifest.schema.json").is_valid(manifest) or manifest["units"] != DEFAULT_UNITS:
+        raise ValueError("Invalid generated package manifest or units.")
+    resources = manifest["resources"]
+    # An edited import retains the original resource index and source STEP.
+    # Redo can omit the normalized copy. Neither is the current geometry.
+    expected = {"source": _SOURCE, "normalized": _STEP, "topology_map": _TOPOLOGY} if _SOURCE in names else {}
+    if (resources.get("geometry") != expected or resources.get("simulation") != {}
+            or manifest.get("source_mode") != ("step" if expected else None)
+            or _STEP in names and (not expected or source.read(_STEP) != source.read(_SOURCE))):
+        raise ValueError("Ambiguous generated package manifest or STEP inputs.")
+    return source.read(_GENERATED), source.read(_TOPOLOGY), raw
+
+
+def _generated_topology(step: bytes, stored: dict) -> dict:
+    # Reuse the importer's traversal on a stream, without its temporary STEP file.
+    from aieng.geometry.backend import _build_entities_ocp
+
+    entities = _build_entities_ocp(_validated_solid(step))
+    saved = stored["entities"]
+    body, = [e for e in saved if e["type"] == "solid"]
+    if (set(stored) != {"format_version", "entities"} or stored["format_version"] != "0.1.0"
+            or body.get("assembly") or len({e["id"] for e in saved}) != len(saved)
+            or any(not isinstance(e["id"], str) or not e["id"]
+                   or e["type"] != "solid" and e["body_id"] != body["id"] for e in saved)):
+        raise ValueError("Invalid generated single-body topology.")
+
+    def number(x, digits=4):
+        if type(x) not in (float, int) or not math.isfinite(x):
+            raise ValueError("Invalid generated topology measurement.")
+        return round(x, digits)
+
+    def signature(entity):
+        # CAD rounds dimensions and measures to four decimals and normals to six.
+        # Its stabilized IDs (including adjacency references) are not OCC IDs.
+        kind = entity["type"]
+        key = (kind, tuple(number(x) for x in entity["bounding_box"]))
+        if kind == "edge":
+            return key
+        area = number(entity["area"])
+        if kind == "solid" and area > 0 and number(entity["volume"]) > 0:
+            return (*key, entity["area"], entity["volume"])
+        if kind == "face" and area > 0:
+            return (*key, area, entity["surface_type"], tuple(number(x, 6) for x in entity.get("normal", [])))
+        raise ValueError("Invalid generated topology entity.")
+
+    if sorted(map(signature, saved)) != sorted(map(signature, entities)):
+        raise ValueError("Generated topology differs from current STEP.")
+    return {"format_version": "0.1.0", "entities": entities,
+            "metadata": {"extraction_backend": "occ", "real_step_parsing": True, "source_geometry": _GENERATED}}
+
+
 def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool = False) -> tuple[dict, dict, bytes, bytes]:
     areas = _area_gates(draft) if isinstance(draft, _Draft) else []
     material = materials_bridge.get_material_details(draft.material)
     if material.get("status") != "ok":
         raise ValueError("Choose a material from aieng.list_materials.")
+    generated = False
     with zipfile.ZipFile(package) as source:
         if isinstance(draft, _MultiDraft) and any(
             n.startswith("simulation/") and not n.endswith("/") for n in source.namelist()
@@ -445,6 +525,16 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
             raise ValueError("Multi-load recipes require an isolated geometry-only project. Reimport STEP with OCC.")
         if portable:
             step, topo = _portable_geometry(source)
+        elif isinstance(draft, _MultiDraft) and any(
+            n.lower().replace("\\", "/").endswith(("generated.step", "geometry/source.py")) for n in source.namelist()
+        ):
+            generated = True
+            step, topo, manifest = _generated_inputs(source)
+            stored = json.loads(topo, object_pairs_hook=_unique)
+            if "state/last_edit_diff.json" in source.namelist():
+                edit = json.loads(source.read("state/last_edit_diff.json"), object_pairs_hook=_unique)
+                if edit["to_geometry_id"] != compute_topology_hash(stored):
+                    raise ValueError("Generated topology does not match the latest CAD edit.")
         else:
             topo = source.read(_TOPOLOGY)
             step = next((source.read(n) for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in source.namelist()), None)
@@ -452,17 +542,23 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
         raise ValueError("Build or import STEP geometry before preview.")
     if declared_length_unit(step) != "millimetre":
         raise ValueError("STEP length units must be declared in millimetres. Check the export.")
-    stored = json.loads(topo, object_pairs_hook=_unique if portable else None)
-    parsed = _step_topology(step)
-    if portable and stored != parsed:
-        raise ValueError("Stored topology differs from current OCC extraction.")
-    bound, inventory = _bind(stored, draft)
-    current, actual_inventory = _bind(parsed, draft)
-    for role, face in bound.items():
-        if any(face[k] != current[role][k] for k in ("area_mm2", "normal", "bbox", "boundary", "axial_end")):
-            raise ValueError(f"Topology: {role} face does not match the current STEP. Reimport the part.")
-    if inventory != actual_inventory:
-        raise ValueError("Topology: face inventory does not match the current STEP.")
+    if generated:
+        parsed = _generated_topology(step, stored)
+        inputs = [hashlib.sha256(data).hexdigest() for data in (manifest, topo)]
+        topo = json.dumps(parsed, sort_keys=True, allow_nan=False).encode()
+        bound, inventory = _bind(parsed, draft)
+    else:
+        stored = json.loads(topo, object_pairs_hook=_unique if portable else None)
+        parsed = _step_topology(step)
+        if portable and stored != parsed:
+            raise ValueError("Stored topology differs from current OCC extraction.")
+        bound, inventory = _bind(stored, draft)
+        current, actual_inventory = _bind(parsed, draft)
+        for role, face in bound.items():
+            if any(face[k] != current[role][k] for k in ("area_mm2", "normal", "bbox", "boundary", "axial_end")):
+                raise ValueError(f"Topology: {role} face does not match the current STEP. Reimport the part.")
+        if inventory != actual_inventory:
+            raise ValueError("Topology: face inventory does not match the current STEP.")
     record = {"version": 2, "project_id": project_id, "draft": draft.model_dump(exclude_none=True),
               "inventory": inventory, "bindings": bound, "units": "mm-N-MPa-tonne",
               "frame": "global", "fixed_dofs": [1, 2, 3],
@@ -478,7 +574,9 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
     record["intent_digest"] = _digest(record)
     evidence = []
     if isinstance(draft, _MultiDraft) and draft.max_mass_g is not None:
-        evidence.append(_mass_check(step, stored, parsed, record["properties"], draft.max_mass_g))
+        if not generated:
+            _validated_solid(step)
+        evidence.append(_mass_check(stored, parsed, record["properties"], draft.max_mass_g))
     for check in areas:
         area = sum(f["area_mm2"] for role, f in bound.items() if role.startswith(check.metric.split("_")[0]))
         evidence.append({**check.model_dump(exclude_none=True), "actual": area, "passed": area >= check.limit})
@@ -491,6 +589,9 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
                                  "topology": hashlib.sha256(topo).hexdigest()})}
     preview.update(properties=record["properties"], units=record["units"], frame=record["frame"],
                    fixed_dofs=record["fixed_dofs"], step_sha256=hashlib.sha256(step).hexdigest())
+    if generated:
+        preview["binding_scope"] = "Isolated OCC generated STEP; face IDs are not live project pointers."
+        preview["token"] = _digest({"preview": preview["token"], "generated_inputs": inputs})
     return preview, record, step, topo
 
 
@@ -918,7 +1019,8 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      input_schema=_Preview.model_json_schema(),
                      description="Draft with my agent when no preset fits. Preview static uniform traction. "
                      "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
-                     "per-face absolute nodal component limits. Requires geometry-only OCC STEP import and "
+                     "per-face absolute nodal component limits. Requires geometry-only OCC STEP import or "
+                     "verified workbench generated STEP (isolated OCC IDs, not live pointers), and "
                      "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
                      "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
                      "Optional draft.max_mass_g checks mass at preview without solving and counts toward the verdict. "

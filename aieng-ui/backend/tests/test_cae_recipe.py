@@ -293,6 +293,66 @@ def test_fork_controls_before_solve(fork, monkeypatch):
     assert "geometry-only" in preview(**args)["message"]
 
 
+def test_generated_multi_load_uses_isolated_occ(fork, monkeypatch):
+    from aieng.package import build_manifest
+    from app.recipe_deck import verify_authored_setup
+
+    args, package, _ = fork
+    args["draft"]["max_mass_g"] = 165
+    imported = preview(**args)
+    with zipfile.ZipFile(package) as z:
+        step = z.read("geometry/normalized.step")
+        topology = json.loads(z.read("geometry/topology_map.json"))
+    # CAD stores rounded geometry and stabilized IDs, not OCC trim references.
+    topology.pop("metadata")
+    for e in topology["entities"]:
+        e["bounding_box"] = [round(x, 4) for x in e["bounding_box"]]
+        if e["type"] != "solid":
+            e["body_id"] = "body_001"
+            e["id"] = "old_" + e["id"]
+        for field in ("edge_ids", "adjacent_entity_ids", "face_ids"):
+            e.pop(field, None)
+    files = {"manifest.json": json.dumps(build_manifest("fork").to_dict()),
+             "geometry/generated.step": step, "geometry/source.py": "# inert CAD source",
+             "geometry/topology_map.json": json.dumps(topology)}
+
+    def write(members):
+        with zipfile.ZipFile(package, "w") as out:
+            for name, data in members.items():
+                if data is not None:
+                    out.writestr(name, data)
+
+    write(files)
+    before = package.read_bytes()
+    result = preview(**args)
+    assert result["status"] == "ready" and not result["solver_calls"]
+    assert package.read_bytes() == before and "Isolated OCC" in result["binding_scope"]
+    for field in ("bindings", "checks", "step_sha256"):
+        assert result[field] == imported[field]
+
+    def check_setup(path, recipe_intent, **options):
+        verify_authored_setup(path, recipe_intent)
+        with zipfile.ZipFile(path) as z:
+            assert z.read("geometry/generated.step") == step
+            assert json.loads(z.read("geometry/topology_map.json"))["metadata"]["real_step_parsing"]
+        raise ValueError("verified setup")
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", check_setup)
+    assert run("trial", result["token"], **args)["message"] == "verified setup"
+    write({**files, "geometry/topology_map.json": json.dumps(topology, indent=2)})
+    assert "Preview changed" in run("trial", result["token"], **args)["message"]
+    del args["draft"]["max_mass_g"]
+    assert preview(**args)["status"] == "ready"
+    next(e for e in topology["entities"] if e["type"] == "solid")["volume"] += 1
+    for changes in ({"geometry/topology_map.json": json.dumps(topology)},
+                    {"geometry/model.step": step}, {"geometry/GENERATED.step": step},
+                    {"manifest.json": None}, {"manifest.json": "{}"},
+                    {"simulation/setup.yaml": "loads: []"}):
+        write({**files, **changes})
+        blocked = preview(**args)
+        assert blocked["status"] == "blocked" and not blocked["solver_calls"], changes.keys()
+
+
 def test_explicit_fork_support(fork, monkeypatch):
     from app.recipe_deck import verify_authored_setup
 
