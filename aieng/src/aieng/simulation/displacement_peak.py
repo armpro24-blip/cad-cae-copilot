@@ -39,7 +39,7 @@ def _check_static(deck: str) -> None:
         raise ValueError("Expected one supported static step in the archived solver_input.inp")
 
 
-def _peak(path: Path) -> dict:
+def _peak(path: Path) -> tuple[dict, dict, list[str]]:
     lines = _read_frd_text(path).splitlines()
     mesh = [i for i, line in enumerate(lines) if line.lstrip().startswith("2C")]
     fields = [i for i, line in enumerate(lines) if re.match(r"\s*-4\s+DISP\b", line, re.I)]
@@ -106,7 +106,7 @@ def _peak(path: Path) -> dict:
             "Archived nodal DISP only; not a continuous maximum or verification of convergence "
             "or current geometry. Exact magnitude ties at parsed precision; first 10 by node ID."
         ),
-    }
+    }, coords, lines
 
 
 def archived_displacement_peak(package: Path, run_id: str) -> dict:
@@ -118,7 +118,8 @@ def archived_displacement_peak(package: Path, run_id: str) -> dict:
     frd = prefix + "outputs/result.frd"
     record = prefix + "solver_run.json"
     with ZipFile(package) as archive:
-        _check_static(_member(archive, deck).decode())
+        text = _member(archive, deck).decode()
+        _check_static(text)
         if record in archive.namelist():
             meta = json.loads(_member(archive, record))
             if (not isinstance(meta, dict) or meta.get("run_id", run_id) != run_id
@@ -134,8 +135,17 @@ def archived_displacement_peak(package: Path, run_id: str) -> dict:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "result.frd"
             path.write_bytes(_member(archive, frd))
+            peak, coords, lines = _peak(path)
+            dat = prefix + "outputs/result.dat"
+            try:
+                from .archived_forces import static_forces
+
+                forces = static_forces(text, units, coords, lines, dat, lambda: _member(archive, dat))
+            except Exception:
+                # Optional evidence (including corrupt ZIP entries) cannot invalidate DISP.
+                forces = {"status": "unavailable", "reason": "Unsupported or inconsistent force evidence"}
             return {
                 "run_id": run_id, "frd_member": frd, "static_deck_member": deck,
                 "length_unit": unit, "unit_source": "manifest.json:units.length",
-                **_peak(path),
+                **peak, "static_forces": forces,
             }
