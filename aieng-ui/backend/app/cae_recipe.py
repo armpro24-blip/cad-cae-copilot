@@ -917,7 +917,8 @@ def _check_equilibrium(evidence: dict, record: dict) -> None:
                                    "an unrecorded nodal rounding allowance")
 
 
-def _checked_history(event: dict, action: str, preview: dict, record: dict) -> dict | None:
+def _checked_history(event: dict, action: str, preview: dict, record: dict, *,
+                     mesh_row: dict | None = None) -> dict | None:
     evidence = event["evidence"]
     samples = evidence["loads"]
     loads = record["draft"]["loads"]
@@ -987,6 +988,13 @@ def _checked_history(event: dict, action: str, preview: dict, record: dict) -> d
         _check_equilibrium(evidence, record)
     except _HistoryBalanceError as exc:
         raise type(exc)(f"Historical {action}: {exc}.") from exc
+    if mesh_row is not None:
+        mesh_row.update(deck_sha256=deck.lower(), warnings=_recorded_warnings(event["warnings"]))
+        if counts:
+            mesh_row["element_count"] = next(iter(counts))
+        element = mesh.get("element_type")
+        if isinstance(element, str) and simulation_runner._element_corner_count(element):
+            mesh_row["element_type"] = element.upper()
     return {f"previous_{action}": {"status": "historical_unverified", "checks": checks, "passed": passed}}
 
 
@@ -1036,10 +1044,17 @@ def _mesh_history(base: Path, slots: int, preview: dict, record: dict, token_for
             trial = dict(preview, draft=draft, token=token_for(candidate))
             row = dict(mesh_size_mm=size, solver_calls=calls)
             if event["status"] == "completed":
-                checked = _checked_history(event, "trial", trial, candidate)
+                checked = _checked_history(event, "trial", trial, candidate, mesh_row=row)
                 if not checked or "failure_kind" in evidence:
                     return None
                 row.update(checked["previous_trial"], outcome="completed")
+                # Different targets can produce the same deck, but not conflicting readings.
+                for prior in measured:
+                    if prior["deck_sha256"] == row["deck_sha256"] and any(
+                        prior[key] != row[key] for key in ("checks", "element_count", "element_type")
+                        if key in prior and key in row
+                    ):
+                        return None
                 measured.append(row)
             elif event["status"] == "blocked":
                 after = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)

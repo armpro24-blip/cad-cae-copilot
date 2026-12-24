@@ -12,6 +12,30 @@ export carries the STEP geometry and check conditions. The trial history
 stays on the original machine. A standard run count of zero can coexist
 with a local saved trial.
 
+## Share a mesh comparison without solving again
+
+If you ran trials on an imported plan, send the unchanged package and a separate note.
+Ask the agent in the original project:
+
+> Compare the recent mesh trials without solving. Write one page with the STEP
+> fingerprint, material, restraints, forces and each face limit. Keep the recorded
+> precision. List completed and blocked attempts separately. Include the mesh
+> targets, element counts, solver input fingerprints and unresolved warnings.
+> Explain whether the decision changed and what still needs checking.
+
+Use `cae_preview_recipe` with `imported=true` and `solver_budget=0`.
+The optional `mesh_sensitivity` summary checks up to three recent local attempts.
+It requires comparable budgeted trials at two or more completed mesh targets.
+If the summary is missing, request the original evidence. A solver slot count
+alone cannot tell you which attempts finished.
+
+For a multi-load trial, `deck_sha256` identifies the UTF-8 input text before
+the solver file is written. On Windows, convert CRLF to LF before checking
+that text against the fingerprint. For STEP, hash the original bytes.
+
+**Receiver:** Follow step 3 below. Check each limit even when the STEP matches.
+Treat the note as reported history until you verify the inputs and result fields.
+
 ## Repeat a saved multi-load check
 
 1. **Sender:** Start with a geometry-only OCC STEP import and a saved multi-load check.
