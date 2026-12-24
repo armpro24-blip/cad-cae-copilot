@@ -651,9 +651,12 @@ export type DesignReview =
       peak_mm: number;
     };
 
+export type InspectionPlanStatus = "unverified" | "invalid_or_unreadable";
+
 export type ProjectSummary = {
   design_review?: DesignReview;
   project: ProjectRecord;
+  package?: { inspection_plan?: { status: InspectionPlanStatus } };
   files?: Record<string, unknown>;
   members: string[];
   manifest?: Record<string, unknown> | null;
