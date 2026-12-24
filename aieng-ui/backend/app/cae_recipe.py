@@ -12,7 +12,7 @@ import zlib
 from itertools import combinations
 from uuid import uuid4
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -804,13 +804,96 @@ def _previous_trial(log: Path, preview: dict, record: dict, trial_preview: dict 
         return None
 
 
+_Vector = Annotated[list[float], Field(min_length=3, max_length=3)]
+
+
+class _NodalBalance(_Input):
+    status: Literal["balanced"]
+    applied_n: _Vector
+    reaction_n: _Vector
+    supports_n: dict[str, _Vector]
+    residual_n: float
+    tolerance_n: float
+    moment_origin_mm: _Vector
+    applied_moment_n_mm: _Vector
+    reaction_moment_n_mm: _Vector
+    moment_residual_n_mm: float
+    moment_tolerance_n_mm: float
+
+
+class _Equilibrium(_Input):
+    model_config = ConfigDict(extra="ignore")
+    resultant_n: _Vector
+    reaction_n: _Vector
+    residual_n: float
+    balance_tolerance_n: float
+    nodal_balance: _NodalBalance
+
+
+class _HistoryBalanceError(ValueError):
+    code = "inconsistent_recipe_balance"
+
+
+class _InsufficientBalance(_HistoryBalanceError):
+    code = "insufficient_recipe_balance"
+
+
+def _check_equilibrium(evidence: dict, record: dict) -> None:
+    from .recipe_deck import _direction
+
+    try:
+        aggregate = _Equilibrium.model_validate(evidence)
+    except ValidationError as exc:
+        raise _HistoryBalanceError("missing or malformed equilibrium evidence") from exc
+    nodal = aggregate.nodal_balance
+    loads = record["draft"]["loads"]
+    total = sum(load["force_n"] for load in loads)
+    forces = [[v * load["force_n"] for v in _direction(load)] for load in loads]
+    for axis, terms in enumerate(zip(*forces)):
+        # verify_deck accepts rounding per load, even when opposing loads cancel.
+        rounding = math.fsum(map(abs, terms)) * 1e-7
+        if any(abs(vec[axis] - math.fsum(terms)) > rounding
+               for vec in (aggregate.resultant_n, nodal.applied_n)):
+            raise _HistoryBalanceError("resultant differs from intended loads")
+    if nodal.supports_n != {"BC_001": nodal.reaction_n}:
+        raise _HistoryBalanceError("support sum differs from nodal reaction")
+
+    def check(label, applied, reaction, reported, tolerance):
+        residual = math.dist(reaction, [-v for v in applied])
+        if residual > tolerance or not math.isclose(reported, residual, rel_tol=1e-12):
+            raise _HistoryBalanceError(f"{label} residual inconsistent or out of tolerance")
+        return residual
+
+    if aggregate.balance_tolerance_n != total * 1e-5:
+        raise _HistoryBalanceError("incorrect aggregate force tolerance")
+    check("aggregate force", aggregate.resultant_n, aggregate.reaction_n,
+          aggregate.residual_n, aggregate.balance_tolerance_n)
+    if not 0 < nodal.tolerance_n <= total * (1 + 1e-7) * 0.001:
+        raise _HistoryBalanceError("incorrect nodal force tolerance")
+    check("nodal force", nodal.applied_n, nodal.reaction_n, nodal.residual_n, nodal.tolerance_n)
+
+    if not simulation_runner._within_bbox(nodal.moment_origin_mm, record["bindings"]["fix"]["bbox"], 1e-4):
+        raise _HistoryBalanceError("moment origin outside fixed face")
+    applied, reaction = nodal.applied_moment_n_mm, nodal.reaction_moment_n_mm
+    residual = check("nodal moment", applied, reaction,
+                     nodal.moment_residual_n_mm, nodal.moment_tolerance_n_mm)
+    # force_balance._moment sums absolute nodal terms before cancellation.
+    # By the triangle inequality their sum is at least the L1 norm of the totals.
+    sufficient = 0.001 * math.hypot(*applied) + 1e-5 * math.fsum(map(abs, reaction))
+    if nodal.moment_tolerance_n_mm < sufficient and not math.isclose(
+            nodal.moment_tolerance_n_mm, sufficient, rel_tol=1e-12):
+        raise _HistoryBalanceError("recorded moment tolerance below its minimum")
+    if residual > sufficient:
+        raise _InsufficientBalance("insufficient historical evidence: moment residual depends on "
+                                   "an unrecorded nodal rounding allowance")
+
+
 def _checked_history(event: dict, action: str, preview: dict, record: dict) -> dict | None:
     evidence = event["evidence"]
     samples = evidence["loads"]
     loads = record["draft"]["loads"]
     if (len(samples) != len(loads) or type(evidence["solver_calls"]) is not int
             or evidence["solver_calls"] != 1 or event["mesh_accuracy"]["band"] != "reliable"
-            or evidence["nodal_balance"]["status"] != "balanced"
             or evidence["deck_verified"] is not True or evidence["units"] != record["units"]
             or evidence["frame"] != record["frame"]):
         return None
@@ -857,6 +940,10 @@ def _checked_history(event: dict, action: str, preview: dict, record: dict) -> d
         expected["token"] = event["token"]
     if _digest(event) != _digest(expected):
         return None
+    try:
+        _check_equilibrium(evidence, record)
+    except _HistoryBalanceError as exc:
+        raise type(exc)(f"Historical {action}: {exc}.") from exc
     return {f"previous_{action}": {"status": "historical_unverified", "checks": checks, "passed": passed}}
 
 
@@ -909,7 +996,9 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             return None
 
         def side(event):
-            return {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
+            result = {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
+            result["equilibrium"] = {k: event["evidence"][k] for k in _Equilibrium.model_fields}
+            return result
 
         return dict(status="historical_unverified", source="recipe_runs.jsonl", solver_calls=0,
                     message="Untrusted recorded results only; original STEP and results not reverified. "
@@ -918,6 +1007,8 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
                     matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
                     face_mapping=current["revalidation"],
                     face_id_scope="Historical OCC IDs, not live project pointers.")
+    except _HistoryBalanceError as exc:
+        return dict(status="error", code=exc.code, solver_calls=0, message=str(exc))
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, RuntimeError,
             ImportError, zipfile.BadZipFile, zlib.error, EOFError, IndexError, AttributeError,
             ZeroDivisionError, StopIteration):
