@@ -687,65 +687,69 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
             _, _, provider = resolve_provider_bundle(settings)
             result = provider.package_summary_snapshot(package_path=package_path)
             if isinstance(result, dict) and result.get("status") == "unavailable":
-                raise RuntimeError(str(result.get("message") or "package summary unavailable"))
-            summary["members"] = result.get("members", [])
-            summary["package"]["member_count"] = result.get("member_count", 0)
-            summary["manifest"] = result.get("manifest")
-            summary["feature_graph"] = result.get("feature_graph")
-            summary["topology"] = result.get("topology")
-            summary["interfaces"] = result.get("interfaces")
-            summary["constraints"] = result.get("constraints")
-            summary["task_spec"] = result.get("task_spec")
-            summary["external_tool_requirements"] = result.get("external_tool_requirements")
-            summary["claim_map"] = result.get("claim_map")
-            summary["evidence_index"] = result.get("evidence_index")
-            summary["tool_trace"] = result.get("tool_trace")
-            summary["completeness_report"] = result.get("completeness_report")
-            summary["evidence_report"] = result.get("evidence_report")
-            summary["cae"] = result.get("cae") or summarize_cae_payload(
-                package_members=result.get("members"),
-                # Without this, `metrics_parsed` is always None in bridge mode —
-                # a state defined and then never computed on one of its paths.
-                computed_metrics=result.get("computed_metrics"),
-                constraints=result.get("constraints"),
-                parsed_materials=result.get("parsed_materials"),
-                parsed_boundary_conditions=result.get("parsed_boundary_conditions"),
-                parsed_loads=result.get("parsed_loads"),
-                cae_mapping=result.get("cae_mapping"),
-                evidence_index=result.get("evidence_index"),
-                validation_status=result.get("validation_status"),
-            )
-            summary["validation"] = {
-                "report_ok": result.get("validation_report", {}).get("ok"),
-                "messages": result.get("validation_report", {}).get("messages", []),
-                "counts": result.get("validation_report", {}).get("counts", {}),
-                "status": result.get("validation_status"),
-            }
-            summary["ai_summary"] = result.get("ai_summary")
-            summary["derived"] = result.get("derived", {})
-            summary["summary_mode"] = "bridge"
+                if result.get("operation") != "package_summary_snapshot" or result.get("code") not in {
+                    "build123d_preview_provider_minimal", "no_cad_provider",
+                }:
+                    raise RuntimeError(str(result.get("message") or "package summary unavailable"))
+            else:
+                summary["members"] = result.get("members", [])
+                summary["package"]["member_count"] = result.get("member_count", 0)
+                summary["manifest"] = result.get("manifest")
+                summary["feature_graph"] = result.get("feature_graph")
+                summary["topology"] = result.get("topology")
+                summary["interfaces"] = result.get("interfaces")
+                summary["constraints"] = result.get("constraints")
+                summary["task_spec"] = result.get("task_spec")
+                summary["external_tool_requirements"] = result.get("external_tool_requirements")
+                summary["claim_map"] = result.get("claim_map")
+                summary["evidence_index"] = result.get("evidence_index")
+                summary["tool_trace"] = result.get("tool_trace")
+                summary["completeness_report"] = result.get("completeness_report")
+                summary["evidence_report"] = result.get("evidence_report")
+                summary["cae"] = result.get("cae") or summarize_cae_payload(
+                    package_members=result.get("members"),
+                    # Without this, `metrics_parsed` is always None in bridge mode —
+                    # a state defined and then never computed on one of its paths.
+                    computed_metrics=result.get("computed_metrics"),
+                    constraints=result.get("constraints"),
+                    parsed_materials=result.get("parsed_materials"),
+                    parsed_boundary_conditions=result.get("parsed_boundary_conditions"),
+                    parsed_loads=result.get("parsed_loads"),
+                    cae_mapping=result.get("cae_mapping"),
+                    evidence_index=result.get("evidence_index"),
+                    validation_status=result.get("validation_status"),
+                )
+                summary["validation"] = {
+                    "report_ok": result.get("validation_report", {}).get("ok"),
+                    "messages": result.get("validation_report", {}).get("messages", []),
+                    "counts": result.get("validation_report", {}).get("counts", {}),
+                    "status": result.get("validation_status"),
+                }
+                summary["ai_summary"] = result.get("ai_summary")
+                summary["derived"] = result.get("derived", {})
+                summary["summary_mode"] = "bridge"
         except Exception as exc:
             summary["summary_error"] = f"{type(exc).__name__}: {exc}"
+        if summary["summary_mode"] != "bridge":
             try:
                 fallback = package_summary_fallback(package_path)
             except Exception as fallback_exc:
                 summary["validation"] = {
-                    "report_ok": project.get("last_validation_ok"),
+                    "report_ok": None,
                     "messages": [
                         {
                             "level": "WARN",
-                            "text": "package_summary failed and fallback package inspection was unavailable",
+                            "text": "Archive inspection failed; no validation performed.",
                         },
                         {"level": "WARN", "text": f"{type(fallback_exc).__name__}: {fallback_exc}"},
                     ],
                     "counts": {"WARN": 2},
                     "status": "degraded",
                 }
-                summary["summary_error"] = (
-                    f"{summary['summary_error']} | fallback failed: {type(fallback_exc).__name__}: {fallback_exc}"
-                )
+                archive_error = f"{type(fallback_exc).__name__}: {fallback_exc}"
                 summary["summary_mode"] = "error_fallback"
             else:
+                archive_error = fallback["manifest_error"]
                 summary["members"] = fallback["members"]
                 summary["package"]["member_count"] = fallback["member_count"]
                 summary["manifest"] = fallback["manifest"]
@@ -764,11 +768,11 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
                 summary["ai_summary"] = fallback["ai_summary"]
                 summary["derived"] = fallback["derived"]
                 summary["validation"] = {
-                    "report_ok": project.get("last_validation_ok"),
+                    "report_ok": None,
                     "messages": [
                         {
                             "level": "WARN",
-                            "text": "package_summary degraded to zip fallback because optional package resources are missing",
+                            "text": "Provider summary unavailable; limited ZIP inspection only, no validation performed.",
                         },
                         *[
                             {"level": "WARN", "text": f"{member_name} missing"}
@@ -779,6 +783,11 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
                     "status": "degraded",
                 }
                 summary["summary_mode"] = "zip_fallback"
+            if archive_error:
+                provider_error = summary["summary_error"]
+                summary["summary_error"] = (
+                    f"{provider_error} | fallback failed: {archive_error}" if provider_error else archive_error
+                )
         if plan := inspection_plan(package_path, summary["members"], project_id):
             summary["package"]["inspection_plan"] = plan
 
