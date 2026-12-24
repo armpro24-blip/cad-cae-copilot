@@ -6341,15 +6341,20 @@ def diagnose(
         blocking.append(f"broken symmetry: {broken_sym}")
     if brep_honesty:
         blocking.append(brep_honesty)
+    blocking_checks = {
+        "no_interference": "interference",
+        "clearance_within": "clearance",
+        "radial_fit_within": "radial fit",
+    }
     unresolved_brief = [
         f"brief {label} check unresolved"
-        for kind, label in (("no_interference", "interference"), ("clearance_within", "clearance"))
+        for kind, label in blocking_checks.items()
         if kind in unresolved_kinds
     ]
     if direct_import:
         unresolved_brief.extend(
             f"brief {kind or 'target'} check unresolved"
-            for kind in unresolved_kinds if kind not in ("no_interference", "clearance_within")
+            for kind in unresolved_kinds if kind not in blocking_checks
         )
         if len(brief_results) != len(brief_targets) and not unresolved_brief:
             unresolved_brief.append("brief target validation incomplete")
@@ -6455,7 +6460,7 @@ def diagnose(
         "honesty": (
             "Disjoint STEP bounds establish separation for filtered pairs. Automatic interference "
             "checks test common volume, not minimum clearance. clearance_within measures the minimum "
-            "distance between whole solids. For local fits, inspect each mating surface pair separately. "
+            "distance between whole solids. radial_fit_within checks one local pin/bore pair only. "
             "Unchecked or unknown pairs are unresolved. "
             "Topology bounding-box overlap alone does not justify geometry changes."
         ),

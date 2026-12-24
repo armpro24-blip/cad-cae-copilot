@@ -430,10 +430,13 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.validate_targets"),
         description=(
             "Read-only geometry checks on builds and STEP imports. For exact checks "
-            "(no_interference, coaxial_within, faces_flush_within, clearance_within), "
+            "(no_interference, coaxial_within, faces_flush_within, clearance_within, radial_fit_within), "
             "supply both part_a and part_b. Get solid IDs from aieng_inspect_package → "
             "topology.entities (type solid). Match by location before use. "
-            "coaxial_within checks the best cylinder pair only. Also checks features, "
+            "coaxial_within checks the best cylinder pair only. clearance_within measures whole-solid "
+            "distance. radial_fit_within requires fit_point_mm and min_clearance_mm for one local "
+            "parallel pin/bore pair (either order); tolerance_mm optionally caps axis offset. "
+            "See measured.min_radial_clearance_mm for the signed gap. Also checks features, "
             "part count, size, position and bounding-box overlap. Each target returns "
             "pass / fail / unknown with measurements. Not a GD&T solver."
         ),

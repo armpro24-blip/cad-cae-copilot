@@ -138,3 +138,26 @@ def test_brep_clearance_recomputed_from_measured() -> None:
     )
     assert r["targets"][0]["status"] == "fail"
     assert r["targets"][0]["measured"] == 10.0
+
+
+def test_radial_fit_requires_complete_exact_evidence() -> None:
+    target = {"id": "fit", "kind": "radial_fit_within", "part_a": "shaft", "part_b": "sleeve",
+              "fit_point_mm": [0, 0, 0], "min_clearance_mm": 0}
+    measured = {"bore_part": "part_b", "bore_radius_mm": 5, "pin_radius_mm": 4,
+                "axis_distance_mm": 0.5, "min_radial_clearance_mm": 0.5, "overlap_length_mm": 2}
+    missing = validate_geometry_targets({}, {}, [target])["targets"][0]
+    assert missing["status"] == "unknown"
+    assert missing["expected"]["max_axis_distance_mm"] is None
+    assert missing["expected"]["fit_point_mm"] == [0, 0, 0]
+    rounded = dict(measured, bore_radius_mm=4.6, min_radial_clearance_mm=0.1)
+    report = validate_geometry_targets({}, {}, [target], brep_results={
+        "fit": {"status": "pass", "measured": rounded},
+    })
+    assert report["verdict"] == "pass"
+    for bad in (None, 0, {"axis_distance_mm": 0.5}, dict(measured, bore_part="both"),
+                dict(measured, overlap_length_mm=0), dict(measured, axis_distance_mm=float("nan")),
+                dict(measured, min_radial_clearance_mm=1)):
+        report = validate_geometry_targets({}, {}, [target], brep_results={
+            "fit": {"status": "pass", "measured": bad},
+        })
+        assert report["verdict"] == "unknown", bad

@@ -84,6 +84,27 @@ def test_diagnose_runs_one_sweep(assembly, monkeypatch):
     assert calls == ["auto"]
 
 
+@pytest.mark.parametrize("x,minimum,status", [(0, 0.5, "pass"), (0, 0.6, "fail"), (7, 0, "unknown")])
+def test_local_fit_brief_independent_of_interference(assembly, monkeypatch, x, minimum, status):
+    assembly(4.5)
+    pair = {"part_a": "shaft", "part_b": "sleeve"}
+    brief = {"validation_targets": [
+        {"kind": "no_interference", **pair},
+        {"kind": "radial_fit_within", **pair, "fit_point_mm": [x, 0, 0], "min_clearance_mm": minimum},
+    ]}
+    monkeypatch.setattr(cad, "load_cad_brief", lambda *_: brief)
+    report = cad.validate_targets(None, "insert", {})
+    assert [t["status"] for t in report["targets"]] == ["pass", status]
+    diagnosis = cad.diagnose(None, "insert")
+    snapshot = diagnosis["snapshot"]
+    assert snapshot["brief_targets"] == report["summary"]
+    assert snapshot["interference"]["status"] == "no_interference"
+    assert snapshot["brep_pair_coverage"]["checked_pairs"] == 1
+    if status != "pass":
+        assert diagnosis["verdict"] == "needs_repair"
+        assert any("brief" in issue for issue in diagnosis["blocking_issues"])
+
+
 def test_concurrent_rebuild_invalidates_clean_result(assembly, monkeypatch):
     from app import brep_geometry_checks as brep
 

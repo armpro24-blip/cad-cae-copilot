@@ -313,6 +313,104 @@ def test_coaxial_reports_the_fit_not_the_shaft_head(tmp_path: Path) -> None:
     assert clearance == {"loose": 0.1, "swapped": 0.1, "press": -0.1, "not_inserted": None}
 
 
+def test_radial_fit_selects_one_site_and_checks_inclusive_limits(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    base = BRepPrimAPI_MakeBox(gp_Pnt(-35, -16, 0), 70, 32, 8).Shape()
+    lid = BRepPrimAPI_MakeBox(gp_Pnt(-35, -16, 8), 70, 32, 6).Shape()
+    for x, offset in [(-20, 0), (20, 0.02)]:
+        hole = gp_Ax2(gp_Pnt(x, 0, 0), gp_Dir(0, 0, 1))
+        pin = gp_Ax2(gp_Pnt(x + offset, 0, 8), gp_Dir(0, 0, -1))
+        base = BRepAlgoAPI_Cut(base, BRepPrimAPI_MakeCylinder(hole, 5, 8).Shape()).Shape()
+        lid = BRepAlgoAPI_Fuse(lid, BRepPrimAPI_MakeCylinder(pin, 4.9, 7).Shape()).Shape()
+    step = _make_compound_step(tmp_path, base, lid)
+    right = dict(kind="radial_fit_within", part_a=0, part_b=1, min_clearance_mm=0.08,
+                 fit_point_mm=[20, 0, 4], tolerance_mm=0.02)
+    invalid = [
+        {k: v for k, v in right.items() if k != missing}
+        for missing in ("part_a", "part_b", "min_clearance_mm", "fit_point_mm")
+    ] + [
+        dict(right, max_clearance_mm=0.01),
+        dict(right, max_axis_distance_mm=0.001),
+    ] + [
+        dict(right, fit_point_mm=p)
+        for p in ([20, 0], [20, 0, True], [20, 0, float("nan")], [20, 0, 1],
+                  [20, 0, 8], [0, 0, 4], [24.92, 0, 4], [25, 0, 4])
+    ] + [
+        {**right, key: bad}
+        for key in ("min_clearance_mm", "tolerance_mm")
+        for bad in (None, "0.08", False, -1, float("inf"))
+    ] + [dict(right, part_b=True), dict(right, part_b=0), dict(right, part_b=9)]
+    results = run_brep_checks(step, [
+        dict(right, id="left", fit_point_mm=[-20, 0, 4], min_clearance_mm=0.1, tolerance_mm=0),
+        dict(right, id="right", part_b=0, part_a=1),
+        dict(right, id="tight", min_clearance_mm=0.080000001),
+        dict(right, id="offset", tolerance_mm=0.019999999),
+        *[dict(t, id=str(i)) for i, t in enumerate(invalid)],
+    ])["results"]
+    assert results["left"]["status"] == results["right"]["status"] == "pass"
+    assert results["right"]["expected"]["fit_point_mm"] == [20, 0, 4]
+    assert results["left"]["measured"]["min_radial_clearance_mm"] == pytest.approx(0.1)
+    assert results["right"]["measured"] == {
+        "min_radial_clearance_mm": pytest.approx(0.08), "axis_distance_mm": pytest.approx(0.02),
+        "bore_part": "part_b", "bore_radius_mm": 5, "pin_radius_mm": 4.9, "overlap_length_mm": 7,
+    }
+    assert results["tight"]["status"] == results["offset"]["status"] == "fail"
+    for i, target in enumerate(invalid):
+        assert results[str(i)]["status"] == "unknown", target
+
+
+def test_radial_fit_rotated_offset_and_interference(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    def cylinder(radius, offset=0):
+        axis = gp_Ax2(gp_Pnt(10, -5, offset), gp_Dir(3, 4, 0))
+        return BRepPrimAPI_MakeCylinder(axis, radius, 10).Shape()
+
+    ring = BRepAlgoAPI_Cut(cylinder(10), cylinder(6)).Shape()
+    step = _make_compound_step(tmp_path, ring, cylinder(4, 1.5), cylinder(4, 2),
+                               cylinder(4, 2.25), cylinder(6.5))
+    target = dict(kind="radial_fit_within", part_a=0, fit_point_mm=[13, -1, 1], min_clearance_mm=0)
+    results = run_brep_checks(step, [dict(target, id=str(i), part_b=i) for i in range(1, 5)])["results"]
+    for i, gap in enumerate([0.5, 0, -0.25, -0.5], 1):
+        result = results[str(i)]
+        assert result["status"] == ("pass" if gap >= 0 else "fail")
+        assert result["measured"]["min_radial_clearance_mm"] == pytest.approx(gap)
+        assert result["measured"]["overlap_length_mm"] == pytest.approx(10)
+
+
+def test_radial_fit_rejects_unsuitable_or_ambiguous_faces(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    def cylinder(r):
+        return BRepPrimAPI_MakeCylinder(r, 10).Shape()
+
+    ring = BRepAlgoAPI_Cut(cylinder(9), cylinder(5)).Shape()
+    partial = BRepPrimAPI_MakeCylinder(4, 10, 4.5).Shape()
+    drill = gp_Ax2(gp_Pnt(0, -10, 5), gp_Dir(0, 1, 0))
+    cutout = BRepAlgoAPI_Cut(cylinder(4), BRepPrimAPI_MakeCylinder(drill, 1, 20).Shape()).Shape()
+    tilted = gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0.001, 1))
+    skew = BRepPrimAPI_MakeCylinder(tilted, 4, 10).Shape()
+    tube = BRepAlgoAPI_Cut(cylinder(4), cylinder(2)).Shape()
+    step = _make_compound_step(tmp_path, ring, partial, cutout, skew, tube, cylinder(4), cylinder(3))
+    target = dict(kind="radial_fit_within", part_a=0, fit_point_mm=[0, 0, 2], min_clearance_mm=0)
+    results = run_brep_checks(step, [
+        dict(target, id="partial", part_b=1),
+        dict(target, id="cutout", part_b=2),
+        dict(target, id="skew", part_b=3),
+        dict(target, id="ambiguous", part_b=4),
+        dict(target, id="two_pins", part_a=5, part_b=6),
+    ])["results"]
+    assert len(results) == 5
+    assert all(r["status"] == "unknown" and r["measured"] is None for r in results.values())
+
+
 def test_tool_schema_offers_every_target_kind() -> None:
     """The exact checks existed, but the published enum left them out."""
     from aieng.converters.geometry_targets import TARGET_KINDS

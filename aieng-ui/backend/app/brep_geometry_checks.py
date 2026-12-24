@@ -247,7 +247,6 @@ def _cylindrical_faces(shape):
     from OCP.TopAbs import TopAbs_REVERSED
     from OCP.gp import gp_Lin, gp_Vec
 
-    faces = []
     exp = OCP["TopExp_Explorer"](shape, OCP["TopAbs_FACE"])
     while exp.More():
         face = _cast_face(exp.Current())
@@ -263,9 +262,114 @@ def _cylindrical_faces(shape):
             ends = [axis.Location().Translated(direction.Multiplied(v)) for v in bounds]
             # The outward normal of a bore points at its axis.
             is_bore = (face.Orientation() == TopAbs_REVERSED) == cyl.Position().Direct()
-            faces.append((axis, ends, cyl.Radius(), is_bore))
+            yield face, (axis, ends, cyl.Radius(), is_bore)
         exp.Next()
-    return faces
+
+
+def _full_cylinder(face):
+    # A full UV range can hide slots, cross-drilling or sloping ends. Support
+    # only a single sleeve bounded by two entire rims and one seam used twice.
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+    from OCP.TopAbs import TopAbs_EDGE
+
+    seams = []
+    rims = 0
+    edges = OCP["TopExp_Explorer"](face, TopAbs_EDGE)
+    while edges.More():
+        edge = OCP["TopoDS"].Edge_s(edges.Current())
+        curve = BRepAdaptor_Curve(edge)
+        if OCP["BRep_Tool"].IsClosed_s(edge, face):
+            if curve.GetType() != GeomAbs_Line:
+                return False
+            seams.append(edge)
+        elif (curve.GetType() == GeomAbs_Circle
+              and abs(curve.LastParameter() - curve.FirstParameter() - math.tau) <= 1e-12):
+            rims += 1
+        else:
+            return False
+        edges.Next()
+    return rims == 2 and len(seams) == 2 and seams[0].IsSame(seams[1])
+
+
+def _local_cylinders(shape, point):
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.gp import gp_Vec
+
+    if not BRepCheck_Analyzer(shape).IsValid():
+        raise ValueError("invalid fit solid")
+    local = []
+    for face, (axis, ends, radius, bore) in _cylindrical_faces(shape):
+        direction = gp_Vec(axis.Direction())
+        lo, hi = [gp_Vec(point, end).Dot(direction) for end in ends]
+        distance = axis.Distance(point)
+        if not all(map(math.isfinite, (lo, hi, distance, radius))) or radius <= 0:
+            raise ValueError("invalid cylinder geometry")
+        eps = 16 * math.ulp(max(radius, distance, abs(lo), abs(hi), *map(abs, point.Coord())))
+        if lo < -eps and hi > eps and distance < radius - eps:
+            local.append((face, axis, ends, radius, bore))
+    return local
+
+
+def _check_radial_fit(shape_a, shape_b, target):
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    allowed = {"kind", "id", "part_a", "part_b", "fit_point_mm", "min_clearance_mm", "tolerance_mm"}
+    if target.keys() - allowed:
+        raise ValueError("unsupported local fit fields; use min_clearance_mm and optional tolerance_mm")
+
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    coords = target.get("fit_point_mm")
+    if not isinstance(coords, list) or len(coords) != 3 or not all(map(finite, coords)):
+        raise ValueError("fit_point_mm must be three finite world coordinates")
+    minimum = target.get("min_clearance_mm")
+    tolerance = target.get("tolerance_mm")
+    if not finite(minimum) or minimum < 0:
+        raise ValueError("min_clearance_mm must be finite and nonnegative")
+    if "tolerance_mm" in target and (not finite(tolerance) or tolerance < 0):
+        raise ValueError("tolerance_mm must be finite and nonnegative")
+
+    point = gp_Pnt(*coords)
+    local_a = _local_cylinders(shape_a, point)
+    local_b = _local_cylinders(shape_b, point)
+    pairs = [(a, b) for a in local_a for b in local_b if a[4] != b[4]]
+    if len(pairs) != 1:
+        raise ValueError("fit_point_mm must select exactly one bore and pin pair")
+    a, b = pairs[0]
+    face_a, axis_a, ends_a, radius_a, bore_a = a
+    face_b, axis_b, ends_b, radius_b, _ = b
+    if not _full_cylinder(face_a) or not _full_cylinder(face_b):
+        raise ValueError("fit requires complete cylindrical faces")
+    if not axis_a.Direction().IsParallel(axis_b.Direction(), 1e-12):
+        raise ValueError("fit requires parallel cylinder axes")
+
+    direction = gp_Vec(axis_a.Direction())
+    lo_a, hi_a = [gp_Vec(point, p).Dot(direction) for p in ends_a]
+    lo_b, hi_b = sorted(gp_Vec(point, p).Dot(direction) for p in ends_b)
+    overlap = min(hi_a, hi_b) - max(lo_a, lo_b)
+    offset = axis_a.Distance(axis_b.Location())
+    bore, pin = (radius_a, radius_b) if bore_a else (radius_b, radius_a)
+    clearance = bore - pin - offset
+    if overlap <= 0 or not all(map(math.isfinite, (overlap, offset, clearance))):
+        raise ValueError("invalid fit measurement")
+    # Limit comparisons depend on local dimensions, not distance from world origin.
+    eps = 16 * math.ulp(max(bore, pin, offset))
+    expected = {"part_a": target["part_a"], "part_b": target["part_b"],
+                "fit_point_mm": coords, "min_clearance_mm": minimum}
+    passed = clearance >= minimum - eps
+    if tolerance is not None:
+        expected["max_axis_distance_mm"] = tolerance
+        passed = passed and offset <= tolerance + eps
+    return {
+        "status": "pass" if passed else "fail",
+        "detail": f"local fit: minimum radial clearance {clearance:.9g} mm, axis offset {offset:.9g} mm",
+        "measured": {"min_radial_clearance_mm": clearance, "axis_distance_mm": offset,
+                     "bore_radius_mm": bore, "pin_radius_mm": pin,
+                     "bore_part": "part_a" if bore_a else "part_b", "overlap_length_mm": overlap},
+        "expected": expected,
+    }
 
 
 def _planar_faces(shape):
@@ -390,8 +494,8 @@ def _radial_clearance(cyl_a, cyl_b):
 
 
 def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
-    cyls_a = _cylindrical_faces(solid_a)
-    cyls_b = _cylindrical_faces(solid_b)
+    cyls_a = [cyl for _, cyl in _cylindrical_faces(solid_a)]
+    cyls_b = [cyl for _, cyl in _cylindrical_faces(solid_b)]
     if not cyls_a or not cyls_b:
         return {
             "status": "unknown",
@@ -598,6 +702,11 @@ def _run_one(target, solids_info, topo_solids):
         lo = target.get("min_clearance_mm")
         hi = target.get("max_clearance_mm")
         return _check_clearance(solids_info[idx_a], solids_info[idx_b], lo, hi)
+    if kind == "radial_fit_within":
+        if idx_a == idx_b or any(type(ref) not in (int, str) or not str(ref).strip()
+                                 for ref in (part_a, part_b)):
+            raise ValueError("fit requires two distinct part references")
+        return _check_radial_fit(shape_a, shape_b, target)
     if kind == "coaxial_within":
         tol = target.get("tolerance_mm", 1.0)
         angle_tol = target.get("angle_tolerance_deg", 1.0)
@@ -720,7 +829,9 @@ def run_brep_checks(
     Args:
         step_path: path to the STEP file (e.g. geometry/generated.step).
         targets: list of target specs requiring exact geometry
-            (no_interference, coaxial_within, faces_flush_within, clearance_within).
+            (no_interference, coaxial_within, faces_flush_within, clearance_within,
+            radial_fit_within). A radial fit selects a local bore and pin with
+            fit_point_mm; tolerance_mm optionally limits their axis offset.
             Flush targets may pair face_a and face_b using global min_x through
             max_z. An optional :N selects the zero-based Nth distinct outward
             plane inward from that side, e.g. max_z:1 for a recessed seat.
@@ -753,7 +864,7 @@ def run_brep_checks(
     brep_targets = [
         dict(t, id=t.get("id") or f"target_{i:03d}")
         for i, t in enumerate(targets) if isinstance(t, dict) and t.get("kind") in (
-            "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
+            "no_interference", "coaxial_within", "faces_flush_within", "clearance_within", "radial_fit_within",
         )
     ]
     if not brep_targets and assembly_pair_limit is None:
