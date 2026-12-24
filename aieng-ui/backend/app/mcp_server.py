@@ -924,6 +924,9 @@ def _build_mcp_server(
         # external-facing name; internal routing still uses the dotted name.
         mcp_name = tool_name.replace(".", "_")
         description = tool_def.get("description") or tool_name
+        topic = _required_guide_topic(tool_name)
+        if topic and _guide_guard_enabled():
+            description = f"[Requires guide: {topic}] {description}"
         if tool_def.get("requires_approval"):
             description = (
                 f"[APPROVAL REQUIRED] {description}\n\n"
