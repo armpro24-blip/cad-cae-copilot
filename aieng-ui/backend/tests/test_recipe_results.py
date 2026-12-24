@@ -1,0 +1,99 @@
+"""Retain and inspect published fields through the tool registry without solving."""
+import hashlib
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+
+from app import recipe_deck, runtime, simulation_runner
+from app.app_factory import create_app
+from app.config import Settings
+from app.project_io import default_project, project_dir, save_project
+
+ROOT = Path(__file__).resolve().parents[3]
+PLATES = ROOT / "scripts/bench/agent_ab/step_handover/window_plate"
+
+
+def test_retained_fields(tmp_path, monkeypatch):
+    pytest.importorskip("OCP")
+    settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "data",
+                        aieng_root=ROOT / "aieng", sample_step=tmp_path / "unused.step")
+    create_app(settings)
+    pid = save_project(settings, dict(default_project("recipient"), aieng_file="part.aieng"))["id"]
+    base = project_dir(settings, pid)
+    package = base / "part.aieng"
+
+    def archived(path, recipe_intent, **options):
+        recipe_intent["reserve_multi"]([__file__])
+        frd = path.with_name("aieng_run.frd")
+        dat = frd.with_suffix(".dat")
+        with ZipFile(PLATES / "results.zip") as archive:
+            deck = archive.read(f"{plate}.inp").decode().replace("\r\n", "\n")
+            frd.write_bytes(archive.read(f"{plate}.frd"))
+            dat.write_bytes(archive.read(f"{plate}.dat"))
+        force = recipe_deck.retained_resultant(deck, recipe_intent["draft"], recipe_intent["bindings"])
+        assert force == pytest.approx([0, 0, -180])
+        recipe_intent["evidence"].update(resultant_n=force, units="mm-N-MPa-tonne", frame="global")
+        recipe_deck.read_results(recipe_intent, deck, frd, dat)
+        return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
+
+    monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: {"ready": True})
+    monkeypatch.setattr(simulation_runner, "solve_package_static", archived)
+    request = dict(project_id=pid, solver_budget=1)
+    for plate in ("A", "B"):
+        package.write_bytes((PLATES / f"{plate}.aieng").read_bytes())
+        if plate == "A":
+            draft = runtime.invoke_tool("cae.preview_recipe", dict(project_id=pid, solver_budget=0, imported=True))
+            request["draft"] = draft["draft"]
+        preview = runtime.invoke_tool("cae.preview_recipe", request)
+        assert preview["status"] == "ready", preview
+        action = "trial" if plate == "A" else "replay"
+        result = runtime.invoke_tool("cae.run_recipe", dict(request, action=action, token=preview["token"],
+                                                            retain_results=True))
+        assert result["status"] == "completed" and result["solver_calls"] == 1, result
+        evidence = result["evidence"]
+        assert evidence["loads"]["load_001"]["sampled_max"] == pytest.approx(0.157178 if plate == "A" else 0.199234)
+        if plate == "A":
+            save = dict(project_id=pid, action="save", solver_budget=0, token=result["tested_token"])
+            assert runtime.invoke_tool("cae.run_recipe", save)["status"] == "saved"
+            del request["draft"]
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+    log = base / "recipe_runs.jsonl"
+    original = log.read_bytes()
+    rows = list(map(json.loads, original.splitlines()))
+    current = rows[-1]["evidence"]
+    folder = base / ("recipe-results-" + current["run_id"])
+    frd = folder / "aieng_run.frd"
+    assert current["retained_results"]["files"][frd.name]["sha256"] == hashlib.sha256(frd.read_bytes()).hexdigest()
+
+    def compare(before, after, detail=None):
+        log_before = log.read_bytes()
+        pair = runtime.invoke_tool("cae.compare_runs", dict(project_id=pid))
+        assert pair["status"] == "historical_unverified" and pair["solver_calls"] == 0, pair
+        assert log.read_bytes() == log_before
+        failed = "mismatch" in (before, after)
+        assert pair["message"].startswith("Retained evidence check failed") == failed
+        assert pair["decision_markdown"].startswith("**Retained evidence check failed") == failed
+        if detail:
+            assert detail in pair["current"]["field_check"]["message"]
+        for side, expected in (("baseline", before), ("current", after)):
+            check = pair[side]["field_check"]
+            assert check["status"] == expected, check
+            assert check["message"] in pair["decision_markdown"]
+
+    compare("matched", "matched")
+    del rows[0]["evidence"]["retained_results"]
+    current["loads"]["load_001"]["sampled_location_mm"][1] -= 1
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    compare("not_retained", "mismatch")
+    current["loads"]["load_001"]["sampled_location_mm"][1] += 1
+    current["nodal_balance"]["moment_tolerance_n_mm"] += 1
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    compare("not_retained", "mismatch")
+    log.write_bytes(original)
+    frd.write_bytes(b"9999")
+    compare("matched", "mismatch", "aieng_run.frd differs")
+    frd.unlink()
+    compare("matched", "mismatch", "complete aieng_run.frd")

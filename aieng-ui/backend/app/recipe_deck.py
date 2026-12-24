@@ -86,6 +86,47 @@ def _verify_face(surfaces: _LoadSurfaces, name: str, face: dict) -> None:
         raise ValueError(f"Recipe surface {name} outside approved physical face")
 
 
+def _resultant(step, surfaces, expected) -> list[float]:
+    # Independently sum emitted CLOADs, including rounding at eight significant digits.
+    rows = iter(step[step.index("*CLOAD") + 1:step.index("*NODE FILE")])
+    resultant = [0.0, 0.0, 0.0]
+    for force in expected:
+        shares = surfaces.nodal_shares(force["target"])
+        if not shares:
+            raise ValueError("Missing surface traction weights")
+        values = []
+        for node in sorted(shares):
+            number, dof, value = next(rows, "").split(",")
+            if int(number) != node or int(dof) != force["dof"]:
+                raise ValueError("Wrong recipe load node or DOF")
+            values.append(float(value))
+        total = math.fsum(values)
+        if not math.isclose(total, force["value"], rel_tol=1e-7):
+            raise ValueError("Recipe resultant differs from approved force")
+        resultant[force["dof"] - 1] += total
+    if next(rows, None) is not None:
+        raise ValueError("Unexpected additional recipe load")
+    return resultant
+
+
+def retained_resultant(deck: str, draft: dict, bindings: dict) -> list[float]:
+    """Recheck the recorded faces and emitted traction step without building a new mesh."""
+    surfaces = _LoadSurfaces(deck)
+    _verify_face(surfaces, "BC_001", bindings["fix"])
+    expected = []
+    for i, load in enumerate(draft["loads"], 1):
+        role = f"load_{i:03d}"
+        _verify_face(surfaces, role.upper(), bindings[role])
+        direction = _direction(load)
+        axis = next(j for j, value in enumerate(direction) if value)
+        expected.append(dict(target=role.upper(), dof=axis + 1, value=direction[axis] * load["force_n"]))
+    step = _step_block("static", None, expected, [], surfaces)
+    lines = [s.strip() for s in deck.splitlines() if s.strip() and not s.strip().startswith("**")]
+    if lines[lines.index(step[0]):] != step[:-1] + ["*NODE PRINT,NSET=BC_001,TOTALS=ONLY", "RF", "*END STEP"]:
+        raise ValueError("Retained loads differ from recorded recipe")
+    return _resultant(step, surfaces, expected)
+
+
 def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
                 nsets: dict, methods: dict, size: float) -> str:
     """Require the canonical model and traction step before adding approved output requests."""
@@ -144,25 +185,7 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
     if step != _step_block("static", None, expected, [], surfaces):
         raise ValueError("Recipe deck step or distributed force differs from approval")
 
-    # Independently sum emitted CLOADs, including rounding at eight significant digits.
-    rows = iter(step[step.index("*CLOAD") + 1:step.index("*NODE FILE")])
-    resultant = [0.0, 0.0, 0.0]
-    for force in expected:
-        shares = surfaces.nodal_shares(force["target"])
-        if not shares:
-            raise ValueError("Missing surface traction weights")
-        values = []
-        for node in sorted(shares):
-            number, dof, value = next(rows, "").split(",")
-            if int(number) != node or int(dof) != force["dof"]:
-                raise ValueError("Wrong recipe load node or DOF")
-            values.append(float(value))
-        total = math.fsum(values)
-        if not math.isclose(total, force["value"], rel_tol=1e-7):
-            raise ValueError("Recipe resultant differs from approved force")
-        resultant[force["dof"] - 1] += total
-    if next(rows, None) is not None:
-        raise ValueError("Unexpected additional recipe load")
+    resultant = _resultant(step, surfaces, expected)
     intent["evidence"].update(units="mm-N-MPa-tonne", frame="global", resultant_n=resultant,
                               fix_nodes=sum(len(nsets[k]) for k in supports),
                               load_nodes=len(set().union(*(nsets[f["target"]] for f in expected))))
@@ -253,6 +276,8 @@ def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
                 frd, frd.name, set(run._sets[role.upper()]), role, [bindings[role]["id"]], load["component"]
             )
         evidence["loads"] = samples
+        if "retain_results" in intent:
+            intent["retain_results"](deck, frd, dat)
     if "distance_mm" in intent:
         from aieng.simulation.scoped_measurements import measure_verified_static
 
