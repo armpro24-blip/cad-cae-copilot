@@ -13,6 +13,7 @@ GD&T solver. ``no_deep_overlap`` is a bbox-overlap heuristic, opt-in per target.
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 BREP_TARGET_KINDS = (
@@ -20,6 +21,7 @@ BREP_TARGET_KINDS = (
     "coaxial_within",
     "faces_flush_within",
     "clearance_within",
+    "radial_fit_within",
 )
 
 TARGET_KINDS = (
@@ -111,7 +113,8 @@ def validate_geometry_targets(
         targets: list of target spec dicts.
         brep_results: optional dict mapping target id -> result produced by an
             exact B-Rep kernel subprocess. Required for ``no_interference``,
-            ``coaxial_within``, ``faces_flush_within`` and ``clearance_within``.
+            ``coaxial_within``, ``faces_flush_within``, ``clearance_within``
+            and ``radial_fit_within``.
     """
     solids = _solids(topology_map)
     by_name = {_solid_key(e): e for e in solids}
@@ -122,19 +125,19 @@ def validate_geometry_targets(
                    if f.get("type") in {"named_part", "standard_part"} and f.get("name")}
     named_parts |= {_solid_key(e) for e in solids if e.get("name")}
 
-    brep_results = brep_results or {}
+    if not isinstance(brep_results, dict):
+        brep_results = {}
     results: list[dict[str, Any]] = []
     for idx, t in enumerate(targets if isinstance(targets, list) else []):
         if not isinstance(t, dict):
             results.append(_result({}, idx, "unknown", "target is not an object"))
             continue
         kind = str(t.get("kind") or "")
-        tol = float(t["tolerance_mm"]) if isinstance(t.get("tolerance_mm"), (int, float)) else 1.0
-
         if kind in BREP_TARGET_KINDS:
             results.append(_validate_brep_target(t, idx, brep_results, kind))
             continue
 
+        tol = float(t["tolerance_mm"]) if isinstance(t.get("tolerance_mm"), (int, float)) else 1.0
         if kind == "named_part_present":
             part = str(t.get("part") or "")
             ok = part in named_parts
@@ -244,7 +247,8 @@ def validate_geometry_targets(
             "'unknown' means the data to judge the target was absent (not guessed). "
             "no_deep_overlap is an opt-in AABB-overlap heuristic. "
             "Exact B-Rep checks (no_interference, coaxial_within, faces_flush_within, "
-            "clearance_within) require a CAD-kernel subprocess; without brep_results they report 'unknown'."
+            "clearance_within, radial_fit_within) require a CAD-kernel subprocess; without brep_results "
+            "they report 'unknown'. radial_fit_within checks one local pin/bore pair, not whole-solid clearance."
         ),
     }
 
@@ -262,7 +266,7 @@ def _validate_brep_target(
     """
     tid = _target_id(t, idx)
     br = brep_results.get(tid)
-    if br is None:
+    if not isinstance(br, dict):
         return _result(
             t, idx, "unknown",
             f"{kind} requires exact B-Rep geometry; no brep_results provided for this target",
@@ -276,6 +280,9 @@ def _validate_brep_target(
     detail = str(br.get("detail") or "")
     measured = br.get("measured")
     expected = br.get("expected") if br.get("expected") is not None else _expected_for_brep_kind(t, kind)
+
+    if kind == "radial_fit_within" and status != "unknown" and not _valid_fit_measurement(measured):
+        return _result(t, idx, "unknown", "Invalid or incomplete radial fit measurement", expected=expected)
 
     # Validate numeric bounds for clearance_within when a measurement is present.
     if kind == "clearance_within" and status == "unknown" and measured is not None:
@@ -297,7 +304,33 @@ def _validate_brep_target(
     return _result(t, idx, status, detail, measured=measured, expected=expected)
 
 
+def _valid_fit_measurement(measured: Any) -> bool:
+    if not isinstance(measured, dict) or measured.get("bore_part") not in ("part_a", "part_b"):
+        return False
+    bore = measured.get("bore_radius_mm")
+    pin = measured.get("pin_radius_mm")
+    offset = measured.get("axis_distance_mm")
+    overlap = measured.get("overlap_length_mm")
+    gap = measured.get("min_radial_clearance_mm")
+    try:
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in (bore, pin, offset, overlap, gap)):
+            return False
+    except OverflowError:
+        return False
+    if bore <= 0 or pin <= 0 or offset < 0 or overlap <= 0:
+        return False
+    return abs(gap - (bore - pin - offset)) <= 3 * math.ulp(max(bore, pin, offset))
+
+
 def _expected_for_brep_kind(t: dict[str, Any], kind: str) -> Any:
+    if kind == "radial_fit_within":
+        return {
+            "part_a": t.get("part_a"),
+            "part_b": t.get("part_b"),
+            "fit_point_mm": t.get("fit_point_mm"),
+            "min_clearance_mm": t.get("min_clearance_mm"),
+            "max_axis_distance_mm": t.get("tolerance_mm"),
+        }
     if kind == "no_interference":
         return {"part_a": t.get("part_a"), "part_b": t.get("part_b"), "intersection_volume_mm3": 0}
     if kind == "coaxial_within":

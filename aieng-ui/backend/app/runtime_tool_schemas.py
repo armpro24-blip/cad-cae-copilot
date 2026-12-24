@@ -1549,8 +1549,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                 "overall_size", "part_size", "part_center",
                                 "no_floating_parts", "no_deep_overlap",
                                 "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
+                                "radial_fit_within",
                             ],
-                            "description": "The last four compare part_a with part_b on the exact shapes.",
+                            "description": "The last five require part_a and part_b for exact checks. radial_fit_within accepts either order and requires fit_point_mm and min_clearance_mm.",
                         },
                         "id": {"type": "string", "description": "Optional stable id for this target."},
                         "part_a": {"type": "string"},
@@ -1558,13 +1559,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "angle_tolerance_deg": {"type": "number", "description": "coaxial_within (default 1)."},
                         "face_a": {"type": "string", "description": "faces_flush_within: which flat face, e.g. max_z or min_x (outermost); omit for the best facing pair."},
                         "face_b": {"type": "string"},
-                        "min_clearance_mm": {"type": "number", "description": "clearance_within: smallest allowed distance between the parts. Seated parts touch, so it is 0; for a shaft in a bore read radial_clearance_mm from coaxial_within."},
+                        "fit_point_mm": {
+                            "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+                            "description": "radial_fit_within: required finite world [x,y,z] mm strictly inside both cylinder envelopes and their shared axial span, e.g. near the pin center midway into the hole.",
+                        },
+                        "min_clearance_mm": {
+                            "type": "number",
+                            "description": "clearance_within: minimum whole-solid distance (zero for touching parts). radial_fit_within: required finite nonnegative lower bound on local signed clearance (bore radius minus pin radius minus axis offset).",
+                        },
                         "max_clearance_mm": {"type": "number"},
                         "part": {"type": "string", "description": "Named part (for *_present / part_size / part_center)."},
                         "feature_type": {"type": "string", "description": "Feature type for feature_present (e.g. mounting_hole_pattern, fillet)."},
                         "size_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,z] expected size."},
                         "center_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,z] expected center."},
-                        "tolerance_mm": {"type": "number", "description": "Size/position tolerance (default 1mm)."},
+                        "tolerance_mm": {"type": "number", "description": "Size/position tolerance (default 1mm). radial_fit_within: optional finite nonnegative maximum axis offset; no default limit."},
                         "count": {"type": "integer"},
                         "min": {"type": "integer"},
                         "max": {"type": "integer"},
@@ -1582,8 +1590,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "present, feature present, part count, overall/part bbox size + center within "
             "tolerance, no floating parts, no deep bbox overlap. Each target returns pass / "
             "fail / unknown (unknown = data absent, never guessed) with measured vs expected. "
-            "Catches plausible-looking but mispositioned / over-modeled results. Bbox-level, "
-            "not a GD&T solver; mutates nothing."
+            "radial_fit_within checks one unambiguous local full parallel pin/bore cylinder "
+            "pair, not assembly interference or whole-solid clearance. "
+            "Not a GD&T solver; mutates nothing."
         ),
     },
 
