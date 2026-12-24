@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from .cae_simulation_run_summary import ARCHIVE_REVIEW, _archived_run_ids
 from .schema_versions import CAE_PREPROCESSING_SUMMARY_SCHEMA
 
 PREPROCESSING_SUMMARY_PATH = "simulation/preprocessing_summary.json"
@@ -72,6 +73,7 @@ def generate_preprocessing_summary(package_path: str | Path) -> dict[str, Any]:
 
     with zipfile.ZipFile(path, "r") as zf:
         names = set(zf.namelist())
+        has_archive = bool(_archived_run_ids(zf))
 
         has_materials = "simulation/cae_imports/parsed_materials.json" in names
         has_boundary_conditions = "simulation/cae_imports/parsed_boundary_conditions.json" in names
@@ -138,6 +140,7 @@ def generate_preprocessing_summary(package_path: str | Path) -> dict[str, Any]:
     load_cases_list = _normalize_load_cases(load_cases)
 
     llm = _build_llm_summary(
+        has_archive=has_archive,
         ready_for_solver=ready_for_solver,
         has_materials=has_materials,
         has_loads=has_loads,
@@ -211,6 +214,7 @@ def _normalize_load_cases(load_cases: list[dict[str, Any]]) -> list[dict[str, An
 
 def _build_llm_summary(
     *,
+    has_archive: bool,
     ready_for_solver: bool,
     has_materials: bool,
     has_loads: bool,
@@ -232,7 +236,9 @@ def _build_llm_summary(
         "cae_mapping": has_cae_mapping,
     }.items() if v]
 
-    if ready_for_solver:
+    if has_archive:
+        one_line = "Archived FRD results are available for review."
+    elif ready_for_solver:
         one_line = "CAE pre-processing setup appears complete; package may be ready for external solver execution."
     elif present:
         one_line = f"Partial CAE pre-processing setup detected ({', '.join(present)}); missing: {', '.join(missing_items)}."
@@ -268,9 +274,11 @@ def _build_llm_summary(
         risks.append("No obvious setup risks detected from artifact presence.")
 
     recommended_next_actions: list[str] = []
+    if has_archive:
+        recommended_next_actions.append(ARCHIVE_REVIEW)
     if missing_items:
         recommended_next_actions.append(f"Add missing setup artifacts: {', '.join(missing_items)}.")
-    if ready_for_solver:
+    if ready_for_solver and not has_archive:
         recommended_next_actions.append("Export to external solver and execute simulation.")
     if not present:
         recommended_next_actions.append("Import CAE setup (materials, loads, BCs) or define simulation intent.")

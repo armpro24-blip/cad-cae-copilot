@@ -26,6 +26,87 @@ def _build_package(tmp_path: Path, members: dict[str, bytes]) -> Path:
 
 
 class TestGenerateSimulationRunSummary:
+    @pytest.mark.parametrize("folder", ["B", "A/sub"])
+    def test_reject_misplaced_record(self, tmp_path: Path, folder: str) -> None:
+        misplaced = f"simulation/runs/{folder}/solver_run.json"
+        record = b'{"run_id":"A","state":"completed","solved":true,"converged":true}'
+        members = {"simulation/runs/A/outputs/result.frd": b"data", misplaced: record}
+        summary = generate_simulation_run_summary(_build_package(tmp_path, members))
+        status = summary["status"]
+        assert status["archived_without_metadata_ids"] == ["A"]
+        assert not summary["runs"] and status["latest_run_id"] is None
+        assert not status["has_completed_run"] and not status["has_converged_run"]
+        assert any(misplaced in warning for warning in status["warnings"])
+        assert "convergence unknown" in summary["llm_summary"]["one_line"]
+
+        members["simulation/runs/A/solver_run.json"] = record
+        status = generate_simulation_run_summary(_build_package(tmp_path, members))["status"]
+        assert status["archived_without_metadata_count"] == 0
+        assert status["run_count"] == 1 and status["latest_run_id"] == "A"
+        assert status["has_completed_run"] and status["has_converged_run"]
+
+    def test_archives_are_not_run_records(self, tmp_path: Path) -> None:
+        pkg = _build_package(tmp_path, {
+            "simulation/runs/b/outputs/result.frd": b"data",
+            "simulation/runs/b/solver_run.json": b"bad json",
+            "simulation/runs/a/outputs/result.frd": b"data",
+        })
+        summary = generate_simulation_run_summary(pkg)
+        status = summary["status"]
+        assert status["archived_run_ids"] == ["a", "b"]
+        assert status["archived_run_count"] == status["archived_without_metadata_count"] == 2
+        assert status["warnings"]
+        assert not summary["runs"] and status["run_count"] == 0
+        assert status["latest_run_id"] is None
+        assert not any(status[k] for k in (
+            "has_simulation_runs", "has_completed_run", "has_failed_run", "has_converged_run"
+        ))
+        for text in (json.dumps(summary["llm_summary"]), generate_simulation_run_markdown(summary)):
+            assert "Archived FRD results" in text and "a, b" in text
+            assert "Review archived" in text and "Execute an external solver" not in text
+            assert "convergence unknown" in text and "not converged" not in text
+
+    def test_ignore_unrelated_and_empty_members(self, tmp_path: Path) -> None:
+        pkg = _build_package(tmp_path, {
+            "simulation/runs/a/outputs/result.frd": b"",
+            "simulation/runs/b/nested/outputs/result.frd": b"data",
+            "simulation/runs//outputs/result.frd": b"data",
+            "simulation/runs/../outputs/result.frd": b"data",
+            "simulation/runs/c/outputs/other.frd": b"data",
+            "simulation/runs/d/outputs/result.frd.bak": b"data",
+            "results/raw/result.frd": b"data",
+        })
+        summary = generate_simulation_run_summary(pkg)
+        assert summary["status"]["archived_run_count"] == 0
+        assert "Execute an external solver" in summary["llm_summary"]["recommended_next_actions"][0]
+
+    def test_bounded_archive_preview(self, tmp_path: Path) -> None:
+        ids = [f"run_{i:03}" for i in range(12)] + ["x" * 129]
+        pkg = _build_package(tmp_path, {
+            f"simulation/runs/{rid}/outputs/result.frd": b"data" for rid in reversed(ids)
+        })
+        status = generate_simulation_run_summary(pkg)["status"]
+        assert status["archived_run_count"] == 13
+        assert status["archived_run_ids"] == status["archived_without_metadata_ids"] == ids[:10]
+
+    def test_mixed_history(self, tmp_path: Path) -> None:
+        pkg = _build_package(tmp_path, {
+            "simulation/runs/a/outputs/result.frd": b"data",
+            "simulation/runs/b/outputs/result.frd": b"data",
+            "simulation/runs/a/solver_run.json": b'{"run_id":"a","state":"completed","converged":false}',
+            "simulation/runs/c/solver_run.json": b'{"run_id":"c","state":"completed","converged":null}',
+            "simulation/runs/d/solver_run.json": b'{"run_id":"d","state":"failed"}',
+            "simulation/solver_run.json": b'{"run_id":"z","state":"completed","converged":true}',
+        })
+        summary = generate_simulation_run_summary(pkg)
+        status = summary["status"]
+        assert status["archived_without_metadata_ids"] == ["b"]
+        assert status["latest_run_id"] == "z" and status["run_count"] == 4
+        for text in (json.dumps(summary["llm_summary"]), generate_simulation_run_markdown(summary)):
+            assert "not converged: 1" in text and "Convergence unknown for 2" in text
+            assert "Review failed run logs" in text and "Investigate convergence" in text
+            assert "Proceed to post-processing" not in text
+
     def test_no_runs(self, tmp_path: Path) -> None:
         pkg = _build_package(tmp_path, {})
         result = generate_simulation_run_summary(pkg)
@@ -94,6 +175,10 @@ class TestGenerateSimulationRunSummary:
         assert run_entry["state"] == "completed"
         assert run_entry["solved"] is True
         assert run_entry["solver"] == "CalculiX"
+        for text in (json.dumps(result["llm_summary"]), generate_simulation_run_markdown(result)):
+            assert "convergence unknown" in text.lower()
+            assert "not converged" not in text and "did not converge" not in text
+            assert "Investigate convergence" not in text
 
     def test_failed_run(self, tmp_path: Path) -> None:
         run = json.dumps({

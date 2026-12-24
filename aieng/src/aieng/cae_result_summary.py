@@ -24,6 +24,7 @@ from .cae_artifact_detector import (
     detect_cae_artifacts,
     solver_run_completed as _solver_run_completed,
 )
+from .cae_simulation_run_summary import ARCHIVE_REVIEW, _archived_run_ids, _run_record_warning
 from .results.cae_catalog import CAE_CATALOG_PATH, mark_audit_only, read_refresh_evidence, refresh_catalog
 from .results.evidence_writer import EVIDENCE_INDEX_PATH
 from .schema_versions import (
@@ -137,6 +138,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
     solver_runs: list[dict[str, Any]] = []
     with zipfile.ZipFile(path, "r") as zf:
         namelist = set(zf.namelist())
+        has_archive = bool(_archived_run_ids(zf))
         solver_metadata = _read_solver_metadata(zf)
         field_metadata = _read_field_metadata(zf)
         solver_settings = _read_solver_settings(zf)
@@ -227,7 +229,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
     one_line = _build_one_line_summary(mode, detection, summary_solver_meta, computed_values, solver_executed)
     key_findings = _build_key_findings(mode, detection, field_files, mesh_files, summary_solver_meta, load_cases, computed_values, solver_executed)
     risks = _build_risks(mode, detection, computed_values)
-    recommended_next_actions = _build_recommended_actions(mode, detection, computed_values)
+    recommended_next_actions = _build_recommended_actions(mode, has_archive, computed_values)
     limitations = _build_limitations(mode, detection, computed_values, solver_executed)
 
     return {
@@ -793,10 +795,12 @@ def _build_risks(
 
 def _build_recommended_actions(
     mode: str,
-    detection: dict[str, Any],
+    has_archive: bool,
     computed_values: dict[str, Any],
 ) -> list[str]:
-    actions: list[str] = []
+    actions = [ARCHIVE_REVIEW] if has_archive else []
+    if has_archive and mode in ("cad_only", "cae_setup"):
+        return actions
     if mode == "cad_only":
         actions.append("Import CAE deck or define simulation setup if CAE analysis is intended.")
         return actions
@@ -1484,7 +1488,7 @@ def _read_solver_runs(zf: zipfile.ZipFile) -> list[dict[str, Any]]:
         if not (name.startswith("simulation/runs/") and name.endswith("/solver_run.json")):
             continue
         data = _read_json_from_zip(zf, name)
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or _run_record_warning(name, data):
             continue
         run = dict(data)
         run["source_artifact"] = name

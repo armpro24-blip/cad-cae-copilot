@@ -474,15 +474,15 @@ def build_cae_review_report(
         + _summary_list(result_summary, "limitations")
     )
     next_actions = _dedupe_keep_order(
-        _summary_list(preprocessing_summary, "recommended_next_actions")
-        + _summary_list(simulation_run_summary, "recommended_next_actions")
+        _summary_list(simulation_run_summary, "recommended_next_actions")
+        + _summary_list(preprocessing_summary, "recommended_next_actions")
         + _summary_list(result_summary, "recommended_next_actions")
     )
 
     facts = [
         f"Setup ready for solver: {_yes_no(pre_status.get('ready_for_solver'))}",
-        f"Simulation runs recorded: {_yes_no(run_status.get('has_simulation_runs'))}",
-        f"Completed solver run recorded: {_yes_no(run_status.get('has_completed_run'))}",
+        f"Solver run metadata present: {_yes_no(run_status.get('has_simulation_runs'))}",
+        *_summary_list(simulation_run_summary, "key_findings"),
         f"Computed result metrics present: {_yes_no(computed_values.get('extrema_computed'))}",
         f"Evidence index entries: {len(evidence_items)}",
     ]
@@ -546,7 +546,10 @@ def build_cae_review_report(
         "project_id": project_id,
         "package_name": package_path.name,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "summary": _one_line(preprocessing_summary, "CAE evidence review generated from package artifacts."),
+        "summary": _one_line(
+            simulation_run_summary if run_status.get("archived_run_count") else preprocessing_summary,
+            "CAE evidence review generated from package artifacts.",
+        ),
         "sections": sections,
         "markdown": markdown,
         "source_summaries": {
