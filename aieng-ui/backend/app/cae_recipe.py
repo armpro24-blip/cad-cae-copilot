@@ -1079,7 +1079,46 @@ def _baseline_geometry(settings, project_id: str, digest: str, current_step: byt
                         f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).")
 
 
+def _recorded_warnings(warnings: object) -> str:
+    if not isinstance(warnings, list):
+        return "unknown (invalid record)"
+    if not warnings:
+        return "none recorded"
+
+    # Match deck_generator messages without displaying identifiers or free text.
+    counts = dict.fromkeys(("mesh revision missing", "load mapping fallback", "BC mapping fallback",
+                            "material rename", "unclassified"), 0)
+    for warning in warnings:
+        message = warning.strip() if isinstance(warning, str) else ""
+        if message.startswith("The mesh records no geometry revision,"):
+            counts["mesh revision missing"] += 1
+        elif message.startswith("Load '") and message.endswith("has no CAE mapping; falling back to parsed loads."):
+            counts["load mapping fallback"] += 1
+        elif message.startswith("BC '") and message.endswith(
+                "has no CAE mapping; falling back to parsed boundary conditions."):
+            counts["BC mapping fallback"] += 1
+        elif message.startswith("Renaming setup material '") and message.endswith(
+                "so it matches the *SOLID SECTION reference in the source deck."):
+            counts["material rename"] += 1
+        else:
+            counts["unclassified"] += 1
+    return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
+
+
 def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict) -> str:
+    def run_summary(label: str, event: dict) -> str:
+        element = event["mesh_accuracy"].get("element_type")
+        if not isinstance(element, str) or not simulation_runner._element_corner_count(element):
+            element = "unknown"
+        return (f"- {label} STEP SHA-256: `{event['step_sha256']}`. "
+                f"Recorded element type: {element}. Warnings: {_recorded_warnings(event.get('warnings'))}.")
+
+    def property_value(key: str, unit: str = "") -> str:
+        value = trial["properties"].get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return "unknown"
+        return f"{value}{unit}"
+
     def location(face: _FaceRegion) -> str:
         return f"normal {face.normal} at ({', '.join(map(str, face.point_mm))})"
 
@@ -1111,10 +1150,15 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
         "Historical force and moment balance checked for consistency. Original result fields "
         "and run provenance remain unverified. No current validation or approval.",
         "",
-        f"- Baseline trial STEP SHA-256: `{trial['step_sha256']}`",
-        f"- Current replay STEP SHA-256: `{replay['step_sha256']}`",
+        "**Check first:** Match each mesh to its STEP. Review the original warnings. "
+        "Verify load and support faces and material assignment in each deck.",
+        "",
+        run_summary("Baseline trial", trial),
+        run_summary("Current replay", replay),
         "",
         f"Both revisions: {draft.material}, {draft.mesh_size_mm} mm mesh target. "
+        f"Recorded E: {property_value('youngs_modulus_mpa', ' MPa')}, "
+        f"Poisson ratio: {property_value('poisson_ratio')}, density: {property_value('density_kg_m3', ' kg/m³')}. "
         f"Fixed face: {fixed} (all translations). Points identify faces in global XYZ (mm). "
         "All forces act simultaneously, uniformly over their faces.",
         "",
@@ -1144,7 +1188,7 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
         f"- Baseline: {_displacement_summary(before)}",
         f"- Current: {_displacement_summary(after)}",
         "",
-        "Verify the original fields, current STEP, material, mass, supports and loads. "
+        "Verify the original fields, current STEP, material properties, mass and applied forces. "
         "Check strength and linearity. Rerun with mesh refinement to verify convergence.",
     ])
     return "\n".join(lines)
