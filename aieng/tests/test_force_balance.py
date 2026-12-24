@@ -93,9 +93,21 @@ EALL,GRAV,1,0,0,-1
 """
 
 
-def _check(deck, values):
+def _check(deck, values, **kwargs):
     return force_balance(deck, [{"field_name": "FORC", "components": ["F1", "F2", "F3"],
-                                 "step": {"value": 1}, "node_data": values}])
+                                 "step": {"value": 1}, "node_data": values}], **kwargs)
+
+
+@pytest.mark.parametrize("extra", ["", "*CLOAD\n1,2,3\n"])
+def test_gravity_with_full_node_coverage_is_not_a_set_force(extra):
+    deck = _TET.replace("*BOUNDARY", "*NSET,NSET=LOAD_ALL\n1,2,3,4\n*BOUNDARY")
+    deck = deck.replace("*DLOAD", extra + "*DLOAD")
+    values = {n: [0, 0, 0] for n in range(1, 5)}
+    values[4][2] = -1  # Body load only; no reaction on the inclined restraint.
+    result = _check(deck, values, load_set_names=["LOAD_ALL"])
+    assert result["applied_n"] == pytest.approx([0, 3 if extra else 0, -4])
+    assert "Gravity" in result.pop("load_sets_reason")
+    assert result == _check(deck, values)
 
 
 def test_gravity_and_sliding_share_a_loaded_node():

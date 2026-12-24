@@ -52,6 +52,7 @@ def _loads_and_supports(deck: str):
     supports = defaultdict(set)
     loads = defaultdict(float)
     equations = defaultdict(list)
+    gravity = False
     facets = None
     steps = []
     for key, fields in _cards(deck):
@@ -68,6 +69,7 @@ def _loads_and_supports(deck: str):
             if len(fields) >= 2 and fields[1].upper() == "GRAV":
                 from .gravity_balance import gravity_loads
 
+                gravity = True
                 for dof, force in gravity_loads(deck, nodes, elements, fields):
                     loads[dof] += force
                 continue
@@ -111,7 +113,34 @@ def _loads_and_supports(deck: str):
         supports[str(node)].update((node, i) for i in axes)
     if steps != ["*STEP", "*STATIC"] or not supports or not any(loads.values()):
         raise ValueError("expected one static step with forces and restraints")
-    return nodes, supports, loads, equations
+    return nodes, supports, loads, equations, sets, gravity
+
+
+def _load_set_resultants(deck, sets, names, loads, gravity):
+    """Partition equivalent nodal forces by membership, not by load source."""
+    if gravity:
+        return {"load_sets_reason": "Gravity cannot be attributed to LOAD_ sets"}
+    cards = {line.strip().upper() for line in deck.splitlines()
+             if line.strip().upper().startswith(("*CLOAD", "*DLOAD"))}
+    if cards not in ({"*CLOAD"}, {"*DLOAD"}):
+        return {"load_sets_reason": "Mixed or unsupported load cards"}
+    if set(names) != {name for name in sets if name.upper().startswith("LOAD_")}:
+        return {"load_sets_reason": "Deck and provenance LOAD_ sets differ"}
+
+    loaded = {node for (node, _), force in loads.items() if force}
+    assigned = set()
+    totals = {}
+    for name in names:
+        members = loaded.intersection(sets[name])
+        shared = members & assigned
+        if shared:
+            return {"load_sets_reason": f"Loaded node {min(shared)} shared by LOAD_ sets"}
+        assigned.update(members)
+        totals[name] = [math.fsum(loads.get((node, axis), 0) for node in members)
+                        for axis in range(3)]
+    if loaded != assigned:
+        return {"load_sets_reason": f"Loaded node {min(loaded - assigned)} outside all LOAD_ sets"}
+    return {"load_sets_n": totals}
 
 
 def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float], float]:
@@ -125,10 +154,10 @@ def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float]
     return [math.fsum(row) for row in terms], math.fsum(abs(t) for row in terms for t in row)
 
 
-def force_balance(deck: str, datasets: list[dict]) -> dict:
+def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] | None = None) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
-        nodes, supports, loads, equations = _loads_and_supports(deck)
+        nodes, supports, loads, equations, sets, gravity = _loads_and_supports(deck)
         fields = [d for d in datasets if d["field_name"] == "FORC"]
         if len(fields) != 1:
             raise ValueError("expected one RF field")
@@ -180,7 +209,9 @@ def force_balance(deck: str, datasets: list[dict]) -> dict:
                                      for row in rows)
                 if balanced and abs(expected - support_forces[node, axis]) > tolerance:
                     raise ValueError("inconsistent *EQUATION reaction")
-        return {"status": "balanced" if balanced else "unbalanced",
+        split = (_load_set_resultants(deck, sets, load_set_names, loads, gravity)
+                 if load_set_names is not None else {})
+        return {"status": "balanced" if balanced else "unbalanced", **split,
                 "moment_origin_mm": origin, "applied_moment_n_mm": applied_moment,
                 "reaction_moment_n_mm": reaction_moment,
                 "moment_residual_n_mm": moment_residual, "moment_tolerance_n_mm": moment_tolerance,
