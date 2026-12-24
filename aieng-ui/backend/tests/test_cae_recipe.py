@@ -256,6 +256,7 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path, budg
         corrupted(lambda e: e.update(token="wrong")),
         corrupted(lambda e: e.update(tested_token="wrong")),
         corrupted(lambda e: e.update(passed=True)),
+        corrupted(lambda e: e["evidence"].update(reaction_n=[0, 0, 0])),
         corrupted(lambda e: e["checks"].reverse()),
         corrupted(lambda e: e["checks"][0].update(actual=True)),
         corrupted(lambda e: e["checks"][0].update(limit=1)),
@@ -483,8 +484,14 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
 
     def solved(path, recipe_intent, **options):
         recipe_intent["reserve_multi"]([__file__])
+        balance = dict(status="balanced", applied_n=[0, 0, -90], reaction_n=[0, 0, 90],
+                       supports_n={"BC_001": [0, 0, 90]}, residual_n=0, tolerance_n=0.09,
+                       moment_origin_mm=[0, 0, -2], applied_moment_n_mm=[-400, 10800, 0],
+                       reaction_moment_n_mm=[400, -10800, 0], moment_residual_n_mm=0,
+                       moment_tolerance_n_mm=11)
         recipe_intent["evidence"].update(units="mm-N-MPa-tonne", frame="global",
-                                         nodal_balance={"status": "balanced"})
+                                         resultant_n=[0, 0, -90], reaction_n=[0, 0, 90],
+                                         residual_n=0, balance_tolerance_n=90 * 1e-5, nodal_balance=balance)
         recipe_intent["evidence"]["loads"] = {
             k: dict(sampled_max=0.01, component="Uz", face_ids=[v["id"]], target=k, deck_sha256="0" * 64,
                     frame="global", load_case="static:step=1,time=1", unit="mm", reduction="max_abs", sampling="nodes")
@@ -535,7 +542,54 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     for key, event in (("baseline", trial), ("current", replay)):
         assert pair[key]["step_sha256"] == event["step_sha256"]
         assert pair[key]["checks"] == event["checks"]
+        equilibrium = pair[key]["equilibrium"]
+        assert equilibrium["reaction_n"] == [0, 0, 90]
+        assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
     assert log.read_bytes() == original
+    if fix == "left" and not budgeted:
+        for side, edit in (
+            (2, lambda e: e.update(reaction_n=[0, 0, 0])),
+            (2, lambda e: e.update(reaction_n=[0, 0, 0], residual_n=90, balance_tolerance_n=100)),
+            (0, lambda e: e.update(residual_n=0.0001)),
+            (0, lambda e: e.pop("reaction_n")),
+            (2, lambda e: e.update(resultant_n=[0, 0, -89], reaction_n=[0, 0, 89])),
+            (0, lambda e: e["nodal_balance"].update(applied_n=[0, 0, -89], reaction_n=[0, 0, 89],
+                                                    supports_n={"BC_001": [0, 0, 89]})),
+            (2, lambda e: e["nodal_balance"].update(applied_n=[0, False, -90])),
+            (2, lambda e: e["nodal_balance"].update(supports_n={"BC_001": [0, 0, 0]})),
+            (2, lambda e: e["nodal_balance"].update(residual_n=0.01)),
+            (2, lambda e: e["nodal_balance"].update(reaction_n=[0, 0, 0], residual_n=90,
+                                                    supports_n={"BC_001": [0, 0, 0]}, tolerance_n=100)),
+            (0, lambda e: e["nodal_balance"].update(moment_residual_n_mm=1)),
+            (2, lambda e: e["nodal_balance"].update(moment_origin_mm=[120, 0, 0])),
+            (2, lambda e: e["nodal_balance"].update(reaction_moment_n_mm=[400, 0, 0],
+                                                    moment_residual_n_mm=10800)),
+        ):
+            rows = list(map(json.loads, original.splitlines()))
+            edit(rows[side]["evidence"])
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            error = compare()
+            assert error["status"] == "error" and "current" not in error, rows[side]["evidence"]
+            assert error["code"] == "inconsistent_recipe_balance"
+            assert rows[side]["action"] in error["message"]
+            if side == 2:
+                assert "previous_replay" not in preview(**args)
+        # The independently supported allowance is ~10.92 N mm, not the
+        # whole recorded 11 N mm. More would require missing nodal terms.
+        for residual, tolerance in ((10.875, 11), (10.9375, 11), (10800, 20000)):
+            rows = list(map(json.loads, original.splitlines()))
+            rows[2]["evidence"]["nodal_balance"].update(
+                reaction_moment_n_mm=[400, -10800 + residual, 0],
+                moment_residual_n_mm=residual, moment_tolerance_n_mm=tolerance)
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            result = compare()
+            if residual == 10.875:
+                assert result["status"] == "historical_unverified" and result["current"]["passed"]
+            else:
+                assert result["code"] == "insufficient_recipe_balance" and "current" not in result
+                assert "insufficient historical evidence" in result["message"]
+                assert "previous_replay" not in preview(**args)
+        log.write_bytes(original)
     if isinstance(fix, dict):
         for selector in (dict(package_path=str(package)), dict(baseline_run="run_001"),
                          dict(currentRun="run_002"), dict(load_case_id="static")):
