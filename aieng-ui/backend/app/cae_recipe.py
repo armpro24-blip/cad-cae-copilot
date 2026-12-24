@@ -1,4 +1,4 @@
-"""Agent-authored static checks. Only the two registered entry points accept input."""
+"""Agent-authored static checks and inert multi-load handoffs."""
 from __future__ import annotations
 
 import hashlib
@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 import zipfile
+import zlib
 from itertools import combinations
 from uuid import uuid4
 from pathlib import Path
@@ -72,6 +73,7 @@ class _Request(_Input):
 
 
 class _Preview(_Request):
+    imported: bool = Field(default=False, description="Inspect the uploaded handoff only, without draft or replay options.")
     draft: _Recipe | None = Field(default=None, description="Omit to preview the saved recipe.")
     solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot.")
 
@@ -81,6 +83,95 @@ class _Run(_Request):
     token: str = Field(description="Preview token for trial/replay, tested token for save.")
     draft: _Recipe | None = Field(default=None, description="Required only for trial.")
     solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot, 0 for save.")
+
+
+class _Export(_Input):
+    project_id: str
+    token: str = Field(description="Current saved multi-load preview token.")
+    replay_thickness_mm: float | None = Field(default=None, gt=0)
+
+
+class _PortableDraft(_MultiDraft):
+    material: str = Field(max_length=128)
+    loads: list[_FaceLoad] = Field(min_length=2, max_length=32)
+
+
+class _Handoff(_Input):
+    format: Literal["aieng.multi-load.v1"]
+    step_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    properties_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    draft: _PortableDraft
+
+
+_HANDOFF = "engineering_context/multi_load.json"
+_MAX_INTENT = 32 * 1024
+_STEP = "geometry/normalized.step"
+_SOURCE = "geometry/source.step"
+_TOPOLOGY = "geometry/topology_map.json"
+
+
+def _unique(items: list) -> dict:
+    data = dict(items)
+    if len(data) != len(items):
+        raise ValueError("Duplicate JSON field.")
+    return data
+
+
+def _read_handoff(package: Path) -> _Handoff:
+    with zipfile.ZipFile(package) as source:
+        expected = {"manifest.json", _STEP, _SOURCE, _TOPOLOGY, _HANDOFF}
+        if {m.filename for m in source.infolist() if not m.is_dir()} != expected:
+            raise ValueError("Require a minimal multi-load handoff from cae.export_recipe.")
+        with source.open(_HANDOFF) as member:
+            data = member.read(_MAX_INTENT + 1)
+    if len(data) > _MAX_INTENT:
+        raise ValueError("Handoff exceeds 32 KiB.")
+    try:
+        return _Handoff.model_validate(json.loads(data.decode("utf-8"), object_pairs_hook=_unique))
+    except (ValueError, RecursionError, OverflowError) as exc:
+        raise ValueError("Invalid multi-load handoff. Require strict aieng.multi-load.v1 JSON.") from exc
+
+
+def _portable_geometry(source: zipfile.ZipFile) -> tuple[bytes, bytes]:
+    members = source.infolist()
+    names = {m.filename for m in members}
+    if (len(names) != len(members) or any(m.filename != m.orig_filename or "\\" in m.filename
+                                         or ".." in m.filename.split("/") for m in members)
+            or {n for n in names if n.lower().startswith("geometry/") and not n.endswith("/")}
+            != {_STEP, _SOURCE, _TOPOLOGY}):
+        raise ValueError("Require one unambiguous OCC STEP import.")
+    if any(source.getinfo(n).file_size > 32 * 1024 * 1024 for n in (_STEP, _SOURCE, _TOPOLOGY)):
+        raise ValueError("Handoff geometry members must each fit in 32 MiB.")
+    step = source.read(_STEP)
+    if step != source.read(_SOURCE) or b"/" in step or b"\\" in step:
+        raise ValueError("Require identical original and normalized STEP without paths or comments.")
+    return step, source.read(_TOPOLOGY)
+
+
+def _export(base: Path, preview: dict, step: bytes) -> dict:
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+
+    intent = _Handoff(format="aieng.multi-load.v1", draft=preview["draft"],
+                      properties_sha256=_digest(preview["properties"]), step_sha256=preview["step_sha256"])
+    data = intent.model_dump_json().encode()
+    if len(data) > _MAX_INTENT:
+        raise ValueError("Handoff exceeds 32 KiB.")
+    exports = base / "exports"
+    if exports.resolve() != base.resolve() / "exports":
+        raise ValueError("Require an unredirected project exports directory.")
+    exports.mkdir(exist_ok=True)
+    destination = exports / f"multi-load-{uuid4().hex}.aieng"
+    with tempfile.TemporaryDirectory() as tmp:
+        part = Path(tmp) / "part.step"
+        part.write_bytes(step)
+        package = import_step_package(part, part.with_suffix(".aieng"))
+        extract_topology_package(package, backend="occ")
+        with zipfile.ZipFile(package, "a") as out:
+            out.writestr(_HANDOFF, data)
+        with destination.open("xb") as target:
+            target.write(package.read_bytes())
+    return {"status": "exported", "path": str(destination), "step_sha256": intent.step_sha256}
 
 
 def _digest(value: dict) -> str:
@@ -271,7 +362,7 @@ def _area_gates(draft: _Draft) -> list[_Check]:
     return areas
 
 
-def _prepare(package: Path, project_id: str, draft: _Recipe) -> tuple[dict, dict, bytes, bytes]:
+def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool = False) -> tuple[dict, dict, bytes, bytes]:
     areas = _area_gates(draft) if isinstance(draft, _Draft) else []
     material = materials_bridge.get_material_details(draft.material)
     if material.get("status") != "ok":
@@ -281,14 +372,21 @@ def _prepare(package: Path, project_id: str, draft: _Recipe) -> tuple[dict, dict
             n.startswith("simulation/") and not n.endswith("/") for n in source.namelist()
         ):
             raise ValueError("Multi-load recipes require an isolated geometry-only project. Reimport STEP with OCC.")
-        topo = source.read("geometry/topology_map.json")
-        step = next((source.read(n) for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in source.namelist()), None)
+        if portable:
+            step, topo = _portable_geometry(source)
+        else:
+            topo = source.read(_TOPOLOGY)
+            step = next((source.read(n) for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in source.namelist()), None)
     if not step:
         raise ValueError("Build or import STEP geometry before preview.")
     if declared_length_unit(step) != "millimetre":
         raise ValueError("STEP length units must be declared in millimetres. Check the export.")
-    bound, inventory = _bind(json.loads(topo), draft)
-    current, actual_inventory = _bind(_step_topology(step), draft)
+    stored = json.loads(topo, object_pairs_hook=_unique if portable else None)
+    parsed = _step_topology(step)
+    if portable and stored != parsed:
+        raise ValueError("Stored topology differs from current OCC extraction.")
+    bound, inventory = _bind(stored, draft)
+    current, actual_inventory = _bind(parsed, draft)
     for role, face in bound.items():
         if any(face[k] != current[role][k] for k in ("area_mm2", "normal", "bbox", "boundary", "axial_end")):
             raise ValueError(f"Topology: {role} face does not match the current STEP. Reimport the part.")
@@ -474,12 +572,16 @@ def _study(setup, draft, step, topo, intent, preview):
             evidence["sensitivity"] = _local_decision(rows, rules)
 
 
-def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
+def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict) -> dict:
     pid = request.project_id
     package = require_project_package(settings, pid)
     base = project_dir(settings, pid)
     saved = base / "static_recipe.json"
     pending = base / "tested_recipe.json"
+    exporting = isinstance(request, _Export)
+    if exporting:
+        token = request.token
+        request = _Preview(project_id=pid, solver_budget=1, replay_thickness_mm=request.replay_thickness_mm)
     action = request.action if isinstance(request, _Run) else "preview"
     draft = request.draft
     thickness = request.replay_thickness_mm
@@ -497,6 +599,12 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     if (action == "trial" and not draft) or (action == "replay" and draft):
         raise ValueError("Include draft for trial only. Replay uses the saved recipe.")
     previous = None
+    imported = None
+    if isinstance(request, _Preview) and request.imported:
+        if draft or thickness is not None or request.total_solver_budget is not None:
+            raise ValueError("Inspect imported intent separately from local draft and replay options.")
+        imported = _read_handoff(package)
+        draft = imported.draft
     if draft is None:
         if not saved.is_file():
             raise ValueError("No saved recipe. Preview and test a draft first.")
@@ -504,7 +612,9 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         draft = TypeAdapter(_Recipe).validate_python(previous["draft"])
     if thickness is not None and isinstance(draft, _Draft):
         raise ValueError("Thickness replay requires a multi-load draft.")
-    preview, record, step, topo = _prepare(package, pid, draft)
+    if exporting and not isinstance(draft, _MultiDraft):
+        raise ValueError("Only saved multi-load recipes can be exported.")
+    preview, record, step, topo = _prepare(package, pid, draft, portable=exporting or imported is not None)
     if isinstance(draft, _MultiDraft):
         preview["scope"] = "One simultaneous solve. Maximum absolute global nodal samples per loaded face, not continuous bounds."
     elif draft.local_hotspot:
@@ -519,6 +629,16 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
             preview["replay_thickness_mm"] = thickness
             preview["token"] = _digest({"preview": preview["token"], "replay_thickness_mm": thickness})
         preview["token"] = _digest({"approved": previous["intent_digest"], "current": preview["token"]})
+    if exporting:
+        if token != preview["token"]:
+            raise ValueError("Preview the current saved recipe and review changes before export.")
+        return _export(base, preview, step)
+    if imported:
+        if imported.step_sha256 != preview["step_sha256"] or imported.properties_sha256 != _digest(record["properties"]):
+            raise ValueError("Imported STEP or local material properties changed.")
+        preview.pop("token")
+        return {**preview, "status": "ready", "imported": True,
+                "next": "Untrusted intent only. Review, then preview the explicit draft locally before approved trial."}
     if preview["checks"] and not preview["checks"][-1]["passed"]:
         return {**preview, "status": "blocked", "message": "Area below minimum. Revise geometry before solving."}
     tools = simulation_runner.check_simulation_tools()
@@ -609,6 +729,8 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
 
 def register_recipe_tools(rt, settings, setup) -> None:
     """Keep preparation read-only and use normal approval for every write or solve."""
+    from .runtime_tool_schemas import get_schema
+
     def handler(model):
         def invoke(inp, _ctx):
             request = None
@@ -625,7 +747,8 @@ def register_recipe_tools(rt, settings, setup) -> None:
                 result = {"status": "blocked", "code": "unsupported_recipe",
                           "message": "Check steps and units. Use supported area, displacement and stress checks. Do not substitute metrics.",
                           "errors": errors}
-            except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError, zipfile.BadZipFile) as exc:
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError, zipfile.BadZipFile,
+                    zlib.error, EOFError, OverflowError, IndexError, AttributeError) as exc:
                 result = {"status": "blocked", "message": str(exc)}
             if "budget" in evidence:
                 result["budget"] = evidence["budget"]
@@ -642,13 +765,21 @@ def register_recipe_tools(rt, settings, setup) -> None:
             return result
         return invoke
 
+    rt.register_tool("cae.export_recipe", handler(_Export), requires_approval=True,
+                     input_schema=get_schema("cae.export_recipe"),
+                     description="Preview without draft (solver_budget=1), review before approved export. "
+                     "Export only saved multi-load inspection intent (2-32 loads) and current geometry-only OCC STEP "
+                     "to a new .aieng in project exports. Repeat explicit replay_thickness_mm if used. "
+                     "Review STEP metadata before sharing. No results or approval transfer. "
+                     "After fresh project upload use cae.preview_recipe with imported=true.")
     rt.register_tool("cae.preview_recipe", handler(_Preview), read_only=True,
                      input_schema=_Preview.model_json_schema(),
                      description="Draft with my agent when no preset fits. Preview static uniform traction. "
                      "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
                      "per-face absolute nodal component limits. Requires geometry-only OCC STEP import and "
                      "full-height vertical rectangular fix/load faces. For saved replay with a fixed top, "
-                     "pass replay_thickness_mm on both preview and run. "
+                     "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
+                     "After handoff upload set imported=true and solver_budget=1 for inspection only. "
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "
