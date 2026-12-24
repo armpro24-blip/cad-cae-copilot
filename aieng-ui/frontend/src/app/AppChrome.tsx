@@ -16,6 +16,7 @@ import { ProjectSwitcher } from "../components/workbench/ProjectSwitcher";
 import { RunApproval } from "../components/workbench/RunApproval";
 import { StatusStrip } from "../components/workbench/StatusStrip";
 import { UndoRedo } from "../components/workbench/UndoRedo";
+import { diameterFocus } from "./changeHighlights";
 import { isEmbedMode } from "./embed";
 import { resolveOnboarding } from "./onboarding";
 import { useBrowserStorageState } from "./useBrowserStorageState";
@@ -31,6 +32,9 @@ export function AppChrome({ app }: AppChromeProps) {
   const [inspectorOpen, setInspectorOpen] = useBrowserStorageState("aieng.inspector.open", true, { storage: "local" });
   const [reviewPacketExporting, setReviewPacketExporting] = useState(false);
   const [compareGlb, setCompareGlb] = useState<ArrayBuffer | null>(null);
+  const change = app.shownChange?.change;
+  const focus = useMemo(() => diameterFocus(change, app.brepSnapshot), [change, app.brepSnapshot]);
+  const [expanded, setExpanded] = useState<typeof change>();
 
   // In embed mode (VS Code webview iframe), relay the selected geometry to the
   // host shell so its handoff can target the selected @face: pointers.
@@ -229,8 +233,13 @@ export function AppChrome({ app }: AppChromeProps) {
             onClearSelection={app.clearSelection}
             cadGenerationProgress={app.cadGenerationProgress}
             highlightedFaceIds={app.highlightedFaceIds}
-            changedFaceIds={app.shownChange?.change.changed_face_ids}
-            changeNote={app.shownChange && <ChangeNote {...app.shownChange} onDismiss={app.dismissChange} />}
+            changedFaceIds={focus && expanded !== change ? focus : change?.changed_face_ids}
+            changeNote={app.shownChange && (
+              <ChangeNote {...app.shownChange} onDismiss={app.dismissChange}
+                expanded={expanded === change}
+                onToggle={focus ? () => setExpanded(expanded === change ? undefined : change) : undefined}
+              />
+            )}
             onViewChange={app.setViewAxes}
             brepSnapshot={app.brepSnapshot}
             onboarding={guide.kind !== "none" && (

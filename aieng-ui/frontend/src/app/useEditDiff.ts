@@ -32,7 +32,8 @@ function modelRevision(data: EditDiffResponse, projectId: string, version: strin
     revisionId: data.revision_id,
     canUndo: data.can_undo,
     canRedo: data.can_redo,
-    change: data.available && data.to_revision_id === data.revision_id ? data : null,
+    change: data.available && data.to_revision_id === data.revision_id &&
+      (!("to_geometry_id" in data) || data.to_geometry_id === data.geometry_id) ? data : null,
   };
 }
 

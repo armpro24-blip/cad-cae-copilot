@@ -173,14 +173,20 @@ export function useWorkbenchApp() {
   );
 
   const fallbackViewerUrl = useMemo(() => projectViewerUrl(selectedProject), [selectedProject]);
-  const rawViewerUrl = cadPreviewUrl ?? summary?.viewer_url ?? fallbackViewerUrl;
+  // A restored STEP import can have no published asset. Never reuse the
+  // outgoing edit's live preview URL or format for that package.
+  const restoredStep = summary?.project.status === "converted" && !summary.viewer_url &&
+    summary.members.includes("geometry/source.step") && summary.members.includes("geometry/normalized.step") &&
+    !summary.members.includes("geometry/preview.stl");
+  const rawViewerUrl = restoredStep ? `/api/projects/${summary.project.id}/cad-preview`
+    : cadPreviewUrl ?? summary?.viewer_url ?? fallbackViewerUrl;
   const viewerVersion = summary?.project?.updated_at ?? selectedProject?.updated_at ?? null;
   const effectiveViewerUrl = useMemo(
     () => withAssetVersion(rawViewerUrl, viewerVersion),
     [rawViewerUrl, viewerVersion],
   );
   const summaryViewerFormat = typeof summary?.viewer?.asset_format === "string" ? summary.viewer.asset_format : null;
-  const effectiveViewerFormat =
+  const effectiveViewerFormat = restoredStep ? "glb" :
     (cadPreviewUrl ? cadPreviewFormat : null) ?? resolveAssetFormat(rawViewerUrl, summaryViewerFormat ?? selectedProject?.web_asset_format ?? null);
 
   const {
@@ -606,7 +612,7 @@ export function useWorkbenchApp() {
     optimizationConvergence,
     editDiff,
     revision,
-    shownChange,
+    shownChange: revision?.projectId === selectedId && revision.version === viewerVersion ? shownChange : null,
     dismissChange,
     stepHistory,
     stepping,

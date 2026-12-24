@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api";
 import type { PickedFace } from "../appTypes";
-import type { ModelRevision } from "./useEditDiff";
+import { useEditDiff, type ModelRevision } from "./useEditDiff";
 import { useModelHistory } from "./useModelHistory";
 import { useSharedSelection } from "./useSharedSelection";
 
-vi.mock("../api", () => ({ api: { undo: vi.fn(), putSelection: vi.fn() } }));
+vi.mock("../api", () => ({ api: { undo: vi.fn(), putSelection: vi.fn(), getEditDiff: vi.fn() } }));
 
 const at = (revisionId: string, from?: string, projectId = "p1"): ModelRevision => ({
   projectId, version: "v", geometryId: "g", revisionId, canUndo: true, canRedo: false,
@@ -24,15 +24,34 @@ describe("useModelHistory", () => {
   const mount = (revision: ModelRevision | null) =>
     renderHook((props: { revision: ModelRevision | null }) => useModelHistory({ ...props, setNotice, refresh }), { initialProps: { revision } });
 
-  it("shows changes made while the project is open, not the one it was opened with", () => {
+  it("shows the current edit on opening and only counts missed edits in the same project", () => {
     const hook = mount(at("r2", "r1"));
-    expect(hook.result.current.shownChange).toBeNull();
+    expect(hook.result.current.shownChange).toMatchObject({ missedEdits: false, change: { changed_face_ids: ["face_009"] } });
     hook.rerender({ revision: at("r3", "r2") });
     expect(hook.result.current.shownChange).toMatchObject({ missedEdits: false, change: { to_revision_id: "r3" } });
     hook.rerender({ revision: at("r5", "r4") });
     expect(hook.result.current.shownChange?.missedEdits).toBe(true);
     hook.rerender({ revision: at("x1", "x0", "p2") });
+    expect(hook.result.current.shownChange).toMatchObject({ missedEdits: false, change: { to_revision_id: "x1" } });
+  });
+
+  it("keeps dismissal across reopen only for the same project and edit", () => {
+    const first = mount(at("r2", "r1", "dismissed"));
+    act(() => first.result.current.dismissChange());
+    first.unmount();
+    const hook = mount(at("r2", "r1", "dismissed"));
     expect(hook.result.current.shownChange).toBeNull();
+    hook.rerender({ revision: at("r2", "r1", "other") });
+    expect(hook.result.current.shownChange).not.toBeNull();
+    hook.rerender({ revision: at("r3", "r2", "dismissed") });
+    expect(hook.result.current.shownChange).not.toBeNull();
+  });
+
+  it.each([["old", "g"], ["r2", "old"]])("ignores stale target %s / %s", async (to_revision_id, to_geometry_id) => {
+    const data = { available: true, revision_id: "r2", geometry_id: "g", to_revision_id, to_geometry_id };
+    vi.mocked(api.getEditDiff).mockResolvedValue(data);
+    const hook = renderHook(() => useEditDiff({ selectedId: "p1" }));
+    await waitFor(() => expect(hook.result.current.revision?.change).toBeNull());
   });
 
   it("drops the old change when the new one was not recorded", () => {

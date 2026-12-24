@@ -9855,6 +9855,23 @@ def serve_cad_preview(settings: Any, project_id: str) -> tuple[bytes, str]:
                 return zf.read("geometry/preview.glb"), "glb"
             if "geometry/preview.stl" in names:
                 return zf.read("geometry/preview.stl"), "stl"
+            # Restored imports lack an embedded preview. Never render an
+            # edited model's original base STEP or reuse outgoing viewer files.
+            imported = {"geometry/source.step", "geometry/normalized.step"}.issubset(names)
+            generated = "geometry/source.py" in names or "geometry/generated.step" in names
+            source = zf.read("geometry/source.step") if imported and not generated else None
+        if source:
+            from .project_io import convert_stl_to_glb
+            from .services.platform_logic import _step_to_stl_via_build123d
+
+            # Use the same GLB frame as the original import.
+            with tempfile.TemporaryDirectory() as folder:
+                step = Path(folder) / "model.step"
+                stl, glb = step.with_suffix(".stl"), step.with_suffix(".glb")
+                step.write_bytes(source)
+                result = _step_to_stl_via_build123d(step, stl)
+                if result["status"] == "ok" and convert_stl_to_glb(stl, glb)["ok"]:
+                    return glb.read_bytes(), "glb"
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
