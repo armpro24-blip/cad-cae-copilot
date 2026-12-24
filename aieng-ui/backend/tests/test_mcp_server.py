@@ -521,15 +521,11 @@ def test_tools_that_write_do_not_claim_to_be_read_only(mcp_server, tool_name: st
 
 # ── FastMCP call_tool dispatch (real client path) ─────────────────────────────
 
-def test_mcp_call_tool_forwards_all_fields(monkeypatch) -> None:
-    """Driving a tool through FastMCP's call_tool must deliver ALL provided fields
-    (project_id, code, mode, arbitrary extras) to the handler.
-
-    Regression guard: the handlers use a generic ``**kwargs`` signature, so FastMCP
-    would otherwise validate against a model requiring a ``kwargs`` field and reject
-    every real call (e.g. mode=append silently never reached execute_build123d_code).
-    """
+@pytest.mark.parametrize("approval_mode", ["client", "elicit"])
+def test_mcp_call_tool_forwards_all_fields(monkeypatch, approval_mode) -> None:
+    """Named SDK signatures must preserve passthrough dispatch and injected context."""
     import asyncio
+    import inspect
 
     import app.mcp_server as ms
 
@@ -543,11 +539,26 @@ def test_mcp_call_tool_forwards_all_fields(monkeypatch) -> None:
         "test.echo_args",
         _probe,
         description="probe",
-        input_schema={"type": "object", "properties": {"project_id": {"type": "string"}}, "additionalProperties": True},
+        input_schema={
+            "type": "object",
+            "properties": {"project_id": {"type": "string"}, "optional": {"type": "string"}},
+            "required": ["project_id"],
+            "additionalProperties": True,
+        },
     )
     try:
         monkeypatch.setattr(ms, "_BACKEND_URL", "")  # force in-process dispatch
+        monkeypatch.delenv("AIENG_AGENTIC_PERMISSION_TOOL", raising=False)
+        monkeypatch.delenv("AIENG_MCP_MANAGED_APPROVAL", raising=False)
+        monkeypatch.setenv("AIENG_MCP_APPROVAL_MODE", approval_mode)
         mcp = ms._build_mcp_server()
+        tool = _tool_dict(mcp)["test_echo_args"]
+        params = inspect.signature(tool.fn).parameters
+        context = approval_mode == "elicit"
+        assert tool.context_kwarg == ("ctx" if context else None)
+        assert list(params) == (["ctx"] if context else []) + ["project_id", "optional"]
+        assert params["project_id"].default is inspect.Parameter.empty
+        assert params["optional"].default is None
         asyncio.run(mcp.call_tool("test_echo_args", {"project_id": "p1", "mode": "append", "custom": 42}))
         assert captured == {"project_id": "p1", "mode": "append", "custom": 42}
     finally:

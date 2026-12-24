@@ -29,8 +29,10 @@ are never used. All tool invocations are dispatched through
 from __future__ import annotations
 
 import argparse
+import inspect
 import io
 import json
+import keyword
 import logging
 import os
 import secrets
@@ -56,14 +58,8 @@ logger = logging.getLogger(__name__)
 class _PassthroughArgModel(ArgModelBase):
     """Arg model that accepts any fields and forwards them all as kwargs.
 
-    Our tool handlers use a generic ``def _handler(**kwargs)`` signature. FastMCP
-    derives each tool's argument model from that signature, which yields a model
-    requiring a single field literally named ``kwargs`` — so a client sending the
-    real fields (project_id, code, mode, …) fails validation and the call never
-    reaches the handler. We replace the derived model with this passthrough one:
-    no required fields, extras allowed, and ``model_dump_one_level`` returns every
-    provided field so the handler receives them as kwargs. The advertised JSON
-    schema (curated, set on ``tool.parameters``) is unaffected.
+    The SDK's inferred model would drop extra fields and insert defaults for
+    absent arguments. The runtime needs exactly the fields the client supplied.
     """
 
     model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
@@ -877,6 +873,23 @@ def _register_permission_tool(mcp: FastMCP) -> None:
         tool_obj.fn_metadata = FuncMetadata(arg_model=_PassthroughArgModel)
 
 
+def _set_registration_signature(handler: Any, schema: dict[str, Any]) -> None:
+    """Expose named schema fields instead of **kwargs (deprecated in MCP 2.4)."""
+    signature = inspect.signature(handler, eval_str=True)
+    # Keep the annotated context parameter for SDK injection. JSON-only names
+    # still travel through the curated schema and passthrough model.
+    params = [p for p in signature.parameters.values() if p.kind != inspect.Parameter.VAR_KEYWORD]
+    required = schema.get("required", ())
+    for name in schema.get("properties", {}):
+        if not name.isidentifier() or keyword.iskeyword(name) or name.startswith("_"):
+            continue
+        if any(p.name == name for p in params):
+            continue
+        default = inspect.Parameter.empty if name in required else None
+        params.append(inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=Any))
+    handler.__signature__ = signature.replace(parameters=params)
+
+
 def _server_instructions(experimental_tools: bool) -> str:
     """Server instructions; say how to list experimental tools when they are hidden."""
     if experimental_tools:
@@ -1124,6 +1137,7 @@ def _build_mcp_server(
             chosen = _handler_elicit if _elicit_approval_mode() else _handler
             chosen.__name__ = name_.replace(".", "_")
             chosen.__doc__ = description
+            _set_registration_signature(chosen, input_schema)
             return chosen
 
         # Publish standard MCP safety hints in addition to the human-readable
@@ -1147,12 +1161,8 @@ def _build_mcp_server(
             structured_output=False,
             annotations=annotations,
         )
-        # Override two things on the registered Tool:
-        #  - parameters: advertise the curated JSON schema (what clients construct
-        #    calls from) instead of the inferred ``**kwargs`` blob.
-        #  - fn_metadata: validate/dispatch through a passthrough arg model so the
-        #    real fields actually reach the handler. Without this, FastMCP validates
-        #    against the ``**kwargs``-derived model and rejects every real call.
+        # Keep the curated wire schema and passthrough dispatch independent
+        # of the SDK's inferred model.
         tool_obj = mcp._tool_manager._tools.get(mcp_name)  # type: ignore[attr-defined]
         if tool_obj is not None:
             tool_obj.parameters = input_schema

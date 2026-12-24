@@ -69,12 +69,15 @@ def test_cli_runtime_options_configure_headless_modes(monkeypatch, tmp_path: Pat
     # inherit this test's managed-approval or data-directory configuration.
     for key in (
         "AIENG_BACKEND_URL",
+        "AIENG_MCP_APPROVAL_MODE",
         "AIENG_MCP_BLOCK_APPROVAL_TOOLS",
         "AIENG_MCP_MANAGED_APPROVAL",
         "AIENG_MCP_REQUIRE_GUIDES",
         "AIENG_PLATFORM_DATA",
     ):
-        monkeypatch.delenv(key, raising=False)
+        # delenv alone records no teardown for an initially absent key.
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
 
     old_backend_url = ms._BACKEND_URL
     try:
