@@ -1557,8 +1557,24 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "part_a": {"type": "string"},
                         "part_b": {"type": "string"},
                         "angle_tolerance_deg": {"type": "number", "description": "coaxial_within (default 1)."},
-                        "face_a": {"type": "string", "description": "faces_flush_within: which flat face, e.g. max_z or min_x (outermost); omit for the best facing pair."},
-                        "face_b": {"type": "string"},
+                        "face_a": {
+                            "type": "string",
+                            "description": (
+                                "faces_flush_within: omit both selectors for the best facing pair. "
+                                "Use max_z or min_x for the outermost plane, :N for zero-based inward "
+                                "height rank (max_z:1), or @ for location (max_z@-30,0). "
+                                "Coordinates are world mm in XYZ order excluding the normal axis."
+                            ),
+                        },
+                        "face_b": {
+                            "type": "string",
+                            "description": (
+                                "As face_a. Use @ on both or neither. Pair max_z@-30,0 with min_z@-30,0 "
+                                "(same point and axis, opposite outward normals: max positive, min negative). "
+                                "Projection must be strictly inside exactly one trimmed planar face per side "
+                                "or the result is unknown, without fallback."
+                            ),
+                        },
                         "fit_point_mm": {
                             "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
                             "description": "radial_fit_within: required finite world [x,y,z] mm strictly inside both cylinder envelopes and their shared axial span, e.g. near the pin center midway into the hole.",
