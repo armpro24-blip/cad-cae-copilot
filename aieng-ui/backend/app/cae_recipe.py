@@ -729,6 +729,14 @@ def _study(setup, draft, step, topo, intent, preview):
         accuracy = solve.get("mesh_accuracy") or {}
         preview.update(mesh_accuracy=accuracy, warnings=solve.get("warnings", []))
         if not solve.get("solver_executed") or solve["status"] != "success":
+            kind = solve.get("failure_kind")
+            if kind in ("solver_reported_error", "solver_crash_undiagnosed"):
+                # The runner's bounded error excerpt may include a local path.
+                diagnosis = [line for line in solve.get("solver_diagnosis") or []
+                             if "/" not in line and "\\" not in line]
+                evidence.update(failure_kind=kind, solver_diagnosis=diagnosis)
+                if rules:
+                    current.update(failure_kind=kind, solver_diagnosis=diagnosis)
             raise ValueError(solve.get("error") or solve["status"])
         if accuracy.get("band") != "reliable":
             raise ValueError("Check mesh evidence before retrying.")
@@ -1498,6 +1506,13 @@ def register_recipe_tools(rt, settings, setup) -> None:
                 result["evidence"] = evidence
                 log = project_dir(settings, request.project_id) / "recipe_runs.jsonl"
                 event = {"action": request.action, "intervention": result.get("message"), **result}
+                if "solver_diagnosis" in evidence:
+                    # Keep solver-supplied text in the immediate response only.
+                    recorded = event["evidence"] = evidence.copy()
+                    del recorded["solver_diagnosis"]
+                    if "levels" in evidence:
+                        recorded["levels"] = [level.copy() for level in evidence["levels"]]
+                        del recorded["levels"][-1]["solver_diagnosis"]
                 try:
                     with log.open("a", encoding="utf-8") as out:
                         out.write(json.dumps(event, allow_nan=False) + "\n")
