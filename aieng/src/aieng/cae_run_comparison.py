@@ -32,6 +32,7 @@ import math
 import re
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,12 +59,12 @@ def _revision(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
-def _active_geometry(zf: zipfile.ZipFile) -> tuple[int | None, bool | None]:
+def _active_geometry(zf: zipfile.ZipFile) -> tuple[int | None, bool | None, str | None]:
     if zf.namelist().count(REVALIDATION_STATUS_PATH) != 1:
-        return None, None
+        return None, None, None
     status = _read_json(zf, REVALIDATION_STATUS_PATH)
     if not isinstance(status, dict):
-        return None, None
+        return None, None, None
     revision = _revision(status.get("current_geometry_revision"))
     pending = status.get("requires_revalidation")
     last = status.get("last_validated_geometry_revision")
@@ -73,8 +74,9 @@ def _active_geometry(zf: zipfile.ZipFile) -> tuple[int | None, bool | None]:
             or (last is not None and (_revision(last) is None
                                       or (last >= revision if pending else last != revision)))
             or (stale is not None and (not pending or _revision(stale) != revision))):
-        return None, None
-    return revision, pending
+        return None, None, None
+    validator = status.get("validated_by_run_id")
+    return revision, pending, validator if not pending and isinstance(validator, str) else None
 
 
 def _run_id_of(member: str) -> str | None:
@@ -410,6 +412,27 @@ def _compare_setups(
     return False, notes
 
 
+def _finish_time(run: dict[str, Any]) -> datetime | None:
+    try:
+        finished = datetime.fromisoformat(run["finished_at"])
+    except (TypeError, ValueError):
+        return None
+    return finished if finished.tzinfo else None
+
+
+def _order_results(
+    solved: list[dict[str, Any]], active: int | None, validator: str | None
+) -> None:
+    # Stable sorts retain legacy numeric order when evidence is tied or absent.
+    # Never treat a missing revision or timestamp as earlier than a known one.
+    if all(run["geometry_revision"] is not None for run in solved):
+        solved.sort(key=lambda run: run["geometry_revision"])
+    if all(_finish_time(run) is not None for run in solved):
+        solved.sort(key=_finish_time)
+    if validator:
+        solved.sort(key=lambda run: run["run_id"] == validator and run["geometry_revision"] == active)
+
+
 def compare_runs(
     package_path: str | Path,
     *,
@@ -455,6 +478,11 @@ def compare_runs(
             "runs": [run["run_id"] for run in runs],
         }
 
+    with zipfile.ZipFile(package, "r") as zf:
+        active, pending, validator = _active_geometry(zf)
+    if not baseline_run or not current_run:
+        _order_results(solved, active, validator)
+
     baseline, refusal = _pick(
         runs, baseline_run, role="baseline", fallback=solved[0] if solved else None
     )
@@ -486,7 +514,6 @@ def compare_runs(
     with tempfile.TemporaryDirectory(prefix="aieng_compare_") as tmp:
         tmpdir = Path(tmp)
         with zipfile.ZipFile(package, "r") as zf:
-            active, pending = _active_geometry(zf)
             if pending is None:
                 warnings.append("Active geometry or revalidation status is unknown or inconsistent.")
             elif pending:

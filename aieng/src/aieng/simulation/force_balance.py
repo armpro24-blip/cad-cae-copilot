@@ -159,6 +159,12 @@ def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] 
     try:
         nodes, supports, loads, equations, sets, gravity = _loads_and_supports(deck)
         fields = [d for d in datasets if d["field_name"] == "FORC"]
+        if not fields:
+            return {
+                "status": "unknown",
+                "code": "missing_rf",
+                "reason": "Missing or unsupported force evidence: expected one RF field",
+            }
         if len(fields) != 1:
             raise ValueError("expected one RF field")
         field = fields[0]

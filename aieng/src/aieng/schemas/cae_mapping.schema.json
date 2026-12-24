@@ -241,6 +241,22 @@
       "$comment": "Geometry revision the mapping was bound against; the solver preflight compares it before trusting the bindings.",
       "type": "string"
     },
+    "stale": {
+      "type": "boolean"
+    },
+    "stale_reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stale_at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 1
+    },
+    "topology_hash_at_stale": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
     "ai_generated": {
       "type": "boolean"
     },

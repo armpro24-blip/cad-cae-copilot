@@ -388,8 +388,10 @@ def _validate_zip_members(package: zipfile.ZipFile, names: set[str]) -> Iterable
                 constraints_data,
             )
         )
+    topology_ids = _topology_ids_by_type(topology_map_data)
+    face_ids = topology_ids["face"] if topology_ids else None
     if simulation_setup_data is not None:
-        messages.extend(_validate_simulation_setup_semantics(simulation_setup_data, feature_graph_data))
+        messages.extend(_validate_simulation_setup_semantics(simulation_setup_data, feature_graph_data, face_ids))
     if annotation_layers_data is not None:
         messages.extend(
             _validate_annotation_layers_semantics(
@@ -434,6 +436,7 @@ def _validate_zip_members(package: zipfile.ZipFile, names: set[str]) -> Iterable
                     (simulation_setup_data, "boundary_conditions"),
                     (simulation_setup_data, "loads"),
                 ),
+                face_ids,
             )
         )
     for text_resource in TEXT_RESOURCES:
@@ -1300,9 +1303,23 @@ def _validate_constraints_semantics(
     return messages
 
 
+def _validate_bound_faces(label: str, refs: Any, face_ids: set[str] | None) -> list[ValidationMessage]:
+    if not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs):
+        return [ValidationMessage(Level.FAIL, f"{label} face IDs must be a string array")]
+    if not refs:
+        return []
+    if face_ids is None:
+        return [ValidationMessage(Level.WARN, f"{label} face IDs cannot be verified without a topology map")]
+    unknown = sorted(set(refs) - face_ids)
+    if unknown:
+        return [ValidationMessage(Level.FAIL, f"{label} references unknown faces: {', '.join(unknown)}")]
+    return []
+
+
 def _validate_simulation_setup_semantics(
     simulation_setup: Any,
     feature_graph: Any | None,
+    face_ids: set[str] | None,
 ) -> list[ValidationMessage]:
     messages: list[ValidationMessage] = []
     if not isinstance(simulation_setup, dict):
@@ -1325,6 +1342,7 @@ def _validate_simulation_setup_semantics(
 
     for bc in simulation_setup.get("boundary_conditions", []) or []:
         if isinstance(bc, dict):
+            messages.extend(_validate_bound_faces("boundary condition", bc.get("target_face_ids", []), face_ids))
             target = bc.get("target_feature")
             if isinstance(target, str) and target not in feature_ids:
                 messages.append(ValidationMessage(Level.FAIL, f"boundary condition references unknown feature {target}"))
@@ -1333,6 +1351,7 @@ def _validate_simulation_setup_semantics(
         if not isinstance(load, dict):
             messages.append(ValidationMessage(Level.FAIL, "load must be a mapping"))
             continue
+        messages.extend(_validate_bound_faces("load", load.get("target_face_ids", []), face_ids))
         target = load.get("target_feature")
         if isinstance(target, str) and target not in feature_ids:
             messages.append(ValidationMessage(Level.FAIL, f"load references unknown feature {target}"))
@@ -2612,7 +2631,8 @@ def _validate_cae_mapping_semantics(
     cae_mapping: Any,
     feature_graph: Any | None,
     interface_graph: Any | None,
-    cae_target_ids: set[str] | None = None,
+    cae_target_ids: set[str],
+    face_ids: set[str] | None,
 ) -> list[ValidationMessage]:
     messages: list[ValidationMessage] = []
     if not isinstance(cae_mapping, dict):
@@ -2627,13 +2647,13 @@ def _validate_cae_mapping_semantics(
     valid_confidence = {"none", "low", "medium", "high"}
     feature_ids = _feature_ids_from_graph(feature_graph) or set()
     interface_ids = _interface_ids_from_graph(interface_graph)
-    cae_target_ids = cae_target_ids or set()
 
     for index, mapping in enumerate(mappings):
         if not isinstance(mapping, dict):
             messages.append(ValidationMessage(Level.FAIL, f"CAE mapping at index {index} must be an object"))
             continue
 
+        messages.extend(_validate_bound_faces(f"CAE mapping at index {index}", mapping.get("face_ids", []), face_ids))
         mapping_status = mapping.get("mapping_status")
         if isinstance(mapping_status, str) and mapping_status not in valid_statuses:
             messages.append(

@@ -6710,6 +6710,22 @@ def _upgraded_package_manifest(pkg_path: Path, drop: set[str] | None = None) -> 
     return _manifest_bytes(manifest)
 
 
+def _carry_interface_faces(previous_graph, feature_graph, previous_topology, topology_map):
+    """Keep authored face features only where stabilization preserved every face."""
+    def face_ids(topology):
+        return {e["id"] for e in topology["entities"] if e.get("type") == "face"}
+
+    surviving = face_ids(previous_topology) & face_ids(topology_map)
+    generated = {f["id"] for f in feature_graph["features"]}
+    for feature in previous_graph["features"]:
+        if feature.get("type") != "interface_face" or feature["id"] in generated:
+            continue
+        refs = feature.get("geometry_refs")
+        faces = refs.get("faces") if isinstance(refs, dict) else None
+        if isinstance(faces, list) and faces and surviving.issuperset(faces):
+            feature_graph["features"].append(feature)
+
+
 def _write_cad_artifacts(
     pkg_path: Path,
     step_bytes: bytes,
@@ -6748,13 +6764,15 @@ def _write_cad_artifacts(
                     if "geometry/topology_map.json" in _names
                     else None
                 )
+                previous_graph = None
                 if "graph/feature_graph.json" in _names:
-                    carry_assignments(
-                        json.loads(_prev_zf.read("graph/feature_graph.json")), feature_graph
-                    )
+                    previous_graph = json.loads(_prev_zf.read("graph/feature_graph.json"))
+                    carry_assignments(previous_graph, feature_graph)
             id_stability = stabilize_topology_face_ids(
                 previous_topology, topology_map, feature_graph
             )
+            if previous_graph and id_stability["preserved"]:
+                _carry_interface_faces(previous_graph, feature_graph, previous_topology, topology_map)
         except Exception as _stab_exc:  # noqa: BLE001 - never block a CAD write
             id_stability = {"applied": False, "error": f"{type(_stab_exc).__name__}: {_stab_exc}"}
             LOGGER.warning("face-id stabilization failed for %s: %s", pkg_path, _stab_exc)
