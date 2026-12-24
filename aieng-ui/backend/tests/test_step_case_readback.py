@@ -30,7 +30,9 @@ def screen(tmp_path, monkeypatch):
         axial = run == "run_001"
         stress, disp = ([110, 75], [0, 0.4]) if axial else ([30, 50], [0.2, 0.9])
         with zipfile.ZipFile(package, "a") as zf:
-            zf.writestr(deck, "*NODE\n1,0,0,0\n2,10,0,0\n")
+            forces = "2,1,10\n" if axial else "2,1,10\n2,2,10\n"
+            zf.writestr(deck, "*NODE\n1,0,0,0\n2,10,0,0\n*NSET,NSET=BC_001\n1\n*NSET,NSET=LOAD_001\n2\n"
+                        "*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n*CLOAD\n" + forces + "*END STEP\n")
             zf.writestr(frd, _static_frd(stress, disp))
             zf.writestr(prefix + "deck_provenance.json", json.dumps({
                 "solver_input": deck, "run_id": run, "geometry_revision": 0}))
@@ -162,6 +164,31 @@ def test_incomplete(screen, bad):
         assert result["whole_part"]["missing_evidence"] == ["combined"]
     if bad == "failed":
         assert result["cases"]["combined"] == {"simultaneous_loads": row["simultaneous_loads"]}
+
+
+@pytest.mark.parametrize("replacement", [b"2,2,11", b"", b"2,2,nan"])
+def test_rehashed_deck_must_support_recorded_loads(screen, replacement):
+    _, _, members, record = screen
+    deck = "simulation/runs/run_002/solver_input.inp"
+    members[deck] = members[deck].replace(b"2,2,10", replacement)
+    record["cases"]["combined"]["evidence_sha256"][deck] = hashlib.sha256(members[deck]).hexdigest()
+    result = _read(screen)
+    assert result["status"] == "incomplete"
+    assert result["evaluated_cases"] == ["alias", "axial"]
+    assert result["whole_part"]["missing_evidence"] == ["combined"]
+
+
+def test_large_opposing_forces_cannot_hide_a_mismatch(screen):
+    loads = screen[3]["cases"]["combined"]["simultaneous_loads"]
+    loads.extend(dict(loads[0], force_n=n) for n in (1e10, -1e10 + 50))
+    assert _read(screen)["status"] == "incomplete"
+
+
+def test_non_unit_direction_and_signed_simultaneous_force(screen):
+    x, y = screen[3]["cases"]["combined"]["simultaneous_loads"]
+    x.update(direction=[3, 0, 0])
+    y.update(force_n=-10, direction="-Y")
+    assert _read(screen)["status"] == "ok"
 
 
 def test_no_fallback_to_unindexed_record(screen):

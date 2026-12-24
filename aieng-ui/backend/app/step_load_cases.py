@@ -73,7 +73,31 @@ def _geometry(zf: zipfile.ZipFile) -> dict:
 _RUN_FILES = ("deck_provenance.json", "solver_run.json", "solver_input.inp", "outputs/result.frd")
 
 
-def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, regions: list) -> tuple[dict, dict, dict]:
+class _ForceMismatch(ValueError):
+    pass
+
+
+def _check_force(deck: str, nodes: dict, sets: dict, loads: list) -> None:
+    """Compare signed XYZ resultants only, not location or distribution on the mesh."""
+    from aieng.simulation.static_setup_summary import setup_summary
+
+    from .cae_setup_intent import parse_load
+
+    summary = setup_summary(deck, nodes, sets)
+    if summary["status"] != "available":
+        raise _ForceMismatch("cannot verify static deck force")
+    actual = summary["concentrated_force"]["total_n"]
+    parsed = [parse_load(load) for load in loads]
+    for axis, applied in enumerate(actual):
+        expected = math.fsum(load["size"] * load["direction"][axis] for load in parsed)
+        # Deck rows use eight significant digits or six decimal places. Compare
+        # net components so large opposing authored loads cannot inflate tolerance.
+        if not math.isclose(expected, applied, rel_tol=1e-7, abs_tol=1e-6):
+            raise _ForceMismatch("recorded force or direction disagrees with deck resultant")
+
+
+def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, regions: list,
+                  loads: list | None = None) -> tuple[dict, dict, dict]:
     prefix = f"simulation/runs/{run_id}/"
     with nullcontext(package) if isinstance(package, zipfile.ZipFile) else zipfile.ZipFile(package) as zf:
         raw = {f: zf.read(prefix + f) for f in _RUN_FILES}
@@ -102,7 +126,9 @@ def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, r
             vm, fields = verified_static_fields(frd, stress["value"], deck)
         hashes = {prefix + f: hashlib.sha256(data).hexdigest() for f, data in raw.items()}
 
-    nodes, _, _ = parse_mesh(deck)
+    nodes, _, sets = parse_mesh(deck, strict_nsets=loads is not None)
+    if loads is not None:
+        _check_force(deck, nodes, sets, loads)
     disp, = fields["DISP"]
     axes = [disp["components"].index(c) for c in ("D1", "D2", "D3")]
     norms = {n: math.hypot(*(row[i] for i in axes)) for n, row in disp["node_data"].items()}
@@ -327,7 +353,7 @@ def _read_case(zf: zipfile.ZipFile, row: dict, loads: list, boxes: list, verifie
         # The index stores unrounded observations, not the pipeline's summary metrics.
         metrics = {"max_von_mises_stress": {"value": round(row["whole_part"]["stress_mpa"], 4), "unit": "MPa"},
                    "max_displacement": {"value": round(row["whole_part"]["displacement_mm"], 6), "unit": "mm"}}
-        regions, whole, hashes = _observations(zf, run, metrics, boxes)
+        regions, whole, hashes = _observations(zf, run, metrics, boxes, loads)
     if (row["evidence_sha256"] != hashes or row["whole_part"] != whole or row["regions"] != regions
             or any(not _finite(v) for sample in [row["whole_part"], *row["regions"].values()]
                    for v in sample.values())
@@ -399,6 +425,8 @@ def _read_screen(zf: zipfile.ZipFile, record: dict, report: dict) -> None:
             if not loads or len(owners[row["run_id"]]) != 1:
                 raise ValueError("Invalid loads or ambiguous run")
             verified[name] = _read_case(zf, row, loads, boxes, verified)
+        except _ForceMismatch as exc:
+            issues.append(f"{name}: {exc} for {row['run_id']}. Check simultaneous loads and rerun.")
         except _READ_ERRORS:
             issues.append(f"{name}: failed, missing or inconsistent run evidence.")
 
