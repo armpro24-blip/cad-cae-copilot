@@ -13,7 +13,7 @@ from uuid import uuid4
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from . import cae_setup_intent, materials_bridge, simulation_runner
 from .project_io import project_dir, require_project_package
@@ -43,22 +43,43 @@ class _Draft(_Input):
     checks: list[_Check] = Field(min_length=2, max_length=4)
 
 
+class _FaceLoad(_Input):
+    normal: Literal["+X", "-X", "+Y", "-Y"]
+    point_mm: list[float] = Field(min_length=3, max_length=3, description="Global XYZ strictly inside the face.")
+    force_n: float = Field(ge=1e-9)
+    direction: Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+    component: Literal["Ux", "Uy", "Uz"]
+    limit_mm: float = Field(gt=0, description="Maximum absolute global nodal component on this face.")
+
+
+class _MultiDraft(_Input):
+    material: str
+    fix: Literal["left", "right", "front", "back"]
+    mesh_size_mm: float = Field(ge=1)
+    loads: list[_FaceLoad] = Field(min_length=2, description="Simultaneous uniform forces on distinct vertical rectangles.")
+
+
+_Recipe = _Draft | _MultiDraft
+
+
 class _Request(_Input):
     project_id: str
+    replay_thickness_mm: float | None = Field(
+        default=None, gt=0, description="Saved multi-load preview/replay only: expected new Z thickness with fixed top.")
     total_solver_budget: int | None = Field(
         default=None, ge=0, description="Required for scoped preview/trial/replay only. Project lifetime "
         "ceiling including failed launches. Obtain explicit authorization before raising it.")
 
 
 class _Preview(_Request):
-    draft: _Draft | None = Field(default=None, description="Omit to preview the saved recipe.")
+    draft: _Recipe | None = Field(default=None, description="Omit to preview the saved recipe.")
     solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot.")
 
 
 class _Run(_Request):
     action: Literal["trial", "save", "replay"]
     token: str = Field(description="Preview token for trial/replay, tested token for save.")
-    draft: _Draft | None = Field(default=None, description="Required only for trial.")
+    draft: _Recipe | None = Field(default=None, description="Required only for trial.")
     solver_budget: int = Field(ge=0, le=3, description="1 normally, 3 for local_hotspot, 0 for save.")
 
 
@@ -79,7 +100,49 @@ def _coordinates(entity: dict, field: str, size: int) -> list:
     return [round(x, 7) for x in values]
 
 
-def _bind(topology: dict, draft: _Draft) -> tuple[dict, list]:
+def _region(load: _FaceLoad, faces: dict) -> str:
+    sign, axis = load.normal
+    i = "XY".index(axis)
+    normal = [0, 0, 0]
+    normal[i] = 1 if sign == "+" else -1
+    hits = []
+    for face in faces.values():
+        if face.get("surface_type") != "plane" or face.get("normal") != normal:
+            continue
+        box = _coordinates(face, "bounding_box", 6)
+        # OCC pads STEP boxes by ~1e-7 mm. Never accept a point on a trim.
+        if abs(load.point_mm[i] - (box[i] + box[i + 3]) / 2) <= 1e-6 and all(
+            box[j] + 1e-6 < load.point_mm[j] < box[j + 3] - 1e-6 for j in (1 - i, 2)
+        ):
+            hits.append(face["id"])
+    if len(hits) != 1:
+        raise ValueError(f"Load region {load.point_mm} with normal {load.normal} matched {len(hits)} faces.")
+    return "@face:" + hits[0]
+
+
+def _rectangle(face: dict, bounds: list) -> None:
+    """Require four axis-aligned trims spanning the solid's entire thickness."""
+    box = face["bbox"]
+    # Remove sub-micron OCC bounding-box padding for rectangle tests only.
+    lo = [round(x, 6) for x in box[:3]]
+    hi = [round(x, 6) for x in box[3:]]
+    i = 0 if face["normal"][0] else 1
+    width = hi[1 - i] - lo[1 - i]
+    height = hi[2] - lo[2]
+    expected = []
+    for j in (1 - i, 2):
+        for value in (lo[j], hi[j]):
+            edge = lo + hi
+            edge[j] = edge[j + 3] = value
+            expected.append(edge)
+    edges = [[round(x, 6) for x in edge] for edge in face["boundary"]]
+    if (abs(face["normal"][i]) != 1 or lo[i] != hi[i] or min(width, height) <= 0
+            or box[2::3] != bounds[2::3] or sorted(edges) != sorted(expected)
+            or not math.isclose(face["area_mm2"], width * height, rel_tol=1e-7)):
+        raise ValueError("Multi-load supports and loads require full-height vertical rectangular faces.")
+
+
+def _bind(topology: dict, draft: _Recipe) -> tuple[dict, list]:
     meta = topology.get("metadata") or {}
     if meta.get("extraction_backend") != "occ" or meta.get("real_step_parsing") is not True:
         raise ValueError("Reimport with OpenCASCADE to obtain real faces.")
@@ -94,7 +157,12 @@ def _bind(topology: dict, draft: _Draft) -> tuple[dict, list]:
     bounds = _coordinates(body, "bounding_box", 6)
     bound = {}
     selections = {}
-    for role, selector in (("fix", draft.fix), ("load", draft.load_at)):
+    selectors = {"fix": draft.fix}
+    if isinstance(draft, _MultiDraft):
+        selectors.update({f"load_{i:03d}": _region(load, faces) for i, load in enumerate(draft.loads, 1)})
+    else:
+        selectors["load"] = draft.load_at
+    for role, selector in selectors.items():
         if selector in ("two_bottom", "highest_top"):
             bottom = selector == "two_bottom"
             index = 2 if bottom else 5
@@ -125,6 +193,8 @@ def _bind(topology: dict, draft: _Draft) -> tuple[dict, list]:
         bound[role] = {"id": face["id"], "area_mm2": face["area"], "reason": hit["reason"],
                        "normal": normal, "bbox": bbox, "axial_end": end,
                        "boundary": sorted(_coordinates(edges[i], "bounding_box", 6) for i in edge_ids)}
+        if isinstance(draft, _MultiDraft):
+            _rectangle(bound[role], bounds)
     if len({f["id"] for f in bound.values()}) != len(bound):
         raise ValueError("Select distinct fix and load faces.")
     # OCC traversal IDs can change. Compare neighbouring surfaces, not their numbers.
@@ -144,16 +214,17 @@ def _read_tested(path: Path) -> dict:
     return record
 
 
-def _revalidate(previous: dict, current: dict) -> dict:
+def _revalidate(previous: dict, current: dict, thickness: float | None = None) -> dict:
     for key in ("project_id", "draft", "properties", "units", "frame", "fixed_dofs"):
         if current[key] != previous.get(key):
             raise ValueError(f"Recipe {key} changed. Review material and setup before a new trial.")
     before, after = previous["bindings"], current["bindings"]
     normal = before["fix"]["normal"]
-    opposed = before["load"]["normal"] == [-x for x in normal]
+    opposed = "load" in before and before["load"]["normal"] == [-x for x in normal]
     ends = all(face["axial_end"] for pair in (before, after) for face in pair.values())
     axis = normal.index(1 if 1 in normal else -1) if opposed and ends and "fix2" not in before else None
     shifts = {}
+    changes = {}
     for role, face in after.items():
         old = before[role]
         shift = 0 if axis is None else round(face["bbox"][axis] - old["bbox"][axis], 7)
@@ -161,18 +232,32 @@ def _revalidate(previous: dict, current: dict) -> dict:
         boxes = [face["bbox"], *face["boundary"]]
         expected = [[round(x + shift, 7) if i % 3 == axis else x for i, x in enumerate(box)]
                     for box in [old["bbox"], *old["boundary"]]]
-        if old["normal"] != face["normal"] or old["area_mm2"] != face["area_mm2"] or boxes != expected:
+        area = old["area_mm2"]
+        if thickness is not None:
+            bottom, top = old["bbox"][2::3]
+            old_height = round(top, 6) - round(bottom, 6)
+            for box in expected:
+                for j in (2, 5):
+                    if round(box[j], 6) == round(bottom, 6):
+                        box[j] = round(box[j] + old_height - thickness, 7)
+            area *= thickness / old_height
+            changes[role] = dict(from_area_mm2=old["area_mm2"], to_area_mm2=face["area_mm2"],
+                                 from_thickness_mm=old_height, to_thickness_mm=thickness)
+        area_ok = area == face["area_mm2"] or thickness is not None and math.isclose(area, face["area_mm2"])
+        if old["normal"] != face["normal"] or not area_ok or boxes != expected:
             raise ValueError(f"Topology: {role} normal, area or physical footprint changed. Review the face.")
     if all(shifts.values()) and sum(shifts.values()) != 0:
         raise ValueError("Topology: fix and load moved without an anchored end or midpoint.")
     if previous["inventory"] != current["inventory"]:
         raise ValueError("Topology: face inventory changed. Review fix and load before a new trial.")
     return {role: {"from": before[role]["id"], "to": face["id"], "axial_shift_mm": shifts[role],
-                   "reason": "Unique selector, matching normal, area and boundary footprint."}
+                   **changes.get(role, {}),
+                   "reason": ("Fixed top, verified thickness, scaled area and matching rectangular boundary."
+                              if thickness is not None else "Unique selector, matching normal, area and boundary footprint.")}
             for role, face in after.items()}
 
 
-def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict, bytes, bytes]:
+def _area_gates(draft: _Draft) -> list[_Check]:
     metrics = [c.metric for c in draft.checks]
     scoped = metrics[-2:] == ["loaded_face_abs_uz_bound_mm", "peak_ip_mises_mpa"]
     if draft.local_hotspot and not scoped:
@@ -183,10 +268,19 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
             or any((c.metric == "peak_ip_mises_mpa") != (c.exclusion_mm is not None) for c in draft.checks)):
         raise ValueError("Use distinct area gates first, then max_displacement_mm or the loaded face bound "
                          "and IP stress pair with explicit stress exclusion_mm.")
+    return areas
+
+
+def _prepare(package: Path, project_id: str, draft: _Recipe) -> tuple[dict, dict, bytes, bytes]:
+    areas = _area_gates(draft) if isinstance(draft, _Draft) else []
     material = materials_bridge.get_material_details(draft.material)
     if material.get("status") != "ok":
         raise ValueError("Choose a material from aieng.list_materials.")
     with zipfile.ZipFile(package) as source:
+        if isinstance(draft, _MultiDraft) and any(
+            n.startswith("simulation/") and not n.endswith("/") for n in source.namelist()
+        ):
+            raise ValueError("Multi-load recipes require an isolated geometry-only project. Reimport STEP with OCC.")
         topo = source.read("geometry/topology_map.json")
         step = next((source.read(n) for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in source.namelist()), None)
     if not step:
@@ -204,7 +298,7 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
               "inventory": inventory, "bindings": bound, "units": "mm-N-MPa-tonne",
               "frame": "global", "fixed_dofs": [1, 2, 3],
               "properties": material["properties"]}
-    if draft.local_hotspot:
+    if isinstance(draft, _Draft) and draft.local_hotspot:
         from .recipe_mesh import local_rules
 
         record["local_rules"] = local_rules(draft.mesh_size_mm)
@@ -229,7 +323,7 @@ def _prepare(package: Path, project_id: str, draft: _Draft) -> tuple[dict, dict,
     return preview, record, step, topo
 
 
-def _solve(setup, draft: _Draft, step: bytes, topo: bytes, intent: dict) -> dict:
+def _solve(setup, draft: _Recipe, step: bytes, topo: bytes, intent: dict) -> dict:
     # Only current geometry enters the trial. Prior settings, decks and results stay out.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "trial.aieng"
@@ -238,14 +332,15 @@ def _solve(setup, draft: _Draft, step: bytes, topo: bytes, intent: dict) -> dict
             clean.writestr("geometry/topology_map.json", topo)
         from .recipe_deck import selectors
 
-        fix, load = selectors(intent["draft"], intent["bindings"])
+        fix, loads = selectors(intent["draft"], intent["bindings"])
         result = setup({"package_path": str(path), "material": draft.material, "fix": fix,
-                        "load": {"at": load, "force_n": draft.force_n, "direction": draft.direction}}, {})
+                        "load": loads if isinstance(draft, _MultiDraft) else loads[0]}, {})
         if result["status"] != "ok":
             raise ValueError(f"Static setup failed: {result.get('message')}")
+        quadratic = "distance_mm" in intent or isinstance(draft, _MultiDraft)
         return simulation_runner.solve_package_static(path, mesh_size_mm=draft.mesh_size_mm, recipe_intent=intent,
                                                        allow_crash_retry=False, refinement_counts=(None, 30000),
-                                                       element_order=2 if "distance_mm" in intent else None)
+                                                       element_order=2 if quadratic else None)
 
 
 def _scoped_tools() -> dict:
@@ -333,6 +428,18 @@ def _study(setup, draft, step, topo, intent, preview):
             raise ValueError(solve.get("error") or solve["status"])
         if accuracy.get("band") != "reliable":
             raise ValueError("Check mesh evidence before retrying.")
+        if isinstance(draft, _MultiDraft):
+            for i, load in enumerate(draft.loads, 1):
+                role = f"load_{i:03d}"
+                sample = current["loads"][role]
+                value = sample["sampled_max"]
+                if (sample["component"] != load.component or sample["face_ids"] != [intent["bindings"][role]["id"]]
+                        or not math.isfinite(value) or value < 0):
+                    raise ValueError(f"Invalid displacement evidence for {role}")
+                preview["checks"].append(dict(metric="max_abs_nodal_displacement_mm", target=role,
+                                              component=load.component, limit=load.limit_mm, actual=value,
+                                              passed=value <= load.limit_mm))
+            return
         if "distance_mm" in intent:
             values = [current["displacement"]["bernstein_upper_bound"], current["stress"]["sampled_max"]]
         else:
@@ -375,6 +482,9 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     pending = base / "tested_recipe.json"
     action = request.action if isinstance(request, _Run) else "preview"
     draft = request.draft
+    thickness = request.replay_thickness_mm
+    if thickness is not None and (draft or action not in ("preview", "replay")):
+        raise ValueError("Specify replay_thickness_mm only for saved multi-load preview and replay.")
     if action == "save":
         if draft or request.solver_budget or request.total_solver_budget is not None or not pending.is_file():
             raise ValueError("Save a tested trial with its token, budget 0, no total_solver_budget and no draft.")
@@ -391,16 +501,23 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         if not saved.is_file():
             raise ValueError("No saved recipe. Preview and test a draft first.")
         previous = _read_tested(saved)
-        draft = _Draft.model_validate(previous["draft"])
+        draft = TypeAdapter(_Recipe).validate_python(previous["draft"])
+    if thickness is not None and isinstance(draft, _Draft):
+        raise ValueError("Thickness replay requires a multi-load draft.")
     preview, record, step, topo = _prepare(package, pid, draft)
-    if draft.local_hotspot:
+    if isinstance(draft, _MultiDraft):
+        preview["scope"] = "One simultaneous solve. Maximum absolute global nodal samples per loaded face, not continuous bounds."
+    elif draft.local_hotspot:
         preview.update(local_rules=record["local_rules"], solver_budget=3)
         if previous and previous.get("local_rules") != record["local_rules"]:
             raise ValueError("Local rules changed. Run a fresh trial.")
     if request.solver_budget != preview["solver_budget"]:
         raise ValueError(f"Authorize solver_budget={preview['solver_budget']} for this recipe.")
     if previous is not None:
-        preview["revalidation"] = _revalidate(previous, record)
+        preview["revalidation"] = _revalidate(previous, record, thickness)
+        if thickness is not None:
+            preview["replay_thickness_mm"] = thickness
+            preview["token"] = _digest({"preview": preview["token"], "replay_thickness_mm": thickness})
         preview["token"] = _digest({"approved": previous["intent_digest"], "current": preview["token"]})
     if preview["checks"] and not preview["checks"][-1]["passed"]:
         return {**preview, "status": "blocked", "message": "Area below minimum. Revise geometry before solving."}
@@ -408,7 +525,7 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
     if not tools["ready"]:
         raise ValueError("Configure missing simulation tools: " + ", ".join(tools["missing"]))
     distance = None
-    if draft.checks[-1].metric == "peak_ip_mises_mpa":
+    if isinstance(draft, _Draft) and draft.checks[-1].metric == "peak_ip_mises_mpa":
         from .recipe_distance import support_distance
 
         if request.total_solver_budget is None:
@@ -482,7 +599,7 @@ def _handle(settings, setup, request: _Preview | _Run, evidence: dict) -> dict:
         Path(out.name).replace(pending)
         preview["tested_token"] = _digest(record)
     within_limits = all(c["passed"] for c in preview["checks"])
-    if draft.local_hotspot:
+    if isinstance(draft, _Draft) and draft.local_hotspot:
         preview["design_limits_met"] = within_limits
         within_limits &= all(evidence["sensitivity"][key] == "stable" for key in ("displacement", "stress", "drift"))
         if draft.local_hotspot == "competing_peaks":
@@ -528,6 +645,10 @@ def register_recipe_tools(rt, settings, setup) -> None:
     rt.register_tool("cae.preview_recipe", handler(_Preview), read_only=True,
                      input_schema=_Preview.model_json_schema(),
                      description="Draft with my agent when no preset fits. Preview static uniform traction. "
+                     "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
+                     "per-face absolute nodal component limits. Requires geometry-only OCC STEP import and "
+                     "full-height vertical rectangular fix/load faces. For saved replay with a fixed top, "
+                     "pass replay_thickness_mm on both preview and run. "
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "

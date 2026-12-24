@@ -1,4 +1,4 @@
-"""Preflight the narrow, single-load static recipe dialect before launching ccx."""
+"""Preflight the static recipe dialect before launching ccx."""
 import json
 import math
 import zipfile
@@ -19,14 +19,19 @@ def _direction(draft: dict) -> list[int]:
     return vector
 
 
-def selectors(draft: dict, bindings: dict) -> tuple[str, str]:
+def selectors(draft: dict, bindings: dict) -> tuple[str, list[dict]]:
     """Translate geometric extrema into explicit setup pointers after unique binding."""
-    fix, load = draft["fix"], draft["load_at"]
+    fix = draft["fix"]
     if fix == "two_bottom":
         fix = " ".join("@face:" + bindings[k]["id"] for k in ("fix", "fix2"))
-    if load == "highest_top":
-        load = "@face:" + bindings["load"]["id"]
-    return fix, load
+    loads = []
+    for i, spec in enumerate(draft.get("loads", [draft]), 1):
+        role = f"load_{i:03d}" if "loads" in draft else "load"
+        at = spec.get("load_at")
+        if at in (None, "highest_top"):
+            at = "@face:" + bindings[role]["id"]
+        loads.append(dict(at=at, force_n=spec["force_n"], direction=spec["direction"]))
+    return fix, loads
 
 
 def verify_authored_setup(package: Path, intent: dict) -> None:
@@ -38,7 +43,7 @@ def verify_authored_setup(package: Path, intent: dict) -> None:
         if settings != {"analysis_type": "static", "solver": "CalculiX"} or "simulation/setup.yaml" in source.namelist():
             raise ValueError("Unexpected recipe solver settings or setup override")
         material = sr._canonical_material({"name": draft["material"], **intent["properties"]})
-        fix, load = selectors(draft, bindings)
+        fix, loads = selectors(draft, bindings)
 
         def target(role, selector):
             face = bindings[role]["id"]
@@ -47,14 +52,17 @@ def verify_authored_setup(package: Path, intent: dict) -> None:
 
         supports = [dict(target(role, fix), id=f"bc_{i:03d}", type="fixed", dof_start=1, dof_end=3, value=0)
                     for i, role in enumerate(("fix", "fix2"), 1) if role in bindings]
-        force = dict(target("load", load), id="load_001", type="force",
-                     value_n=draft["force_n"], direction=_direction(draft))
-        expected = {"materials": [material], "boundary_conditions": supports, "loads": [force]}
+        forces = [dict(target(f"load_{i:03d}" if "loads" in draft else "load", load["at"]),
+                       id=f"load_{i:03d}", type="force", value_n=load["force_n"], direction=_direction(load))
+                  for i, load in enumerate(loads, 1)]
+        expected = {"materials": [material], "boundary_conditions": supports, "loads": forces}
         for key, records in expected.items():
             actual = json.loads(source.read(f"simulation/cae_imports/parsed_{key}.json"))
-            if key == "loads" and math.isclose(actual["loads"][0]["value_n"], draft["force_n"], rel_tol=1e-12):
+            if key == "loads":
                 # Single-face area sharing can round-trip through force * area / area.
-                force["value_n"] = actual["loads"][0]["value_n"]
+                for force, item in zip(forces, actual["loads"], strict=True):
+                    if math.isclose(item["value_n"], force["value_n"], rel_tol=1e-12):
+                        force["value_n"] = item["value_n"]
             if actual != authored_setup_document(key, records, authored_by="cae.setup_static"):
                 raise ValueError(f"Recipe {key} differ from approved setup")
 
@@ -82,26 +90,33 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
     draft, bindings = intent["draft"], intent["bindings"]
     props = intent["properties"]
     name = draft["material"]
-    direction = _direction(draft)
-    force = draft["force_n"]
+    loads = draft.get("loads", [draft])
     supports = {"BC_001": bindings["fix"]}
     if "fix2" in bindings:
         supports["BC_002"] = bindings["fix2"]
-    load, = setup["loads"]
     material = setup["materials"][name]
     if (size != draft["mesh_size_mm"] or setup["material_name"] != name
             or set(setup) != {"materials", "material_name", "loads", "boundary_conditions", "synthesized_from"}
             or set(setup["materials"]) != {name}
             or set(material) != {"youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"}
-            or set(load) != {"target_feature", "value_n", "direction"}
             or any(not math.isclose(material[k], props[k], rel_tol=1e-7)
                    for k in ("youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"))
             or setup["boundary_conditions"] != [dict(target_feature=k.lower(), type="fixed",
                                                      dof_start=1, dof_end=3, value=0) for k in supports]
-            or load["target_feature"] != "load_001" or load["direction"] != direction
-            or not math.isclose(load["value_n"], force, rel_tol=1e-12)):
+            or len(setup["loads"]) != len(loads)):
         raise ValueError("Normalized recipe setup differs from approval")
-    targets = {**supports, "LOAD_001": bindings["load"]}
+    targets = dict(supports)
+    expected = []
+    for i, (load, spec) in enumerate(zip(setup["loads"], loads), 1):
+        key = f"load_{i:03d}"
+        direction = _direction(spec)
+        if (set(load) != {"target_feature", "value_n", "direction"}
+                or load["target_feature"] != key or load["direction"] != direction
+                or not math.isclose(load["value_n"], spec["force_n"], rel_tol=1e-12)):
+            raise ValueError("Normalized recipe load differs from approval")
+        targets[key.upper()] = bindings[key if "loads" in draft else "load"]
+        axis = next(j for j, value in enumerate(direction) if value)
+        expected.append(dict(target=key.upper(), dof=axis + 1, value=direction[axis] * load["value_n"]))
     if (len(mapping["mappings"]) != len(targets)
             or {m["cae_entity"] for m in mapping["mappings"]} != targets.keys() or set(nsets) != targets.keys()
             or any(m["face_ids"] != [targets[m["cae_entity"]]["id"]] for m in mapping["mappings"])
@@ -123,26 +138,32 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
     surfaces = _LoadSurfaces(deck)
     for target, face in targets.items():
         _verify_face(surfaces, target, face)
-    axis = next(i for i, value in enumerate(direction) if value)
-    expected = dict(target="LOAD_001", dof=axis + 1, value=direction[axis] * load["value_n"])
     step = lines[3 + len(model):]
-    if step != _step_block("static", None, [expected], [], surfaces):
+    if step != _step_block("static", None, expected, [], surfaces):
         raise ValueError("Recipe deck step or distributed force differs from approval")
 
     # Independently sum emitted CLOADs, including rounding at eight significant digits.
-    loaded = set(surfaces.nsets["LOAD_001"])
-    values = []
-    for row in step[step.index("*CLOAD") + 1:step.index("*NODE FILE")]:
-        node, dof, value = row.split(",")
-        if int(node) not in loaded or int(dof) != axis + 1:
-            raise ValueError("Wrong recipe load node or DOF")
-        values.append(float(value))
+    rows = iter(step[step.index("*CLOAD") + 1:step.index("*NODE FILE")])
     resultant = [0.0, 0.0, 0.0]
-    resultant[axis] = math.fsum(values)
-    if not math.isclose(resultant[axis], force * direction[axis], rel_tol=1e-7):
-        raise ValueError("Recipe resultant differs from approved force")
+    for force in expected:
+        shares = surfaces.nodal_shares(force["target"])
+        if not shares:
+            raise ValueError("Missing surface traction weights")
+        values = []
+        for node in sorted(shares):
+            number, dof, value = next(rows, "").split(",")
+            if int(number) != node or int(dof) != force["dof"]:
+                raise ValueError("Wrong recipe load node or DOF")
+            values.append(float(value))
+        total = math.fsum(values)
+        if not math.isclose(total, force["value"], rel_tol=1e-7):
+            raise ValueError("Recipe resultant differs from approved force")
+        resultant[force["dof"] - 1] += total
+    if next(rows, None) is not None:
+        raise ValueError("Unexpected additional recipe load")
     intent["evidence"].update(units="mm-N-MPa-tonne", frame="global", resultant_n=resultant,
-                              fix_nodes=sum(len(nsets[k]) for k in supports), load_nodes=len(nsets["LOAD_001"]))
+                              fix_nodes=sum(len(nsets[k]) for k in supports),
+                              load_nodes=len(set().union(*(nsets[f["target"]] for f in expected))))
     if not deck.rstrip().endswith("\n*END STEP"):
         raise ValueError("Unexpected recipe step ending")
     prints = ""
@@ -189,10 +210,27 @@ def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
         vectors.append(vector)
     reaction = [math.fsum(axis) for axis in zip(*vectors)]
     residual = math.dist(reaction, [-x for x in evidence["resultant_n"]])
-    tolerance = intent["draft"]["force_n"] * 1e-5
+    draft = intent["draft"]
+    tolerance = sum(load["force_n"] for load in draft.get("loads", [draft])) * 1e-5
     evidence.update(reaction_n=reaction, residual_n=residual, balance_tolerance_n=tolerance)
     if residual > tolerance:
         raise ValueError("Recipe support reactions do not balance the applied force")
+    if "loads" in draft:
+        from aieng.simulation.frd_result_extractor import parse_frd_steps
+        from aieng.simulation.scoped_measurements import _StaticResults
+
+        # A duplicate FRD node can otherwise overwrite its first value in the face sampler.
+        fields = parse_frd_steps(frd).get("DISP", [])
+        if len(fields) != 1 or fields[0].get("invalid_block") or not frd.read_bytes().rstrip().endswith(b"9999"):
+            raise ValueError("Missing, ambiguous or incomplete displacement results")
+        run = _StaticResults(deck)
+        samples = {}
+        for i, load in enumerate(draft["loads"], 1):
+            role = f"load_{i:03d}"
+            samples[role] = run._face_displacement(
+                frd, frd.name, set(run._sets[role.upper()]), role, [bindings[role]["id"]], load["component"]
+            )
+        evidence["loads"] = samples
     if "distance_mm" in intent:
         from aieng.simulation.scoped_measurements import measure_verified_static
 
