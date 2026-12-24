@@ -102,10 +102,14 @@ def fork(tmp_path, monkeypatch):
     return dict(project_id=pid, draft=draft, solver_budget=1), package, revision
 
 
-def test_multi_load_handoff(fork, monkeypatch, tmp_path):
+@pytest.mark.parametrize("fix", ["left", dict(normal="-X", point_mm=[0, 0, -2])])
+def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
     from fastapi.testclient import TestClient
 
     args, package, _ = fork
+    args["draft"]["fix"] = fix
+    if isinstance(fix, dict):
+        args["draft"]["max_mass_g"] = 165
     pid = args["project_id"]
     monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
     # Seed the local tested-record format without running a solver.
@@ -158,8 +162,13 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path):
     inspection = preview(**local, imported=True)
     assert inspection["status"] == "ready" and not inspection["solver_calls"], inspection
     assert "token" not in inspection
-    for key in ("draft", "bindings", "properties", "step_sha256"):
+    for key in ("draft", "bindings", "properties", "step_sha256", "checks"):
         assert inspection[key] == before[key]
+    if isinstance(fix, dict):
+        assert inspection["checks"] == [dict(metric="mass_g", volume_mm3=64800, density_kg_m3=2700,
+                                             actual=174.96, limit=165, passed=False)]
+    else:
+        assert inspection["checks"] == []
     assert uploaded.read_bytes() == contents and not list(base.glob("*recipe*"))
     draft = inspection["draft"]
     assert preview(**local, draft=draft)["token"] != before["token"]
@@ -177,6 +186,8 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path):
     replace(member, b" " * 32768 + files[member])
     replace("geometry/source.step", step + b" ")
     replace("geometry/topology_map.json", b"{}")
+    replace(member, json.dumps(dict(intent, draft=dict(draft, max_mass_g=-1))))
+    replace(member, json.dumps(dict(intent, draft=dict(draft, fix=dict(normal="+X", point_mm=[0, 0, -2])))))
     for edit in (dict(format="unknown"), dict(step_sha256="0"*64), dict(properties_sha256="0"*64),
                  dict(token="bad"), dict(draft=dict(draft, script="bad")), dict(draft=dict(draft, material="missing")),
                  dict(draft=dict(draft, loads=draft["loads"] * 17))):
@@ -250,9 +261,78 @@ def test_fork_controls_before_solve(fork, monkeypatch):
     assert "geometry-only" in preview(**args)["message"]
 
 
-def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch):
+def test_explicit_fork_support(fork, monkeypatch):
+    from app.recipe_deck import verify_authored_setup
+
+    args, _, _ = fork
+    draft = args["draft"]
+    upper, lower = draft["loads"]
+    draft["loads"] = [dict(upper, normal="-X", point_mm=[0, 0, -2]), lower]
+    draft["fix"] = "right"
+    assert "unambiguous fix" in preview(**args)["message"]
+    fix = dict(normal="+X", point_mm=[120, 20, -2])
+    draft["fix"] = fix
+    result = preview(**args)
+    assert result["bindings"]["fix"]["bbox"][1] > 0
+
+    def check_setup(path, recipe_intent, **options):
+        verify_authored_setup(path, recipe_intent)
+        raise ValueError("verified setup")
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", check_setup)
+    assert run("trial", result["token"], **args)["message"] == "verified setup"
+    for edit in (dict(normal="-X"), dict(point_mm=[120, 10, -2]), dict(point_mm=[120, 0, -2]),
+                 dict(point_mm=lower["point_mm"]), dict(point_mm=[120, 20])):
+        draft["fix"] = dict(fix, **edit)
+        assert preview(**args)["status"] == "blocked", edit
+    draft["fix"] = dict(fix, point_mm=[120, 21, -2])
+    assert "Preview changed" in run("trial", result["token"], **args)["message"]
+    topology = cae_recipe._step_topology((FORK / "fork.step").read_bytes())
+    tip = next(e for e in topology["entities"] if e["id"] == result["bindings"]["fix"]["id"])
+    topology["entities"].append(dict(tip, id="duplicate"))
+    monkeypatch.setattr(cae_recipe, "_step_topology", lambda step: topology)
+    assert "matched 2 faces" in preview(**args)["message"]
+
+
+def test_mass_requires_current_volume_units_and_density(fork, monkeypatch):
+    args, package, _ = fork
+    draft = args["draft"]
+    draft["max_mass_g"] = 174.96
+    ready = preview(**args)
+    assert ready["checks"][0]["passed"] and not ready["solver_calls"] and "passed" not in ready
+    draft["max_mass_g"] = 165
+    assert "Preview changed" in run("trial", ready["token"], **args)["message"]
+    for value in (0, -1, "165", True, float("inf")):
+        assert preview(**dict(args, draft=dict(draft, max_mass_g=value)))["status"] == "blocked"
+    with monkeypatch.context() as m:
+        props = {}
+        m.setattr(cae_recipe.materials_bridge, "get_material_details", lambda _: dict(status="ok", properties=props))
+        for value in (None, 0, -1, True, "2700", float("nan")):
+            props["density_kg_m3"] = value
+            assert preview(**args)["status"] == "blocked"
+    with zipfile.ZipFile(package) as source:
+        topology = json.loads(source.read("geometry/topology_map.json"))
+        step = source.read("geometry/normalized.step")
+    body = next(e for e in topology["entities"] if e["type"] == "solid")
+    for value in (None, 1, 0, "64800"):
+        body["volume"] = value
+        with zipfile.ZipFile(package, "w") as out:
+            out.writestr("geometry/normalized.step", step)
+            out.writestr("geometry/topology_map.json", json.dumps(topology))
+        assert "volume" in preview(**args)["message"]
+    with zipfile.ZipFile(package, "w") as out:
+        out.writestr("geometry/normalized.step", step.replace(b".MILLI.", b"$"))
+        out.writestr("geometry/topology_map.json", json.dumps(topology))
+    assert "millimetres" in preview(**args)["message"]
+
+
+@pytest.mark.parametrize("fix", ["left", dict(normal="-X", point_mm=[0, 0, -4])])
+def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch, fix):
     cq = pytest.importorskip("cadquery")
     args, _, revision = fork
+    args["draft"]["fix"] = fix
+    if isinstance(fix, dict):
+        args["draft"]["max_mass_g"] = 165
 
     def change(height, top=0, width=30):
         step = tmp_path / "revision.step"
@@ -269,6 +349,9 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     monkeypatch.setattr(simulation_runner, "solve_package_static", solved)
     change(5)
     trial = run("trial", preview(**args)["token"], **args)
+    assert trial["passed"] and trial["solver_calls"] == 1
+    if isinstance(fix, dict):
+        assert trial["checks"][0]["actual"] == 72.9
     assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
     args.pop("draft")
     revision(FORK / "fork.step")
@@ -280,7 +363,13 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     load = result["revalidation"]["load_001"]
     assert (load["from_area_mm2"], load["to_area_mm2"]) == pytest.approx((100, 240))
     assert result["bindings"]["load_001"]["bbox"][1] > 0
-    assert run("replay", result["token"], **args)["passed"]
+    replay = run("replay", result["token"], **args)
+    assert replay["solver_calls"] == 1 and replay["status"] == "completed"
+    if isinstance(fix, dict):
+        assert result["checks"][0]["actual"] == 174.96 and not result["checks"][0]["passed"]
+        assert not replay["passed"] and all(c["passed"] for c in replay["checks"][1:])
+    else:
+        assert replay["passed"]
     change(12, top=1)
     assert preview(**args)["status"] == "blocked"
     change(12, width=31)
