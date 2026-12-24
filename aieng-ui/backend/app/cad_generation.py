@@ -5875,6 +5875,55 @@ def _assembly_step(archive: zipfile.ZipFile, topo: dict[str, Any]) -> bytes | No
     return step if step and step == archive.read(_IMPORTED_STEP) else None
 
 
+def _query_solids(topology: dict[str, Any]) -> list[dict[str, Any]]:
+    entities = topology.get("entities") if isinstance(topology, dict) else None
+    if not isinstance(entities, list):
+        return []
+    return [e for e in entities if isinstance(e, dict) and e.get("type") == "solid"]
+
+
+def _solid_query_box(solid: dict[str, Any]) -> list[float] | None:
+    box = solid.get("bounding_box")
+    if not isinstance(box, list) or len(box) != 6:
+        return None
+    try:
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in box):
+            return None
+    except OverflowError:
+        return None
+    return box if all(box[i] < box[i + 3] for i in range(3)) else None
+
+
+def _part_reference_hint(solids: list[dict[str, Any]]) -> dict[str, Any]:
+    candidates = []
+    truncated = False
+    for solid in solids:
+        item = {}
+        for key in ("id", "name"):
+            value = solid.get(key)
+            if isinstance(value, str) and value.strip():
+                if len(value) <= 128 and value.isprintable():
+                    item[key] = value
+                else:
+                    truncated = True  # Never present a shortened reference as exact.
+        if not item:
+            continue
+        if len(candidates) == 12:
+            truncated = True
+            break
+        box = _solid_query_box(solid)
+        if box is not None:
+            item["bounding_box_mm"] = box
+        candidates.append(item)
+    return {
+        "candidates": candidates,
+        "truncated": truncated,
+        "guidance": "Use an exact unique solid id or name for part_name or part_a and part_b. "
+                    "Boxes are for orientation only; exact checks require a unique STEP match. "
+                    "See aieng_inspect_package topology.entities for all solids (geometry/topology_map.json).",
+    }
+
+
 def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[str, Any]:
     """Read-only: check declared geometry targets against the built model (#291, #296).
 
@@ -5952,6 +6001,9 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
                            "targets_source": targets_source, **report}
     if brep_error:
         out["brep_honesty"] = f"Exact B-Rep checks could not run: {brep_error}"
+    if any(t["kind"] in BREP_TARGET_KINDS and t["status"] == "unknown"
+           and t["detail"].startswith(("part_a ", "part_b ")) for t in report["targets"]):
+        out["part_reference_hint"] = _part_reference_hint(_query_solids(topo))
     return out
 
 
@@ -8554,7 +8606,7 @@ def get_named_part_bbox(
     project_id: str,
     part_name: str,
 ) -> dict[str, Any]:
-    """Return bbox + center for a named solid from geometry/topology_map.json."""
+    """Return bbox + center for one exact solid name or ID."""
     from .project_io import get_project, resolve_project_path
 
     try:
@@ -8579,36 +8631,33 @@ def get_named_part_bbox(
     except Exception as exc:
         return {"status": "error", "code": "topology_read_failed", "message": f"{exc}"}
 
-    available_parts = _available_named_parts_from_topology(topology_map)
-    entities = topology_map.get("entities", []) if isinstance(topology_map, dict) else []
-    target = next(
-        (
-            entity
-            for entity in entities
-            if entity.get("type") == "solid" and entity.get("name") == part_name
-        ),
-        None,
-    )
-    if target is None:
+    solids = _query_solids(topology_map)
+    hint = _part_reference_hint(solids)
+    available_parts = [s.get("name") or s["id"] for s in hint["candidates"]]
+    matches = [
+        s for s in solids if isinstance(part_name, str) and part_name.strip()
+        and part_name in (s.get("name"), s.get("id"))
+    ]
+    if len(matches) != 1:
         return {
             "status": "error",
-            "message": f"part '{part_name}' not found",
+            "message": f"part '{part_name}' is ambiguous" if matches else f"part '{part_name}' not found",
             "available_parts": available_parts,
+            "part_reference_hint": hint,
         }
 
-    bbox = target.get("bounding_box")
-    if not isinstance(bbox, list) or len(bbox) != 6:
+    bbox = _solid_query_box(matches[0])
+    if bbox is None:
         return {
             "status": "error",
             "code": "bbox_missing",
             "message": f"part '{part_name}' does not have a valid bounding_box",
             "available_parts": available_parts,
+            "part_reference_hint": hint,
         }
 
     center = [
-        round((float(bbox[0]) + float(bbox[3])) / 2, 4),
-        round((float(bbox[1]) + float(bbox[4])) / 2, 4),
-        round((float(bbox[2]) + float(bbox[5])) / 2, 4),
+        round(bbox[i] / 2 + bbox[i + 3] / 2, 4) for i in range(3)
     ]
     return {
         "status": "ok",
@@ -8617,6 +8666,7 @@ def get_named_part_bbox(
         "bounding_box": bbox,
         "center": center,
         "available_parts": available_parts,
+        **({"part_reference_hint": hint} if hint["truncated"] else {}),
     }
 
 

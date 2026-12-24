@@ -395,6 +395,38 @@ def test_selected_flush_planes(tmp_path: Path) -> None:
         assert results[tid]["status"] == "unknown", (tid, results[tid])
 
 
+@pytest.mark.parametrize("gap", [5, -10])
+def test_imported_part_reference_recovery(tmp_path: Path, monkeypatch, gap) -> None:
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+    from app import cad_generation as cad, project_io
+
+    package = import_step_package(_two_boxes_step(tmp_path, gap), tmp_path / "boxes.aieng")
+    extract_topology_package(package, backend="occ")
+    monkeypatch.setattr(project_io, "get_project", lambda *_: {"aieng_file": package.name})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: package)
+    before = package.read_bytes()
+    missing = cad.get_named_part_bbox(None, tmp_path.name, "guess")
+    assert missing["status"] == "error"
+    assert missing["available_parts"] == ["body_001", "body_002"]
+    hint = missing["part_reference_hint"]
+    a, b = hint["candidates"]
+    assert not hint["truncated"]
+    assert a["bounding_box_mm"] == pytest.approx([0, 0, 0, 10, 10, 10], abs=1e-4)
+    found = cad.get_named_part_bbox(None, tmp_path.name, b["id"])
+    assert found["center"] == [15 + gap, 5, 5]
+    target = dict(kind="no_interference", part_a=a["id"], part_b=b["id"])
+    report = cad.validate_targets(None, tmp_path.name, {"targets": [
+        dict(kind="no_interference"), dict(target, part_b="guess"), target,
+    ]})
+    assert report["part_reference_hint"] == hint
+    omitted, guessed, exact = report["targets"]
+    assert omitted["status"] == guessed["status"] == "unknown"
+    # Coincident boxes cannot be uniquely matched back to STEP, even by ID.
+    assert exact["status"] == ("pass" if gap == 5 else "unknown")
+    assert package.read_bytes() == before
+
+
 def test_direct_step_assembly_and_generated_precedence(tmp_path: Path, monkeypatch) -> None:
     import zipfile
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder

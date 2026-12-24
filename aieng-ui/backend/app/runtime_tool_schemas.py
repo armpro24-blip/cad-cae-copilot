@@ -1709,7 +1709,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "part_name": {
                 "type": "string",
-                "description": "Exact named-part label from geometry/topology_map.json, e.g. 'thigh_L'.",
+                "description": "Exact current solid name or ID from topology.entities.",
             },
         },
         "additionalProperties": True,
