@@ -75,6 +75,7 @@ def run(action, token, **args):
 
 
 FORK = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/transfer_fork"
+RUN_CALCULIX = simulation_runner._run_calculix
 
 
 @pytest.fixture
@@ -194,10 +195,15 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
         replace(member, json.dumps(dict(intent, **edit)))
 
 
-def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path, budgeted):
     from app.recipe_deck import read_results, verify_authored_setup
 
     args, package, _ = fork
+    if budgeted:
+        pytest.importorskip("gmsh")
+        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
+        args["total_solver_budget"] = 1
     with zipfile.ZipFile(FORK / "fork.aieng") as archive:
         prefix = "simulation/runs/run_003/"
         deck = archive.read(prefix + "solver_input.inp").decode()
@@ -209,6 +215,7 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
     def archived(path, recipe_intent, **options):
         assert path != package and not options["allow_crash_retry"] and options["element_order"] == 2
         verify_authored_setup(path, recipe_intent)
+        recipe_intent["reserve_multi"]([__file__])
         recipe_intent["evidence"].update(resultant_n=[0, 0, -90], deck_verified=True,
                                          units="mm-N-MPa-tonne", frame="global")
         read_results(recipe_intent, deck, frd, dat)
@@ -225,6 +232,9 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
     assert trial["evidence"]["loads"]["load_002"]["sampled_location_mm"][1] < 0
     assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
     draft = args.pop("draft")
+    if budgeted:
+        assert trial["budget"] == dict(total_solver_budget=1, consumed=1, remaining=0)
+        args.pop("total_solver_budget")
     log = package.parent / "recipe_runs.jsonl"
     original = log.read_bytes()
     saved = preview(**args)
@@ -256,8 +266,42 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
         log.write_bytes(bad)
         assert preview(**args) == saved
     log.write_bytes(original)
+    if budgeted:
+        assert preview(**args, total_solver_budget=1)["status"] == "blocked"
+        assert runtime.invoke_tool("cae.export_recipe", dict(project_id=args["project_id"],
+                                                            token=saved["token"]))["status"] == "exported"
+        assert run("replay", saved["token"], **args)["solver_calls"] == 0
+        args["total_solver_budget"] = 2
+        assert run("replay", saved["token"], **args)["solver_calls"] == 0
     replay = run("replay", preview(**args)["token"], **args)
     assert replay["solver_calls"] == 1 and replay["draft"] == draft and replay["checks"] == trial["checks"]
+    inspect = dict(project_id=args["project_id"], solver_budget=1)
+    recorded = log.read_bytes()
+    current = preview(**inspect)
+    assert current.pop("previous_replay") == dict(status="historical_unverified", passed=False,
+                                                   checks=replay["checks"])
+    assert current == saved and log.read_bytes() == recorded
+    explicit = preview(**inspect, replay_thickness_mm=12)
+    assert explicit["status"] == "ready" and "previous_replay" not in explicit
+    for edit in (
+        lambda e: e.update(token=saved["token"] if budgeted else result["token"]),
+        lambda e: e.update(revalidation={}),
+        lambda e: e["bindings"]["load_001"].update(id="wrong"),
+        lambda e: e["evidence"]["loads"]["load_001"].update(sampled_max=0),
+        lambda e: e["evidence"]["loads"]["load_001"].update(deck_sha256="0" * 64),
+        lambda e: e.update(passed=True),
+    ):
+        changed = json.loads(recorded.splitlines()[-1])
+        edit(changed)
+        log.write_bytes(recorded + json.dumps(changed).encode() + b"\n")
+        assert preview(**inspect) == saved
+    log.write_bytes(recorded + b'{"action":"replay","status":"blocked"}\n')
+    assert preview(**inspect) == saved
+    log.write_bytes(recorded)
+    if budgeted:
+        assert replay["budget"] == dict(total_solver_budget=2, consumed=2, remaining=0)
+        assert run("replay", replay["token"], **args)["solver_calls"] == 0
+        return
     frd.write_bytes(frd.read_bytes().rstrip()[:-4])
     blocked = run("trial", result["token"], **args, draft=draft)
     assert blocked["status"] == "blocked" and "incomplete displacement" in blocked["message"]
@@ -418,10 +462,15 @@ def test_mass_requires_current_volume_units_and_density(fork, monkeypatch):
     assert "millimetres" in preview(**args)["message"]
 
 
-@pytest.mark.parametrize("fix", ["left", dict(normal="-X", point_mm=[0, 0, -4])])
-def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch, fix):
+@pytest.mark.parametrize("fix,budgeted", [("left", False), ("left", True),
+                                         (dict(normal="-X", point_mm=[0, 0, -4]), False)])
+def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch, fix, budgeted):
     cq = pytest.importorskip("cadquery")
     args, _, revision = fork
+    if budgeted:
+        pytest.importorskip("gmsh")
+        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
+        args["total_solver_budget"] = 2
     args["draft"]["fix"] = fix
     if isinstance(fix, dict):
         args["draft"]["max_mass_g"] = 165
@@ -433,8 +482,12 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         revision(step)
 
     def solved(path, recipe_intent, **options):
+        recipe_intent["reserve_multi"]([__file__])
+        recipe_intent["evidence"].update(units="mm-N-MPa-tonne", frame="global",
+                                         nodal_balance={"status": "balanced"})
         recipe_intent["evidence"]["loads"] = {
-            k: dict(sampled_max=0.01, component="Uz", face_ids=[v["id"]])
+            k: dict(sampled_max=0.01, component="Uz", face_ids=[v["id"]], target=k, deck_sha256="0" * 64,
+                    frame="global", load_case="static:step=1,time=1", unit="mm", reduction="max_abs", sampling="nodes")
             for k, v in recipe_intent["bindings"].items() if k.startswith("load")}
         return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
 
@@ -457,6 +510,12 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert result["bindings"]["load_001"]["bbox"][1] > 0
     replay = run("replay", result["token"], **args)
     assert replay["solver_calls"] == 1 and replay["status"] == "completed"
+    history = preview(project_id=args["project_id"], solver_budget=1, replay_thickness_mm=12)
+    assert history["previous_replay"] == dict(status="historical_unverified", checks=replay["checks"],
+                                              passed=replay["passed"])
+    if budgeted:
+        assert result["budget"]["remaining"] == 1
+        assert replay["budget"] == dict(total_solver_budget=2, consumed=2, remaining=0)
     if isinstance(fix, dict):
         assert result["checks"][0]["actual"] == 174.96 and not result["checks"][0]["passed"]
         assert not replay["passed"] and all(c["passed"] for c in replay["checks"][1:])
@@ -468,21 +527,49 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert preview(**args)["status"] == "blocked"
 
 
-def test_fork_verifies_both_loads_before_single_launch(fork, monkeypatch):
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_fork_verifies_both_loads_before_single_launch(fork, monkeypatch, budgeted):
     pytest.importorskip("gmsh")
-    args, _, _ = fork
+    args, package, _ = fork
     calls = []
 
-    def stop(inp, work, timeout):
-        calls.append(inp.read_text())
-        return 1, "simulated failure", None
+    def stop(command, **kwargs):
+        calls.append(command)
+        raise OSError("simulated failure")
 
-    monkeypatch.setattr(simulation_runner, "_run_calculix", stop)
+    monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
+    monkeypatch.setattr(simulation_runner, "_run_calculix", RUN_CALCULIX)
+    monkeypatch.setattr(simulation_runner.subprocess, "run", stop)
     args["draft"]["loads"][1]["direction"] = "+Y"
-    trial = run("trial", preview(**args)["token"], **args)
+    plain = preview(**args)["token"]
+    request = dict(args, total_solver_budget=2) if budgeted else args
+    token = preview(**request)["token"]
+    if budgeted:
+        assert not list(package.parent.glob("multi_load_attempt_*"))
+        assert "Preview changed" in run("trial", token, **args, total_solver_budget=3)["message"]
+        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__, "changed"])
+        assert "Preview changed" in run("trial", token, **request)["message"]
+        commands = iter([[__file__], [__file__, "changed"]])
+        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: next(commands))
+        refused = run("trial", token, **request)
+        assert "tools changed" in refused["message"], refused
+        assert refused["budget"]["consumed"] == refused["solver_calls"] == len(calls) == 0
+        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
+    trial = run("trial", token, **request)
     assert trial["status"] == "blocked" and trial["solver_calls"] == len(calls) == 1, trial
+    assert "simulated failure" in trial["message"]
     assert trial["evidence"]["deck_verified"] and "tested_token" not in trial
     assert trial["evidence"]["resultant_n"] == pytest.approx([0, 35, -55])
+    if budgeted:
+        assert trial["budget"] == dict(total_solver_budget=2, consumed=1, remaining=1)
+        assert "Preview changed" in run("trial", token, **request)["message"]
+        assert "total_solver_budget" in run("trial", plain, **args)["message"]
+        args["draft"]["loads"][0]["force_n"] = 56
+        assert "total_solver_budget" in run("trial", preview(**args)["token"], **args)["message"]
+        assert preview(**request)["budget"] == trial["budget"]
+        assert len(calls) == 1
+    else:
+        assert preview(**args, total_solver_budget=1)["budget"]["consumed"] == 0
 
 
 def test_press_fixture_and_invalid_inputs_stop_before_compute(recipe):

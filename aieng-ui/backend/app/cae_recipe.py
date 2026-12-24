@@ -75,8 +75,9 @@ class _Request(_Input):
     replay_thickness_mm: float | None = Field(
         default=None, gt=0, description="Saved multi-load preview/replay only: expected new Z thickness with fixed top.")
     total_solver_budget: int | None = Field(
-        default=None, ge=0, description="Required for scoped preview/trial/replay only. Project lifetime "
-        "ceiling including failed launches. Obtain explicit authorization before raising it.")
+        default=None, ge=0, description="Project lifetime ceiling including failed launches. Required for scoped "
+        "studies. Separate multi-load allowance starts at first budgeted launch; then required for every "
+        "multi-load trial/replay across drafts and revisions. Obtain explicit authorization before raising it.")
 
 
 class _Preview(_Request):
@@ -616,42 +617,58 @@ def _solve(setup, draft: _Recipe, step: bytes, topo: bytes, intent: dict) -> dic
 
 
 def _scoped_tools() -> dict:
-    import gmsh
-    import OCP
     from aieng.simulation.scoped_measurements import measure_verified_static
 
-    command = simulation_runner._find_ccx()
-    if not command or not callable(measure_verified_static):
+    if not callable(measure_verified_static):
         raise ValueError("Missing scoped measurements or CalculiX.")
+    return _solver_tools(simulation_runner._find_ccx())
+
+
+def _solver_tools(command: list[str] | None) -> dict:
+    import gmsh
+    import OCP
+
+    if not command:
+        raise ValueError("Missing CalculiX.")
     return {"measurement_version": 1, "gmsh": gmsh.__version__, "occ": OCP.__version__,
             "command_digest": _digest({"argv": command}),
             "launcher_sha256": hashlib.sha256(Path(command[0]).read_bytes()).hexdigest()}
 
 
-def _budget(base: Path, ceiling: int) -> dict:
+def _budget(base: Path, ceiling: int, scope: str = "scoped") -> dict:
     # Each slot is permanent, even after a crash. Never reuse a previous
     # slot if a reservation or audit write was interrupted.
     consumed = 0
+    prefix = f"{scope}_attempt_"
     for path in base.iterdir():
-        if path.name.startswith("scoped_attempt_"):
-            consumed = max(consumed, int(path.name.removeprefix("scoped_attempt_")))
+        if path.name.startswith(prefix):
+            consumed = max(consumed, int(path.name.removeprefix(prefix)))
     return {"total_solver_budget": ceiling, "consumed": consumed, "remaining": max(0, ceiling - consumed)}
 
 
-def _reserve(base: Path, budget: dict, run_id: str) -> None:
+def _reserve(base: Path, budget: dict, run_id: str, scope: str = "scoped") -> None:
     slot = budget["consumed"] + 1
     if slot > budget["total_solver_budget"]:
-        raise ValueError("Scoped budget exhausted.")
+        raise ValueError(f"{scope.capitalize()} budget exhausted.")
     try:
         # Atomic exclusive creation arbitrates even across workbench processes.
-        with (base / f"scoped_attempt_{slot}").open("x", encoding="ascii") as out:
+        with (base / f"{scope}_attempt_{slot}").open("x", encoding="ascii") as out:
             budget.update(consumed=slot, remaining=budget["remaining"] - 1)
             out.write(run_id)
             out.flush()
             os.fsync(out.fileno())
     except FileExistsError:
-        budget.update(_budget(base, budget["total_solver_budget"]))
-        raise ValueError("Another scoped attempt consumed this slot. Preview again.") from None
+        budget.update(_budget(base, budget["total_solver_budget"], scope))
+        raise ValueError(f"Another {scope} attempt consumed this slot. Preview again.") from None
+
+
+def _require_unbudgeted(base: Path) -> None:
+    if _budget(base, 0, "multi_load")["consumed"]:
+        raise ValueError("Multi-load allowance active. Preview again with authorized total_solver_budget.")
+
+
+def _budget_token(token: str, tools: dict, budget: dict) -> str:
+    return _digest({"preview": token, "tools": tools, "budget": budget})
 
 
 def _local_decision(rows, rules):
@@ -746,9 +763,9 @@ def _study(setup, draft, step, topo, intent, preview):
             evidence["sensitivity"] = _local_decision(rows, rules)
 
 
-def _previous_trial(log: Path, preview: dict, record: dict) -> dict | None:
-    # Save events have no trial ID. Only accept an adjacent trial/save at
-    # the end of the log; never search past a failed or incomplete attempt.
+def _previous_trial(log: Path, preview: dict, record: dict, trial_preview: dict | None) -> dict | None:
+    # Only the last replay or adjacent trial/save can qualify. Never search
+    # past a failed or incomplete attempt.
     try:
         if log.is_symlink() or not log.is_file():
             return None
@@ -757,18 +774,24 @@ def _previous_trial(log: Path, preview: dict, record: dict) -> dict | None:
             data = stream.read(limit + 1)
         if len(data) > limit or not data.endswith(b"\n"):
             return None
-        trial_line, save_line = data[:-1].rsplit(b"\n", 2)[-2:]
-        trial = json.loads(trial_line.decode(), object_pairs_hook=_unique)
-        save = json.loads(save_line.decode(), object_pairs_hook=_unique)
-        if _digest(save) != _digest(dict(action="save", intervention=None, status="saved",
-                                         solver_calls=0, evidence={"solver_calls": 0})):
+        lines = data[:-1].rsplit(b"\n", 2)
+        event = json.loads(lines[-1].decode(), object_pairs_hook=_unique)
+        if event["action"] == "replay":
+            action = "replay"
+        elif (trial_preview is not None and len(lines) >= 2
+              and _digest(event) == _digest(dict(action="save", intervention=None, status="saved",
+                                                 solver_calls=0, evidence={"solver_calls": 0}))):
+            event = json.loads(lines[-2].decode(), object_pairs_hook=_unique)
+            action = "trial"
+            preview = trial_preview
+        else:
             return None
 
-        evidence = trial["evidence"]
+        evidence = event["evidence"]
         samples = evidence["loads"]
         loads = record["draft"]["loads"]
         if (len(samples) != len(loads) or type(evidence["solver_calls"]) is not int
-                or evidence["solver_calls"] != 1 or trial["mesh_accuracy"]["band"] != "reliable"
+                or evidence["solver_calls"] != 1 or event["mesh_accuracy"]["band"] != "reliable"
                 or evidence["nodal_balance"]["status"] != "balanced"
                 or evidence["deck_verified"] is not True or evidence["units"] != record["units"]
                 or evidence["frame"] != record["frame"]):
@@ -793,14 +816,27 @@ def _previous_trial(log: Path, preview: dict, record: dict) -> dict | None:
                                component=load["component"], limit=load["limit_mm"],
                                actual=value, passed=value <= load["limit_mm"]))
         passed = all(check["passed"] for check in checks)
-        expected = dict(preview, action="trial", intervention=None, status="completed",
-                        solver_calls=1, tested_token=_digest(record), checks=checks, passed=passed,
-                        evidence=evidence, warnings=trial["warnings"], mesh_accuracy=trial["mesh_accuracy"])
+        expected = dict(preview, action=action, intervention=None, status="completed",
+                        solver_calls=1, checks=checks, passed=passed,
+                        evidence=evidence, warnings=event["warnings"], mesh_accuracy=event["mesh_accuracy"])
+        if action == "trial":
+            expected["tested_token"] = _digest(record)
+        if "budget" in evidence:
+            # The token covered the pre-launch count, not the final audit snapshot.
+            after = evidence["budget"]
+            used, ceiling = after["consumed"], after["total_solver_budget"]
+            if (type(used) is not int or type(ceiling) is not int or not 1 <= used <= ceiling
+                    or _digest(after) != _digest(dict(total_solver_budget=ceiling, consumed=used,
+                                                      remaining=ceiling - used))):
+                return None
+            before = dict(after, consumed=used - 1, remaining=ceiling - used + 1)
+            expected.update(tools=event["tools"], budget=after,
+                            token=_budget_token(preview["token"], event["tools"], before))
         # Compare typed JSON (True is not 1), including the original preview
         # token binding this record to both STEP and topology bytes.
-        if _digest(trial) != _digest(expected):
+        if _digest(event) != _digest(expected):
             return None
-        return {"status": "historical_unverified", "checks": checks, "passed": passed}
+        return {f"previous_{action}": {"status": "historical_unverified", "checks": checks, "passed": passed}}
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
         return None
 
@@ -857,16 +893,17 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if request.solver_budget != preview["solver_budget"]:
         raise ValueError(f"Authorize solver_budget={preview['solver_budget']} for this recipe.")
     if previous is not None:
-        if (action == "preview" and not exporting and isinstance(draft, _MultiDraft)
-                and _digest(previous) == _digest(record)):
-            history = _previous_trial(base / "recipe_runs.jsonl", preview, record)
-            if history:
-                preview["previous_trial"] = history
-        preview["revalidation"] = _revalidate(previous, record, thickness)
+        trial_preview = preview
+        preview = dict(preview, revalidation=_revalidate(previous, record, thickness))
         if thickness is not None:
             preview["replay_thickness_mm"] = thickness
             preview["token"] = _digest({"preview": preview["token"], "replay_thickness_mm": thickness})
         preview["token"] = _digest({"approved": previous["intent_digest"], "current": preview["token"]})
+        if action == "preview" and not exporting and isinstance(draft, _MultiDraft):
+            history = _previous_trial(base / "recipe_runs.jsonl", preview, record,
+                                      trial_preview if _digest(previous) == _digest(record) else None)
+            if history:
+                preview.update(history)
     if exporting:
         if token != preview["token"]:
             raise ValueError("Preview the current saved recipe and review changes before export.")
@@ -909,7 +946,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         if previous is not None and previous.get("tools") != identity:
             raise ValueError("Scoped measurement, mesher or solver changed. Run a fresh trial before replay.")
         preview["tools"] = record["tools"] = identity
-        preview["token"] = _digest({"preview": preview["token"], "tools": identity, "budget": budget})
+        preview["token"] = _budget_token(preview["token"], identity, budget)
         record.pop("intent_digest")
         record["intent_digest"] = _digest(record)
         distance = support_distance(step, [f for k, f in record["bindings"].items() if k.startswith("fix")])
@@ -929,8 +966,20 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
                                      "90% or more of each level's peak. Compare peaks with volume-weighted "
                                      "mean stress in each fixed core. Diagnostic only.")
                 preview["stop"] += " Stop on uncovered competitors."
+    elif isinstance(draft, _MultiDraft):
+        if request.total_solver_budget is not None:
+            budget = _budget(base, request.total_solver_budget, "multi_load")
+            evidence["budget"] = preview["budget"] = budget
+            if not budget["remaining"]:
+                return {**preview, "status": "blocked",
+                        "message": "Multi-load budget exhausted. Obtain explicit authorization to raise "
+                                   "total_solver_budget, then preview again."}
+            identity = preview["tools"] = _solver_tools(simulation_runner._find_ccx())
+            preview["token"] = _budget_token(preview["token"], identity, budget)
+        elif action != "preview":
+            _require_unbudgeted(base)
     elif request.total_solver_budget is not None:
-        raise ValueError("total_solver_budget applies only to scoped measurements.")
+        raise ValueError("total_solver_budget applies only to scoped or multi-load measurements.")
     if action == "preview":
         return {**preview, "status": "ready", "solver_calls": 0}
     if request.token != preview["token"]:
@@ -947,6 +996,19 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             _reserve(base, budget, evidence["run_id"])
 
         intent["reserve"] = reserve
+    elif isinstance(draft, _MultiDraft):
+        def reserve_multi(command: list[str]) -> None:
+            if request.total_solver_budget is None:
+                # The allowance may have started while preparing the deck.
+                _require_unbudgeted(base)
+            else:
+                if _solver_tools(command) != identity:
+                    raise ValueError("Solver tools changed during preparation. Preview again.")
+                evidence["run_id"] = uuid4().hex
+                _reserve(base, budget, evidence["run_id"], "multi_load")
+            evidence.update(deck_verified=True, solver_calls=1)
+
+        intent["reserve_multi"] = reserve_multi
     try:
         _study(setup, draft, step, topo, intent, preview)
     except ValueError as exc:
@@ -1010,7 +1072,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
 
     rt.register_tool("cae.export_recipe", handler(_Export), requires_approval=True,
                      input_schema=get_schema("cae.export_recipe"),
-                     description="Preview without draft (solver_budget=1), review before approved export. "
+                     description="Preview without draft or total_solver_budget (solver_budget=1), review before approved export. "
                      "Export only saved multi-load inspection intent (2-32 loads) and current geometry-only OCC STEP "
                      "to a new .aieng in project exports. Repeat explicit replay_thickness_mm if used. "
                      "Review STEP metadata before sharing. No results or approval transfer. "
@@ -1024,18 +1086,21 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
                      "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
                      "Optional draft.max_mass_g checks mass at preview without solving and counts toward the verdict. "
-                     "Saved multi-load preview may include previous_trial: unverified history, not a current result. "
+                     "Saved multi-load preview may include previous_trial or previous_replay: "
+                     "unverified history, not a current result. "
                      "For saved replay with a fixed top, "
                      "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
                      "After handoff upload set imported=true and solver_budget=1 for inspection only. "
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "
+                     "Multi-load has a separate project total_solver_budget starting at first budgeted launch. "
+                     "Omit it for read-only history or export preparation. "
                      "Use draft.local_hotspot=seed_plus_two or competing_peaks and solver_budget=3 for local sensitivity. "
                      "two_bottom = both lowest planar patches, highest_top = unique highest plane. Omit draft for saved recipe. No writes or solve.")
     rt.register_tool("cae.run_recipe", handler(_Run), requires_approval=True,
                      input_schema=_Run.model_json_schema(),
                      description="Trial on isolated geometry with preview token and draft, or replay with fresh "
-                     "preview token. Repeat the preview total_solver_budget for scoped trial/replay. "
+                     "preview token. Repeat preview total_solver_budget for scoped and opted-in multi-load runs. "
                      "One solve or three for local_hotspot. Save with tested_token as token and budget 0 to replace "
                      "the project recipe after review. Each successful trial replaces the pending draft.")
