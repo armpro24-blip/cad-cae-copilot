@@ -84,7 +84,8 @@ def test_competing_requires_ip_observer_before_launch(bridge, monkeypatch):
     assert result["solver_calls"] == result["budget"]["consumed"] == 0
 
 
-def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monkeypatch):
+@pytest.mark.parametrize("reported", [False, True])
+def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monkeypatch, reported, tmp_path):
     args, draft, _ = bridge
     draft["local_hotspot"] = "seed_plus_two"
     monkeypatch.setattr(sr, "check_simulation_tools", lambda: {"ready": True})
@@ -102,6 +103,11 @@ def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monk
         evidence = recipe_intent["evidence"]
         evidence.update(solver_calls=1)
         if len(calls) == 5:
+            if reported:
+                return dict(status="solver_error", solver_executed=False, failure_kind="solver_reported_error",
+                            solver_diagnosis=["Solver reported: *ERROR in bounadd: increase nboun_",
+                                              r"Solver reported: *ERROR C:\private\job.inp",
+                                              "Solver reported: *ERROR /private/job.inp"])
             raise OSError("second launch failed")
         evidence.update(displacement=dict(bernstein_upper_bound=.1),
                         stress=dict(sampled_max=[80, 90, 81][level], sampled_location_mm=[10+level, 4, 8]))
@@ -125,6 +131,15 @@ def test_local_recipe_keeps_limits_separate_and_counts_partial_runs(bridge, monk
     preview = runtime.invoke_tool("cae.preview_recipe", trial)
     failed = runtime.invoke_tool("cae.run_recipe", dict(trial, action="replay", token=preview["token"]))
     assert failed["status"] == "blocked" and failed["solver_calls"] == 2
+    if reported:
+        evidence = failed["evidence"]
+        first, second = evidence["levels"]
+        assert "solver_diagnosis" not in first
+        assert evidence["failure_kind"] == second["failure_kind"] == "solver_reported_error"
+        assert evidence["solver_diagnosis"] == second["solver_diagnosis"] == [
+            "Solver reported: *ERROR in bounadd: increase nboun_"]
+        history, = tmp_path.rglob("recipe_runs.jsonl")
+        assert "solver_diagnosis" not in history.read_text(encoding="utf-8")
     assert failed["evidence"]["sensitivity"]["stress"] == "insufficient"
     assert failed["budget"]["remaining"] == 1
     assert runtime.invoke_tool("cae.preview_recipe", trial)["status"] == "blocked"
@@ -218,7 +233,12 @@ def test_empty_stress_scope_never_launches(bridge, monkeypatch):
     assert result["solver_calls"] == 0 and "No eligible" in result["message"], result
 
 
-def test_failed_attempt_consumes_slot_and_invalidates_preview(bridge, monkeypatch):
+@pytest.mark.parametrize("log,kind,clue", [
+    (None, None, None),
+    ("raw banner\n*ERROR in e_c3d: nonpositive jacobian", "solver_reported_error", "nonpositive jacobian"),
+    ("raw banner", "solver_crash_undiagnosed", "No specific failure cause"),
+])
+def test_failed_attempt_consumes_slot_and_invalidates_preview(bridge, monkeypatch, log, kind, clue):
     pytest.importorskip("gmsh")
     args, draft, _ = bridge
     request = dict(args, draft=draft)
@@ -228,13 +248,24 @@ def test_failed_attempt_consumes_slot_and_invalidates_preview(bridge, monkeypatc
 
     def fail(*args, **kwargs):
         calls.append(1)
+        if log is not None:
+            return 201, log, None
         raise OSError("failed launch")
 
     monkeypatch.setattr(sr, "_run_calculix", fail)
     preview = runtime.invoke_tool("cae.preview_recipe", request)
     run = dict(request, action="trial", token=preview["token"])
     failed = runtime.invoke_tool("cae.run_recipe", run)
-    assert "failed launch" in failed["message"] and failed["solver_calls"] == 1
+    assert failed["status"] == "blocked" and failed["solver_calls"] == 1
+    assert "tested_token" not in failed and "passed" not in failed
+    if log is None:
+        assert "failed launch" in failed["message"]
+        assert "failure_kind" not in failed["evidence"]
+    else:
+        assert failed["message"] == "CalculiX returned code 201 or produced no FRD"
+        assert failed["evidence"]["failure_kind"] == kind
+        assert clue in failed["evidence"]["solver_diagnosis"][0]
+        assert "raw banner" not in str(failed)
     assert failed["budget"] == dict(total_solver_budget=2, consumed=1, remaining=1)
     stale = runtime.invoke_tool("cae.run_recipe", run)
     assert stale["solver_calls"] == 0 and "Preview changed" in stale["message"]
