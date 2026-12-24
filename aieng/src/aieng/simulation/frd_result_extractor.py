@@ -913,9 +913,9 @@ def _package_cycle(package: Path, path: Path, source: dict, case_id: str) -> dic
             raise ValueError("Unverified thermal cycle") from exc
 
 
-def _set_displacements(
+def _verified_set_evidence(
     package: Path, run_id: str, frd_path: Path, text: str, datasets: list[dict],
-    analysis_type: str,
+    analysis_type: str, *, include_balance: bool,
 ) -> dict:
     """Only measure generated runs whose own deck, record and full field agree."""
     from .field_region_extractor import _extract_node_coords_from_frd
@@ -933,6 +933,8 @@ def _set_displacements(
                 return {}
             if not _generated_step(deck, text, run_id, analysis_type, zf, provenance):
                 return {}
+            if include_balance:
+                force_unit = json.loads(zf.read("manifest.json"))["units"].get("force")
         fields = [d for d in datasets if d["field_name"] == "DISP"]
         if (len(fields) != 1 or fields[0]["components"][:3] != ["D1", "D2", "D3"]
                 or not text.rstrip().endswith("9999")
@@ -964,14 +966,23 @@ def _set_displacements(
             selected = [name for name in provenance["setup_nsets"] if name.startswith("LOAD_")]
 
         regions = _signed_regions(selected, sets, provenance, values, thermal)
-        if regions:
-            return {"run_id": run_id, "unit": "mm", "frame": "global",
-                    "scope": "signed nodal samples only, not continuous bounds",
-                    "sets": regions}
+        if not regions:
+            return {}
     except (KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile):
         # Optional evidence must not prevent legacy/global extraction.
         return {}
-    return {}
+    key = "boundary_set_displacements" if thermal else "load_set_displacements"
+    evidence = {key: {"run_id": run_id, "unit": "mm", "frame": "global",
+                      "scope": "signed nodal samples only, not continuous bounds",
+                      "sets": regions}}
+    if include_balance and not thermal:
+        from .force_balance import force_balance
+
+        evidence["force_balance"] = (
+            force_balance(deck, datasets) if force_unit == "N"
+            else {"status": "unknown", "reason": "Expected force units in N"}
+        )
+    return evidence
 
 
 def extract_computed_metrics(
@@ -985,6 +996,7 @@ def extract_computed_metrics(
     analysis_type: str | None = None,
     static_deck: str | None = None,
     run_package: Path | None = None,
+    _compare_static_balance: bool = False,
 ) -> dict[str, Any]:
     """Extract scalar extrema from a CalculiX FRD file.
 
@@ -1102,11 +1114,13 @@ def extract_computed_metrics(
     evidence = {}
     if (run_package and run_id and analysis_type in ("static", "thermal_structural")
             and software == "CalculiX"):
-        samples = _set_displacements(run_package, run_id, frd_path, text, datasets, analysis_type)
-        if samples:
-            key = "load_set_displacements" if analysis_type == "static" else "boundary_set_displacements"
-            evidence[key] = samples
-    if static_deck is not None or analysis_type == "static":
+        evidence = _verified_set_evidence(
+            run_package, run_id, frd_path, text, datasets, analysis_type,
+            include_balance=_compare_static_balance and static_deck is None,
+        )
+    if _compare_static_balance and analysis_type == "static" and static_deck is None:
+        evidence.setdefault("force_balance", {"status": "unknown", "reason": "Unverified static deck or FRD"})
+    elif static_deck is not None or analysis_type == "static":
         from .force_balance import force_balance
 
         balance = force_balance(static_deck or "", datasets)

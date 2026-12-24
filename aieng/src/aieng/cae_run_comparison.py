@@ -35,6 +35,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from .revalidation_status import REVALIDATION_STATUS_PATH
 from .simulation.frd_result_extractor import extract_computed_metrics
 
 __all__ = [
@@ -51,6 +52,29 @@ def _read_json(zf: zipfile.ZipFile, name: str) -> Any | None:
         return json.loads(zf.read(name).decode("utf-8"))
     except Exception:  # noqa: BLE001 - a missing/corrupt member is not fatal here
         return None
+
+
+def _revision(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _active_geometry(zf: zipfile.ZipFile) -> tuple[int | None, bool | None]:
+    if zf.namelist().count(REVALIDATION_STATUS_PATH) != 1:
+        return None, None
+    status = _read_json(zf, REVALIDATION_STATUS_PATH)
+    if not isinstance(status, dict):
+        return None, None
+    revision = _revision(status.get("current_geometry_revision"))
+    pending = status.get("requires_revalidation")
+    last = status.get("last_validated_geometry_revision")
+    stale = status.get("stale_since_geometry_revision")
+    if (revision is None or type(pending) is not bool
+            or status.get("geometry_modified", pending) is not pending
+            or (last is not None and (_revision(last) is None
+                                      or (last >= revision if pending else last != revision)))
+            or (stale is not None and (not pending or _revision(stale) != revision))):
+        return None, None
+    return revision, pending
 
 
 def _run_id_of(member: str) -> str | None:
@@ -124,9 +148,11 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
                     # `None` = no provenance recorded, which is NOT revision 0.
                     # A deck written before provenance existed cannot say what
                     # geometry it was built for, and saying "0" would invent it.
-                    record["geometry_revision"] = (
-                        int(revision) if isinstance(revision, int) else None
-                    )
+                    inp = f"{RUNS_PREFIX}{run_id}/solver_input.inp"
+                    # Older decks identify the run by its directory alone.
+                    if (data.get("run_id", run_id) == run_id and names.count(member) == 1
+                            and data.get("solver_input", inp) == inp):
+                        record["geometry_revision"] = _revision(revision)
                     bindings = data.get("setup_bindings")
                     # `None` = the deck did not record what it bound, which is
                     # not the same as "it bound nothing".
@@ -403,8 +429,9 @@ def compare_runs(
             the two runs share, plus an honest `unknown` row for any case only
             one of them has.
 
-    Returns a dict with `baseline`, `current`, `comparison`, `geometry_changed`
-    and `warnings`, or a refusal with a `code`.
+    `current` is the second selection, not approval of the active geometry.
+    Each side reports its relation to the active revision and, for verified
+    static evidence, force_balance (including applied_n in XYZ order).
     """
     package = Path(package_path)
     if not package.exists():
@@ -459,8 +486,22 @@ def compare_runs(
     with tempfile.TemporaryDirectory(prefix="aieng_compare_") as tmp:
         tmpdir = Path(tmp)
         with zipfile.ZipFile(package, "r") as zf:
+            active, pending = _active_geometry(zf)
+            if pending is None:
+                warnings.append("Active geometry or revalidation status is unknown or inconsistent.")
+            elif pending:
+                warnings.append(f"Active geometry revision {active} requires revalidation.")
             sides: dict[str, dict[str, Any]] = {}
             for role, run in (("baseline", baseline), ("current", current)):
+                revision = run["geometry_revision"]
+                if active is None or revision is None or revision > active:
+                    run["geometry_relation"] = "unknown"
+                    warnings.append(f"{run['run_id']}: relation to active geometry is unknown.")
+                elif revision < active:
+                    run["geometry_relation"] = "older"
+                    warnings.append(f"{run['run_id']}: revision {revision} predates active revision {active}.")
+                else:
+                    run["geometry_relation"] = "same_revision"
                 staged = _stage_frd(zf, run["frd_member"], tmpdir)
                 metrics = extract_computed_metrics(
                     staged,
@@ -470,14 +511,32 @@ def compare_runs(
                     # not as "mm" and "MPa" of a normalised eigenvector.
                     analysis_type=run.get("analysis_type"),
                     run_package=package,
+                    _compare_static_balance=(
+                        run["analysis_type"] == "static"
+                        and run["frd_member"] == f"{RUNS_PREFIX}{run['run_id']}/outputs/result.frd"
+                    ),
                 )
                 for warning in metrics.get("warnings") or []:
                     warnings.append(f"{run['run_id']}: {warning}")
                 sides[role] = _metrics_by_load_case(metrics)
-                if "load_set_displacements" in metrics and (
-                    not load_case_id or load_case_id in sides[role]
-                ):
+                if load_case_id and load_case_id not in sides[role]:
+                    continue
+                if "load_set_displacements" in metrics:
                     run["load_set_displacements"] = metrics["load_set_displacements"]
+                if run["analysis_type"] == "static":
+                    balance = metrics["force_balance"]
+                    run["force_balance"] = balance
+                    if balance["status"] != "balanced":
+                        warnings.append(f"{run['run_id']}: Static force balance: {balance['status']}. "
+                                        "Withhold acceptance.")
+
+    before_force = baseline.get("force_balance", {}).get("applied_n")
+    after_force = current.get("force_balance", {}).get("applied_n")
+    if before_force is not None and after_force is not None:
+        if before_force == after_force:
+            warnings.append("Equal resultant forces do not establish equivalent setups or load distributions.")
+        else:
+            warnings.append("The applied resultant force vectors differ between runs.")
 
     for role, run in (("baseline", baseline), ("current", current)):
         if run["solver_executed"] is False:
@@ -550,6 +609,8 @@ def compare_runs(
         "baseline": _side(baseline, explicit=bool(baseline_run)),
         "current": _side(current, explicit=bool(current_run)),
         "geometry_changed": geometry_changed,
+        "active_geometry_revision": active,
+        "requires_revalidation": pending,
         # A different question from `geometry_changed`: did both runs restrain
         # and load the same number of faces? `true` means the deltas may be
         # comparing different restraints. Face IDS are deliberately not
@@ -565,6 +626,8 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
         "run_id": run["run_id"],
         "selected": "explicit" if explicit else "default",
         "geometry_revision": run["geometry_revision"],
+        "geometry_relation": run["geometry_relation"],
+        **({"force_balance": run["force_balance"]} if "force_balance" in run else {}),
         "solver_executed": run["solver_executed"],
         "analysis_type": run["analysis_type"],
         "solver": run["solver"],
