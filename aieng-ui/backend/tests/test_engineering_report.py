@@ -12,7 +12,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.engineering_report import generate_engineering_report
+from app.engineering_report import _run_comparison_html, generate_engineering_report
 from app.main import create_app, default_project, project_dir, save_project
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
@@ -228,9 +228,50 @@ def test_report_carries_the_before_after_comparison(tmp_path: Path) -> None:
     html = response.text
     assert "Design Change (Before / After)" in html
     assert "geometry revision 0" in html and "geometry revision 1" in html
+    assert "Active geometry revision: unknown. Revalidation: unknown." in html
+    assert "geometry revision 1, relation to active revision unknown" in html
+    assert "Static applied resultant (X, Y, Z): unknown. Force balance: unknown." in html
     assert "-87.5%" in html, "the displacement change should be reported as a percentage"
     assert "simulation/runs/run_001/outputs/result.frd" in html
     assert "simulation/runs/run_002/outputs/result.frd" in html
+
+
+def test_comparison_pairs_each_resultant_with_its_run_and_revision() -> None:
+    html = _run_comparison_html({
+        "status": "ok", "active_geometry_revision": 1, "requires_revalidation": True,
+        "geometry_changed": True,
+        "baseline": {
+            "run_id": "run_001", "geometry_revision": 0, "geometry_relation": "older",
+            "analysis_type": "static",
+            "force_balance": {"status": "balanced", "applied_n": [100, 0, 0]},
+        },
+        "current": {
+            "run_id": "run_002", "geometry_revision": 1, "geometry_relation": "same_revision",
+            "analysis_type": "static",
+            "force_balance": {"status": "unbalanced", "applied_n": [0, -200, 3.5]},
+        },
+        "comparison": [{"metric": "stress", "before": 140, "after": 34}],
+    })
+    assert "Active geometry revision: 1. Revalidation: required." in html
+    assert (
+        "Before:</strong> run_001 (geometry revision 0, older than active). "
+        "Static applied resultant (X, Y, Z): (100, 0, 0) N. Force balance: balanced."
+    ) in html
+    assert (
+        "After:</strong> run_002 (geometry revision 1, active revision). "
+        "Static applied resultant (X, Y, Z): (0, -200, 3.5) N. Force balance: unbalanced."
+    ) in html
+    assert "Equal resultants do not establish equivalent setups" in html
+    assert html.index("unbalanced") < html.index("<td>stress</td>")
+
+
+def test_nonstatic_comparison_omits_static_evidence() -> None:
+    html = _run_comparison_html({
+        "status": "ok", "active_geometry_revision": 0, "requires_revalidation": False,
+        "baseline": {"analysis_type": "buckling"}, "current": {"analysis_type": "buckling"},
+    })
+    assert "Active geometry revision: 0. Revalidation: not required." in html
+    assert "resultant" not in html and "balance" not in html
 
 
 def test_report_identifies_default_pair_and_limits_key_results_to_extraction(tmp_path: Path) -> None:
