@@ -397,6 +397,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_subpart"),
         description=(
+            "Use aieng.inspect_package with face_query for stored dimensions. "
+            "For repeated edits check the resulting geometry inside the build with require(condition, message). "
+            "Use this tool for ambiguous evidence and final STEP readback. "
             "Read-only: execute a build123d fragment in an isolated subprocess (no package "
             "write, no project mutation). Returns stdout up to 12,000 characters, with "
             "stdout_truncated and stdout_chars (full length) when truncated. If execution "

@@ -101,6 +101,8 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     monkeypatch.setattr(ms, "_BACKEND_URL", "")
     server = _build_mcp_server()
     tools = _tool_dict(server)
+    for name in ("aieng_convert", "cad_validate_subpart"):
+        assert "face_query" in tools[name].description
     assert "cad.validate_subpart" in tools["cad_export_step"].description
     assert "imported STEP" in tools["cad_execute_build123d"].parameters["properties"]["mode"]["description"]
 
@@ -131,6 +133,9 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     edited = call("cad_execute_build123d", **project, mode="append", thumbnail=False,
                   code="result = previous_result - Pos(10, 0, 0) * Cylinder(3, 12)")
     assert edited["status"] == "ok", edited
+    inspection = call("aieng_inspect_package", **project, face_query={"surface_type": "cylinder"})
+    assert sorted((round(f["axis_point"][0], 3), round(f["radius"], 3))
+                  for f in inspection["faces"]) == [(-10, 2), (10, 3)]
     exported = call("cad_export_step", **project, output_path="edited.step")
     package = Path(converted["out_path"])
     before = package.read_bytes()
