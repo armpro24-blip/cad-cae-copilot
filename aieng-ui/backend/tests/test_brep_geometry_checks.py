@@ -427,6 +427,101 @@ def test_imported_part_reference_recovery(tmp_path: Path, monkeypatch, gap) -> N
     assert package.read_bytes() == before
 
 
+@pytest.fixture
+def imported_boxes(tmp_path, monkeypatch):
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+    from app import cad_generation as cad, project_io
+
+    def create(gap=0):
+        step = _two_boxes_step(tmp_path, gap)
+        package = import_step_package(step, tmp_path / "boxes.aieng")
+        extract_topology_package(package, backend="occ")
+        monkeypatch.setattr(project_io, "get_project", lambda *_: {"aieng_file": package.name})
+        monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: package)
+        return package, step, brief
+
+    brief = {}
+    monkeypatch.setattr(cad, "load_cad_brief", lambda *_: brief)
+    return create
+
+
+@pytest.mark.parametrize("gap,limit,status", [
+    (0, 1, "no_interference"), (-2, 1, "collision"), (0, 0, "incomplete"),
+])
+def test_direct_step_inspection(imported_boxes, gap, limit, status):
+    from app import cad_generation as cad
+
+    package, _, _ = imported_boxes(gap)
+    before = package.read_bytes()
+    result = cad.diagnose(None, "boxes", {"max_brep_interference_pairs": limit})
+    assert result["snapshot"]["interference"]["status"] == status
+    assert "fidelity_crude" not in result["triggers"]
+    assert "whole solids" in result["honesty"]
+    assert package.read_bytes() == before
+    if status == "collision":
+        assert any("assembly positions" in a["fix"] for a in result["repair_actions"])
+    if status != "no_interference":
+        assert result["verdict"] == "needs_repair"
+        assert result["blocking_issues"]
+        return
+
+    assert result["verdict"] == "ready", result
+    assert not result["repair_actions"]
+    assert "checks performed" in result["contract"]
+    for detail in ("compact", "full"):
+        review = cad.design_review(None, "boxes", {"response_detail": detail})
+        assert not review["fidelity"]["findings"]
+        assert not review["actions"]
+        assert "edit" not in review["recommendation"] + review["message"]
+    assert package.read_bytes() == before
+
+
+def test_direct_step_brief_blockers(imported_boxes):
+    from app import cad_generation as cad
+
+    _, _, brief = imported_boxes()
+    brief["validation_targets"] = [
+        dict(kind=kind, part_a="missing", part_b="body_002")
+        for kind in ("coaxial_within", "faces_flush_within")
+    ]
+    unresolved = cad.diagnose(None, "boxes")
+    assert unresolved["verdict"] == "needs_repair"
+    assert unresolved["snapshot"]["brief_targets"]["unknown"] == 2
+    assert len(unresolved["blocking_issues"]) == 2
+    brief["validation_targets"] = [dict(kind="part_count", count=3)]
+    failed = cad.diagnose(None, "boxes")
+    assert "brief_targets_failing" in failed["triggers"]
+    assert failed["verdict"] == "needs_repair"
+    assert any("imported revision" in a["fix"] for a in failed["repair_actions"])
+
+
+def test_direct_step_audit_blocker(imported_boxes, monkeypatch):
+    from app import cad_generation as cad
+
+    imported_boxes()
+    monkeypatch.setattr(cad, "critique", lambda *_: {"status": "ok", "verdict": "fails_audit"})
+    result = cad.diagnose(None, "boxes")
+    assert result["verdict"] == "needs_repair"
+    assert any("manufacturability" in issue for issue in result["blocking_issues"])
+
+
+@pytest.mark.parametrize("member", [None, "geometry/reference.png", "geometry/generated.step"])
+def test_modeling_fidelity_still_required(imported_boxes, member):
+    import zipfile
+    from app import cad_generation as cad
+
+    package, step, _ = imported_boxes()
+    if member:
+        with zipfile.ZipFile(package, "a") as archive:
+            archive.write(step, member)
+    payload = {} if member else {"request_is_real_target": True}
+    protected = cad.diagnose(None, "boxes", payload)
+    assert "fidelity_crude" in protected["triggers"]
+    assert protected["verdict"] == "needs_repair"
+    assert cad.design_review(None, "boxes", payload)["fidelity"]["findings"]
+
+
 def test_direct_step_assembly_and_generated_precedence(tmp_path: Path, monkeypatch) -> None:
     import zipfile
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
