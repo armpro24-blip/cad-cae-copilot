@@ -239,6 +239,54 @@ def _write_context_package(pkg: Path) -> None:
         zf.writestr("results/computed_metrics.json", json.dumps(metrics))
 
 
+def test_cad_acceptance_discovery_is_project_local_and_read_only(tmp_path, monkeypatch):
+    from app import cad_generation, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "acceptance", "part.aieng")
+    assert package is not None
+    _write_context_package(package)
+    sidecar = package.parent / "cad_brief.json"
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Discovery must not check geometry")
+
+    monkeypatch.setattr(cad_generation, "validate_targets", forbidden)
+
+    def inspect():
+        before = {p: p.read_bytes() for p in package.parent.rglob("*") if p.is_file()}
+        context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+        assert before == {p: p.read_bytes() for p in package.parent.rglob("*") if p.is_file()}
+        assert "private-" not in json.dumps(context)
+        assert context["claim_advancement"] == "none"
+        assert context["design_targets"]["count"] == 1
+        assert context["agent_brief"]["target_status_summary"]["target_count"] == 1
+        return context["agent_brief"]["cad_acceptance"]
+
+    absent = inspect()
+    assert absent["status"] == "absent" and absent["count"] == 0
+    assert "not approval" in absent["guidance"]
+    args = {"project_id": pid, "request": "private-request"}
+    assert runtime.invoke_tool("cad.author_brief", args)["status"] == "ok"
+    assert inspect() == dict(absent, status="empty")
+
+    args.update(parts=[{"name": "private-part", "size_mm": [10, 20, 30]}], overall_size_mm=[10, 20, 30])
+    assert runtime.invoke_tool("cad.author_brief", args)["status"] == "ok"
+    saved = inspect()
+    assert saved["scope"] == "project_local" and saved["status"] == "unverified"
+    assert saved["count"] == 4
+    assert all(term in saved["guidance"] for term in ("cad_get_brief", "cad_validate_targets", "only project_id"))
+
+    brief = json.loads(sidecar.read_text(encoding="utf-8"))
+    brief["warnings"] = ["dropped invalid validation_target: private-warning"]
+    for data in (json.dumps(brief), '{"validation_targets":[{"kind":"private-invalid"}]}', "{"):
+        sidecar.write_text(data, encoding="utf-8")
+        blocked = inspect()
+        assert blocked["status"] == "invalid" and "count" not in blocked
+        assert "Do not rely" in blocked["guidance"] and "Confirm the original" in blocked["guidance"]
+
+
 def test_agent_context_recovery_is_project_local_and_read_only(recovery_project) -> None:
     from app import snapshots
     from app.agent_context import build_agent_context
