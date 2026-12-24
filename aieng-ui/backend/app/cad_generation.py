@@ -10149,6 +10149,17 @@ def _parameter_scope_risk(
     pkg_path: Path, edited_feature: dict[str, Any], cad_parameter_name: str,
 ) -> dict[str, Any] | None:
     feature_type = str(edited_feature.get("type") or "")
+    return _parameter_scope_risk_details(
+        feature_type, edited_feature.get("name"), cad_parameter_name,
+        shared_in_source=feature_type not in ("global_params", "model_params")
+        and _constant_is_shared_in_source(pkg_path, cad_parameter_name),
+    )
+
+
+def _parameter_scope_risk_details(
+    feature_type: str, feature_name: str | None, cad_parameter_name: str, *, shared_in_source: bool,
+) -> dict[str, Any] | None:
+    """Describe the edit gate using either a single edit check or the listing's batch analysis."""
     scope_risk: dict[str, Any] | None = None
     if feature_type == "global_params":
         scope_risk = {
@@ -10162,7 +10173,7 @@ def _parameter_scope_risk(
             "reason": "parameter could not be bound to one named part",
             "confirmation_field": "confirmScopeRisk",
         }
-    elif _constant_is_shared_in_source(pkg_path, cad_parameter_name):
+    elif shared_in_source:
         # The two checks above read the STORED feature graph, which can predate
         # the binder that wrote it. Measured on a bracket built before the
         # constantâ†’part fix of 2026-08-11: PLATE_THICKNESS dimensions the plate
@@ -10175,7 +10186,7 @@ def _parameter_scope_risk(
             "scope": "global",
             "reason": (
                 f"{cad_parameter_name} is used by more than one named part in the current "
-                f"source, despite being listed under '{edited_feature.get('name') or feature_type}'"
+                f"source, despite being listed under '{feature_name or feature_type}'"
             ),
             "confirmation_field": "confirmScopeRisk",
             "detected_from": "source_usage",

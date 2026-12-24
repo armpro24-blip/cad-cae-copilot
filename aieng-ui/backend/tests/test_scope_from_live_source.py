@@ -118,6 +118,56 @@ def _package(tmp_path: Path, source: str | None) -> Path:
     return pkg
 
 
+def test_listing_discloses_the_edit_gate_before_confirmation(tmp_path: Path) -> None:
+    import json
+
+    from app import runtime
+    from app.main import Settings, create_app, default_project, save_project
+    from app.project_io import project_dir
+
+    settings = Settings(
+        platform_root=tmp_path / "platform", workspace_root=tmp_path / "workspace",
+        data_root=tmp_path / "data", aieng_root=tmp_path / "aieng",
+        sample_step=tmp_path / "sample.step",
+    )
+    create_app(settings)
+    project = default_project("scope-discovery")
+    project["aieng_file"] = "scope.aieng"
+    pid = save_project(settings, project)["id"]
+    package = project_dir(settings, pid) / project["aieng_file"]
+    graph = {"features": [
+        *_STALE_GRAPH["features"],
+        {"id": "global", "type": "global_params",
+         "parameters": {"FILLET_RADIUS": {"current_value": 2.0}}},
+        {"id": "model", "type": "model_params",
+         "parameters": {"DRILL_DIAMETER": {"current_value": 4.0}}},
+    ]}
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("graph/feature_graph.json", json.dumps(graph))
+        zf.writestr("geometry/source.py", _SOURCE + "\nFILLET_RADIUS = 2.0\nDRILL_DIAMETER = 4.0\n")
+    before = package.read_bytes()
+    listed = runtime.invoke_tool("cad.list_editable_parameters", {"project_id": pid})
+    assert listed["status"] == "ok", listed
+    entries = _by_constant(listed["parameters"])
+    assert entries["RIB_THICKNESS"]["scope_risk"] is None
+    assert entries["PLATE_THICKNESS"]["scope_risk"]["detected_from"] == "source_usage"
+    assert "explicit" in listed["message"] and "confirmScopeRisk" in listed["message"]
+    for name, scope in (("FILLET_RADIUS", "global"), ("DRILL_DIAMETER", "unscoped"),
+                        ("PLATE_THICKNESS", "global")):
+        entry = entries[name]
+        assert "confirmScopeRisk" not in entry
+        risk = entry["scope_risk"]
+        assert risk["scope"] == entry["scope"] == scope
+        assert risk["confirmation_field"] == "confirmScopeRisk"
+        rejected = runtime.invoke_tool("cad.edit_parameter", {
+            "project_id": pid, "featureId": entry["featureId"],
+            "parameterName": entry["parameterName"], "newValue": 7.0,
+        })
+        assert rejected["code"] == "scope_risk_confirmation_required", rejected
+        assert rejected["scope_risk"] == risk
+        assert package.read_bytes() == before
+
+
 def test_the_edit_gate_sees_the_shared_constant(tmp_path: Path) -> None:
     pkg = _package(tmp_path, _SOURCE)
     assert _constant_is_shared_in_source(pkg, "PLATE_THICKNESS") is True
