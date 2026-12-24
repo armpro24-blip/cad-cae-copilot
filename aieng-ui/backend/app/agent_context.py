@@ -340,20 +340,28 @@ def _brep_graph_block(
     try:
         from . import brep_graph
 
-        graph = _read_package_member(package_path, brep_graph.BREP_GRAPH_MEMBER, package_reader=package_reader)
-        index = _read_package_member(package_path, brep_graph.ENTITY_INDEX_MEMBER, package_reader=package_reader)
-        digest = brep_graph.load_or_build_digest(package_path, max_items=16)
-        faces = ((graph or {}).get("entities") or {}).get("faces") or []
-        edges = ((graph or {}).get("entities") or {}).get("edges") or []
-        groups = (graph or {}).get("selection_groups") or []
+        # Derived members may predate the current topology. Build all three together.
+        topology = _read_package_member(package_path, "geometry/topology_map.json", package_reader=package_reader)
+        if isinstance(topology, dict) and isinstance(topology.get("entities"), list):
+            features = _read_package_member(package_path, "graph/feature_graph.json", package_reader=package_reader)
+            built = brep_graph.build_brep_graph_from_topology(topology, feature_graph=features, digest_limit=16)
+            graph, index, digest = built["brep_graph"], built["entity_index"], built["digest"]
+        else:
+            graph = _read_package_member(package_path, brep_graph.BREP_GRAPH_MEMBER, package_reader=package_reader)
+            if not graph:
+                return {"present": False}
+            index = _read_package_member(package_path, brep_graph.ENTITY_INDEX_MEMBER, package_reader=package_reader)
+            index = index if isinstance(index, dict) else {}
+            digest = brep_graph.build_brep_digest(graph, index, max_items=16)
+        entities = graph["entities"]
         return {
-            "present": bool(graph),
-            "face_count": len(faces),
-            "edge_count": len(edges),
-            "selection_group_count": len(groups),
-            "pointer_syntax": (graph or {}).get("pointer_syntax") or {"face": "@face:<face_id>", "edge": "@edge:<edge_id>"},
+            "present": True,
+            "face_count": len(entities["faces"]),
+            "edge_count": len(entities["edges"]),
+            "selection_group_count": len(graph.get("selection_groups") or []),
+            "pointer_syntax": graph.get("pointer_syntax") or {"face": "@face:<face_id>", "edge": "@edge:<edge_id>"},
             "digest": digest,
-            "entity_index_sample": dict(list((index or {}).items())[:12]) if isinstance(index, dict) else {},
+            "entity_index_sample": dict(list(index.items())[:12]),
         }
     except Exception as exc:
         return {"present": False, "error": f"{type(exc).__name__}: {exc}"}

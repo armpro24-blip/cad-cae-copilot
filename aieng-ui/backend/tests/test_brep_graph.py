@@ -194,6 +194,56 @@ def test_build_brep_graph_from_topology_has_pointers_and_roles() -> None:
     assert "Pointer syntax" in digest
 
 
+def test_digest_shows_recorded_cylinder_lines_only() -> None:
+    topology = _sample_topology()
+    plane, tilted, vertical = topology["entities"][-3:]
+    plane.update(axis_point=[1, 2, 3], axis=[0, 0, 1])
+    tilted.update(radius=3.2345, axis_point=[-12.3456, 0, 7], axis=[0.707107, -0.707107, 0])
+    vertical.update(axis_point=[0, 0, 0], axis=[0, 0, 1])
+
+    digest = build_brep_graph_from_topology(topology)["digest"]
+    lines = [line for line in digest.splitlines() if "axis_point=" in line]
+    assert len(lines) == 2
+    assert "@face:face_004" in lines[0]
+    assert "radius=3.2345mm" in lines[0]
+    assert "axis_point=[-12.3456,0,7]mm axis=[0.707107,-0.707107,0]" in lines[0]
+    assert "@face:face_005" in lines[1]
+    assert "axis_point=[0,0,0]mm axis=[0,0,1]" in lines[1]
+
+
+def test_digest_balances_ranked_planes_and_inward_cylinders_within_limit() -> None:
+    plane = dict(_sample_topology()["entities"][1], area=5000)
+    bore = dict(_sample_topology()["entities"][-1], axis=[0, 0, 1], cylinder_facing="inward")
+    for area in (100, 10000):
+        topology = {"entities": [
+            *(dict(plane, id=f"p{i}", area=5000 - i) for i in range(4)),
+            *(dict(bore, id=f"b{i}", area=area - i, axis_point=[i, 0, 0]) for i in range(4)),
+        ]}
+        digest = build_brep_graph_from_topology(topology, digest_limit=4)["digest"]
+        rows = digest.split("Important faces:\n")[1].split("\n\n")[0].splitlines()
+        assert len(rows) == 4
+        assert {row.split()[1] for row in rows} == {"@face:p0", "@face:p1", "@face:b0", "@face:b1"}
+        assert sum("axis_point=" in row for row in rows) == 2
+        assert "Entities: 8 faces" in digest
+
+
+def test_digest_omits_missing_or_invalid_cylinder_lines() -> None:
+    topology = _sample_topology()
+    cylinder = topology["entities"][-1]
+    for point, axis in [
+        (None, [0, 0, 1]),
+        ([1, 2, 3], None),
+        ([1, 2], [0, 0, 1]),
+        ([1, 2, 3], [0, 0, 0]),
+        ([1, float("nan"), 3], [0, 0, 1]),
+        ([1, 2, 3], [0, "bad", 1]),
+    ]:
+        cylinder.update(axis_point=point, axis=axis)
+        digest = build_brep_graph_from_topology(topology)["digest"]
+        assert "axis_point=" not in digest and "axis=" not in digest
+        assert "radius=3.2mm" in digest
+
+
 def test_brep_graph_preserves_standard_part_face_context() -> None:
     result = build_brep_graph_from_topology(
         _standard_part_topology(),
