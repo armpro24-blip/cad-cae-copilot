@@ -110,14 +110,14 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 <img src="docs/assets/images/drawing.webp" width="100%" alt="自动生成的 A3 支架工程图，含三视图、轴测图、尺寸、四个直径 11 mm 通孔的标注和标题栏。图上注明有一个斜面未标尺寸，制造前需要检查。"/>
 
-工程图直接来自模型，模型改了会重新出图，没能标注的尺寸也会写在图上。每个工程都保留：
+工程图直接来自模型，模型改了会重新出图，没能标注的尺寸也会写在图上。根据工作流的不同，工程里可以包含：
 
 - 生成的 build123d 源码，尺寸有名称，可以直接修改，
 - STEP/STL/GLB 导出，以及 PDF 和 DXF 工程图，
 - 网格、求解输入、原始结果和[工程报告（英文）](demo/report.html)，
 - 拓扑映射和稳定的 `@face:*` 指针，大多数修改之后，载荷仍作用在原来的面上。
 
-模型、设置和结果都在一个 `.aieng` 文件里。另一位工程师或 AI 助手可以检查、修改、重新计算，不必只相信一张静态渲染图。发送和检查的方法见[交接指南](docs/aieng-package-handoff.md)。
+可以从[搬运叉的一页决策（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)打开可编辑工程，复核三次求解记录。轻量多载荷交接包只带几何和检查条件，不含求解结果。详见[交接指南](docs/aieng-package-handoff.md)。
 
 ## 结果能信到什么程度
 

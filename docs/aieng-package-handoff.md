@@ -1,21 +1,41 @@
-# .aieng Package Handoff Runbook
+# Hand off an .aieng project
 
-Status: lightweight handoff path for issue #437. This runbook explains how to
-send an AIENG project to another engineer or MCP-capable agent while preserving
-the evidence context that makes the package reviewable.
+**Need to inspect a previous solve?** Send a project that contains the runs and
+a short decision note. The [transfer fork example](../scripts/bench/agent_ab/transfer_fork/DECISION.md)
+links the editable project and identifies the governing tip across three runs.
+Follow the full-project steps below.
 
-## Purpose
+**Need to repeat a check on another machine?** A lightweight multi-load
+export carries the STEP geometry and check conditions. The trial history
+stays on the original machine. A standard run count of zero can coexist
+with a local saved trial.
 
-An `.aieng` package is the portable engineering evidence layer for AIENG. It is
-not a CAD kernel, solver, PLM database, or certification stamp. It carries the
-artifacts another reviewer needs to understand what exists, what is missing,
-what is stale, what was approved, and which engineering claims remain
-unsupported.
+## Repeat a saved multi-load check
 
-Use this handoff whenever a project moves from one person, agent, or machine to
-another.
+1. **Sender:** Ask your agent to preview the saved check and export a copy.
+   The agent calls `cae_preview_recipe` with the project ID and
+   `solver_budget=1`, omitting the draft. The preview uses zero solves.
+   If present, `previous_trial` reports unverified local history. Review
+   the current bindings and STEP metadata before approving `cae_export_recipe`.
+2. **Send the exported copy unchanged.** Alongside it, give the recipient
+   the STEP SHA-256 from the preview, the changed dimensions, material,
+   restraints, simultaneous forces, mesh target and each measured value
+   against its limit. Include any unresolved warnings. Adding a report
+   inside the lightweight archive prevents the strict import check.
+3. **Receiver:** Open the copy in a fresh project. Ask your agent:
 
-## Send
+   > Preview the imported check without solving. Compare the STEP fingerprint,
+   > dimensions, material, support, load faces, forces and limits with my note.
+   > Stop if anything differs or is missing.
+
+   The agent uses `cae_preview_recipe` with `imported=true` and
+   `solver_budget=1`. This read-only preview grants no approval.
+4. **To reproduce the decision**, preview the reviewed conditions as an
+   explicit local draft. Authorize one trial if the bindings match.
+   Check the applied loads and reactions, then compare each face separately.
+   A repeated value on one mesh does not establish convergence.
+
+## Send a full project
 
 1. Open the project in the Workbench. Read the three verdicts in the status bar
    ("Did it solve?", "Can it be trusted?", "Does it pass?") and open the Checks
@@ -30,7 +50,7 @@ another.
 5. Add a short note that package evidence is advisory until a reviewer confirms
    the relevant artifacts.
 
-## Receive
+## Receive a full project
 
 1. Open the `.aieng` package in the Workbench or connect an MCP-capable agent to
    the backend.
