@@ -115,7 +115,9 @@ The drawing comes from the model and is redrawn when the model changes. It also 
 - the mesh, solver input, raw results and an [engineering report](demo/report.html),
 - topology maps and stable `@face:*` pointers, so a load stays on its face after most edits.
 
-[Review a transfer fork](scripts/bench/agent_ab/transfer_fork/DECISION.md) with its editable project, three archived runs and a one-page decision. A lightweight multi-load export carries geometry and check conditions only. See [what to send and how to verify it](docs/aieng-package-handoff.md).
+A full `.aieng` project can serve as a portable engineering evidence passport. Open the [transfer fork decision](scripts/bench/agent_ab/transfer_fork/DECISION.md) to check three archived runs against the editable model instead of trusting a static render.
+
+A lightweight multi-load export carries geometry and check conditions only. See [what to send and how to verify it](docs/aieng-package-handoff.md).
 
 ## How far to trust a result
 

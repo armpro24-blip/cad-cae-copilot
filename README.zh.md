@@ -117,7 +117,9 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 - 网格、求解输入、原始结果和[工程报告（英文）](demo/report.html)，
 - 拓扑映射和稳定的 `@face:*` 指针，大多数修改之后，载荷仍作用在原来的面上。
 
-可以从[搬运叉的一页决策（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)打开可编辑工程，复核三次求解记录。轻量多载荷交接包只带几何和检查条件，不含求解结果。详见[交接指南](docs/aieng-package-handoff.md)。
+除了看静态渲染图，你还可以从[搬运叉的一页决策（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)打开可编辑的 `.aieng` 工程，复核三次求解记录。
+
+轻量多载荷交接包只带几何和检查条件，不含求解结果。详见[交接指南](docs/aieng-package-handoff.md)。
 
 ## 结果能信到什么程度
 
