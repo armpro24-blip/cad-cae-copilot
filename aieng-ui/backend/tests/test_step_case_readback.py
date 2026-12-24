@@ -19,6 +19,12 @@ def screen(tmp_path, monkeypatch):
         zf.writestr("manifest.json", "{}")
         zf.writestr("geometry/source.step", "source")
         zf.writestr("geometry/normalized.step", "normalized")
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            {"type": "face", "id": "face_001", "surface_type": "plane", "area": 3,
+             "normal": [1, 0, 0], "bounding_box": [10, -1, -1, 10, 1, 1]},
+            {"type": "face", "id": "face_002", "surface_type": "plane", "area": 1,
+             "normal": [-1, 0, 0], "bounding_box": [0, -1, -1, 0, 1, 1]},
+        ]}))
 
     def invoke(tool, payload):
         if tool == "cae.setup_static":
@@ -35,6 +41,7 @@ def screen(tmp_path, monkeypatch):
                         "*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n*CLOAD\n" + forces + "*END STEP\n")
             zf.writestr(frd, _static_frd(stress, disp))
             zf.writestr(prefix + "deck_provenance.json", json.dumps({
+                "setup_bindings": {"load_001": ["face_001"]}, "setup_nsets": {"LOAD_001": ["load_001"]},
                 "solver_input": deck, "run_id": run, "geometry_revision": 0}))
             zf.writestr(prefix + "solver_run.json", json.dumps({
                 "run_id": run, "state": "completed", "solved": True,
@@ -176,6 +183,28 @@ def test_rehashed_deck_must_support_recorded_loads(screen, replacement):
     assert result["status"] == "incomplete"
     assert result["evaluated_cases"] == ["alias", "axial"]
     assert result["whole_part"]["missing_evidence"] == ["combined"]
+
+
+def test_split_and_simultaneous_forces_must_match_each_node(screen):
+    _, _, members, record = screen
+    row = record["cases"]["combined"]
+    x, y = row["simultaneous_loads"]
+    x["at"] = ["right", "@face:face_002"]
+    y["at"] = "+X"
+    prefix = "simulation/runs/run_002/"
+    deck, prov = prefix + "solver_input.inp", prefix + "deck_provenance.json"
+    bindings = json.loads(members[prov])
+    bindings["setup_bindings"]["load_002"] = ["face_002"]
+    bindings["setup_nsets"]["LOAD_002"] = ["load_002"]
+    members[prov] = json.dumps(bindings).encode()
+    members[deck] = members[deck].replace(b"*BOUNDARY", b"*NSET,NSET=LOAD_002\n1\n*BOUNDARY").replace(
+        b"2,1,10", b"LOAD_001,1,7.5\nLOAD_002,1,2.5")
+    for path in (deck, prov):
+        row["evidence_sha256"][path] = hashlib.sha256(members[path]).hexdigest()
+    assert _read(screen)["status"] == "ok"
+    members[deck] = members[deck].replace(b"7.5", b"2.5").replace(b"LOAD_002,1,2.5", b"LOAD_002,1,7.5")
+    row["evidence_sha256"][deck] = hashlib.sha256(members[deck]).hexdigest()
+    assert _read(screen)["evaluated_cases"] == ["alias", "axial"]
 
 
 def test_large_opposing_forces_cannot_hide_a_mismatch(screen):
