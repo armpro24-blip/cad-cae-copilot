@@ -724,6 +724,35 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         assert equilibrium["reaction_n"] == [0, 0, 90]
         assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
     assert log.read_bytes() == original
+    if budgeted:
+        first, save, final = map(json.loads, original.splitlines())
+        blocked = dict(result, action="replay", status="blocked", message="private", intervention="private",
+                       mesh_accuracy={"jacobian": {"inverted_element_count": 1}}, warnings=["private"],
+                       evidence=dict(solver_calls=0, budget=result["budget"], reaction_n=None, deck_verified=False))
+
+        def attempts(*events):
+            log.write_text("".join(json.dumps(row) + "\n" for row in (first, save, *events, final)))
+            return compare()
+
+        for count in (1, 2):
+            recovered = attempts(*([blocked] * count))
+            assert recovered["baseline"] == pair["baseline"] and recovered["current"] == pair["current"]
+            assert recovered["solver_calls"] == 0 and "private" not in json.dumps(recovered)
+            assert f"blocked before solver launch: {count}." in recovered["decision_markdown"]
+        for mutation in (
+            dict(action="trial"), dict(status="completed"), dict(token="wrong"), dict(intervention="other"),
+            dict(step_sha256=first["step_sha256"]), dict(draft=first["draft"] | {"mesh_size_mm": 4}),
+            dict(bindings={}), dict(revalidation={}), dict(replay_thickness_mm=10),
+            dict(tools=dict(result["tools"], gmsh="other")), dict(solver_calls=False),
+            dict(budget=dict(result["budget"], consumed=True)), dict(checks=final["checks"]),
+            *(dict(evidence=dict(blocked["evidence"], **extra)) for extra in (
+                dict(solver_calls=1), dict(deck_verified=True), dict(run_id="a" * 32),
+                dict(failure_kind="solver_reported_error"), dict(reaction_n=[0, 0, 0]),
+                dict(loads={}), dict(nodal_balance={}), dict(budget=final["budget"]),
+            )),
+        ):
+            assert attempts(dict(blocked, **mutation), blocked)["code"] == "not_enough_runs", mutation
+        log.write_bytes(original)
     if budgeted or isinstance(fix, dict):
         snapshots = package.parent / "snapshots"
         snapshots.mkdir(exist_ok=True)

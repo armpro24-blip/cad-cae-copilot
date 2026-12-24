@@ -1235,7 +1235,7 @@ def _recorded_warnings(warnings: object) -> str:
     return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
 
 
-def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict) -> str:
+def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict, blocked: int) -> str:
     def run_summary(label: str, event: dict) -> str:
         element = event["mesh_accuracy"].get("element_type")
         if not isinstance(element, str) or not simulation_runner._element_corner_count(element):
@@ -1285,6 +1285,7 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
         "",
         run_summary("Baseline trial", trial),
         run_summary("Current replay", replay),
+        *([f"- Earlier replay attempts blocked before solver launch: {blocked}."] if blocked else []),
         "",
         f"Both revisions: {draft.material}, {draft.mesh_size_mm} mm mesh target. "
         f"Recorded E: {property_value('youngs_modulus_mpa', ' MPa')}, "
@@ -1324,16 +1325,51 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
     return "\n".join(lines)
 
 
+def _blocked_replay(event: dict, replay: dict) -> bool:
+    """Match the final replay's inputs, before its single launch and displacement readings."""
+    after = replay["budget"]
+    before = dict(after, consumed=after["consumed"] - 1, remaining=after["remaining"] + 1)
+    message = event["message"]
+    if not isinstance(message, str) or not message.strip():
+        return False
+    expected = dict(replay, status="blocked", intervention=message, message=message,
+                    checks=replay["checks"][:-len(replay["draft"]["loads"])],
+                    budget=before, solver_calls=0,
+                    evidence=dict(solver_calls=0, budget=before, reaction_n=None, deck_verified=False))
+    del expected["passed"]
+    # Pre-launch mesh diagnostics may differ. Never forward them or the failure text.
+    if "mesh_accuracy" in event:
+        if not isinstance(event["mesh_accuracy"], dict) or not isinstance(event["warnings"], list):
+            return False
+        expected.update(mesh_accuracy=event["mesh_accuracy"], warnings=event["warnings"])
+    else:
+        del expected["mesh_accuracy"], expected["warnings"]
+    return _digest(event) == _digest(expected)
+
+
 def compare_recipe_history(settings, package: Path, project_id: str) -> dict | None:
-    """Compare only an adjacent local trial/save/replay ending at this package."""
+    """Compare a contiguous local trial/save/replay sequence ending at this package."""
     try:
         if not PROJECT_ID.fullmatch(project_id):
             return None
         base = project_dir(settings, project_id)
         saved = _saved_multi_load(base, project_id)
-        trial, save, replay = (json.loads(line.decode(), object_pairs_hook=_unique)
-                               for line in _history_tail(base / "recipe_runs.jsonl"))
-        if (_digest(save) != _digest(_SAVE_EVENT) or trial["action"] != "trial" or replay["action"] != "replay"
+        lines = _history_tail(base / "recipe_runs.jsonl", count=None)
+        events = (json.loads(line.decode(), object_pairs_hook=_unique) for line in reversed(lines))
+        replay = next(events)
+        if replay["action"] != "replay" or replay["status"] != "completed":
+            return None
+        blocked = 0
+        while _digest(event := next(events)) != _digest(_SAVE_EVENT):
+            if not _blocked_replay(event, replay):
+                return None
+            blocked += 1
+        trial = next(events)
+        if blocked:
+            tools = _TrialTools.model_validate(replay["tools"]).model_dump()
+            if _digest(tools) != _digest(trial["tools"]):
+                return None
+        if (trial["action"] != "trial"
                 or trial["step_sha256"] == replay["step_sha256"] or trial.get("tools") != replay.get("tools")):
             return None
         for key in ("step_sha256", "token"):
@@ -1381,7 +1417,7 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
                     message="Untrusted recorded results only; original results not reverified. "
                             "Not current validation, approval or evidence of which dimensions caused changes.",
                     scope=_MULTI_SCOPE, baseline=side(trial), current=side(replay),
-                    baseline_geometry=geometry, decision_markdown=_decision_markdown(draft, trial, replay, geometry),
+                    baseline_geometry=geometry, decision_markdown=_decision_markdown(draft, trial, replay, geometry, blocked),
                     matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
                     face_mapping=current["revalidation"],
                     face_id_scope="Historical OCC IDs, not live project pointers.")
