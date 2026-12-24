@@ -1891,6 +1891,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             current_run=str(inp.get("currentRun") or inp.get("current_run") or "") or None,
             load_case_id=str(inp.get("loadCaseId") or inp.get("load_case_id") or "") or None,
         )
+        if (project_id and set(inp) == {"project_id"} and result.get("code") == "not_enough_runs"
+                and result.get("runs") == []):
+            from ..cae_recipe import compare_recipe_history
+
+            result = compare_recipe_history(active_settings, _Path(package_path), project_id) or result
         result.setdefault("project_id", project_id)
         return result
 
@@ -4102,7 +4107,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.compare_runs",
         _tool_cae_compare_runs,
         description=(
-            "Read-only before/after comparison of two solver runs in one .aieng package. "
+            "Read-only before/after comparison. With project_id alone and no package runs, "
+            "can compare untrusted multi-load recipe history (trial/save/replay), not current validation. "
+            "For standard solver runs in one .aieng package: "
             "Each side's metrics are re-derived from that run's own FRD (not from the "
             "shared computed_metrics.json, which holds only the latest extraction) and "
             "reported beside the geometry revision its deck was built for — so a "

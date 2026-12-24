@@ -466,7 +466,7 @@ def test_mass_requires_current_volume_units_and_density(fork, monkeypatch):
                                          (dict(normal="-X", point_mm=[0, 0, -4]), False)])
 def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatch, fix, budgeted):
     cq = pytest.importorskip("cadquery")
-    args, _, revision = fork
+    args, package, revision = fork
     if budgeted:
         pytest.importorskip("gmsh")
         monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
@@ -521,7 +521,46 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         assert not replay["passed"] and all(c["passed"] for c in replay["checks"][1:])
     else:
         assert replay["passed"]
+
+    def compare(**selectors):
+        return runtime.invoke_tool("cae.compare_runs", dict(project_id=args["project_id"], **selectors))
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+    log = package.parent / "recipe_runs.jsonl"
+    original = log.read_bytes()
+    pair = compare()
+    assert pair["status"] == "historical_unverified" and pair["solver_calls"] == 0, pair
+    assert pair["matched"]["draft"] == trial["draft"]
+    assert pair["baseline"]["step_sha256"] != pair["current"]["step_sha256"]
+    for key, event in (("baseline", trial), ("current", replay)):
+        assert pair[key]["step_sha256"] == event["step_sha256"]
+        assert pair[key]["checks"] == event["checks"]
+    assert log.read_bytes() == original
+    if isinstance(fix, dict):
+        for selector in (dict(package_path=str(package)), dict(baseline_run="run_001"),
+                         dict(currentRun="run_002"), dict(load_case_id="static")):
+            assert compare(**selector)["status"] == "error"
+        for edit in (
+            lambda rows: rows[0]["draft"]["loads"][0].update(force_n=10),
+            lambda rows: rows[0]["checks"][0].update(actual=0),
+            lambda rows: rows[0]["evidence"]["loads"].pop("load_002"),
+            lambda rows: rows[0].update(step_sha256=replay["step_sha256"]),
+            lambda rows: rows[2].update(token="wrong"),
+            lambda rows: rows[2]["evidence"]["loads"]["load_001"].update(sampled_max=True),
+            lambda rows: rows.append(dict(action="replay", status="blocked")),
+            lambda rows: rows.insert(2, dict(action="replay", status="blocked")),
+        ):
+            rows = list(map(json.loads, original.splitlines()))
+            edit(rows)
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            assert compare()["code"] == "not_enough_runs"
+        log.write_bytes(original)
+        stale = tmp_path / "same_shape.step"
+        stale.write_bytes((FORK / "fork.step").read_bytes() + b" ")
+        revision(stale)
+        assert compare()["code"] == "not_enough_runs"
     change(12, top=1)
+    assert compare()["code"] == "not_enough_runs"
     assert preview(**args)["status"] == "blocked"
     change(12, width=31)
     assert preview(**args)["status"] == "blocked"
