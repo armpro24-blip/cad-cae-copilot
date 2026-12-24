@@ -1,13 +1,13 @@
 """CAE simulation run summary generator for .aieng packages.
 
-This module generates LLM-readable summaries of recorded external solver runs
-from detected run metadata artifacts. It does NOT execute solvers, generate
-meshes, or validate physical correctness. All claims are honest: metadata-only.
+Summarize solver records and archived result members separately without
+executing solvers, reading numerical fields, or validating physical correctness.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import zipfile
@@ -19,6 +19,8 @@ from .schema_versions import CAE_SIMULATION_RUN_SUMMARY_SCHEMA
 SIMULATION_RUN_SUMMARY_PATH = "simulation/simulation_run_summary.json"
 SIMULATION_RUN_MARKDOWN_PATH = "simulation/simulation_run_summary.md"
 SIMULATION_DIR = "simulation/"
+ARCHIVE_REVIEW = "Review archived FRD results and solver records before deciding whether to rerun."
+_RUN_PREFIX = r"simulation/runs/([^/\\\x00-\x1f]+)/"
 
 
 def _read_json_from_zip(zf: zipfile.ZipFile, path: str) -> Any | None:
@@ -31,28 +33,32 @@ def _read_json_from_zip(zf: zipfile.ZipFile, path: str) -> Any | None:
         return None
 
 
-def _read_runs_from_package(zf: zipfile.ZipFile) -> list[dict[str, Any]]:
+def _run_record_warning(name: str, record: dict[str, Any]) -> str | None:
+    match = re.fullmatch(_RUN_PREFIX + r"solver_run\.json", name)
+    if not match or match[1] in (".", ".."):
+        return f"{name} has a noncanonical run path; skipped."
+    if "run_id" in record and record["run_id"] != match[1]:
+        return f"{name} has a run_id that conflicts with its directory; skipped."
+    return None
+
+
+def _read_runs_from_package(zf: zipfile.ZipFile) -> tuple[list[dict[str, Any]], list[str]]:
     """Read solver run metadata from simulation/runs/*/ and legacy paths."""
     runs: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
     warnings: list[str] = []
 
     # Structured runs: simulation/runs/<run_id>/solver_run.json
-    for name in zf.namelist():
+    for name in dict.fromkeys(zf.namelist()):
         if name.startswith("simulation/runs/") and name.endswith("/solver_run.json"):
-            parts = name.split("/")
-            if len(parts) >= 4:
-                run_id = parts[2]
-                if run_id in seen_ids:
-                    continue
-                seen_ids.add(run_id)
-                raw = _read_json_from_zip(zf, name)
-                if raw is None:
-                    warnings.append(f"{name} is malformed; skipped.")
-                    continue
-                if isinstance(raw, dict):
-                    raw["_source_path"] = name
-                    runs.append(raw)
+            raw = _read_json_from_zip(zf, name)
+            if not isinstance(raw, dict):
+                warnings.append(f"{name} is malformed; skipped.")
+                continue
+            if warning := _run_record_warning(name, raw):
+                warnings.append(warning)
+                continue
+            raw["_source_path"] = name
+            runs.append(raw)
 
     # Legacy fallback: simulation/solver_run.json
     if "simulation/solver_run.json" in zf.namelist() and "simulation/solver_run.json" not in {
@@ -67,6 +73,62 @@ def _read_runs_from_package(zf: zipfile.ZipFile) -> list[dict[str, Any]]:
             runs.append(raw)
 
     return runs, warnings
+
+
+def _archived_run_ids(zf: zipfile.ZipFile) -> set[str]:
+    """Count distinct result directories without promoting them to run records."""
+    archived = set()
+    for name in zf.namelist():
+        match = re.fullmatch(_RUN_PREFIX + r"outputs/result\.frd", name)
+        if match and match[1] not in (".", "..") and zf.getinfo(name).file_size:
+            archived.add(match[1])
+    return archived
+
+
+def _archive_status(zf: zipfile.ZipFile, runs: list[dict[str, Any]]) -> dict[str, Any]:
+    archived = _archived_run_ids(zf)
+    recorded = set()
+    for r in runs:
+        run_id = r.get("run_id")
+        if not run_id and r["_source_path"].startswith("simulation/runs/"):
+            run_id = r["_source_path"].split("/")[2]
+        if isinstance(run_id, str):
+            recorded.add(run_id)
+    unrecorded = archived - recorded
+
+    def preview(ids: set[str]) -> list[str]:
+        # Bound both dimensions without truncating individual identifiers.
+        return sorted(i for i in ids if len(i) <= 128)[:10]
+
+    return {
+        "archived_run_count": len(archived),
+        "archived_run_ids": preview(archived),
+        "archived_without_metadata_count": len(unrecorded),
+        "archived_without_metadata_ids": preview(unrecorded),
+    }
+
+
+def _archive_finding(status: dict[str, Any]) -> str:
+    count = status["archived_run_count"]
+    ids = status["archived_run_ids"]
+    label = "Run IDs" if len(ids) == count else "Run ID sample"
+    detail = f"{label}: {', '.join(ids)}." if ids else "Run IDs exceed the display limit."
+    finding = f"Archived FRD results for {count} run ID(s). {detail}"
+    missing = status["archived_without_metadata_count"]
+    if missing:
+        finding += f" Missing solver metadata for {missing}"
+        if missing != count and status["archived_without_metadata_ids"]:
+            finding += f" (including {', '.join(status['archived_without_metadata_ids'])})"
+        finding += ". Completion and convergence unknown for those IDs."
+    return finding
+
+
+def _convergence(value: Any) -> str:
+    if value is True:
+        return "converged"
+    if value is False:
+        return "not converged"
+    return "convergence unknown"
 
 
 def _normalize_run(raw: dict[str, Any]) -> dict[str, Any]:
@@ -156,6 +218,7 @@ def generate_simulation_run_summary(package_path: str | Path) -> dict[str, Any]:
 
     with zipfile.ZipFile(path, "r") as zf:
         raw_runs, read_warnings = _read_runs_from_package(zf)
+        archive = _archive_status(zf, raw_runs)
 
     runs = [_normalize_run(r) for r in raw_runs]
     run_count = len(runs)
@@ -185,6 +248,7 @@ def generate_simulation_run_summary(package_path: str | Path) -> dict[str, Any]:
                     run_files.append(name)
 
     llm = _build_llm_summary(
+        archive=archive,
         has_simulation_runs=has_simulation_runs,
         run_count=run_count,
         latest_run=latest,
@@ -202,6 +266,7 @@ def generate_simulation_run_summary(package_path: str | Path) -> dict[str, Any]:
             "run_files": run_files,
         },
         "status": {
+            **archive,
             "has_simulation_runs": has_simulation_runs,
             "run_count": run_count,
             "latest_run_id": latest_run_id,
@@ -217,6 +282,7 @@ def generate_simulation_run_summary(package_path: str | Path) -> dict[str, Any]:
 
 def _build_llm_summary(
     *,
+    archive: dict[str, Any],
     has_simulation_runs: bool,
     run_count: int,
     latest_run: dict[str, Any] | None,
@@ -226,19 +292,25 @@ def _build_llm_summary(
     runs: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Build the honest LLM-oriented summary block."""
-    if not has_simulation_runs:
-        one_line = "No simulation runs recorded in this package."
-    elif latest_run:
+    archived = archive["archived_run_count"]
+    missing = archive["archived_without_metadata_count"]
+    if latest_run:
         solver = latest_run.get("solver", "unknown")
         state = latest_run.get("state", "unknown")
-        conv = "converged" if latest_run.get("converged") else "not converged"
-        one_line = f"Latest run ({latest_run['run_id']}) using {solver} is {state} and {conv}. Total runs: {run_count}."
+        conv = _convergence(latest_run.get("converged"))
+        one_line = f"Latest recorded run ({latest_run['run_id']}) using {solver}: {state}, {conv}. Recorded runs: {run_count}."
+    elif archived:
+        one_line = "Recorded runs: 0."
     else:
-        one_line = f"{run_count} simulation run(s) recorded."
+        one_line = "No simulation runs recorded in this package."
 
     key_findings: list[str] = []
+    if archived:
+        finding = _archive_finding(archive)
+        one_line = f"{finding} {one_line}"
+        key_findings.append(finding)
     if not has_simulation_runs:
-        key_findings.append("No solver run metadata found.")
+        key_findings.append("No readable solver run metadata found.")
     else:
         key_findings.append(f"{run_count} simulation run(s) recorded.")
         if has_completed_run:
@@ -251,25 +323,38 @@ def _build_llm_summary(
     risks: list[str] = []
     if has_failed_run:
         risks.append("Failed or errored runs detected; review logs and inputs before trusting results.")
-    if has_completed_run and not has_converged_run:
-        risks.append("Completed runs did not converge; results may be unreliable.")
-    if not has_simulation_runs:
+    convergence_findings = []
+    negative = sum(r["converged"] is False for r in runs)
+    unknown = sum(r["converged"] is None for r in runs)
+    if negative:
+        convergence_findings.append(f"Explicitly reported as not converged: {negative} recorded run(s).")
+    if unknown:
+        convergence_findings.append(f"Convergence unknown for {unknown} recorded run(s).")
+    key_findings.extend(convergence_findings)
+    risks.extend(convergence_findings)
+    if missing:
+        risks.append("Archived FRD files alone do not establish completion or convergence.")
+    if not has_simulation_runs and not archived:
         risks.append("No simulation runs recorded; cannot assess solver output quality.")
     if not risks:
         risks.append("No obvious run-level risks detected from metadata.")
 
     recommended_next_actions: list[str] = []
-    if not has_simulation_runs:
+    if archived:
+        recommended_next_actions.append(ARCHIVE_REVIEW)
+    if not has_simulation_runs and not archived:
         recommended_next_actions.append("Execute an external solver and record run metadata.")
-    elif has_failed_run:
+    if has_failed_run:
         recommended_next_actions.append("Review failed run logs and inputs; fix setup issues before re-running.")
-    elif has_completed_run and not has_converged_run:
-        recommended_next_actions.append("Investigate convergence issues; consider mesh refinement or load adjustments.")
-    elif has_converged_run:
+    if negative:
+        recommended_next_actions.append("Investigate convergence issues for runs explicitly marked as not converged.")
+    if unknown:
+        recommended_next_actions.append("Review solver logs for missing convergence evidence.")
+    if has_converged_run and not (missing or negative or unknown or has_failed_run):
         recommended_next_actions.append("Proceed to post-processing and evidence review.")
 
     limitations: list[str] = [
-        "This summary is based on recorded run metadata only.",
+        "Run counts and outcomes come from solver records. Archived results are listed separately by ZIP member.",
         "It does not execute solvers, validate physical correctness, or parse numerical fields.",
         "Convergence flags are metadata claims, not guarantees of valid simulation physics.",
         "Solver logs are referenced but not deeply parsed.",
@@ -298,12 +383,22 @@ def generate_simulation_run_markdown(summary: dict[str, Any]) -> str:
 
     lines.append("## Status")
     lines.append("")
+    if status.get("archived_run_count"):
+        lines.append(_archive_finding(status))
+        lines.append("")
+    lines.append("### Solver metadata")
+    lines.append("")
     lines.append(f"- **Runs recorded:** {'yes' if status.get('has_simulation_runs') else 'no'}")
     lines.append(f"- **Run count:** {status.get('run_count', 0)}")
     lines.append(f"- **Latest run:** {status.get('latest_run_id') or 'none'}")
-    lines.append(f"- **Completed run:** {'yes' if status.get('has_completed_run') else 'no'}")
-    lines.append(f"- **Converged run:** {'yes' if status.get('has_converged_run') else 'no'}")
-    lines.append(f"- **Failed run:** {'yes' if status.get('has_failed_run') else 'no'}")
+    lines.append(f"- **Completion recorded:** {'yes' if status.get('has_completed_run') else 'no'}")
+    if status.get("has_converged_run"):
+        lines.append("- **Convergence:** reported for at least one run")
+    elif runs and all(r.get("converged") is False for r in runs):
+        lines.append("- **Convergence:** not converged")
+    else:
+        lines.append("- **Convergence:** unknown")
+    lines.append(f"- **Failure or errors recorded:** {'yes' if status.get('has_failed_run') else 'no'}")
     lines.append("")
 
     if runs:
@@ -314,7 +409,7 @@ def generate_simulation_run_markdown(summary: dict[str, Any]) -> str:
             software = run.get("software", "unknown")
             analysis = run.get("analysis_type", "unknown")
             state = run.get("state", "unknown")
-            conv = "converged" if run.get("converged") else "not converged"
+            conv = _convergence(run.get("converged"))
             lines.append(f"- **{run['run_id']}** — {solver} / {software} — {analysis} — {state} — {conv}")
             if run.get("started_at"):
                 lines.append(f"  - Started: {run['started_at']}")
