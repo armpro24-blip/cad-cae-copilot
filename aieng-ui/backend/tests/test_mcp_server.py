@@ -298,6 +298,8 @@ def test_advertised_guide_topics_match_refusals(monkeypatch) -> None:
         assert blocked["code"] == "guide_required"
         topic = blocked["required_topic"]
         assert descriptions[name].count(f"[Requires guide: {topic}]") == 1
+        assert blocked["next_call"]["tool"] in descriptions
+        assert "aieng_guide once per session" in descriptions[name]
     assert descriptions["aieng_convert"].startswith("[Requires guide: package]")
     assert descriptions["cae_run_solver"].startswith("[APPROVAL REQUIRED] [Requires guide: cae]")
     for name in ("aieng_guide", "aieng_agent_readme", "aieng_inspect_package"):
@@ -325,10 +327,11 @@ def test_category_tool_is_blocked_until_required_guide_is_read(monkeypatch) -> N
         payload = json.loads(_tool_text(blocked))
         assert payload["code"] == "guide_required"
         assert payload["required_topic"] == "cad"
-        assert payload["next_call"] == {"tool": "aieng.guide", "input": {"topic": "cad"}}
+        next_call = payload["next_call"]
+        assert next_call["tool"] in payload["message"] and "cad_guarded_probe" in payload["message"]
         assert captured == {}
 
-        _read_guide(mcp, "cad")
+        asyncio.run(mcp.call_tool(next_call["tool"], next_call["input"]))
         allowed = asyncio.run(mcp.call_tool("cad_guarded_probe", {"project_id": "p1"}))
         assert json.loads(_tool_text(allowed)) == {"status": "ok"}
         assert captured == {"project_id": "p1"}
@@ -395,7 +398,10 @@ def test_full_guide_unlocks_all_guarded_categories(monkeypatch) -> None:
             blocked = json.loads(_tool_text(asyncio.run(mcp.call_tool("cae_guarded_probe", {"project_id": "p1"}))))
             assert blocked["code"] == "guide_required", f"part={part!r} unlocked the gate"
 
-        asyncio.run(mcp.call_tool(_mcp_name("aieng.agent_readme"), {"detail": "full"}))
+        first = json.loads(_tool_text(asyncio.run(mcp.call_tool("aieng_agent_readme", {"detail": "full"}))))
+        page = first["next_call"]
+        second = json.loads(_tool_text(asyncio.run(mcp.call_tool(page["tool"], page["input"]))))
+        assert second["part"] == 2
 
         allowed = asyncio.run(mcp.call_tool("cae_guarded_probe", {"project_id": "p1"}))
         assert json.loads(_tool_text(allowed)) == {"status": "ok"}
