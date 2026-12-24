@@ -1614,7 +1614,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                             "type": "number",
                             "description": "clearance_within: minimum whole-solid distance (zero for touching parts). radial_fit_within: required finite nonnegative lower bound on local signed clearance (bore radius minus pin radius minus axis offset).",
                         },
-                        "max_clearance_mm": {"type": "number"},
+                        "max_clearance_mm": {"type": "number", "description": "clearance_within: upper bound on whole-solid distance. radial_fit_within: optional upper bound on the widest gap (bore radius minus pin radius plus axis offset), at least min_clearance_mm."},
                         "part": {"type": "string", "description": "Named part (for *_present / part_size / part_center)."},
                         "feature_type": {"type": "string", "description": "Feature type for feature_present (e.g. mounting_hole_pattern, fillet)."},
                         "size_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,z] expected size."},

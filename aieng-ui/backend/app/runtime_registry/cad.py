@@ -442,7 +442,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "coaxial_within checks the best cylinder pair only. clearance_within measures whole-solid "
             "distance. radial_fit_within requires fit_point_mm and min_clearance_mm for one local "
             "parallel pin/bore pair (either order); tolerance_mm optionally caps axis offset. "
-            "See measured.min_radial_clearance_mm for the signed gap. Also checks features, "
+            "Optional max_clearance_mm caps the widest radial gap. See measured.min_radial_clearance_mm and measured.max_radial_clearance_mm. Also checks features, "
             "part count, size, position and bounding-box overlap. Each target returns "
             "pass / fail / unknown with measurements. Not a GD&T solver."
         ),

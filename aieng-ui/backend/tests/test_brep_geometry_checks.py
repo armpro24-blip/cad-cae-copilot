@@ -333,6 +333,7 @@ def test_radial_fit_selects_one_site_and_checks_inclusive_limits(tmp_path: Path)
         for missing in ("part_a", "part_b", "min_clearance_mm", "fit_point_mm")
     ] + [
         dict(right, max_clearance_mm=0.01),
+        {k: v for k, v in dict(right, max_clearance_mm=0.12).items() if k != "min_clearance_mm"},
         dict(right, max_axis_distance_mm=0.001),
     ] + [
         dict(right, fit_point_mm=p)
@@ -340,21 +341,32 @@ def test_radial_fit_selects_one_site_and_checks_inclusive_limits(tmp_path: Path)
                   [20, 0, 8], [0, 0, 4], [24.92, 0, 4], [25, 0, 4])
     ] + [
         {**right, key: bad}
-        for key in ("min_clearance_mm", "tolerance_mm")
-        for bad in (None, "0.08", False, -1, float("inf"))
+        for key in ("min_clearance_mm", "max_clearance_mm", "tolerance_mm")
+        for bad in (None, "0.08", False, True, -1, float("inf"), float("nan"))
     ] + [dict(right, part_b=True), dict(right, part_b=0), dict(right, part_b=9)]
     results = run_brep_checks(step, [
         dict(right, id="left", fit_point_mm=[-20, 0, 4], min_clearance_mm=0.1, tolerance_mm=0),
+        dict(right, id="equal", fit_point_mm=[-20, 0, 4], min_clearance_mm=0.1, max_clearance_mm=0.1),
         dict(right, id="right", part_b=0, part_a=1),
+        dict(right, id="bounded", part_b=0, part_a=1, max_clearance_mm=0.12),
+        dict(right, id="loose", max_clearance_mm=0.119999999),
+        dict(right, id="bounded_offset", max_clearance_mm=0.12, tolerance_mm=0.019999999),
         dict(right, id="tight", min_clearance_mm=0.080000001),
         dict(right, id="offset", tolerance_mm=0.019999999),
         *[dict(t, id=str(i)) for i, t in enumerate(invalid)],
     ])["results"]
     assert results["left"]["status"] == results["right"]["status"] == "pass"
+    assert results["equal"]["status"] == results["bounded"]["status"] == "pass"
+    assert results["loose"]["status"] == results["bounded_offset"]["status"] == "fail"
+    assert results["bounded"]["measured"] == results["right"]["measured"]
+    assert results["bounded"]["expected"] == dict(results["right"]["expected"], max_clearance_mm=0.12)
+    assert "max_clearance_mm" not in results["right"]["expected"]
+    assert results["left"]["measured"]["max_radial_clearance_mm"] == pytest.approx(0.1)
     assert results["right"]["expected"]["fit_point_mm"] == [20, 0, 4]
     assert results["left"]["measured"]["min_radial_clearance_mm"] == pytest.approx(0.1)
     assert results["right"]["measured"] == {
-        "min_radial_clearance_mm": pytest.approx(0.08), "axis_distance_mm": pytest.approx(0.02),
+        "min_radial_clearance_mm": pytest.approx(0.08), "max_radial_clearance_mm": pytest.approx(0.12),
+        "axis_distance_mm": pytest.approx(0.02),
         "bore_part": "part_b", "bore_radius_mm": 5, "pin_radius_mm": 4.9, "overlap_length_mm": 7,
     }
     assert results["tight"]["status"] == results["offset"]["status"] == "fail"
