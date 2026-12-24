@@ -30,11 +30,12 @@ It installs the server and the CalculiX solver, connects them to your agent, and
 **2. Restart the agent and ask for something.**
 
 ```text
-Model a 200 x 20 x 10 mm aluminium cantilever, fix one end, put 100 N
-downwards on the other and tell me the tip deflection.
+Model a solid 6061-T6 aluminium beam, 200 mm long, 20 mm wide and 10 mm tall.
+Clamp one end. Apply a total of 100 N uniformly downward across the opposite end face.
+Ignore gravity. Solve and report the vertical deflection at the free end.
 ```
 
-The agent shows its plan before it builds and asks again before it runs the solver.
+Review the modeling plan and solver permissions. Expect about **2.3 mm downward** at the free end. If you get about 0.58 mm, check whether the 20 mm side is vertical.
 
 **3. Say "open the workbench"** to see the model in your browser and point at parts of it. The page follows the agent's work and stops when the agent session ends.
 
