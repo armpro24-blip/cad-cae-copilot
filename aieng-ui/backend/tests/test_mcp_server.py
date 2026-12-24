@@ -286,6 +286,24 @@ def test_topic_guide_is_available_through_mcp(mcp_server) -> None:
     assert "## Pointer syntax" in result["content"]
 
 
+def test_advertised_guide_topics_match_refusals(monkeypatch) -> None:
+    import asyncio
+
+    monkeypatch.delenv("AIENG_MCP_REQUIRE_GUIDES", raising=False)
+    mcp = _build_mcp_server()
+    descriptions = {t.name: t.description for t in asyncio.run(mcp.list_tools())}
+    for name in ("aieng_convert", "cad_get_source", "cae_run_solver",
+                 "opt_sizing_sweep", "postprocess_refresh_cae_summary"):
+        blocked = json.loads(_tool_text(asyncio.run(mcp.call_tool(name, {}))))
+        assert blocked["code"] == "guide_required"
+        topic = blocked["required_topic"]
+        assert descriptions[name].count(f"[Requires guide: {topic}]") == 1
+    assert descriptions["aieng_convert"].startswith("[Requires guide: package]")
+    assert descriptions["cae_run_solver"].startswith("[APPROVAL REQUIRED] [Requires guide: cae]")
+    for name in ("aieng_guide", "aieng_agent_readme", "aieng_inspect_package"):
+        assert "[Requires guide:" not in descriptions[name]
+
+
 def test_category_tool_is_blocked_until_required_guide_is_read(monkeypatch) -> None:
     import asyncio
 
@@ -403,6 +421,7 @@ def test_guide_guard_can_be_explicitly_disabled(monkeypatch) -> None:
         monkeypatch.setattr(ms, "_BACKEND_URL", "")
         mcp = ms._build_mcp_server()
 
+        assert all("[Requires guide:" not in t.description for t in asyncio.run(mcp.list_tools()))
         allowed = asyncio.run(mcp.call_tool("cad_unguarded_probe", {"project_id": "p1"}))
         assert json.loads(_tool_text(allowed)) == {"status": "ok"}
         assert called == ["cad"]

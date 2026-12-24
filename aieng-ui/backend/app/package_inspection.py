@@ -326,6 +326,11 @@ def package_summary_fallback(
     try:
         members = sorted(archive.namelist())
         manifest = read_package_json(archive, "manifest.json")
+        manifest_error = None
+        if members.count("manifest.json") != 1:
+            manifest_error = "Expected exactly one manifest.json in the package."
+        elif not isinstance(manifest, dict):
+            manifest_error = "Invalid manifest.json: expected a JSON object."
         feature_graph = read_package_json(archive, "graph/feature_graph.json")
         topology = read_package_json(archive, "geometry/topology_map.json")
         interfaces = read_package_json(archive, "objects/interface_graph.json")
@@ -379,6 +384,7 @@ def package_summary_fallback(
     return {
         "members": members,
         "member_count": len(members),
+        "manifest_error": manifest_error,
         "manifest": manifest,
         "feature_graph": feature_graph,
         "topology": topology,

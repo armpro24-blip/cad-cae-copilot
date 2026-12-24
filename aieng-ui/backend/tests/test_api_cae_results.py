@@ -957,6 +957,59 @@ def test_recent_logs_returns_newest_logs_with_metadata(tmp_path: Path) -> None:
     assert logs[0]["updated_at"].startswith("1970-01-01T00:33:20")
 
 
+def test_archive_summary_distinguishes_provider_limits_from_failures(tmp_path: Path, monkeypatch) -> None:
+    from app.providers.build123d_preview import Build123dPreviewProvider
+
+    settings = _make_patch_settings(tmp_path)
+    write_json(settings.runtime_config_path, {"provider": "build123d"})
+    project = default_project("archive-summary")
+    project.update(aieng_file="part.aieng", last_validation_ok=True)
+    save_project(settings, project)
+    pid = project["id"]
+    package = project_dir(settings, pid) / "part.aieng"
+    with zipfile.ZipFile(package, "w") as archive:
+        for member in (
+            "manifest.json", "geometry/topology_map.json", "graph/feature_graph.json",
+            "objects/interface_graph.json", "validation/completeness_report.json",
+            "validation/evidence_report.json",
+        ):
+            archive.writestr(member, "{}")
+
+    summary = package_summary(settings, pid)
+    assert summary["summary_error"] is None
+    assert summary["summary_mode"] == "zip_fallback"
+    assert summary["validation"]["report_ok"] is None
+    messages = summary["validation"]["messages"]
+    assert len(messages) == 1 and "no validation" in messages[0]["text"]
+    assert "missing" not in messages[0]["text"]
+
+    def fail(self, *, package_path):
+        raise RuntimeError("unexpected provider failure")
+
+    monkeypatch.setattr(Build123dPreviewProvider, "package_summary_snapshot", fail)
+    assert "unexpected provider failure" in package_summary(settings, pid)["summary_error"]
+    package.write_bytes(b"not a zip")
+    summary = package_summary(settings, pid)
+    assert "unexpected provider failure" in summary["summary_error"]
+    assert "BadZipFile" in summary["summary_error"]
+    assert summary["validation"]["report_ok"] is None
+
+
+def test_archive_summary_exposes_invalid_manifest(tmp_path: Path) -> None:
+    from app.agent_context import build_agent_context
+
+    settings = _make_patch_settings(tmp_path)
+    project = default_project("broken-manifest")
+    project["aieng_file"] = "part.aieng"
+    save_project(settings, project)
+    pid = project["id"]
+    with zipfile.ZipFile(project_dir(settings, pid) / "part.aieng", "w") as archive:
+        archive.writestr("manifest.json", "{")
+
+    assert "manifest.json" in package_summary(settings, pid)["summary_error"]
+    assert "manifest.json" in build_agent_context(settings, pid)["package"]["summary_error"]
+
+
 def test_package_summary_reports_file_metadata(tmp_path: Path) -> None:
     settings = _make_patch_settings(tmp_path)
     project = save_project(settings, default_project("summary-files"))
