@@ -767,19 +767,39 @@ def _run_comparison_html(comparison: dict[str, Any]) -> str:
     baseline = comparison.get("baseline") or {}
     current = comparison.get("current") or {}
 
-    def _revision(side: dict[str, Any]) -> str:
+    def _run(label: str, side: dict[str, Any]) -> str:
         revision = side.get("geometry_revision")
-        # "not recorded" is not revision 0 — see cae_run_comparison.
-        return "not recorded" if revision is None else str(revision)
+        revision_text = "not recorded" if revision is None else str(revision)
+        relation = {
+            "same_revision": "active revision",
+            "older": "older than active",
+        }.get(side.get("geometry_relation"), "relation to active revision unknown")
+        line = (
+            f"<strong>{label}:</strong> {html.escape(str(side.get('run_id')))} "
+            f"(geometry revision {html.escape(revision_text)}, {relation})."
+        )
+        if side.get("analysis_type") == "static":
+            balance = side.get("force_balance") or {}
+            applied = balance.get("applied_n")
+            force = "unknown" if applied is None else f"({', '.join(map(_format_number, applied))}) N"
+            status = balance.get("status") or "unknown"
+            line += html.escape(f" Static applied resultant (X, Y, Z): {force}. Force balance: {status}.")
+        return line
 
+    active = comparison.get("active_geometry_revision")
+    pending = comparison.get("requires_revalidation")
+    revalidation = "unknown" if pending is None else ("required" if pending else "not required")
     header = (
-        "<p>Comparing the first and last runs with results in run ID order.</p><p>"
-        f"<strong>Before:</strong> {html.escape(str(baseline.get('run_id')))} "
-        f"(geometry revision {html.escape(_revision(baseline))}) &nbsp;&rarr;&nbsp; "
-        f"<strong>After:</strong> {html.escape(str(current.get('run_id')))} "
-        f"(geometry revision {html.escape(_revision(current))})"
-        "</p>"
+        "<p>Comparing the first and last runs with results in run ID order. "
+        f"Active geometry revision: {html.escape(str(active)) if active is not None else 'unknown'}. "
+        f"Revalidation: {revalidation}.</p>"
+        f"<p>{_run('Before', baseline)}<br>{_run('After', current)}</p>"
     )
+    if any(side.get("analysis_type") == "static" for side in (baseline, current)):
+        header += (
+            '<p class="muted">Equal resultants do not establish equivalent setups. '
+            "Neither force balance nor a matching revision certifies design safety.</p>"
+        )
     changed = comparison.get("geometry_changed")
     if changed is False:
         header += (
