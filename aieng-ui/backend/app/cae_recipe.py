@@ -93,6 +93,9 @@ class _Preview(_Request):
 
 
 class _Run(_Request):
+    retain_results: bool = Field(default=False, description=(
+        "Multi-load trial/replay only. Keep verified deck text, FRD and DAT in this project "
+        "(16, 64 and 1 MiB maximum per run respectively)."))
     action: Literal["trial", "save", "replay"]
     token: str = Field(description="Preview token for trial/replay, tested token for save.")
     draft: _Recipe | None = Field(default=None, description="Required only for trial.")
@@ -1380,6 +1383,91 @@ def _recorded_warnings(warnings: object) -> str:
     return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
 
 
+_RESULT_LIMITS = {"aieng_run.inp": 16 << 20, "aieng_run.frd": 64 << 20, "aieng_run.dat": 1 << 20}
+
+
+def _result_dir(base: Path, evidence: dict) -> Path:
+    run = evidence["run_id"]
+    if not re.fullmatch("[0-9a-f]{32}", run) or not _snapshot_path_ok(base):
+        raise ValueError("Invalid project or result identifier")
+    return base / f"recipe-results-{run}"
+
+
+def _result_bytes(path: Path, name: str) -> bytes:
+    limit = _RESULT_LIMITS[name]
+    if not _snapshot_path_ok(path, limit):
+        raise ValueError("Unsafe or oversized result file")
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if not 0 < len(data) <= limit:
+        raise ValueError("Empty or oversized result file")
+    return data
+
+
+def _manifest(files: dict, step: str) -> dict:
+    return dict(step_sha256=step, files={
+        name: dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest()) for name, data in files.items()
+    })
+
+
+def _retain_results(base: Path, evidence: dict, step: str, deck: str, frd: Path, dat: Path) -> None:
+    try:
+        # Store the exact UTF-8 input to the sample digest, not platform-dependent newlines.
+        files = {"aieng_run.inp": deck.encode(), "aieng_run.frd": _result_bytes(frd, "aieng_run.frd"),
+                 "aieng_run.dat": _result_bytes(dat, "aieng_run.dat")}
+        if not 0 < len(files["aieng_run.inp"]) <= _RESULT_LIMITS["aieng_run.inp"]:
+            raise ValueError("Invalid deck size")
+        folder = _result_dir(base, evidence)
+        folder.mkdir(mode=0o700)
+        for name, data in files.items():
+            with (folder / name).open("xb") as out:
+                out.write(data)
+        evidence["retained_results"] = _manifest(files, step)
+    except (OSError, ValueError) as exc:
+        raise ValueError("Could not retain recipe results. Check project storage and result size limits.") from exc
+
+
+def _field_check(base: Path, event: dict) -> dict:
+    from .recipe_deck import read_results, retained_resultant
+
+    logged = event["evidence"]
+    if "retained_results" not in logged:
+        return dict(status="not_retained", message="No retained fields recorded; log only.")
+    try:
+        folder = _result_dir(base, logged)
+        if not _snapshot_path_ok(folder):
+            raise ValueError("Unsafe results directory")
+        files = {}
+        for name in _RESULT_LIMITS:
+            try:
+                files[name] = _result_bytes(folder / name, name)
+            except (OSError, ValueError):
+                return dict(status="mismatch", message=f"Cannot read a safe, complete {name}. Check the original run.")
+        manifest = _manifest(files, event["step_sha256"])
+        for name, info in manifest["files"].items():
+            if info != logged["retained_results"]["files"].get(name):
+                return dict(status="mismatch", message=f"{name} differs from the recorded file. Check the original run.")
+        if (_digest(manifest) != _digest(logged["retained_results"])
+                or manifest["files"]["aieng_run.inp"]["sha256"] != logged["loads"]["load_001"]["deck_sha256"]):
+            raise ValueError("Result identity mismatch")
+        deck = files["aieng_run.inp"].decode()
+        draft, bindings = event["draft"], event["bindings"]
+        measured = dict(resultant_n=retained_resultant(deck, draft, bindings))
+        # Parse only the bytes just hashed; never reopen project files through a logged path.
+        with tempfile.TemporaryDirectory() as tmp:
+            frd = Path(tmp) / "aieng_run.frd"
+            dat = frd.with_suffix(".dat")
+            frd.write_bytes(files[frd.name])
+            dat.write_bytes(files[dat.name])
+            read_results(dict(draft=draft, bindings=bindings, evidence=measured), deck, frd, dat)
+        if _digest(measured) != _digest({key: logged[key] for key in measured}):
+            raise ValueError("Remeasured evidence mismatch")
+    except Exception:  # Fail closed on malformed fields; never echo file contents or local paths.
+        return dict(status="mismatch", message="Retained results missing, invalid or inconsistent. Do not rely on this run.")
+    return dict(status="matched", message="Retained loads, nodal peaks and locations, forces and moments match the log; "
+                "consistency only, not provenance or approval.")
+
+
 def _sampled_peaks(event: dict) -> dict:
     samples = event["evidence"]["loads"]
     peaks = dict.fromkeys(samples)
@@ -1452,14 +1540,16 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
         "",
         geometry["message"],
         "",
-        "Historical force and moment balance checked for consistency. Original result fields "
-        "and run provenance remain unverified. No current validation or approval.",
+        "Historical force and moment balance checked for consistency. "
+        "Run provenance remains unverified. No current validation or approval.",
         "",
         "**Check first:** Match each mesh to its STEP. Review the original warnings. "
         "Verify load and support faces and material assignment in each deck.",
         "",
         run_summary("Historical replay" if rollback else "Baseline trial", baseline),
         run_summary("Active STEP, original trial" if rollback else "Current replay", current),
+        *(f"- {label} fields: {event['field_check']['message']}"
+          for label, event in (("Baseline", baseline), ("Current", current)) if "field_check" in event),
         *([f"- Earlier replay attempts blocked before solver launch: {blocked}."] if blocked else []),
         "",
         f"Both revisions: {draft.material}, {draft.mesh_size_mm} mm mesh target. "
@@ -1470,7 +1560,7 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
         "",
         "Displacements are maximum absolute global nodal components on each face. "
         "Face selection points are not peak measurements. Node IDs are local to each run. "
-        "Peaks between nodes may be higher.",
+        "Each face shows one sampled peak. Other nodes may tie, and peaks between nodes may be higher.",
         "",
         "| Check | Force | Limit | Baseline | Current | Baseline sampled peak (XYZ mm) | Current sampled peak (XYZ mm) |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -1670,6 +1760,8 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             if not attempts:
                 return None
 
+        for event in (trial, replay):
+            event["field_check"] = _field_check(base, event)
         return _comparison(draft, trial, replay, geometry, blocked, attempts, record, current["revalidation"])
     except (_HistoryBalanceError, _HistoryMeshError) as exc:
         return dict(status="error", code=exc.code, solver_calls=0, message=str(exc))
@@ -1685,18 +1777,25 @@ def _comparison(draft: _MultiDraft, baseline: dict, current: dict, geometry: dic
         result = {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
         result["equilibrium"] = {k: event["evidence"][k] for k in _Equilibrium.model_fields}
         result["sampled_peaks"] = event["sampled_peaks"]
+        if "field_check" in event:
+            result["field_check"] = event["field_check"]
         return result
 
     baseline = dict(baseline, sampled_peaks=_sampled_peaks(baseline))
     current = dict(current, sampled_peaks=_sampled_peaks(current))
     rollback = current["action"] == "trial"
+    page = _decision_markdown(draft, baseline, current, geometry, blocked, attempts)
+    warning = ""
+    if any(event.get("field_check", {}).get("status") == "mismatch" for event in (baseline, current)):
+        warning = "Retained evidence check failed. Withhold the comparison until resolved."
+        page = f"**{warning}**\n\n{page}"
     return dict(status="historical_unverified", source="recipe_runs.jsonl", solver_calls=0,
-                message="Untrusted recorded results only; original results not reverified. "
-                        "Not current validation, approval or evidence of which dimensions caused changes.",
+                message=warning or ("Historical records. Run provenance remains unverified. "
+                                    "Not current validation, approval or evidence of which dimensions caused changes."),
                 **({"comparison_direction": "Historical replay → active STEP (original trial)"} if rollback else {}),
                 scope=_MULTI_SCOPE, baseline=side(baseline), current=side(current),
                 baseline_geometry=geometry,
-                decision_markdown=_decision_markdown(draft, baseline, current, geometry, blocked, attempts),
+                decision_markdown=page,
                 matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
                 face_mapping=mapping,
                 face_id_scope="Historical OCC IDs, not live project pointers.")
@@ -1717,7 +1816,10 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     thickness = request.replay_thickness_mm
     if thickness is not None and (draft or action not in ("preview", "replay")):
         raise ValueError("Specify replay_thickness_mm only for saved multi-load preview and replay.")
+    retain = isinstance(request, _Run) and request.retain_results
     if action == "save":
+        if retain:
+            raise ValueError("retain_results is only for multi-load trial or replay.")
         if draft or request.solver_budget or request.total_solver_budget is not None or not pending.is_file():
             raise ValueError("Save a tested trial with its token, budget 0, no total_solver_budget and no draft.")
         if _digest(_read_tested(pending)) != request.token:
@@ -1744,6 +1846,8 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             )
         previous = _read_tested(saved)
         draft = TypeAdapter(_Recipe).validate_python(previous["draft"])
+    if retain and not isinstance(draft, _MultiDraft):
+        raise ValueError("retain_results is only for multi-load trial or replay.")
     inspection = request.solver_budget == 0
     if inspection:
         if not isinstance(draft, _MultiDraft):
@@ -1883,8 +1987,16 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             evidence.update(deck_verified=True, solver_calls=1)
 
         intent["reserve_multi"] = reserve_multi
+        if retain:
+            if request.total_solver_budget is None:
+                evidence["run_id"] = uuid4().hex
+            intent["retain_results"] = lambda deck, frd, dat: _retain_results(
+                base, evidence, preview["step_sha256"], deck, frd, dat)
+
     try:
         _study(setup, draft, step, topo, intent, preview)
+        if retain and "retained_results" not in evidence:
+            raise ValueError("Requested recipe results were not retained.")
     except ValueError as exc:
         return {**preview, "status": "blocked", "message": str(exc)}
     if action == "trial":

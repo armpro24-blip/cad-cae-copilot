@@ -55,6 +55,7 @@ TARGETS: dict[str, PytestTarget] = {
         label="Portable multi-load plans and archived solver fields",
         args=(
             "aieng-ui/backend/tests/test_window_plate_handoff.py",
+            "aieng-ui/backend/tests/test_recipe_results.py",
             "aieng-ui/backend/tests/test_revision_mapping.py",
             "aieng-ui/backend/tests/test_cae_recipe.py",
             "-v",
