@@ -314,9 +314,11 @@ def _local_cylinders(shape, point):
 def _check_radial_fit(shape_a, shape_b, target):
     from OCP.gp import gp_Pnt, gp_Vec
 
-    allowed = {"kind", "id", "part_a", "part_b", "fit_point_mm", "min_clearance_mm", "tolerance_mm"}
+    allowed = {"kind", "id", "part_a", "part_b", "fit_point_mm",
+               "min_clearance_mm", "max_clearance_mm", "tolerance_mm"}
     if target.keys() - allowed:
-        raise ValueError("unsupported local fit fields; use min_clearance_mm and optional tolerance_mm")
+        raise ValueError("unsupported local fit fields; use min_clearance_mm and optional "
+                         "max_clearance_mm and tolerance_mm")
 
     def finite(value):
         return type(value) in (int, float) and math.isfinite(value)
@@ -325,9 +327,12 @@ def _check_radial_fit(shape_a, shape_b, target):
     if not isinstance(coords, list) or len(coords) != 3 or not all(map(finite, coords)):
         raise ValueError("fit_point_mm must be three finite world coordinates")
     minimum = target.get("min_clearance_mm")
+    maximum = target.get("max_clearance_mm")
     tolerance = target.get("tolerance_mm")
     if not finite(minimum) or minimum < 0:
         raise ValueError("min_clearance_mm must be finite and nonnegative")
+    if "max_clearance_mm" in target and (not finite(maximum) or maximum < minimum):
+        raise ValueError("max_clearance_mm must be finite and at least min_clearance_mm")
     if "tolerance_mm" in target and (not finite(tolerance) or tolerance < 0):
         raise ValueError("tolerance_mm must be finite and nonnegative")
 
@@ -351,21 +356,27 @@ def _check_radial_fit(shape_a, shape_b, target):
     overlap = min(hi_a, hi_b) - max(lo_a, lo_b)
     offset = axis_a.Distance(axis_b.Location())
     bore, pin = (radius_a, radius_b) if bore_a else (radius_b, radius_a)
-    clearance = bore - pin - offset
-    if overlap <= 0 or not all(map(math.isfinite, (overlap, offset, clearance))):
+    min_gap = bore - pin - offset
+    max_gap = bore - pin + offset
+    if overlap <= 0 or not all(map(math.isfinite, (overlap, offset, min_gap, max_gap))):
         raise ValueError("invalid fit measurement")
     # Limit comparisons depend on local dimensions, not distance from world origin.
     eps = 16 * math.ulp(max(bore, pin, offset))
     expected = {"part_a": target["part_a"], "part_b": target["part_b"],
                 "fit_point_mm": coords, "min_clearance_mm": minimum}
-    passed = clearance >= minimum - eps
+    passed = min_gap >= minimum - eps
+    if maximum is not None:
+        expected["max_clearance_mm"] = maximum
+        passed = passed and max_gap <= maximum + eps
     if tolerance is not None:
         expected["max_axis_distance_mm"] = tolerance
         passed = passed and offset <= tolerance + eps
     return {
         "status": "pass" if passed else "fail",
-        "detail": f"local fit: minimum radial clearance {clearance:.9g} mm, axis offset {offset:.9g} mm",
-        "measured": {"min_radial_clearance_mm": clearance, "axis_distance_mm": offset,
+        "detail": (f"local fit: minimum radial clearance {min_gap:.9g} mm, "
+                   f"maximum radial clearance {max_gap:.9g} mm, axis offset {offset:.9g} mm"),
+        "measured": {"min_radial_clearance_mm": min_gap, "max_radial_clearance_mm": max_gap,
+                     "axis_distance_mm": offset,
                      "bore_radius_mm": bore, "pin_radius_mm": pin,
                      "bore_part": "part_a" if bore_a else "part_b", "overlap_length_mm": overlap},
         "expected": expected,
@@ -866,7 +877,8 @@ def run_brep_checks(
         targets: list of target specs requiring exact geometry
             (no_interference, coaxial_within, faces_flush_within, clearance_within,
             radial_fit_within). A radial fit selects a local bore and pin with
-            fit_point_mm; tolerance_mm optionally limits their axis offset.
+            fit_point_mm; min_clearance_mm and optional max_clearance_mm bound
+            the radial gaps. tolerance_mm optionally limits their axis offset.
             Flush targets may pair face_a and face_b using global min_x through
             max_z. An optional :N selects the zero-based Nth distinct outward
             plane inward from that side, e.g. max_z:1 for a recessed seat.
