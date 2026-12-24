@@ -1,5 +1,7 @@
 # Everyday bracket commands · 日常支架操作
 
+For an assembly, try [moving a sleeve after undo](sleeve/README.md).
+
 ## Recorded trials | 24 December 2026
 
 Fresh agents used default MCP. Each score is First/Q/M/CW as defined below. Clicks used the workbench selection API. The rows come from separate trials, with one operator per language for each sequence and fresh conversations for controls.
