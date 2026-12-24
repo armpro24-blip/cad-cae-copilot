@@ -149,7 +149,8 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
                     # A deck written before provenance existed cannot say what
                     # geometry it was built for, and saying "0" would invent it.
                     inp = f"{RUNS_PREFIX}{run_id}/solver_input.inp"
-                    if (data.get("run_id") == run_id and names.count(member) == 1
+                    # Older decks identify the run by its directory alone.
+                    if (data.get("run_id", run_id) == run_id and names.count(member) == 1
                             and data.get("solver_input", inp) == inp):
                         record["geometry_revision"] = _revision(revision)
                     bindings = data.get("setup_bindings")
