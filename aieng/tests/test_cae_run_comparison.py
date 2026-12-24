@@ -538,7 +538,7 @@ def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):
     assert result["current"]["geometry_relation"] == "unknown"
 
 
-def _static_run(zf, run_id, force, fault=""):
+def _static_run(zf, run_id, force, fault="", *, density=None):
     prefix = f"simulation/runs/{run_id}/"
     inp, frd = prefix + "solver_input.inp", prefix + "outputs/result.frd"
     stamp = "2026-01-01T10:00:00Z"
@@ -552,25 +552,45 @@ def _static_run(zf, run_id, force, fault=""):
         "run_id": run_id, "solver_input": inp, "generated_at_utc": stamp,
         "geometry_revision": 0, "setup_nsets": {"LOAD_001": ["load_001"]},
     }))
+    material = ("*SOLID SECTION, ELSET=EALL, MATERIAL=TEST\n*MATERIAL, NAME=TEST\n"
+                f"*ELASTIC\n70000,0.3\n*DENSITY\n{density}\n") if density is not None else ""
     zf.writestr(inp, f"*HEADING\n{title}\nGenerated at: {stamp}\n*NODE\n1,0,0,0\n2,1,0,0\n"
-                "*NSET,NSET=LOAD_001\n2\n*BOUNDARY\n1,1,3,0\n*STEP\n*STATIC\n"
+                "3,0,2,0\n4,0,0,3\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n1,1,2,3,4\n"
+                f"{material}*NSET,NSET=BC_001\n1,3,4\n*NSET,NSET=LOAD_001\n2\n"
+                "*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n"
                 f"*CLOAD\nLOAD_001,1,{force}\n*NODE FILE\nU,RF\n*END STEP\n")
 
-    def row(node, x):
-        return f" -1{node:10d}{x:12.5E}{0:12.5E}{0:12.5E}\n"
+    def row(node, x, y=0, z=0):
+        return f" -1{node:10d}{x:12.5E}{y:12.5E}{z:12.5E}\n"
 
     if fault == "foreign":
         title = "AIENG run_id=run_001"
     reaction = 0 if fault == "unbalanced" else -force
-    header = "  100CL  101 1.000000000           2                     0    1           1\n"
+    header = "  100CL  101 1.000000000           4                     0    1           1\n"
     zf.writestr(frd, f"    1C\n    1U{title}\n    1UGenerated at: {stamp}\n"
-                "    2C                         2                                     1\n"
-                + row(1, 0) + row(2, 1) + " -3\n"
+                "    2C                         4                                     1\n"
+                + row(1, 0) + row(2, 1) + row(3, 0, 2) + row(4, 0, 0, 3) + " -3\n"
                 + header + " -4  DISP        3    1\n -5  D1\n -5  D2\n -5  D3\n"
-                + row(1, 0) + row(2, 1) + " -3\n"
+                + row(1, 0) + row(2, 1) + row(3, 0) + row(4, 0) + " -3\n"
                 + header + " -4  FORC        3    1\n -5  F1\n -5  F2\n -5  F3\n"
                 + row(1, reaction) + ("" if fault == "partial" else row(2, force))
+                + row(3, 0) + row(4, 0)
                 + " -3\n 9999\n")
+
+
+def test_comparison_uses_each_runs_material_and_supports(tmp_path):
+    pkg = tmp_path / "materials.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N","mass":"kg"}}')
+        _static_run(zf, "run_001", 50, density=2.7e-9)
+        _static_run(zf, "run_002", 50, density=7.8e-9)
+    result = compare_runs(pkg)
+    for role, grams in (("baseline", 0.0027), ("current", 0.0078)):
+        model = result[role]["static_model"]
+        assert model["mesh"]["volume_mm3"] == pytest.approx(1)
+        assert model["mesh_mass_g"] == pytest.approx(grams)
+        assert model["setup"]["sets"]["BC_001"]["max_mm"] == [0, 2, 3]
+        assert model["setup"]["concentrated_force"]["total_n"] == [50, 0, 0]
 
 
 @pytest.mark.parametrize("fault, status", [
@@ -592,6 +612,7 @@ def test_static_balance_requires_own_verified_run(tmp_path, fault, status):
     assert any("vectors differ" in w for w in result["warnings"]) == (status != "unknown")
     if status == "unknown":
         assert "applied_n" not in current
+        assert "static_model" not in result["current"]
     else:
         assert current["applied_n"] == [-200, 0, 0]
     if status != "balanced":
@@ -610,3 +631,16 @@ def test_equal_resultants_do_not_establish_setup_equivalence(tmp_path):
     warnings = compare_runs(pkg)["warnings"]
     assert any("Equal resultant forces do not establish" in w for w in warnings)
     assert not any("vectors differ" in w for w in warnings)
+
+
+def test_force_comparison_preserves_differences_below_report_precision(tmp_path):
+    pkg = tmp_path / "rounded.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 25)
+        _static_run(zf, "run_002", 25.000001)
+    result = compare_runs(pkg)
+    assert result["current"]["force_balance"]["applied_n"] == [25.000001, 0, 0]
+    assert "mesh_mass_g" not in result["current"]["static_model"]
+    assert any("six significant digits" in w and "1e-06 N" in w for w in result["warnings"])
+    assert not any("vectors differ" in w for w in result["warnings"])

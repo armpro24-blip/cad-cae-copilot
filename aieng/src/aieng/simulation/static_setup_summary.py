@@ -1,0 +1,85 @@
+"""Nodal setup evidence for generated, single-step static runs."""
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+
+from .force_balance import _cards
+from .surface_loads import Vec
+
+
+def _simple_cards(deck: str) -> bool:
+    # _cards ignores unknown keywords and options; neither may change the loads.
+    sequence = []
+    for raw in deck.splitlines():
+        line = raw.strip().upper()
+        if not line.startswith("*") or line.startswith("**"):
+            continue
+        key = line.split(",")[0].strip()
+        if key in {"*HEADING", "*NODE", "*ELEMENT", "*SOLID SECTION", "*NSET", "*ELSET",
+                   "*MATERIAL", "*ELASTIC", "*DENSITY", "*NODE FILE", "*EL FILE",
+                   "*NODE PRINT", "*EL PRINT"}:
+            continue
+        if line != key and not re.fullmatch(r"\*STEP,\s*NAME=[^,]+", line):
+            return False
+        sequence.append(key)
+    return sequence == ["*BOUNDARY", "*STEP", "*STATIC", "*CLOAD", "*END STEP"]
+
+
+def _bounds(ids: set[int], nodes: dict[int, Vec]) -> dict:
+    if not ids or any(len(nodes[n]) != 3 or not all(map(math.isfinite, nodes[n])) for n in ids):
+        raise ValueError
+    return {
+        "node_count": len(ids),
+        "min_mm": [min(nodes[n][i] for n in ids) for i in range(3)],
+        "max_mm": [max(nodes[n][i] for n in ids) for i in range(3)],
+    }
+
+
+def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]]) -> dict:
+    """Describe a verified mm/N deck using its strict parse_mesh nodes and sets."""
+    if not _simple_cards(deck):
+        return {"status": "unknown", "reason": "Expected simple static restraints and CLOAD only"}
+    try:
+        members = {k: set(v) for k, v in sets.items() if k.startswith(("BC_", "LOAD_"))}
+        regions = {k: _bounds(ids, nodes) for k, ids in members.items()}
+        fixed = {k: set() for k in members if k.startswith("BC_")}
+        targets = {k: ids for k, ids in members.items() if k.startswith("LOAD_")}
+        if not fixed or not targets:
+            raise ValueError
+        allowed = set().union(*targets.values())
+        forces = defaultdict(float)
+        for key, fields in _cards(deck):
+            if key == "*BOUNDARY":
+                name, first, last, value = fields
+                if not 1 <= int(first) <= int(last) <= 3 or float(value) != 0:
+                    raise ValueError
+                fixed[name].update(range(int(first), int(last) + 1))
+            elif key == "*CLOAD":
+                target, component, value = fields
+                dof, force = int(component), float(value)
+                ids = {int(target)} if target.isdigit() else targets[target]
+                if not 1 <= dof <= 3 or not math.isfinite(force) or not ids <= allowed:
+                    raise ValueError
+                for n in ids:
+                    forces[n, dof] += force
+
+        # Flat quadratic faces can have zero corner shares. Report the actual
+        # loaded nodes separately; don't attribute shared nodes to a CAD face.
+        loaded = {n for (n, _), force in forces.items() if force}
+        if not all(fixed.values()) or any(ids.isdisjoint(loaded) for ids in targets.values()):
+            raise ValueError
+        for name, dofs in fixed.items():
+            regions[name]["fixed_dofs"] = sorted(dofs)
+        total = [math.fsum(f for (_, i), f in forces.items() if i == d) for d in (1, 2, 3)]
+        if not all(map(math.isfinite, total)):
+            raise ValueError
+        return {
+            "status": "available",
+            "scope": "Mesh nodes only (XYZ; DOFs 1–3), not continuous coverage or setup equivalence",
+            "sets": regions,
+            "concentrated_force": {**_bounds(loaded, nodes), "total_n": total},
+        }
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {"status": "unknown", "reason": "Unsupported or incomplete restraint/load mapping"}

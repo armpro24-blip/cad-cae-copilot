@@ -4114,7 +4114,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "against active_geometry_revision and requires_revalidation before citing results. "
             "Metrics come from each run's own FRD. For supported static runs compare "
             "force_balance.applied_n (net XYZ force in N), reactions and load_set_displacements "
-            "(signed nodal Ux/Uy/Uz extrema per LOAD set in mm). Equal net forces alone "
+            "(signed nodal Ux/Uy/Uz extrema per LOAD set in mm). Check each static_model for "
+            "deck properties, support and load node bounds, mesh bounds and estimated mesh_mass_g "
+            "under the N-mm-s convention. Equal net forces alone "
             "cannot establish equivalent load distributions or supports. "
             "Runs no solver and writes nothing."
         ),

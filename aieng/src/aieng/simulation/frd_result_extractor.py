@@ -943,7 +943,7 @@ def _verified_set_evidence(
                        or d["step"]["step_number"] != 1 or d["step"]["value"] != 1
                        for d in datasets)):
             return {}
-        nodes, _, sets = parse_mesh(deck, strict_nsets=True)
+        nodes, elements, sets = parse_mesh(deck, strict_nsets=True)
         coords = _extract_node_coords_from_frd(frd_path)
         values = fields[0]["node_data"]
         if (nodes.keys() != coords.keys() or nodes.keys() != values.keys()
@@ -982,6 +982,25 @@ def _verified_set_evidence(
             force_balance(deck, datasets) if force_unit == "N"
             else {"status": "unknown", "reason": "Expected force units in N"}
         )
+        if evidence["force_balance"]["status"] in {"balanced", "unbalanced"}:
+            from .static_material_summary import material_summary
+            from .static_mesh_summary import mesh_summary
+            from .static_setup_summary import setup_summary
+
+            mesh = mesh_summary(deck, nodes, elements)
+            material = material_summary(deck)
+            model = {
+                "source": prefix + "solver_input.inp",
+                "mesh": mesh,
+                "material": material,
+                "setup": setup_summary(deck, nodes, sets),
+                "scope": "Solver mesh and deck under N-mm-s. Mesh mass is an estimate, not CAD mass.",
+            }
+            if "volume_mm3" in mesh and "density_tonne_per_mm3" in material:
+                grams = mesh["volume_mm3"] * material["density_tonne_per_mm3"] * 1e6
+                if 0 < grams < math.inf:
+                    model["mesh_mass_g"] = grams
+            evidence["static_model"] = model
     return evidence
 
 
