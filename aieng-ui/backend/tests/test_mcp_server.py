@@ -227,6 +227,9 @@ def test_receive_project_package(receive_project) -> None:
     result = call("aieng_convert", **args)
     assert result["status"] == "completed" and result["source_type"] == "aieng", result
     assert "sidecar" in result["message"] and "history" in result["message"]
+    recovery = call("aieng_agent_context", project_id=project.name)["agent_brief"]["cad_recovery"]
+    assert result["cad_recovery"] == {"scope": "project_local", "can_undo": False, "can_redo": False}
+    assert result["cad_recovery"].items() <= recovery.items()
     active = Path(result["out_path"])
     assert active.parent == project / "packages"
     summary = call("aieng_inspect_package", project_id=project.name)

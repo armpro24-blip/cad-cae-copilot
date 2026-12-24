@@ -626,10 +626,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         return {
             "ok": True, "tool": "aieng.convert", "status": "completed",
             "source_type": "aieng", "out_path": str(destination),
+            "cad_recovery": {"scope": "project_local", "can_undo": False, "can_redo": False},
             "message": (
-                "Copied unchanged. Inspect with aieng_inspect_package before editing. "
-                "External history and sidecars were not imported; request missing evidence "
-                "from the sender. No code ran and no approvals were granted."
+                "Copied unchanged. Undo and redo history and sidecars stay with the sender. "
+                "For prior edits, request the original workbench project. An embedded source STEP "
+                "does not establish the previous revision. Inspect with aieng_inspect_package "
+                "before editing. No code ran and no approvals were granted."
             ),
         }
 
