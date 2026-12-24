@@ -197,6 +197,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             package = require_project_package(active_settings, pid)
             try:
                 from .step_pair import compare_step_pair
+            except ImportError as exc:
+                raise HTTPException(422, "STEP comparison requires the backend CAD extra (OCP)") from exc
+            try:
 
                 with TemporaryDirectory() as tmp:
                     snapshot = Path(tmp) / "snapshot.aieng"

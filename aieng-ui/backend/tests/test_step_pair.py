@@ -2,7 +2,6 @@ import hashlib
 from zipfile import ZipFile
 
 import pytest
-from build123d import Box, Compound, Pos, export_step
 
 from aieng.package import create_package
 from app import runtime
@@ -25,6 +24,7 @@ def project(tmp_path):
 
 def _step(package, role, shape):
     path = package.with_suffix(".step")
+    from build123d import export_step
     export_step(shape, path)
     data = path.read_bytes()
     with ZipFile(package, "a") as archive:
@@ -33,6 +33,9 @@ def _step(package, role, shape):
 
 
 def test_shifted_equal_volume_and_empty(project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Pos
+
     package, inspect = project
     box = Box(6, 4, 2)
     source = _step(package, "source", box)
@@ -64,6 +67,20 @@ def test_step_pair_errors(project):
         error = inspect(compare_step_pair=True, **conflict)
         assert error["status"] == "error" and "Cannot combine" in error["message"]
 
+def test_missing_cad_support(project, monkeypatch):
+    import sys
+
+    _, inspect = project
+    monkeypatch.setitem(sys.modules, "app.runtime_registry.step_pair", None)
+    error = inspect(compare_step_pair=True)
+    assert error["status"] == "error" and "CAD" in error["message"]
+
+
+def test_step_pair_invalid_members(project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Pos
+
+    package, inspect = project
     box = Box(6, 4, 2)
     _step(package, "source", box)
     assert "Missing geometry/generated.step" in inspect(compare_step_pair=True)["message"]
