@@ -444,6 +444,30 @@ def test_approval_gated_tools_advertise_in_description(mcp_server) -> None:
         assert "[APPROVAL REQUIRED]" in tools[external_name].description
 
 
+@pytest.mark.parametrize(("flags", "notice"), [
+    ({}, "trusted MCP client must prompt"),
+    ({"AIENG_MCP_APPROVAL_MODE": "elicit"}, "MCP elicitation"),
+    ({"AIENG_AGENTIC_PERMISSION_TOOL": "1"}, "workbench broker"),
+    ({"AIENG_MCP_MANAGED_APPROVAL": "1", "AIENG_MCP_APPROVAL_MODE": "elicit"}, "workbench broker"),
+    ({"AIENG_MCP_BLOCK_APPROVAL_TOOLS": "1", "AIENG_MCP_MANAGED_APPROVAL": "1"}, "inspection-only"),
+])
+def test_approval_owner_matches_dispatch(monkeypatch, flags, notice) -> None:
+    for key in ("AIENG_AGENTIC_PERMISSION_TOOL", "AIENG_MCP_MANAGED_APPROVAL",
+                "AIENG_MCP_BLOCK_APPROVAL_TOOLS", "AIENG_MCP_APPROVAL_MODE"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in flags.items():
+        monkeypatch.setenv(key, value)
+    tools = _tool_dict(_build_mcp_server())
+    plan = tools["cad_confirm_modeling_plan"].description
+    assert "does not write files or execute CAD" in plan
+    assert "within that plan" in plan and "Separate tool approvals" in plan
+    for description in (plan, tools["cae_run_solver"].description):
+        assert description.count("[APPROVAL REQUIRED]") == 1
+        assert notice in description
+        assert "client should prompt" not in description
+    assert notice not in tools["cad_execute_build123d"].description
+
+
 def test_non_approval_tool_has_no_approval_marker(mcp_server) -> None:
     tools = _tool_dict(mcp_server)
     assert "[APPROVAL REQUIRED]" not in tools[_mcp_name("aieng.inspect_package")].description

@@ -522,6 +522,16 @@ def _broker_approval_mode() -> bool:
     return _agentic_mode() or _managed_approval_mode()
 
 
+def _approval_notice() -> str:
+    if _mcp_hard_blocks_approval_tools():
+        return "Unavailable in inspection-only mode. Approval cannot override this block."
+    if _broker_approval_mode():
+        return "The workbench broker decides approval. Stop if it denies the call or is unavailable."
+    if _elicit_approval_mode():
+        return "The server requests approval through MCP elicitation. Stop if declined or unavailable."
+    return "The trusted MCP client must prompt the human for approval before dispatch."
+
+
 def _elicit_approval_mode() -> bool:
     """True when gated mutations are approved via MCP client elicitation (#228).
 
@@ -930,16 +940,14 @@ def _build_mcp_server(
         # external-facing name; internal routing still uses the dotted name.
         mcp_name = tool_name.replace(".", "_")
         description = tool_def.get("description") or tool_name
+        if tool_def.get("requires_approval"):
+            description = description.removeprefix("[APPROVAL REQUIRED] ")
         topic = _required_guide_topic(tool_name)
         if topic and _guide_guard_enabled():
             description = f"[Requires guide: {topic}] Read aieng_guide once per session. {description}"
         if tool_def.get("requires_approval"):
-            description = (
-                f"[APPROVAL REQUIRED] {description}\n\n"
-                "This tool performs an action with side effects (e.g. solver "
-                "execution or CAD modification). The MCP client should prompt "
-                "the human before invoking it."
-            )
+            warning = "" if tool_name == "cad.confirm_modeling_plan" else "This action has side effects. "
+            description = f"[APPROVAL REQUIRED] {description}\n\n{warning}{_approval_notice()}"
         input_schema = tool_def.get("input_schema") or {
             "type": "object",
             "additionalProperties": True,

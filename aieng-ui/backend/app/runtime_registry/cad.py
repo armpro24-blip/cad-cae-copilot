@@ -47,12 +47,12 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         requires_approval=True,
         input_schema=_schema("cad.confirm_modeling_plan"),
         description=(
-            "[APPROVAL REQUIRED] Present a proposed CAD modeling plan in the connecting agent's "
-            "native confirmation UI. This authorization tool does not write files or execute CAD. "
-            "Call it after preparing the plan instead of ending the conversation or asking for a "
-            "plain-text reply. If the user approves, it returns immediately and the agent should "
-            "continue in the same task with ordinary CAD build/edit tools. If the user denies it, "
-            "do not mutate CAD. A materially changed scope requires another plan confirmation."
+            "[APPROVAL REQUIRED] Confirm a modeling plan only if a native interactive plan question "
+            "is unavailable. Show the project, changes, dimensions and assumptions first. "
+            "This call does not write files or execute CAD. A successful response alone is not consent. "
+            "Stop on denial, cancellation or missing approval. After explicit approval, continue ordinary "
+            "CAD edits within that plan without a second chat confirmation. Confirm material changes "
+            "to scope again. Separate tool approvals still apply."
         ),
     )
 
@@ -104,6 +104,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.execute_build123d"),
         description=(
             "Execute caller-supplied build123d Python code under an explicitly approved modeling plan. "
+            "Reuse that approval only for the same project and scope. If missing or changed, "
+            "obtain interactive plan approval before executing. "
             "The agent writes the full build123d script and this tool runs it in a sandboxed subprocess — "
             "no LLM API key needed. "
             "Code contract: bind the final model to a variable named `result`; omit all export calls "
