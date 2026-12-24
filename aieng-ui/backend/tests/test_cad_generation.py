@@ -1307,6 +1307,47 @@ def test_get_named_part_bbox_found_and_not_found(tmp_path: Path) -> None:
     assert missing["status"] == "error"
     assert missing["message"] == "part 'thigh_R' not found"
     assert missing["available_parts"] == ["thigh_L", "torso"]
+    assert missing["part_reference_hint"]["candidates"][0] == {
+        "id": "body_001", "name": "thigh_L", "bounding_box_mm": found["bounding_box"],
+    }
+    by_id = _rt.invoke_tool("cad.get_named_part_bbox", {"project_id": project_id, "part_name": "body_001"})
+    assert by_id == dict(found, part_name="body_001")
+
+
+def test_bbox_bounded_candidates_and_full_exact_lookup(tmp_path: Path, monkeypatch) -> None:
+    from app import cad_generation as cad, project_io
+
+    package = tmp_path / "parts.aieng"
+    monkeypatch.setattr(project_io, "get_project", lambda *_: {"aieng_file": package.name})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: package)
+    box = [0, 0, 0, 1, 2, 3]
+    solids = [dict(type="solid", id=f"s{i}", bounding_box=box) for i in range(30)]
+    solids[0]["name"] = solids[-1]["name"] = "repeat"
+    solids[-2]["name"] = "s1"
+    solids[-3]["id"] = "s2"
+    solids[3].update(name={"raw": "hidden"}, bounding_box=[False, 0, 0, 1, 2, 3])
+    solids[4].update(name="hidden" * 100, bounding_box=[0, 0, 0, 1, 2, float("inf")])
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps({
+            "entities": [None, dict(type="face", id="s29"), *solids],
+        }))
+
+    def lookup(ref):
+        return cad.get_named_part_bbox(None, "parts", ref)
+
+    for ref in ("repeat", "s1", "s2"):
+        result = lookup(ref)
+        assert result["status"] == "error" and "ambiguous" in result["message"]
+    assert lookup("s29")["bounding_box"] == box
+    result = lookup("S29")
+    assert result["status"] == "error"
+    hint = result["part_reference_hint"]
+    assert hint["truncated"] and "geometry/topology_map.json" in hint["guidance"]
+    assert len(result["available_parts"]) == len(hint["candidates"]) == 12
+    assert "hidden" not in json.dumps(result, allow_nan=False)
+    for i in (3, 4):
+        assert hint["candidates"][i] == {"id": f"s{i}"}
+        assert lookup(f"s{i}")["code"] == "bbox_missing"
 
 
 def test_cad_refine_tool_uses_server_env_key_and_mocked_refinement(

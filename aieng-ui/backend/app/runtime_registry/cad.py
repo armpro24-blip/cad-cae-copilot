@@ -429,14 +429,13 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_targets"),
         description=(
-            "Read-only deterministic geometry target validator: verify a build's exact "
-            "geometric promises (named parts present, feature present, part count, overall/part "
-            "bbox size + center within tolerance, no floating parts, no deep bbox overlap, plus "
-            "exact B-Rep checks: no_interference, coaxial_within, faces_flush_within, clearance_within) "
-            "against its topology + feature graph. Each target returns pass / fail / unknown with measured "
-            "vs expected — catching plausible-looking but mispositioned or over-modeled results. "
-            "Exact B-Rep checks run in a sandboxed subprocess on the STEP geometry when available. "
-            "Bbox-level, not a GD&T solver; mutates nothing."
+            "Read-only geometry checks on builds and STEP imports. For exact checks "
+            "(no_interference, coaxial_within, faces_flush_within, clearance_within), "
+            "supply both part_a and part_b. Get solid IDs from aieng_inspect_package → "
+            "topology.entities (type solid). Match by location before use. "
+            "coaxial_within checks the best cylinder pair only. Also checks features, "
+            "part count, size, position and bounding-box overlap. Each target returns "
+            "pass / fail / unknown with measurements. Not a GD&T solver."
         ),
     )
 
@@ -640,9 +639,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.get_named_part_bbox"),
         description=(
-            "Read-only: look up a named part by its exact topology_map label and return "
-            "its bounding_box plus derived center point. Useful for grounded follow-up "
-            "instructions like moving or resizing one named component."
+            "Read-only: get a solid's bounding box and center by exact name or solid ID. "
+            "For imported STEP, read the current solid IDs from aieng_inspect_package "
+            "under topology.entities (type solid)."
         ),
     )
 
