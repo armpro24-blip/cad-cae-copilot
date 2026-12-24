@@ -133,7 +133,7 @@ def main(source):
     run.import_step_package(step_path, package, overwrite=False)
     run.extract_topology_package(package, backend="occ")
     draft = cae_recipe._Draft.model_validate(trial["draft"])
-    preview, record, step, topo = cae_recipe._prepare(package, "extension", draft)
+    preview, record, step, topo, _ = cae_recipe._prepare(package, "extension", draft)
     for key in ("bindings", "properties", "step_sha256"):
         assert trial[key] == json.loads(json.dumps(preview[key]))
     assert trial["tools"] == cae_recipe._scoped_tools() and trial["local_rules"] == record["local_rules"]

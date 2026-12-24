@@ -15,7 +15,7 @@ from fractions import Fraction
 from itertools import combinations
 from uuid import UUID, uuid4
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -529,7 +529,7 @@ def _generated_topology(step: bytes, stored: dict) -> dict:
 
 
 def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool = False,
-             inspect_history: tuple[Path, int] | None = None) -> tuple[dict, dict, bytes, bytes]:
+             inspect_history: tuple[Path, int] | None = None) -> tuple[dict, dict, bytes, bytes, Callable[[dict], str]]:
     areas = _area_gates(draft) if isinstance(draft, _Draft) else []
     material = materials_bridge.get_material_details(draft.material)
     if material.get("status") != "ok":
@@ -620,7 +620,7 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
             history = _mesh_history(*inspect_history, preview, record, token_for)
             if history:
                 preview["mesh_sensitivity"] = history
-    return preview, record, step, topo
+    return preview, record, step, topo, token_for
 
 
 def _solve(setup, draft: _Recipe, step: bytes, topo: bytes, intent: dict) -> dict:
@@ -1034,9 +1034,90 @@ class _TrialTools(_Input):
     launcher_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+def _matches_slot(base: Path, used: int, evidence: dict, run_ids: set[str]) -> bool:
+    slot = base / f"multi_load_attempt_{used}"
+    run_id = evidence["run_id"]
+    if (not isinstance(run_id, str) or len(run_id) != 32 or UUID(hex=run_id).hex != run_id
+            or run_id in run_ids or not _snapshot_path_ok(slot, 32) or slot.read_bytes() != run_id.encode("ascii")):
+        return False
+    run_ids.add(run_id)
+    return True
+
+
+def _mesh_attempts(base: Path, slots: int, preview: dict, record: dict, token_for, events: list[dict],
+                   measured: list[dict], pair: tuple[dict, dict] | None = None) -> list[dict] | None:
+    run_ids = set()
+    used = slots - sum(event["solver_calls"] for event in events)
+    tools = _TrialTools.model_validate(events[0]["tools"]).model_dump()
+    if pair:
+        if pair[1]["budget"]["consumed"] != used:
+            return None
+        for event in pair:
+            if ("failure_kind" in event["evidence"] or _digest(event["tools"]) != _digest(tools)
+                    or not _matches_slot(base, event["budget"]["consumed"], event["evidence"], run_ids)):
+                return None
+    attempts = []
+    for event in events:
+        size = event["draft"]["mesh_size_mm"]
+        calls = event["solver_calls"]
+        evidence = event["evidence"]
+        budget = evidence["budget"]
+        ceiling = budget["total_solver_budget"]
+        if (type(size) is not float or not math.isfinite(size) or size < 1
+                or (pair and size == record["draft"]["mesh_size_mm"])
+                or type(calls) is not int or calls not in (0, 1)
+                or type(ceiling) is not int or not 0 <= used < ceiling
+                or _digest(tools) != _digest(event["tools"])):
+            return None
+        before = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)
+        used += calls
+        if budget["consumed"] != used:
+            return None
+        if calls and not _matches_slot(base, used, evidence, run_ids):
+            return None
+
+        draft = dict(record["draft"], mesh_size_mm=size)
+        candidate = dict(record, draft=draft)
+        del candidate["intent_digest"]
+        candidate["intent_digest"] = _digest(candidate)
+        trial = dict(preview, draft=draft, token=token_for(candidate))
+        row = dict(mesh_size_mm=size, solver_calls=calls)
+        if event["status"] == "completed":
+            checked = _checked_history(event, "trial", trial, candidate, mesh_row=row)
+            if not checked or "failure_kind" in evidence:
+                return None
+            row.update(checked["previous_trial"], outcome="completed")
+            # Different targets can produce the same deck, but not conflicting readings.
+            for prior in measured:
+                if prior["deck_sha256"] == row["deck_sha256"] and any(
+                    prior[key] != row[key] for key in ("checks", "element_count", "element_type")
+                    if key in prior and key in row
+                ):
+                    return None
+            measured.append(row)
+        elif event["status"] == "blocked":
+            after = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)
+            expected = dict(trial, action="trial", status="blocked", intervention=event["message"],
+                            message=event["message"], solver_calls=calls, tools=tools, budget=after,
+                            token=_budget_token(trial["token"], tools, before),
+                            evidence=dict(evidence, budget=after, solver_calls=calls))
+            if "mesh_accuracy" in event:
+                expected.update(mesh_accuracy=event["mesh_accuracy"], warnings=event["warnings"])
+            if (_digest(event) != _digest(expected) or not isinstance(event["message"], str)
+                    or "loads" in evidence
+                    or evidence.get("deck_verified", False) is not bool(calls)
+                    or (not calls and (evidence.get("reaction_n") is not None
+                                       or {"run_id", "failure_kind", "nodal_balance"} & evidence.keys()))):
+                return None
+            row["outcome"] = "failed_after_launch" if calls else "blocked_before_solve"
+        else:
+            return None
+        attempts.append(row)
+    return attempts
+
+
 def _mesh_history(base: Path, slots: int, preview: dict, record: dict, token_for) -> dict | None:
     """Rebuild the recent trial previews changing only mesh target. Never skip a suspect row."""
-    attempts = []
     measured = []
     try:
         lines = _history_tail(base / "recipe_runs.jsonl", count=None)
@@ -1053,67 +1134,9 @@ def _mesh_history(base: Path, slots: int, preview: dict, record: dict, token_for
                 break
             events.append(event)
         events.reverse()
-        used = slots - sum(event["solver_calls"] for event in events)
-        tools = _TrialTools.model_validate(events[0]["tools"]).model_dump()
-        for event in events:
-            size = event["draft"]["mesh_size_mm"]
-            calls = event["solver_calls"]
-            evidence = event["evidence"]
-            budget = evidence["budget"]
-            ceiling = budget["total_solver_budget"]
-            if (type(size) is not float or not math.isfinite(size) or size < 1
-                    or type(calls) is not int or calls not in (0, 1)
-                    or type(ceiling) is not int or not 0 <= used < ceiling
-                    or _digest(tools) != _digest(event["tools"])):
-                return None
-            before = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)
-            used += calls
-            if budget["consumed"] != used:
-                return None
-            if calls:
-                slot = base / f"multi_load_attempt_{used}"
-                run_id = evidence["run_id"]
-                if (len(run_id) != 32 or UUID(hex=run_id).hex != run_id or not _snapshot_path_ok(slot, 32)
-                        or slot.read_bytes() != run_id.encode("ascii")):
-                    return None
-
-            draft = dict(record["draft"], mesh_size_mm=size)
-            candidate = dict(record, draft=draft)
-            del candidate["intent_digest"]
-            candidate["intent_digest"] = _digest(candidate)
-            trial = dict(preview, draft=draft, token=token_for(candidate))
-            row = dict(mesh_size_mm=size, solver_calls=calls)
-            if event["status"] == "completed":
-                checked = _checked_history(event, "trial", trial, candidate, mesh_row=row)
-                if not checked or "failure_kind" in evidence:
-                    return None
-                row.update(checked["previous_trial"], outcome="completed")
-                # Different targets can produce the same deck, but not conflicting readings.
-                for prior in measured:
-                    if prior["deck_sha256"] == row["deck_sha256"] and any(
-                        prior[key] != row[key] for key in ("checks", "element_count", "element_type")
-                        if key in prior and key in row
-                    ):
-                        return None
-                measured.append(row)
-            elif event["status"] == "blocked":
-                after = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)
-                expected = dict(trial, action="trial", status="blocked", intervention=event["message"],
-                                message=event["message"], solver_calls=calls, tools=tools, budget=after,
-                                token=_budget_token(trial["token"], tools, before),
-                                evidence=dict(evidence, budget=after, solver_calls=calls))
-                if "mesh_accuracy" in event:
-                    expected.update(mesh_accuracy=event["mesh_accuracy"], warnings=event["warnings"])
-                if (_digest(event) != _digest(expected) or not isinstance(event["message"], str)
-                        or "loads" in evidence
-                        or evidence.get("deck_verified", False) is not bool(calls)
-                        or (not calls and (evidence.get("reaction_n") is not None
-                                           or {"run_id", "failure_kind", "nodal_balance"} & evidence.keys()))):
-                    return None
-                row["outcome"] = "failed_after_launch" if calls else "blocked_before_solve"
-            else:
-                return None
-            attempts.append(row)
+        attempts = _mesh_attempts(base, slots, preview, record, token_for, events, measured)
+        if not attempts:
+            return None
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError, OverflowError):
         return None
     if len({row["mesh_size_mm"] for row in measured}) < 2:
@@ -1261,7 +1284,8 @@ def _recorded_warnings(warnings: object) -> str:
     return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
 
 
-def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict, blocked: int) -> str:
+def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict, blocked: int,
+                       attempts: list[dict]) -> str:
     def run_summary(label: str, event: dict) -> str:
         element = event["mesh_accuracy"].get("element_type")
         if not isinstance(element, str) or not simulation_runner._element_corner_count(element):
@@ -1348,6 +1372,23 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: 
         "Verify the original fields, current STEP, material properties, mass and applied forces. "
         "Check strength and linearity. Rerun with mesh refinement to verify convergence.",
     ])
+    if attempts:
+        if any(row["outcome"] == "completed" and not row["passed"] for row in attempts):
+            lines[2:2] = ["**A later mesh trial exceeded a limit.** Check the readings below before deciding.", ""]
+        if any(row["outcome"] != "completed" for row in attempts):
+            lines[2:2] = ["**At least one later mesh trial returned no result.**", ""]
+        lines.extend(["", "## Later mesh trials on the replay STEP", "",
+                      "Historical, unverified nodal samples only; not convergence or approval. "
+                      "The comparison above uses the original replay.", ""])
+        for row in attempts:
+            target = f"- {row['mesh_size_mm']} mm target: "
+            if row["outcome"] != "completed":
+                lines.append(target + "**" + row["outcome"].replace("_", " ") + "**; no result.")
+                continue
+            changed = "**verdict changed from replay**; " if row["passed"] != replay["passed"] else ""
+            readings = ", ".join(f"{c['target']}: {reading(c)}" for c in row["checks"] if "target" in c)
+            lines.append(f"{target}{changed}{nominal(row['checks'])}. Displacements (mm): {readings}. "
+                         f"Warnings: {row['warnings']}.")
     return "\n".join(lines)
 
 
@@ -1383,6 +1424,10 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
         lines = _history_tail(base / "recipe_runs.jsonl", count=None)
         events = (json.loads(line.decode(), object_pairs_hook=_unique) for line in reversed(lines))
         replay = next(events)
+        later = []
+        while replay["action"] == "trial":
+            later.append(replay)
+            replay = next(events)
         if replay["action"] != "replay" or replay["status"] != "completed":
             return None
         blocked = 0
@@ -1405,12 +1450,13 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
         if "budget" in trial and replay["budget"]["consumed"] != trial["budget"]["consumed"] + 1:
             return None
         draft = _MultiDraft.model_validate(saved["draft"])
-        preview, record, current_step, _ = _prepare(package, project_id, draft)
+        preview, record, current_step, _, token_for = _prepare(package, project_id, draft)
         thickness = replay.get("replay_thickness_mm")
         if thickness is not None and (type(thickness) is not float or thickness <= 0):
             return None
         current = _replay_preview(preview, saved, record, thickness)
-        if not _checked_history(replay, "replay", current, record):
+        replay_mesh = dict(checks=replay["checks"]) if later else None
+        if not _checked_history(replay, "replay", current, record, mesh_row=replay_mesh):
             return None
 
         baseline = dict(preview, bindings=saved["bindings"], step_sha256=trial["step_sha256"], checks=[])
@@ -1434,6 +1480,14 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
         if not _checked_history(trial, "trial", baseline, saved):
             return None
 
+        attempts = []
+        if later:
+            later.reverse()
+            slots = _budget(base, 0, "multi_load")["consumed"]
+            attempts = _mesh_attempts(base, slots, preview, record, token_for, later, [replay_mesh], (trial, replay))
+            if not attempts:
+                return None
+
         def side(event):
             result = {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
             result["equilibrium"] = {k: event["evidence"][k] for k in _Equilibrium.model_fields}
@@ -1443,7 +1497,8 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
                     message="Untrusted recorded results only; original results not reverified. "
                             "Not current validation, approval or evidence of which dimensions caused changes.",
                     scope=_MULTI_SCOPE, baseline=side(trial), current=side(replay),
-                    baseline_geometry=geometry, decision_markdown=_decision_markdown(draft, trial, replay, geometry, blocked),
+                    baseline_geometry=geometry,
+                    decision_markdown=_decision_markdown(draft, trial, replay, geometry, blocked, attempts),
                     matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
                     face_mapping=current["revalidation"],
                     face_id_scope="Historical OCC IDs, not live project pointers.")
@@ -1508,8 +1563,8 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if exporting and not isinstance(draft, _MultiDraft):
         raise ValueError("Only saved multi-load recipes can be exported.")
     slots = _budget(base, 0, "multi_load")["consumed"] if inspection else 0
-    preview, record, step, topo = _prepare(package, pid, draft, portable=exporting or imported is not None,
-                                          inspect_history=(base, slots) if slots and previous is None else None)
+    preview, record, step, topo, _ = _prepare(package, pid, draft, portable=exporting or imported is not None,
+                                             inspect_history=(base, slots) if slots and previous is None else None)
     if isinstance(draft, _Draft) and draft.local_hotspot:
         preview.update(local_rules=record["local_rules"], solver_budget=3)
         if previous and previous.get("local_rules") != record["local_rules"]:
