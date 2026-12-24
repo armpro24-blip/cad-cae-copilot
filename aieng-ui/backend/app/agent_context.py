@@ -167,7 +167,7 @@ def build_agent_context(
                 "note": "Standard run counts exclude project-local saved recipe trials. "
                         "Preview does not authorize a solve or confirm a current verdict.",
                 "next_action": {"tool": "cae_preview_recipe", "read_only": True,
-                                "arguments": {"project_id": project_id, "solver_budget": 1}},
+                                "arguments": {"project_id": project_id, "solver_budget": 0}},
             }
         refused = [
             c for c in (context["assembly"].get("attention") or [])
@@ -713,10 +713,11 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
     focus: list[str] = []
     if "saved_multi_load" in context:
         focus.append("Inspect matching history for the project-local saved multi-load check via "
-                     "cae_preview_recipe with solver_budget=1 and no draft or imported flag.")
+                     "cae_preview_recipe with solver_budget=0 and no draft or imported flag.")
     plan = context["package"].get("inspection_plan")
     if plan:
-        focus.append("preview the unverified multi-load plan via cae_preview_recipe"
+        focus.append("Inspect the unverified multi-load plan via cae_preview_recipe with "
+                     "imported=true and solver_budget=0. " + plan["edit_guidance"]
                      if "next_action" in plan else plan["note"])
     impact = context.get("edit_impact") if isinstance(context.get("edit_impact"), dict) else {}
     if impact.get("stale"):
