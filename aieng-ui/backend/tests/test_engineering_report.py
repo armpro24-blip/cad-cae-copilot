@@ -301,6 +301,7 @@ def test_report_identifies_default_pair_and_limits_key_results_to_extraction(tmp
     assert "-50.0%" in html
     assert "near-zero" not in html and "SAME geometry" in html
     assert "first and last runs with results" in html
+    assert "run ID order" not in html
     assert report["summary"]["run_comparison"] == {
         "baseline_run": "run_001", "current_run": "run_003",
     }

@@ -793,7 +793,7 @@ def _run_comparison_html(comparison: dict[str, Any]) -> str:
     pending = comparison.get("requires_revalidation")
     revalidation = "unknown" if pending is None else ("required" if pending else "not required")
     header = (
-        "<p>Comparing the first and last runs with results in run ID order. "
+        "<p>Comparing the first and last runs with results. "
         f"Active geometry revision: {html.escape(str(active)) if active is not None else 'unknown'}. "
         f"Revalidation: {revalidation}.</p>"
         f"<p>{_run('Before', baseline)}<br>{_run('After', current)}</p>"

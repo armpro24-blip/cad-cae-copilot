@@ -423,18 +423,17 @@ def _finish_time(run: dict[str, Any]) -> datetime | None:
 def _order_results(
     solved: list[dict[str, Any]], active: int | None, validator: str | None
 ) -> None:
-    # Generated runs already have a shared sequence. Later solves can reuse
-    # an earlier geometry revision, and need not be the validating run.
-    if all(re.fullmatch(r"run_\d+", run["run_id"]) for run in solved):
-        return
+    # Generated IDs fill gaps, so comparable finish times outrank their numbers.
+    # A later solve can reuse an earlier revision and need not be its validator.
+    generated = all(re.fullmatch(r"run_\d+", run["run_id"]) for run in solved)
 
     # Stable sorts retain legacy numeric order when evidence is tied or absent.
     # Never treat a missing revision or timestamp as earlier than a known one.
-    if all(run["geometry_revision"] is not None for run in solved):
+    if not generated and all(run["geometry_revision"] is not None for run in solved):
         solved.sort(key=lambda run: run["geometry_revision"])
     if all(_finish_time(run) is not None for run in solved):
         solved.sort(key=_finish_time)
-    if validator:
+    if not generated and validator:
         solved.sort(key=lambda run: run["run_id"] == validator and run["geometry_revision"] == active)
 
 
