@@ -3403,7 +3403,13 @@ def test_edit_build123d_integer_count_reports_topology_change(tmp_path: Path) ->
     assert face_change["before_count"] != face_change["after_count"]
 
 
-def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("parameter", "value", "assignment"), [
+    ("width_mm", 10, "GEAR_WIDTH = 10"),
+    ("PITCH", 60, "PITCH = 60"),
+])
+def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(
+    tmp_path: Path, parameter: str, value: int, assignment: str,
+) -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import edit_build123d_parameter, execute_build123d_code
     from app.project_io import get_project, resolve_project_path
@@ -3415,13 +3421,20 @@ def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(tm
         "GEAR_IN_DIA = 30\n"
         "GEAR_OUT_DIA = 50\n"
         "GEAR_WIDTH = 8\n"
-        "gi = Cylinder(GEAR_IN_DIA / 2, GEAR_WIDTH); gi.label = 'gear_input'\n"
-        "go = Cylinder(GEAR_OUT_DIA / 2, GEAR_WIDTH); go.label = 'gear_output'\n"
+        "PITCH = 50\n"
+        "OFFSET = 5\n"
+        "origin = Pos(0, OFFSET, 0)\n"
+        "gi = origin * Pos(-PITCH / 2, 0, 0) * Cylinder(GEAR_IN_DIA / 2, GEAR_WIDTH); gi.label = 'gear_input'\n"
+        "go = origin * Pos(PITCH / 2, 0, 0) * Cylinder(GEAR_OUT_DIA / 2, GEAR_WIDTH); go.label = 'gear_output'\n"
         "result = Compound(children=[gi, go])\n"
     )
     out = execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})
     assert out["status"] == "ok", out
     global_feat = next(f for f in out["feature_graph"]["features"] if f.get("type") == "global_params")
+    model_feat = next(f for f in out["feature_graph"]["features"] if f.get("type") == "model_params")
+    assert model_feat["geometry_refs"] == {}
+    assert global_feat["geometry_refs"] == {}
+    assert any(p["cad_parameter_name"] == "OFFSET" for p in model_feat["parameters"].values())
     assert any(
         p.get("cad_parameter_name") == "GEAR_WIDTH"
         for p in global_feat["parameters"].values()
@@ -3434,7 +3447,7 @@ def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(tm
 
     rejected = edit_build123d_parameter(
         settings, pid,
-        feature_id=global_feat["id"], parameter_name="width_mm", new_value=10,
+        feature_id=global_feat["id"], parameter_name=parameter, new_value=value,
         thumbnail=False,
     )
     assert rejected["status"] == "error"
@@ -3445,7 +3458,7 @@ def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(tm
 
     edited = edit_build123d_parameter(
         settings, pid,
-        feature_id=global_feat["id"], parameter_name="width_mm", new_value=10,
+        feature_id=global_feat["id"], parameter_name=parameter, new_value=value,
         thumbnail=False,
         confirm_scope_risk=True,
     )
@@ -3454,7 +3467,7 @@ def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(tm
     assert edited["confirm_scope_risk"] is True
     with zipfile.ZipFile(pkg, "r") as z:
         source_after = z.read("geometry/source.py").decode("utf-8")
-    assert "GEAR_WIDTH = 10" in source_after
+    assert assignment in source_after
 
 
 def test_edit_build123d_parameter_invalid_value_preserves_geometry(tmp_path: Path) -> None:

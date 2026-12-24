@@ -46,7 +46,13 @@
               "slot",
               "pocket",
               "thread",
-              "hollow_body"
+              "hollow_body",
+              "model_params",
+              "global_params",
+              "loft",
+              "sweep",
+              "revolve",
+              "mirror"
             ]
           },
           "name": {

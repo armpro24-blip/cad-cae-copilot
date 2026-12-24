@@ -5283,6 +5283,7 @@ def _enrich_feature_graph_with_source_params(
             "id": "feat_global_params",
             "type": "global_params",
             "name": "Global Parameters",
+            "geometry_refs": {},
             "parameters": gparams,
             "intent": {"role": "shared_dimensions"},
         })
@@ -5308,6 +5309,7 @@ def _enrich_feature_graph_with_source_params(
                 "id": "feat_model_params",
                 "type": "model_params",
                 "name": "Model Parameters",
+                "geometry_refs": {},
                 "parameters": params,
                 "intent": {"role": "unscoped_dimensions"},
             })

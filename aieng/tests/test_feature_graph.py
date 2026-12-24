@@ -107,6 +107,24 @@ def test_feature_graph_conforms_to_schema(tmp_path):
     assert errors == []
 
 
+def test_feature_graph_schema_cad_writer_types():
+    path = Path(__file__).resolve().parents[1] / "src/aieng/schemas/feature_graph.schema.json"
+    validator = Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+    feature = {"id": "feat_1", "name": "Source feature", "geometry_refs": {}}
+    graph = {"format_version": "0.1.0", "features": [feature]}
+
+    for kind in ("model_params", "global_params", "loft", "sweep", "revolve", "mirror"):
+        feature["type"] = kind
+        validator.validate(graph)
+
+    feature["type"] = "arbitrary_operation"
+    assert not validator.is_valid(graph)
+
+    feature["type"] = "model_params"
+    del feature["geometry_refs"]
+    assert not validator.is_valid(graph)
+
+
 def test_base_plate_candidate_exists(tmp_path):
     package_path = imported_and_topologized_package(tmp_path)
     recognize_features_package(package_path)
