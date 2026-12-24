@@ -8,6 +8,7 @@ import re
 import tempfile
 import zipfile
 import zlib
+from collections import defaultdict
 from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
@@ -77,12 +78,74 @@ class _ForceMismatch(ValueError):
     pass
 
 
-def _check_force(deck: str, nodes: dict, sets: dict, loads: list) -> None:
-    """Compare signed XYZ resultants only, not location or distribution on the mesh."""
+def _check_targets(deck, nodes, elements, sets, parsed, topology, provenance):
+    """Replay the generated force distribution, not continuous CAD face coverage."""
+    from aieng.simulation.force_balance import _cards
+    from aieng.simulation.surface_loads import consistent_weights, facets_within, free_facets
+
+    from .cae_setup_intent import resolve_face_intent
+
+    faces = {f["id"]: f for f in topology["entities"] if f.get("type") == "face"}
+    by_face = defaultdict(list)
+    for load in parsed:
+        hit = resolve_face_intent(topology, load["at"])
+        if hit["status"] != "ok" or not hit["face_ids"]:
+            raise _ForceMismatch("cannot resolve recorded force target")
+        # setup_static splits each group by area, or equally if any area is unknown.
+        ids = hit["face_ids"]
+        areas = [float(faces[f].get("area") or 0) for f in ids]
+        if not all(areas):
+            areas = [1] * len(ids)
+        total = sum(areas)
+        for fid, area in zip(ids, areas):
+            by_face[fid].append([load["size"] * c * area / total for c in load["direction"]])
+
+    targets = {}
+    for name, members in sets.items():
+        if not name.startswith("LOAD_"):
+            continue
+        entity, = provenance["setup_nsets"][name]
+        fid, = provenance["setup_bindings"][entity]
+        if fid not in by_face or targets.setdefault(fid, members) != members:
+            raise _ForceMismatch("recorded force target disagrees with run bindings")
+        # Thin bounds locate axis-aligned planes. For other faces this is only
+        # an exclusion test, not proof of membership in a trimmed surface.
+        bounds = faces[fid]["bounding_box"]
+        if (len(bounds) != 6 or not all(map(_finite, bounds))
+                or any(not bounds[i] - 1e-6 <= x <= bounds[i + 3] + 1e-6
+                       for n in members for i, x in enumerate(nodes[n]))):
+            raise _ForceMismatch("force nodes outside recorded face bounds")
+    if targets.keys() != by_face.keys():
+        raise _ForceMismatch("missing force target in run bindings")
+
+    free = free_facets(elements)
+    expected = defaultdict(float)
+    for fid, members in targets.items():
+        weights = consistent_weights(facets_within(free, members), nodes)
+        if not weights:  # Deck generator's point/line fallback
+            weights = dict.fromkeys(members, 1 / len(members))
+        for dof, components in enumerate(zip(*by_face[fid]), 1):
+            force = math.fsum(components)
+            for n, weight in weights.items():
+                expected[n, dof] += force * weight
+
+    actual = defaultdict(float)
+    for key, fields in _cards(deck):
+        if key == "*CLOAD":
+            target, dof, value = fields
+            for n in ([int(target)] if target.isdigit() else set(sets[target])):
+                actual[n, int(dof)] += float(value)
+    if any(not math.isclose(expected[k], actual[k], rel_tol=1e-7, abs_tol=1e-6)
+           for k in expected.keys() | actual.keys()):
+        raise _ForceMismatch("nodal force disagrees with recorded targets")
+
+
+def _check_force(deck: str, mesh: tuple, loads: list, zf: zipfile.ZipFile, provenance: dict) -> None:
     from aieng.simulation.static_setup_summary import setup_summary
 
     from .cae_setup_intent import parse_load
 
+    nodes, _, sets = mesh
     summary = setup_summary(deck, nodes, sets)
     if summary["status"] != "available":
         raise _ForceMismatch("cannot verify static deck force")
@@ -94,6 +157,13 @@ def _check_force(deck: str, nodes: dict, sets: dict, loads: list) -> None:
         # net components so large opposing authored loads cannot inflate tolerance.
         if not math.isclose(expected, applied, rel_tol=1e-7, abs_tol=1e-6):
             raise _ForceMismatch("recorded force or direction disagrees with deck resultant")
+    try:
+        topology = json.loads(zf.read("geometry/topology_map.json"), object_pairs_hook=_unique_object)
+        _check_targets(deck, *mesh, parsed, topology, provenance)
+    except _ForceMismatch:
+        raise
+    except _READ_ERRORS as exc:
+        raise _ForceMismatch("cannot verify force target from topology and run bindings") from exc
 
 
 def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, regions: list,
@@ -101,7 +171,7 @@ def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, r
     prefix = f"simulation/runs/{run_id}/"
     with nullcontext(package) if isinstance(package, zipfile.ZipFile) else zipfile.ZipFile(package) as zf:
         raw = {f: zf.read(prefix + f) for f in _RUN_FILES}
-        provenance = json.loads(raw["deck_provenance.json"])
+        provenance = json.loads(raw["deck_provenance.json"], object_pairs_hook=_unique_object)
         state = "state/revalidation_status.json"
         current = json.loads(zf.read(state)) if state in zf.namelist() else {}
         if (provenance["run_id"] != run_id or type(provenance["geometry_revision"]) is not int
@@ -125,10 +195,11 @@ def _observations(package: Path | zipfile.ZipFile, run_id: str, metrics: dict, r
             frd.write_bytes(raw["outputs/result.frd"])
             vm, fields = verified_static_fields(frd, stress["value"], deck)
         hashes = {prefix + f: hashlib.sha256(data).hexdigest() for f, data in raw.items()}
+        mesh = parse_mesh(deck, strict_nsets=loads is not None)
+        if loads is not None:
+            _check_force(deck, mesh, loads, zf, provenance)
 
-    nodes, _, sets = parse_mesh(deck, strict_nsets=loads is not None)
-    if loads is not None:
-        _check_force(deck, nodes, sets, loads)
+    nodes = mesh[0]
     disp, = fields["DISP"]
     axes = [disp["components"].index(c) for c in ("D1", "D2", "D3")]
     norms = {n: math.hypot(*(row[i] for i in axes)) for n, row in disp["node_data"].items()}

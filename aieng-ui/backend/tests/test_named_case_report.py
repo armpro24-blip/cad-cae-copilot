@@ -1,4 +1,5 @@
 """Replay the saved post trial through report.generate, without running a solver (#621)."""
+import hashlib
 import json
 import re
 import shutil
@@ -131,7 +132,7 @@ def test_named_screen_not_last_run_or_combined_force(project, reverse):
             assert pytest.approx(value, rel=1e-4) in actuals
 
 
-@pytest.mark.parametrize("change", [{"force_n": 150}, {"direction": "-X"}, {"direction": "+Y"}])
+@pytest.mark.parametrize("change", [{"force_n": 150}, {"direction": "-X"}, {"direction": "+Y"}, {"at": "+Y"}])
 def test_wrong_force_cannot_relabel_run(project, change):
     pid, package = project
     _edit(package, lambda screen, data: screen["cases"]["X"]["simultaneous_loads"][0].update(change))
@@ -144,6 +145,26 @@ def test_wrong_force_cannot_relabel_run(project, change):
         assert any("X:" in issue and "force" in issue and "run_001" in issue for issue in screen["issues"])
     assert result["issues"] == inspection["issues"]
     assert result["issues"][0] in html
+
+
+@pytest.mark.parametrize("destination", [1, 82])
+def test_shifted_force_with_unchanged_resultant(project, destination):
+    def shift(screen, data):
+        path = "simulation/runs/run_001/solver_input.inp"
+        deck = data[path].decode()
+        # Move to the opposite end (also change the set), or another loaded node.
+        if destination == 1:
+            before, members = deck.split("NSET=LOAD_001\n")
+            deck = before + "NSET=LOAD_001\n" + members.replace("80, 81, 82,", "80, 1, 82,", 1)
+        deck = deck.replace("*CLOAD\n81,", f"*CLOAD\n{destination},")
+        data[path] = deck.encode()
+        screen["cases"]["X"]["evidence_sha256"][path] = hashlib.sha256(data[path]).hexdigest()
+
+    _edit(project[1], shift)
+    result, _ = _report(project)
+    assert result["status"] == "incomplete"
+    assert result["evaluated_cases"] == ["Y"]
+    assert any("force" in issue and "run_001" in issue for issue in result["issues"])
 
 
 def test_two_forces_on_one_face_still_refer_to_one_case(project):
