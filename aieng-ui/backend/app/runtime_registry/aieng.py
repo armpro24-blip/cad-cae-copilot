@@ -718,7 +718,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             # Serialize package switches with other imports and viewer writes.
             stack.enter_context(FileLock(str(folder / "selection.json.lock")))
             proj = get_project(active_settings, project_id)
-            current = resolve_project_path(active_settings, project_id, proj.get("aieng_file"))
+            predecessor = proj.get("aieng_file")
+            current = resolve_project_path(active_settings, project_id, predecessor)
             if new_revision:
                 if not current or not current.is_file():
                     raise ValueError("newRevision requires an active project package")
@@ -967,6 +968,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             try:
                 proj = get_project(active_settings, project_id)
                 rel_out = project_relpath(active_settings, project_id, out_path)
+                if new_revision:
+                    proj["previous_aieng_file"] = predecessor
                 proj["aieng_file"] = rel_out
                 # Reimporting an export makes it the source: cad.export_step must not replace it.
                 if result.get("source_type") == "step":
