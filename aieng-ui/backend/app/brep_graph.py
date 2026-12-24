@@ -195,8 +195,27 @@ def build_brep_graph_from_topology(
         "relations": relations,
         "selection_groups": groups,
     }
-    digest = build_brep_digest(graph, entity_index, max_items=digest_limit)
+    # Keep topology-only axis evidence out of the persisted graph and index.
+    digest_faces = [
+        {**face, "axis": raw.get("axis"), "axis_point": raw.get("axis_point"),
+         "cylinder_facing": raw.get("cylinder_facing")}
+        if face["surface_type"] == "cylinder" else face
+        for face, raw in zip(faces, faces_raw)
+    ]
+    digest_graph = {**graph, "entities": {**graph["entities"], "faces": digest_faces}}
+    digest = build_brep_digest(digest_graph, entity_index, max_items=digest_limit)
     return {"brep_graph": graph, "entity_index": entity_index, "digest": digest}
+
+
+def _digest_xyz(value: Any) -> str | None:
+    if not isinstance(value, list) or len(value) != 3:
+        return None
+    try:
+        if not all(type(x) in (int, float) and math.isfinite(x) for x in value):
+            return None
+        return "[" + ",".join(f"{x:.12g}" for x in value) + "]"
+    except OverflowError:
+        return None
 
 
 def build_brep_digest(
@@ -232,6 +251,17 @@ def build_brep_digest(
         faces,
         key=lambda f: (0 if f.get("roles") else 1, -(float(f.get("area_mm2") or 0))),
     )
+    if 1 < max_items < len(sorted_faces):
+        # Reserve up to half for recorded inward cylinders; keep major planes
+        # alongside them and fill spare slots in the original ranked order.
+        inward = [
+            f for f in sorted_faces
+            if f.get("surface_type") == "cylinder" and f.get("cylinder_facing") == "inward"
+        ][:max_items // 2]
+        if inward:
+            planes = [f for f in sorted_faces if f.get("surface_type") == "plane"][:max_items // 2]
+            reserved = {f["id"] for f in inward + planes}
+            sorted_faces.sort(key=lambda f: f["id"] not in reserved)
     for face in sorted_faces[:max_items]:
         parts = [f"- @face:{face['id']}", str(face.get("surface_type") or "other")]
         if face.get("area_mm2") is not None:
@@ -239,7 +269,15 @@ def build_brep_digest(
         if face.get("normal"):
             n = face["normal"]
             parts.append(f"normal=[{n[0]:.2f},{n[1]:.2f},{n[2]:.2f}]")
-        if face.get("radius_mm") is not None:
+        if face.get("surface_type") == "cylinder":
+            radius = face.get("radius_mm")
+            if radius is not None and math.isfinite(radius) and radius > 0:
+                parts.append(f"radius={radius:.12g}mm")
+            point = _digest_xyz(face.get("axis_point"))
+            axis = _digest_xyz(face.get("axis"))
+            if point and axis and any(face["axis"]):
+                parts.append(f"axis_point={point}mm axis={axis}")
+        elif face.get("radius_mm") is not None:
             parts.append(f"radius={float(face['radius_mm']):.2f}mm")
         if face.get("roles"):
             parts.append("roles=" + ",".join(face["roles"]))

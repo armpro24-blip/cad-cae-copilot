@@ -128,6 +128,57 @@ def test_saved_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatc
         assert "saved_multi_load" not in runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
 
 
+def test_agent_context_brep_uses_current_topology_read_only(tmp_path: Path) -> None:
+    from app import brep_graph, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "import", "part.aieng")
+    assert package is not None
+    topology = {"entities": [{"type": "face", "id": "F1"}, {"type": "edge", "id": "E1"}]}
+    for cached in (False, True):
+        with zipfile.ZipFile(package, "w") as out:
+            out.writestr("manifest.json", "{}")
+            out.writestr("geometry/source.step", "unchecked")
+            out.writestr("geometry/normalized.step", "unchecked")
+            out.writestr("geometry/topology_map.json", json.dumps(topology))
+            if cached:
+                out.writestr(brep_graph.BREP_GRAPH_MEMBER, '{"entities":{"faces":[],"edges":[]}}')
+                out.writestr(brep_graph.BREP_DIGEST_MEMBER, "obsolete")
+                out.writestr(brep_graph.ENTITY_INDEX_MEMBER, '{"obsolete":{}}')
+        original = package.read_bytes()
+        block = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})["brep_graph"]
+        assert package.read_bytes() == original
+        assert block["present"] is True
+        assert (block["face_count"], block["edge_count"]) == (1, 1)
+        assert "1 faces, 1 explicit edges" in block["digest"]
+        assert "@face:F1" in block["digest"]
+        assert block["entity_index_sample"]["E1"]["pointer"] == "@edge:E1"
+
+
+def test_agent_context_brep_unavailable_vs_empty(tmp_path: Path) -> None:
+    from app import brep_graph, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "empty", "part.aieng")
+    assert package is not None
+    with zipfile.ZipFile(package, "w") as out:
+        out.writestr("manifest.json", "{}")
+        out.writestr(brep_graph.BREP_DIGEST_MEMBER, "obsolete")
+    block = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})["brep_graph"]
+    assert block["present"] is False
+    assert block.get("face_count") is None and block.get("edge_count") is None
+    assert block.get("digest") is None
+
+    with zipfile.ZipFile(package, "a") as out:
+        out.writestr(brep_graph.BREP_GRAPH_MEMBER, '{"entities":{"faces":[],"edges":[]}}')
+    block = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})["brep_graph"]
+    assert block["present"] is True
+    assert (block["face_count"], block["edge_count"]) == (0, 0)
+    assert "0 faces, 0 explicit edges" in block["digest"]
+
+
 def _write_context_package(pkg: Path) -> None:
     fixture: dict[str, Any] = {
         "template_id": "cantilever_beam",
