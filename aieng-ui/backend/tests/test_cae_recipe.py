@@ -350,6 +350,7 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
     for edit in (
         conflicting_readings,
         lambda rows: rows[2]["mesh_accuracy"].update(element_count=6401),
+        lambda rows: rows[2]["mesh_accuracy"]["jacobian"].update(min_scaled_jacobian=0),
         lambda rows: rows[0]["evidence"]["nodal_balance"].update(residual_n=1),
         lambda rows: rows[1].update(solver_calls=1 - launched),
         lambda rows: rows[1]["evidence"].update(deck_verified=not launched),
@@ -824,6 +825,30 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
             for sample in event["evidence"]["loads"].values():
                 sample["element_count"] = count
         assert counted_history()["decision_markdown"] == page
+        mesh = rows[2]["mesh_accuracy"]
+        final = dict(element_count=4805, inverted_element_count=0, min_scaled_jacobian=0.04)
+        retry = dict(final, status="positive", initial_min_scaled_jacobian=-0.01,
+                     initial_inverted_element_count=1, initial_element_count=4700)
+        repaired = dict(final, curvature_retry={"status": "inverted"}, netgen_retry=retry)
+        mesh["jacobian"] = repaired
+        assert counted_history()["decision_markdown"] == page
+        assert preview(**args)["previous_replay"]["passed"]
+        for invalid in (
+            *(dict(inverted_element_count=v) for v in (1, -1, False, 0.0, None)),
+            *(dict(min_scaled_jacobian=v) for v in (0, -0.01, True, "1", None, float("inf"), float("nan"))),
+            dict(curvature_retry={"status": "inverted"}), dict(netgen_retry=None),
+            *(dict(netgen_retry={k: v for k, v in retry.items() if k != missing})
+              for missing in ("status", "element_count", "inverted_element_count", "min_scaled_jacobian")),
+            *(dict(netgen_retry=dict(retry, **change)) for change in (
+                dict(status="failed"), dict(status="inverted"), dict(inverted_element_count=1),
+                dict(min_scaled_jacobian=0), dict(min_scaled_jacobian=0.05), dict(element_count=4700),
+            )),
+        ):
+            mesh["jacobian"] = dict(final, **invalid)
+            error = counted_history()
+            assert error.get("code") == "inconsistent_recipe_mesh" and "decision_markdown" not in error, invalid
+        assert "previous_replay" not in preview(**args)
+        mesh["jacobian"] = repaired
         replay_loads = rows[2]["evidence"]["loads"]
         for sample in replay_loads.values():
             sample["element_count"] = 5066
