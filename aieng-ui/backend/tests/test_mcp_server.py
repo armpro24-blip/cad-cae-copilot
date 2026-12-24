@@ -1149,6 +1149,46 @@ def test_build_mcp_server_idempotent() -> None:
     assert n1 == n2
 
 
+def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
+    from app import mcp_server as ms
+
+    monkeypatch.setenv("AIENG_MCP_COMPACT_SURFACE", "1")
+    monkeypatch.setenv("AIENG_MCP_EXPERIMENTAL_TOOLS", "1")
+    servers = []
+    monkeypatch.setattr(ms, "_run_doctor_cli", lambda server: servers.append(server) or 0)
+    assert ms.main(["--cad-tool-surface", "--doctor"]) == 0
+    server, = servers
+    assert "CAD-only" in server.instructions
+    assert "cae." not in server.instructions
+    assert "AIENG_MCP_EXPERIMENTAL_TOOLS" not in server.instructions
+    tools = _tool_dict(server)
+    assert set(tools) == {
+        "aieng_agent_readme", "aieng_guide", "aieng_list_projects", "aieng_agent_context",
+        "aieng_create_project", "aieng_inspect_package", "aieng_convert", "aieng_open_workbench",
+        "cad_confirm_modeling_plan", "cad_plan_build123d_skill", "cad_execute_build123d",
+        "cad_get_source", "cad_list_editable_parameters", "cad_propose_edit_parameter",
+        "cad_edit_parameter", "cad_edit_parameters", "cad_author_brief", "cad_get_brief",
+        "cad_critique", "cad_design_review", "cad_diagnose", "cad_get_named_part_bbox",
+        "cad_validate_subpart", "cad_validate_targets", "cad_undo", "cad_export_step",
+        "cad_generate_drawing",
+    }
+    default = _tool_dict(mcp_server)
+    for name, tool in tools.items():
+        assert tool.parameters == default[name].parameters
+        assert tool.description == default[name].description
+        assert tool.annotations == default[name].annotations
+
+
+@pytest.mark.parametrize("flag", ["--compact-tool-surface", "--experimental-tools"])
+def test_cad_tool_surface_rejects_conflicting_flags(flag, capsys) -> None:
+    from app import mcp_server as ms
+
+    with pytest.raises(SystemExit) as exc:
+        ms.main(["--cad-tool-surface", flag])
+    assert exc.value.code == 2
+    assert "--cad-tool-surface cannot be combined" in capsys.readouterr().err
+
+
 def test_compact_tool_surface_reduces_tool_count() -> None:
     """Compact surface exposes only the curated subset of essential tools."""
     from app import mcp_tool_surface
