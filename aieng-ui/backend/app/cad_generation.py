@@ -1110,22 +1110,45 @@ def coaxial(part, ref, axis="Z", label=None, color=None):
     return _aieng_finish(part.moved(Location(d)), label, color)
 
 
-def _aieng_seat(part, radius, normal, seat_radius):
+def _aieng_seat(part, radius, normal, seat_radius, axis_side):
     _aieng_require_positive("mate_concentric_flush", radius=radius)
     direction = Vector(normal).normalized()
     faces = part.faces()
-    def cylinder(r):
+    def cylinder(r, side=None):
         matches = [f for f in faces.filter_by(GeomType.CYLINDER) if abs(f.radius - r) <= 1e-7]
+        if side is not None:
+            if side not in ("+X", "-X", "+Y", "-Y", "+Z", "-Z"):
+                raise ValueError("mate_concentric_flush: axis_side must be +X, -X, +Y, -Y, +Z or -Z")
+            if len(matches) != 2:
+                raise ValueError(f"mate_concentric_flush: {part.label!r} axis_side needs exactly two cylinders "
+                                 f"of radius {r} (found {len(matches)})")
+            world = {"X": Vector(1, 0, 0), "Y": Vector(0, 1, 0), "Z": Vector(0, 0, 1)}[side[1]]
+            lateral = world - direction * world.dot(direction)
+            if lateral.length <= 1e-7:
+                raise ValueError("mate_concentric_flush: axis_side cannot point along the seat normal")
+            lateral = lateral.normalized() * (1 if side[0] == "+" else -1)
+            # Compare parallel axes where they cross a common plane parallel to the seat.
+            scores = []
+            for face in matches:
+                axis = face.axis_of_rotation
+                if axis.direction.cross(direction).length > 1e-7:
+                    raise ValueError("mate_concentric_flush: candidate axes must be perpendicular to seat")
+                point = axis.position - axis.direction * (axis.position.dot(direction) / axis.direction.dot(direction))
+                scores.append(point.dot(lateral))
+            best = max(scores)
+            matches = [f for f, score in zip(matches, scores) if best - score <= 1e-7]
         if len(matches) != 1:
             raise ValueError(f"mate_concentric_flush: {part.label!r} needs exactly one cylinder "
                              f"of radius {r} (found {len(matches)})")
         return matches[0]
 
-    axis = cylinder(radius).axis_of_rotation
+    selected = cylinder(radius, axis_side)
+    axis = selected.axis_of_rotation
     planes = [f for f in faces.filter_by(GeomType.PLANE) if (f.normal_at() - direction).length <= 1e-7]
     if seat_radius is not None:
         _aieng_require_positive("mate_concentric_flush", seat_radius=seat_radius)
-        rim = cylinder(seat_radius).edges()
+        rim = (selected if axis_side is not None and abs(selected.radius - seat_radius) <= 1e-7
+               else cylinder(seat_radius)).edges()
         planes = [f for f in planes if any(e.is_same(r) for e in f.edges() for r in rim)]
     if len(planes) != 1:
         raise ValueError(f"mate_concentric_flush: {part.label!r} needs exactly one plane "
@@ -1133,6 +1156,8 @@ def _aieng_seat(part, radius, normal, seat_radius):
     n = planes[0].normal_at()
     if axis.direction.cross(n).length > 1e-7:
         raise ValueError(f"mate_concentric_flush: {part.label!r} axis must be perpendicular to seat")
+    if axis_side is not None and not any(e.is_same(r) for e in planes[0].edges() for r in selected.edges()):
+        raise ValueError("mate_concentric_flush: axis_side cylinder must share an edge with the seat")
     # Project the cylinder axis origin onto the seat, not the face centroid onto the part.
     return axis.position + n * (planes[0].center() - axis.position).dot(n), n
 
@@ -1152,10 +1177,11 @@ def _aieng_brep_signature(part):
 
 def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
                           moving_normal=(0, 0, -1), fixed_normal=(0, 0, 1),
-                          moving_seat_radius=None, fixed_seat_radius=None):
-    '''Return a moved copy with coincident cylinder axes and opposed, flush seats.'''
-    src, src_n = _aieng_seat(moving, moving_radius, moving_normal, moving_seat_radius)
-    dst, dst_n = _aieng_seat(fixed, fixed_radius, fixed_normal, fixed_seat_radius)
+                          moving_seat_radius=None, fixed_seat_radius=None,
+                          moving_axis_side=None, fixed_axis_side=None):
+    '''Mate axes and opposed seats; signed world sides select a unique extremum of exactly two matching cylinders.'''
+    src, src_n = _aieng_seat(moving, moving_radius, moving_normal, moving_seat_radius, moving_axis_side)
+    dst, dst_n = _aieng_seat(fixed, fixed_radius, fixed_normal, fixed_seat_radius, fixed_axis_side)
     source = Plane(origin=src, z_dir=src_n).location
     target = Plane(origin=dst, z_dir=-dst_n).location
     placed = moving.moved(target * source.inverse())
@@ -1163,6 +1189,8 @@ def mate_concentric_flush(moving, fixed, *, moving_radius, fixed_radius,
         import hashlib
         inputs = (_aieng_brep_signature(moving), moving_radius, fixed_radius,
                   moving_seat_radius, fixed_seat_radius, tuple(src_n), tuple(dst_n))
+        if moving_axis_side is not None or fixed_axis_side is not None:
+            inputs += (moving_axis_side, fixed_axis_side)
         signature = hashlib.sha256(repr(inputs).encode()).hexdigest()
         _aieng_mates.append((placed, fixed, _aieng_brep_signature(placed),
                              _aieng_brep_signature(fixed), signature, list(dst)))

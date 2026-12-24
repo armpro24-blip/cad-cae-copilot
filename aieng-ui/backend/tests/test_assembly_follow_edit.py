@@ -20,6 +20,53 @@ nut = mate_concentric_flush(nut, washer, moving_radius=3.2, fixed_radius=3.2)
 parts = [plate, washer, nut]
 """
 
+
+def test_twin_pins_follow_bore_spacing_and_thickness(tmp_path, monkeypatch):
+    from build123d import GeomType, import_step
+
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path)
+    pid = _project(settings, "twins")
+    code = """from build123d import *
+PLATE_THICKNESS = 6
+HOLE_SPACING = 24
+plate = Box(60, 40, PLATE_THICKNESS) - Pos(HOLE_SPACING/2, 4, 0)*Cylinder(3, 30) - Pos(-HOLE_SPACING/2, 4, 0)*Cylinder(3, 30)
+plate.label = 'plate'
+left = Cylinder(2, 12) + Pos(0, 0, 7)*Cylinder(5, 2)
+left.label = 'left'
+left = mate_concentric_flush(left, plate, moving_radius=2, moving_seat_radius=5, fixed_radius=3, fixed_axis_side='-X')
+right = Cylinder(2, 12) + Pos(0, 0, 7)*Cylinder(5, 2)
+right.label = 'right'
+right = mate_concentric_flush(right, plate, moving_radius=2, moving_seat_radius=5, fixed_radius=3, fixed_axis_side='+X')
+result = Compound(children=[plate, left, right])
+"""
+    out = execute_build123d_code(settings, pid, {"code": code, "thumbnail": False})
+    assert out["status"] == "ok", out
+    for parameter, value, top in (("HOLE_SPACING", 32, 3), ("PLATE_THICKNESS", 10, 5)):
+        graph = json.loads(_package_member(settings, pid, "graph/feature_graph.json"))
+        feature_id, name = next(
+            (f["id"], key) for f in graph["features"] if f.get("name") == "plate"
+            for key, p in f["parameters"].items()
+            if isinstance(p, dict) and p.get("cad_parameter_name") == parameter
+        )
+        edited = edit_build123d_parameter(settings, pid, feature_id, name, value, thumbnail=False)
+        assert edited["status"] == "ok", edited
+        diff = edited["regression_diff"]
+        assert diff["verdict"] == "clean", diff
+        assert {r["part"] for r in diff["changed"] if r["expected"]} == {"plate", "left", "right"}
+        path = tmp_path / "twins.step"
+        path.write_bytes(_package_member(settings, pid, "geometry/generated.step"))
+        parts = {p.label: p for p in import_step(str(path)).children}
+        bores = parts["plate"].faces().filter_by(GeomType.CYLINDER)
+        assert sorted(f.axis_of_rotation.position.X for f in bores) == pytest.approx([-16, 16])
+        for label, x in (("left", -16), ("right", 16)):
+            faces = parts[label].faces()
+            shaft, = [f for f in faces.filter_by(GeomType.CYLINDER) if f.radius == pytest.approx(2)]
+            axis = shaft.axis_of_rotation
+            assert (axis.position.X, axis.position.Y, abs(axis.direction.Z)) == pytest.approx((x, 4, 1))
+            down = [f.center().Z for f in faces.filter_by(GeomType.PLANE) if f.normal_at().Z < 0]
+            assert sorted(down) == pytest.approx([top - 12, top])
+
 _CONTROLS = """
 z = plate.bounding_box().max.Z
 # An unrelated sibling with exactly the same translation.

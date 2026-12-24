@@ -31,7 +31,7 @@ def h() -> dict:
     """The runner's helper namespace (everything up to the excepthook install)."""
     from app.cad_generation import _RUNNER_TEMPLATE
 
-    start = _RUNNER_TEMPLATE.index("# ── aieng high-level modelling helpers")
+    start = _RUNNER_TEMPLATE.index("\n", _RUNNER_TEMPLATE.index("aieng high-level modelling helpers"))
     end = _RUNNER_TEMPLATE.index("_AIENG_PREV_EXCEPTHOOK = sys.excepthook")
     ns: dict = {}
     exec("import sys\nfrom build123d import *\n" + _RUNNER_TEMPLATE[start:end], ns)
@@ -547,6 +547,59 @@ def test_mate_concentric_flush_rotates_offset_moving_bore(h: dict) -> None:
     assert abs(axis.direction.X) == pytest.approx(1)
     assert (axis.position.Y, axis.position.Z) == pytest.approx((4, 9))
     assert placed.bounding_box().min.X == pytest.approx(17)
+
+
+def test_mate_concentric_flush_side_schema() -> None:
+    from app.runtime_tool_schemas import TOOL_SCHEMAS
+
+    guide = TOOL_SCHEMAS["cad.execute_build123d"]["properties"]["code"]["description"]
+    for term in ("fixed_axis_side", "moving_axis_side", "+X", "-X", "seat plane", "Ties", "exactly two"):
+        assert term in guide
+
+
+@pytest.mark.parametrize("right_radius, count", [(3.2, 1), (3, 3)])
+def test_mate_concentric_flush_requires_stable_pair(h: dict, right_radius, count) -> None:
+    from build123d import Box, Cylinder, Pos
+
+    plate = Box(50, 20, 6) - Pos(-10, 0, 0) * Cylinder(3, 10) - Pos(10, 0, 0) * Cylinder(right_radius, 10)
+    if count == 3:
+        plate -= Cylinder(3, 10)
+    with pytest.raises(ValueError, match=f"exactly two cylinders .*found {count}"):
+        h["mate_concentric_flush"](Cylinder(2, 4), plate, moving_radius=2, fixed_radius=3, fixed_axis_side="+X")
+
+
+def test_mate_concentric_flush_oblique_side_and_role_evidence(h: dict) -> None:
+    from build123d import Box, Cylinder, Pos, Rot, Vector
+
+    # Cutter origins are far apart along the axis and reverse the world X ordering.
+    plate = Box(50, 20, 6) - Pos(-10, 0, 40) * Cylinder(2, 100) - Pos(10, 0, -40) * Cylinder(2, 100)
+    fixed = Rot(0, 45, 0) * plate
+    normal = Vector(1, 0, 1).normalized()
+    pin = Cylinder(1, 4)
+    signatures = set()
+    for side, sign in (("+X", 1), ("-X", -1)):
+        placed = h["mate_concentric_flush"](pin, fixed, moving_radius=1, fixed_radius=2,
+                                            fixed_normal=normal, fixed_axis_side=side, fixed_seat_radius=2)
+        expected = normal * 5 + Vector(1, 0, -1).normalized() * (10 * sign)
+        assert (placed.center() - expected).length < 1e-6
+        signatures.add(h["_aieng_mates"][-1][-2])
+    assert len(signatures) == 2
+    moved = h["mate_concentric_flush"](plate, pin, moving_radius=2, fixed_radius=1, moving_axis_side="-X")
+    assert tuple(moved.bounding_box().center()) == pytest.approx((10, 0, 5))
+
+
+def test_mate_concentric_flush_side_refuses_ambiguity_and_blind_back_bore(h: dict) -> None:
+    from build123d import Box, Cylinder, Pos
+
+    # Only the left bore opens on top. Never fall back to it for +X.
+    plate = Box(40, 20, 6) - Pos(-10, 0, 0) * Cylinder(2, 10) - Pos(10, 0, -3) * Cylinder(2, 6)
+    for side, reason in (("+Y", "found 2"), ("-Z", "along"), ("X", "axis_side"), ("+X", "share")):
+        with pytest.raises(ValueError, match=reason):
+            h["mate_concentric_flush"](Cylinder(1, 4), plate, moving_radius=1,
+                                        fixed_radius=2, fixed_axis_side=side)
+    with pytest.raises(ValueError, match="one plane .*found 2"):
+        h["mate_concentric_flush"](Cylinder(1, 4), plate, moving_radius=1, fixed_radius=2,
+                                    fixed_normal=(0, 0, -1), fixed_axis_side="-X")
 
 
 def test_mate_concentric_flush_rejects_missing_or_ambiguous_faces(h: dict) -> None:
