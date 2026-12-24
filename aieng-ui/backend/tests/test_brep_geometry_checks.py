@@ -395,6 +395,41 @@ def test_radial_fit_rotated_offset_and_interference(tmp_path: Path) -> None:
         assert result["measured"]["overlap_length_mm"] == pytest.approx(10)
 
 
+def test_radial_fit_requires_uninterrupted_shared_span(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    def cylinder(r, length, reverse=False):
+        axis = gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(3, 4, 0))
+        if reverse:
+            axis = gp_Ax2(gp_Pnt(0.6 * length, 0.8 * length, 0), gp_Dir(-3, -4, 0))
+        return BRepPrimAPI_MakeCylinder(axis, r, length).Shape()
+
+    def sleeve(length):
+        return BRepAlgoAPI_Cut(cylinder(9, length, True), cylinder(5, length, True)).Shape()
+
+    drill = gp_Ax2(gp_Pnt(6, 8, -12), gp_Dir(0, 0, 1))
+    tool = BRepPrimAPI_MakeCylinder(drill, 1, 24).Shape()
+    pin = BRepAlgoAPI_Cut(cylinder(4.9, 15), tool).Shape()
+    bore = BRepAlgoAPI_Cut(sleeve(15), tool).Shape()
+    step = _make_compound_step(tmp_path, pin, sleeve(8), sleeve(10), bore,
+                               cylinder(4.9, 8), cylinder(4.9, 10))
+    target = dict(kind="radial_fit_within", fit_point_mm=[3, 4, 0],
+                  min_clearance_mm=0.08, max_clearance_mm=0.12)
+    pairs = {"pin": (0, 1), "pin_cut": (0, 2), "bore": (3, 4), "bore_cut": (3, 5)}
+    results = run_brep_checks(step, [
+        dict(target, id=name, part_a=a, part_b=b) for name, (a, b) in pairs.items()
+    ])["results"]
+    for name in ("pin", "bore"):
+        assert results[name]["status"] == "pass", results[name]
+        measured = results[name]["measured"]
+        assert measured["min_radial_clearance_mm"] == pytest.approx(0.1)
+        assert measured["overlap_length_mm"] == pytest.approx(8)
+        interrupted = results[name + "_cut"]
+        assert interrupted["status"] == "unknown" and interrupted["measured"] is None
+
+
 def test_radial_fit_rejects_unsuitable_or_ambiguous_faces(tmp_path: Path) -> None:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
@@ -420,6 +455,7 @@ def test_radial_fit_rejects_unsuitable_or_ambiguous_faces(tmp_path: Path) -> Non
         dict(target, id="two_pins", part_a=5, part_b=6),
     ])["results"]
     assert len(results) == 5
+    assert "inside the shaft wall" in results["ambiguous"]["detail"]
     assert all(r["status"] == "unknown" and r["measured"] is None for r in results.values())
 
 

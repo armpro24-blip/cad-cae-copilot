@@ -266,30 +266,66 @@ def _cylindrical_faces(shape):
         exp.Next()
 
 
-def _full_cylinder(face):
-    # A full UV range can hide slots, cross-drilling or sloping ends. Support
-    # only a single sleeve bounded by two entire rims and one seam used twice.
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+def _full_cylinder_band(face, axis, other_ends):
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_BSplineCurve, GeomAbs_Circle, GeomAbs_Line
     from OCP.TopAbs import TopAbs_EDGE
+    from OCP.gp import gp_Vec
 
+    # Work in this face's V coordinates, including when the other axis is reversed.
+    surface = BRepAdaptor_Surface(face, True)
+    first, last = surface.FirstVParameter(), surface.LastVParameter()
+    direction = gp_Vec(axis.Direction())
+    start, stop = sorted(gp_Vec(axis.Location(), p).Dot(direction) for p in other_ends)
+    lo, hi = max(first, start), min(last, stop)
+    if not math.isfinite(start) or not math.isfinite(stop) or lo >= hi:
+        return False
+
+    # Two full rims bound a connected cylindrical face. Use topology rather
+    # than exact UV endpoint equality (STEP seams can differ by roundoff).
+    # A paired seam inside the band witnesses material; without another
+    # boundary there, the whole open band must belong to this face.
     seams = []
-    rims = 0
+    rims = []
+    cuts = []
     edges = OCP["TopExp_Explorer"](face, TopAbs_EDGE)
     while edges.More():
         edge = OCP["TopoDS"].Edge_s(edges.Current())
         curve = BRepAdaptor_Curve(edge)
-        if OCP["BRep_Tool"].IsClosed_s(edge, face):
-            if curve.GetType() != GeomAbs_Line:
-                return False
-            seams.append(edge)
-        elif (curve.GetType() == GeomAbs_Circle
-              and abs(curve.LastParameter() - curve.FirstParameter() - math.tau) <= 1e-12):
-            rims += 1
+        trim = BRepAdaptor_Curve2d(edge, face)
+        if trim.GetType() == GeomAbs_Line:
+            vs = [trim.Value(t).Y() for t in (trim.FirstParameter(), trim.LastParameter())]
+        elif trim.GetType() == GeomAbs_BSplineCurve:
+            # Positive-weight B-splines lie in their control hull. Even poles
+            # outside the trimmed parameter interval are conservative here.
+            spline = trim.BSpline()
+            vs = [spline.Pole(i).Y() for i in range(1, spline.NbPoles() + 1)]
         else:
             return False
+        if not all(map(math.isfinite, vs)):
+            return False
+        low, high = min(vs), max(vs)
+        if OCP["BRep_Tool"].IsClosed_s(edge, face):
+            if curve.GetType() != GeomAbs_Line or trim.GetType() != GeomAbs_Line:
+                return False
+            if low < hi and high > lo:
+                seams.append(edge)
+        elif (curve.GetType() == GeomAbs_Circle and low == high
+              and abs(curve.LastParameter() - curve.FirstParameter() - math.tau) <= 1e-12):
+            rims.append(low)
+        else:
+            tol = OCP["BRep_Tool"].Tolerance_s(edge)
+            cuts.append((low - tol, high + tol))
         edges.Next()
-    return rims == 2 and len(seams) == 2 and seams[0].IsSame(seams[1])
+    if len(rims) != 2 or len(seams) != 2 or not seams[0].IsSame(seams[1]):
+        return False
+
+    # A loose control hull must not extend the face's UV bounds past a rim.
+    bottom, top = sorted(rims)
+    return bottom < hi and top > lo and all(
+        bottom < low and high < top and (high < lo or low > hi)
+        for low, high in cuts
+    )
 
 
 def _local_cylinders(shape, point):
@@ -341,14 +377,16 @@ def _check_radial_fit(shape_a, shape_b, target):
     local_b = _local_cylinders(shape_b, point)
     pairs = [(a, b) for a in local_a for b in local_b if a[4] != b[4]]
     if len(pairs) != 1:
-        raise ValueError("fit_point_mm must select exactly one bore and pin pair")
+        raise ValueError("fit_point_mm must select exactly one bore and pin pair; for hollow shafts, "
+                         "choose a point inside the shaft wall outside the inner bore in the shared span")
     a, b = pairs[0]
     face_a, axis_a, ends_a, radius_a, bore_a = a
     face_b, axis_b, ends_b, radius_b, _ = b
-    if not _full_cylinder(face_a) or not _full_cylinder(face_b):
-        raise ValueError("fit requires complete cylindrical faces")
     if not axis_a.Direction().IsParallel(axis_b.Direction(), 1e-12):
         raise ValueError("fit requires parallel cylinder axes")
+    if not (_full_cylinder_band(face_a, axis_a, ends_b)
+            and _full_cylinder_band(face_b, axis_b, ends_a)):
+        raise ValueError("fit requires complete cylindrical faces over the overlap")
 
     direction = gp_Vec(axis_a.Direction())
     lo_a, hi_a = [gp_Vec(point, p).Dot(direction) for p in ends_a]
