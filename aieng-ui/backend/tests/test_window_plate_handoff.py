@@ -16,16 +16,16 @@ ROOT = Path(__file__).resolve().parents[3]
 PLATES = ROOT / "scripts/bench/agent_ab/step_handover/window_plate"
 
 
-@pytest.fixture(params=["A", "B"])
-def plate(request, monkeypatch):
+@pytest.fixture(autouse=True)
+def forbid_solve(monkeypatch):
     def unexpected_solve(*args, **kwargs):
         pytest.fail("Window plate inspection must not solve")
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", unexpected_solve)
     monkeypatch.setattr(simulation_runner, "_run_calculix", unexpected_solve)
-    return request.param
 
 
+@pytest.mark.parametrize("plate", ["A", "B"])
 def test_imported_plan_is_inspection_only(plate, tmp_path):
     pytest.importorskip("OCP", reason="Imported STEP validation requires Open CASCADE")
     settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "data",
@@ -76,30 +76,55 @@ def test_imported_plan_is_inspection_only(plate, tmp_path):
         assert preview["bindings"][role]["bbox"] == pytest.approx(bbox, abs=1e-6)
 
 
+@pytest.mark.parametrize("plate", ["A", "B"])
 def test_archived_4mm_results(plate, tmp_path):
+    _check_archive(plate, "results.zip", tmp_path, {"A": 0.157178, "B": 0.199234}[plate])
+
+
+def test_archived_b_2_3mm_results(tmp_path):
+    _check_archive("B", "B-refined.zip", tmp_path, 0.200026)
+
+
+def _check_archive(plate, filename, tmp_path, expected_mm):
     # Stored topology lets the offline reader run even without the CAD kernel.
     with ZipFile(PLATES / f"{plate}.aieng") as package:
         draft = json.loads(package.read("engineering_context/multi_load.json"))["draft"]
         topology = json.loads(package.read("geometry/topology_map.json"))
     bindings, _ = cae_recipe._bind(topology, cae_recipe._MultiDraft(**draft))
-    with ZipFile(PLATES / "results.zip") as archive:
-        deck = archive.read(f"{plate}.inp").decode().splitlines()
+    with ZipFile(PLATES / filename) as archive:
+        deck = archive.read(f"{plate}.inp").decode().replace("\r\n", "\n")
         frd = Path(archive.extract(f"{plate}.frd", tmp_path))
         dat = Path(archive.extract(f"{plate}.dat", tmp_path))
-    deck = "\n".join(deck)
     assert "*MATERIAL, NAME=AL6082-T6\n*ELASTIC\n70000, 0.33\n*DENSITY\n2.7e-09" in deck
     assert "*BOUNDARY\nBC_001, 1, 3, 0" in deck
     surfaces = recipe_deck._LoadSurfaces(deck)
     for role, face in bindings.items():
         recipe_deck._verify_face(surfaces, "BC_001" if role == "fix" else role.upper(), face)
 
+    # Check each emitted traction separately before shared edge nodes are summed.
+    rows = iter(deck.split("*CLOAD\n")[1].split("*NODE FILE")[0].splitlines())
+    for target, force_n in (("LOAD_001", -120), ("LOAD_002", -60)):
+        total = 0.0
+        for node in sorted(surfaces.nodal_shares(target)):
+            number, dof, value = next(rows).split(",")
+            assert (int(number), int(dof)) == (node, 3)
+            total += float(value)
+        assert total == pytest.approx(force_n, abs=1e-4)
+    assert next(rows, None) is None
+
     evidence = {"resultant_n": [0, 0, -180]}
     intent = dict(draft=draft, bindings=bindings, evidence=evidence)
     recipe_deck.read_results(intent, deck, frd, dat)
-    for role in ("load_001", "load_002"):
+    for role, load in zip(("load_001", "load_002"), draft["loads"], strict=True):
         sample = evidence["loads"][role]
         assert sample["component"] == "Uz" and sample["unit"] == "mm"
-        assert sample["sampled_max"] == pytest.approx({"A": 0.157178, "B": 0.199234}[plate], abs=5e-7)
+        assert sample["sampled_max"] == pytest.approx(expected_mm, abs=5e-7)
+        assert load["limit_mm"] == 0.20
+        assert (sample["sampled_max"] > load["limit_mm"]) == (expected_mm > 0.20)
+        if filename == "B-refined.zip":
+            # The static reader rejects non-C3D10 elements before sampling.
+            assert sample["element_count"] == 26649
+            assert sample["deck_sha256"] == "3743bc5408b499db5c3cf7ea1316107e84c14aec2a57870043b01b0c7b05d1c3"
         assert tuple(sample["sampled_location_mm"]) in ((100, 30, -12), (100, 30, 0))
 
     # DAT and FRD reactions must both exclude load applied directly to the clamp.
