@@ -879,6 +879,40 @@ def _drop_manifest_resource(resources: Any, path: str) -> None:
         _drop_manifest_resource(value, path)
 
 
+def _validate_mapping_replacement(path: str, members: dict[str, bytes]) -> None:
+    """Check the final mapping against the same schema and references as strict import."""
+    from aieng.validate import (
+        Level, _cae_target_ids, _schema_validator, _topology_ids_by_type,
+        _validate_cae_mapping_semantics,
+    )
+
+    def document(name: str) -> Any:
+        return json.loads(members[name]) if name in members else None
+
+    mapping = document(path)
+    validator = _schema_validator("cae_mapping.schema.json")
+    if validator is None:
+        raise ValueError(f"{path}: mapping schema validation unavailable")
+    error = next(validator.iter_errors(mapping), None)
+    if error:
+        raise ValueError(f"{path} schema error at {error.json_path}: {error.message}")
+
+    setup = yaml.safe_load(members.get("simulation/setup.yaml", b""))
+    targets = _cae_target_ids(
+        (document("simulation/cae_imports/parsed_boundary_conditions.json"), "boundary_conditions"),
+        (document("simulation/cae_imports/parsed_loads.json"), "loads"),
+        (setup, "boundary_conditions"), (setup, "loads"),
+    )
+    topology = _topology_ids_by_type(document("geometry/topology_map.json"))
+    messages = _validate_cae_mapping_semantics(
+        mapping, document("graph/feature_graph.json"), document("objects/interface_graph.json"),
+        targets, topology["face"] if topology else None,
+    )
+    for message in messages:
+        if message.level is Level.FAIL:
+            raise ValueError(f"{path}: {message.text}")
+
+
 def _apply_patches_to_package(
     package_path: Path,
     patches: list[dict[str, Any]],
@@ -953,6 +987,12 @@ def _apply_patches_to_package(
             diff_meta["removed_paths"] = []
 
         artifact_diffs.append(diff_meta)
+
+    # Legacy first creates may be minimal. An overwrite (even via create_file)
+    # must leave a valid document, after all operations in this batch.
+    mapping_path = "simulation/cae_mapping.json"
+    if mapping_path in existing_names and mapping_path in changed_paths and mapping_path in members:
+        _validate_mapping_replacement(mapping_path, members)
 
     with tempfile.NamedTemporaryFile(
         delete=False, suffix=".aieng", dir=package_path.parent
@@ -1084,10 +1124,8 @@ def annotate_cae_mapping_face_character(package_path: str | Path) -> dict[str, A
             face = faces.get(str(fid))
             if face is None:
                 continue
-            signatures[str(fid)] = {
-                "surface_type": face.get("surface_type"),
-                "normal": face.get("normal"),
-            }
+            signatures[str(fid)] = {key: face[key] for key in ("surface_type", "normal")
+                                    if face.get(key) is not None}
             annotated.append(str(fid))
         if signatures:
             entry["face_signatures"] = signatures

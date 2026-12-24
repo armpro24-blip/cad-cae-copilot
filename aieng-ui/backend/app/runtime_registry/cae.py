@@ -482,6 +482,58 @@ def _find_package_frd(
         return None
 
 
+def _replace_named_setup_bindings(
+    mapping: dict[str, Any], prior_setup: dict[str, Any], bindings: list[dict[str, Any]],
+) -> bool:
+    """Replace setup.yaml's authored pointer bindings, not imported or independent regions."""
+    from aieng.simulation.cae_mapping_writer import METHOD_POINTER, finalize_cae_mapping
+
+    rows = mapping.get("mappings")
+    if not isinstance(rows, list):
+        return False
+    roles = {"boundary_conditions": "fixed_support", "loads": "load_application"}
+    named = {
+        item["target_feature"]: role
+        for key, role in roles.items() if isinstance(prior_setup.get(key), list)
+        for item in prior_setup[key]
+        if isinstance(item, dict) and isinstance(item.get("target_feature"), str)
+    }
+    replaced = []
+    retained = []
+    for row in rows:
+        block = row.get("maps_to") if isinstance(row, dict) else None
+        target = block.get("cae_target_id") if isinstance(block, dict) else None
+        if not isinstance(target, str) or target not in named:
+            retained.append(row)
+            continue
+        faces = row.get("face_ids")
+        if (mapping.get("source_files") != [] or row.get("mapping_method") != METHOD_POINTER
+                or row.get("mapping_status") != "mapped"
+                or not isinstance(faces, list) or len(faces) != 1
+                or row.get("maps_to") != {"cae_target_id": target, "role": named[target],
+                                          "target_pointers": [f"@face:{faces[0]}"]}):
+            raise ValueError(f"Cannot safely replace setup.yaml binding {target!r} in cae_mapping.json.")
+        replaced.append(named[target])
+    if not replaced:
+        return False
+
+    # Author from current resolutions only. Never transfer an old face or
+    # match old and new loads by position in their respective arrays.
+    fresh = [
+        {"cae_entity": item["id"].upper(), "face_ids": [item["target"].removeprefix("@face:")],
+         "maps_to": {"cae_target_id": item["id"],
+                     "role": "fixed_support" if item["id"].startswith("bc_") else "load_application"}}
+        for item in bindings if item["target"].startswith("@face:")
+    ]
+    fresh_roles = [row["maps_to"]["role"] for row in fresh]
+    if not fresh or (mapping.get("stale") and sorted(replaced) != sorted(fresh_roles)):
+        raise ValueError("A complete fresh setup is required to replace named CAE bindings.")
+    authored = finalize_cae_mapping({"mappings": fresh}, method=METHOD_POINTER)
+    mapping["mappings"] = retained + authored["mappings"]
+    mapping["notes"] = authored["notes"] if not retained else mapping["notes"] + authored["notes"]
+    return True
+
+
 def _refresh_stale_setup_mapping(
     mapping: dict[str, Any], bindings: list[dict[str, Any]], topology: dict[str, Any],
 ) -> bool:
@@ -1531,12 +1583,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "loads", loads, authored_by="cae.setup_static"),
             })
 
-        if isinstance(mapping, dict) and mapping.get("stale"):
-            if _refresh_stale_setup_mapping(mapping, boundary_conditions + loads, topology):
-                patches.append({"action_type": "create_file", "path": mapping_path, "content": mapping})
-            else:
-                setup_warnings.append("CAE mapping remains stale: setup did not rebind the entire mapping.")
-
         # Every reader prefers a non-empty simulation/setup.yaml (written by AI
         # preprocessing or a hand patch) over the parsed_* artifacts written here:
         # the deck generator takes its materials, and its loads/BCs whenever the
@@ -1544,6 +1590,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # call reported the new ones. It is replaced as a whole, since a remnant
         # without loads would still outrank them, and the response names what went.
         replaced_setup: list[str] | None = None
+        prior_setup = None
         if prior_setup_raw is not None:
             import yaml as _yaml
 
@@ -1569,6 +1616,21 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "hand patch: a setup.yaml outranks this setup at deck generation; {}.".format(
                     ", ".join(replaced_setup) or "none, empty document", consequence)
             )
+
+        if isinstance(mapping, dict):
+            bindings = boundary_conditions + loads
+            try:
+                changed = isinstance(prior_setup, dict) and _replace_named_setup_bindings(
+                    mapping, prior_setup, bindings)
+            except ValueError as exc:
+                return {"status": "error", "code": "setup_write_failed", "message": str(exc)}
+            if mapping.get("stale"):
+                if _refresh_stale_setup_mapping(mapping, bindings, topology):
+                    changed = True
+                else:
+                    setup_warnings.append("CAE mapping remains stale: setup did not rebind the entire mapping.")
+            if changed:
+                patches.append({"action_type": "create_file", "path": mapping_path, "content": mapping})
 
         patch_result = _tool_cae_apply_setup_patch(
             {"package_path": package_path, "project_id": project_id, "patches": patches}, _ctx
@@ -1747,12 +1809,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 for mapping in mappings:
                     if not isinstance(mapping, dict):
                         continue
-                    for fid in mapping.get("face_ids") or []:
+                    face_ids = mapping.get("face_ids")
+                    for fid in face_ids if isinstance(face_ids, list) else []:
                         if fid:
                             seen.add(str(fid))
                     maps_to = mapping.get("maps_to")
                     if isinstance(maps_to, dict):
-                        for ptr in maps_to.get("target_pointers") or []:
+                        pointers = maps_to.get("target_pointers")
+                        for ptr in pointers if isinstance(pointers, list) else []:
                             if isinstance(ptr, str) and ptr.startswith("@face:"):
                                 seen.add(ptr[len("@face:"):])
             return seen

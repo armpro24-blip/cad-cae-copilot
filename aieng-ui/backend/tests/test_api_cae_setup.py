@@ -1,10 +1,12 @@
 """CAD recommendations, critique and cae.apply_setup_patch."""
 
 import json
+import shutil
 import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -545,6 +547,95 @@ def test_cae_setup_patch_accepts_valid_face_ids_in_cae_mapping(tmp_path: Path) -
     assert result["status"] == "ok"
     diff_paths = {d["path"] for d in result.get("artifact_diffs", [])}
     assert "simulation/cae_mapping.json" in diff_paths
+
+
+@pytest.fixture
+def strict_beam(tmp_path: Path, monkeypatch):
+    from app import runtime
+    from app.runtime_registry.aieng import _validate_received_package
+
+    monkeypatch.setattr(runtime, "_REGISTRY", {})
+    create_app(_make_patch_settings(tmp_path))
+    package = tmp_path / "beam.aieng"
+    shutil.copyfile(_WORKSPACE_ROOT / "docs/assets/cantilever/beam.aieng", package)
+    _validate_received_package(package)
+    return package
+
+
+@pytest.mark.parametrize("case", ["independent", "stale", "missing_evidence"])
+def test_setup_static_replaces_old_setup_targets(strict_beam: Path, case: str) -> None:
+    from app import runtime
+    from app.runtime_registry.aieng import _validate_received_package
+
+    independent = {"cae_entity": "REGION", "cae_type": "analysis_region", "maps_to": None,
+                   "mapping_method": "user_provided", "mapping_status": "unmapped", "confidence": "none"}
+    path = "simulation/cae_mapping.json"
+    with zipfile.ZipFile(strict_beam) as archive:
+        mapping = json.loads(archive.read(path))
+    if case == "independent":
+        mapping["mappings"].append(independent)
+    else:
+        mapping.update(stale=True, stale_reason="CAD snapshot restored")
+        if case == "missing_evidence":
+            mapping["mappings"][0]["maps_to"].pop("target_pointers")
+    patch = runtime.invoke_tool("cae.apply_setup_patch", {
+        "package_path": str(strict_beam),
+        "patch": {"path": path, "operation": "replace_json", "value": mapping},
+    })
+    assert patch["status"] == "ok", patch
+    before = strict_beam.read_bytes()
+    result = runtime.invoke_tool("cae.setup_static", {
+        "package_path": str(strict_beam), "material": "Al6061-T6", "fix": "@face:face_001",
+        "load": {"at": "@face:face_002", "force_n": 50, "direction": "-Z"},
+    })
+    _validate_received_package(strict_beam)
+    if case == "missing_evidence":
+        assert result["status"] == "error" and strict_beam.read_bytes() == before
+        return
+    assert result["status"] == "ok", result
+    with zipfile.ZipFile(strict_beam) as archive:
+        mapping = json.loads(archive.read("simulation/cae_mapping.json"))
+    assert not mapping.get("stale")
+    rows = mapping["mappings"]
+    if case == "independent":
+        rows.remove(independent)
+    assert {row["maps_to"]["cae_target_id"]: row["face_ids"] for row in rows} == {
+        "bc_001": ["face_001"], "load_001": ["face_002"],
+    }
+
+
+def test_mapping_patch_validates_final_document_before_any_write(strict_beam: Path) -> None:
+    from app import runtime
+    from app.runtime_registry.aieng import _validate_received_package
+
+    path = "simulation/cae_mapping.json"
+    with zipfile.ZipFile(strict_beam) as archive:
+        original = json.loads(archive.read(path))
+    legacy = {"schema_version": "0.1", "mappings": [
+        {k: row[k] for k in ("cae_entity", "maps_to", "face_ids")} for row in original["mappings"]
+    ]}
+    before = strict_beam.read_bytes()
+    for patch in [
+        {"action_type": "replace_json", "value": legacy},
+        {"action_type": "create_file", "payload": legacy},
+        {"action_type": "replace_json", "pointer": "/mappings/0/confidence", "value": "invalid"},
+        {"action_type": "replace_json", "pointer": "/mappings/0/maps_to/cae_target_id", "value": "missing"},
+    ]:
+        result = runtime.invoke_tool("cae.apply_setup_patch", {
+            "package_path": str(strict_beam), "patches": [
+                {"path": "simulation/solver_settings.json", "action_type": "merge_object", "value": {"test": 1}},
+                {"path": path, **patch},
+            ],
+        })
+        assert result["status"] == "error" and path in result["message"], result
+        assert strict_beam.read_bytes() == before
+
+    result = runtime.invoke_tool("cae.apply_setup_patch", {
+        "package_path": str(strict_beam),
+        "patch": {"path": path, "operation": "merge_object", "content": {"notes": ["Reviewed"]}},
+    })
+    assert result["status"] == "ok", result
+    _validate_received_package(strict_beam)
 
 
 def test_cae_setup_patch_rejects_absolute_path(tmp_path: Path) -> None:
