@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import tempfile
 import time
 import zipfile
@@ -18,7 +19,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from . import cae_setup_intent, materials_bridge, simulation_runner
+from . import cae_setup_intent, materials_bridge, simulation_runner, snapshots
 from .config import PROJECT_ID
 from .project_io import compute_topology_hash, metadata_path, project_dir, require_project_package
 from .step_import_summary import declared_length_unit
@@ -958,8 +959,7 @@ def _checked_history(event: dict, action: str, preview: dict, record: dict) -> d
         if "token" in preview:
             expected["token"] = _budget_token(preview["token"], event["tools"], before)
     if action == "trial" and "token" not in preview:
-        # Historical topology bytes are unavailable. Only the tested intent
-        # can be checked against the saved record, not this old preview token.
+        # A STEP hash match does not establish the original preview inputs.
         expected["token"] = event["token"]
     if _digest(event) != _digest(expected):
         return None
@@ -999,7 +999,87 @@ def _displacement_summary(checks: list[dict]) -> str:
     return f"Governing: {faces} at {_review_ratio(100 * peak, 100)}% utilization. Multiplier: {multiplier}×."
 
 
-def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict) -> str:
+def _snapshot_path_ok(path: Path, limit: int | None = None) -> bool:
+    info = path.lstat()
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return False
+    if limit is None:
+        return stat.S_ISDIR(info.st_mode)
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit
+
+
+def _baseline_step(settings, project_id: str, digest: str) -> tuple[str, str, bytes] | None:
+    manifest = snapshots._manifest_path(settings, project_id)
+    try:
+        if (not _snapshot_path_ok(manifest.parent.parent) or not _snapshot_path_ok(manifest.parent)
+                or not _snapshot_path_ok(manifest, 1024 * 1024)):
+            return None
+        rows = snapshots._read_manifest(manifest)
+    except OSError:
+        return None
+    for row in reversed(rows[-snapshots._MAX_SNAPSHOTS:]):
+        sid = row.get("snapshot_id")
+        if not isinstance(sid, str) or not sid.isascii() or not snapshots._SNAPSHOT_ID_RE.fullmatch(sid):
+            continue
+        path = manifest.parent / f"{sid}.aieng"
+        try:
+            if not _snapshot_path_ok(path, 64 * 1024 * 1024):
+                continue
+            with zipfile.ZipFile(path) as source:
+                names = source.namelist()
+                if (len(set(n.lower() for n in names)) != len(names)
+                        or any(m.filename != m.orig_filename or stat.S_ISLNK(m.external_attr >> 16)
+                               or "\\" in m.filename or set(m.filename.rstrip("/").split("/")) & {"", ".", ".."}
+                               for m in source.infolist())):
+                    continue
+                # Never fall back to an embedded import in an edited package.
+                if any(n.lower().endswith(("generated.step", "geometry/source.py")) for n in names):
+                    member = _GENERATED
+                else:
+                    member = next(n for n in simulation_runner.GEOMETRY_STEP_MEMBERS if n in names)
+                info = source.getinfo(member)
+                if (info.file_size > 32 * 1024 * 1024
+                        or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                    continue
+                step = source.read(info)
+                if hashlib.sha256(step).hexdigest() == digest:
+                    return sid, member, step
+        except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, StopIteration):
+            continue
+    return None
+
+
+def _solid_volume(step: bytes) -> float:
+    from aieng.geometry.backend import _build_entities_ocp
+
+    entities = _build_entities_ocp(_validated_solid(step))
+    volume, = [e["volume"] for e in entities if e["type"] == "solid"]
+    if not math.isfinite(volume) or volume <= 0:
+        raise ValueError("Invalid STEP solid volume.")
+    return volume
+
+
+def _baseline_geometry(settings, project_id: str, digest: str, current_step: bytes, checks: list) -> dict:
+    match = _baseline_step(settings, project_id, digest)
+    if not match:
+        return dict(status="unverified", message="Baseline geometry unverified: no readable retained "
+                    "snapshot with an active STEP matching the trial SHA-256.")
+    sid, member, step = match
+    try:
+        measured = _solid_volume(step)
+        latest = checks[0]["volume_mm3"] if checks else _solid_volume(current_step)
+    except Exception:
+        return dict(status="unverified", snapshot_id=sid, member=member,
+                    message=f"Baseline STEP hash matched `{sid}`, but solid volumes remain unverified. "
+                            "Check both STEP solids and units.")
+    delta = round(latest - measured, 4)
+    return dict(status="matched", snapshot_id=sid, member=member, volume_mm3=measured,
+                replay_volume_mm3=latest, volume_change_mm3=delta,
+                message=f"Baseline geometry: `{sid}` active STEP matches the trial SHA-256. "
+                        f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).")
+
+
+def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict, geometry: dict) -> str:
     def location(face: _FaceRegion) -> str:
         return f"normal {face.normal} at ({', '.join(map(str, face.point_mm))})"
 
@@ -1026,8 +1106,10 @@ def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict) -> str:
         "",
         f"**Recorded nominal loads.** Baseline {nominal(before)}. Current {nominal(after)}. {mass}",
         "",
-        "Historical force and moment balance checked for consistency. Original STEP and result fields "
-        "remain unverified. No current validation or approval.",
+        geometry["message"],
+        "",
+        "Historical force and moment balance checked for consistency. Original result fields "
+        "and run provenance remain unverified. No current validation or approval.",
         "",
         f"- Baseline trial STEP SHA-256: `{trial['step_sha256']}`",
         f"- Current replay STEP SHA-256: `{replay['step_sha256']}`",
@@ -1087,7 +1169,7 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
         if "budget" in trial and replay["budget"]["consumed"] != trial["budget"]["consumed"] + 1:
             return None
         draft = _MultiDraft.model_validate(saved["draft"])
-        preview, record, _, _ = _prepare(package, project_id, draft)
+        preview, record, current_step, _ = _prepare(package, project_id, draft)
         preview["scope"] = _MULTI_SCOPE
         thickness = replay.get("replay_thickness_mm")
         if thickness is not None and (type(thickness) is not float or thickness <= 0):
@@ -1101,9 +1183,19 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
         # The trial can predate an edit converting an import to generated CAD.
         if "binding_scope" not in trial:
             baseline.pop("binding_scope", None)
+        geometry = _baseline_geometry(settings, project_id, trial["step_sha256"], current_step, preview["checks"])
         if draft.max_mass_g is not None:
             volume = trial["checks"][0]["volume_mm3"]
-            baseline["checks"].append(_volume_mass_check(volume, saved["properties"], draft.max_mass_g))
+            measured = geometry.get("volume_mm3", volume)
+            if measured != volume:
+                return dict(status="error", code="inconsistent_recipe_geometry", solver_calls=0,
+                            message=f"Baseline trial volume disagrees with {geometry['snapshot_id']} "
+                                    f"STEP ({measured} mm³). Check the original geometry and mass record.")
+            check = _volume_mass_check(measured, saved["properties"], draft.max_mass_g)
+            baseline["checks"].append(check)
+            if geometry["status"] == "matched":
+                geometry["mass_g"] = check["actual"]
+                geometry["message"] += " Baseline nominal mass rechecked."
         if not _checked_history(trial, "trial", baseline, saved):
             return None
 
@@ -1113,10 +1205,10 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             return result
 
         return dict(status="historical_unverified", source="recipe_runs.jsonl", solver_calls=0,
-                    message="Untrusted recorded results only; original STEP and results not reverified. "
+                    message="Untrusted recorded results only; original results not reverified. "
                             "Not current validation, approval or evidence of which dimensions caused changes.",
                     scope=_MULTI_SCOPE, baseline=side(trial), current=side(replay),
-                    decision_markdown=_decision_markdown(draft, trial, replay),
+                    baseline_geometry=geometry, decision_markdown=_decision_markdown(draft, trial, replay, geometry),
                     matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
                     face_mapping=current["revalidation"],
                     face_id_scope="Historical OCC IDs, not live project pointers.")
