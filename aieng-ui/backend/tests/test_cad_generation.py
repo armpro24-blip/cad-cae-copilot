@@ -2064,6 +2064,27 @@ def test_validate_subpart_reports_build_error_without_raising() -> None:
     assert any(c["name"] == "builds" and c["status"] == "fail" for c in out["checks"])
 
 
+def test_validate_subpart_shapelist_volume_guidance() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    setup = (
+        "from build123d import Box\n"
+        "a = Box(6, 2, 2).solid()\n"
+        "b = Box(2, 4, 4).solid()\n"
+    )
+    out = validate_subpart(None, {"code": setup + "print('split')\nprint((a - b).volume)"})
+    assert out["status"] == "invalid" and out["code"] == "build_failed"
+    assert out["valid"] is False and out["executed"] is False
+    assert out["stdout"] == "split\n"
+    assert "AttributeError: 'ShapeList' object has no attribute 'volume'" in out["checks"][0]["detail"]
+
+    recipe = out["message"].split("\n", 1)[1]
+    check = validate_subpart(None, {"code": setup + recipe + "\nprint(solid_volume(a - a))"})
+    assert check["mode"] == "inspect"
+    assert list(map(float, check["stdout"].split())) == pytest.approx([16, 24, 0])
+
+
 def test_validate_subpart_surfaces_design_rule_violation() -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import validate_subpart
@@ -2142,6 +2163,7 @@ def test_validate_subpart_uses_actual_result_namespace(
 
 
 @pytest.mark.parametrize("code", [
+    "print([].volume)",
     "print('before error', flush=True)\nundefined_name",
     "print('before error', flush=True)\nresult = undefined_name",
     "print('before error', flush=True)\nresult: object = None",
@@ -2153,6 +2175,7 @@ def test_validate_subpart_inspection_does_not_hide_errors(fragment_runner_withou
     out = validate_subpart(None, {"code": code})
     assert out["status"] == "invalid"
     assert out["code"] == "build_failed"
+    assert out["message"] == "The fragment did not build. Fix the error before committing it."
     assert out["valid"] is False and out["executed"] is False
     assert "mode" not in out
     if "before error" in code:
