@@ -433,7 +433,19 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
         except Exception:
             return None
 
+    # --- Build stable edge and face maps using TopTools (orientation-independent) ---
+    # TopTools_IndexedMapOfShape assigns stable 1-based indices to each unique shape.
+    edge_map = TopTools_IndexedMapOfShape()
+    face_map = TopTools_IndexedMapOfShape()
+    try:
+        TopExp.MapShapes_s(shape, TopAbs_EDGE, edge_map)
+        TopExp.MapShapes_s(shape, TopAbs_FACE, face_map)
+    except AttributeError:
+        TopExp.MapShapes(shape, TopAbs_EDGE, edge_map)
+        TopExp.MapShapes(shape, TopAbs_FACE, face_map)
+
     # --- Solids ---
+    face_owners: dict[int, set[str]] = {}
     solid_count = 0
     exp = TopExp_Explorer(shape, TopAbs_SOLID)
     while exp.More():
@@ -447,6 +459,11 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
         bb = bbox_of(solid)
         if bb:
             entity["bounding_box"] = bb
+        faces = TopExp_Explorer(solid, TopAbs_FACE)
+        while faces.More():
+            index = face_map.FindIndex(faces.Current())
+            face_owners.setdefault(index, set()).add(body_id)
+            faces.Next()
         _add_size(entity, solid)
         entities.append(entity)
         exp.Next()
@@ -458,19 +475,6 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
         if bb:
             entity["bounding_box"] = bb
         entities.append(entity)
-
-    dominant_body_id = f"body_{solid_count:03d}" if solid_count > 0 else "body_001"
-
-    # --- Build stable edge and face maps using TopTools (orientation-independent) ---
-    # TopTools_IndexedMapOfShape assigns stable 1-based indices to each unique shape.
-    edge_map = TopTools_IndexedMapOfShape()
-    face_map = TopTools_IndexedMapOfShape()
-    try:
-        TopExp.MapShapes_s(shape, TopAbs_EDGE, edge_map)
-        TopExp.MapShapes_s(shape, TopAbs_FACE, face_map)
-    except AttributeError:
-        TopExp.MapShapes(shape, TopAbs_EDGE, edge_map)
-        TopExp.MapShapes(shape, TopAbs_FACE, face_map)
 
     # edge_to_face_map: for each edge, list of adjacent faces
     edge_to_face_ttools: TopTools_IndexedDataMapOfShapeListOfShape = (
@@ -501,7 +505,12 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
         face_id = f"face_{i:03d}"
         face_idx_to_id[i] = face_id
         face = _cast_face(face_map.FindKey(i))
-        entity = {"id": face_id, "type": "face", "body_id": dominant_body_id}
+        entity = {"id": face_id, "type": "face"}
+        # A single body_id cannot represent shared faces or loose faces among solids.
+        if solid_count == 0:
+            entity["body_id"] = "body_001"
+        elif len(owners := face_owners.get(i, set())) == 1:
+            entity["body_id"] = next(iter(owners))
 
         bb = bbox_of(face)
         if bb:
