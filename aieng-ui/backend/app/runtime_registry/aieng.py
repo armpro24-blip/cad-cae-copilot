@@ -64,6 +64,67 @@ def _has_occ_faces(package_path: str) -> bool:
     )
 
 
+_FACE_FIELDS = (
+    "id", "body_id", "surface_type", "bounding_box", "area", "normal", "center",
+    "radius", "axis", "axis_point", "cylinder_facing", "sweep_radians",
+)
+
+
+def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]:
+    from ..model_identity import model_snapshot
+    from ..package_inspection import PackageReadCache
+    from ..project_io import require_project_package
+
+    if not isinstance(query, dict) or query.keys() - {"surface_type", "body_id", "offset", "limit"}:
+        raise HTTPException(422, "face_query must be an object with only surface_type, body_id, offset, limit")
+    for key in ("surface_type", "body_id"):
+        if key in query and (not isinstance(query[key], str) or not query[key].strip()):
+            raise HTTPException(422, f"face_query.{key} must be a nonempty string")
+    offset = query.get("offset", 0)
+    limit = query.get("limit", 50)
+    if type(offset) is not int or offset < 0:
+        raise HTTPException(422, "face_query.offset must be a nonnegative integer")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise HTTPException(422, "face_query.limit must be an integer from 1 to 100")
+
+    package = require_project_package(settings, project_id)
+    try:
+        with PackageReadCache(package) as reader:
+            identity, topology = model_snapshot(reader)
+    except (ValueError, BadZipFile, OSError) as exc:
+        raise HTTPException(422, "Invalid package topology or revision") from exc
+    entities = topology.get("entities")
+    if not isinstance(entities, list):
+        raise HTTPException(422, "Missing or invalid entities in geometry/topology_map.json")
+    metadata = topology.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    faces = []
+    total = unknown = 0
+    for entity in entities:
+        if not isinstance(entity, dict) or entity.get("type") != "face":
+            continue
+        if "body_id" in query and entity.get("body_id") != query["body_id"]:
+            continue
+        surface = entity.get("surface_type")
+        if not isinstance(surface, str) or surface.strip().lower() in ("", "unknown"):
+            unknown += 1
+        if "surface_type" in query and surface != query["surface_type"]:
+            continue
+        if offset <= total < offset + limit:
+            faces.append({key: entity[key] for key in _FACE_FIELDS if key in entity})
+        total += 1
+    return {
+        **identity,
+        "provenance": {key: metadata.get(key) for key in ("extraction_backend", "extraction_mode", "real_step_parsing")},
+        "unknown_surface_count": unknown,
+        "total": total,
+        "next_offset": offset + limit if offset + limit < total else None,
+        "faces": faces,
+    }
+
+
 def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schema: Any) -> dict[str, Any]:
     """Register aieng runtime tools."""
     sync_main_symbols(globals())
@@ -74,6 +135,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         pid = inp.get("project_id")
         if not pid:
             raise ValueError("project_id is required for aieng.inspect_package")
+        if "face_query" in inp:
+            return _inspect_faces(active_settings, pid, inp["face_query"])
         return package_summary(active_settings, pid)
 
     def _tool_agent_context(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
@@ -1496,7 +1559,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         description=(
             "Inspect a .aieng package and return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
-            "Call this first when starting work on a project to understand its current state."
+            "Call this first when starting work on a project to understand its current state. "
+            'For targeted dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
+            "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
+            "recheck geometry_id and revision_id across pages. Stored faces do not prove hole intent or "
+            "full depth. axis_point is not a trim endpoint; use bounds for axis-aligned checks and "
+            "watch for partial cylinders and interruptions."
         ),
         input_schema=_schema("aieng.inspect_package"),
     )

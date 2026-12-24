@@ -889,7 +889,28 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 
     # ── read-only inspection ──────────────────────────────────────────────────
-    "aieng.inspect_package": _project_id_schema(),
+    "aieng.inspect_package": _project_id_schema({"properties": {
+        "face_query": {
+            "type": "object",
+            "description": (
+                "Omit for full inspection. Use {} to page through all stored faces or "
+                '{"surface_type":"cylinder"} for cylinders. Follow next_offset until null; '
+                "recheck geometry_id and revision_id on every page. Cylinders do not prove "
+                "hole intent or full depth. axis_point is not a trim endpoint; use bounding_box "
+                "for axis-aligned checks and watch for partial or interrupted cylinders."
+            ),
+            "additionalProperties": False,
+            "properties": {
+                "surface_type": {
+                    "type": "string", "minLength": 1,
+                    "description": "Exact stored surface type, e.g. plane or cylinder.",
+                },
+                "body_id": {"type": "string", "minLength": 1},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            },
+        },
+    }}),
     "aieng.agent_context": _project_id_schema(),
     "aieng.read_audit_log": {
         "type": "object",
