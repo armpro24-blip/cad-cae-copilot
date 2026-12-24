@@ -539,7 +539,7 @@ def imported_boxes(tmp_path, monkeypatch):
         monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: package)
         return package, step, brief
 
-    brief = {}
+    brief = {"validation_targets": []}
     monkeypatch.setattr(cad, "load_cad_brief", lambda *_: brief)
     return create
 

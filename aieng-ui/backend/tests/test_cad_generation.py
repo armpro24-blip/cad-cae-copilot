@@ -2624,6 +2624,68 @@ def test_validate_targets_end_to_end(tmp_path: Path) -> None:
     assert validate_targets(settings, pid, {})["code"] == "missing_targets"
 
 
+def test_brief_rejects_invalid_targets_before_replacing_sidecar(tmp_path):
+    from app import cad_generation as cad
+    from app.main import project_dir
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "keep-brief")
+    fits = [{"kind": "radial_fit_within", "fit_point_mm": [x, 0, 0],
+             "part_a": "shaft", "part_b": "sleeve"} for x in (-5, 5)]
+    check = {"kind": "no_interference", "part_a": "shaft", "part_b": "sleeve"}
+    original = [check, *fits]
+    assert cad.author_brief(settings, pid, {"validation_targets": original})["status"] == "ok"
+    path = project_dir(settings, pid) / "cad_brief.json"
+    before = path.read_bytes()
+    typo = [check, *(dict(t, kind="radial_fitt_within") for t in fits)]
+    for bad in (typo, [check, None], [check, {}], [check, {"kind": []}], {}, None, "bad", 1):
+        result = cad.author_brief(settings, pid, {"validation_targets": bad})
+        assert result["status"] == "error", bad
+        assert "validation_targets" in result["message"]
+        if isinstance(bad, list):
+            assert "validation_targets[1]" in result["message"]
+        if bad is typo:
+            assert "radial_fitt_within" in result["message"]
+            assert "radial_fit_within" in result["message"]
+        assert path.read_bytes() == before
+        assert cad.get_brief(settings, pid)["validation_targets"] == original
+
+
+def test_invalid_saved_brief_blocks_implicit_checks_only(tmp_path, monkeypatch):
+    from aieng.converters.cad_brief import normalize_cad_brief
+    from app import cad_generation as cad
+    from app.main import project_dir
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "legacy-brief")
+    path = project_dir(settings, pid) / "cad_brief.json"
+    package = tmp_path / "sample.aieng"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(_SAMPLE_TOPOLOGY))
+    monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
+    monkeypatch.setattr(cad, "design_review", lambda *_: {"status": "ok", "summary": {}})
+    assert cad.validate_targets(settings, pid, {})["code"] == "missing_targets"
+    assert cad.diagnose(settings, pid)["verdict"] == "ready"
+    good = {"kind": "part_count", "count": 1}
+    typo = {"kind": "radial_fitt_within"}
+    legacy = normalize_cad_brief({"validation_targets": [good, typo]})
+    for content in (
+        json.dumps(legacy), "{", "null", "[]", "{}",
+        *(json.dumps({"validation_targets": value}) for value in (None, {}, [good, typo], [good, 1])),
+    ):
+        path.write_text(content, encoding="utf-8")
+        for result in (cad.get_brief(settings, pid), cad.validate_targets(settings, pid, {}), cad.diagnose(settings, pid)):
+            assert result["status"] == "error", (content, result)
+            assert "validation_targets" not in result
+            assert "cad.author_brief" in result["message"]
+        assert cad.validate_targets(settings, pid, {"targets": [good]})["verdict"] == "pass"
+        assert path.read_text(encoding="utf-8") == content
+
+    assert cad.author_brief(settings, pid, {"parts": [{}], "validation_targets": [good]})["status"] == "ok"
+    assert cad.validate_targets(settings, pid, {})["verdict"] == "pass"
+    assert cad.diagnose(settings, pid)["verdict"] == "ready"
+
+
 def test_cad_brief_feeds_validate_targets_end_to_end(tmp_path: Path) -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import author_brief, execute_build123d_code, get_brief, validate_targets
