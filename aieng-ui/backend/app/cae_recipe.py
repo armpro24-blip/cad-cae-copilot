@@ -1052,7 +1052,11 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         draft = imported.draft
     if draft is None:
         if not saved.is_file():
-            raise ValueError("No saved recipe. Preview and test a draft first.")
+            raise ValueError(
+                "No saved recipe. For an imported multi-load plan, inspect with "
+                "cae_preview_recipe, imported=true and solver_budget=0. "
+                "For a new local recipe, preview and test a draft first."
+            )
         previous = _read_tested(saved)
         draft = TypeAdapter(_Recipe).validate_python(previous["draft"])
     inspection = request.solver_budget == 0

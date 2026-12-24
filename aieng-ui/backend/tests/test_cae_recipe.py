@@ -191,7 +191,9 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
     base = project_dir(settings, fresh)
     uploaded = base / upload.json()["aieng_file"]
     local = dict(project_id=fresh, solver_budget=1)
-    assert preview(**local)["status"] == "blocked"
+    missing = preview(**local)
+    assert missing["status"] == "blocked"
+    assert "imported=true" in missing["message"] and "solver_budget=0" in missing["message"]
     inspection = preview(**local, imported=True)
     assert inspection["status"] == "ready" and not inspection["solver_calls"], inspection
     assert "token" not in inspection

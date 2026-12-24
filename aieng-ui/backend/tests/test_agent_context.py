@@ -81,12 +81,15 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
                 assert plan["status"] == "unverified"
                 assert plan["next_action"] == {
                     "tool": "cae_preview_recipe", "read_only": True,
-                    "arguments": {"project_id": pid, "imported": True, "solver_budget": 1},
+                    "arguments": {"project_id": pid, "imported": True, "solver_budget": 0},
                 }
-                assert "cae_preview_recipe" in context["agent_brief"]["next_decision_focus"][0]
+                focus = context["agent_brief"]["next_decision_focus"][0]
+                assert "cae_preview_recipe" in focus and "solver_budget=0" in focus
+                assert "new project" in plan["edit_guidance"] and plan["edit_guidance"] in focus
             else:
                 assert plan["status"] == "invalid_or_unreadable"
                 assert "next_action" not in plan
+                assert "edit_guidance" not in plan
 
 
 def test_saved_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatch):
@@ -118,9 +121,10 @@ def test_saved_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatc
     hint = context["saved_multi_load"]
     assert hint["status"] == "unverified" and "exclude" in hint["note"]
     assert hint["next_action"] == {"tool": "cae_preview_recipe", "read_only": True,
-                                   "arguments": {"project_id": pid, "solver_budget": 1}}
+                                   "arguments": {"project_id": pid, "solver_budget": 0}}
     assert context["package"]["inspection_plan"]["next_action"]["arguments"]["imported"]
     assert "no draft" in context["agent_brief"]["next_decision_focus"][0]
+    assert "solver_budget=0" in context["agent_brief"]["next_decision_focus"][0]
     assert "private-material" not in json.dumps(context)
     assert context["claim_advancement"] == "none"
     for data in ("{", json.dumps(dict(record, intent_digest="wrong")), " " * (1024 * 1024) + json.dumps(record)):
