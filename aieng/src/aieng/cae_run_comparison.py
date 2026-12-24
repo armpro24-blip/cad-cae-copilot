@@ -155,6 +155,9 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
                     if (data.get("run_id", run_id) == run_id and names.count(member) == 1
                             and data.get("solver_input", inp) == inp):
                         record["geometry_revision"] = _revision(revision)
+                        size = data.get("element_size_mm")
+                        if type(size) in (int, float) and 0 < size < math.inf:
+                            record["recorded_target_element_size_mm"] = size
                     bindings = data.get("setup_bindings")
                     # `None` = the deck did not record what it bound, which is
                     # not the same as "it bound nothing".
@@ -666,6 +669,8 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
         "selected": "explicit" if explicit else "default",
         "geometry_revision": run["geometry_revision"],
         "geometry_relation": run["geometry_relation"],
+        **({"recorded_target_element_size_mm": run["recorded_target_element_size_mm"]}
+           if "recorded_target_element_size_mm" in run else {}),
         **({"force_balance": run["force_balance"]} if "force_balance" in run else {}),
         **({"static_model": run["static_model"]} if "static_model" in run else {}),
         "solver_executed": run["solver_executed"],

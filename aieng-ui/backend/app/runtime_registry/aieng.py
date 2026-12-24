@@ -183,7 +183,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
     def _tool_inspect_package(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         pid = inp.get("project_id")
         if not pid:
-            raise ValueError("project_id is required for aieng.inspect_package")
+            raise ValueError(
+                "project_id is required for aieng.inspect_package. With import permission, "
+                "use aieng.create_project then aieng.convert with project_id and sourcePath (.aieng)."
+            )
         from ..project_io import require_project_package
 
         if "displacement_peak_run" in inp:
@@ -1695,7 +1698,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_inspect_package,
         read_only=True,
         description=(
-            "Inspect a .aieng package and return the full project semantic summary "
+            "Inspect a project by project_id. To import a standalone .aieng with permission, "
+            "use aieng.create_project then aieng.convert with project_id and sourcePath. "
+            "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
             "For independent named loads, see step_load_cases for limits, whole-part and regional "
             "governing cases and caveats. Incomplete screens do not establish a decision. "
