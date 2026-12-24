@@ -43,6 +43,27 @@ def _convergence_scope(analysis: dict[str, Any]) -> dict[str, Any] | None:
     return {"study_revision": study, "current_revision": current, "status": status}
 
 
+def _has_occ_faces(package_path: str) -> bool:
+    from zipfile import ZipFile
+
+    from ..package_inspection import read_package_json
+
+    with ZipFile(package_path) as archive:
+        topology = read_package_json(archive, "geometry/topology_map.json")
+    if not isinstance(topology, dict):
+        return False
+    metadata = topology.get("metadata")
+    entities = topology.get("entities")
+    # OCC can emit a synthetic root solid even when no faces were parsed.
+    return (
+        isinstance(metadata, dict)
+        and metadata.get("extraction_backend") == "occ"
+        and metadata.get("real_step_parsing") is True
+        and isinstance(entities, list)
+        and any(isinstance(e, dict) and e.get("type") == "face" and e.get("id") for e in entities)
+    )
+
+
 def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schema: Any) -> dict[str, Any]:
     """Register aieng runtime tools."""
     sync_main_symbols(globals())
@@ -432,6 +453,22 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         model_id: str | None = inp.get("modelId") or inp.get("model_id")
         execute_shape_ir: bool = bool(inp.get("executeShapeIr", inp.get("execute_shape_ir", True)))
 
+        new_revision = inp.get("newRevision", False)
+        if not isinstance(new_revision, bool):
+            raise ValueError("newRevision must be a boolean")
+        if new_revision:
+            if not isinstance(project_id, str) or not project_id:
+                raise ValueError("newRevision requires project_id")
+            source_path_str = inp.get("sourcePath")
+            if not isinstance(source_path_str, str) or _Path(source_path_str).suffix.lower() not in {".step", ".stp"}:
+                raise ValueError("newRevision requires an explicit STEP/STP sourcePath")
+            if inp.get("overwrite", False) is not False or any(
+                key in inp for key in ("outPath", "out_path", "converterId", "converter_id")
+            ):
+                raise ValueError("newRevision cannot use overwrite, outPath or converterId")
+            # Check existence before creating any project directories or lock files.
+            get_project(active_settings, project_id)
+
         # Resolve source_path from project.source_step if not provided
         if not source_path_str and project_id:
             proj = get_project(active_settings, project_id)
@@ -473,7 +510,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             }
 
         out_path = _Path(out_path_str)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if not new_revision:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
 
         destination = out_path
         next_revision = None
@@ -483,10 +521,24 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             stack.enter_context(FileLock(str(folder / "selection.json.lock")))
             proj = get_project(active_settings, project_id)
             current = resolve_project_path(active_settings, project_id, proj.get("aieng_file"))
-            if current and current.exists() and out_path.resolve().is_relative_to(folder.resolve()):
+            if new_revision:
+                if not current or not current.is_file():
+                    raise ValueError("newRevision requires an active project package")
+                if out_path.parent.resolve() != folder.resolve() / "packages":
+                    raise ValueError("Invalid project packages directory")
+            if new_revision or (current and current.exists() and out_path.resolve().is_relative_to(folder.resolve())):
                 stack.enter_context(FileLock(str(current) + ".lock", timeout=30))
                 next_revision = int(model_identity(current)["revision_id"]) + 1
-                if overwrite and out_path.resolve() == current:
+                if new_revision:
+                    packages = out_path.parent
+                    packages.mkdir(exist_ok=True)
+                    stem = f"{source_path.stem}-r{next_revision}"
+                    destination = packages / f"{stem}.aieng"
+                    suffix = 1
+                    while destination.exists() or destination.is_symlink():
+                        destination = packages / f"{stem}-{suffix}.aieng"
+                        suffix += 1
+                if new_revision or (overwrite and out_path.resolve() == current):
                     # Never expose a transient revision zero at the live path.
                     stage = stack.enter_context(TemporaryDirectory(dir=out_path.parent))
                     out_path = _Path(stage) / destination.name
@@ -529,6 +581,15 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     "No real B-Rep topology was extracted (placeholder or none): faces cannot be "
                     "named for a CAE setup from this import."
                 )
+
+        if new_revision and (
+            not step_enrichment or step_enrichment.get("topology_backend") != "occ"
+            or not _has_occ_faces(str(out_path))
+        ):
+            raise ValueError(
+                "newRevision requires real OCC topology with faces. Check that the STEP file "
+                "is readable and the OCP STEP runtime is available. Active package unchanged."
+            )
 
         shape_ir_execution: dict[str, Any] | None = None
 
@@ -689,7 +750,15 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             status.update(current_geometry_revision=next_revision, triggering_tool="aieng.convert")
             _write_revalidation_status_dict(out_path, status)
             if out_path != destination:
-                out_path.replace(destination)
+                if new_revision:
+                    # The STEP importer checks existence then opens for writing.
+                    # Publish exclusively even if another writer raced our lock.
+                    from shutil import copyfileobj
+
+                    with out_path.open("rb") as src, destination.open("xb") as dst:
+                        copyfileobj(src, dst)
+                else:
+                    out_path.replace(destination)
                 out_path = destination
                 result["out_path"] = str(destination)
 
@@ -712,9 +781,13 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                             sources.append(imported.name)
                 proj["status"] = "converted"
                 save_project(active_settings, proj)
+                if new_revision and get_project(active_settings, project_id).get("aieng_file") != rel_out:
+                    raise ValueError("Project did not retain the new active package")
                 if shape_ir_execution and shape_ir_execution.get("status") == "ok":
                     preview_result = convert_asset(active_settings, project_id)
-            except Exception:
+            except Exception as exc:
+                if new_revision:
+                    raise ValueError(f"Failed to activate {out_path}: {exc}") from exc
                 log_exception(
                     LOGGER,
                     "Failed to persist converted project metadata; keeping tool result.",
@@ -1575,7 +1648,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Convert a CAD/Shape source file (.step/.stp/.FCStd/.shape.json/.shape_ir.json) "
             "to a .aieng package. Shape IR sources also generate build123d source.py and, "
             "by default, execute it to publish STEP/STL/GLB viewer artifacts. "
-            "Automatically updates project aieng_file on success. For imported STEP edits check "
+            "Automatically updates project aieng_file on success. For a project with an active "
+            "package, set newRevision=true with a STEP/STP sourcePath to switch to a fresh "
+            "package without overwriting originals. Omit overwrite, outPath and converterId. "
+            "Then check geometry in aieng.agent_context and revalidate conditions. "
+            "For imported STEP edits check "
             "cad.get_source for has_base; for measurement only use cad.validate_subpart instead."
         ),
         input_schema=_schema("aieng.convert"),
