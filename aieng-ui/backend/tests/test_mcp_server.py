@@ -113,6 +113,73 @@ def receive_project(tmp_path, monkeypatch):
     return call, data / "projects" / pid, source
 
 
+def test_archived_displacement_peak(receive_project) -> None:
+    import asyncio
+    from pathlib import Path
+
+    call, project, source = receive_project
+    original = (Path(__file__).resolve().parents[3] / "docs/assets/gripper/carrier.aieng").read_bytes()
+    source.write_bytes(original)
+    received = call("aieng_convert", project_id=project.name, sourcePath=str(source))
+    active = Path(received["out_path"])
+
+    server = _build_mcp_server()
+    _read_guide(server, "full")
+    tool = "aieng_inspect_package"
+    assert "displacement_peak_run" in _tool_dict(server)[tool].parameters["properties"]
+
+    def inspect(**args):
+        result = asyncio.run(server.call_tool(tool, {"project_id": project.name, **args}))
+        return json.loads(_tool_text(result))
+
+    assert "members" in inspect()
+    for run, node, xyz, vector, magnitude in (
+        ("run_001", 691, [88.0591, 47.9049, 12], [0.00710045, 0.00263926, -0.0837471], 0.08408899358),
+        ("run_002", 1008, [87.6791, -48.9605, 12], [0.00712172, -0.00262854, -0.0839591], 0.08430159305),
+    ):
+        peak = inspect(displacement_peak_run=run)
+        assert peak["run_id"] == run and peak["length_unit"] == "mm"
+        assert peak["frd_member"] == f"simulation/runs/{run}/outputs/result.frd"
+        assert peak["max_magnitude"] == pytest.approx(magnitude)
+        assert peak["peak_node_count"] == 1
+        assert peak["peak_nodes"] == [dict(node_id=node, vector=vector, undeformed_global_xyz=xyz)]
+    for invalid in ("", "../run_001", "run_001/outputs/result.frd", "run_003"):
+        assert inspect(displacement_peak_run=invalid)["status"] == "error"
+    assert inspect(displacement_peak_run="run_001", face_query={})["status"] == "error"
+    assert source.read_bytes() == active.read_bytes() == original
+
+
+def test_peak_ties_and_invalid_archives(tmp_path) -> None:
+    from zipfile import ZipFile
+    from aieng.simulation.displacement_peak import archived_displacement_peak
+
+    package = tmp_path / "test.aieng"
+    deck = "*STEP\n*STATIC\n*END STEP"
+    mesh = "    2C                         2     1\n"
+    rows = " -1         2 3.00000E+00 4.00000E+00 0.00000E+00\n -1         1 0.00000E+00 0.00000E+00-5.00000E+00\n"
+    header = ("  100CL  101 1.000000000           2                     0    1           1\n"
+              " -4  DISP        3    1\n -5  D1\n -5  D2\n -5  D3\n")
+    field = header + rows + " -3\n"
+
+    def query(result, procedure=deck):
+        with ZipFile(package, "w") as archive:
+            archive.writestr("manifest.json", '{"units":{"length":"mm"}}')
+            archive.writestr("simulation/runs/test/solver_input.inp", procedure)
+            archive.writestr("simulation/runs/test/outputs/result.frd", mesh + rows + " -3\n" + result)
+        return archived_displacement_peak(package, "test")
+
+    peak = query(field)
+    assert peak["peak_node_count"] == 2 and peak["max_magnitude"] == 5
+    assert [n["node_id"] for n in peak["peak_nodes"]] == [1, 2]
+    for invalid in ("", field + field, field.removesuffix(" -3\n"),
+                    field.replace("D2", "D1"), field.replace("E+00\n -3", "E+0\n -3"),
+                    field.replace("-5.00000E+00", "         NaN"), field.replace("-1         2 ", "-1         1 ")):
+        with pytest.raises(ValueError):
+            query(invalid)
+    with pytest.raises(ValueError, match="static"):
+        query(field, deck.replace("*STATIC", "*BUCKLE"))
+
+
 def test_receive_project_package(receive_project) -> None:
     from pathlib import Path
     from zipfile import ZipFile

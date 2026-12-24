@@ -184,6 +184,19 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         pid = inp.get("project_id")
         if not pid:
             raise ValueError("project_id is required for aieng.inspect_package")
+        if "displacement_peak_run" in inp:
+            from aieng.simulation.displacement_peak import archived_displacement_peak
+            from ..project_io import require_project_package
+
+            if "face_query" in inp:
+                raise HTTPException(422, "Choose displacement_peak_run or face_query, not both")
+            package = require_project_package(active_settings, pid)
+            try:
+                return archived_displacement_peak(package, inp["displacement_peak_run"])
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except (BadZipFile, OSError, RuntimeError) as exc:
+                raise HTTPException(422, "Cannot read archived displacement evidence") from exc
         if "face_query" in inp:
             return _inspect_faces(active_settings, pid, inp["face_query"])
         return package_summary(active_settings, pid)
@@ -1660,6 +1673,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Inspect a .aieng package and return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
             "Call this first when starting work on a project to understand its current state. "
+            "Pass displacement_peak_run with an exact archived run ID for the static peak "
+            "nodal displacement, vector and undeformed global location instead of the summary. "
             'For targeted dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
             "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
             "recheck geometry_id and revision_id across pages. Stored faces do not prove hole intent or "

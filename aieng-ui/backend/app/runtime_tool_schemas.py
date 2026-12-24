@@ -890,6 +890,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 
     # ── read-only inspection ──────────────────────────────────────────────────
     "aieng.inspect_package": _project_id_schema({"properties": {
+        "displacement_peak_run": {
+            "type": "string",
+            "description": (
+                "Exact directory ID under simulation/runs from summary members (e.g. run_001), "
+                "not a path. Returns only peak evidence from that run's single static DISP field "
+                "in outputs/result.frd, including ties. Cannot combine with face_query."
+            ),
+        },
         "face_query": {
             "type": "object",
             "description": (
