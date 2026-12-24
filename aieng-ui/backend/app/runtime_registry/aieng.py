@@ -189,6 +189,27 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             )
         from ..project_io import require_project_package
 
+        if "compare_step_pair" in inp:
+            if inp["compare_step_pair"] is not True:
+                raise HTTPException(422, "compare_step_pair must be true or omitted")
+            if "face_query" in inp or "displacement_peak_run" in inp:
+                raise HTTPException(422, "Cannot combine compare_step_pair with face_query or displacement_peak_run")
+            package = require_project_package(active_settings, pid)
+            try:
+                from .step_pair import compare_step_pair
+            except ImportError as exc:
+                raise HTTPException(422, "STEP comparison requires the backend CAD extra (OCP)") from exc
+            try:
+
+                with TemporaryDirectory() as tmp:
+                    snapshot = Path(tmp) / "snapshot.aieng"
+                    _copy_valid_package(package, snapshot)
+                    return compare_step_pair(snapshot)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(422, "Cannot read package or compute OCC STEP differences") from exc
+
         if "displacement_peak_run" in inp:
             from aieng.simulation.displacement_peak import archived_displacement_peak
 
@@ -1700,6 +1721,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         description=(
             "Inspect a project by project_id. To import a standalone .aieng with permission, "
             "use aieng.create_project then aieng.convert with project_id and sourcePath. "
+            "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
+            "generated.step solid additions/removals and bounds (not revision history). "
             "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
             "For independent named loads, see step_load_cases for limits, whole-part and regional "
