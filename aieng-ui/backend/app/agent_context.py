@@ -16,6 +16,7 @@ from . import action_selector
 from . import cad_observation
 from . import computed_metrics as computed_metrics_module
 from . import design_targets as design_targets_module
+from . import snapshots
 from . import target_comparison as target_comparison_module
 from .config import Settings, now_iso
 from .cae_payload_profile import compact_cae_block, profile_payload
@@ -192,6 +193,7 @@ def build_agent_context(
                 "the assembly is not safe to solve."
             )
         context["agent_brief"] = _agent_brief(context)
+        context["agent_brief"]["cad_recovery"] = _cad_recovery(settings, context)
         return context
     finally:
         if owns_reader and reader is not None:
@@ -699,6 +701,25 @@ def _requires_approval(tool_hint: str) -> bool:
     return tool_hint in {
         "cae.run_solver",
     }
+
+
+def _cad_recovery(settings: Settings, context: dict[str, Any]) -> dict[str, Any]:
+    revision = context["revision_id"]
+    flags = snapshots.history_flags(settings, context["project_id"])
+    recovery = {"scope": "project_local", "revision_id": revision, **flags}
+    if flags["can_undo"] or flags["can_redo"]:
+        recovery["guidance"] = (
+            "For cad.undo use the current revision_id as expected_revision_id"
+            + (" and set redo=true." if flags["can_redo"] else ".")
+            if revision is not None else "Refresh context before recovery; revision unavailable."
+        )
+    elif (revision not in (None, "0") or context["cad"].get("last_edit")
+          or (context["cae"].get("simulation_run_summary") or {}).get("runs")):
+        recovery["guidance"] = (
+            "Do not attempt undo or redo here. Solver runs and edit history are not restore points. "
+            "For undo, ask for the original workbench project or ask its owner to undo."
+        )
+    return recovery
 
 
 def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
