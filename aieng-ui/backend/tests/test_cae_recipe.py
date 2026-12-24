@@ -542,6 +542,8 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", solved)
     change(5)
+    with zipfile.ZipFile(package) as archive:
+        original_step = archive.read("geometry/normalized.step")
     trial = run("trial", preview(**args)["token"], **args)
     assert trial["passed"] and trial["solver_calls"] == 1
     if isinstance(fix, dict):
@@ -581,6 +583,8 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert pair["status"] == "historical_unverified" and pair["solver_calls"] == 0, pair
     assert pair["matched"]["draft"] == trial["draft"]
     assert pair["baseline"]["step_sha256"] != pair["current"]["step_sha256"]
+    assert pair["baseline_geometry"]["status"] == "unverified"
+    assert "Baseline geometry unverified" in pair["decision_markdown"]
     page = pair["decision_markdown"]
     assert "No current validation or approval" in page and "mesh refinement" in page
     assert "force and moment balance checked for consistency" in page
@@ -605,6 +609,45 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         assert equilibrium["reaction_n"] == [0, 0, 90]
         assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
     assert log.read_bytes() == original
+    if budgeted or isinstance(fix, dict):
+        snapshots = package.parent / "snapshots"
+        snapshots.mkdir(exist_ok=True)
+        manifest = snapshots / "manifest.jsonl"
+        with zipfile.ZipFile(snapshots / "snap_0002.aieng", "w") as archive:
+            archive.writestr("geometry/source.step", original_step)
+            archive.writestr("geometry/normalized.step", original_step)
+            archive.writestr("geometry/generated.step", (FORK / "fork.step").read_bytes())
+        manifest.write_text('{"snapshot_id":"snap_0002"}\n')
+        with monkeypatch.context() as patch:
+            patch.setattr(cae_recipe, "_solid_volume", lambda step: pytest.fail("unrelated STEP parsed"))
+            assert compare()["baseline_geometry"]["status"] == "unverified"
+        with zipfile.ZipFile(snapshots / "snap_0001.aieng", "w") as archive:
+            if budgeted:
+                archive.writestr("geometry/source.step", (FORK / "fork.step").read_bytes())
+                archive.writestr("geometry/generated.step", original_step)
+            else:
+                archive.writestr("geometry/source.step", original_step)
+                archive.writestr("geometry/normalized.step", original_step)
+        assert compare()["baseline_geometry"]["status"] == "unverified"
+        manifest.write_text('{"snapshot_id":"snap_0001"}\n{"snapshot_id":"snap_0002"}\n')
+        matched = compare()
+        geometry = matched["baseline_geometry"]
+        assert matched["status"] == "historical_unverified" and matched["solver_calls"] == 0
+        assert geometry["status"] == "matched" and geometry["snapshot_id"] == "snap_0001"
+        assert geometry["member"] == ("geometry/generated.step" if budgeted else "geometry/normalized.step")
+        assert geometry["volume_mm3"] == 27000 and geometry["volume_change_mm3"] == 37800
+        assert "+37800.0 mm³" in matched["decision_markdown"]
+        if budgeted:
+            assert "mass_g" not in geometry
+        else:
+            assert geometry["mass_g"] == 72.9
+            rows = list(map(json.loads, original.splitlines()))
+            rows[0]["checks"][0].update(volume_mm3=28000.0, actual=75.6)
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            error = compare()
+            assert error["code"] == "inconsistent_recipe_geometry" and error["solver_calls"] == 0
+            assert "snap_0001" in error["message"] and "decision_markdown" not in error
+            log.write_bytes(original)
     if fix == "left" and not budgeted:
         def counted_history():
             log.write_text("".join(json.dumps(row) + "\n" for row in rows))
