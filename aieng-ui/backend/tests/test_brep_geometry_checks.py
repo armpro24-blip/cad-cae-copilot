@@ -450,6 +450,65 @@ def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
         assert results[name]["measured"]["plane_distance_mm"] == distance
 
 
+@pytest.mark.parametrize("left,right", [(10, 9), (9, 10)])
+def test_flush_tolerances_follow_pad_positions(tmp_path: Path, left: int, right: int) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    base = BRepPrimAPI_MakeBox(gp_Pnt(-40, -10, 0), 80, 20, 5).Shape()
+    cover = BRepPrimAPI_MakeBox(gp_Pnt(-40, -10, 10), 80, 20, 3).Shape()
+    targets = []
+    for x, height, tol in [(-30, left, 0), (30, right, 1)]:
+        pad = BRepPrimAPI_MakeBox(gp_Pnt(x - 5, -5, 5), 10, 10, height - 5).Shape()
+        base = BRepAlgoAPI_Fuse(base, pad).Shape()
+        targets.append(dict(id=str(x), kind="faces_flush_within", part_a=0, part_b=1,
+                            face_a=f"max_z@{x},0", face_b=f"min_z@{x},0", tolerance_mm=tol))
+    results = run_brep_checks(_make_compound_step(tmp_path, base, cover), targets)["results"]
+    for target, height in zip(targets, (left, right)):
+        result = results[target["id"]]
+        assert result["status"] == ("pass" if height == 10 or target["id"] == "30" else "fail"), result
+        assert result["measured"]["plane_distance_mm"] == 10 - height
+        for key in ("face_a", "face_b"):
+            assert result["expected"][key] == target[key]
+
+
+def test_positional_flush_requires_unique_interior_pair(tmp_path: Path) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Pnt
+
+    block = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    cover = BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, 10), 20, 20, 2).Shape()
+    hole = BRepPrimAPI_MakeCylinder(2, 12).Shape()
+    drilled = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, 0), 10, 10, 10).Shape(), hole).Shape()
+    slot = BRepPrimAPI_MakeBox(gp_Pnt(2, -1, 3), 9, 12, 4).Shape()
+    stacked = BRepAlgoAPI_Cut(block, slot).Shape()
+    step = _make_compound_step(tmp_path, block, cover, drilled, stacked)
+    seat = dict(kind="faces_flush_within", part_a=0, part_b=1, tolerance_mm=0,
+                face_a="max_z@4,4", face_b="min_z@4,4")
+    invalid = [
+        dict(seat, face_a="max_z"), dict(seat, face_b="min_z:0"),
+        dict(seat, face_a="max_z:0@4,4"), dict(seat, face_a="max_z@4,5"),
+        dict(seat, face_b="max_z@4,4"), dict(seat, part_b=2, face_b="min_x@4,4"),
+        dict(seat, part_a=3),
+        *(dict(seat, part_a=2, face_a=f"max_z@{p}", face_b=f"min_z@{p}")
+          for p in ("0,0", "2,0", "5,0", "6,0", "nan,0", "1e999,0", "4", "4,4,4")),
+    ]
+    targets = [dict(t, id=str(i)) for i, t in enumerate(invalid)]
+    targets.append(dict(seat, id="inside", part_a=2, face_a="max_z@4.0,0", face_b="min_z@4,0"))
+    # Only Z can be 8 on the drilled block. Reversing the coordinate order misses it.
+    for axis in "xy":
+        targets.append(dict(seat, id=axis, part_b=2, tolerance_mm=5,
+                            face_a=f"min_{axis}@4,8", face_b=f"max_{axis}@4,8"))
+    results = run_brep_checks(step, targets)["results"]
+    for tid in ("inside", "x", "y"):
+        assert results[tid]["status"] == "pass", results[tid]
+    for i, target in enumerate(invalid):
+        assert results[str(i)]["status"] == "unknown", target
+        assert results[str(i)]["expected"]["face_a"] == target["face_a"]
+
+
 def test_selected_flush_planes(tmp_path: Path) -> None:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere

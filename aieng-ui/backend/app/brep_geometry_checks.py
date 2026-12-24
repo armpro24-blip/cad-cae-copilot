@@ -576,13 +576,33 @@ def _overlap_after_translation(face_a, face_b, normal, gap):
     return props.Mass() > 0
 
 
+def _plane_at_point(candidates, axis, point, selector):
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
+
+    matches = []
+    for level, face in candidates:
+        coords = list(point)
+        coords.insert(axis, level)
+        projection = OCP["gp_Pnt"](*coords)
+        state = BRepClass_FaceClassifier(face, projection, 1e-7).State()
+        if state == TopAbs_IN:
+            matches.append((face, level))
+        elif state != TopAbs_OUT:
+            raise ValueError(f"boundary or uncertain projection for {selector}")
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one planar face for {selector}")
+    return matches[0]
+
+
 def _select_plane(shape, selector):
     import re
 
-    match = re.fullmatch(r"(min|max)_([xyz])(?::([0-9]+))?", selector or "")
+    number = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    match = re.fullmatch(rf"(min|max)_([xyz])(?::([0-9]+)|@({number}),({number}))?", selector or "")
     if not match:
         raise ValueError(f"invalid flush face selector {selector!r}")
-    side, coordinate, rank = match.groups()
+    side, coordinate, rank, u, v = match.groups()
     axis = "xyz".index(coordinate)
     sign = 1 if side == "max" else -1
     direction = OCP["gp_Dir"](*(sign if i == axis else 0 for i in range(3)))
@@ -591,6 +611,12 @@ def _select_plane(shape, selector):
         for face, origin, normal in _planar_faces(shape)
         if normal.IsEqual(direction, 1e-10)
     ]
+    if u is not None:
+        point = (float(u), float(v))
+        if not all(map(math.isfinite, point)):
+            raise ValueError("flush coordinates must be finite")
+        face, level = _plane_at_point(candidates, axis, point, selector)
+        return face, axis, direction, level, point
     # Group coplanar trims at kernel precision, never at the target tolerance.
     planes = []
     for level, face in sorted(candidates, key=lambda item: -sign * item[0]):
@@ -611,18 +637,23 @@ def _select_plane(shape, selector):
             raise ValueError(f"no planar face at solid extreme {selector}")
     if len(faces) != 1:
         raise ValueError(f"ambiguous planar face for {selector}")
-    return faces[0], axis, direction, level
+    return faces[0], axis, direction, level, None
 
 
 def _check_selected_flush(solid_a, solid_b, target, tol_dist):
-    face_a, axis_a, normal_a, level_a = _select_plane(solid_a, target.get("face_a"))
-    face_b, axis_b, normal_b, level_b = _select_plane(solid_b, target.get("face_b"))
+    face_a, axis_a, normal_a, level_a, point_a = _select_plane(solid_a, target.get("face_a"))
+    face_b, axis_b, normal_b, level_b, point_b = _select_plane(solid_b, target.get("face_b"))
     if axis_a != axis_b:
         raise ValueError("flush face selectors must use the same axis")
     offset = level_b - level_a
     if not math.isfinite(offset):
         raise ValueError("invalid plane offset")
-    if normal_a.IsOpposite(normal_b, 1e-10):
+    opposing = normal_a.IsOpposite(normal_b, 1e-10)
+    if point_a is not None or point_b is not None:
+        # A shared interior point already establishes overlapping projected area.
+        if point_a != point_b or not opposing:
+            raise ValueError("positional flush requires the same point and opposing normals")
+    elif opposing:
         gap = offset * normal_a.Coord(axis_a + 1)
         if not _overlap_after_translation(face_a, face_b, normal_a, gap):
             raise ValueError("selected opposing faces have no overlapping area")
@@ -801,6 +832,10 @@ def _run_targets(targets, solids_info, topo_solids, limit=None, cached=None, dea
         except Exception as exc:
             results[tid] = {"status": "unknown", "detail": f"B-Rep check error: {exc}",
                             "measured": None, "expected": None}
+        if target.get("kind") == "faces_flush_within":
+            selectors = {k: target.get(k) for k in ("face_a", "face_b")}
+            if any(isinstance(s, str) and "@" in s for s in selectors.values()):
+                results[tid]["expected"] = {**(results[tid]["expected"] or {}), **selectors}
         if limit == "auto":
             slowest = max(slowest, time.monotonic() - start)
 
