@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app import action_selector
 from app.app_factory import create_app
 from app.config import Settings
+from test_snapshots import recovery_project
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -238,6 +239,52 @@ def _write_context_package(pkg: Path) -> None:
         zf.writestr("results/computed_metrics.json", json.dumps(metrics))
 
 
+def test_agent_context_recovery_is_project_local_and_read_only(recovery_project) -> None:
+    from app import snapshots
+    from app.agent_context import build_agent_context
+
+    settings, pid, package = recovery_project
+    before = snapshots.list_snapshots(settings, pid)["snapshots"][0]
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("state/revalidation_status.json", '{"current_geometry_revision": 5}')
+        archive.writestr("state/last_edit_diff.json", '{"regression_diff":{"verdict":"clean"}}')
+    snapshots.record_undo(settings, pid, before)
+    receiver, uploaded = _make_project(settings, "receiver", "copy.aieng")
+    assert uploaded is not None
+    uploaded.write_bytes(package.read_bytes())
+
+    def files():
+        return {p: p.read_bytes() if p.is_file() else None for p in settings.data_root.rglob("*")}
+
+    def inspect(project_id):
+        original = files()
+        context = build_agent_context(settings, project_id)
+        assert files() == original
+        recovery = context["agent_brief"]["cad_recovery"]
+        assert recovery["revision_id"] == context["revision_id"]
+        assert recovery["scope"] == "project_local"
+        assert "snapshot" not in json.dumps(recovery)
+        return context, recovery
+
+    _, undo = inspect(pid)
+    assert undo["can_undo"] and not undo["can_redo"]
+    assert undo["revision_id"] == "5" and "expected_revision_id" in undo["guidance"]
+    copy, unavailable = inspect(receiver)
+    assert copy["cad"]["last_edit"] and copy["cae"]["simulation_run_summary"]["runs"]
+    assert unavailable["revision_id"] == "5"
+    assert not unavailable["can_undo"] and not unavailable["can_redo"]
+    assert "Do not attempt undo or redo" in unavailable["guidance"]
+    assert "not restore points" in unavailable["guidance"]
+    assert "original workbench project" in unavailable["guidance"]
+    assert "owner to undo" in unavailable["guidance"]
+
+    assert snapshots.undo(settings, pid, {"expected_revision_id": "5"})["status"] == "ok"
+    restored, redo = inspect(pid)
+    assert restored["edit_impact"]["stale"]
+    assert redo["can_redo"] and not redo["can_undo"]
+    assert redo["revision_id"] == "6" and "redo=true" in redo["guidance"]
+
+
 def test_agent_context_endpoint_returns_cad_cae_understanding_package(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))
@@ -273,6 +320,9 @@ def test_agent_context_endpoint_handles_project_without_package(tmp_path: Path) 
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["package"]["exists"] is False
+    assert body["agent_brief"]["cad_recovery"] == {
+        "scope": "project_local", "revision_id": None, "can_undo": False, "can_redo": False,
+    }
     assert body["cad"]["status"] == "missing"
     assert body["design_targets"]["count"] == 0
     assert body["computed_metrics"]["metrics_count"] == 0
