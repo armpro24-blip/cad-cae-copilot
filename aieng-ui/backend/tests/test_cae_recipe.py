@@ -146,7 +146,7 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
     pid = args["project_id"]
     monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
     # Seed the local tested-record format without running a solver.
-    _, record, step, _ = cae_recipe._prepare(package, pid, cae_recipe._MultiDraft(**args["draft"]))
+    _, record, step, _, _ = cae_recipe._prepare(package, pid, cae_recipe._MultiDraft(**args["draft"]))
     saved = package.parent / "static_recipe.json"
     saved.write_text(json.dumps(record))
     with zipfile.ZipFile(package, "a") as source:
@@ -753,6 +753,59 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
             )),
         ):
             assert attempts(dict(blocked, **mutation), blocked)["code"] == "not_enough_runs", mutation
+        log.write_bytes(original)
+
+        def refined(path, recipe_intent, **options):
+            if options["mesh_size_mm"] == 2:
+                recipe_intent["reserve_multi"]([__file__])
+                return dict(status="error", error="private failure", solver_executed=True)
+            output = solved(path, recipe_intent, **options)
+            samples = recipe_intent["evidence"]["loads"]
+            for sample in samples.values():
+                sample["deck_sha256"] = "1" * 64
+            samples["load_001"]["sampled_max"] = 0.13
+            return output
+
+        request = dict(project_id=args["project_id"], solver_budget=1, total_solver_budget=3,
+                       draft=dict(trial["draft"], mesh_size_mm=1.5))
+        with monkeypatch.context() as patch:
+            patch.setattr(simulation_runner, "solve_package_static", refined)
+            later = run("trial", preview(**request)["token"], **request)
+        assert later["status"] == "completed" and not later["passed"]
+        recovered = compare()
+        assert recovered["status"] == "historical_unverified", recovered
+        assert recovered["baseline"] == pair["baseline"] and recovered["current"] == pair["current"]
+        page = recovered["decision_markdown"]
+        assert "Later mesh" in page and "1.5 mm" in page and "verdict changed" in page
+        assert "exceeded a limit" in page.split("Recorded nominal loads")[0]
+        assert "load_001" in page and "0.13 **over limit**" in page and "not convergence or approval" in page
+        assert recovered["solver_calls"] == 0
+        assert page.split("Recorded nominal loads", 1)[1].startswith(pair["decision_markdown"].split("Recorded nominal loads", 1)[1])
+        request.update(total_solver_budget=4, draft=dict(trial["draft"], mesh_size_mm=2))
+        with monkeypatch.context() as patch:
+            patch.setattr(simulation_runner, "solve_package_static", refined)
+            assert run("trial", preview(**request)["token"], **request)["status"] == "blocked"
+        recorded = log.read_bytes()
+        page = compare()["decision_markdown"]
+        assert "returned no result" in page.split("Recorded nominal loads")[0]
+        assert "failed after launch" in page and "private" not in page and "verdict changed" in page
+        assert log.read_bytes() == recorded
+        for edit in (
+            lambda rows: rows[0]["evidence"].update(run_id="a" * 32),
+            lambda rows: rows[2]["evidence"].update(run_id="b" * 32),
+            lambda rows: rows[3].update(token=rows[2]["token"]),
+            lambda rows: rows[3]["draft"].update(max_mass_g=200),
+            lambda rows: rows[3]["tools"].update(gmsh="other"),
+            lambda rows: rows[3]["evidence"].update(run_id="c" * 32),
+            lambda rows: [sample.update(deck_sha256="0" * 64) for sample in rows[3]["evidence"]["loads"].values()],
+            lambda rows: rows[4]["evidence"]["budget"].update(consumed=3),
+            lambda rows: rows.insert(3, rows[1]),
+            lambda rows: rows.pop(),
+        ):
+            rows = list(map(json.loads, recorded.splitlines()))
+            edit(rows)
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            assert compare()["code"] == "not_enough_runs"
         log.write_bytes(original)
     if budgeted or isinstance(fix, dict):
         snapshots = package.parent / "snapshots"
