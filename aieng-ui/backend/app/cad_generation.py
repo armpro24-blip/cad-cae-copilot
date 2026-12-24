@@ -5661,13 +5661,24 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             **_printed_output(printed),
         }
     except RuntimeError as exc:
+        message = "The fragment did not build. Fix the error before committing it."
+        if str(exc).rstrip().endswith("\nAttributeError: 'ShapeList' object has no attribute 'volume'"):
+            message += (
+                " A boolean can return a shape or a ShapeList. Sum disjoint solids "
+                "(empty difference = 0) and check both directions for a and b:\n"
+                "from build123d import ShapeList\n"
+                "def solid_volume(x):\n"
+                "    shapes = x if isinstance(x, ShapeList) else [x]\n"
+                "    return sum(s.volume for shape in shapes for s in shape.solids())\n"
+                "print(solid_volume(a - b), solid_volume(b - a))"
+            )
         return {
             "status": "invalid",
             "code": "build_failed",
             "valid": False,
             "executed": False,
             "checks": [{"name": "builds", "status": "fail", "detail": str(exc)[-1500:]}],
-            "message": "The fragment did not build. Fix the error before committing it.",
+            "message": message,
             "honesty": "Read-only build-sanity check on an isolated fragment. No project was modified.",
             **_printed_output(printed),
         }
