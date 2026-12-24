@@ -194,6 +194,7 @@ def build_agent_context(
             )
         context["agent_brief"] = _agent_brief(context)
         context["agent_brief"]["cad_recovery"] = _cad_recovery(settings, context)
+        context["agent_brief"]["cad_acceptance"] = _cad_acceptance(settings, project_id)
         return context
     finally:
         if owns_reader and reader is not None:
@@ -700,6 +701,26 @@ def _available_actions(
 def _requires_approval(tool_hint: str) -> bool:
     return tool_hint in {
         "cae.run_solver",
+    }
+
+
+def _cad_acceptance(settings: Settings, project_id: str) -> dict[str, Any]:
+    from .cad_generation import _checked_cad_brief
+
+    brief, error = _checked_cad_brief(settings, project_id)
+    if error:
+        return {
+            "scope": "project_local", "status": "invalid",
+            "guidance": "Do not rely on this CAD brief. Confirm the original acceptance conditions before restoring it.",
+        }
+    if brief is None or not brief["validation_targets"]:
+        return {
+            "scope": "project_local", "status": "absent" if brief is None else "empty", "count": 0,
+            "guidance": "No saved CAD targets. This is not approval; confirm the acceptance conditions.",
+        }
+    return {
+        "scope": "project_local", "status": "unverified", "count": len(brief["validation_targets"]),
+        "guidance": "Read cad_get_brief, then run cad_validate_targets on the model. Pass only project_id to both.",
     }
 
 
