@@ -131,6 +131,21 @@ def test_named_screen_not_last_run_or_combined_force(project, reverse):
             assert pytest.approx(value, rel=1e-4) in actuals
 
 
+@pytest.mark.parametrize("change", [{"force_n": 150}, {"direction": "-X"}, {"direction": "+Y"}])
+def test_wrong_force_cannot_relabel_run(project, change):
+    pid, package = project
+    _edit(package, lambda screen, data: screen["cases"]["X"]["simultaneous_loads"][0].update(change))
+    result, html = _report(project)
+    inspection = runtime.invoke_tool("aieng.inspect_package", {"project_id": pid})["step_load_cases"]
+    for screen in (result, inspection):
+        assert screen["status"] == screen["verdict"] == "incomplete"
+        assert screen["evaluated_cases"] == ["Y"]
+        assert set(screen["cases"]["X"]) == {"simultaneous_loads"}
+        assert any("X:" in issue and "force" in issue and "run_001" in issue for issue in screen["issues"])
+    assert result["issues"] == inspection["issues"]
+    assert result["issues"][0] in html
+
+
 def test_two_forces_on_one_face_still_refer_to_one_case(project):
     # Split the recorded 100 N without changing the resultant or the saved run.
     forces = [dict(REFERENCE["loads"]["X"], force_n=n) for n in (40, 60)]
