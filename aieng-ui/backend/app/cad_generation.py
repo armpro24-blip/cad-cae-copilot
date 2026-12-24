@@ -5875,6 +5875,13 @@ def _assembly_step(archive: zipfile.ZipFile, topo: dict[str, Any]) -> bytes | No
     return step if step and step == archive.read(_IMPORTED_STEP) else None
 
 
+def _inspection_fidelity() -> dict[str, Any]:
+    return {
+        "level": None, "score": None, "findings": [],
+        "note": "Modeling style is not assessed during direct STEP inspection.",
+    }
+
+
 def _query_solids(topology: dict[str, Any]) -> list[dict[str, Any]]:
     entities = topology.get("entities") if isinstance(topology, dict) else None
     if not isinstance(entities, list):
@@ -6298,6 +6305,10 @@ def diagnose(
     target_fail = [t for t in brief_results if t.get("status") == "fail"]
 
     fidelity = dr.get("fidelity") or {}
+    direct_import = step_bytes is not None and "geometry/generated.step" not in members
+    inspection = direct_import and "geometry/reference.png" not in members and not inp.get("request_is_real_target")
+    if inspection:
+        fidelity = _inspection_fidelity()
     fid_level = fidelity.get("level")
     floating = dr["summary"].get("floating_parts") or []
     broken_sym = dr["summary"].get("broken_symmetry") or []
@@ -6335,6 +6346,13 @@ def diagnose(
         for kind, label in (("no_interference", "interference"), ("clearance_within", "clearance"))
         if kind in unresolved_kinds
     ]
+    if direct_import:
+        unresolved_brief.extend(
+            f"brief {kind or 'target'} check unresolved"
+            for kind in unresolved_kinds if kind not in ("no_interference", "clearance_within")
+        )
+        if len(brief_results) != len(brief_targets) and not unresolved_brief:
+            unresolved_brief.append("brief target validation incomplete")
     blocking.extend(unresolved_brief)
     if collisions:
         blocking.append(f"exact B-Rep interference detected: {collisions[:3]}")
@@ -6365,6 +6383,8 @@ def diagnose(
         repair_actions.append({
             "source": "validate_targets", "issue": t.get("detail"),
             "fix": (
+                "Check the imported revision, part references and requirement before proposing changes."
+                if inspection else
                 "Review the brief's explicit bounding-box constraint and meet it before re-diagnosing. "
                 "This constraint is not proof of physical interference."
                 if t.get("kind") == "no_deep_overlap" else
@@ -6389,7 +6409,11 @@ def diagnose(
         repair_actions.append({
             "source": "brep_geometry_checks",
             "issue": "solids physically intersect: " + "; ".join(collisions[:3]),
-            "fix": "reposition parts or subtract overlapping material; re-run cad.diagnose to verify",
+            "fix": (
+                "Verify the imported revision and assembly positions. Locate the overlap before proposing changes."
+                if inspection else
+                "reposition parts or subtract overlapping material; re-run cad.diagnose to verify"
+            ),
         })
     if part_count >= 2 and fid_level in ("crude", "basic"):
         for f in (fidelity.get("findings") or []):
@@ -6400,7 +6424,7 @@ def diagnose(
     snapshot: dict[str, Any] = {
         "part_count": part_count,
         "critique_verdict": dr.get("critique_verdict"),
-        "modeling_fidelity": dr["summary"].get("modeling_fidelity"),
+        "modeling_fidelity": fidelity if inspection else dr["summary"].get("modeling_fidelity"),
         "floating_parts": floating,
         "broken_symmetry": broken_sym,
         "structural": struct["summary"],
@@ -6421,13 +6445,17 @@ def diagnose(
         "repair_actions": repair_actions,
         "snapshot": snapshot,
         "contract": (
+            "Read-only STEP inspection: 'ready' means no blockers in the checks performed, "
+            "not design acceptance. Report limitations and findings without changing the import."
+            if inspection else
             "Repair-loop contract: for a high-risk build, fix every blocking issue and re-run "
             "cad.diagnose until verdict='ready' before presenting the result as done. Fixes go "
             "through the approval-gated edit path; cad.diagnose itself mutates nothing."
         ),
         "honesty": (
             "Disjoint STEP bounds establish separation for filtered pairs. Automatic interference "
-            "checks test common volume, not minimum clearance. Use clearance_within for explicit gaps. "
+            "checks test common volume, not minimum clearance. clearance_within measures the minimum "
+            "distance between whole solids. For local fits, inspect each mating surface pair separately. "
             "Unchecked or unknown pairs are unresolved. "
             "Topology bounding-box overlap alone does not justify geometry changes."
         ),
@@ -9688,6 +9716,7 @@ def design_review(
     evidence: dict[str, Any] = {}
     step: bytes | None = None
     check_assembly = False
+    inspection = False
 
     crit = critique(settings, project_id, payload)
     if crit.get("status") != "ok":
@@ -9712,8 +9741,14 @@ def design_review(
                         e.get("type") == "solid" and e.get("assembly") is not True
                         for e in topo.get("entities", []) if isinstance(e, dict)
                     ) >= 2
-                    if check_assembly:
+                    # With a deferred sweep, diagnose applies the policy to its own STEP read.
+                    inspect_candidate = (
+                        _pair_limit is not None and "geometry/generated.step" not in names
+                        and "geometry/reference.png" not in names and not payload.get("request_is_real_target")
+                    )
+                    if check_assembly or inspect_candidate:
                         step = _assembly_step(zf, topo)
+                        inspection = inspect_candidate and step is not None
                 if "graph/feature_graph.json" in names:
                     from .agent_autopilot.parameter_binding import build_parameter_index
 
@@ -9811,11 +9846,15 @@ def design_review(
 
     # Modeling fidelity is a separate axis (crude vs designed) â€” kept out of the
     # DfM verdict, but surfaced so the agent self-corrects crude output too.
-    fidelity = crit.get("fidelity") or {}
+    fidelity = _inspection_fidelity() if inspection else crit.get("fidelity") or {}
     fidelity_level = fidelity.get("level")
     fidelity_findings = fidelity.get("findings") or []
 
-    if actions:
+    if inspection:
+        recommendation = "Review the reported findings." if findings else "No issues found in the checks performed."
+        if verdict == "skipped":
+            recommendation = "Engineering audit skipped."
+    elif actions:
         recommendation = (
             f"{len(actions)} finding(s) map to a fast cad.edit_parameter fix; "
             "start with the highest-severity targets, then re-run cad.design_review. "
@@ -9850,7 +9889,7 @@ def design_review(
         recommendation += f" Modeling fidelity is 'designed' (score {fidelity.get('score')}/100)."
 
     fastener_matches = int(standard_fastener_plan.get("matched_count") or 0)
-    if fastener_matches:
+    if fastener_matches and not inspection:
         recommendation += (
             f" Standard fastener planner matched {fastener_matches} hole feature(s); "
             "review standard_fastener_plan and use the approval-gated cad.insert_fasteners "
@@ -9885,6 +9924,8 @@ def design_review(
         "fidelity": fidelity,
         "recommendation": recommendation,
         "message": (
+            "Read-only STEP inspection. Report findings without changing the import."
+            if inspection else
             "Read-only review â€” nothing was changed. Apply any fix through the "
             "modeling-plan-approved cad.edit_parameter (parameter targets) or "
             "cad.execute_build123d / cad.replace_part path."
