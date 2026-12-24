@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -119,6 +120,12 @@ def _conda_run_for_env_ccx(exe_path: str) -> list[str] | None:
         or _resolve_launcher("micromamba")
     )
     if not launcher:
+        root = _interpreter_conda_root()
+        if root and p.is_relative_to(PureWindowsPath(root) / "envs"):
+            conda = root / "Scripts" / "conda.exe"
+            if conda.is_file():
+                launcher = str(conda)
+    if not launcher:
         return None
     return [launcher, "run", "-n", env_name, "ccx"]
 
@@ -129,6 +136,14 @@ _CCX_ENV_RELATIVE_PATHS: tuple[tuple[str, ...], ...] = (
     ("bin", "ccx"),                  # POSIX
     ("bin", "ccx_linux"),
 )
+
+
+def _interpreter_conda_root() -> Path | None:
+    """MCP stdio can omit activation hints. Trust only a conda interpreter prefix."""
+    prefix = Path(sys.prefix)
+    if not prefix.is_absolute() or not (prefix / "conda-meta" / "history").is_file():
+        return None
+    return prefix.parent.parent if prefix.parent.name == "envs" else prefix
 
 
 def _conda_envs_roots() -> list[Path]:
@@ -154,6 +169,9 @@ def _conda_envs_roots() -> list[Path]:
         if prefix.parent.name == "envs":
             _add(prefix.parent)
         _add(prefix / "envs")
+    root = _interpreter_conda_root()
+    if root:
+        _add(root / "envs")
     return roots
 
 

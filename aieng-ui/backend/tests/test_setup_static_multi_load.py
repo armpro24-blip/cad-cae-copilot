@@ -102,7 +102,8 @@ def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, cas
              {"at": "top", "force_n": 35, "direction": "-Z"}]
     assert _setup(runtime, project_id, loads)["status"] == "ok"
     normalize_cae_bindings(package)
-    stale = {"stale": True, "stale_reason": "CAD edit", "stale_at": "then", "topology_hash_at_stale": "old"}
+    stale = {"stale": True, "stale_reason": "CAD edit", "stale_at": "2025-01-01T00:00:00Z",
+             "topology_hash_at_stale": "0" * 64}
     patch = runtime.invoke_tool("cae.apply_setup_patch", {
         "project_id": project_id,
         "patches": [{"action_type": "create_file", "path": path, "content": {**mapping(), **stale}}],

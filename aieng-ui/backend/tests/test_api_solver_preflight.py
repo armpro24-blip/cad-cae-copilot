@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -1129,12 +1130,41 @@ def test_resolve_ccx_command_explicit_env_var_still_wins(monkeypatch, tmp_path) 
     assert "auto-discovered" not in reason
 
 
+def test_resolve_ccx_command_interpreter_conda_fallback(monkeypatch, tmp_path) -> None:
+    from app.runtime_tool_registry import resolve_ccx_command
+
+    for var in ("AIENG_CCX_CMD", "CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT", "MAMBA_EXE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setitem(sys.modules, "cad_ccx", None)
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    monkeypatch.setattr("app.runtime_tool_registry._is_windows", lambda: True)
+    prefix = tmp_path / "envs" / "backend"
+    prefix.mkdir(parents=True)
+    monkeypatch.setattr("sys.prefix", str(prefix))
+    launcher = tmp_path / "Scripts" / "conda.exe"
+    ccx = tmp_path / "envs" / "calculix-env" / "Library" / "bin" / "ccx.exe"
+    for exe in (launcher, ccx):
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+
+    # A directory named envs alone is not evidence of a conda interpreter.
+    assert resolve_ccx_command()[0] is None
+    (prefix / "conda-meta").mkdir()
+    (prefix / "conda-meta" / "history").touch()
+    assert resolve_ccx_command()[0] == [str(launcher), "run", "-n", "calculix-env", "ccx"]
+
+    monkeypatch.setenv("AIENG_CCX_CMD", "missing-launcher")
+    assert resolve_ccx_command()[0] is None
+
+
 def test_resolve_ccx_command_reports_honestly_when_nothing_is_installed(monkeypatch, tmp_path) -> None:
     """No env var, no PATH hit, no conda env with ccx -> None plus actionable advice."""
     from app.runtime_tool_registry import resolve_ccx_command
 
     monkeypatch.delenv("AIENG_CCX_CMD", raising=False)
     # Clear every conda hint so discovery cannot reach the real machine's envs.
+    monkeypatch.setattr("sys.prefix", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "cad_ccx", None)
     for var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("app.runtime_tool_registry.shutil.which", lambda _n: None)
@@ -1177,7 +1207,7 @@ def test_resolve_ccx_command_conda_env_exe_autorewrites_to_conda_run(monkeypatch
     assert "conda" in reason.lower()
 
 
-def test_resolve_ccx_command_conda_env_exe_kept_when_conda_unresolvable(monkeypatch) -> None:
+def test_resolve_ccx_command_conda_env_exe_kept_when_conda_unresolvable(monkeypatch, tmp_path) -> None:
     """If no conda launcher resolves, a conda-env ccx path is kept as-is (honest
     fallback — the crash hint then guides the operator)."""
     from app.runtime_tool_registry import resolve_ccx_command
@@ -1187,6 +1217,7 @@ def test_resolve_ccx_command_conda_env_exe_kept_when_conda_unresolvable(monkeypa
     monkeypatch.setattr("app.runtime_tool_registry._is_windows", lambda: True)
     abs_ccx = r"C:\anaconda3\envs\calculix-env\Library\bin\ccx.exe"
     monkeypatch.setenv("AIENG_CCX_CMD", abs_ccx)
+    monkeypatch.setattr("sys.prefix", str(tmp_path))
     monkeypatch.delenv("CONDA_EXE", raising=False)
     monkeypatch.delenv("MAMBA_EXE", raising=False)
     monkeypatch.setattr("shutil.which", lambda n: abs_ccx if n.endswith("ccx.exe") else None)
@@ -1246,7 +1277,7 @@ def test_resolve_ccx_command_conda_unresolvable_explains_why(monkeypatch) -> Non
     assert _resolve_ccx_cmd() is None  # back-compat wrapper
 
 
-def test_resolve_ccx_command_path_fallback_and_unset(monkeypatch) -> None:
+def test_resolve_ccx_command_path_fallback_and_unset(monkeypatch, tmp_path) -> None:
     """With AIENG_CCX_CMD unset: resolve a bare ccx on PATH, else explain it's unset."""
     from app.runtime_tool_registry import resolve_ccx_command
 
@@ -1254,6 +1285,8 @@ def test_resolve_ccx_command_path_fallback_and_unset(monkeypatch) -> None:
     # Isolate from the developer machine's conda envs: with the env var unset,
     # resolution now falls back to auto-discovering ccx in a sibling conda env,
     # which would otherwise make the "nothing found" half machine-dependent.
+    monkeypatch.setattr("sys.prefix", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "cad_ccx", None)
     for var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("shutil.which", lambda n: "/usr/bin/ccx" if n == "ccx" else None)
