@@ -791,6 +791,8 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         assert pair[key]["step_sha256"] == event["step_sha256"]
         assert event["step_sha256"] in page
         assert pair[key]["checks"] == event["checks"]
+        assert pair[key]["sampled_peaks"] == {"load_001": None, "load_002": None}
+        assert page.count("| unavailable | unavailable |") == 2
         equilibrium = pair[key]["equilibrium"]
         assert equilibrium["reaction_n"] == [0, 0, 90]
         assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
@@ -954,6 +956,37 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
         def counted_history():
             log.write_text("".join(json.dumps(row) + "\n" for row in rows))
             return compare()
+
+        rows = list(map(json.loads, original.splitlines()))
+        for index, z in ((0, -5), (2, -12)):
+            samples = rows[index]["evidence"]["loads"]
+            samples["load_001"].update(node=11, sampled_location_mm=[120, 25.5, z])
+            samples["load_002"].update(node=22, sampled_location_mm=[120, -30, z])
+        located = counted_history()
+        for side, z in (("baseline", -5), ("current", -12)):
+            assert located[side]["checks"] == pair[side]["checks"]
+            assert located[side]["sampled_peaks"] == {
+                "load_001": dict(node=11, sampled_location_mm=[120, 25.5, z]),
+                "load_002": dict(node=22, sampled_location_mm=[120, -30, z]),
+            }
+        report = located["decision_markdown"]
+        assert "| node 11 at (120, 25.5, -5) | node 11 at (120, 25.5, -12) |" in report
+        assert "| node 22 at (120, -30, -5) | node 22 at (120, -30, -12) |" in report
+        trial_loads = rows[0]["evidence"]["loads"]
+        good = trial_loads["load_001"]
+        for invalid in (
+            *(dict(node=n) for n in (False, 0, -1, 11.0, "11", None)),
+            *(dict(sampled_location_mm=p) for p in (None, [120, 20], [120, 20, False], [120, "20", -5],
+                                                   [120, -20, -5], [120, 20, -12])),
+        ):
+            trial_loads["load_001"] = dict(good, **invalid)
+            partial = counted_history()
+            assert partial["baseline"]["sampled_peaks"] == dict(located["baseline"]["sampled_peaks"], load_001=None)
+            assert "| unavailable | node 11 at (120, 25.5, -12) |" in partial["decision_markdown"]
+        trial_loads["load_001"] = dict(good, node=22)
+        conflict = counted_history()
+        assert conflict["baseline"]["sampled_peaks"] == {"load_001": None, "load_002": None}
+        assert conflict["current"] == located["current"]
 
         rows = list(map(json.loads, original.splitlines()))
         rows[0]["mesh_accuracy"]["element_type"] = "C3D10"
