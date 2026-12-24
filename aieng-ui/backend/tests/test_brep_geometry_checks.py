@@ -307,6 +307,8 @@ def test_coaxial_reports_the_fit_not_the_shaft_head(tmp_path: Path) -> None:
     ])["results"]
     assert {r["status"] for r in results.values()} == {"pass"}
     assert results["loose"]["measured"]["radius_b_mm"] == 4.9
+    assert "best pair only" in results["loose"]["detail"]
+    assert sorted(p[2] for p in results["loose"]["measured"]["axis_b_span_mm"]) == [-10, 20]
     clearance = {k: r["measured"].get("radial_clearance_mm") for k, r in results.items()}
     assert clearance == {"loose": 0.1, "swapped": 0.1, "press": -0.1, "not_inserted": None}
 
@@ -391,6 +393,47 @@ def test_selected_flush_planes(tmp_path: Path) -> None:
         assert results[tid]["measured"] == {"plane_distance_mm": distance, "plane_angle_deg": 0}
     for tid in ["lateral", *(f"invalid_{i}" for i in range(len(invalid)))]:
         assert results[tid]["status"] == "unknown", (tid, results[tid])
+
+
+def test_direct_step_assembly_and_generated_precedence(tmp_path: Path, monkeypatch) -> None:
+    import zipfile
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+    from app import cad_generation as cad, project_io
+
+    def cylinder(x, z):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, 0, z), gp_Dir(0, 0, 1)), 5, 10).Shape()
+
+    step = _make_compound_step(tmp_path, cylinder(0, 0), cylinder(2, 11))
+    package = import_step_package(step, tmp_path / "import.aieng")
+    extract_topology_package(package, backend="occ")
+    monkeypatch.setattr(project_io, "get_project", lambda *_: {"aieng_file": package.name})
+    monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: package)
+    monkeypatch.setattr(cad, "load_cad_brief", lambda *_: None)
+    targets = [
+        dict(kind=kind, part_a="body_001", part_b="body_002", tolerance_mm=0.01)
+        for kind in ("no_interference", "faces_flush_within", "coaxial_within")
+    ]
+    report = cad.validate_targets(None, tmp_path.name, {"targets": targets})
+    clear, flush, coaxial = report["targets"]
+    assert clear["status"] == "pass"
+    assert flush["status"] == "fail" and flush["measured"]["plane_distance_mm"] == 1
+    assert coaxial["status"] == "fail" and coaxial["measured"]["axis_distance_mm"] == 2
+    snapshot = cad.diagnose(None, tmp_path.name)["snapshot"]
+    assert snapshot["interference"]["status"] == "no_interference"
+
+    # An edited package without its build must not validate the original base.
+    indexed = {"targets": [dict(kind="no_interference", part_a=0, part_b=1)]}
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.py", "# edited")
+    assert cad.validate_targets(None, tmp_path.name, indexed)["verdict"] == "unknown"
+    assert cad.diagnose(None, tmp_path.name)["snapshot"]["interference"]["status"] == "incomplete"
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.write(_make_compound_step(tmp_path, cylinder(0, 0), cylinder(2, 9)), "geometry/generated.step")
+    assert cad.validate_targets(None, tmp_path.name, indexed)["verdict"] == "fail"
+    assert cad.diagnose(None, tmp_path.name)["snapshot"]["interference"]["status"] == "collision"
 
 
 def test_ranked_flush_planes_through_validate_targets(tmp_path: Path, monkeypatch) -> None:

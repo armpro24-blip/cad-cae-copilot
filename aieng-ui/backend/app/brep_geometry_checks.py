@@ -424,6 +424,7 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
                     "angle": angle,
                     "radius_a": radius_a,
                     "radius_b": radius_b,
+                    "spans": (ends_a, ends_b),
                 }
     assert best is not None
     status = "pass" if best["distance"] <= tol_dist and best["angle"] <= tol_angle else "fail"
@@ -435,9 +436,15 @@ def _check_coaxial(solid_a, solid_b, tol_dist, tol_angle):
                 "axis_angle_deg": round(best["angle"], 4),
                 "radius_a_mm": round(best["radius_a"], 4),
                 "radius_b_mm": round(best["radius_b"], 4)}
+    if len(cyls_a) * len(cyls_b) > 1:
+        detail += "; best pair only, check other axes separately"
+        for label, ends in zip(("a", "b"), best["spans"]):
+            measured[f"axis_{label}_span_mm"] = [list(point.Coord()) for point in ends]
     if status == "pass" and best["fit"] is not None:
         measured["radial_clearance_mm"] = round(best["fit"], 4)
         detail += f"; bore radius minus shaft radius {best['fit']:.4f}mm"
+        if best["distance"] > 1e-9:
+            detail += " before accounting for axis offset"
     return {
         "status": status,
         "detail": detail,

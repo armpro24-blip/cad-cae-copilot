@@ -32,6 +32,11 @@ pytestmark = pytest.mark.geometry
 def _make_box_step(tmp_path: Path) -> Path:
     """Create a minimal STEP file containing a 10x20x30mm box using OCP."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    box = BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()
+    return _write_step(tmp_path, box)
+
+
+def _write_step(tmp_path: Path, *shapes) -> Path:
     from OCP.STEPControl import STEPControl_Writer
     from OCP.IFSelect import IFSelect_RetDone
 
@@ -41,10 +46,10 @@ def _make_box_step(tmp_path: Path) -> Path:
         from OCP.STEPControl import STEPControl_StepModelType
         STEPControl_AsIs = STEPControl_StepModelType.STEPControl_AsIs
 
-    box = BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()
     step_path = tmp_path / "test_box.step"
     writer = STEPControl_Writer()
-    writer.Transfer(box, STEPControl_AsIs)
+    for shape in shapes:
+        assert writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
     status = writer.Write(str(step_path))
     if status != IFSelect_RetDone:
         pytest.skip(f"OCP STEP writer failed (status={status}); cannot create fixture")
@@ -346,3 +351,21 @@ def test_ocp_extraction_raises_on_geometry_free_step(tmp_path):
     import_step_package(step_path, pkg)
     with pytest.raises((ValueError, NotImplementedError)):
         extract_topology_package(pkg, backend="occ")
+
+
+def test_coincident_solids_keep_distinct_face_owners(tmp_path):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    # Same bounding boxes, independently constructed topology.
+    boxes = [BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape() for _ in range(2)]
+    pkg = tmp_path / "coincident.aieng"
+    import_step_package(_write_step(tmp_path, *boxes), pkg)
+    extract_topology_package(pkg, backend="occ")
+    faces = {
+        e["id"]: e["body_id"]
+        for e in _read_topology_map(pkg)["entities"] if e["type"] == "face"
+    }
+    assert faces == {
+        f"face_{i:03d}": "body_001" if i <= 6 else "body_002"
+        for i in range(1, 13)
+    }

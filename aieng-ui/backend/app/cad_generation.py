@@ -5856,6 +5856,25 @@ def define_assembly_interface(settings: Any, project_id: str, inp: dict[str, Any
     )
 
 
+def _assembly_step(archive: zipfile.ZipFile, topo: dict[str, Any]) -> bytes | None:
+    """Use the current build, or the matching STEP pair from a direct import."""
+    names = set(archive.namelist())
+    if "geometry/generated.step" in names:
+        return archive.read("geometry/generated.step")
+    # Edited builds may retain the original import as a construction input.
+    if names & {"geometry/source.py", "geometry/shape_ir.json"}:
+        return None
+    normalized = "geometry/normalized.step"
+    metadata = topo.get("metadata") or {}
+    if (not {_IMPORTED_STEP, normalized} <= names
+            or metadata.get("source_geometry") != normalized
+            or metadata.get("real_step_parsing") is not True):
+        return None
+    # The importer copies source verbatim; topology is extracted from normalized.
+    step = archive.read(normalized)
+    return step if step and step == archive.read(_IMPORTED_STEP) else None
+
+
 def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[str, Any]:
     """Read-only: check declared geometry targets against the built model (#291, #296).
 
@@ -5896,8 +5915,7 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
                 topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
             if "graph/feature_graph.json" in names:
                 fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
-            if "geometry/generated.step" in names:
-                step_bytes = zf.read("geometry/generated.step")
+            step_bytes = _assembly_step(zf, topo)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
     if not topo.get("entities"):
@@ -5911,7 +5929,7 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     )
     if needs_brep:
         if step_bytes is None:
-            brep_error = "geometry/generated.step not found in package; exact B-Rep checks unavailable"
+            brep_error = "No current STEP geometry; exact B-Rep checks unavailable"
         else:
             with tempfile.TemporaryDirectory() as tmpdir:
                 step_path = Path(tmpdir) / "generated.step"
@@ -6101,7 +6119,7 @@ def _assembly_checks(
                     filtered = total_pairs - brep_report["candidates"]
                     unchecked = brep_report["candidates"] - len(brep_struct_targets)
         elif total_pairs:
-            brep_honesty = "geometry/generated.step not found; exact B-Rep interference checks unavailable"
+            brep_honesty = "No current STEP geometry; exact B-Rep interference checks unavailable"
 
         exact = sum(r.get("status") in ("pass", "fail") for r in (brep_results or {}).values())
         unknown = total_pairs - filtered - exact - unchecked
@@ -6183,8 +6201,7 @@ def diagnose(
                 topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
             if "graph/feature_graph.json" in members:
                 fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
-            if "geometry/generated.step" in members:
-                step_bytes = zf.read("geometry/generated.step")
+            step_bytes = _assembly_step(zf, topo)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
 
@@ -9645,8 +9662,8 @@ def design_review(
                         e.get("type") == "solid" and e.get("assembly") is not True
                         for e in topo.get("entities", []) if isinstance(e, dict)
                     ) >= 2
-                    if check_assembly and "geometry/generated.step" in names:
-                        step = zf.read("geometry/generated.step")
+                    if check_assembly:
+                        step = _assembly_step(zf, topo)
                 if "graph/feature_graph.json" in names:
                     from .agent_autopilot.parameter_binding import build_parameter_index
 
@@ -9672,7 +9689,7 @@ def design_review(
                 project = get_project(settings, project_id)
                 current_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
                 with zipfile.ZipFile(current_path) as current:
-                    if (current.read("geometry/generated.step") != step
+                    if (_assembly_step(current, topo) != step
                             or json.loads(current.read("geometry/topology_map.json")) != topo):
                         evidence = {
                             "interference": {"status": "incomplete", "complete": False},
