@@ -29,11 +29,12 @@ function compare() {
 slider.addEventListener('input', compare);
 compare();
 
+link(get('withdrawn'), 'load', view => get('withdrawn').classList.toggle('varied', view === 'varied'));
+
 /* These stories play once when they come into view, until the visitor takes over. */
-const tilt = view => get('withdrawn').classList.toggle('varied', view === 'varied');
-for (const [id, name, after] of [['operations', 'operation'], ['workflow', 'step'], ['withdrawn', 'load', tilt]]) {
+for (const [id, name] of [['operations', 'operation'], ['workflow', 'step']]) {
   const scope = get(id);
-  const show = link(scope, name, after);
+  const show = link(scope, name);
   const figure = scope.querySelector('figure');
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
   const radios = [...scope.querySelectorAll(`[name=${name}]`)];
