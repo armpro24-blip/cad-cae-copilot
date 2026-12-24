@@ -192,6 +192,31 @@ def test_peak_ties_and_invalid_archives(tmp_path) -> None:
         query(field, deck.replace("*STATIC", "*BUCKLE"))
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_inspect_saved_cases(receive_project, named):
+    from pathlib import Path
+
+    call, project, source = receive_project
+    if named:
+        trial = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/step_handover"
+        source = trial / "package_audit/named_cases.aieng"
+    received = call("aieng_convert", project_id=project.name, sourcePath=str(source))
+    active = Path(received["out_path"])
+    before = active.read_bytes()
+    summary = call("aieng_inspect_package", project_id=project.name)
+    assert active.read_bytes() == before
+    if not named:
+        assert "step_load_cases" not in summary
+        return
+
+    screen = summary["step_load_cases"]
+    assert screen["status"] == "ok" and screen["verdict"] == "unverified"
+    assert screen["allowable_mpa"] == 20 and screen["displacement_limit_mm"] == 0.04
+    assert screen["whole_part"]["governing_case"] == "X"
+    assert {r["name"]: r["governing_case"] for r in screen["regions"]} == {"east": "X", "north": "Y"}
+    assert screen["thinning_allowed"] is False and "no strength verification" in screen["scope"]
+
+
 def test_receive_project_package(receive_project) -> None:
     from pathlib import Path
     from zipfile import ZipFile

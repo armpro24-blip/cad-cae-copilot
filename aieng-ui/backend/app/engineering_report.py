@@ -657,8 +657,11 @@ _SCREEN_METRICS = (
 )
 
 
-def _case_summary(screen: dict[str, Any]) -> dict[str, Any]:
-    """Share decision wording and unrounded utilization ratios between HTML and MCP."""
+def read_case_summary(package_path: Path) -> dict[str, Any] | None:
+    """Rebuild the indexed screen and its utilization ratios for HTML and MCP."""
+    screen = read_case_screen(package_path)
+    if screen is None:
+        return None
     decision = _SCREEN_LABELS[screen["verdict"]]
     whole = screen.get("whole_part") or {}
     if screen["verdict"] != "incomplete":
@@ -1118,9 +1121,9 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
         "provenance": _provenance(package_path, result_evidence if isinstance(result_evidence, dict) else {}),
         "review_packet": review_packet,
     }
-    screen = read_case_screen(package_path)
+    screen = read_case_summary(package_path)
     if screen is not None:
-        payload["step_load_cases"] = _case_summary(screen)
+        payload["step_load_cases"] = screen
         payload["results_scope"] = (
             "The last extraction and its yield ratio are separate from the historical STEP screen. "
             + RESULTS_SCOPE
@@ -1134,4 +1137,5 @@ __all__ = [
     "REPORT_BOUNDARY",
     "REPORT_SCHEMA_VERSION",
     "generate_engineering_report",
+    "read_case_summary",
 ]
