@@ -9,6 +9,8 @@ import tempfile
 import time
 import zipfile
 import zlib
+from decimal import Context, Decimal, Inexact, ROUND_DOWN
+from fractions import Fraction
 from itertools import combinations
 from uuid import uuid4
 from pathlib import Path
@@ -832,6 +834,10 @@ class _Equilibrium(_Input):
     nodal_balance: _NodalBalance
 
 
+class _HistoryMeshError(ValueError):
+    code = "inconsistent_recipe_mesh"
+
+
 class _HistoryBalanceError(ValueError):
     code = "inconsistent_recipe_balance"
 
@@ -899,6 +905,21 @@ def _checked_history(event: dict, action: str, preview: dict, record: dict) -> d
             or evidence["deck_verified"] is not True or evidence["units"] != record["units"]
             or evidence["frame"] != record["frame"]):
         return None
+    # Older records omit counts. Every recorded count must describe this run's mesh.
+    mesh = event["mesh_accuracy"]
+    counts = set()
+    for source in (mesh, mesh.get("jacobian", {}), evidence, *samples.values()):
+        if not isinstance(source, dict):
+            return None
+        if "element_count" in source:
+            count = source["element_count"]
+            if type(count) is not int or not 1 <= count <= 30000:
+                raise _HistoryMeshError(f"Invalid historical {action} element count. Check the original mesh.")
+            counts.add(count)
+    if len(counts) > 1:
+        raise _HistoryMeshError(
+            f"Historical {action} element counts disagree. Match the mesh and results before comparing."
+        )
     checks = list(preview["checks"])
     deck = samples["load_001"]["deck_sha256"]
     if not isinstance(deck, str) or len(deck) != 64 or len(bytes.fromhex(deck)) != 32:
@@ -958,6 +979,95 @@ def _replay_preview(preview: dict, previous: dict, record: dict, thickness: floa
     return preview
 
 
+def _review_ratio(value: Fraction, threshold: int = 1) -> str:
+    # Never round a load multiplier up, even just below 1 or outside float range.
+    context = Context(prec=6, rounding=ROUND_DOWN)
+    lower = context.divide(Decimal(value.numerator), Decimal(value.denominator))
+    if lower == threshold and context.flags[Inexact]:
+        return f">{threshold}"
+    return ("≈" if context.flags[Inexact] else "") + str(lower)
+
+
+def _displacement_summary(checks: list[dict]) -> str:
+    # Compare recorded decimal values exactly so display precision cannot decide ties.
+    ratios = [Fraction(str(c["actual"])) / Fraction(str(c["limit"])) for c in checks]
+    peak = max(ratios)
+    if not peak:
+        return "All readings zero. No governing face. Multiplier unbounded by these readings alone."
+    faces = ", ".join(c["target"] for c, ratio in zip(checks, ratios) if ratio == peak)
+    multiplier = _review_ratio(1 / peak)
+    return f"Governing: {faces} at {_review_ratio(100 * peak, 100)}% utilization. Multiplier: {multiplier}×."
+
+
+def _decision_markdown(draft: _MultiDraft, trial: dict, replay: dict) -> str:
+    def location(face: _FaceRegion) -> str:
+        return f"normal {face.normal} at ({', '.join(map(str, face.point_mm))})"
+
+    def reading(check: dict) -> str:
+        value = check["actual"]
+        if check["metric"] == "mass_g":
+            compact = f"{value:.9g}"
+            if (float(compact) <= check["limit"]) == check["passed"]:
+                value = compact
+        return f"{value} " + ("within limit" if check["passed"] else "**over limit**")
+
+    def nominal(checks: list[dict]) -> str:
+        failed = [check.get("target", "mass") for check in checks if not check["passed"]]
+        return "over limit: " + ", ".join(failed) if failed else "within recorded limits"
+
+    before, after = trial["checks"], replay["checks"]
+    mass = "Nominal mass unchecked in both revisions."
+    if draft.max_mass_g is not None:
+        change = Decimal(str(after[0]["actual"])) - Decimal(str(before[0]["actual"]))
+        mass = f"Nominal mass change: {change:+.9g} g."
+    fixed = draft.fix if isinstance(draft.fix, str) else location(draft.fix)
+    lines = [
+        "# Historical static load review",
+        "",
+        f"**Recorded nominal loads.** Baseline {nominal(before)}. Current {nominal(after)}. {mass}",
+        "",
+        "Historical force and moment balance checked for consistency. Original STEP and result fields "
+        "remain unverified. No current validation or approval.",
+        "",
+        f"- Baseline trial STEP SHA-256: `{trial['step_sha256']}`",
+        f"- Current replay STEP SHA-256: `{replay['step_sha256']}`",
+        "",
+        f"Both revisions: {draft.material}, {draft.mesh_size_mm} mm mesh target. "
+        f"Fixed face: {fixed} (all translations). Points identify faces in global XYZ (mm). "
+        "All forces act simultaneously, uniformly over their faces.",
+        "",
+        "Displacements are maximum absolute global nodal components on each face. "
+        "Peaks between nodes may be higher.",
+        "",
+        "| Check | Force | Limit | Baseline | Current |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    if draft.max_mass_g is None:
+        lines.append("| Nominal mass | — | No limit | Unchecked | Unchecked |")
+    else:
+        lines.append(f"| Nominal mass (g) | — | {draft.max_mass_g} | {reading(before[0])} | {reading(after[0])} |")
+        before, after = before[1:], after[1:]
+    for load, old, new in zip(draft.loads, before, after, strict=True):
+        lines.append(f"| {old['target']}: {location(load)}, {load.component} (mm) "
+                     f"| {load.force_n} N {load.direction} | {load.limit_mm} | {reading(old)} | {reading(new)} |")
+    lines.extend([
+        "",
+        "## Sensitivity to proportional loading",
+        "",
+        "At fixed linear stiffness, scale all forces together. The multiplier to the first displacement "
+        "limit is the reciprocal of the highest utilization (reading / limit). Mass stays unchanged. "
+        "Values marked ≈ are rounded down to six significant digits. Below 1×, the recorded loads "
+        "already exceed a displacement limit.",
+        "",
+        f"- Baseline: {_displacement_summary(before)}",
+        f"- Current: {_displacement_summary(after)}",
+        "",
+        "Verify the original fields, current STEP, material, mass, supports and loads. "
+        "Check strength and linearity. Rerun with mesh refinement to verify convergence.",
+    ])
+    return "\n".join(lines)
+
+
 def compare_recipe_history(settings, package: Path, project_id: str) -> dict | None:
     """Compare only an adjacent local trial/save/replay ending at this package."""
     try:
@@ -1006,10 +1116,11 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
                     message="Untrusted recorded results only; original STEP and results not reverified. "
                             "Not current validation, approval or evidence of which dimensions caused changes.",
                     scope=_MULTI_SCOPE, baseline=side(trial), current=side(replay),
+                    decision_markdown=_decision_markdown(draft, trial, replay),
                     matched={k: record[k] for k in ("draft", "properties", "units", "frame", "fixed_dofs")},
                     face_mapping=current["revalidation"],
                     face_id_scope="Historical OCC IDs, not live project pointers.")
-    except _HistoryBalanceError as exc:
+    except (_HistoryBalanceError, _HistoryMeshError) as exc:
         return dict(status="error", code=exc.code, solver_calls=0, message=str(exc))
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, RuntimeError,
             ImportError, zipfile.BadZipFile, zlib.error, EOFError, IndexError, AttributeError,
