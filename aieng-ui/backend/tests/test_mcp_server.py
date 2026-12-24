@@ -142,6 +142,18 @@ def test_archived_displacement_peak(receive_project) -> None:
         assert peak["frd_member"] == f"simulation/runs/{run}/outputs/result.frd"
         assert peak["max_magnitude"] == pytest.approx(magnitude)
         assert peak["peak_node_count"] == 1
+        forces = peak["static_forces"]
+        assert forces["support"]["nset"] == "HUB"
+        assert forces["support"]["fixed_translations"] == ["X", "Y", "Z"]
+        assert forces["support"]["node_count"] == (266 if run == "run_001" else 496)
+        assert forces["loaded"]["applied_n"] == pytest.approx([0, 0, -600])
+        assert forces["group_count"] == len(forces["groups"]) == 4
+        for group in forces["groups"]:
+            expected_z = -100 if group["max_mm"][0] < 0 else -200
+            assert group["applied_n"] == pytest.approx([0, 0, expected_z])
+        assert forces["dat_member"] == f"simulation/runs/{run}/outputs/result.dat"
+        assert forces["reaction_n"] == pytest.approx([0, 0, 600], abs=1e-8)
+        assert forces["residual_n"] < 1e-8
         assert peak["peak_nodes"] == [dict(node_id=node, vector=vector, undeformed_global_xyz=xyz)]
     for invalid in ("", "../run_001", "run_001/outputs/result.frd", "run_003"):
         assert inspect(displacement_peak_run=invalid)["status"] == "error"

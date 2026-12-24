@@ -894,8 +894,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "type": "string",
             "description": (
                 "Exact directory ID under simulation/runs from summary members (e.g. run_001), "
-                "not a path. Returns only peak evidence from that run's single static DISP field "
-                "in outputs/result.frd, including ties. Cannot combine with face_query."
+                "not a path. Returns peak evidence from that run's single static DISP field "
+                "in outputs/result.frd, including ties, plus static_forces evidence when available. Cannot combine with face_query."
             ),
         },
         "face_query": {

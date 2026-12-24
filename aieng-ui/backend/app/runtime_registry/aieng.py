@@ -1674,7 +1674,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "(geometry, CAE setup, results, verdict, design targets). "
             "Call this first when starting work on a project to understand its current state. "
             "Pass displacement_peak_run with an exact archived run ID for the static peak "
-            "nodal displacement, vector and undeformed global location instead of the summary. "
+            "nodal displacement, vector and undeformed location. Check static_forces for supported deck loads, restraints and archived DAT reactions. "
             'For targeted dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
             "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
             "recheck geometry_id and revision_id across pages. Stored faces do not prove hole intent or "
