@@ -5950,11 +5950,12 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     targets_source = "explicit"
     if not isinstance(targets, list) or not targets:
         # fall back to the CAD brief's targets (#290) â€” closes the planâ†’verify loop
-        brief = load_cad_brief(settings, project_id)
-        if brief and isinstance(brief.get("validation_targets"), list) and brief["validation_targets"]:
-            targets = brief["validation_targets"]
-            targets_source = "cad_brief"
-        else:
+        brief, err = _checked_cad_brief(settings, project_id)
+        if err:
+            return err
+        targets = brief["validation_targets"] if brief else []
+        targets_source = "cad_brief"
+        if not targets:
             return {"status": "error", "code": "missing_targets",
                     "message": "Pass a non-empty targets list, or author a CAD brief first "
                                "(cad.author_brief) so its validation_targets are used."}
@@ -6025,14 +6026,53 @@ def _cad_brief_path(settings: Any, project_id: str) -> Path | None:
 
 def load_cad_brief(settings: Any, project_id: str) -> dict[str, Any] | None:
     """Read a project's CAD brief sidecar (project dir, not the .aieng package, so
-    it persists across rebuilds and is authorable before geometry exists)."""
+    it persists across rebuilds and is authorable before geometry exists).
+    Return None for absence, an empty dict for an unreadable or non-object brief.
+    """
     p = _cad_brief_path(settings, project_id)
-    if p and p.exists():
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            return None
+    if p is None:
+        return None
+    try:
+        brief = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return brief if isinstance(brief, dict) else {}
+
+
+def _brief_target_problem(targets: Any) -> str | None:
+    from aieng.converters.geometry_targets import TARGET_KINDS
+
+    if not isinstance(targets, list):
+        return "validation_targets must be a list of target objects."
+    for i, target in enumerate(targets):
+        if not isinstance(target, dict):
+            return f"validation_targets[{i}] must be a target object with a kind."
+        kind = target.get("kind")
+        if kind not in TARGET_KINDS:
+            return f"validation_targets[{i}].kind is invalid ({kind!r}); use one of: {', '.join(TARGET_KINDS)}."
     return None
+
+
+def _checked_cad_brief(settings: Any, project_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    brief = load_cad_brief(settings, project_id)
+    if brief is None:
+        return None, None
+    warnings = brief.get("warnings", [])
+    if not brief:
+        problem = "Unreadable or empty cad_brief.json."
+    elif not isinstance(warnings, list) or not all(isinstance(w, str) for w in warnings):
+        problem = "Malformed warnings in cad_brief.json."
+    elif any(w.startswith("dropped invalid validation_target:") for w in warnings):
+        problem = "A previous save dropped one or more validation targets."
+    else:
+        problem = _brief_target_problem(brief.get("validation_targets"))
+    if problem:
+        return None, {"status": "error", "code": "invalid_cad_brief",
+                      "message": f"{problem} Confirm the original requirements before restoring the complete "
+                                 "validation_targets list with cad.author_brief."}
+    return brief, None
 
 
 def _project_not_found_with_create_hint(
@@ -6080,6 +6120,9 @@ def author_brief(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[st
     if not project:
         return {"status": "error", "code": "project_not_found", "message": f"project {project_id} not found."}
 
+    problem = _brief_target_problem(inp.get("validation_targets", []))
+    if problem:
+        return {"status": "error", "code": "invalid_validation_targets", "message": problem}
     brief = normalize_cad_brief(inp)
     path = _cad_brief_path(settings, project_id)
     if path is None:
@@ -6094,7 +6137,9 @@ def author_brief(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[st
 
 def get_brief(settings: Any, project_id: str, _inp: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read-only: return the project's CAD brief (or a not-found status)."""
-    brief = load_cad_brief(settings, project_id)
+    brief, err = _checked_cad_brief(settings, project_id)
+    if err:
+        return err
     if brief is None:
         return {"status": "not_found", "project_id": project_id,
                 "message": "No CAD brief authored yet â€” call cad.author_brief first."}
@@ -6270,10 +6315,10 @@ def diagnose(
     if expected_step is not None and step_bytes != expected_step:
         return {"status": "error", "code": "assembly_changed"}
 
-    brief = load_cad_brief(settings, project_id)
-    brief_targets = (brief or {}).get("validation_targets")
-    if not isinstance(brief_targets, list):
-        brief_targets = []
+    brief, err = _checked_cad_brief(settings, project_id)
+    if err:
+        return err
+    brief_targets = brief["validation_targets"] if brief else []
     max_pairs = "auto"
     if "max_brep_interference_pairs" in inp:
         try:
