@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[3]
 PLATES = ROOT / "scripts/bench/agent_ab/step_handover/window_plate"
 
 
-def test_retained_fields(tmp_path, monkeypatch):
+@pytest.mark.parametrize("synthetic", [False, True])
+def test_retained_fields(tmp_path, monkeypatch, synthetic):
     pytest.importorskip("OCP")
     settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "data",
                         aieng_root=ROOT / "aieng", sample_step=tmp_path / "unused.step")
@@ -32,6 +33,21 @@ def test_retained_fields(tmp_path, monkeypatch):
             deck = archive.read(f"{plate}.inp").decode().replace("\r\n", "\n")
             frd.write_bytes(archive.read(f"{plate}.frd"))
             dat.write_bytes(archive.read(f"{plate}.dat"))
+        if synthetic and plate == "A":
+            # Nine equal magnitudes on face 1; just node 7 on face 2.
+            lines = frd.read_bytes().splitlines(keepends=True)
+            start = next(i for i, line in enumerate(lines) if b"DISP" in line)
+            for i in range(start, len(lines)):
+                line = lines[i]
+                if line.startswith(b" -3"):
+                    break
+                if line.startswith(b" -1"):
+                    node = int(line[3:13])
+                    if node in (5, 6, 183, 184, 185, 186, 187, 188):
+                        lines[i] = line[:37] + b" 1.57178E-01" + line[49:]
+                    if node == 12:
+                        lines[i] = line[:37] + b"-1.57177E-01" + line[49:]
+            frd.write_bytes(b"".join(lines))
         force = recipe_deck.retained_resultant(deck, recipe_intent["draft"], recipe_intent["bindings"])
         assert force == pytest.approx([0, 0, -180])
         recipe_intent["evidence"].update(resultant_n=force, units="mm-N-MPa-tonne", frame="global")
@@ -53,6 +69,7 @@ def test_retained_fields(tmp_path, monkeypatch):
                                                             retain_results=True))
         assert result["status"] == "completed" and result["solver_calls"] == 1, result
         evidence = result["evidence"]
+        assert "peak_nodes" not in evidence
         assert evidence["loads"]["load_001"]["sampled_max"] == pytest.approx(0.157178 if plate == "A" else 0.199234)
         if plate == "A":
             save = dict(project_id=pid, action="save", solver_budget=0, token=result["tested_token"])
@@ -82,12 +99,37 @@ def test_retained_fields(tmp_path, monkeypatch):
             check = pair[side]["field_check"]
             assert check["status"] == expected, check
             assert check["message"] in pair["decision_markdown"]
+            if expected != "matched":
+                assert "peak_nodes" not in check
+            else:
+                for role, peak in pair[side]["sampled_peaks"].items():
+                    recorded = rows[0 if side == "baseline" else -1]["evidence"]["loads"][role]
+                    assert peak == {key: recorded[key] for key in ("node", "sampled_location_mm")}
+        return pair
 
-    compare("matched", "matched")
+    pair = compare("matched", "matched")
+    page = pair["decision_markdown"]
+    if synthetic:
+        peaks = pair["baseline"]["field_check"]["peak_nodes"]
+        many = peaks["load_001"]
+        assert many["peak_node_count"] == 9 and many["truncated"]
+        assert [p["node"] for p in many["nodes"]] == [5, 6, 7, 183, 184, 185, 186, 187]
+        assert peaks["load_002"]["peak_node_count"] == 1
+        assert "9 tied nodes (first 8 shown)" in page and "1 sampled maximum: node 7" in page
+        return
+
+    for side in ("baseline", "current"):
+        peaks = pair[side]["field_check"]["peak_nodes"]
+        for role, count in (("load_001", 281), ("load_002", 461)):
+            assert peaks[role] == dict(face_node_count=count, peak_node_count=2, truncated=False, nodes=[
+                dict(node=7, sampled_location_mm=[100, 30, -12]),
+                dict(node=12, sampled_location_mm=[100, 30, 0]),
+            ])
+    assert page.count("2 tied nodes: node 7 at (100.0, 30.0, -12.0); node 12 at (100.0, 30.0, 0.0)") == 4
     del rows[0]["evidence"]["retained_results"]
     current["loads"]["load_001"]["sampled_location_mm"][1] -= 1
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    compare("not_retained", "mismatch")
+    assert "tied nodes" not in compare("not_retained", "mismatch")["decision_markdown"]
     current["loads"]["load_001"]["sampled_location_mm"][1] += 1
     current["nodal_balance"]["moment_tolerance_n_mm"] += 1
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))

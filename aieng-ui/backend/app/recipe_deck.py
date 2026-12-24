@@ -215,8 +215,11 @@ def verify_deck(intent: dict, deck: str, mesh: str, setup: dict, mapping: dict,
     return deck.rstrip().removesuffix("*END STEP") + prints + "*END STEP\n"
 
 
-def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
-    """Require balanced final support reactions before reporting measurements."""
+_PEAK_NODE_LIMIT = 8
+
+
+def read_results(intent: dict, deck: str, frd: Path, dat: Path, *, peak_nodes: dict | None = None) -> None:
+    """Check balance and optionally collect comparison-only peaks outside logged evidence."""
     evidence = intent["evidence"]
     bindings = intent["bindings"]
     fixed = {bindings[k]["id"] for k in ("fix", "fix2") if k in bindings}
@@ -272,9 +275,20 @@ def read_results(intent: dict, deck: str, frd: Path, dat: Path) -> None:
         samples = {}
         for i, load in enumerate(draft["loads"], 1):
             role = f"load_{i:03d}"
+            ids = set(run._sets[role.upper()])
             samples[role] = run._face_displacement(
-                frd, frd.name, set(run._sets[role.upper()]), role, [bindings[role]["id"]], load["component"]
+                frd, frd.name, ids, role, [bindings[role]["id"]], load["component"]
             )
+            if peak_nodes is not None:
+                axis = ("Ux", "Uy", "Uz").index(load["component"])
+                values = fields[0]["node_data"]
+                maximum = samples[role]["sampled_max"]
+                winners = sorted(n for n in ids if abs(values[n][axis]) == maximum)
+                peak_nodes[role] = dict(
+                    face_node_count=len(ids), peak_node_count=len(winners),
+                    nodes=[dict(node=n, sampled_location_mm=list(run._nodes[n])) for n in winners[:_PEAK_NODE_LIMIT]],
+                    truncated=len(winners) > _PEAK_NODE_LIMIT,
+                )
         evidence["loads"] = samples
         if "retain_results" in intent:
             intent["retain_results"](deck, frd, dat)

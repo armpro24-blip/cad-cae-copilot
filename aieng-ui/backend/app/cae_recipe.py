@@ -1459,12 +1459,15 @@ def _field_check(base: Path, event: dict) -> dict:
             dat = frd.with_suffix(".dat")
             frd.write_bytes(files[frd.name])
             dat.write_bytes(files[dat.name])
-            read_results(dict(draft=draft, bindings=bindings, evidence=measured), deck, frd, dat)
+            peak_nodes = {}
+            read_results(dict(draft=draft, bindings=bindings, evidence=measured), deck, frd, dat,
+                         peak_nodes=peak_nodes)
         if _digest(measured) != _digest({key: logged[key] for key in measured}):
             raise ValueError("Remeasured evidence mismatch")
     except Exception:  # Fail closed on malformed fields; never echo file contents or local paths.
         return dict(status="mismatch", message="Retained results missing, invalid or inconsistent. Do not rely on this run.")
-    return dict(status="matched", message="Retained loads, nodal peaks and locations, forces and moments match the log; "
+    return dict(status="matched", peak_nodes=peak_nodes,
+                message="Retained loads, nodal peaks and locations, forces and moments match the log; "
                 "consistency only, not provenance or approval.")
 
 
@@ -1508,10 +1511,19 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
         return f"normal {face.normal} at ({', '.join(map(str, face.point_mm))})"
 
     def peak(side: dict, role: str) -> str:
+        def position(sample: dict) -> str:
+            return f"node {sample['node']} at {tuple(sample['sampled_location_mm'])}"
+
+        measured = side.get("field_check", {}).get("peak_nodes", {}).get(role)
+        if measured:
+            count = measured["peak_node_count"]
+            label = "1 sampled maximum" if count == 1 else f"{count} tied nodes"
+            nodes = measured["nodes"]
+            if measured["truncated"]:
+                label += f" (first {len(nodes)} shown)"
+            return f"{label}: " + "; ".join(map(position, nodes))
         sample = side["sampled_peaks"][role]
-        if sample is None:
-            return "unavailable"
-        return f"node {sample['node']} at {tuple(sample['sampled_location_mm'])}"
+        return position(sample) if sample else "unavailable"
 
     def reading(check: dict) -> str:
         value = check["actual"]
@@ -1560,7 +1572,8 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
         "",
         "Displacements are maximum absolute global nodal components on each face. "
         "Face selection points are not peak measurements. Node IDs are local to each run. "
-        "Each face shows one sampled peak. Other nodes may tie, and peaks between nodes may be higher.",
+        "Matched fields count maxima at stored precision; otherwise only the logged sample is shown if available. "
+        "One sampled maximum does not establish a unique continuous maximum; peaks between nodes may be higher.",
         "",
         "| Check | Force | Limit | Baseline | Current | Baseline sampled peak (XYZ mm) | Current sampled peak (XYZ mm) |",
         "| --- | --- | --- | --- | --- | --- | --- |",
