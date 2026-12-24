@@ -1330,6 +1330,27 @@ def _recorded_warnings(warnings: object) -> str:
     return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
 
 
+def _sampled_peaks(event: dict) -> dict:
+    samples = event["evidence"]["loads"]
+    peaks = dict.fromkeys(samples)
+    positions = {}
+    conflicts = set()
+    for role, sample in samples.items():
+        node = sample.get("node")
+        xyz = sample.get("sampled_location_mm")
+        if (type(node) is not int or node <= 0 or not isinstance(xyz, list) or len(xyz) != 3
+                or not all(type(x) is int or (type(x) is float and math.isfinite(x)) for x in xyz)):
+            continue
+        if positions.setdefault(node, xyz) != xyz:
+            conflicts.add(node)
+        if simulation_runner._within_bbox(xyz, event["bindings"][role]["bbox"], 1e-4):
+            peaks[role] = dict(node=node, sampled_location_mm=xyz)
+    for role, peak in peaks.items():
+        if peak and peak["node"] in conflicts:
+            peaks[role] = None
+    return peaks
+
+
 def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geometry: dict, blocked: int,
                        attempts: list[dict]) -> str:
     def run_summary(label: str, event: dict) -> str:
@@ -1347,6 +1368,12 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
 
     def location(face: _FaceRegion) -> str:
         return f"normal {face.normal} at ({', '.join(map(str, face.point_mm))})"
+
+    def peak(side: dict, role: str) -> str:
+        sample = side["sampled_peaks"][role]
+        if sample is None:
+            return "unavailable"
+        return f"node {sample['node']} at {tuple(sample['sampled_location_mm'])}"
 
     def reading(check: dict) -> str:
         value = check["actual"]
@@ -1392,19 +1419,21 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
         "All forces act simultaneously, uniformly over their faces.",
         "",
         "Displacements are maximum absolute global nodal components on each face. "
+        "Face selection points are not peak measurements. Node IDs are local to each run. "
         "Peaks between nodes may be higher.",
         "",
-        "| Check | Force | Limit | Baseline | Current |",
-        "| --- | --- | --- | --- | --- |",
+        "| Check | Force | Limit | Baseline | Current | Baseline sampled peak (XYZ mm) | Current sampled peak (XYZ mm) |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     if draft.max_mass_g is None:
-        lines.append("| Nominal mass | — | No limit | Unchecked | Unchecked |")
+        lines.append("| Nominal mass | — | No limit | Unchecked | Unchecked | — | — |")
     else:
-        lines.append(f"| Nominal mass (g) | — | {draft.max_mass_g} | {reading(before[0])} | {reading(after[0])} |")
+        lines.append(f"| Nominal mass (g) | — | {draft.max_mass_g} | {reading(before[0])} | {reading(after[0])} | — | — |")
         before, after = before[1:], after[1:]
     for load, old, new in zip(draft.loads, before, after, strict=True):
         lines.append(f"| {old['target']}: {location(load)}, {load.component} (mm) "
-                     f"| {load.force_n} N {load.direction} | {load.limit_mm} | {reading(old)} | {reading(new)} |")
+                     f"| {load.force_n} N {load.direction} | {load.limit_mm} | {reading(old)} | {reading(new)} "
+                     f"| {peak(baseline, old['target'])} | {peak(current, new['target'])} |")
     lines.extend([
         "",
         "## Sensitivity to proportional loading",
@@ -1604,8 +1633,11 @@ def _comparison(draft: _MultiDraft, baseline: dict, current: dict, geometry: dic
     def side(event):
         result = {k: event[k] for k in ("action", "step_sha256", "checks", "passed")}
         result["equilibrium"] = {k: event["evidence"][k] for k in _Equilibrium.model_fields}
+        result["sampled_peaks"] = event["sampled_peaks"]
         return result
 
+    baseline = dict(baseline, sampled_peaks=_sampled_peaks(baseline))
+    current = dict(current, sampled_peaks=_sampled_peaks(current))
     rollback = current["action"] == "trial"
     return dict(status="historical_unverified", source="recipe_runs.jsonl", solver_calls=0,
                 message="Untrusted recorded results only; original results not reverified. "
