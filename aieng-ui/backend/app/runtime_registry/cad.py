@@ -181,6 +181,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cad_list_editable_parameters(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from ..agent_autopilot.parameter_binding import summarize_parameter_index
+        from ..cad_generation import _parameter_scope_risk_details
 
         project_id = inp.get("project_id")
         if not project_id:
@@ -217,6 +218,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             _with_edit_parameter_keys({k: v for k, v in entry.items() if k != "search_tokens"})
             for entry in index
         ]
+        for entry in parameters:
+            entry["scope_risk"] = _parameter_scope_risk_details(
+                entry["feature_type"], entry["feature_name"], entry["cad_parameter_name"],
+                shared_in_source=entry.get("scope_source") == "source_usage",
+            )
         summary = summarize_parameter_index(index)
         message = (
             f"{summary['total']} editable parameter(s): "
@@ -228,6 +234,12 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 + " Declare build123d dimensions as UPPER_SNAKE_CASE constants for cad.edit_parameter."
             )
         )
+        if any(entry["scope_risk"] for entry in parameters):
+            message += (
+                " For parameters with scope_risk, set confirmScopeRisk=true only after the "
+                "approved modeling plan explicitly authorizes the edit and accepts its risk "
+                "to multiple parts or unscoped geometry."
+            )
         return {
             "status": "ok",
             "project_id": project_id,
