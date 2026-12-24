@@ -51,6 +51,14 @@ TARGETS: dict[str, PytestTarget] = {
         label="Backend CAD->CAE real-ccx solve loop",
         args=("aieng-ui/backend/tests/test_cae_solve_integration.py", "-q"),
     ),
+    "handoff": PytestTarget(
+        label="Portable multi-load plans and archived solver fields",
+        args=(
+            "aieng-ui/backend/tests/test_window_plate_handoff.py",
+            "aieng-ui/backend/tests/test_cae_recipe.py",
+            "-v",
+        ),
+    ),
     "mcp-diagnostic": PytestTarget(
         label="MCP CAD-only diagnostic -> real-ccx static solve",
         args=("aieng-ui/backend/tests/test_mcp_diagnostic_solve_integration.py", "-q"),
