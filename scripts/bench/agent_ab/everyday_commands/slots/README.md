@@ -2,7 +2,7 @@
 
 [Open the original STEP](slide.step) and choose **Download raw file**. Put just `slide.step` in a fresh workbench folder. Give your agent one of the prompts below. This synthetic plate needs a CAD backend and no solver.
 
-> undefined
+> Create a project from slide.step. Extend both through-slots equally toward +X in 0.1 mm increments. Keep the left ends, widths, semicircular ends and all other features unchanged. Leave at least 4 mm of material between each slot and every mounting hole at every depth. Each slot and hole can shift independently by ±0.20 mm in each of X and Y. Each radius, including the slot half-width, can vary independently by ±0.25 mm. All other dimensions are exact. Find the largest extension that works for every permitted combination. Explain why the next increment fails, then export the nominal design as edited.step and check it by reading it back.
 
 > 用 slide.step 新建工程。把两条长圆通槽向 +X 方向等量加长，以 0.1 mm 为步长。左端位置、槽宽、圆头形状和其他结构不变。任意深度处，每条槽与每个安装孔之间都要留至少 4 mm 的材料。每条槽和每个孔的整体位置在 X、Y 两个方向各自独立偏差 ±0.20 mm。每个半径（包括槽半宽）各自独立偏差 ±0.25 mm。其余尺寸无误差。找出所有允许偏差组合下都满足要求的最大加长量，说明再加一步为什么不行，然后导出名义设计 edited.step 并回读核对。
 
@@ -28,5 +28,30 @@ python -m scripts.bench.agent_ab.compare_solids scripts/bench/agent_ab/everyday_
 ```
 
 The check compares nominal solids in the same coordinate system. It allows up to 0.001 mm³ of missing material and 0.001 mm³ of extra material. Check the tolerance reasoning separately.
+
+</details>
+
+## Optional static review · 静力复核
+
+For a separate CAE exercise, use the [original](slide.step) as A and the [reference](reference.step) as B. This step requires CalculiX. Keep the two revisions in one project.
+
+> Compare A and B in linear statics. Use Al6082-T6, a 3 mm mesh target and a fully fixed left end. Apply simultaneous uniform loads along global −Z: 52 N total on the +X face at (120, 0, 4) mm and 20 N total on the +Y face at (60, 36, 4) mm. Limit the maximum absolute nodal Uz on each loaded face to 0.2 mm and mass to 165 g. Use one solve per version. Should we keep B? Report the margins, peak locations and remaining uncertainties.
+
+> 对比 A、B 的线性静力结果。用 Al6082-T6，目标网格 3 mm，左端面全固定。+X 端面 (120, 0, 4) mm 和 +Y 侧面 (60, 36, 4) mm 分别沿全局 −Z 同时均布 52 N 和 20 N 总力。两个受力面各自的最大节点绝对 Uz 限值 0.2 mm，质量上限 165 g。每版只求解一次。是否保留 B？给出余量、峰值位置和剩余不确定性。
+
+<details>
+<summary>Why the load split matters · 为什么要看载荷分配</summary>
+
+**Neither revision cleared the displacement check at 52/20 N.** B saved 5.9184 g. Both loaded faces peaked at the shared corner (120, 36, 0) mm in the recorded runs.
+
+| Load split | A peak (mm) | B peak (mm) | Evidence |
+| --- | ---: | ---: | --- |
+| 40/20 N | 0.165893 | 0.168465 | Earlier solves |
+| 48/24 N | 0.199072 | 0.202158 | Linear estimate: both loads increased 20% |
+| 52/20 N | 0.206443 | 0.209577 | Two new solves |
+
+Both 72 N cases have the same total force. Moving 4 N from the side to the end increases the bending moment at the support. Scaling by total force alone would put A on the wrong side of the limit.
+
+These screening values come from equivalent solids checked by two-way subtraction. Mesh convergence and strength remain open. Check the original decks, face mappings, material assignment and result fields before approval.
 
 </details>
