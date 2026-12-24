@@ -17,7 +17,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from . import cae_setup_intent, materials_bridge, simulation_runner
-from .project_io import project_dir, require_project_package
+from .config import PROJECT_ID
+from .project_io import metadata_path, project_dir, require_project_package
 from .step_import_summary import declared_length_unit
 
 
@@ -733,6 +734,11 @@ def register_recipe_tools(rt, settings, setup) -> None:
 
     def handler(model):
         def invoke(inp, _ctx):
+            pid = inp.get("project_id")
+            if not isinstance(pid, str) or not pid:
+                return {"status": "error", "code": "missing_project_id", "message": "Provide a project ID.", "solver_calls": 0}
+            if not PROJECT_ID.fullmatch(pid) or not metadata_path(settings, pid).is_file():
+                return {"status": "error", "code": "not_found", "message": "404: project not found", "solver_calls": 0}
             request = None
             evidence = {"solver_calls": 0}
             try:

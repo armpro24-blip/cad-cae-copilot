@@ -47,6 +47,25 @@ def recipe(tmp_path, monkeypatch):
     return dict(project_id=pid, draft=draft, solver_budget=1), package, topology, revision
 
 
+@pytest.mark.parametrize("tool,fields", [
+    ("cae.preview_recipe", dict(solver_budget=1)),
+    ("cae.run_recipe", dict(action="replay", solver_budget=1, token="stale")),
+    ("cae.export_recipe", dict(token="stale")),
+])
+def test_project_refusal_precedes_recipe_validation(recipe, tool, fields):
+    args, package, _, _ = recipe
+    unknown = package.parent.parent / "123456abcdef"
+    unknown.mkdir()
+    for params in ({}, fields):
+        for project, code in [({}, "missing_project_id"), ({"project_id": "../bad"}, "not_found"),
+                              ({"project_id": unknown.name}, "not_found")]:
+            result = runtime.invoke_tool(tool, {**project, **params})
+            assert result["status"] == "error" and result["code"] == code and result["solver_calls"] == 0
+    assert not list(unknown.iterdir())
+    invalid = runtime.invoke_tool(tool, {"project_id": args["project_id"]})
+    assert invalid["status"] == "blocked" and invalid["code"] == "unsupported_recipe"
+
+
 def preview(**args):
     return runtime.invoke_tool("cae.preview_recipe", args)
 
