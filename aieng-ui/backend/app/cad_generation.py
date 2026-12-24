@@ -5140,6 +5140,20 @@ def _placement_coordinates(source: str) -> set[str]:
             and re.search(r"(?:^|_)[XYZ](?:_MM)?$", n.id)} - other_uses
 
 
+def _source_parameter_values(source_code: str) -> dict[str, float]:
+    constants: dict[str, float] = {}
+    for line in source_code.splitlines():
+        m = _PARAM_ASSIGNMENT_RE.match(line)
+        if m:
+            name = m.group(2)
+            expr, _, _ = _split_rhs_comment(m.group(4))
+            val = _safe_eval_param_expression(expr, constants)
+            if val is not None and math.isfinite(val):
+                constants[name] = val
+
+    return constants
+
+
 def _enrich_feature_graph_with_source_params(
     source_code: str,
     feature_graph: dict[str, Any],
@@ -5155,15 +5169,7 @@ def _enrich_feature_graph_with_source_params(
     # 1. Extract named constants. Numeric literals and safe arithmetic expressions
     # are evaluated to expose current_value, while the stored source expression is
     # preserved for cad.edit_parameter replacement.
-    constants: dict[str, float] = {}
-    for line in source_code.splitlines():
-        m = _PARAM_ASSIGNMENT_RE.match(line)
-        if m:
-            name = m.group(2)
-            expr, _, _ = _split_rhs_comment(m.group(4))
-            val = _safe_eval_param_expression(expr, constants)
-            if val is not None and math.isfinite(val):
-                constants[name] = val
+    constants = _source_parameter_values(source_code)
 
     features = feature_graph.get("features", [])
     # Advanced-feature + quality-helper detection is independent of declared
@@ -9929,6 +9935,44 @@ def _constant_is_shared_in_source(pkg_path: Any, constant_name: str) -> bool:
     return len(labels or ()) > 1
 
 
+def _parameter_scope_risk(
+    pkg_path: Path, edited_feature: dict[str, Any], cad_parameter_name: str,
+) -> dict[str, Any] | None:
+    feature_type = str(edited_feature.get("type") or "")
+    scope_risk: dict[str, Any] | None = None
+    if feature_type == "global_params":
+        scope_risk = {
+            "scope": "global",
+            "reason": "parameter belongs to shared/global dimensions and may affect multiple parts",
+            "confirmation_field": "confirmScopeRisk",
+        }
+    elif feature_type == "model_params":
+        scope_risk = {
+            "scope": "unscoped",
+            "reason": "parameter could not be bound to one named part",
+            "confirmation_field": "confirmScopeRisk",
+        }
+    elif _constant_is_shared_in_source(pkg_path, cad_parameter_name):
+        # The two checks above read the STORED feature graph, which can predate
+        # the binder that wrote it. Measured on a bracket built before the
+        # constantâ†’part fix of 2026-08-11: PLATE_THICKNESS dimensions the plate
+        # AND positions the rib, yet the graph still attached it to `rib_main` as
+        # a named_part â€” so this gate saw "local", asked for no confirmation, and
+        # editing "the rib's thickness" resized the plate. regression_diff still
+        # reported `collateral_change`, but afterwards. Constantâ†’part binding is
+        # pure text analysis, so the live answer is available right here.
+        scope_risk = {
+            "scope": "global",
+            "reason": (
+                f"{cad_parameter_name} is used by more than one named part in the current "
+                f"source, despite being listed under '{edited_feature.get('name') or feature_type}'"
+            ),
+            "confirmation_field": "confirmScopeRisk",
+            "detected_from": "source_usage",
+        }
+    return scope_risk
+
+
 def _compute_parameter_edit_preview(
     settings: Any,
     pkg_path: Path,
@@ -9936,6 +9980,7 @@ def _compute_parameter_edit_preview(
     new_value: Any,
     *,
     timeout: int = 120,
+    group_edits: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute the modified source in memory and return diffs/metadata.
 
@@ -9973,34 +10018,45 @@ def _compute_parameter_edit_preview(
     # Text replacement: find `CONSTANT_NAME = <expression>` and replace only
     # the RHS. Preserve indentation and inline comments, then parse the full
     # source before executing so syntax failures never corrupt the package.
-    try:
-        rhs_source = _cad_parameter_rhs_source(new_value)
-    except ValueError as exc:
-        return {
-            "status": "error",
-            "code": "invalid_parameter_expression",
-            "message": str(exc),
-            "previous_value": previous_value,
-            "new_value": new_value,
-            "cad_parameter_name": cad_parameter_name,
-        }
+    edits = group_edits or [{
+        "cad_parameter_name": cad_parameter_name,
+        "previous_value": previous_value,
+        "new_value": new_value,
+    }]
+    if group_edits:
+        # The single-edit replacer rewrites every matching assignment. Do not
+        # widen a group approval to another definition or a stale graph value.
+        values = _source_parameter_values(source_code)
+        assignments = [match.group(2) for line in source_code.splitlines()
+                       if (match := _PARAM_ASSIGNMENT_RE.match(line))]
+        for edit in edits:
+            name = edit["cad_parameter_name"]
+            if assignments.count(name) != 1 or name not in values or values[name] != edit["previous_value"]:
+                return {"status": "error", "code": "invalid_contract",
+                        "message": f"Expected one current source assignment for {name!r}."}
 
-    modified_source, found = _replace_cad_parameter_assignment(
-        source_code, cad_parameter_name, rhs_source
-    )
+    modified_source = source_code
+    for edit in edits:
+        name = edit["cad_parameter_name"]
+        try:
+            rhs_source = _cad_parameter_rhs_source(edit["new_value"])
+        except ValueError as exc:
+            return {"status": "error", "code": "invalid_parameter_expression",
+                    "message": str(exc), **edit}
+        modified_source, found = _replace_cad_parameter_assignment(modified_source, name, rhs_source)
+        if not found:
+            return {
+                "status": "error",
+                "code": "parameter_not_found_in_source",
+                "message": (
+                    f"Named constant '{name}' not found in source.py. "
+                    f"Ensure the CAD code declares parameters as UPPER_SNAKE_CASE constants "
+                    f"(e.g. {name} = {edit['previous_value']})."
+                ),
+                "previous_value": edit["previous_value"],
+            }
 
-    if not found:
-        return {
-            "status": "error",
-            "code": "parameter_not_found_in_source",
-            "message": (
-                f"Named constant '{cad_parameter_name}' not found in source.py. "
-                f"Ensure the CAD code declares parameters as UPPER_SNAKE_CASE constants "
-                f"(e.g. {cad_parameter_name} = {previous_value})."
-            ),
-            "previous_value": previous_value,
-        }
-
+    edit_details = {"edits": edits} if group_edits else edits[0]
     try:
         ast.parse(modified_source)
     except SyntaxError as exc:
@@ -10008,9 +10064,7 @@ def _compute_parameter_edit_preview(
             "status": "error",
             "code": "invalid_modified_source",
             "message": f"Parameter edit produced invalid Python syntax: {exc.msg}",
-            "previous_value": previous_value,
-            "new_value": new_value,
-            "cad_parameter_name": cad_parameter_name,
+            **edit_details,
         }
 
     backend = Build123dBackend(settings)
@@ -10036,21 +10090,18 @@ def _compute_parameter_edit_preview(
             "code": "design_rule_violation",
             "message": f"Design rule failed: {exc.design_rule_message}",
             "design_rule": {"message": exc.design_rule_message},
-            "previous_value": previous_value,
-            "new_value": new_value,
-            "cad_parameter_name": cad_parameter_name,
+            **edit_details,
         }
     except Exception as exc:
         return {
             "status": "error",
             "code": "execution_failed",
             "message": (
+                f"Combined parameter edit failed to build: {exc}" if group_edits else
                 f"Parameter edit caused build failure â€” the value {new_value} may be "
                 f"geometrically invalid for this feature. Error: {exc}"
             ),
-            "previous_value": previous_value,
-            "new_value": new_value,
-            "cad_parameter_name": cad_parameter_name,
+            **edit_details,
         }
 
     topo = cached_result["topo"]
@@ -10090,9 +10141,7 @@ def _compute_parameter_edit_preview(
 
     return {
         "status": "ok",
-        "previous_value": previous_value,
-        "new_value": new_value,
-        "cad_parameter_name": cad_parameter_name,
+        **edit_details,
         "modified_source": modified_source,
         "cached_result": cached_result,
         "before_topo": before_topo,
@@ -10207,12 +10256,55 @@ def edit_build123d_parameter(
     This is deterministic and fast (sub-second to a few seconds) because it
     bypasses the LLM entirely â€” only a text substitution + rebuild.
     """
+    return _apply_parameter_edits(
+        settings, project_id, feature_id, [(parameter_name, new_value)],
+        timeout, response_detail, thumbnail, confirm_scope_risk, proposal_id=proposal_id,
+    )
+
+
+def edit_build123d_parameters(
+    settings: Any, project_id: str, feature_id: str, edits: list[dict[str, Any]],
+    expected_revision_id: str, *, confirm_scope_risk: bool = False, timeout: int = 120,
+    response_detail: str = "full", thumbnail: bool | None = None,
+) -> dict[str, Any]:
+    """Apply one approved group of numeric edits to one feature at a given revision."""
+    if not (
+        isinstance(project_id, str) and project_id.strip()
+        and isinstance(feature_id, str) and feature_id.strip()
+        and isinstance(expected_revision_id, str) and re.fullmatch(r"0|[1-9][0-9]*", expected_revision_id)
+        and isinstance(confirm_scope_risk, bool)
+        and isinstance(edits, list) and len(edits) >= 2
+    ):
+        return {"status": "error", "code": "invalid_request",
+                "message": "Provide project_id, featureId, decimal expected_revision_id, two or more edits and optional boolean confirmScopeRisk."}
+    targets = []
+    for edit in edits:
+        if not (
+            isinstance(edit, dict) and set(edit) == {"parameterName", "newValue"}
+            and isinstance(edit["parameterName"], str) and edit["parameterName"].strip()
+            and type(edit["newValue"]) in (int, float)
+            and -math.inf < edit["newValue"] < math.inf
+        ):
+            return {"status": "error", "code": "invalid_request",
+                    "message": "Each edit requires only parameterName and a finite numeric newValue."}
+        targets.append((edit["parameterName"], edit["newValue"]))
+    return _apply_parameter_edits(
+        settings, project_id, feature_id, targets, timeout, response_detail, thumbnail,
+        confirm_scope_risk, expected_revision_id=expected_revision_id,
+    )
+
+
+def _apply_parameter_edits(
+    settings: Any, project_id: str, feature_id: str, targets: list[tuple[str, Any]],
+    timeout: int, response_detail: str, thumbnail: bool | None, confirm_scope_risk: bool,
+    *, proposal_id: str | None = None, expected_revision_id: str | None = None,
+) -> dict[str, Any]:
     from .project_io import (
         _validate_cad_parameter_edit_contract,
         get_project,
         resolve_project_path,
     )
-    from .snapshots import record_snapshot
+    from .snapshots import _cad_digest, history_flags, record_snapshot
 
     response_detail = _normalize_response_detail(response_detail)
 
@@ -10230,22 +10322,65 @@ def edit_build123d_parameter(
             "message": ".aieng package not found â€” generate a model first",
         }
 
-    # 2. Validate contract (reads feature_graph.json, checks min/max bounds)
-    try:
-        contract = _validate_cad_parameter_edit_contract(
-            pkg_path, feature_id, parameter_name, new_value
-        )
-    except ValueError as exc:
-        return {"status": "error", "code": "invalid_contract", "message": str(exc)}
-    # The caller may have named the part label and constant; continue with the
-    # graph's own ids so responses, proposals and the audit log stay canonical.
-    feature_id = str(contract["feature"].get("id") or feature_id)
-    parameter_name = str(contract["parameter"].get("name") or parameter_name)
+    grouped = expected_revision_id is not None
+    starting_package = pkg_path.stat() if grouped else None
 
-    param_info = contract["parameter"]
-    cad_parameter_name = param_info.get("cad_parameter_name") or parameter_name
-    previous_value = param_info.get("current_value")
-    edited_feature = contract.get("feature") or {}
+    def stale() -> bool:
+        from .model_identity import model_identity
+
+        current = get_project(settings, project_id)
+        if resolve_project_path(settings, project_id, current.get("aieng_file")) != pkg_path:
+            return True
+        try:
+            now = pkg_path.stat()
+            return (now.st_ino != starting_package.st_ino or now.st_mtime_ns != starting_package.st_mtime_ns
+                    or model_identity(pkg_path)["revision_id"] != expected_revision_id)
+        except (OSError, ValueError, zipfile.BadZipFile):
+            return True
+
+    stale_error = {"status": "error", "code": "stale_revision",
+                   "message": "Cannot verify the starting CAD revision. Review the current model before editing."}
+    if grouped and stale():
+        return stale_error
+
+    # Resolve all aliases, bounds and live-source risk against the starting package.
+    changes = []
+    seen = set()
+    for name, value in targets:
+        try:
+            resolved = _validate_cad_parameter_edit_contract(pkg_path, feature_id, name, value)
+        except ValueError as exc:
+            return {"status": "error", "code": "invalid_contract", "message": str(exc)}
+        feature = resolved["feature"]
+        parameter = resolved["parameter"]
+        constant = resolved["cad_parameter_name"]
+        risk = _parameter_scope_risk(pkg_path, feature, constant)
+        if constant in seen:
+            return {"status": "error", "code": "duplicate_parameter",
+                    "message": f"Multiple edits target {constant!r}."}
+        seen.add(constant)
+        if not changes:
+            contract = resolved
+            scope_risk = risk
+        if grouped and (
+            feature_id not in (feature.get("id"), feature.get("name"))
+            or feature.get("id") != contract["feature"].get("id")
+            or (risk or {}).get("scope") != (scope_risk or {}).get("scope")
+        ):
+            return {"status": "error", "code": "scope_mismatch",
+                    "message": "All edits must target the specified feature and share one scope."}
+        changes.append({
+            "parameter_name": str(parameter.get("name") or name),
+            "cad_parameter_name": constant,
+            "previous_value": parameter.get("current_value"),
+            "new_value": value,
+        })
+
+    feature_id = str(contract["feature"].get("id") or feature_id)
+    parameter_name = changes[0]["parameter_name"]
+    cad_parameter_name = changes[0]["cad_parameter_name"]
+    previous_value = changes[0]["previous_value"]
+    new_value = changes[0]["new_value"]
 
     if proposal_id:
         from . import parametric_edit_proposal as _pep
@@ -10302,38 +10437,6 @@ def edit_build123d_parameter(
                 "new_value": new_value,
             }
 
-    feature_type = str(edited_feature.get("type") or "")
-    scope_risk: dict[str, Any] | None = None
-    if feature_type == "global_params":
-        scope_risk = {
-            "scope": "global",
-            "reason": "parameter belongs to shared/global dimensions and may affect multiple parts",
-            "confirmation_field": "confirmScopeRisk",
-        }
-    elif feature_type == "model_params":
-        scope_risk = {
-            "scope": "unscoped",
-            "reason": "parameter could not be bound to one named part",
-            "confirmation_field": "confirmScopeRisk",
-        }
-    elif _constant_is_shared_in_source(pkg_path, cad_parameter_name):
-        # The two checks above read the STORED feature graph, which can predate
-        # the binder that wrote it. Measured on a bracket built before the
-        # constantâ†’part fix of 2026-08-11: PLATE_THICKNESS dimensions the plate
-        # AND positions the rib, yet the graph still attached it to `rib_main` as
-        # a named_part â€” so this gate saw "local", asked for no confirmation, and
-        # editing "the rib's thickness" resized the plate. regression_diff still
-        # reported `collateral_change`, but afterwards. Constantâ†’part binding is
-        # pure text analysis, so the live answer is available right here.
-        scope_risk = {
-            "scope": "global",
-            "reason": (
-                f"{cad_parameter_name} is used by more than one named part in the current "
-                f"source, despite being listed under '{edited_feature.get('name') or feature_type}'"
-            ),
-            "confirmation_field": "confirmScopeRisk",
-            "detected_from": "source_usage",
-        }
     if scope_risk and not confirm_scope_risk:
         return {
             "status": "error",
@@ -10352,7 +10455,7 @@ def edit_build123d_parameter(
 
     # 3. Preview / build the modified geometry in memory (package not touched)
     preview = _compute_parameter_edit_preview(
-        settings, pkg_path, contract, new_value, timeout=timeout
+        settings, pkg_path, contract, new_value, timeout=timeout, group_edits=changes if grouped else None
     )
     if preview.get("status") != "ok":
         # Preserve prior package state on failure.
@@ -10373,8 +10476,21 @@ def edit_build123d_parameter(
     modified_source = preview["modified_source"]
 
     with FileLock(str(pkg_path) + ".lock", timeout=30):
+        if grouped:
+            if stale():
+                return stale_error
+            # A copied package alone is not enough: native undo must be able
+            # to read the pre-edit CAD, including the STEP and preview.
+            try:
+                _cad_digest(pkg_path)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile):
+                return {"status": "error", "code": "snapshot_failed",
+                        "message": "Current CAD is not recoverable by native undo."}
         # 4. Record a pre-edit snapshot (restore point) before mutating the package.
         snapshot_record = record_snapshot(settings, project_id, "cad.edit_parameter")
+
+        if grouped and not (snapshot_record and snapshot_record.get("snapshot_id")):
+            return {"status": "error", "code": "snapshot_failed", "message": "Cannot save recovery point."}
 
         # 5. Write artifacts back into the package atomically
         previous = _write_cad_artifacts(
@@ -10392,18 +10508,15 @@ def edit_build123d_parameter(
             regression_diff=regression_diff, critique_diff=critique_diff,
             geometry_verification=geometry_verification,
         )
-        _append_parametric_edit_audit_log(
-            pkg_path,
-            project_id=project_id,
-            feature_id=feature_id,
-            parameter_name=parameter_name,
-            cad_parameter_name=cad_parameter_name,
-            previous_value=previous_value,
-            new_value=new_value,
-            proposal_id=proposal_id,
-            snapshot_id=snapshot_record.get("snapshot_id") if snapshot_record else None,
-        )
+        for change in changes:
+            _append_parametric_edit_audit_log(
+                pkg_path, project_id=project_id, feature_id=feature_id, **change,
+                proposal_id=proposal_id,
+                snapshot_id=snapshot_record.get("snapshot_id") if snapshot_record else None,
+            )
         record_undo(settings, project_id, snapshot_record)
+        if grouped:
+            can_undo = history_flags(settings, project_id)["can_undo"]
 
     # 6. Mark project as updated
     try:
@@ -10440,10 +10553,7 @@ def edit_build123d_parameter(
         "snapshot_id": snapshot_record.get("snapshot_id") if snapshot_record else None,
         "response_detail": response_detail,
         "feature_id": feature_id,
-        "parameter_name": parameter_name,
-        "cad_parameter_name": cad_parameter_name,
-        "new_value": new_value,
-        "previous_value": previous_value,
+        **({"edits": changes} if grouped else changes[0]),
         "topology_summary": {
             "face_count": sum(
                 1 for e in topo.get("entities", []) if e.get("type") == "face"
@@ -10476,6 +10586,17 @@ def edit_build123d_parameter(
         "preview_format": "glb" if glb_bytes else "stl",
         "thumbnail_png_base64": thumb,
     }
+    if grouped:
+        result["revision_id"] = str(previous[1] + 1)
+        result["can_undo"] = can_undo
+        result["affected_parts_basis"] = (
+            "Named parts detected as changed, added or removed by regression_diff; "
+            "changes below its tolerances or outside its measured geometry may be missed."
+        )
+        result["affected_parts"] = sorted(
+            {row["part"] for row in regression_diff["changed"]}
+            | set(regression_diff["added"]) | set(regression_diff["removed"])
+        )
     if not thumb:
         result.pop("thumbnail_png_base64", None)
     # An edit whose value a helper clamped reads as `identical` in the diff;

@@ -739,6 +739,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cad_edit_parameter(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import cad_generation as _cg
+        if "edits" in inp or "expected_revision_id" in inp:
+            return {"status": "error", "code": "invalid_request",
+                    "message": "Use cad.edit_parameters for a separately approved edit group."}
         result = _cg.edit_build123d_parameter(
             settings=active_settings,
             project_id=str(inp.get("project_id") or ""),
@@ -770,6 +773,33 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "parameters (UPPER_SNAKE_CASE constants). Pass proposal_id from "
             "cad.propose_edit_parameter to link the accepted edit to its proposal; stale or "
             "mismatched proposals are rejected before any rebuild/write."
+        ),
+    )
+
+    def _tool_cad_edit_parameters(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..cad_generation import edit_build123d_parameters
+
+        if inp.keys() - {"project_id", "featureId", "edits", "expected_revision_id", "confirmScopeRisk"}:
+            return {"status": "error", "code": "invalid_request",
+                    "message": "Unexpected group fields. Single edits and proposals cannot authorize a group."}
+        return edit_build123d_parameters(
+            active_settings, inp.get("project_id"), inp.get("featureId"), inp.get("edits"),
+            inp.get("expected_revision_id"), confirm_scope_risk=inp.get("confirmScopeRisk", False),
+            response_detail="compact", thumbnail=False,
+        )
+
+    rt.register_tool(
+        "cad.edit_parameters",
+        _tool_cad_edit_parameters,
+        requires_approval=True,
+        read_only=False,
+        destructive=False,
+        input_schema=_schema("cad.edit_parameters"),
+        description=(
+            "Apply two or more related numeric dimensions on one feature and scope in one rebuild. "
+            "Requires explicit approval of the entire group and modeling plan. Pass the current "
+            "decimal revision_id. Returns edits with previous/new values, can_undo and "
+            "affected_parts detected by the geometry regression diff."
         ),
     )
 

@@ -1017,7 +1017,7 @@ def _build_mcp_server(
             def _execute(args: dict[str, Any], scoped: bool) -> Any:
                 if name_ == "aieng.open_workbench":
                     return _coerce_result(_open_workbench(app, args))
-                if scoped:
+                if scoped or (_BACKEND_URL and name_ == "cad.edit_parameters"):
                     # The backend may already have started the operation when
                     # forwarding fails. Never retry under a different runtime.
                     try:

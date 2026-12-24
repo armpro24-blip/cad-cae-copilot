@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv6Address, ip_address
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 
 from ..legacy_app_symbols import sync_main_symbols
 
+
+def _is_loopback_peer(request: Request) -> bool:
+    client = request.client
+    if client is None:
+        return False
+    try:
+        peer = ip_address(client.host)
+    except ValueError:
+        return False
+    if isinstance(peer, IPv6Address) and peer.ipv4_mapped:
+        peer = peer.ipv4_mapped
+    return peer.is_loopback
 
 
 def _sync_main_symbols() -> None:
@@ -149,7 +162,7 @@ def register_cad_live_routes(
         return undo(active_settings, project_id, payload)
 
     @app.post("/api/agent/invoke-tool")
-    def agent_invoke_tool(payload: dict[str, Any] = Body(default=None)) -> dict[str, Any]:
+    def agent_invoke_tool(request: Request, payload: dict[str, Any] = Body(default=None)) -> dict[str, Any]:
         """Run a runtime tool on behalf of an external agent and publish activity.
 
         This is the bridge endpoint the MCP server forwards to when
@@ -166,6 +179,9 @@ def register_cad_live_routes(
         inp = data.get("input") if isinstance(data.get("input"), dict) else {}
         if not tool:
             return {"status": "error", "code": "missing_tool", "message": "tool is required."}
+        # The local adapter owns approval. Trust only the ASGI peer, not headers.
+        if tool == "cad.edit_parameters" and not _is_loopback_peer(request):
+            raise HTTPException(status_code=403, detail="Grouped edits require a local adapter.")
 
         project_id = inp.get("project_id")
         call_id = f"call_{int(_time.time() * 1000)}"
@@ -230,6 +246,7 @@ def register_cad_live_routes(
             "cad.execute_build123d",
             "cad.refine",
             "cad.edit_parameter",
+            "cad.edit_parameters",
             "cad.set_reference_image",
             "aieng.convert",
             "aieng.generate_preview",

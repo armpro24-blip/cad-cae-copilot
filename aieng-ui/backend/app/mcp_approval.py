@@ -17,6 +17,8 @@ without a live MCP client; ``mcp_server`` supplies the real ``ctx.elicit`` call.
 
 from __future__ import annotations
 
+import json
+from textwrap import indent
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -42,6 +44,18 @@ class ApprovalConfirmation(BaseModel):
 
 def elicit_approval_message(tool_name: str, tool_input: Any) -> str:
     """Human-facing prompt text for a gated tool's approval request."""
+    if tool_name == "cad.edit_parameters" and isinstance(tool_input, dict):
+        group = {"confirmScopeRisk": False, **tool_input}
+        # Keep controls and bidirectional text escaped, even in Markdown clients.
+        details = json.dumps(group, indent=2, ensure_ascii=True).replace("<", "\\u003c")
+        return (
+            "Approve all changes below as one group (cad.edit_parameters)?\n"
+            "Check the project, feature and starting revision (expected_revision_id).\n"
+            "If confirmScopeRisk is true, approval also accepts the risk that changes "
+            "may affect multiple parts or geometry with no assigned part. "
+            "If false, edits that require this confirmation are blocked.\n\n"
+            + indent(details, "    ")
+        )
     project_id = tool_input.get("project_id") if isinstance(tool_input, dict) else None
     target = f" on project '{project_id}'" if project_id else ""
     return (

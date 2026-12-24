@@ -1838,6 +1838,32 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
     },
+    "cad.edit_parameters": {
+        "type": "object",
+        "required": ["project_id", "featureId", "expected_revision_id", "edits"],
+        "additionalProperties": False,
+        "properties": {
+            "project_id": {"type": "string"},
+            "featureId": {"type": "string"},
+            "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+            "edits": {
+                "type": "array", "minItems": 2,
+                "items": {
+                    "type": "object",
+                    "required": ["parameterName", "newValue"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "parameterName": {"type": "string", "minLength": 1},
+                        "newValue": {"type": "number"},
+                    },
+                },
+            },
+            "confirmScopeRisk": {
+                "type": "boolean", "default": False,
+                "description": "Set true only when the approved group accepts global or unscoped effects.",
+            },
+        },
+    },
     "cad.remove_part": {
         "type": "object",
         "required": ["project_id", "label"],
