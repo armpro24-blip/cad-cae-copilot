@@ -344,7 +344,13 @@ def test_a_rebound_face_id_is_not_treated_as_a_different_setup(tmp_path: Path) -
 
     assert result["status"] == "ok"
     assert result["binding_count_changed"] is False
-    assert result["warnings"] == [], result["warnings"]
+    # Missing revision status and balance evidence warn in either case.
+    unchanged = _bindings_package(
+        tmp_path / "unchanged.aieng",
+        before={"load_001": ["face_011"], "bc_001": ["face_005"]},
+        after={"load_001": ["face_011"], "bc_001": ["face_005"]},
+    )
+    assert result["warnings"] == compare_runs(unchanged)["warnings"]
 
 
 def test_losing_bolt_holes_between_runs_is_flagged(tmp_path: Path) -> None:
@@ -497,3 +503,110 @@ def test_a_target_only_a_pre_upgrade_deck_lists_is_not_a_change(tmp_path: Path) 
     assert result["binding_count_changed"] is None, result["warnings"]
     assert any("predates per-deck NSET records" in w for w in result["warnings"])
     assert any("bc_stale" in w and "cannot be told" in w for w in result["warnings"])
+
+
+@pytest.mark.parametrize("active, pending, last, expected", [
+    (4, True, 1, ("older", "older")),
+    (1, False, 1, ("older", "same_revision")),
+    (True, False, 1, None),
+    (1, False, True, None),
+    (1, False, 0, None),
+    (1, 0, 1, None),
+])
+def test_active_revision_is_separate_from_selected_runs(tmp_path, active, pending, last, expected):
+    pkg = _package(tmp_path / "edited.aieng")
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": active, "requires_revalidation": pending,
+            "last_validated_geometry_revision": last,
+        }))
+    result = compare_runs(pkg)
+    assert result["active_geometry_revision"] == (active if expected else None)
+    assert result["requires_revalidation"] is (pending if expected else None)
+    assert tuple(result[k]["geometry_relation"] for k in ("baseline", "current")) == (
+        expected or ("unknown", "unknown")
+    )
+    if pending:
+        assert any("requires revalidation" in w for w in result["warnings"])
+
+
+def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):
+    result = compare_runs(_package(tmp_path / "old.aieng", baseline_revision=False))
+    assert result["baseline"]["geometry_revision"] is None
+    assert result["geometry_changed"] is None
+    assert result["active_geometry_revision"] is result["requires_revalidation"] is None
+    assert result["current"]["geometry_relation"] == "unknown"
+
+
+def _static_run(zf, run_id, force, fault=""):
+    prefix = f"simulation/runs/{run_id}/"
+    inp, frd = prefix + "solver_input.inp", prefix + "outputs/result.frd"
+    stamp = "2026-01-01T10:00:00Z"
+    title = f"AIENG run_id={run_id}"
+    zf.writestr(prefix + "solver_run.json", json.dumps({
+        "run_id": run_id, "solver": "CalculiX", "state": "completed", "analysis_type": "static",
+        "solved": fault != "failed", "return_code": 0, "started_at": stamp,
+        "input_files": [inp], "output_files": [frd],
+    }))
+    zf.writestr(prefix + "deck_provenance.json", json.dumps({
+        "run_id": run_id, "solver_input": inp, "generated_at_utc": stamp,
+        "geometry_revision": 0, "setup_nsets": {"LOAD_001": ["load_001"]},
+    }))
+    zf.writestr(inp, f"*HEADING\n{title}\nGenerated at: {stamp}\n*NODE\n1,0,0,0\n2,1,0,0\n"
+                "*NSET,NSET=LOAD_001\n2\n*BOUNDARY\n1,1,3,0\n*STEP\n*STATIC\n"
+                f"*CLOAD\nLOAD_001,1,{force}\n*NODE FILE\nU,RF\n*END STEP\n")
+
+    def row(node, x):
+        return f" -1{node:10d}{x:12.5E}{0:12.5E}{0:12.5E}\n"
+
+    if fault == "foreign":
+        title = "AIENG run_id=run_001"
+    reaction = 0 if fault == "unbalanced" else -force
+    header = "  100CL  101 1.000000000           2                     0    1           1\n"
+    zf.writestr(frd, f"    1C\n    1U{title}\n    1UGenerated at: {stamp}\n"
+                "    2C                         2                                     1\n"
+                + row(1, 0) + row(2, 1) + " -3\n"
+                + header + " -4  DISP        3    1\n -5  D1\n -5  D2\n -5  D3\n"
+                + row(1, 0) + row(2, 1) + " -3\n"
+                + header + " -4  FORC        3    1\n -5  F1\n -5  F2\n -5  F3\n"
+                + row(1, reaction) + ("" if fault == "partial" else row(2, force))
+                + " -3\n 9999\n")
+
+
+@pytest.mark.parametrize("fault, status", [
+    ("", "balanced"), ("unbalanced", "unbalanced"), ("failed", "unknown"),
+    ("foreign", "unknown"), ("partial", "unknown"),
+])
+def test_static_balance_requires_own_verified_run(tmp_path, fault, status):
+    pkg = tmp_path / "forces.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 100)
+        _static_run(zf, "run_002", -200, fault)
+    original = pkg.read_bytes()
+    result = compare_runs(pkg, load_case_id="load_case_001")
+    assert result["baseline"]["force_balance"]["applied_n"] == [100, 0, 0]
+    current = result["current"]["force_balance"]
+    assert current["status"] == status
+    assert not any("Equal resultant" in w for w in result["warnings"])
+    assert any("vectors differ" in w for w in result["warnings"]) == (status != "unknown")
+    if status == "unknown":
+        assert "applied_n" not in current
+    else:
+        assert current["applied_n"] == [-200, 0, 0]
+    if status != "balanced":
+        assert any(f"run_002: Static force balance: {status}" in w for w in result["warnings"])
+    missing = compare_runs(pkg, load_case_id="other")
+    assert all("force_balance" not in missing[k] for k in ("baseline", "current"))
+    assert pkg.read_bytes() == original
+
+
+def test_equal_resultants_do_not_establish_setup_equivalence(tmp_path):
+    pkg = tmp_path / "equal.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        for run in ("run_001", "run_002"):
+            _static_run(zf, run, 100)
+    warnings = compare_runs(pkg)["warnings"]
+    assert any("Equal resultant forces do not establish" in w for w in warnings)
+    assert not any("vectors differ" in w for w in warnings)
