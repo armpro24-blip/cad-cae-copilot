@@ -116,13 +116,13 @@
     </div>
 
     <div class="withdrawn" id="withdrawn">
-      <h3>It also tells you when not to trust a design</h3>
+      <h3>Why the agent withdrew its 8 mm recommendation</h3>
       <p class="bubble">Find the lightest beam that moves 0.58 mm at most under 100 N.</p>
-      <div class="views" role="radiogroup" aria-label="Load on the beam">
-        <label><input type="radio" name="load" value="stated" checked>The load you gave</label>
-        <label><input type="radio" name="load" value="varied">10% more, tilted 5°</label>
+      <div class="views" role="radiogroup" aria-label="Show a recorded beam load">
+        <label><input type="radio" name="load" value="stated" checked>100 N down</label>
+        <label><input type="radio" name="load" value="varied">110 N, tilted 5°</label>
       </div>
-      <figure aria-live="polite">
+      <figure>
         <svg viewBox="0 0 640 210" role="img" aria-label="A beam fixed on the left bends down under a load at its right end.">
           <path d="M60 30V160" class="wall"/>
           <path d="M60 41h-18M60 63h-18M60 85h-18M60 107h-18M60 129h-18M60 151h-18" class="hatch"/>
@@ -130,8 +130,13 @@
           <g id="push"><path d="M540 40V104" class="stem"/><path d="M528 100h24l-12 22z"/></g>
         </svg>
         <figcaption>
-          <div data-view="stated"><p class="good"><strong>0.558 mm</strong> Passes. 8 mm is the lightest of the four tried.</p><meter-bar class="beam" style="--value:.558"></meter-bar></div>
-          <div hidden data-view="varied"><p class="bad"><strong>0.611 mm</strong> Fails. Recommendation withdrawn.</p><meter-bar class="beam" style="--value:.6115"></meter-bar></div>
+          <p>Recorded simulations · Of four thicknesses tested, 8 mm was the lightest that passed at 100 N.</p>
+          <div class="beam-results">
+            <p class="good">100 N down <strong>0.558 mm</strong> Pass</p>
+            <meter-bar class="beam" style="--value:.557995"></meter-bar>
+            <p class="bad">110 N, tilted 5° <strong>0.611 mm</strong> Fail</p>
+            <meter-bar class="beam" style="--value:.611465"></meter-bar>
+          </div>
         </figcaption>
       </figure>
     </div>
