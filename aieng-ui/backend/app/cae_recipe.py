@@ -304,12 +304,35 @@ def _bind(topology: dict, draft: _Recipe) -> tuple[dict, list]:
 
 
 def _read_tested(path: Path) -> dict:
-    record = json.loads(path.read_bytes())
+    return _validate_tested(json.loads(path.read_bytes()))
+
+
+def _validate_tested(record: dict) -> dict:
     if record.get("version") != 2 or not record.get("bindings"):
         raise ValueError("Missing physical region evidence. Run a fresh trial and save before replay.")
     if record.get("intent_digest") != _digest({k: v for k, v in record.items() if k != "intent_digest"}):
         raise ValueError("Saved load, fix, material or region evidence changed. Run a fresh trial and save.")
     return record
+
+
+def has_saved_multi_load(base: Path, project_id: str) -> bool:
+    """Discover local intent without preparing geometry or inspecting results."""
+    path = base / "static_recipe.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        limit = 1024 * 1024
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            return False
+        record = json.loads(data, object_pairs_hook=_unique)
+        if not isinstance(record, dict) or record.get("project_id") != project_id:
+            return False
+        _MultiDraft.model_validate(_validate_tested(record)["draft"])
+        return True
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        return False
 
 
 def _revalidate(previous: dict, current: dict, thickness: float | None = None) -> dict:
@@ -622,6 +645,65 @@ def _study(setup, draft, step, topo, intent, preview):
             evidence["sensitivity"] = _local_decision(rows, rules)
 
 
+def _previous_trial(log: Path, preview: dict, record: dict) -> dict | None:
+    # Save events have no trial ID. Only accept an adjacent trial/save at
+    # the end of the log; never search past a failed or incomplete attempt.
+    try:
+        if log.is_symlink() or not log.is_file():
+            return None
+        limit = 1024 * 1024
+        with log.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit or not data.endswith(b"\n"):
+            return None
+        trial_line, save_line = data[:-1].rsplit(b"\n", 2)[-2:]
+        trial = json.loads(trial_line.decode(), object_pairs_hook=_unique)
+        save = json.loads(save_line.decode(), object_pairs_hook=_unique)
+        if _digest(save) != _digest(dict(action="save", intervention=None, status="saved",
+                                         solver_calls=0, evidence={"solver_calls": 0})):
+            return None
+
+        evidence = trial["evidence"]
+        samples = evidence["loads"]
+        loads = record["draft"]["loads"]
+        if (len(samples) != len(loads) or type(evidence["solver_calls"]) is not int
+                or evidence["solver_calls"] != 1 or trial["mesh_accuracy"]["band"] != "reliable"
+                or evidence["nodal_balance"]["status"] != "balanced"
+                or evidence["deck_verified"] is not True or evidence["units"] != record["units"]
+                or evidence["frame"] != record["frame"]):
+            return None
+        checks = list(preview["checks"])  # optional, independently recomputed mass
+        deck = samples["load_001"]["deck_sha256"]
+        if not isinstance(deck, str) or len(deck) != 64 or len(bytes.fromhex(deck)) != 32:
+            return None
+        for i, load in enumerate(loads, 1):
+            role = f"load_{i:03d}"
+            sample = samples[role]
+            value = sample["sampled_max"]
+            if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                    or sample["target"] != role or sample["component"] != load["component"]
+                    or sample["face_ids"] != [record["bindings"][role]["id"]]
+                    or sample["deck_sha256"] != deck or sample["frame"] != "global"
+                    or sample["load_case"] != "static:step=1,time=1"
+                    or sample["unit"] != "mm" or sample["reduction"] != "max_abs"
+                    or sample["sampling"] != "nodes"):
+                return None
+            checks.append(dict(metric="max_abs_nodal_displacement_mm", target=role,
+                               component=load["component"], limit=load["limit_mm"],
+                               actual=value, passed=value <= load["limit_mm"]))
+        passed = all(check["passed"] for check in checks)
+        expected = dict(preview, action="trial", intervention=None, status="completed",
+                        solver_calls=1, tested_token=_digest(record), checks=checks, passed=passed,
+                        evidence=evidence, warnings=trial["warnings"], mesh_accuracy=trial["mesh_accuracy"])
+        # Compare typed JSON (True is not 1), including the original preview
+        # token binding this record to both STEP and topology bytes.
+        if _digest(trial) != _digest(expected):
+            return None
+        return {"status": "historical_unverified", "checks": checks, "passed": passed}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+        return None
+
+
 def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict) -> dict:
     pid = request.project_id
     package = require_project_package(settings, pid)
@@ -674,6 +756,11 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if request.solver_budget != preview["solver_budget"]:
         raise ValueError(f"Authorize solver_budget={preview['solver_budget']} for this recipe.")
     if previous is not None:
+        if (action == "preview" and not exporting and isinstance(draft, _MultiDraft)
+                and _digest(previous) == _digest(record)):
+            history = _previous_trial(base / "recipe_runs.jsonl", preview, record)
+            if history:
+                preview["previous_trial"] = history
         preview["revalidation"] = _revalidate(previous, record, thickness)
         if thickness is not None:
             preview["replay_thickness_mm"] = thickness
@@ -835,6 +922,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
                      "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
                      "Optional draft.max_mass_g checks mass at preview without solving and counts toward the verdict. "
+                     "Saved multi-load preview may include previous_trial: unverified history, not a current result. "
                      "For saved replay with a fixed top, "
                      "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
                      "After handoff upload set imported=true and solver_budget=1 for inspection only. "

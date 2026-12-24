@@ -67,6 +67,7 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
                             for name in ("aieng.agent_context", "aieng.inspect_package")]
         assert package.read_bytes() == original
         assert context["claim_advancement"] == "none"
+        assert "saved_multi_load" not in context
         assert not context["design_targets"]["count"]
         assert not summary["cae"]["present"] and not summary["cae"]["results_available"]
         for result in (context, summary):
@@ -86,6 +87,45 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
             else:
                 assert plan["status"] == "invalid_or_unreadable"
                 assert "next_action" not in plan
+
+
+def test_saved_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatch):
+    from app import cae_recipe, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "local", "part.aieng")
+    load = dict(normal="+X", point_mm=[0, 0, 0], force_n=1, direction="-Z", component="Uz", limit_mm=1)
+    draft = dict(material="private-material", fix="left", mesh_size_mm=2, loads=[load, dict(load, normal="+Y")])
+    with zipfile.ZipFile(package, "w") as out:
+        out.writestr("manifest.json", "{}")
+        out.writestr("geometry/topology_map.json", "{}")
+        out.writestr("geometry/source.step", "unchecked")
+        out.writestr("geometry/normalized.step", "unchecked")
+        out.writestr("engineering_context/multi_load.json", json.dumps(dict(
+            format="aieng.multi-load.v1", draft=draft, step_sha256="0"*64, properties_sha256="1"*64)))
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Discovery must not prepare checks or read trial evidence")
+
+    monkeypatch.setattr(cae_recipe, "_prepare", forbidden)
+    monkeypatch.setattr(cae_recipe, "_previous_trial", forbidden)
+    saved = package.parent / "static_recipe.json"
+    record = dict(version=2, project_id=pid, bindings={"fix": {}}, draft=draft)
+    record["intent_digest"] = cae_recipe._digest(record)
+    saved.write_text(json.dumps(record))
+    context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+    hint = context["saved_multi_load"]
+    assert hint["status"] == "unverified" and "exclude" in hint["note"]
+    assert hint["next_action"] == {"tool": "cae_preview_recipe", "read_only": True,
+                                   "arguments": {"project_id": pid, "solver_budget": 1}}
+    assert context["package"]["inspection_plan"]["next_action"]["arguments"]["imported"]
+    assert "no draft" in context["agent_brief"]["next_decision_focus"][0]
+    assert "private-material" not in json.dumps(context)
+    assert context["claim_advancement"] == "none"
+    for data in ("{", json.dumps(dict(record, intent_digest="wrong")), " " * (1024 * 1024) + json.dumps(record)):
+        saved.write_text(data)
+        assert "saved_multi_load" not in runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
 
 
 def _write_context_package(pkg: Path) -> None:

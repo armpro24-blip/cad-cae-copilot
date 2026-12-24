@@ -209,7 +209,8 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
     def archived(path, recipe_intent, **options):
         assert path != package and not options["allow_crash_retry"] and options["element_order"] == 2
         verify_authored_setup(path, recipe_intent)
-        recipe_intent["evidence"]["resultant_n"] = [0, 0, -90]
+        recipe_intent["evidence"].update(resultant_n=[0, 0, -90], deck_verified=True,
+                                         units="mm-N-MPa-tonne", frame="global")
         read_results(recipe_intent, deck, frd, dat)
         return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
 
@@ -224,6 +225,37 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path):
     assert trial["evidence"]["loads"]["load_002"]["sampled_location_mm"][1] < 0
     assert run("save", trial["tested_token"], project_id=args["project_id"], solver_budget=0)["status"] == "saved"
     draft = args.pop("draft")
+    log = package.parent / "recipe_runs.jsonl"
+    original = log.read_bytes()
+    saved = preview(**args)
+    assert log.read_bytes() == original
+    assert saved.pop("previous_trial") == dict(status="historical_unverified", passed=False,
+                                                checks=trial["checks"])
+    assert saved["checks"] == [] and saved["solver_calls"] == 0 and "passed" not in saved
+    assert "previous_trial" not in preview(**args, draft=draft)
+    event, save = original.splitlines()
+
+    def corrupted(change):
+        obj = json.loads(event)
+        change(obj)
+        return json.dumps(obj).encode() + b"\n" + save + b"\n"
+
+    for bad in (
+        b"", original[:-1], original + b"{\n", b" " * (1024 * 1024) + original,
+        original + b'{"action":"trial","status":"blocked"}\n',
+        corrupted(lambda e: e.update(token="wrong")),
+        corrupted(lambda e: e.update(tested_token="wrong")),
+        corrupted(lambda e: e.update(passed=True)),
+        corrupted(lambda e: e["checks"].reverse()),
+        corrupted(lambda e: e["checks"][0].update(actual=True)),
+        corrupted(lambda e: e["checks"][0].update(limit=1)),
+        corrupted(lambda e: e["evidence"]["loads"]["load_001"].update(sampled_max=0)),
+        corrupted(lambda e: e["evidence"]["loads"]["load_001"].update(
+            face_ids=e["evidence"]["loads"]["load_002"]["face_ids"])),
+    ):
+        log.write_bytes(bad)
+        assert preview(**args) == saved
+    log.write_bytes(original)
     replay = run("replay", preview(**args)["token"], **args)
     assert replay["solver_calls"] == 1 and replay["draft"] == draft and replay["checks"] == trial["checks"]
     frd.write_bytes(frd.read_bytes().rstrip()[:-4])
