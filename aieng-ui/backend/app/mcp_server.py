@@ -159,8 +159,8 @@ def _guide_required_result(tool_name: str, topic: str, read_topics: set[str]) ->
         "required_topic": topic,
         "read_topics": sorted(read_topics),
         "message": (
-            f"Read aieng.guide with topic={topic!r} once in this MCP session "
-            f"before calling {tool_name}. The tool was not executed."
+            f"Read aieng_guide with topic={topic!r} once in this MCP session "
+            f"before calling {tool_name.replace('.', '_')}. The tool was not executed."
         ),
         "next_call": {"tool": "aieng.guide", "input": {"topic": topic}},
     }
@@ -249,6 +249,10 @@ def _coerce_result(value: Any) -> str:
     """
     if isinstance(value, str):
         return value
+    # Guide guards and paginated guides use runtime names internally.
+    if isinstance(value, dict) and isinstance(call := value.get("next_call"), dict):
+        if isinstance(tool := call.get("tool"), str):
+            value = {**value, "next_call": {**call, "tool": tool.replace(".", "_")}}
     try:
         # No indentation: the agent parses JSON, it does not need it laid out.
         # Measured on 2026-11-05 trial transcripts, `indent=2` was ~30% of the
@@ -318,15 +322,17 @@ AIENG MCP-first workbench discipline
 
 Use the workbench as a live CAD/CAE capability layer. Your agent is the brain;
 the UI is the 3D viewer, spatial input surface, and audit/approval mirror.
+MCP tool names replace dots with underscores: aieng.agent_readme becomes
+aieng_agent_readme. Use the names returned by tools/list.
 
 MANDATORY FIRST CALLS — these are REQUIRED, not optional. They establish the
 operational contract and current project state:
-1. aieng.agent_readme  (MUST be called before any other tool)
-2. aieng.list_projects
-3. aieng.agent_context { project_id }
+1. aieng_agent_readme  (MUST be called before any other tool)
+2. aieng_list_projects
+3. aieng_agent_context { project_id }
 
 Guide-read enforcement:
-- CAD tools require aieng.guide {topic:"cad"} once per MCP server instance.
+- CAD tools require aieng_guide {topic:"cad"} once per MCP server instance.
 - CAE, post-processing, and topology-optimization tools require topic "cae".
 - Package-lifecycle tools require topic "package".
 - Skipping a required read returns code=guide_required before approval/execution.
@@ -926,7 +932,7 @@ def _build_mcp_server(
         description = tool_def.get("description") or tool_name
         topic = _required_guide_topic(tool_name)
         if topic and _guide_guard_enabled():
-            description = f"[Requires guide: {topic}] {description}"
+            description = f"[Requires guide: {topic}] Read aieng_guide once per session. {description}"
         if tool_def.get("requires_approval"):
             description = (
                 f"[APPROVAL REQUIRED] {description}\n\n"
