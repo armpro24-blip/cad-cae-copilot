@@ -802,7 +802,7 @@ _MULTI_SCOPE = "One simultaneous solve. Maximum absolute global nodal samples pe
 _SAVE_EVENT = dict(action="save", intervention=None, status="saved", solver_calls=0, evidence={"solver_calls": 0})
 
 
-def _history_tail(log: Path) -> list[bytes]:
+def _history_tail(log: Path, count: int | None = 3) -> list[bytes]:
     if log.is_symlink() or not log.is_file():
         return []
     limit = 1024 * 1024
@@ -810,7 +810,9 @@ def _history_tail(log: Path) -> list[bytes]:
         data = stream.read(limit + 1)
     if len(data) > limit or not data.endswith(b"\n"):
         return []
-    return data[:-1].rsplit(b"\n", 3)[-3:]
+    if count is None:
+        return data[:-1].split(b"\n")
+    return data[:-1].rsplit(b"\n", count)[-count:]
 
 
 def _previous_trial(log: Path, preview: dict, record: dict, trial_preview: dict | None) -> dict | None:
@@ -1011,8 +1013,20 @@ def _mesh_history(base: Path, slots: int, preview: dict, record: dict, token_for
     attempts = []
     measured = []
     try:
-        events = [json.loads(line.decode(), object_pairs_hook=_unique)
-                  for line in _history_tail(base / "recipe_runs.jsonl")]
+        lines = _history_tail(base / "recipe_runs.jsonl", count=None)
+        events = []
+        for line in reversed(lines):
+            event = json.loads(line.decode(), object_pairs_hook=_unique)
+            # Keep the original three-row validation window intact. Extend it only
+            # through contiguous trials; never search past a setup change.
+            if len(events) >= 3 and (
+                event["action"] != "trial" or event["step_sha256"] != preview["step_sha256"]
+                or dict(event["draft"], mesh_size_mm=record["draft"]["mesh_size_mm"]) != record["draft"]
+                or event["tools"] != events[0]["tools"]
+            ):
+                break
+            events.append(event)
+        events.reverse()
         used = slots - sum(event["solver_calls"] for event in events)
         tools = _TrialTools.model_validate(events[0]["tools"]).model_dump()
         for event in events:
@@ -1081,6 +1095,7 @@ def _mesh_history(base: Path, slots: int, preview: dict, record: dict, token_for
     crossings = [checks[0]["target"] for checks in zip(*(row["checks"] for row in measured))
                  if "target" in checks[0] and len({check["passed"] for check in checks}) > 1]
     return dict(status="historical_unverified", attempts=attempts, limit_crossings=crossings,
+                earlier_events_excluded=len(lines) > len(events),
                 verdict_flip=len({row["passed"] for row in measured}) > 1,
                 scope="Recent local trials only. Mesh targets and nodal samples, not convergence or approval.")
 

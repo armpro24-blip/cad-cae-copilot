@@ -279,7 +279,7 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
                 recipe_intent["reserve_multi"]([__file__])
             return dict(status="error", error="private message", solver_executed=launched)
         result = archived(path, recipe_intent, **options)
-        if size == 1.5:
+        if size <= 1.5:
             samples = recipe_intent["evidence"]["loads"]
             samples["load_001"]["sampled_max"] = fine
             for sample in samples.values():
@@ -292,8 +292,15 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
         return result
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", simulated)
-    for size, status in [(3, "completed"), (2, "blocked"), (1.5, "completed")]:
-        request = dict(args, draft=dict(args["draft"], mesh_size_mm=size), total_solver_budget=3)
+    study = [(3, "completed"), (2, "blocked"), (1.5, "completed")]
+    if not launched:
+        study.append((1.25, "completed"))  # Only the oldest attempt fails the displacement limit.
+    if launched:
+        # A blocked trial with another setup must not join the latest three.
+        other = dict(args, draft=dict(args["draft"], mesh_size_mm=2, max_mass_g=200), total_solver_budget=4)
+        assert run("trial", preview(**other)["token"], **other)["status"] == "blocked"
+    for size, status in study:
+        request = dict(args, draft=dict(args["draft"], mesh_size_mm=size), total_solver_budget=3 + launched)
         result = run("trial", preview(**request)["token"], **request)
         assert result["status"] == status, result
     assert "mesh_sensitivity" not in preview(**args)
@@ -304,14 +311,16 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
     before = package.read_bytes()
     request = dict(project_id=args["project_id"], solver_budget=0)
     inspection = preview(**request, imported=True)
-    assert inspection["solver_calls"] == 0 and inspection["project_multi_load_slots_consumed"] == 2 + launched
+    assert inspection["solver_calls"] == 0 and inspection["project_multi_load_slots_consumed"] == 3 + launched
     history = inspection["mesh_sensitivity"]
     assert history == preview(**request, draft=args["draft"])["mesh_sensitivity"]
     assert history["status"] == "historical_unverified"
+    assert history["earlier_events_excluded"] is launched
     assert history["verdict_flip"] is (fine <= 0.12)
     assert history["limit_crossings"] == (["load_001"] if fine <= 0.12 else [])
-    coarse, blocked, last = history["attempts"]
-    archived_sample = json.loads(original.splitlines()[0])["evidence"]["loads"]["load_001"]
+    assert [row["mesh_size_mm"] for row in history["attempts"]] == [size for size, _ in study]
+    coarse, blocked, last = history["attempts"][:3]
+    archived_sample = json.loads(original.splitlines()[-len(study)])["evidence"]["loads"]["load_001"]
     assert coarse["deck_sha256"] == archived_sample["deck_sha256"] != last["deck_sha256"] == "a" * 64
     assert coarse["element_count"] == archived_sample["element_count"]
     assert "element_type" not in coarse and coarse["warnings"] == "none recorded"
@@ -349,7 +358,7 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
         lambda rows: rows[0]["bindings"]["fix"].update(id="other"),
     ):
         rows = list(map(json.loads, original.splitlines()))
-        edit(rows)
+        edit(rows[-len(study):])
         log.write_text("".join(json.dumps(row) + "\n" for row in rows))
         invalid = preview(**request, imported=True)
         assert invalid["status"] == "inspection_only" and "mesh_sensitivity" not in invalid
