@@ -232,15 +232,11 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
         replace(member, json.dumps(dict(intent, **edit)))
 
 
-@pytest.mark.parametrize("budgeted", [False, True])
-def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path, budgeted):
+@pytest.fixture
+def archived_fork(fork, monkeypatch, tmp_path):
     from app.recipe_deck import read_results, verify_authored_setup
 
-    args, package, _ = fork
-    if budgeted:
-        pytest.importorskip("gmsh")
-        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
-        args["total_solver_budget"] = 1
+    _, package, _ = fork
     with zipfile.ZipFile(FORK / "fork.aieng") as archive:
         prefix = "simulation/runs/run_003/"
         deck = archive.read(prefix + "solver_input.inp").decode()
@@ -259,6 +255,95 @@ def test_fork_archived_measurements_and_replay(fork, monkeypatch, tmp_path, budg
         return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", archived)
+    return archived, frd
+
+
+@pytest.mark.parametrize("launched, fine", [(False, 0.12), (True, 0.13)])
+def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
+    pytest.importorskip("gmsh")
+    archived, _ = archived_fork
+    args, package, _ = fork
+    monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
+    ready = preview(**args)
+    export = cae_recipe._export(package.parent, ready, (FORK / "fork.step").read_bytes())
+    base = package.parent
+    package = Path(export["path"])
+    metadata = base / "metadata.json"
+    metadata.write_text(json.dumps(dict(json.loads(metadata.read_bytes()), aieng_file=str(package.relative_to(base)))))
+
+    def simulated(path, recipe_intent, **options):
+        size = options["mesh_size_mm"]
+        if size == 2:
+            recipe_intent["evidence"].update(deck_verified=False, reaction_n=None)
+            if launched:
+                recipe_intent["reserve_multi"]([__file__])
+            return dict(status="error", error="private message", solver_executed=launched)
+        result = archived(path, recipe_intent, **options)
+        if size == 1.5:
+            samples = recipe_intent["evidence"]["loads"]
+            samples["load_001"]["sampled_max"] = fine
+            for sample in samples.values():
+                sample["deck_sha256"] = "a" * 64
+        return result
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", simulated)
+    for size, status in [(3, "completed"), (2, "blocked"), (1.5, "completed")]:
+        request = dict(args, draft=dict(args["draft"], mesh_size_mm=size), total_solver_budget=3)
+        result = run("trial", preview(**request)["token"], **request)
+        assert result["status"] == status, result
+    assert "mesh_sensitivity" not in preview(**args)
+    monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: pytest.fail("solver probe"))
+    monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("solve"))
+    log = base / "recipe_runs.jsonl"
+    original = log.read_bytes()
+    before = package.read_bytes()
+    request = dict(project_id=args["project_id"], solver_budget=0)
+    inspection = preview(**request, imported=True)
+    assert inspection["solver_calls"] == 0 and inspection["project_multi_load_slots_consumed"] == 2 + launched
+    history = inspection["mesh_sensitivity"]
+    assert history == preview(**request, draft=args["draft"])["mesh_sensitivity"]
+    assert history["status"] == "historical_unverified"
+    assert history["verdict_flip"] is (fine <= 0.12)
+    assert history["limit_crossings"] == (["load_001"] if fine <= 0.12 else [])
+    coarse, blocked, last = history["attempts"]
+    assert [coarse["mesh_size_mm"], last["mesh_size_mm"]] == [3, 1.5]
+    assert [c["actual"] for c in coarse["checks"]] == pytest.approx([0.126543, 0.0861338])
+    assert [c["limit"] for c in last["checks"]] == [0.12, 0.09]
+    assert last["checks"][0]["actual"] == fine and not coarse["passed"]
+    assert blocked == dict(mesh_size_mm=2, solver_calls=int(launched),
+                           outcome="failed_after_launch" if launched else "blocked_before_solve")
+    assert all(key not in json.dumps(inspection) for key in ("token", "private message", "launcher_sha256"))
+    assert log.read_bytes() == original and package.read_bytes() == before
+    changed = dict(args["draft"], max_mass_g=200)
+    assert "mesh_sensitivity" not in preview(**request, draft=changed)
+    if not launched:
+        rows = list(map(json.loads, original.splitlines()))
+        del rows[1]["evidence"]["deck_verified"]
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        assert preview(**request, imported=True)["mesh_sensitivity"] == history
+    for edit in (
+        lambda rows: rows[0]["evidence"]["nodal_balance"].update(residual_n=1),
+        lambda rows: rows[1].update(solver_calls=1 - launched),
+        lambda rows: rows[1]["evidence"].update(deck_verified=not launched),
+        lambda rows: rows[2]["tools"].update(gmsh="other"),
+        lambda rows: rows[0]["checks"][0].update(actual=0),
+        lambda rows: rows[0]["bindings"]["fix"].update(id="other"),
+    ):
+        rows = list(map(json.loads, original.splitlines()))
+        edit(rows)
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        invalid = preview(**request, imported=True)
+        assert invalid["status"] == "inspection_only" and "mesh_sensitivity" not in invalid
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_fork_archived_measurements_and_replay(fork, archived_fork, monkeypatch, budgeted):
+    _, frd = archived_fork
+    args, package, _ = fork
+    if budgeted:
+        pytest.importorskip("gmsh")
+        monkeypatch.setattr(simulation_runner, "_find_ccx", lambda: [__file__])
+        args["total_solver_budget"] = 1
     result = preview(**args)
     assert result["status"] == "ready", result
     assert result["bindings"]["load_001"]["bbox"][1] > 0 > result["bindings"]["load_002"]["bbox"][4]

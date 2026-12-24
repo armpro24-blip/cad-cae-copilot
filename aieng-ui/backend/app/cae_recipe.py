@@ -13,7 +13,7 @@ import zlib
 from decimal import Context, Decimal, Inexact, ROUND_DOWN
 from fractions import Fraction
 from itertools import combinations
-from uuid import uuid4
+from uuid import UUID, uuid4
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -528,7 +528,8 @@ def _generated_topology(step: bytes, stored: dict) -> dict:
             "metadata": {"extraction_backend": "occ", "real_step_parsing": True, "source_geometry": _GENERATED}}
 
 
-def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool = False) -> tuple[dict, dict, bytes, bytes]:
+def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool = False,
+             inspect_history: tuple[Path, int] | None = None) -> tuple[dict, dict, bytes, bytes]:
     areas = _area_gates(draft) if isinstance(draft, _Draft) else []
     material = materials_bridge.get_material_details(draft.material)
     if material.get("status") != "ok":
@@ -598,16 +599,27 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
         evidence.append({**check.model_dump(exclude_none=True), "actual": area, "passed": area >= check.limit})
         if area < check.limit:
             break
+    geometry = hashlib.sha256(step).hexdigest()
+    topology = hashlib.sha256(topo).hexdigest()
+
+    def token_for(recipe):
+        token = _digest({"recipe": recipe, "geometry": geometry, "topology": topology})
+        return _digest({"preview": token, "generated_inputs": inputs}) if generated else token
+
     preview = {"draft": record["draft"], "bindings": bound, "checks": evidence, "solver_budget": 1,
                "stop": "First failed area gate, setup or solve failure, over 30000 elements, "
                        "mesh band other than reliable, missing result.",
-               "token": _digest({"recipe": record, "geometry": hashlib.sha256(step).hexdigest(),
-                                 "topology": hashlib.sha256(topo).hexdigest()})}
+               "token": token_for(record)}
     preview.update(properties=record["properties"], units=record["units"], frame=record["frame"],
-                   fixed_dofs=record["fixed_dofs"], step_sha256=hashlib.sha256(step).hexdigest())
+                   fixed_dofs=record["fixed_dofs"], step_sha256=geometry)
     if generated:
         preview["binding_scope"] = "Isolated OCC generated STEP; face IDs are not live project pointers."
-        preview["token"] = _digest({"preview": preview["token"], "generated_inputs": inputs})
+    if isinstance(draft, _MultiDraft):
+        preview["scope"] = _MULTI_SCOPE
+        if inspect_history:
+            history = _mesh_history(*inspect_history, preview, record, token_for)
+            if history:
+                preview["mesh_sensitivity"] = history
     return preview, record, step, topo
 
 
@@ -978,6 +990,86 @@ def _checked_history(event: dict, action: str, preview: dict, record: dict) -> d
     return {f"previous_{action}": {"status": "historical_unverified", "checks": checks, "passed": passed}}
 
 
+class _TrialTools(_Input):
+    measurement_version: int = Field(ge=1)
+    gmsh: str = Field(min_length=1)
+    occ: str = Field(min_length=1)
+    command_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    launcher_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def _mesh_history(base: Path, slots: int, preview: dict, record: dict, token_for) -> dict | None:
+    """Rebuild the recent trial previews changing only mesh target. Never skip a suspect row."""
+    attempts = []
+    measured = []
+    try:
+        events = [json.loads(line.decode(), object_pairs_hook=_unique)
+                  for line in _history_tail(base / "recipe_runs.jsonl")]
+        used = slots - sum(event["solver_calls"] for event in events)
+        tools = _TrialTools.model_validate(events[0]["tools"]).model_dump()
+        for event in events:
+            size = event["draft"]["mesh_size_mm"]
+            calls = event["solver_calls"]
+            evidence = event["evidence"]
+            budget = evidence["budget"]
+            ceiling = budget["total_solver_budget"]
+            if (type(size) is not float or not math.isfinite(size) or size < 1
+                    or type(calls) is not int or calls not in (0, 1)
+                    or type(ceiling) is not int or not 0 <= used < ceiling
+                    or _digest(tools) != _digest(event["tools"])):
+                return None
+            before = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)
+            used += calls
+            if budget["consumed"] != used:
+                return None
+            if calls:
+                slot = base / f"multi_load_attempt_{used}"
+                run_id = evidence["run_id"]
+                if (len(run_id) != 32 or UUID(hex=run_id).hex != run_id or not _snapshot_path_ok(slot, 32)
+                        or slot.read_bytes() != run_id.encode("ascii")):
+                    return None
+
+            draft = dict(record["draft"], mesh_size_mm=size)
+            candidate = dict(record, draft=draft)
+            del candidate["intent_digest"]
+            candidate["intent_digest"] = _digest(candidate)
+            trial = dict(preview, draft=draft, token=token_for(candidate))
+            row = dict(mesh_size_mm=size, solver_calls=calls)
+            if event["status"] == "completed":
+                checked = _checked_history(event, "trial", trial, candidate)
+                if not checked or "failure_kind" in evidence:
+                    return None
+                row.update(checked["previous_trial"], outcome="completed")
+                measured.append(row)
+            elif event["status"] == "blocked":
+                after = dict(total_solver_budget=ceiling, consumed=used, remaining=ceiling - used)
+                expected = dict(trial, action="trial", status="blocked", intervention=event["message"],
+                                message=event["message"], solver_calls=calls, tools=tools, budget=after,
+                                token=_budget_token(trial["token"], tools, before),
+                                evidence=dict(evidence, budget=after, solver_calls=calls))
+                if "mesh_accuracy" in event:
+                    expected.update(mesh_accuracy=event["mesh_accuracy"], warnings=event["warnings"])
+                if (_digest(event) != _digest(expected) or not isinstance(event["message"], str)
+                        or "loads" in evidence
+                        or evidence.get("deck_verified", False) is not bool(calls)
+                        or (not calls and (evidence.get("reaction_n") is not None
+                                           or {"run_id", "failure_kind", "nodal_balance"} & evidence.keys()))):
+                    return None
+                row["outcome"] = "failed_after_launch" if calls else "blocked_before_solve"
+            else:
+                return None
+            attempts.append(row)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError, OverflowError):
+        return None
+    if len({row["mesh_size_mm"] for row in measured}) < 2:
+        return None
+    crossings = [checks[0]["target"] for checks in zip(*(row["checks"] for row in measured))
+                 if "target" in checks[0] and len({check["passed"] for check in checks}) > 1]
+    return dict(status="historical_unverified", attempts=attempts, limit_crossings=crossings,
+                verdict_flip=len({row["passed"] for row in measured}) > 1,
+                scope="Recent local trials only. Mesh targets and nodal samples, not convergence or approval.")
+
+
 def _replay_preview(preview: dict, previous: dict, record: dict, thickness: float | None) -> dict:
     preview = dict(preview, revalidation=_revalidate(previous, record, thickness))
     if thickness is not None:
@@ -1222,7 +1314,6 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             return None
         draft = _MultiDraft.model_validate(saved["draft"])
         preview, record, current_step, _ = _prepare(package, project_id, draft)
-        preview["scope"] = _MULTI_SCOPE
         thickness = replay.get("replay_thickness_mm")
         if thickness is not None and (type(thickness) is not float or thickness <= 0):
             return None
@@ -1324,10 +1415,10 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         raise ValueError("Thickness replay requires a multi-load draft.")
     if exporting and not isinstance(draft, _MultiDraft):
         raise ValueError("Only saved multi-load recipes can be exported.")
-    preview, record, step, topo = _prepare(package, pid, draft, portable=exporting or imported is not None)
-    if isinstance(draft, _MultiDraft):
-        preview["scope"] = _MULTI_SCOPE
-    elif draft.local_hotspot:
+    slots = _budget(base, 0, "multi_load")["consumed"] if inspection else 0
+    preview, record, step, topo = _prepare(package, pid, draft, portable=exporting or imported is not None,
+                                          inspect_history=(base, slots) if slots and previous is None else None)
+    if isinstance(draft, _Draft) and draft.local_hotspot:
         preview.update(local_rules=record["local_rules"], solver_budget=3)
         if previous and previous.get("local_rules") != record["local_rules"]:
             raise ValueError("Local rules changed. Run a fresh trial.")
@@ -1355,7 +1446,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         if inspection:
             preview.pop("stop")
             return {**preview, "status": "inspection_only", "solver_budget": 0,
-                    "project_multi_load_slots_consumed": _budget(base, 0, "multi_load")["consumed"],
+                    "project_multi_load_slots_consumed": slots,
                     "scope": "Inspection only. No solve, current simulation result or execution authorization."}
         return {**preview, "status": "ready"}
     if isinstance(draft, _Draft) and preview["checks"] and not preview["checks"][-1]["passed"]:
@@ -1535,6 +1626,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "per-face absolute nodal component limits. For multi-load inspection without solver tools "
                      "or execution token, use solver_budget=0 and omit total_solver_budget. "
                      "Inspection counts local budgeted multi-load slots, including failed launches. "
+                     "Imported or explicit drafts may show unverified mesh sensitivity from recent budgeted trials. "
                      "It does not establish an authorized ceiling. "
                      "Requires geometry-only OCC STEP import or "
                      "verified workbench generated STEP (isolated OCC IDs, not live pointers), and "
