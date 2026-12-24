@@ -919,6 +919,32 @@ def _check_equilibrium(evidence: dict, record: dict) -> None:
                                    "an unrecorded nodal rounding allowance")
 
 
+def _final_jacobians(mesh: dict, action: str) -> tuple[dict, dict]:
+    # Netgen copies its final measurements into jacobian. Curvature and initial_* can precede repair.
+    jac = mesh.get("jacobian", {})
+    error = f"Invalid historical {action} final Jacobian. Check the original mesh."
+    if not isinstance(jac, dict):
+        raise _HistoryMeshError(error)
+    retry = jac.get("netgen_retry", {})
+    if "netgen_retry" in jac:
+        required = {"element_count", "inverted_element_count", "min_scaled_jacobian"}
+        if (not isinstance(retry, dict) or retry.get("status") != "positive" or "error" in retry
+                or not required.issubset(retry) or not required.issubset(jac)):
+            raise _HistoryMeshError(error)
+    elif isinstance(jac.get("curvature_retry"), dict) and jac["curvature_retry"].get("status") == "inverted":
+        raise _HistoryMeshError(error)
+    for source in (jac, retry):
+        inverted = source.get("inverted_element_count", 0)
+        if type(inverted) is not int or inverted != 0:
+            raise _HistoryMeshError(error)
+        if "min_scaled_jacobian" in source:
+            minimum = source["min_scaled_jacobian"]
+            if (type(minimum) not in (int, float) or not 0 < minimum < math.inf
+                    or minimum != jac.get("min_scaled_jacobian", minimum)):
+                raise _HistoryMeshError(error)
+    return jac, retry
+
+
 def _checked_history(event: dict, action: str, preview: dict, record: dict, *,
                      mesh_row: dict | None = None) -> dict | None:
     evidence = event["evidence"]
@@ -932,7 +958,7 @@ def _checked_history(event: dict, action: str, preview: dict, record: dict, *,
     # Older records omit counts. Every recorded count must describe this run's mesh.
     mesh = event["mesh_accuracy"]
     counts = set()
-    for source in (mesh, mesh.get("jacobian", {}), evidence, *samples.values()):
+    for source in (mesh, *_final_jacobians(mesh, action), evidence, *samples.values()):
         if not isinstance(source, dict):
             return None
         if "element_count" in source:
