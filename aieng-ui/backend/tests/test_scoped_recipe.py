@@ -245,26 +245,29 @@ def test_failed_attempt_consumes_slot_and_invalidates_preview(bridge, monkeypatc
     assert calls == [1]
 
 
-def test_simultaneous_scoped_attempts_share_one_slot(tmp_path):
+@pytest.mark.parametrize("scope", ["scoped", "multi_load"])
+def test_simultaneous_attempts_share_one_slot(tmp_path, scope):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
     ready = Barrier(2)
 
     def launch(run_id):
-        budget = cae_recipe._budget(tmp_path, 1)
+        budget = cae_recipe._budget(tmp_path, 1, scope)
         ready.wait(timeout=5)
         try:
-            cae_recipe._reserve(tmp_path, budget, run_id)
+            cae_recipe._reserve(tmp_path, budget, run_id, scope)
         except ValueError as exc:
-            assert "Another scoped attempt" in str(exc)
+            assert f"Another {scope} attempt" in str(exc)
             return None
         return run_id
 
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(launch, ["a", "b"]))
     assert results.count(None) == 1
-    assert cae_recipe._budget(tmp_path, 1) == dict(total_solver_budget=1, consumed=1, remaining=0)
+    assert cae_recipe._budget(tmp_path, 1, scope) == dict(total_solver_budget=1, consumed=1, remaining=0)
+    other = "multi_load" if scope == "scoped" else "scoped"
+    assert cae_recipe._budget(tmp_path, 1, other)["consumed"] == 0
 
 
 @pytest.mark.skipif(os.getenv("AIENG_RUN_SCOPED_RECIPE") != "1", reason="Two real CalculiX solves")

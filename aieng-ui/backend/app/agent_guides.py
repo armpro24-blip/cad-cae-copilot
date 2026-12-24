@@ -57,8 +57,8 @@ If no preset fits, offer **Draft with my agent**. Use `cae.preview_recipe`
 on one solid: areas, displacement, scoped stress or simultaneous forces
 (draft.loads). Verify footprints, units and limits. Stop on unsupported metrics.
 Show bindings and budget before `cae.run_recipe` approval.
-Scoped `total_solver_budget` spans the project lifetime. Report used and remaining
-calls including failed launches. Raising it requires approval and a new preview.
+Project `total_solver_budget`: scoped and opt-in multi-load count separately.
+Report used (incl. failed launches) and remaining. Reapprove increases.
 Review evidence before saving; preview each edit before replay.
 Local sensitivity: `draft.local_hotspot="seed_plus_two"`, `solver_budget=3`.
 Check drift and limits separately. Local refinement or one mesh cannot prove

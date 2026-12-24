@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -3432,6 +3432,8 @@ def _run_calculix(
     inp_path: Path,
     work_dir: Path,
     timeout: int = 180,
+    *,
+    reserve_multi: Callable[[list[str]], None] | None = None,
 ) -> tuple[int, str, Path | None]:
     """Run CalculiX. Returns (returncode, combined_log, frd_path or None)."""
     ccx_cmd = _find_ccx()
@@ -3441,6 +3443,8 @@ def _run_calculix(
     frd = work_dir / f"{inp_path.stem}.frd"
     trace = os.environ.get("AIENG_CCX_TRACE") == "1"
     before = _trace_deck_hash(inp_path) if trace else None
+    if reserve_multi is not None:
+        reserve_multi(ccx_cmd)
     try:
         result = subprocess.run(
             [*ccx_cmd, inp_path.stem],
@@ -3878,19 +3882,23 @@ def _solve_package_static_normalized(
 
                 deck_text = verify_deck(recipe_intent, deck_text, mesh_text, setup, cae_mapping, nsets, methods, size)
             deck_inp.write_text(deck_text)
+            launch_options = {}
             if recipe_intent is not None:
                 if deck_inp.read_text() != deck_text:
                     raise ValueError("Written recipe deck differs from verified input")
                 evidence = recipe_intent["evidence"]
-                if "distance_mm" in recipe_intent:
-                    recipe_intent["reserve"]()
-                evidence.update(deck_verified=True, solver_calls=1)
-            if allow_crash_retry and not local_grid:
+                if "reserve_multi" in recipe_intent:
+                    launch_options["reserve_multi"] = recipe_intent["reserve_multi"]
+                else:
+                    if "distance_mm" in recipe_intent:
+                        recipe_intent["reserve"]()
+                    evidence.update(deck_verified=True, solver_calls=1)
+            if allow_crash_retry and not local_grid and not launch_options:
                 returncode, solver_log, frd_path, solver_retry = _run_calculix_with_crash_retry(
                     deck_inp, work, timeout=timeout
                 )
             else:
-                returncode, solver_log, frd_path = _run_calculix(deck_inp, work, timeout=timeout)
+                returncode, solver_log, frd_path = _run_calculix(deck_inp, work, timeout=timeout, **launch_options)
                 solver_retry = None
                 if recipe_intent is not None and returncode == 0 and frd_path:
                     if error := _solver_log_error_line(solver_log):
