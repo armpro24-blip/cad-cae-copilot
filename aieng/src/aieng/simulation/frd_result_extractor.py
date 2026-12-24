@@ -982,7 +982,8 @@ def _verified_set_evidence(
             force_balance(deck, datasets, load_set_names=selected) if force_unit == "N"
             else {"status": "unknown", "reason": "Expected force units in N"}
         )
-        if evidence["force_balance"]["status"] in {"balanced", "unbalanced"}:
+        balance = evidence["force_balance"]
+        if balance["status"] in {"balanced", "unbalanced"} or balance.get("code") == "missing_rf":
             from .static_material_summary import material_summary
             from .static_mesh_summary import mesh_summary
             from .static_setup_summary import setup_summary

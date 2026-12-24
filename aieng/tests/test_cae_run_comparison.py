@@ -60,6 +60,7 @@ def _run_members(
     stress: float,
     geometry_revision: int | None,
     completed: bool = True,
+    finished_at: str | None = None,
     bindings: dict[str, list[str]] | None = None,
 ) -> None:
     if displacement is not None:
@@ -77,7 +78,7 @@ def _run_members(
                 "state": "completed" if completed else "failed",
                 "solved": completed,
                 "analysis_type": "static",
-                "finished_at": f"2026-09-06T10:0{run_id[-1]}:00Z",
+                "finished_at": finished_at,
             }
         ),
     )
@@ -304,6 +305,56 @@ def test_runs_are_ordered_numerically_not_lexically(tmp_path: Path) -> None:
     result = compare_runs(pkg)
     assert result["baseline"]["run_id"] == "run_2"
     assert result["current"]["run_id"] == "run_10"
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_imported_history_uses_deck_revisions_not_id_suffixes(tmp_path, pending):
+    pkg = tmp_path / "imported.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        _run_members(zf, "local_1", displacement=0.3, stress=34, geometry_revision=5)
+        _run_members(zf, "source_99", displacement=2.4, stress=140, geometry_revision=1)
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": 6 if pending else 5,
+            "requires_revalidation": pending,
+            "last_validated_geometry_revision": 5,
+            "validated_by_run_id": None if pending else "local_1",
+        }))
+
+    result = compare_runs(pkg)
+    assert result["baseline"]["run_id"] == "source_99"
+    assert result["current"]["run_id"] == "local_1"
+    assert _row(result, "max_displacement")["percent_change"] == pytest.approx(-87.5)
+    assert result["current"]["geometry_relation"] == ("older" if pending else "same_revision")
+    if pending:
+        assert any("requires revalidation" in w for w in result["warnings"])
+
+    reverse = compare_runs(pkg, baseline_run="local_1", current_run="source_99")
+    assert _row(reverse, "max_displacement")["before"] == pytest.approx(0.3)
+
+
+def test_same_revision_uses_finish_instant_not_name_or_local_clock(tmp_path):
+    pkg = tmp_path / "rerun.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        _run_members(zf, "alpha", displacement=1, stress=100, geometry_revision=3,
+                     finished_at="2026-09-06T09:30:00Z")
+        _run_members(zf, "zulu", displacement=2, stress=100, geometry_revision=3,
+                     finished_at="2026-09-06T10:00:00+01:00")
+
+    result = compare_runs(pkg, baseline_run="zulu")
+    assert result["current"]["run_id"] == "alpha"
+
+
+def test_active_validation_breaks_a_same_revision_tie(tmp_path):
+    pkg = tmp_path / "validated.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        for name in ("local", "remote"):
+            _run_members(zf, name, displacement=1, stress=100, geometry_revision=3)
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": 3, "requires_revalidation": False,
+            "validated_by_run_id": "local",
+        }))
+
+    assert compare_runs(pkg)["current"]["run_id"] == "local"
 
 
 def test_selection_says_whether_it_was_asked_for(tmp_path: Path) -> None:

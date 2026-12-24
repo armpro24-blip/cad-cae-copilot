@@ -91,6 +91,8 @@ LOAD_002,2,1
 U
 *END STEP
 """
+    if fault == "with_support":
+        deck = deck.replace("*STEP,", "*NSET,NSET=BC_001\n1\n*BOUNDARY\nBC_001,1,3,0\n*STEP,")
     if fault == "nonlinear":
         deck = deck.replace("*STEP,", "*STEP,NLGEOM,")
     if fault == "malformed":
@@ -191,6 +193,27 @@ def test_truncated_compact_title_is_not_legacy_evidence(tmp_path):
         zf.writestr("manifest.json", '{"units":{"length":"mm"}}')
         staged.write_bytes(_run(zf, run_id, fault="compact"))
     assert KEY not in write_computed_metrics_package(package, staged, run_id=run_id)
+
+
+@pytest.mark.parametrize("force_unit", ["N", "lbf"])
+def test_static_deck_without_rf(tmp_path, force_unit):
+    package = tmp_path / "test.aieng"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"units": {"length": "mm", "force": force_unit}}))
+        _run(zf, "run_001", fault="with_support")
+        _run(zf, "run_002")  # missing restraints as well as RF
+    comparison = compare_runs(package)
+    assert "static_model" not in comparison["current"]
+    baseline = comparison["baseline"]
+    assert baseline["force_balance"]["status"] == "unknown"
+    if force_unit != "N":
+        assert "static_model" not in baseline
+        return
+    model = baseline["static_model"]
+    assert model["source"] == "simulation/runs/run_001/solver_input.inp"
+    assert model["setup"]["sets"]["BC_001"]["fixed_dofs"] == [1, 2, 3]
+    assert model["mesh"]["status"] == model["material"]["status"] == "unknown"
+    assert "mesh_mass_g" not in model
 
 
 def test_extract_and_compare_own_sets(tmp_path):
