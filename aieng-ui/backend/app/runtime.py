@@ -267,6 +267,13 @@ def set_after_write(hook: Callable[[str], dict[str, Any] | None] | None) -> None
     _AFTER_WRITE = hook
 
 
+_GROUP_EDIT = "cad.edit_parameters"
+
+
+def _group_rejected(name: str, output: Any) -> bool:
+    return name == _GROUP_EDIT and isinstance(output, dict) and output.get("status") != "ok"
+
+
 def _followed(meta: dict[str, Any], inp: dict[str, Any], output: Any) -> Any:
     project_id = inp.get("project_id")
     if _AFTER_WRITE and not meta["read_only"] and project_id and isinstance(output, dict) and "drawing" not in output:
@@ -298,7 +305,10 @@ def invoke_tool(
         raise KeyError(f"tool not registered: {name}")
     handler: ToolHandler = meta["handler"]
     try:
-        return _followed(meta, inp or {}, handler(inp or {}, ctx or {}))
+        output = handler(inp or {}, ctx or {})
+        if _group_rejected(name, output):
+            return output
+        return _followed(meta, inp or {}, output)
     except HTTPException as exc:
         # A reported error, not a crash: the handler chose to raise it (almost
         # always `get_project` on an id that does not exist). Measured, 14 of 27
@@ -776,14 +786,11 @@ def _execute_steps(
             # Reuse the ToolCall already recorded when the approval gate fired
             tc = run.tool_calls[actual_idx]
         else:
-            # An explicit per-step ``requires_approval`` (set by a caller that
-            # gates a tool independently of the global registry flag — e.g. the
-            # copilot loop's human-in-the-loop apply step) takes precedence;
-            # otherwise fall back to the tool's registry default.
+            # A group needs its own approval even in a preapproved plan.
             step_requires_approval = step.get("requires_approval")
             requires_approval = (
                 bool(step_requires_approval)
-                if step_requires_approval is not None
+                if step_requires_approval is not None and tool_name != _GROUP_EDIT
                 else (tool_def.get("requires_approval", False) if tool_def else False)
             )
             tc = ToolCall(
@@ -832,8 +839,12 @@ def _execute_steps(
 
         _emit(run, "tool_started", {"tool": tool_name})
         try:
-            output = _followed(tool_def, {"project_id": run.project_id, **step_input},
-                               tool_def["handler"](step_input, {"project_id": run.project_id}))
+            output = tool_def["handler"](step_input, {"project_id": run.project_id})
+            if _group_rejected(tool_name, output):
+                _fail_execution(run, tc, output.get("code") or "tool_execution_error",
+                                output.get("message") or "Group edit rejected", output)
+                return
+            output = _followed(tool_def, {"project_id": run.project_id, **step_input}, output)
             # Hoist artifacts out of the output dict into ToolResult.artifacts
             artifacts: list[dict[str, Any]] = []
             if isinstance(output, dict):
@@ -845,30 +856,26 @@ def _execute_steps(
             )
             _emit(run, "tool_succeeded", {"tool": tool_name, "artifact_count": len(artifacts)})
         except Exception as exc:
-            err = f"{type(exc).__name__}: {exc}"
-            diagnostic = _tool_failure_diagnostic(
-                code="tool_execution_error",
-                message=err,
-                tool_name=tool_name,
-                remediation=(
-                    "Inspect the tool input and the tool-specific output/logs; retry only "
-                    "after correcting the reported precondition or implementation error."
-                ),
-            )
-            run.tool_results.append(ToolResult(id=tc.id, status="error", error=err))
-            run.tool_errors.append(
-                ToolError(
-                    code="tool_execution_error",
-                    message=err,
-                    tool_name=tool_name,
-                    details=diagnostic,
-                )
-            )
-            run.errors.append(err)
-            _emit(run, "tool_failed", _tool_failure_payload(tool_name, diagnostic))
-            run.status = "failed"
-            _emit(run, "run_failed", {"errors": run.errors, "diagnostics": [diagnostic]})
+            _fail_execution(run, tc, "tool_execution_error", f"{type(exc).__name__}: {exc}")
             return
+
+
+def _fail_execution(run: RunRecord, tc: ToolCall, code: str, message: str, output: Any = None) -> None:
+    diagnostic = _tool_failure_diagnostic(
+        code=code,
+        message=message,
+        tool_name=tc.name,
+        remediation=(
+            "Inspect the tool input and the tool-specific output/logs; retry only "
+            "after correcting the reported precondition or implementation error."
+        ),
+    )
+    run.tool_results.append(ToolResult(id=tc.id, status="error", error=message, output=output))
+    run.tool_errors.append(ToolError(code=code, message=message, tool_name=tc.name, details=diagnostic))
+    run.errors.append(message)
+    _emit(run, "tool_failed", _tool_failure_payload(tc.name, diagnostic))
+    run.status = "failed"
+    _emit(run, "run_failed", {"errors": run.errors, "diagnostics": [diagnostic]})
 
 
 # ── run executor ──────────────────────────────────────────────────────────────

@@ -41,6 +41,7 @@ ESSENTIAL_MCP_TOOLS: frozenset[str] = frozenset({
     "cad.design_review",
     "cad.diagnose",
     "cad.edit_parameter",
+    "cad.edit_parameters",
     "cad.author_brief",
     "cad.get_brief",
     "cad.set_reference_image",
