@@ -526,6 +526,8 @@ def compare_runs(
                 if run["analysis_type"] == "static":
                     balance = metrics["force_balance"]
                     run["force_balance"] = balance
+                    if "static_model" in metrics:
+                        run["static_model"] = metrics["static_model"]
                     if balance["status"] != "balanced":
                         warnings.append(f"{run['run_id']}: Static force balance: {balance['status']}. "
                                         "Withhold acceptance.")
@@ -535,6 +537,12 @@ def compare_runs(
     if before_force is not None and after_force is not None:
         if before_force == after_force:
             warnings.append("Equal resultant forces do not establish equivalent setups or load distributions.")
+        elif all(f"{a:.6g}" == f"{b:.6g}" for a, b in zip(before_force, after_force, strict=True)):
+            delta = max(abs(a - b) for a, b in zip(before_force, after_force, strict=True))
+            warnings.append(
+                f"Applied resultants match at six significant digits (largest component difference: "
+                f"{delta:.3g} N). Check load distribution and supports separately."
+            )
         else:
             warnings.append("The applied resultant force vectors differ between runs.")
 
@@ -628,6 +636,7 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
         "geometry_revision": run["geometry_revision"],
         "geometry_relation": run["geometry_relation"],
         **({"force_balance": run["force_balance"]} if "force_balance" in run else {}),
+        **({"static_model": run["static_model"]} if "static_model" in run else {}),
         "solver_executed": run["solver_executed"],
         "analysis_type": run["analysis_type"],
         "solver": run["solver"],
