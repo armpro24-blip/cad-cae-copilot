@@ -87,11 +87,24 @@ Click a hole and tell your agent "make this 13 mm". The workbench marks the face
   <tr>
     <td align="center"><strong>698 g</strong><br>The drilled plate</td>
     <td align="center"><strong>399 g</strong><br>Mounting rings keep their full thickness</td>
-    <td align="center"><strong>0.084 mm</strong><br>Peak movement on two meshes</td>
+    <td align="center"><strong>0.0841 / 0.0843 mm</strong><br>Peak displacement (coarse / fine)</td>
   </tr>
 </table>
 
 The calculation assumes a rigid hub. Strength, fatigue and mount flexibility still need review. [Check the results](scripts/bench/agent_ab/step_handover/robot_plate/README.md) or [download the solved project](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng).
+
+<details>
+<summary>Would it pass a tighter limit? Check without solving again</summary>
+
+Give your connected agent access to the downloaded file and ask:
+
+```text
+Open carrier.aieng in a new project. Without solving again, check the 600 N load and the peak displacement on each saved mesh. Do both meet 0.10 mm? What if the limit were 0.0842 mm?
+```
+
+**Expected result:** Both meshes pass at 0.10 mm. At 0.0842 mm the coarse mesh passes (0.084089 mm) and the finer mesh fails (0.084302 mm). Check convergence before accepting the tighter limit.
+
+</details>
 
 <details>
 <summary>More worked examples</summary>

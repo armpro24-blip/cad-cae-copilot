@@ -89,11 +89,24 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
   <tr>
     <td align="center"><strong>698 g</strong><br>钻孔板</td>
     <td align="center"><strong>399 g</strong><br>安装环保持原厚度</td>
-    <td align="center"><strong>0.084 mm</strong><br>两种网格下的峰值位移</td>
+    <td align="center"><strong>0.0841 / 0.0843 mm</strong><br>峰值位移（粗网格 / 细网格）</td>
   </tr>
 </table>
 
 计算假设中心安装处为刚性。强度、疲劳和安装处的柔性仍需复核。[查看结果](scripts/bench/agent_ab/step_handover/robot_plate/README.md)，或[下载已求解的工程](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng)。
+
+<details>
+<summary>限值收紧后还能通过吗？无需重新求解</summary>
+
+让已连接工作台的 Agent 读取下载的工程文件，问它：
+
+```text
+在新工程里打开 carrier.aieng，不要重新求解。核对 600 N 载荷和每套网格的峰值位移。两套结果都满足 0.10 mm 的要求吗？如果限值改为 0.0842 mm 呢？
+```
+
+**对照答案：** 限值为 0.10 mm 时，两套网格都通过。收紧到 0.0842 mm 后，粗网格通过（0.084089 mm），细网格超限（0.084302 mm）。要按新限值验收，还需检查网格收敛性。
+
+</details>
 
 <details>
 <summary>更多案例（英文）</summary>
