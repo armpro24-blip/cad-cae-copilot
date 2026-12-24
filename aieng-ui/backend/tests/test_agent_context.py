@@ -39,6 +39,55 @@ def _make_project(settings: Settings, name: str, package: str | None) -> tuple[s
     return project_id, pkg_path
 
 
+def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
+    from app import cae_recipe, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "handoff", "part.aieng")
+    member = "engineering_context/multi_load.json"
+    load = dict(normal="+X", point_mm=[0, 0, 0], force_n=1, direction="-Z", component="Uz", limit_mm=1)
+    draft = dict(material="untrusted", fix="left", mesh_size_mm=2, loads=[load, dict(load, normal="+Y")])
+    data = json.dumps(dict(format="aieng.multi-load.v1", draft=draft, step_sha256="0"*64, properties_sha256="1"*64))
+
+    def unexpected_preview(*args, **kwargs):
+        raise AssertionError("Discovery must not prepare a preview")
+
+    monkeypatch.setattr(cae_recipe, "_prepare", unexpected_preview)
+    for content in (None, data, "{}", data + " " * 32768):
+        with zipfile.ZipFile(package, "w") as out:
+            out.writestr("manifest.json", "{}")
+            out.writestr("geometry/topology_map.json", "{}")
+            out.writestr("geometry/source.step", "unchecked")
+            out.writestr("geometry/normalized.step", "unchecked")
+            if content:
+                out.writestr(member, content)
+        original = package.read_bytes()
+        context, summary = [runtime.invoke_tool(name, {"project_id": pid})
+                            for name in ("aieng.agent_context", "aieng.inspect_package")]
+        assert package.read_bytes() == original
+        assert context["claim_advancement"] == "none"
+        assert not context["design_targets"]["count"]
+        assert not summary["cae"]["present"] and not summary["cae"]["results_available"]
+        for result in (context, summary):
+            if content is None:
+                assert "inspection_plan" not in result["package"]
+                continue
+            plan = result["package"]["inspection_plan"]
+            assert plan["member"] == member
+            assert "untrusted" not in json.dumps(plan)
+            if content == data:
+                assert plan["status"] == "unverified"
+                assert plan["next_action"] == {
+                    "tool": "cae_preview_recipe", "read_only": True,
+                    "arguments": {"project_id": pid, "imported": True, "solver_budget": 1},
+                }
+                assert "cae_preview_recipe" in context["agent_brief"]["next_decision_focus"][0]
+            else:
+                assert plan["status"] == "invalid_or_unreadable"
+                assert "next_action" not in plan
+
+
 def _write_context_package(pkg: Path) -> None:
     fixture: dict[str, Any] = {
         "template_id": "cantilever_beam",

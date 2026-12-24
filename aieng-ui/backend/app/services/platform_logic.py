@@ -10,6 +10,7 @@ from typing import Any
 
 from app import aieng_bridge
 from app.design_review import read_design_review
+from app.package_inspection import inspection_plan
 
 
 def sync_main_symbols() -> None:
@@ -778,6 +779,8 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
                     "status": "degraded",
                 }
                 summary["summary_mode"] = "zip_fallback"
+        if plan := inspection_plan(package_path, summary["members"], project_id):
+            summary["package"]["inspection_plan"] = plan
 
     _cae = summary.get("cae")
     if isinstance(_cae, dict):

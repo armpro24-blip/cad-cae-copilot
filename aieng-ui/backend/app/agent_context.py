@@ -25,6 +25,7 @@ from .package_inspection import (
     _generate_cae_preprocessing_summary,
     _generate_cae_result_summary,
     _generate_cae_simulation_run_summary,
+    inspection_plan,
     package_summary_fallback,
     read_package_json,
 )
@@ -153,6 +154,8 @@ def build_agent_context(
             "claim_advancement": "none",
             "claim_boundary": CLAIM_BOUNDARY,
         }
+        if package_path and reader and (plan := inspection_plan(package_path, reader.namelist(), project_id)):
+            context["package"]["inspection_plan"] = plan
         refused = [
             c for c in (context["assembly"].get("attention") or [])
             if c.get("geometry_status") == "invalid"
@@ -687,6 +690,10 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
     failed_count = len(comparison.get("failed_targets") or [])
     unknown_count = len(comparison.get("unknown_targets") or [])
     focus: list[str] = []
+    plan = context["package"].get("inspection_plan")
+    if plan:
+        focus.append("preview the unverified multi-load plan via cae_preview_recipe"
+                     if "next_action" in plan else plan["note"])
     impact = context.get("edit_impact") if isinstance(context.get("edit_impact"), dict) else {}
     if impact.get("stale"):
         focus.append("revalidate downstream evidence against the current geometry")

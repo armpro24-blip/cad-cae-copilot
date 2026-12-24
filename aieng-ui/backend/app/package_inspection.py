@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 import zipfile
+import zlib
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,30 @@ from .config import Settings, ensure_aieng_on_path
 from .core_diagnostics import record_core_source_mismatch
 
 PackageArchiveLike = Any
+
+
+def inspection_plan(package_path: Path, members: list[str], project_id: str) -> dict[str, Any] | None:
+    """Discover portable intent using only the bounded handoff reader, never STEP or preview."""
+    from .cae_recipe import _HANDOFF, _read_handoff
+
+    if _HANDOFF not in members:
+        return None
+    try:
+        if len(set(members)) != len(members):
+            raise ValueError("Ambiguous archive")
+        _read_handoff(package_path)
+    except (ValueError, KeyError, OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+        return {"member": _HANDOFF, "status": "invalid_or_unreadable", "note": "Request a fresh multi-load export."}
+    return {
+        "member": _HANDOFF,
+        "status": "unverified",
+        "note": "Multi-load intent only, not setup or results. Geometry and material unchecked. Preview does not authorize or run a solve.",
+        "next_action": {
+            "tool": "cae_preview_recipe",
+            "read_only": True,
+            "arguments": {"project_id": project_id, "imported": True, "solver_budget": 1},
+        },
+    }
 
 
 class PackageReadCache:
