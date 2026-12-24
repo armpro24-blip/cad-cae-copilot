@@ -24,7 +24,10 @@ Ask the agent in the original project:
 > Explain whether the decision changed and what still needs checking.
 
 Use `cae_preview_recipe` with `imported=true` and `solver_budget=0`.
-The optional `mesh_sensitivity` summary checks up to three recent local attempts.
+The `mesh_sensitivity` summary checks the latest three local attempts when available.
+It also includes earlier consecutive trials with the same STEP, tools and setup
+except for mesh size. If `earlier_events_excluded` is true, report that the
+comparison covers part of the local history.
 It requires comparable budgeted trials at two or more completed mesh targets.
 If the summary is missing, request the original evidence. A solver slot count
 alone cannot tell you which attempts finished.
