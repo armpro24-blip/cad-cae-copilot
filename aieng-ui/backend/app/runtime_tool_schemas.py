@@ -1006,6 +1006,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "description": "Absolute path to a .step / .stp / .FCStd / .shape.json / .shape_ir.json source file to import.",
             },
+            "newRevision": {
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "For a project with an active package, import a STEP/STP sourcePath (even a "
+                    "same-name file) as a new active revision without overwriting originals. "
+                    "Omit outPath, overwrite and custom converter options. Then check geometry "
+                    "in aieng.agent_context and revalidate conditions."
+                ),
+            },
             "executeShapeIr": {
                 "type": "boolean",
                 "description": "For Shape IR sources, execute the generated build123d source and publish a viewer preview (default true).",
