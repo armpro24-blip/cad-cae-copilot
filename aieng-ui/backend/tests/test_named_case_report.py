@@ -17,6 +17,15 @@ AUDIT = TRIAL / "package_audit"
 REFERENCE = json.loads((TRIAL / "case_trial/reference.json").read_text(encoding="utf-8"))
 
 
+def test_named_package_imports_unchanged(tmp_path):
+    create_app(_make_patch_settings(tmp_path))
+    pid = runtime.invoke_tool("aieng.create_project", {"name": "post"})["id"]
+    source = AUDIT / "named_cases.aieng"
+    out = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(source)})
+    assert out["ok"], out
+    assert Path(out["out_path"]).read_bytes() == source.read_bytes()
+
+
 @pytest.fixture
 def project(tmp_path):
     settings = _make_patch_settings(tmp_path)
@@ -160,6 +169,13 @@ def test_incomplete_even_with_cached_positive_margins(project, control):
     result, html = _report(project)
     assert result["status"] == result["verdict"] == "incomplete"
     assert result["issues"] and result["thinning_allowed"] is False
+    before = project[1].read_bytes()
+    inspection = runtime.invoke_tool("aieng.inspect_package", {"project_id": project[0]})
+    assert project[1].read_bytes() == before
+    screen = inspection["step_load_cases"]
+    assert screen["status"] == screen["verdict"] == "incomplete"
+    assert screen["issues"] == result["issues"]
+    assert not screen["whole_part"] and not screen["regions"]
     reason = {"allowable_mpa": "stress allowable", "displacement_limit_mm": "displacement limit",
               "empty_regions": "named boxes"}.get(control)
     if reason:

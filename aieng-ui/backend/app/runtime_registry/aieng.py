@@ -184,9 +184,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         pid = inp.get("project_id")
         if not pid:
             raise ValueError("project_id is required for aieng.inspect_package")
+        from ..project_io import require_project_package
+
         if "displacement_peak_run" in inp:
             from aieng.simulation.displacement_peak import archived_displacement_peak
-            from ..project_io import require_project_package
 
             if "face_query" in inp:
                 raise HTTPException(422, "Choose displacement_peak_run or face_query, not both")
@@ -199,7 +200,26 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise HTTPException(422, "Cannot read archived displacement evidence") from exc
         if "face_query" in inp:
             return _inspect_faces(active_settings, pid, inp["face_query"])
-        return package_summary(active_settings, pid)
+        summary = package_summary(active_settings, pid)
+        results = summary.get("manifest")
+        for key in ("resources", "results"):
+            results = results.get(key) if isinstance(results, dict) else None
+        if not isinstance(results, dict) or "step_load_cases" not in results:
+            return summary
+
+        from ..engineering_report import read_case_summary
+
+        screen = read_case_summary(require_project_package(active_settings, pid))
+        if screen is None:
+            return summary
+        # Keep independent loads and run links, not per-run observations and hashes.
+        screen["cases"] = {
+            name: {k: case[k] for k in ("run_id", "reused_from", "simultaneous_loads") if k in case}
+            for name, case in screen["cases"].items()
+        }
+        if screen["status"] != "ok":
+            screen.update(whole_part={}, regions=[])
+        return {"step_load_cases": screen, **summary}
 
     def _tool_agent_context(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import agent_context
@@ -1672,6 +1692,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         description=(
             "Inspect a .aieng package and return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
+            "For independent named loads, see step_load_cases for limits, whole-part and regional "
+            "governing cases and caveats. Incomplete screens do not establish a decision. "
             "Call this first when starting work on a project to understand its current state. "
             "Pass displacement_peak_run with an exact archived run ID for the static peak "
             "nodal displacement, vector and undeformed location. Check static_forces for supported deck loads, restraints and archived DAT reactions. "
