@@ -581,14 +581,78 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert pair["status"] == "historical_unverified" and pair["solver_calls"] == 0, pair
     assert pair["matched"]["draft"] == trial["draft"]
     assert pair["baseline"]["step_sha256"] != pair["current"]["step_sha256"]
+    page = pair["decision_markdown"]
+    assert "No current validation or approval" in page and "mesh refinement" in page
+    assert "force and moment balance checked for consistency" in page
+    assert "original fields" in page and "strength" in page and "convergence" in page
+    assert "Al6082-T6, 3.0 mm mesh target" in page
+    assert "simultaneously" in page and "fixed linear stiffness" in page
+    assert "load_001: normal +X at (120.0, 20.0, -2.0), Uz (mm) | 55.0 N -Z | 0.12" in page
+    assert "load_002: normal +X at (120.0, -20.0, -2.0), Uz (mm) | 35.0 N -Z | 0.09" in page
+    assert page.count("Governing: load_002") == page.count("Multiplier: 9×") == 2
+    if isinstance(fix, dict):
+        assert "Fixed face: normal -X at (0.0, 0.0, -4.0)" in page
+        assert "Baseline within recorded limits. Current over limit: mass. Nominal mass change: +102.06 g." in page
+        assert "Nominal mass (g) | — | 165.0 | 72.9 within limit | 174.96 **over limit**" in page
+    else:
+        assert "Fixed face: left" in page and "No limit | Unchecked | Unchecked" in page
+        assert "Nominal mass unchecked in both revisions." in page
     for key, event in (("baseline", trial), ("current", replay)):
         assert pair[key]["step_sha256"] == event["step_sha256"]
+        assert event["step_sha256"] in page
         assert pair[key]["checks"] == event["checks"]
         equilibrium = pair[key]["equilibrium"]
         assert equilibrium["reaction_n"] == [0, 0, 90]
         assert equilibrium["nodal_balance"]["applied_moment_n_mm"] == [-400, 10800, 0]
     assert log.read_bytes() == original
     if fix == "left" and not budgeted:
+        def counted_history():
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            return compare()
+
+        rows = list(map(json.loads, original.splitlines()))
+        for event, count in ((rows[0], 5066), (rows[2], 4805)):
+            event["mesh_accuracy"]["jacobian"] = dict(element_count=count)
+            for sample in event["evidence"]["loads"].values():
+                sample["element_count"] = count
+        assert counted_history()["decision_markdown"] == page
+        replay_loads = rows[2]["evidence"]["loads"]
+        for sample in replay_loads.values():
+            sample["element_count"] = 5066
+        mismatch = counted_history()
+        assert mismatch["code"] == "inconsistent_recipe_mesh" and "replay" in mismatch["message"]
+        assert "previous_replay" not in preview(**args)
+        del rows[2]["mesh_accuracy"]["jacobian"]
+        assert counted_history()["decision_markdown"] == page
+        for count in (4805, True, 5066.0, None, 0, 30001):
+            replay_loads["load_002"]["element_count"] = count
+            error = counted_history()
+            assert error.get("code") == "inconsistent_recipe_mesh" and "decision_markdown" not in error, count
+
+        def review(baseline, current):
+            rows = list(map(json.loads, original.splitlines()))
+            for event, readings in zip((rows[0], rows[2]), (baseline, current)):
+                event["warnings"] = ["[secret](file:///private)"]
+                for check, value in zip(event["checks"], readings, strict=True):
+                    event["evidence"]["loads"][check["target"]]["sampled_max"] = value
+                    check.update(actual=value, passed=value <= check["limit"])
+                event["passed"] = all(c["passed"] for c in event["checks"])
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            page = compare()["decision_markdown"]
+            assert "secret" not in page and "private" not in page
+            return page
+
+        page = review((0.12, 0.09), (0, 0))
+        assert "Baseline: Governing: load_001, load_002 at 100% utilization. Multiplier: 1×" in page
+        assert "Current: All readings zero" in page and "unbounded by these readings alone" in page
+        page = review((0.1, 0.09), (0.12000000000000001, 0))
+        assert "Baseline: Governing: load_002" in page
+        assert "0.1 within limit | 0.12000000000000001 **over limit**" in page
+        assert "Current: Governing: load_001 at >100% utilization. Multiplier: ≈0.999999×" in page
+        page = review((0, 5e-324), (0.24, 0.18))
+        assert "Current over limit: load_001, load_002." in page
+        assert "E+322×" in page and "unbounded" not in page
+        assert "Current: Governing: load_001, load_002 at 200% utilization. Multiplier: 0.5×" in page
         for side, edit in (
             (2, lambda e: e.update(reaction_n=[0, 0, 0])),
             (2, lambda e: e.update(reaction_n=[0, 0, 0], residual_n=90, balance_tolerance_n=100)),
@@ -611,6 +675,7 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
             edit(rows[side]["evidence"])
             log.write_text("".join(json.dumps(row) + "\n" for row in rows))
             error = compare()
+            assert "decision_markdown" not in error
             assert error["status"] == "error" and "current" not in error, rows[side]["evidence"]
             assert error["code"] == "inconsistent_recipe_balance"
             assert rows[side]["action"] in error["message"]

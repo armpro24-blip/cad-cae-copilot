@@ -4109,6 +4109,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Read-only before/after comparison. With project_id alone and no package runs, "
             "can compare untrusted multi-load recipe history (trial/save/replay), not current validation. "
+            "Matched history includes decision_markdown, a one-page review of limits and load sensitivity. "
             "For standard solver runs in one .aieng package: "
             "Each side's metrics are re-derived from that run's own FRD (not from the "
             "shared computed_metrics.json, which holds only the latest extraction) and "
