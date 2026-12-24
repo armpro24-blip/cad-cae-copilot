@@ -548,6 +548,8 @@ def test_mcp_call_tool_forwards_all_fields(monkeypatch, approval_mode) -> None:
     )
     try:
         monkeypatch.setattr(ms, "_BACKEND_URL", "")  # force in-process dispatch
+        monkeypatch.delenv("AIENG_AGENTIC_PERMISSION_TOOL", raising=False)
+        monkeypatch.delenv("AIENG_MCP_MANAGED_APPROVAL", raising=False)
         monkeypatch.setenv("AIENG_MCP_APPROVAL_MODE", approval_mode)
         mcp = ms._build_mcp_server()
         tool = _tool_dict(mcp)["test_echo_args"]
