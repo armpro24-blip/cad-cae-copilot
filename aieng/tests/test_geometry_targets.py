@@ -149,6 +149,14 @@ def test_radial_fit_requires_complete_exact_evidence() -> None:
     assert missing["status"] == "unknown"
     assert missing["expected"]["max_axis_distance_mm"] is None
     assert missing["expected"]["fit_point_mm"] == [0, 0, 0]
+    relative = dict(target, fit_point_frame="part_a_center", max_clearance_mm=2)
+    result = {"status": "pass", "measured": measured}
+    for point, status in [(None, "unknown"), ([1, 2, float("nan")], "unknown"), ([1, 2, 3], "pass")]:
+        evidence = dict(result, measured=dict(measured, resolved_fit_point_mm=point))
+        row = validate_geometry_targets({}, {}, [relative], brep_results={"fit": evidence})["targets"][0]
+        assert row["status"] == status
+        assert row["expected"]["fit_point_frame"] == "part_a_center"
+        assert row["expected"]["max_clearance_mm"] == 2
     rounded = dict(measured, bore_radius_mm=4.6, min_radial_clearance_mm=0.1)
     report = validate_geometry_targets({}, {}, [target], brep_results={
         "fit": {"status": "pass", "measured": rounded},
