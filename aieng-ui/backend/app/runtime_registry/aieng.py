@@ -1502,11 +1502,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.create_project",
         _tool_aieng_create_project,
         description=(
-            "Create a new empty workbench project. Returns the project's id, name, "
-            "and status. Use this when the user wants to start CAD modeling from "
-            "scratch and no suitable existing project is available. The returned "
-            "id can be passed directly to geometry-mutation tools such as "
-            "cad.execute_build123d."
+            "Create an empty project for a new model or file import. Returns id, name and status. "
+            "Pass id as project_id. In this MCP session read aieng_guide with topic='package' "
+            "before aieng_convert or topic='cad' before modeling."
         ),
         input_schema=_schema("aieng.create_project"),
     )
@@ -1764,10 +1762,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_guide,
         read_only=True,
         description=(
-            "Return one guide topic from the canonical AGENTS.md. cad and cae are the short "
-            "contracts the server requires before cad.* and cae.*/opt.*/postprocess.* tools; "
-            "cad-reference, cae-reference, cad-helpers, cad-modes, cae-assembly and the other "
-            "topics are reference material. full returns the whole guide in parts."
+            "Read one topic per call. Reuse the MCP session: a new server starts with no topics read. "
+            "Use topic='package' before aieng_convert, 'cad' before cad_* and 'cae' before "
+            "cae_*, opt_* or postprocess_*. Reference topics do not unlock tools. "
+            "Use full for the complete guide in parts."
         ),
         input_schema=_schema("aieng.guide"),
     )
@@ -1778,7 +1776,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         read_only=True,
         description=(
             "Inspect a project by project_id. To import a standalone .aieng with permission, "
-            "use aieng.create_project then aieng.convert with project_id and sourcePath. "
+            "use aieng_create_project, aieng_guide (topic='package'), then aieng_convert with project_id and sourcePath. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
             "Return the full project semantic summary "
@@ -1948,7 +1946,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_convert,
         description=(
             "To open a local .aieng project package, call aieng_create_project, then pass "
-            "its project_id and absolute sourcePath here. Copies unchanged without "
+            "its id as project_id and the absolute sourcePath here. Copies unchanged without "
             "running code or granting approval. Omit newRevision, overwrite, outPath and "
             "converterId. Next call aieng_inspect_package. "
             "Convert a CAD/Shape source file (.step/.stp/.FCStd/.shape.json/.shape_ir.json) "
