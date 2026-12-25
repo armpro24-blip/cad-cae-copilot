@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from filelock import FileLock
@@ -38,6 +38,9 @@ from filelock import FileLock
 from .config import ensure_aieng_on_path
 from .snapshots import before_edit, record_undo
 from .process_limits import MemoryCapExceeded, contain, memory_cap_message, run_limited
+
+if TYPE_CHECKING:
+    from .package_inspection import PackageReadCache
 
 ensure_aieng_on_path()
 from aieng.converters.critique_engine import (
@@ -3789,6 +3792,8 @@ def _finish_execute_build123d_response(
     response_detail: str,
     cache_hit: bool,
     emit: Callable[[dict[str, Any]], None],
+    pkg_path: Path | None,
+    check_revision: Callable[[], dict[str, str] | None],
     critique_diff: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from .project_io import resolve_project_path
@@ -3798,8 +3803,6 @@ def _finish_execute_build123d_response(
     written: list[str] = []
     if write_files and step_bytes:
         emit({"phase": "writing"})
-        existing_pkg = project.get("aieng_file")
-        pkg_path = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
         if pkg_path is None:
             from .main import project_dir, save_project as _save_project
 
@@ -3809,6 +3812,8 @@ def _finish_execute_build123d_response(
             _save_project(settings, project)
 
         with FileLock(str(pkg_path) + ".lock", timeout=30):
+            if error := check_revision():
+                return error
             snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
             previous = _write_cad_artifacts(
                 edit_tool="cad.execute_build123d",
@@ -5476,7 +5481,7 @@ def _runner_subprocess_env() -> dict[str, str]:
 _IMPORTED_STEP = "geometry/source.step"
 
 
-def stored_source(archive: zipfile.ZipFile) -> str | None:
+def stored_source(archive: zipfile.ZipFile | PackageReadCache) -> str | None:
     """The model's build123d source. An imported STEP is its own one-line base."""
     names = set(archive.namelist())
     if "geometry/source.py" in names:
@@ -8266,6 +8271,24 @@ class Build123dBackend:
 
 # â”€â”€ caller-supplied code execution (no LLM) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+def _source_revision_stamp(
+    settings: Any, project_id: str, package: Path | None, expected: str,
+) -> tuple[int, int] | None:
+    """Verify the active source revision and detect package replacements even at the same revision."""
+    from .project_io import require_project_package
+
+    try:
+        if package is None or require_project_package(settings, project_id) != package:
+            return None
+        stat = package.stat()
+        if read_cad_source(settings, project_id).get("revision_id") != expected:
+            return None
+        return stat.st_ino, stat.st_mtime_ns
+    except (HTTPException, OSError, TypeError, ValueError):
+        # A missing, corrupt or inaccessible base cannot authorize an overwrite.
+        return None
+
+
 def execute_build123d_code(
     settings: Any,
     project_id: str,
@@ -8286,6 +8309,7 @@ def execute_build123d_code(
             ``export_gltf`` â€” i.e. the same contract the LLM-generated code
             obeys. The variable bound to the model must be named ``result``.
         write_files (bool, optional): write artifacts to the package (default true).
+        expected_revision_id (str, optional): require this cad.get_source revision before build and save.
         timeout (int, optional): subprocess timeout in seconds (default 60).
         name (str, optional): a human-recognizable project name (e.g. "Optimus +
             Bumblebee"). When given it is set on the project; otherwise a
@@ -8326,6 +8350,13 @@ def execute_build123d_code(
     code = str(payload.get("code") or "").strip()
     if not code:
         return {"status": "error", "code": "missing_code", "message": "code is required (build123d source)."}
+
+    expected = payload.get("expected_revision_id")
+    if "expected_revision_id" in payload and (
+        not isinstance(expected, str) or not re.fullmatch(r"0|[1-9][0-9]*", expected)
+    ):
+        return {"status": "error", "code": "invalid_request",
+                "message": "Pass expected_revision_id as the decimal string returned by cad.get_source."}
 
     write_files = bool(payload.get("write_files", True))
     timeout = int(payload.get("timeout", 60))
@@ -8368,7 +8399,24 @@ def execute_build123d_code(
     prior_step_path: str | None = None
     append_step_cache = bool(payload.get("append_step_cache", False))
     existing_pkg = project.get("aieng_file")
-    pkg = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
+    stale = {"status": "error", "code": "stale_revision",
+             "message": "Cannot verify the starting CAD revision. Reread cad.get_source and reapply your edit."}
+    try:
+        pkg = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
+    except (HTTPException, OSError, TypeError, ValueError):
+        if expected is not None:
+            return stale
+        raise
+    if expected is not None:
+        starting_stamp = _source_revision_stamp(settings, project_id, pkg, expected)
+        if starting_stamp is None:
+            return stale
+
+    def check_revision() -> dict[str, str] | None:
+        if expected is not None and _source_revision_stamp(settings, project_id, pkg, expected) != starting_stamp:
+            return stale
+        return None
+
     if mode == "append":
         prior_source: str | None = None
         prior_step_bytes: bytes | None = None
@@ -8389,6 +8437,8 @@ def execute_build123d_code(
                 prior_source = None
                 prior_step_bytes = None
         if not prior_source:
+            if expected is not None:
+                return stale
             return {
                 "status": "error",
                 "code": "append_without_base",
@@ -8461,6 +8511,8 @@ def execute_build123d_code(
             return _finish_execute_build123d_response(
                 settings=settings,
                 project_id=project_id,
+                pkg_path=pkg,
+                check_revision=check_revision,
                 project=project,
                 payload=payload,
                 code=storage_code,
@@ -8507,27 +8559,26 @@ def execute_build123d_code(
         elif kind == "result":
             result_evt = evt
 
-    if result_evt is None:
+    if prior_step_path:
         try:
-            if design_rule_message:
-                return {
-                    "status": "error",
-                    "code": "design_rule_violation",
-                    "message": f"Design rule failed: {design_rule_message}",
-                    "design_rule": {"message": design_rule_message},
-                }
-            message = last_error or "build123d produced no result"
+            os.unlink(prior_step_path)
+        except OSError:
+            pass
+
+    if result_evt is None:
+        if design_rule_message:
             return {
                 "status": "error",
-                "code": "execution_failed",
-                "message": message + _shapelist_volume_hint(message),
+                "code": "design_rule_violation",
+                "message": f"Design rule failed: {design_rule_message}",
+                "design_rule": {"message": design_rule_message},
             }
-        finally:
-            if prior_step_path:
-                try:
-                    os.unlink(prior_step_path)
-                except Exception:
-                    pass
+        message = last_error or "build123d produced no result"
+        return {
+            "status": "error",
+            "code": "execution_failed",
+            "message": message + _shapelist_volume_hint(message),
+        }
 
     step_bytes = result_evt["step_bytes"]
     stl_bytes = result_evt["stl_bytes"]
@@ -8561,8 +8612,7 @@ def execute_build123d_code(
     written: list[str] = []
     if write_files and step_bytes:
         _emit({"phase": "writing"})
-        existing_pkg = project.get("aieng_file")
-        pkg_path = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
+        pkg_path = pkg
         if pkg_path is None:
             from .main import project_dir, save_project as _save_project
             pkg_name = f"{project_id}.aieng"
@@ -8571,6 +8621,8 @@ def execute_build123d_code(
             _save_project(settings, project)
 
         with FileLock(str(pkg_path) + ".lock", timeout=30):
+            if error := check_revision():
+                return error
             snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
             previous = _write_cad_artifacts(
                 edit_tool="cad.execute_build123d",
@@ -8692,14 +8744,7 @@ def execute_build123d_code(
         if thumb:
             result["thumbnail_png_base64"] = thumb
 
-    try:
-        return result
-    finally:
-        if prior_step_path:
-            try:
-                os.unlink(prior_step_path)
-            except Exception:
-                pass
+    return result
 
 
 # â”€â”€ iterative refinement â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -10175,9 +10220,11 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
 
     Read-only. Lets an agent decide replace vs append, see which named parts
     already exist, and avoid re-adding prior logic. Shape:
-        {status, project_id, mode, source, named_parts, has_base}
+        {status, project_id, mode, source, named_parts, has_base, revision_id}
     ``has_base`` is True when a source or an imported STEP exists (append is possible).
     """
+    from .model_identity import model_snapshot
+    from .package_inspection import PackageReadCache
     from .project_io import get_project, resolve_project_path
 
     empty = {
@@ -10187,6 +10234,7 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
         "source": None,
         "named_parts": [],
         "has_base": False,
+        "revision_id": None,
     }
     try:
         project = get_project(settings, project_id)
@@ -10200,11 +10248,11 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
     source: str | None = None
     named_parts: list[str] = []
     try:
-        with zipfile.ZipFile(pkg, "r") as zf:
-            names = zf.namelist()
-            source = stored_source(zf)
-            if "graph/feature_graph.json" in names:
-                fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
+        with PackageReadCache(pkg) as reader:
+            source = stored_source(reader)
+            revision_id = model_snapshot(reader)[0]["revision_id"] if source else None
+            if reader.has_member("graph/feature_graph.json"):
+                fg = json.loads(reader.read("graph/feature_graph.json").decode("utf-8"))
                 named_parts = _named_parts_from_feature_graph(fg)
     except Exception as exc:
         return {"status": "error", "code": "read_failed", "message": f"{exc}"}
@@ -10216,6 +10264,7 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
         "source": source,
         "named_parts": named_parts,
         "has_base": bool(source),
+        "revision_id": revision_id,
     }
 
 

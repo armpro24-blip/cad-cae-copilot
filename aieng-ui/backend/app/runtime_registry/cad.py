@@ -114,6 +114,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Execute caller-supplied build123d Python code under an explicitly approved modeling plan. "
             "Reuse that approval only for the same project and scope. If missing or changed, "
             "obtain interactive plan approval before executing. "
+            "For replace or append based on existing geometry, pass cad.get_source's revision_id "
+            "as expected_revision_id. On stale_revision, reread cad.get_source and reconsider the edit. "
+            "Omitting expected_revision_id skips this check. "
             "The agent writes the full build123d script and this tool runs it in a sandboxed subprocess — "
             "no LLM API key needed. "
             "Saved require() checks run again on every edit. Keep design limits fixed, derive "
@@ -163,7 +166,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.get_source"),
         description=(
             "Read-only: return the project's accumulated build123d source code plus a "
-            "state summary {source, named_parts, has_base}. Call this before cad.execute_build123d "
+            "state summary {source, named_parts, has_base, revision_id}. "
+            "Pass revision_id (a decimal string, including '0') as expected_revision_id to "
+            "cad.execute_build123d; omit it when revision_id is null (no base). "
+            "Call this before cad.execute_build123d "
             "to decide replace vs append, see which named parts already exist, and avoid "
             "re-adding prior logic. has_base=true enables append even on an imported STEP: "
             "edit previous_result directly, without copying the returned source into your code."
