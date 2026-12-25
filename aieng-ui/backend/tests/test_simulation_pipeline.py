@@ -1,6 +1,7 @@
 """Tests for cae.run_simulation_pipeline."""
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -100,6 +101,74 @@ def _fake_invoke_tool(
         raise KeyError(f"unexpected tool in pipeline: {tool}")
 
     return _invoke
+
+
+@pytest.mark.parametrize("case", ["flat", "thin", "healthy", "legacy", "mismatch", "modal", "mixed"])
+def test_selected_deck_guard(tmp_path: Path, case: str) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg = _make_project(settings, case)
+    member = "simulation/runs/run_002/solver_input.inp"
+    mesh = "*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,1,1,{}\n*ELEMENT,TYPE=C3D4\n42,1,2,3,4\n"
+    blocked = case in {"flat", "thin"}
+    deck = mesh.format({"healthy": 1, "thin": 0.00001}.get(case, 0))
+    if case == "mixed":
+        deck += "*ELEMENT,TYPE=B31\n43,1,2\n"
+    procedure = "*FREQUENCY" if case == "modal" else "*STATIC"
+    deck += f"*STEP, NAME=LoadStep\n{procedure}\n1.0,1.0\n*END STEP\n"
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/mesh/mesh.inp", mesh.format(int(blocked)))
+        zf.writestr("simulation/solver_settings.json", '{"analysis_type":"static"}')
+        zf.writestr("simulation/load_cases/load_case_001.json", "{}")
+        zf.writestr(member, deck)
+        if case != "legacy":
+            digest = hashlib.sha256(deck.encode()).hexdigest()
+            zf.writestr("simulation/runs/run_002/deck_provenance.json", json.dumps({
+                "run_id": "run_002", "solver_input": member,
+                "geometry_link": {"solver_input_sha256": "0" * 64 if case == "mismatch" else digest},
+            }))
+
+    invoke = runtime.invoke_tool
+    inputs = {"project_id": project_id, "input_deck_path": member}
+    with (
+        patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["ccx"], {})),
+        patch("subprocess.run", return_value=subprocess.CompletedProcess(["ccx"], 1, "", "")) as launch,
+    ):
+        if blocked:
+            before = pkg.read_bytes()
+            refusal = invoke("cae.run_solver", inputs)
+            assert refusal.get("code") == "degenerate_tetrahedra"
+            assert refusal["mesh_warning"]["element_ids"] == [42]
+            assert not refusal["solver_execution_performed"]
+            assert pkg.read_bytes() == before
+
+        selection = {"project_id": project_id, "run_id": "run_002"} if case == "flat" else inputs
+        plan = invoke("cae.prepare_solver_run", selection)
+        assert plan["preflight"]["has_input_deck"]
+        assert plan["ready_to_run"] is not blocked, plan["preflight"]["missing_items"]
+        calls = plan["recommended_next_calls"]
+        if not blocked:
+            run = next(c for c in calls if c["tool"] == "cae.run_solver")
+            assert run["input"]["input_deck_path"] == member
+            invoke("cae.run_solver", run["input"])
+            launch.assert_called_once()
+            return
+
+        assert "degenerate_tetrahedra" in plan["blocked_reason_codes"]
+        assert [c["tool"] for c in calls] == ["cae.generate_mesh", "cae.generate_solver_input"]
+        assert calls[1]["input"]["run_id"] != "run_002"
+        assert not any(a["tool"] == "cae.run_solver" for a in plan["next_actions"])
+
+        def stages(tool, payload):
+            return {"ok": True} if tool == "cae.generate_solver_input" else invoke(tool, payload)
+
+        with patch("app.runtime.invoke_tool", side_effect=stages):
+            result = invoke("cae.run_simulation_pipeline", {"project_id": project_id, "run_id": "run_002"})
+        assert result["code"] == refusal["code"]
+        assert not result["solver_execution_performed"]
+        launch.assert_not_called()
 
 
 def test_pipeline_runs_all_stages_when_setup_provided(tmp_path: Path) -> None:
