@@ -1489,7 +1489,14 @@ def generate_mesh_for_package(
                 "size_basis": size_basis,
             }
 
-        mesh_bytes = mesh_inp.read_bytes()
+        # Gmsh puts its temporary output filename under *Heading. Replace
+        # only that title, before hashing the bytes that enter the package.
+        mesh_bytes = re.sub(
+            rb"\A(\*Heading\r?\n)[^\r\n]*[/\\]mesh\.inp(?=\r?\n)",
+            rb"\1 " + CANONICAL_MESH_INP_PATH.encode(),
+            mesh_inp.read_bytes(),
+            flags=re.IGNORECASE,
+        )
         nodes = _parse_inp_nodes(mesh_inp)
         elements = _parse_inp_elements(mesh_inp)
 

@@ -1500,7 +1500,12 @@ def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> No
     assert "simulation/runs/run_001/outputs/result.frd" in run_meta["output_files"]
 
 
-def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> None:
+@pytest.mark.parametrize("dat", [
+    pytest.param(b"max von Mises stress = 180.5 MPa\nmaximum displacement = 0.42 mm\n", id="numeric"),
+    pytest.param(b"", id="empty"),
+    pytest.param(None, id="refused"),
+])
+def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path, dat: bytes | None) -> None:
     """cae.run_solver auto-imports solver evidence when .dat file is present after successful run."""
     from unittest.mock import patch, MagicMock
     from app.main import create_app, default_project, project_dir, save_project
@@ -1514,6 +1519,10 @@ def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> No
     project_id = project["id"]
     pkg_path = project_dir(settings, project_id) / "solver.aieng"
     _make_preflight_package(pkg_path, input_deck=True)
+    member = "simulation/runs/run_001/outputs/result.dat"
+    if dat is None:  # Existing output refuses replacement.
+        with zipfile.ZipFile(pkg_path, "a") as zf:
+            zf.writestr(member, b"old")
     project["aieng_file"] = "solver.aieng"
     save_project(settings, project)
 
@@ -1522,11 +1531,7 @@ def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> No
         frd_path = cwd / "solver_input.frd"
         frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
         dat_path = cwd / "solver_input.dat"
-        dat_path.write_text(
-            "max von Mises stress = 180.5 MPa\n"
-            "maximum displacement = 0.42 mm\n",
-            encoding="utf-8",
-        )
+        dat_path.write_bytes(b"new" if dat is None else dat)
         return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
 
     with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
@@ -1534,6 +1539,7 @@ def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> No
         data = _execute_run_solver(client, project_id, {
             "project_id": project_id,
             "input_deck_path": "simulation/runs/run_001/solver_input.inp",
+            "overwrite": False,
             "extract_results": False,
             "refresh_summary": False,
         })
@@ -1543,11 +1549,17 @@ def test_run_solver_auto_imports_evidence_when_dat_present(tmp_path: Path) -> No
     assert result["ok"] is True
     assert result["return_code"] == 0
     assert result.get("auto_import") is not None
+    with zipfile.ZipFile(pkg_path) as zf:
+        if dat is None:
+            assert result["auto_import"]["status"] == "error"
+            assert zf.read(member) == b"old"
+            assert "results/evidence_index.json" not in zf.namelist()
+            return
+        items = json.loads(zf.read("results/evidence_index.json"))["evidence_items"]
+        assert items[-1]["artifact"]["path"] == member
+        assert zf.read(member) == dat
     assert result["auto_import"]["status"] == "ok"
     assert any(a["path"] == "results/evidence_index.json" for a in result["changed_artifacts"])
-
-    with zipfile.ZipFile(pkg_path, "r") as zf:
-        assert "results/evidence_index.json" in zf.namelist()
 
 
 def test_run_solver_skips_auto_import_when_disabled(tmp_path: Path) -> None:

@@ -160,7 +160,13 @@ class TestWritePreprocessingSummaryPackage:
     def test_writes_both_files(self, tmp_path: Path) -> None:
         pkg = _build_package(tmp_path, {})
         write_preprocessing_summary_package(pkg, overwrite=True)
-        with zipfile.ZipFile(pkg, "r") as zf:
+        destination = tmp_path / "elsewhere"
+        destination.mkdir()
+        moved = pkg.rename(destination / "renamed.aieng")
+        assert generate_preprocessing_summary(moved)["source"]["package_path"] == str(moved)
+        with zipfile.ZipFile(moved, "r") as zf:
+            source = json.loads(zf.read("simulation/preprocessing_summary.json"))["source"]
+            assert source["package_path"] == "."
             names = set(zf.namelist())
             assert "simulation/preprocessing_summary.json" in names
             assert "simulation/preprocessing_summary.md" in names

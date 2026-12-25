@@ -18,7 +18,7 @@ def package(tmp_path: Path, monkeypatch) -> Path:
     def mesh(step_path, work, size, **kwargs):
         out = work / "mesh.inp"
         out.write_bytes(
-            b"** " + step_path.read_bytes() +
+            f"*Heading\r\n {out}\r\n".encode() + b"** " + step_path.read_bytes() +
             b"*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n*ELEMENT,TYPE=C3D4\n1,1,2,3,4\n"
         )
         return out
@@ -60,7 +60,7 @@ def test_link_survives_remesh(package):
         with zipfile.ZipFile(package) as z:
             provenance = z.read(dg.DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=run))
             mesh = z.read(MESH)
-            assert mesh.startswith(b"** " + step)
+            assert mesh.startswith(f"*Heading\r\n {MESH}\r\n** ".encode() + step)
             assert json.loads(provenance)["geometry_link"] == {
                 "step_sha256": sha256(step).hexdigest(),
                 "mesh_sha256": sha256(mesh).hexdigest(),

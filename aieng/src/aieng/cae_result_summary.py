@@ -560,6 +560,8 @@ def write_cae_result_summary_package(
         raise ValueError(f"package is not a valid zip archive: {path}") from exc
 
     summary = generate_cae_result_summary(path)
+    # In embedded summaries, "." denotes the containing package root.
+    summary["source"]["package_path"] = "."
     evidence = generate_evidence_index(path)
 
     # Build compact field summary artifacts from computed_values (no full arrays).

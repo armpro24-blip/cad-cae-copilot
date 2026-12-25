@@ -21,12 +21,14 @@ def import_solver_evidence_package(
     verification_status: str = "unverified",
     evidence_id: str | None = None,
     notes: list[str] | None = None,
+    artifact_path: str | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Import an external solver result artifact as evidence-only writeback.
 
     This function intentionally does NOT update claim verification status.
     It records only known, directly observed metadata and marker counts.
     Unknown semantics remain unknown.
+    Pass artifact_path only for a package member confirmed to contain result_file.
     """
     package = Path(package_path)
     result_path = Path(result_file)
@@ -69,7 +71,7 @@ def import_solver_evidence_package(
         producer_kind="external_solver",
         producer_tool=producer_tool,
         artifact_kind="result_file",
-        artifact_path=str(result_path),
+        artifact_path=str(result_path) if artifact_path is None else artifact_path,
         claim_support=claim_support,
         evidence_id=evidence_id,
         verification_status=verification_status,
