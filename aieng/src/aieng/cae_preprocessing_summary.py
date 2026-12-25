@@ -408,6 +408,8 @@ def write_preprocessing_summary_package(
         raise ValueError(f"package is not a valid zip archive: {path}") from exc
 
     summary = generate_preprocessing_summary(path)
+    # In embedded summaries, "." denotes the containing package root.
+    summary["source"]["package_path"] = "."
     markdown = generate_preprocessing_markdown(summary)
 
     _rewrite_package_with_preprocessing(path, existing_members, manifest, summary, markdown)

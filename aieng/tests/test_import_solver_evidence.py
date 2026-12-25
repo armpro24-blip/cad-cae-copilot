@@ -78,6 +78,7 @@ displacement max = 1.2e-03 m
     evidence_index = _read_json_member(pkg, "results/evidence_index.json")
     solver_items = [item for item in evidence_index["evidence_items"] if item.get("evidence_type") == "solver_result"]
     assert solver_items
+    assert solver_items[-1]["artifact"]["path"] == str(result_file)
     notes = solver_items[-1].get("notes", "")
     assert "known_numeric_observations=" in notes
     assert "max_von_mises" in notes

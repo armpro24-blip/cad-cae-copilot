@@ -800,7 +800,13 @@ class TestWriteCaeResultSummaryPackage:
         pkg = _build_package(tmp_path, {"graph/constraints.json": b"{}"})
         out = write_cae_result_summary_package(pkg)
         assert out == pkg
-        with zipfile.ZipFile(pkg, "r") as zf:
+        destination = tmp_path / "elsewhere"
+        destination.mkdir()
+        moved = pkg.rename(destination / "renamed.aieng")
+        assert generate_cae_result_summary(moved)["source"]["package_path"] == str(moved)
+        with zipfile.ZipFile(moved, "r") as zf:
+            source = json.loads(zf.read("results/result_summary.json"))["source"]
+            assert source["package_path"] == "."
             names = set(zf.namelist())
             assert "results/result_summary.json" in names
             assert "results/evidence_index.json" in names

@@ -504,6 +504,7 @@ def import_solver_evidence(
     claim_support: list[str] | None = None,
     verification_status: str = "unverified",
     evidence_id: str | None = None,
+    artifact_path: str | None = None,
 ) -> dict[str, Any]:
     """Import external solver result evidence into a .aieng package.
 
@@ -519,6 +520,7 @@ def import_solver_evidence(
         claim_support: List of claim IDs this evidence supports.
         verification_status: Verification status for the evidence.
         evidence_id: Optional explicit evidence ID.
+        artifact_path: Package member confirmed to contain this result, if archived.
 
     Returns:
         Dict with status, package_path, evidence_id, and summary.
@@ -542,6 +544,7 @@ def import_solver_evidence(
             claim_support=claim_support or ["claim_solver_result_001"],
             verification_status=verification_status,
             evidence_id=evidence_id,
+            artifact_path=artifact_path,
         )
         return {
             "status": "ok",

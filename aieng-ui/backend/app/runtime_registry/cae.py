@@ -3522,7 +3522,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "metrics come from the solver's output file, which was "
                         "not written into the package."
                     )
-            dat_in_package = bool(dat_path) and _write_safe(f"{run_prefix}/outputs/result.dat", dat_path)
+            dat_member = f"{run_prefix}/outputs/result.dat"
+            dat_in_package = dat_path is not None and _write_safe(dat_member, dat_path)
 
             # Only bind this invocation's outputs, never leftovers in the ZIP.
             if (solved and analysis_type == "static" and deck_saved and frd_in_package
@@ -3596,9 +3597,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
             # Auto-import solver evidence (.dat) if solver succeeded and file exists
             auto_import_result: dict[str, Any] | None = None
-            if auto_import_evidence and solved:
-                dat_path = work_dir / f"{stem}.dat"
-                if dat_path.exists():
+            if auto_import_evidence and solved and dat_path is not None:
+                if not dat_in_package:
+                    message = f"Cannot import evidence: {dat_member} was not saved for this run."
+                    warnings.append(message)
+                    auto_import_result = {"status": "error", "message": message}
+                else:
                     # Ensure evidence scaffold exists before importing
                     try:
                         with _zipfile.ZipFile(package_path, "r") as zf:
@@ -3626,6 +3630,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             package_path,
                             dat_path,
                             aieng_root=active_settings.aieng_root,
+                            artifact_path=dat_member,
                             result_format="calculix_dat",
                             producer_tool="calculix",
                             claim_support=["claim_solver_result_001"],
