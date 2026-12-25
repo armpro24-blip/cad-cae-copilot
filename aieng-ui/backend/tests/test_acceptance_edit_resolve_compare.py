@@ -282,6 +282,9 @@ class TestTheComparisonIsDelivered:
         assert comparison["baseline"]["geometry_revision"] == 0
         assert comparison["current"]["geometry_revision"] == 1
         assert comparison["geometry_changed"] is True
+        link = comparison["current"]["geometry_link"]
+        assert link["status"] == "matched", link
+        assert link["matches_current_step"] is True
 
     def test_the_reported_change_matches_beam_theory(self, acceptance) -> None:
         rows = {row["metric"]: row for row in acceptance["comparison"]["comparison"]}
