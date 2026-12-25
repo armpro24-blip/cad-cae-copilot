@@ -637,7 +637,7 @@ def test_single_static_run_evidence(tmp_path):
         assert peak[key] == side[key]
 
 
-def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None,
+def _static_run(zf, run_id, force, fault="", *, density_card=None, second_set=None,
                 first_set="2", cload_rows=None, provenance=None):
     prefix = f"simulation/runs/{run_id}/"
     inp, frd = prefix + "solver_input.inp", prefix + "outputs/result.frd"
@@ -663,7 +663,7 @@ def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None,
         **(provenance or {}),
     }))
     material = ("*SOLID SECTION, ELSET=EALL, MATERIAL=TEST\n*MATERIAL, NAME=TEST\n"
-                f"*ELASTIC\n70000,0.3\n*DENSITY\n{density}\n") if density is not None else ""
+                f"*ELASTIC\n70000,0.3\n{density_card}") if density_card is not None else ""
     zf.writestr(inp, f"*HEADING\n{title}\nGenerated at: {stamp}\n*NODE\n1,0,0,0\n2,1,0,0\n"
                 "3,0,2,0\n4,0,0,3\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n1,1,2,3,4\n"
                 f"{material}*NSET,NSET=BC_001\n1,3,4\n*NSET,NSET=LOAD_001\n{first_set}\n"
@@ -731,17 +731,37 @@ def test_shared_face_evidence_requires_separate_uniform_blocks(tmp_path, rows, s
         assert "load_sets_n" not in balance
 
 
+@pytest.mark.parametrize("invalid", ["*DENSITY\n", "*DENSITY\n0\n", "*ELASTIC\n500,0\n"])
+def test_static_elasticity_only_for_absent_density_and_supported_cards(tmp_path, invalid):
+    pkg = tmp_path / "elastic.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 50, density_card="")
+        _static_run(zf, "run_002", 50, density_card=invalid)
+    result = compare_runs(pkg)
+    before, after = (result[role]["static_model"] for role in ("baseline", "current"))
+    assert before["elasticity"] == {
+        "status": "reported", "unit_convention": "N-mm-s",
+        "youngs_modulus_mpa": 70000, "poisson_ratio": 0.3, "density_status": "unavailable",
+    }
+    assert "elasticity" not in after
+    for model in (before, after):
+        assert model["material"]["status"] == "unknown"
+        assert "mesh_mass_g" not in model
+
+
 def test_comparison_uses_each_runs_material_and_supports(tmp_path):
     pkg = tmp_path / "materials.aieng"
     with zipfile.ZipFile(pkg, "w") as zf:
         zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N","mass":"kg"}}')
-        _static_run(zf, "run_001", 50, density=2.7e-9)
-        _static_run(zf, "run_002", 50, density=7.8e-9)
+        _static_run(zf, "run_001", 50, density_card="*DENSITY\n2.7e-9\n")
+        _static_run(zf, "run_002", 50, density_card="*DENSITY\n7.8e-9\n")
     result = compare_runs(pkg)
     for role, grams in (("baseline", 0.0027), ("current", 0.0078)):
         model = result[role]["static_model"]
         assert model["mesh"]["volume_mm3"] == pytest.approx(1)
         assert model["mesh_mass_g"] == pytest.approx(grams)
+        assert "elasticity" not in model
         assert model["setup"]["sets"]["BC_001"]["max_mm"] == [0, 2, 3]
         assert model["setup"]["concentrated_force"]["total_n"] == [50, 0, 0]
 

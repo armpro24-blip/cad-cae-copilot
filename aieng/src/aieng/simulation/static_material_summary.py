@@ -12,7 +12,7 @@ _OTHER = {
 }
 
 
-def _properties(deck: str) -> tuple[float, float, float]:
+def _properties(deck: str) -> tuple[float, float, float | None]:
     headers = {}
     rows = {}
     key = ""
@@ -57,25 +57,37 @@ def _properties(deck: str) -> tuple[float, float, float]:
             or material.keys() != {"NAME"}
             or headers["*SOLIDSECTION"] != {"ELSET": element["ELSET"], "MATERIAL": material["NAME"]}
             or headers["*ELASTIC"] not in ({}, {"TYPE": "ISO"})
-            or headers["*DENSITY"]):
+            or headers.get("*DENSITY")):
         raise ValueError
     young, poisson = rows["*ELASTIC"]
+    if not (0 < young < math.inf and -1 < poisson < 0.5):
+        raise ValueError
+    if "*DENSITY" not in headers:
+        return young, poisson, None
     density, = rows["*DENSITY"]
-    if not (0 < young < math.inf and -1 < poisson < 0.5 and 0 < density < math.inf):
+    if not 0 < density < math.inf:
         raise ValueError
     return young, poisson, density
 
 
-def material_summary(deck: str) -> dict[str, str | float]:
-    """Report one isotropic solid's deck values under N-mm-s, not manifest mass."""
+def material_evidence(deck: str) -> dict[str, dict[str, str | float]]:
+    """Keep elastic-only evidence separate from the complete material summary."""
+    unknown = {"status": "unknown", "reason": "Incomplete or unsupported solid material cards"}
     try:
         young, poisson, density = _properties(deck)
     except (ValueError, KeyError):
-        return {"status": "unknown", "reason": "Incomplete or unsupported solid material cards"}
-    return {
+        return {"material": unknown}
+    elastic = {
         "status": "reported",
         "unit_convention": "N-mm-s",
         "youngs_modulus_mpa": young,
         "poisson_ratio": poisson,
-        "density_tonne_per_mm3": density,
     }
+    if density is None:
+        return {"material": unknown, "elasticity": {**elastic, "density_status": "unavailable"}}
+    return {"material": {**elastic, "density_tonne_per_mm3": density}}
+
+
+def material_summary(deck: str) -> dict[str, str | float]:
+    """Report one isotropic solid's deck values under N-mm-s, not manifest mass."""
+    return material_evidence(deck)["material"]

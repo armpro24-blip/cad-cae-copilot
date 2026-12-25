@@ -984,19 +984,19 @@ def _verified_set_evidence(
         )
         balance = evidence["force_balance"]
         if balance["status"] in {"balanced", "unbalanced"} or balance.get("code") == "missing_rf":
-            from .static_material_summary import material_summary
+            from .static_material_summary import material_evidence
             from .static_mesh_summary import mesh_summary
             from .static_setup_summary import setup_summary
 
             mesh = mesh_summary(deck, nodes, elements)
-            material = material_summary(deck)
             model = {
                 "source": prefix + "solver_input.inp",
                 "mesh": mesh,
-                "material": material,
+                **material_evidence(deck),
                 "setup": setup_summary(deck, nodes, sets),
                 "scope": "Solver mesh and deck under N-mm-s. Mesh mass is an estimate, not CAD mass.",
             }
+            material = model["material"]
             if "volume_mm3" in mesh and "density_tonne_per_mm3" in material:
                 grams = mesh["volume_mm3"] * material["density_tonne_per_mm3"] * 1e6
                 if 0 < grams < math.inf:
