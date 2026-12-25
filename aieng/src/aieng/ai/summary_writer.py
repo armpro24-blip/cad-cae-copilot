@@ -10,6 +10,8 @@ from typing import Any
 
 import yaml
 
+from aieng.validation.status_writer import read_external_solver_evidence
+
 README_FOR_AI_PATH = "README_FOR_AI.md"
 AI_SUMMARY_PATH = "ai/summary.md"
 TOPOLOGY_MAP_PATH = "geometry/topology_map.json"
@@ -75,6 +77,7 @@ class SummaryWriter:
                     completeness_report=_read_optional_json(package, COMPLETENESS_REPORT_PATH),
                     evidence_report=_read_optional_json(package, EVIDENCE_REPORT_PATH),
                     names=names,
+                    external=read_external_solver_evidence(package),
                 )
                 existing_members = _read_existing_members(package)
         except zipfile.BadZipFile as exc:
@@ -107,6 +110,7 @@ class SummaryData:
         completeness_report: Any | None,
         evidence_report: Any | None,
         names: set[str],
+        external: dict[str, Any],
     ) -> None:
         self.manifest = manifest
         self.topology_map = topology_map
@@ -125,6 +129,7 @@ class SummaryData:
         self.completeness_report = completeness_report
         self.evidence_report = evidence_report
         self.names = names
+        self.external = external
 
 
 def summarize_package(package_path: str | Path, *, overwrite: bool = False) -> Path:
@@ -162,6 +167,32 @@ def _read_existing_members(package: zipfile.ZipFile) -> list[tuple[zipfile.ZipIn
         data = b"" if info.is_dir() else package.read(info.filename)
         members.append((info, data))
     return members
+
+
+def _solver_lines(data: SummaryData) -> list[str]:
+    evidence = data.external
+    lines = ["- The .aieng core did not generate a mesh or run a solver."]
+    if not any(path.startswith(("simulation/runs/", "results/")) and not path.endswith("/")
+               or path == "simulation/results_summary.json" for path in data.names):
+        return [*lines, "- No solver result has been attached."]
+    lines.append(
+        f"- Archived external solver records (`simulation/runs/*/solver_run.json`): "
+        f"{evidence['completed_run_count']} completed of {evidence['solver_run_count']}. "
+        f"Nonempty FRD files: {evidence['archived_frd_count']} (presence only)."
+    )
+    if evidence["computed_metric_names"]:
+        fields = ", ".join(evidence["computed_metric_names"])
+        source = evidence["metrics_run_id"]
+        labels = f"run {source}: {fields}".replace("`", "'")
+        labels = " ".join(labels.splitlines())
+        lines.append(
+            f"- Archived computed fields (`results/computed_metrics.json`, "
+            f"{labels})."
+        )
+    else:
+        lines.append(f"- Run-linked computed fields: {evidence['metrics_status']}.")
+    lines.append("- Archive records do not establish current applicability, convergence or design safety.")
+    return lines
 
 
 def _render_readme_for_ai(data: SummaryData) -> str:
@@ -235,7 +266,7 @@ def _render_readme_for_ai(data: SummaryData) -> str:
         "",
         "Claim discipline rules:",
         "",
-        "- If `solver_mesh_status.solver_execution` is `not_run`, do not claim a solver was run.",
+        "- If `solver_mesh_status.solver_execution` is `not_run`, this describes core activity only; inspect archived external evidence separately.",
         "- If `solver_mesh_status.stress_validation` is `not_validated`, do not claim stress targets are satisfied.",
         "- If `solver_mesh_status.manufacturing_validation` is `not_run`, do not claim manufacturability.",
         "- If `patch_status.patch_execution` is `not_run`, do not claim a patch was applied.",
@@ -295,7 +326,7 @@ def _render_readme_for_ai(data: SummaryData) -> str:
         *(
             [
                 "- `visual/annotation_layers.json` is present. It is a structured annotation scaffold that maps feature IDs and topology IDs to visual roles.",
-                "- It is not rendered geometry. No glTF, image, mesh, or 3D visualization has been generated.",
+                "- It is not rendered geometry. No glTF, image, or 3D visualization has been generated.",
                 "- It can drive future visual tools and helps AI readers understand which features are candidates, protected, simulation targets, or unclassified.",
             ]
             if VISUAL_ANNOTATION_PATH in data.names
@@ -323,7 +354,7 @@ def _render_readme_for_ai(data: SummaryData) -> str:
         "## Provenance tool trace",
         *_bullet_lines(
             _tool_trace_lines(data.tool_trace),
-            missing_text="- `provenance/tool_trace.json` is absent; no external tool execution steps have been recorded. Run `aieng record-trace` to record a step.",
+            missing_text="- `provenance/tool_trace.json` is absent; no steps are documented in that trace. Run `aieng record-trace` to record a step.",
         ),
         "",
         "## Completeness and missingness",
@@ -341,8 +372,7 @@ def _render_readme_for_ai(data: SummaryData) -> str:
         "## Validation state",
         "- Package structure and referenced resources may be checked with `aieng validate`.",
         "- Topology, feature, and context resources are structurally validated when present and referenced.",
-        "- No mesh generation has been run by Phase 5A.",
-        "- No solver result has been attached.",
+        *_solver_lines(data),
         "- Imported CAE deck resources do not imply mesh generation, solver execution, or validated results.",
         "- Global import policy: imported artifacts and parsed facts do not automatically advance claims. Claim proposals require human review.",
         "- No stress or displacement claim is solver-validated.",
@@ -492,8 +522,7 @@ def _render_ai_summary(data: SummaryData) -> str:
         *([f"- For validation-state questions, inspect `validation/status.yaml` first — it contains `solver_mesh_status` and `claim_policy`."] if "validation/status.yaml" in data.names else []),
         "- Geometry package validation may pass.",
         "- Topology, feature, and context structural validation may pass when their resources are present and referenced.",
-        "- No mesh generation has been run.",
-        "- No solver result has been attached.",
+        *_solver_lines(data),
         "- Imported CAE deck resources do not imply mesh generation, solver execution, or validated results.",
         "- No stress/displacement claim is validated.",
         "",

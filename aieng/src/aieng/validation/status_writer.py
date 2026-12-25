@@ -11,6 +11,11 @@ from typing import Any
 import yaml
 
 from aieng import FORMAT_VERSION, __version__
+from aieng.cae_artifact_detector import audit_only_paths, solver_run_completed
+from aieng.cae_result_summary import read_parsed_metrics
+from aieng.cae_run_comparison import _active_geometry, _geometry_link, _geometry_relation
+from aieng.cae_simulation_run_summary import _archived_run_ids, _run_record_warning
+from aieng.simulation import GEOMETRY_STEP_MEMBERS
 
 STATUS_PATH = "validation/status.yaml"
 VALIDATION_DIR = "validation/"
@@ -38,7 +43,7 @@ ALLOWED_CLAIMS = [
 FORBIDDEN_CLAIMS = [
     "The design is safe.",
     "The stress target is satisfied.",
-    "A mesh has been generated.",
+    "The .aieng core generated a mesh.",
     "A solver has been run.",
     "The patch has been applied.",
     "Manufacturing feasibility has been validated.",
@@ -69,6 +74,7 @@ def update_validation_status_package(
                     f"{STATUS_PATH} already exists; use --overwrite to replace it"
                 )
             manifest = json.loads(package.read("manifest.json"))
+            external = read_external_solver_evidence(package)
             existing_members = _read_existing_members(package)
             topology_metadata = _read_topology_metadata(package, names)
             aag_data = _read_optional_json(package, _AAG_PATH)
@@ -86,9 +92,105 @@ def update_validation_status_package(
         interface_graph=interface_graph,
         extra_status=extra_status,
     )
+    status["external_solver_evidence"] = external
+    if external["completed_run_count"] and not (extra_status and "claim_policy" in extra_status):
+        forbidden = status["claim_policy"]["forbidden_claims"]
+        forbidden[forbidden.index("A solver has been run.")] = "The .aieng core ran a solver."
     status_yaml = yaml.safe_dump(status, sort_keys=False, allow_unicode=True)
     _rewrite_package_with_status(package_file, existing_members, manifest, status_yaml)
     return package_file
+
+
+def reject_duplicate_solver_sources(package: zipfile.ZipFile) -> None:
+    """Refuse ambiguous evidence before ZIP lookup or rewriting can hide duplicates."""
+    seen = set()
+    for path in package.namelist():
+        if path in seen and not path.endswith("/") and (
+            path.startswith("simulation/runs/")
+            or path in GEOMETRY_STEP_MEMBERS
+            or path in ("results/computed_metrics.json", "state/revalidation_status.json")
+        ):
+            raise ValueError(f"Ambiguous duplicate solver source: {path}")
+        seen.add(path)
+
+
+def read_external_solver_evidence(package: zipfile.ZipFile) -> dict[str, Any]:
+    """Inventory historical records separately from source-linked computed fields."""
+    reject_duplicate_solver_sources(package)
+    names = package.namelist()
+    completed = {}
+    count = 0
+    for path in sorted(set(names)):
+        if not (path.startswith("simulation/runs/") and path.endswith("/solver_run.json")):
+            continue
+        run = _read_optional_json(package, path)
+        if not run or _run_record_warning(path, run):
+            continue
+        count += 1
+        if solver_run_completed(run) and not run.get("errors") and run.get("converged") is not False:
+            completed[path.split("/")[2]] = run
+
+    evidence = {
+        "solver_run_count": count,
+        "completed_run_count": len(completed),
+        "completed_run_ids": list(completed),
+        "archived_frd_count": len(_archived_run_ids(package)),
+        "computed_metric_names": [],
+        "metrics_status": "unconfirmed",
+        "claim_advancement": "none",
+    }
+    metrics_path = "results/computed_metrics.json"
+    metrics = _read_optional_json(package, metrics_path)
+    if not metrics:
+        return evidence
+    source = metrics.get("metrics_source")
+    run_id = source.get("run_id") if isinstance(source, dict) else None
+    if not isinstance(run_id, str) or run_id not in completed:
+        return evidence
+
+    prefix = f"simulation/runs/{run_id}/"
+    frd = prefix + "outputs/result.frd"
+    run = completed[run_id]
+    outputs = run.get("output_files")
+    if (
+        source.get("source_files") != [frd]
+        or not isinstance(outputs, list) or outputs.count(frd) != 1
+        or frd not in names or not package.getinfo(frd).file_size
+        or metrics_path in audit_only_paths(package)
+    ):
+        return evidence
+    state_path = "state/revalidation_status.json"
+    state = _read_optional_json(package, state_path) or {}
+    deck_path = prefix + "deck_provenance.json"
+    deck = _read_optional_json(package, deck_path) or {}
+    revision = deck.get("geometry_revision")
+    if state.get("requires_revalidation") or (
+        revision is not None and revision != state.get("current_geometry_revision", 0)
+    ):
+        evidence["metrics_status"] = "stale"
+        return evidence
+    active, pending, _ = _active_geometry(package)
+    if (
+        (state_path in names and pending is None)
+        or state.get("validated_by_run_id", run_id) != run_id
+        or (deck_path in names and not deck)
+        or deck.get("run_id", run_id) != run_id
+        or deck.get("solver_input", prefix + "solver_input.inp") != prefix + "solver_input.inp"
+    ):
+        return evidence
+    link = _geometry_link(package, {
+        "run_id": run_id,
+        "frd_member": frd,
+        "analysis_type": run.get("analysis_type"),
+        "solver_executed": True,
+        "geometry_relation": _geometry_relation(revision, active),
+    })
+    if link["status"] == "mismatch" or link["matches_current_step"] is False:
+        return evidence
+    fields = read_parsed_metrics(metrics)["metric_names"]
+    if fields:
+        evidence.update(metrics_status="archived", metrics_run_id=run_id, computed_metric_names=fields)
+    return evidence
 
 
 def _build_status(
@@ -201,6 +303,7 @@ def _build_status(
             "solver_deck_scaffold_present": has_solver_deck,
         },
         "solver_mesh_status": {
+            "execution_scope": "aieng_core",
             "mesh_generation": "not_run",
             "solver_execution": "not_run",
             "stress_validation": "not_validated",
@@ -211,6 +314,7 @@ def _build_status(
             "cae_import_present": has_cae_source_deck,
             "cae_mapping_status": cae_mapping_status,
             "cae_mapping_method": cae_mapping_method,
+            "scope": "cae_deck_import_only",
             "cae_solver_execution": "not_run",
             "cae_results_imported": False,
             "parsed_boundary_conditions_present": _CAE_PARSED_BCS_PATH in names,

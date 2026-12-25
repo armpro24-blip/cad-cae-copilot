@@ -3,6 +3,7 @@
 import json
 import zipfile
 
+import pytest
 import yaml
 
 from aieng.ai.summary_writer import AI_SUMMARY_PATH, README_FOR_AI_PATH, summarize_package
@@ -13,6 +14,8 @@ from aieng.geometry.topology_extractor import extract_topology_package
 from aieng.graph.feature_graph import recognize_features_package
 from aieng.package import read_manifest
 from aieng.validate import validate_package
+from aieng.validation.completeness_writer import write_completeness_report_package
+from aieng.validation.status_writer import update_validation_status_package
 
 FAKE_STEP_CONTENT = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
 
@@ -343,7 +346,6 @@ def test_readme_for_ai_claim_discipline_rules_present(tmp_path):
 
 
 def test_ai_summary_points_to_validation_status_when_present(tmp_path):
-    from aieng.validation.status_writer import update_validation_status_package
     package_path = phase4_package(tmp_path)
     update_validation_status_package(package_path)
     summarize_package(package_path)
@@ -552,3 +554,85 @@ def test_summary_phase15d_content_in_both_outputs(tmp_path):
         assert "by type:" in content
         assert "by producer kind:" in content
         assert "exit statuses:" in content
+
+
+@pytest.mark.parametrize("case, completed, status", [
+    ("linked", 2, "archived"),
+    ("failed", 1, "unconfirmed"),
+    ("missing_output", 2, "unconfirmed"),
+    ("ambiguous", 2, "unconfirmed"),
+    ("wrong_deck", 2, "unconfirmed"),
+    ("invalid_hashes", 2, "unconfirmed"),
+    ("stale", 2, "stale"),
+    ("planned", 0, "unconfirmed"),
+])
+def test_refresh_archived_solver_evidence(tmp_path, case, completed, status):
+    pkg = phase4_package(tmp_path)
+    frd = "simulation/runs/b/outputs/result.frd"
+    source = {"source_files": [frd]}
+    if case != "ambiguous":
+        source["run_id"] = "b"
+    metrics = {
+        "metrics_source": source,
+        "load_cases": [{"metrics": {
+            "max_displacement": {"value": 0.0},
+            "max_von_mises_stress": {"value": None},
+        }}],
+    }
+    with zipfile.ZipFile(pkg, "a") as z:
+        if case == "planned":
+            z.writestr("results/evidence_index.json", json.dumps({
+                "entries": [{"kind": "solver_result", "path": frd, "exists": False}],
+            }))
+        else:
+            for run_id in ("a", "b"):
+                failed = case == "failed" and run_id == "b"
+                z.writestr(f"simulation/runs/{run_id}/solver_run.json", json.dumps({
+                    "run_id": run_id, "solved": True, "state": "failed" if failed else "completed",
+                    "output_files": [f"simulation/runs/{run_id}/outputs/result.frd"],
+                }))
+            z.writestr("results/computed_metrics.json", json.dumps(metrics))
+            if case != "missing_output":
+                z.writestr(frd, b"archived bytes")
+            if case == "wrong_deck":
+                z.writestr("simulation/runs/b/deck_provenance.json", '{"solver_input":"other.inp"}')
+            if case == "invalid_hashes":
+                z.writestr("simulation/runs/b/deck_provenance.json", '{"geometry_link":{}}')
+            if case == "stale":
+                z.writestr("state/revalidation_status.json", '{"requires_revalidation": true}')
+
+    update_validation_status_package(pkg, overwrite=True)
+    summarize_package(pkg, overwrite=True)
+    doc = yaml.safe_load(read_member_text(pkg, "validation/status.yaml"))
+    assert doc["solver_mesh_status"]["solver_execution"] == "not_run"
+    evidence = doc["external_solver_evidence"]
+    assert evidence["completed_run_count"] == completed
+    assert evidence["metrics_status"] == status
+    assert evidence["computed_metric_names"] == (["max_displacement"] if case == "linked" else [])
+    for member in (README_FOR_AI_PATH, AI_SUMMARY_PATH):
+        text = read_member_text(pkg, member)
+        assert f"{completed} completed of" in text
+        assert ("max_displacement" in text) == (case == "linked")
+        assert not any("max_von_mises_stress" in line for line in text.splitlines() if "computed fields" in line)
+        assert "No solver result has been attached." not in text
+        assert "do not establish current applicability" in text
+
+
+@pytest.mark.parametrize("duplicate", [
+    "simulation/runs/b/outputs/result.frd",
+    "simulation/runs/b/solver_run.json",
+    "simulation/runs/b/deck_provenance.json",
+    "results/computed_metrics.json",
+    "state/revalidation_status.json",
+])
+def test_refresh_refuses_duplicate_solver_sources_without_rewriting(tmp_path, duplicate):
+    pkg = phase4_package(tmp_path)
+    with zipfile.ZipFile(pkg, "a") as z:
+        z.writestr(duplicate, b"wrong")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            z.writestr(duplicate, b"{}")
+    original = pkg.read_bytes()
+    for writer in (update_validation_status_package, write_completeness_report_package, summarize_package):
+        with pytest.raises(ValueError, match="Ambiguous duplicate solver source"):
+            writer(pkg, overwrite=True)
+        assert pkg.read_bytes() == original
