@@ -136,6 +136,11 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     assert set(schema["required"]) == {"component", "limit_mm"}
     assert schema["properties"]["component"]["enum"] == ["Ux", "Uy", "Uz"]
     assert "redistribute_force_n" in tool.description
+    assert "min_share_fraction" in tool.description
+    share = schema["properties"]["min_share_fraction"]
+    assert share["type"] == "number"
+    assert share["minimum"] == 0 and share["maximum"] == 0.5
+    assert "default" not in share
     force_schema = schema["properties"]["redistribute_force_n"]
     assert force_schema["minItems"] == force_schema["maxItems"] == 3
     assert force_schema["items"]["type"] == "number"
@@ -157,15 +162,18 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     package.touch()
     pair = {**valid, "run_ids": ["run_003", "run_001"]}
     split = {**pair, "redistribute_force_n": [0, 0, -90]}
-    for envelope in (valid, pair, split, {**pair, "redistribute_force_n": [12.5, 0, 0]}):
+    for envelope in (
+        valid, pair, split, {**pair, "redistribute_force_n": [12.5, 0, 0]},
+        *({**split, "min_share_fraction": n} for n in (0, 0.2, 0.5)),
+    ):
         assert call(envelope)["status"] == "insufficient_evidence"
         review.assert_called_once_with(str(package.resolve()), **envelope)
         review.reset_mock()
 
     assert call(split, baseline_run="run_001")["code"] == "invalid_input"
-    misplaced = {"project_id": pid, "redistribute_force_n": [0, 0, -90]}
-    result = asyncio.run(server.call_tool("cae_compare_runs", misplaced))
-    assert json.loads(_tool_text(result))["code"] == "invalid_input"
+    for misplaced in ({"redistribute_force_n": [0, 0, -90]}, {"min_share_fraction": 0.2}):
+        result = asyncio.run(server.call_tool("cae_compare_runs", {"project_id": pid, **misplaced}))
+        assert json.loads(_tool_text(result))["code"] == "invalid_input"
     for key in ("package_path", "packagePath"):
         assert call(valid, **{key: str(package)})["code"] == "invalid_input", key
         args = {key: str(package), "load_envelope": valid}
@@ -178,6 +186,10 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
         *({**valid, "limit_mm": n} for n in (False, 0, -1, "1", float("inf"), float("nan"), 10**400)),
         *({**valid, "run_ids": ids} for ids in (None, [], ["run_1"], ["run_001", "run_001"])),
         {**valid, "redistribute_force_n": [0, 0, -90]},
+        {**pair, "min_share_fraction": 0},
+        *({**split, "min_share_fraction": n} for n in (
+            None, False, "0.2", -0.01, 0.501, float("nan"), float("inf"),
+        )),
         *({**split, "run_ids": ids} for ids in (
             ["run_001"], ["run_001", "run_001"], ["run_001", "run_002", "run_003"],
         )),

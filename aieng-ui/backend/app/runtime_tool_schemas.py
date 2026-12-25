@@ -2518,9 +2518,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "type": "array", "minItems": 3, "maxItems": 3,
                         "items": {"type": "number"},
                         "description": (
-                            "Predict all nonnegative shares between two loaded faces for a signed total "
+                            "By default predict all nonnegative shares between two loaded faces for a signed total "
                             "[Fx, Fy, Fz] in N, exactly one nonzero global component (e.g. [0, 0, -90]). "
                             "Requires two distinct run_ids with independent splits on the same mesh. No new solves."
+                        ),
+                    },
+                    "min_share_fraction": {
+                        "type": "number", "minimum": 0, "maximum": 0.5,
+                        "description": (
+                            "Only with redistribute_force_n and an explicit engineering guarantee: minimum "
+                            "fraction of total force carried by EACH face. Never infer; omit for unrestricted shares."
                         ),
                     },
                 },
@@ -2529,6 +2536,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "required": ["run_ids"],
                     "properties": {"run_ids": {"minItems": 2, "maxItems": 2}},
                 },
+                "else": {"not": {"required": ["min_share_fraction"]}},
                 "additionalProperties": False,
             },
         },
