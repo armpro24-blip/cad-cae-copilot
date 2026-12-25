@@ -3675,6 +3675,18 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     _record_solver_validation_in_package(package_path, run_id=run_id)
                 except Exception as _exc:
                     warnings.append(f"Could not update revalidation status: {_exc}")
+                else:
+                    if refresh_summary and run_saved and not extraction_failed:
+                        try:
+                            paths = aieng_bridge.refresh_solver_handoff(
+                                package_path, aieng_root=active_settings.aieng_root,
+                            )
+                            changed_artifacts.extend(
+                                {"path": path, "kind": _Path(path).stem, "role": "generated_handoff"}
+                                for path in paths
+                            )
+                        except Exception as exc:
+                            warnings.append(f"Package handoff refresh failed: {exc}")
 
                 try:
                     _rev = _read_revalidation_status(package_path) or {}
