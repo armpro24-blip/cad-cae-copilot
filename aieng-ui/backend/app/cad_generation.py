@@ -321,7 +321,7 @@ def _build_resource_limit_preamble(limits: CadResourceLimits) -> str:
 # Placeholder __AIENG_GENERATED_CODE__ is replaced (not .format()-substituted)
 # so all { } inside this string are literal Python syntax.
 
-_RUNNER_TEMPLATE = """\
+_RUNNER_PREFIX = """\
 import sys
 import json
 import re
@@ -1635,6 +1635,9 @@ def _collect_parts(shape, include_assemblies=False):
     return out
 
 
+"""
+
+_RUNNER_TEMPLATE = _RUNNER_PREFIX + """\
 def _aieng_verified_mates(shape):
     evidence = {}
     if not _aieng_mates:
@@ -5496,11 +5499,11 @@ def imported_step_input(package: Path | None, code: str) -> dict[str, bytes]:
         return {"imported_step": archive.read(_IMPORTED_STEP)} if _IMPORTED_STEP in archive.namelist() else {}
 
 
-def _build_build123d_runner_script(code: str, timeout: int) -> str:
+def _build_build123d_runner_script(code: str, timeout: int, template: str | None = None) -> str:
     source_hints = json.dumps(_extract_source_label_map(code), sort_keys=True)
     return (
         _build_resource_limit_preamble(_resource_limits_from_env(timeout))
-        + _RUNNER_TEMPLATE
+        + (template if template is not None else _RUNNER_TEMPLATE)
         .replace("__AIENG_GENERATED_CODE__", code)
         .replace("__AIENG_SOURCE_LABEL_HINTS__", source_hints)
     )
@@ -5511,6 +5514,7 @@ def _execute_build123d_code(
     timeout: int = 60,
     *,
     stdout_sink: list[str] | None = None,
+    runner_template: str | None = None,
     imported_step: bytes | None = None,
 ) -> tuple[bytes, bytes, bytes, dict[str, Any], Any]:
     """Execute build123d code in a subprocess (blocking).
@@ -5526,7 +5530,7 @@ def _execute_build123d_code(
     An optional ``stdout_sink`` receives captured stdout on completion, failure
     or timeout without changing the tuple API.
     """
-    runner_script = _build_build123d_runner_script(code, timeout)
+    runner_script = _build_build123d_runner_script(code, timeout, runner_template)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
@@ -5621,6 +5625,37 @@ def _shapelist_volume_hint(error: str) -> str:
     )
 
 
+# Package topology records selectable groups, not physical bodies. Share the
+# runner's normalization and label recovery, then measure the actual BRep.
+_VALIDATION_RUNNER_TEMPLATE = _RUNNER_PREFIX + """
+def _validation_summary(shape):
+    names = {}
+    for name, part, _ in _collect_parts(shape):
+        if not name:
+            continue
+        for solid in part.solids():
+            # Child locations are relative; match the root's located OCC solids.
+            node = part
+            while node is not shape:
+                node = node.parent
+                solid = solid.moved(node.location)
+            names[solid] = name
+
+    bodies = []
+    for i, solid in enumerate(shape.solids(), 1):
+        bodies.append({
+            "type": "solid", "id": f"body_{i:03d}", "name": names.get(solid),
+            "bounding_box": _bbox_list(solid.bounding_box()),
+            "volume": float(solid.volume),
+            "area": float(solid.area),
+        })
+    return {"entities": bodies, "face_count": len(shape.faces())}
+
+
+Path(sys.argv[2]).write_text(json.dumps(_validation_summary(result)), encoding="utf-8")
+"""
+
+
 def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     """Run an isolated fragment, returning stdout and optional solid validation.
 
@@ -5665,6 +5700,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     try:
         _step, _stl, _glb, topo, _mesh_meta = _execute_build123d_code(
             code + inspection_exit, timeout=timeout, stdout_sink=printed,
+            runner_template=_VALIDATION_RUNNER_TEMPLATE,
         )
     except DesignRuleViolation as exc:
         return {
@@ -5754,7 +5790,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         "valid": valid,
         "executed": True,
         "solid_count": len(solids),
-        "face_count": len(faces),
+        "face_count": topo.get("face_count", len(faces)),
         "named_parts": [e.get("name") for e in solids if e.get("name")],
         "total_volume_mm3": total_vol,
         "total_area_mm2": total_area,
@@ -5762,8 +5798,8 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         "parts": [
             {
                 "name": e.get("name") or e.get("id"),
-                "volume_mm3": e.get("volume"),
-                "area_mm2": e.get("area"),
+                "volume_mm3": round(e["volume"], 4) if e.get("volume") is not None else None,
+                "area_mm2": round(e["area"], 4) if e.get("area") is not None else None,
                 "bounding_box": e.get("bounding_box"),
             }
             for e in solids
