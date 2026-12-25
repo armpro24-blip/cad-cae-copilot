@@ -9,7 +9,7 @@ from .force_balance import _cards
 from .surface_loads import Vec
 
 
-def _simple_cards(deck: str, analysis_type: str) -> bool:
+def _simple_cards(deck: str, analysis_type: str = "static") -> bool:
     # _cards ignores unknown keywords and options; neither may change the loads.
     sequence = []
     for raw in deck.splitlines():
