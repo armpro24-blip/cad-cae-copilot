@@ -15,6 +15,12 @@ These are peak absolute vertical nodal displacements on the 3 mm mesh. Both case
 
 The underside thickens from 12 to 15 mm over X = 2–52 mm and thins to 8.5 mm over X = 71–116 mm. The top, through-slot, rear clamp face and both end faces keep their original shapes and positions. The single solid measures 66,180 mm³ and weighs 178.686 g.
 
+## Review without solving again
+
+[Download the revised project with four saved solves](redistributed.aieng). Open it and ask: “Without solving again, check the peak absolute vertical displacement on each end face for both load splits and mesh sizes. Which case controls?”
+
+Use runs 003 and 004 for 55/35 N, and 002 and 001 for 20/70 N, in 4 mm then 3 mm order. Each run contains its mesh in the input deck and its nodal results in the FRD file. The standalone mesh and latest summary describe run 004. Its global displacement magnitude differs from the vertical motion of each tip.
+
 ## Repeat the check
 
 Give your agent the two STEP files above and this request:
@@ -30,4 +36,4 @@ Give your agent the two STEP files above and this request:
 
 The revised meshes had 8,407 and 19,863 elements. Force and moment residuals were below 0.00034 N and 0.009 N·mm. The mesh comparison checks sensitivity. Strength, fatigue and actual support flexibility remain open.
 
-[Original two-case measurements](https://github.com/armpro24-blip/cad-cae-copilot/issues/696#issuecomment-8072701005) · The [earlier project](fork.aieng) contains the original 55/35 N study. The revised STEP carries geometry alone.
+[Original two-case measurements](https://github.com/armpro24-blip/cad-cae-copilot/issues/696#issuecomment-8072701005) · The [earlier project](fork.aieng) contains the original 55/35 N study. The revised project contains the four checks of the redistributed fork.

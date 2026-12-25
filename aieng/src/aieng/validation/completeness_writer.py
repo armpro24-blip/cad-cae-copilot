@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng import FORMAT_VERSION
+from aieng.validation.status_writer import reject_duplicate_solver_sources
 
 COMPLETENESS_REPORT_PATH = "validation/completeness_report.json"
 VALIDATION_DIR = "validation/"
@@ -58,6 +59,7 @@ def write_completeness_report_package(
                 raise FileExistsError(
                     f"{COMPLETENESS_REPORT_PATH} already exists; use --overwrite to replace it"
                 )
+            reject_duplicate_solver_sources(package)
             manifest = json.loads(package.read("manifest.json"))
             members = _read_members(package, exclude={"manifest.json", COMPLETENESS_REPORT_PATH})
             evidence_index = _read_optional_json(package, "results/evidence_index.json")
