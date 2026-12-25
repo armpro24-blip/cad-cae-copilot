@@ -50,8 +50,8 @@ The core tools, to load together: `aieng.create_project`,
 → `cae.run_simulation_pipeline {project_id}` again. The pipeline rebuilds missing
 or stale meshes, solves into a NEW run (`run_001`, then `run_002`) and returns
 the bound setup, metrics, mesh accuracy band and `change_since_previous_run`.
-No separate `cae.compare_runs` needed. Manual steps reject outdated inputs
-(`stale_mesh`, `stale_deck`).
+Manual steps reject stale inputs (`stale_mesh`, `stale_deck`).
+Face limits: `cae.compare_runs {project_id, load_envelope}` only.
 
 If no preset fits, offer **Draft with my agent**. Use `cae.preview_recipe`
 on one solid: areas, displacement, scoped stress or simultaneous forces

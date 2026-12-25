@@ -17,7 +17,9 @@ The underside thickens from 12 to 15 mm over X = 2–52 mm and thins to 8.5 mm o
 
 ## Review without solving again
 
-[Download the revised project with four saved solves](redistributed.aieng). Open it and ask: “Without solving again, check the peak absolute vertical displacement on each end face for both load splits and mesh sizes. Which case controls?”
+[Download the revised project with four saved solves](redistributed.aieng). Open it and ask: “Without solving again, does every point on both loaded end faces meet a 0.145 mm absolute vertical displacement limit across all saved runs? Identify the controlling case and repeat the check at 0.120 mm.”
+
+The agent can use `cae_compare_runs` with `load_envelope`, component `Uz` and the limit in mm. It checks all archived runs by default. A node above the limit rules out acceptance. When the nodal peak passes but the bound between nodes exceeds the limit, the result is inconclusive.
 
 Use runs 003 and 004 for 55/35 N, and 002 and 001 for 20/70 N, in 4 mm then 3 mm order. Each run contains its mesh in the input deck and its nodal results in the FRD file. The standalone mesh and latest summary describe run 004. Its global displacement magnitude differs from the vertical motion of each tip.
 

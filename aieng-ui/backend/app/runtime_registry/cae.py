@@ -1963,7 +1963,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         }
 
     def _tool_cae_compare_runs(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
-        """The before/after half of the promised task.
+        """Review a load envelope or compare before/after runs.
 
         `results/computed_metrics.json` is one fixed path, so the re-solve's
         extraction replaces the baseline's numbers. Until this tool the only
@@ -1972,6 +1972,30 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         existed as a test rather than as something a user could be handed.
         """
         from pathlib import Path as _Path
+
+        if "load_envelope" in inp:
+            import sys
+
+            from jsonschema import Draft7Validator
+
+            envelope = inp["load_envelope"]
+            schema = _schema("cae.compare_runs")["properties"]["load_envelope"]
+            if inp.keys() != {"project_id", "load_envelope"}:
+                return {
+                    "status": "error", "code": "invalid_input",
+                    "message": "Use load_envelope with project_id only, not package paths or comparison options.",
+                }
+            if (
+                not Draft7Validator(schema).is_valid(envelope)
+                or not envelope["limit_mm"] <= sys.float_info.max
+                or not isinstance(inp["project_id"], str)
+                or not inp["project_id"].strip()
+            ):
+                return {
+                    "status": "error", "code": "invalid_input",
+                    "message": "Provide a project_id and load_envelope with component Ux/Uy/Uz, "
+                               "finite positive limit_mm and optionally a nonempty list of unique run_### run_ids.",
+                }
 
         package_path: str | None = inp.get("packagePath") or inp.get("package_path")
         project_id: str | None = inp.get("project_id")
@@ -1985,6 +2009,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "status": "error",
                 "code": "missing_package_path",
                 "message": (
+                    "Use a project_id with an active .aieng file." if "load_envelope" in inp else
                     "No package path provided and no project_id could be resolved. "
                     "Pass package_path or a project_id with an .aieng file."
                 ),
@@ -1995,6 +2020,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "code": "file_not_found",
                 "message": f"Package not found: {package_path}",
             }
+
+        if "load_envelope" in inp:
+            from aieng.simulation.load_envelope import review_load_envelope
+
+            try:
+                result = review_load_envelope(package_path, **envelope)
+            except ValueError as exc:
+                return {"status": "error", "code": "invalid_input", "message": str(exc)}
+            result.setdefault("project_id", project_id)
+            return result
 
         def snapshot_step(digest: str) -> tuple[_Path, str, bytes] | None:
             from ..cae_recipe import _snapshot_steps
@@ -4297,7 +4332,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.compare_runs",
         _tool_cae_compare_runs,
         description=(
-            "Read-only before/after comparison. With project_id alone and no package runs, "
+            "Read-only. Use load_envelope with project_id only (no package path) for a static loaded-face "
+            "absolute displacement limit (Ux/Uy/Uz, mm) across all archived FE runs or explicit run_ids. "
+            "A verified nodal breach fails; pass needs whole-face bounds within the limit on every requested "
+            "loaded face. Otherwise report insufficient_evidence. Report scope, exclusions and limitations, "
+            "not overall safety or convergence. Without load_envelope compare before/after runs. "
+            "With project_id alone and no package runs, "
             "can compare untrusted multi-load recipe history (trial/save/replay), not current validation. "
             "Matched history includes decision_markdown, a one-page review of limits and load sensitivity. "
             "For standard runs, current means the second run selected. Check geometry_relation "
