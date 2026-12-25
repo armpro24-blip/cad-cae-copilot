@@ -26,8 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from aieng.simulation.cae_mapping_writer import mapping_target_id
+from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.simulation.deck_generator import (
-    GEOMETRY_STEP_MEMBERS,
     SYNTH_MARKER_PATH as _SYNTH_MARKER_PATH,
     source_deck_input_hash,
 )

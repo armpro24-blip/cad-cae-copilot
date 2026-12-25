@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from .revalidation_status import REVALIDATION_STATUS_PATH
-from .simulation.deck_generator import GEOMETRY_STEP_MEMBERS
+from .simulation import GEOMETRY_STEP_MEMBERS
 from .simulation.frd_result_extractor import extract_computed_metrics
 
 __all__ = [

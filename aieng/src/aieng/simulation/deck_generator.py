@@ -63,6 +63,7 @@ import yaml
 
 from aieng import FORMAT_VERSION
 from aieng.cae_setup_view import DEFAULT_POISSON_RATIO
+from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.support_constraints import constraint_lines
 from aieng.simulation.surface_loads import (
@@ -89,11 +90,6 @@ PARSED_LOADS_PATH = "simulation/cae_imports/parsed_loads.json"
 SOLVER_SETTINGS_PATH = "simulation/solver_settings.json"
 CAE_MAPPING_PATH = "simulation/cae_mapping.json"
 
-# Where a package keeps the geometry to mesh: the CAD path writes generated.step;
-# a STEP import (aieng.convert) writes normalized.step, which its topology map
-# was extracted from, beside the untouched source.step.
-GEOMETRY_STEP_MEMBERS = ("geometry/generated.step", "geometry/model.step", "geometry/part.step",
-                         "geometry/normalized.step", "geometry/source.step")
 SYNTH_MARKER_PATH = "simulation/cae_imports/.source_deck_synth.json"
 #: Bump when face -> node binding changes, so synthesized decks are rebuilt.
 #: v2: exact mesh-surface binding (`_FaceNodeResolver`) replaced the band.
