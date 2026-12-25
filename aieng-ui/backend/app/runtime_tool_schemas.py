@@ -1118,6 +1118,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "code"],
         "properties": {
             "project_id": {"type": "string"},
+            "expected_revision_id": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": (
+                    "Optional revision_id from cad.get_source for replace or append. "
+                    "Omit for a new model. On stale_revision, reread cad.get_source and review the edit."
+                ),
+            },
             "name": {
                 "type": "string",
                 "description": (
