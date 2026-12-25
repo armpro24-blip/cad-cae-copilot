@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import tempfile
 import zipfile
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict
@@ -22,6 +24,7 @@ from .cae_artifact_detector import (
     CAE_ARTIFACT_PATHS,
     audit_only_paths,
     detect_cae_artifacts,
+    field_members,
     solver_run_completed as _solver_run_completed,
 )
 from .cae_simulation_run_summary import ARCHIVE_REVIEW, _archived_run_ids, _run_record_warning
@@ -115,7 +118,6 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
 
     # Build artifact lists
     mesh_files = [p for p in ("simulation/mesh/mesh_metadata.json", "simulation/mesh/model.vtk", "simulation/mesh/model.vtu") if artifacts.get(p)]
-    field_files = [p for p in ("results/fields/displacement.vtu", "results/fields/von_mises_stress.vtu", "results/fields/safety_factor.vtu") if artifacts.get(p)]
     result_summary_files = [p for p in (RESULT_SUMMARY_PATH, LEGACY_REST_RESULT_SUMMARY_PATH) if artifacts.get(p)]
     evidence_files = [p for p in ("results/evidence_index.json",) if artifacts.get(p)]
     validation_files = [p for p in ("validation/status.yaml",) if artifacts.get(p)]
@@ -137,8 +139,25 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
     legacy_rest_summary = None
     solver_runs: list[dict[str, Any]] = []
     with zipfile.ZipFile(path, "r") as zf:
-        namelist = set(zf.namelist())
-        has_archive = bool(_archived_run_ids(zf))
+        counts = Counter(zf.namelist())
+        namelist = set(counts)
+        usable = {p for p in namelist - audit_only_paths(zf) if counts[p] == 1 and zf.getinfo(p).file_size}
+        standalone = field_members(usable)
+        field_files = [p for p in standalone if p.endswith(".vtu")]
+        field_summaries = [p for p in standalone if p.endswith(".summary.json")]
+        solver_runs = _read_solver_runs(zf)
+        valid_records = {run["source_artifact"] for run in solver_runs if _solver_run_completed(run)}
+        archived = []
+        for run_id in sorted(_archived_run_ids(zf)):
+            folder = f"simulation/runs/{run_id}/"
+            frd = folder + "outputs/result.frd"
+            record = folder + "solver_run.json"
+            if not _valid_run_id(run_id) or frd not in usable:
+                continue
+            if record in namelist and (record not in usable or record not in valid_records):
+                continue
+            archived.append(frd)
+        detection["has_reviewable_fields"] = bool(field_files or archived)
         solver_metadata = _read_solver_metadata(zf)
         field_metadata = _read_field_metadata(zf)
         solver_settings = _read_solver_settings(zf)
@@ -147,7 +166,6 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         legacy_rest_summary = _read_legacy_rest_result_summary(zf)
         if computed_metrics is None:
             computed_metrics = _legacy_rest_summary_to_computed_metrics(legacy_rest_summary)
-        solver_runs = _read_solver_runs(zf)
         # Same reader the result map uses, so the two credibility stamps cannot
         # drift apart again.
         solver_evidence = read_solver_evidence(zf)
@@ -212,8 +230,14 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
 
     # Warnings
     warnings: list[str] = []
-    if mode in ("cae_result", "cae_validation") and not field_files:
-        warnings.append("Result mode detected but no field files found.")
+    for run in completed_runs:
+        run_id = _run_id_of(run)
+        frd = f"simulation/runs/{run_id}/outputs/result.frd"
+        outputs = run.get("output_files")
+        if _valid_run_id(run_id) and isinstance(outputs, list) and frd in outputs and frd not in archived:
+            warnings.append(f"Run {run_id}: declared FRD output is unavailable for field review.")
+    if mode in ("cae_result", "cae_validation") and not detection["has_reviewable_fields"]:
+        warnings.append("No standalone VTU or archived run FRD available for field review.")
     if mode == "cae_setup" and not mesh_files:
         warnings.append("CAE setup present but no mesh files detected.")
     if mode == "cad_only":
@@ -229,7 +253,11 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
     one_line = _build_one_line_summary(mode, detection, summary_solver_meta, computed_values, solver_executed)
     key_findings = _build_key_findings(mode, detection, field_files, mesh_files, summary_solver_meta, load_cases, computed_values, solver_executed)
     risks = _build_risks(mode, detection, computed_values)
-    recommended_next_actions = _build_recommended_actions(mode, has_archive, computed_values)
+    if archived:
+        key_findings.append(f"Archived run FRD files: {', '.join(archived)}.")
+    if field_summaries:
+        key_findings.append(f"Compact field summaries: {', '.join(field_summaries)}.")
+    recommended_next_actions = _build_recommended_actions(mode, archived, field_files, computed_values)
     limitations = _build_limitations(mode, detection, computed_values, solver_executed)
 
     return {
@@ -247,7 +275,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
             "has_cae_setup": detection["has_cae_setup"],
             "has_mesh": detection["has_mesh"],
             "has_results": detection["has_results"],
-            "has_fields": detection["has_fields"],
+            "has_fields": bool(standalone),
             "has_validation": detection["has_validation"],
             "solved": True if solver_executed else None,
             "converged": executed_converged,
@@ -256,6 +284,8 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         "artifacts": {
             "mesh_files": mesh_files,
             "field_files": field_files,
+            "field_summaries": field_summaries,
+            "archived_run_frds": archived,
             "result_summary_files": result_summary_files,
             "evidence_files": evidence_files,
             "validation_files": validation_files,
@@ -371,6 +401,44 @@ def generate_evidence_index(package_path: str | Path) -> dict[str, Any]:
     return catalog_doc
 
 
+def _valid_run_id(value: Any) -> bool:
+    return isinstance(value, str) and value not in (".", "..") and bool(re.fullmatch(r"[\w.-]+", value))
+
+
+def _source_frd(source: dict[str, Any], archived: list[str]) -> str | None:
+    run_id = source.get("run_id")
+    files = source.get("source_files") or []
+    if not isinstance(files, list):
+        return None
+    paths = {p for p in files if isinstance(p, str) and p.lower().endswith(".frd")}
+    if run_id is not None:
+        paths.add(f"simulation/runs/{run_id}/outputs/result.frd")
+    if not paths and not files and len(archived) == 1:
+        return archived[0]
+    return next(iter(paths)) if len(paths) == 1 and paths.issubset(archived) else None
+
+
+def _metrics_run_label(computed: dict[str, Any], completed: list[str], archived: list[str]) -> str:
+    source = computed.get("metrics_source") or {}
+    run_id = source.get("run_id")
+    if run_id is None:
+        return "unknown (no run ID recorded)"
+    if not _valid_run_id(run_id):
+        return "unconfirmed (invalid run ID)"
+    files = source.get("source_files") or []
+    if isinstance(files, list) and any(
+        isinstance(path, str) and path.startswith("simulation/runs/")
+        and not path.startswith(f"simulation/runs/{run_id}/")
+        for path in files
+    ):
+        return f"`{run_id}` (unconfirmed: conflicting source files)"
+    if run_id not in completed:
+        return f"`{run_id}` (unconfirmed: no matching completed run)"
+    if not _source_frd(source, archived):
+        return f"`{run_id}` (unconfirmed: source FRD unavailable or ambiguous)"
+    return f"`{run_id}`"
+
+
 def generate_postprocessing_markdown(
     summary: dict[str, Any],
     evidence_index: dict[str, Any],
@@ -413,7 +481,9 @@ def generate_postprocessing_markdown(
     lines.append("")
     for category, files in artifacts.items():
         if files:
-            lines.append(f"- **{category}**: {', '.join(files)}")
+            label = {"field_files": "Standalone VTU fields", "field_summaries": "Compact field summaries",
+                     "archived_run_frds": "Archived run FRDs"}.get(category, category)
+            lines.append(f"- **{label}**: {', '.join(files)}")
     lines.append("")
 
     if load_cases:
@@ -449,7 +519,17 @@ def generate_postprocessing_markdown(
     if computed.get("extrema_computed"):
         lines.append("## Imported computed metrics")
         lines.append("")
-        lines.append(f"_Source:_ `{computed.get('source')}`  ")
+        completed = summary.get("result_contract", {}).get("completed_solver_run_ids", [])
+        archived = artifacts.get("archived_run_frds", [])
+        lines.append(f"**Metrics source run:** {_metrics_run_label(computed, completed, archived)}  ")
+        if len(completed) > 1:
+            lines.append(f"{len(completed)} completed runs. Run order does not establish a governing case.  ")
+        artifact = computed.get("source")
+        if artifact != LEGACY_REST_RESULT_SUMMARY_PATH and (
+            artifact not in archived or artifact != _source_frd(computed.get("metrics_source") or {}, archived)
+        ):
+            artifact = "results/computed_metrics.json"
+        lines.append(f"_Source:_ `{artifact}`  ")
         lines.append(f"_Computed by:_ {computed.get('computed_by', 'unknown')}")
         lines.append("")
         for metric_key in ("max_von_mises_stress", "max_displacement", "minimum_safety_factor"):
@@ -552,10 +632,7 @@ def write_cae_result_summary_package(
             manifest = json.loads(package.read("manifest.json"))
             ledger, previous = read_refresh_evidence(package, names)
             existing_members = _read_existing_members(package)
-            # Find lexicographically last FRD for field summary source reference
             excluded = audit_only_paths(package)
-            frd_candidates = sorted(n for n in names - excluded if n.endswith("/outputs/result.frd"))
-            frd_path = frd_candidates[-1] if frd_candidates else None
     except zipfile.BadZipFile as exc:
         raise ValueError(f"package is not a valid zip archive: {path}") from exc
 
@@ -566,6 +643,7 @@ def write_cae_result_summary_package(
 
     # Build compact field summary artifacts from computed_values (no full arrays).
     computed_values = summary.get("computed_values") or {}
+    frd_path = _source_frd(computed_values.get("metrics_source", {}), summary["artifacts"]["archived_run_frds"])
     field_summaries: dict[str, dict[str, Any]] = {}
     _disp = _build_field_summary("displacement", "max_displacement", "mm", computed_values, frd_path)
     if _disp is not None:
@@ -755,8 +833,8 @@ def _build_key_findings(
         findings.append("Mesh file(s) detected.")
     if detection["has_results"]:
         findings.append("Result artifacts detected.")
-    if detection["has_fields"]:
-        findings.append(f"Result field file(s) detected: {', '.join(field_files)}.")
+    if field_files:
+        findings.append(f"Standalone VTU field files: {', '.join(field_files)}.")
     if detection["has_validation"]:
         findings.append("Validation status file detected.")
     if solver_metadata and solver_metadata.get("solver") and solver_metadata["solver"] != "external_or_unknown":
@@ -786,8 +864,8 @@ def _build_risks(
     risks: list[str] = []
     if mode == "cae_setup" and not detection["has_mesh"]:
         risks.append("Mesh not detected; external meshing may be required before solving.")
-    if mode in ("cae_result", "cae_validation") and not detection["has_fields"]:
-        risks.append("Result mode declared but no field files detected; result content may be missing.")
+    if mode in ("cae_result", "cae_validation") and not detection["has_reviewable_fields"]:
+        risks.append("Field review requires a standalone VTU or an archived run FRD.")
     if computed_values.get("extrema_computed"):
         sf = computed_values.get("minimum_safety_factor")
         if sf and isinstance(sf, dict) and sf.get("value") is not None and sf["value"] < 1.5:
@@ -797,11 +875,12 @@ def _build_risks(
 
 def _build_recommended_actions(
     mode: str,
-    has_archive: bool,
+    archived: list[str],
+    field_files: list[str],
     computed_values: dict[str, Any],
 ) -> list[str]:
-    actions = [ARCHIVE_REVIEW] if has_archive else []
-    if has_archive and mode in ("cad_only", "cae_setup"):
+    actions = [ARCHIVE_REVIEW] if archived else []
+    if archived and mode in ("cad_only", "cae_setup"):
         return actions
     if mode == "cad_only":
         actions.append("Import CAE deck or define simulation setup if CAE analysis is intended.")
@@ -811,11 +890,14 @@ def _build_recommended_actions(
         actions.append("Import solver result artifacts into the package when available.")
         return actions
     if mode in ("cae_result", "cae_validation"):
-        actions.append("Review detected field files with an external post-processor (e.g., ParaView).")
-        if not computed_values.get("extrema_computed"):
-            actions.append("Parse numerical extrema from field files if quantitative assessment is needed.")
-        else:
+        if field_files:
+            actions.append("Review standalone VTU fields with an external post-processor (e.g., ParaView).")
+        if not field_files and not archived:
+            actions.append("Obtain field data before attempting field review.")
+        if computed_values.get("extrema_computed"):
             actions.append("Validate imported metrics against external solver report before advancing claims.")
+        elif field_files or archived:
+            actions.append("Parse numerical extrema from field files if quantitative assessment is needed.")
     return actions
 
 
@@ -836,10 +918,10 @@ def _build_limitations(
     limitations = [
         "This summary is based on artifact presence only. No solver was executed. No numerical fields were parsed.",
     ]
-    if detection["has_fields"] and not computed_values.get("extrema_computed"):
+    if detection["has_reviewable_fields"] and not computed_values.get("extrema_computed"):
         limitations.append("Field files were detected, but numerical extrema were not computed in this summary.")
     if computed_values.get("extrema_computed"):
-        limitations.append(f"Numerical metrics were imported from {computed_values.get('source')} and were not computed by aieng.")
+        limitations.append("Numerical metrics were imported and were not computed by aieng.")
         limitations.append("Source field files (VTU/FRD/ODB) are not parsed by aieng; metrics come from an external post-processor.")
     return limitations
 
@@ -1044,7 +1126,10 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return {"malformed": True, "warnings": ["File exists but is not a valid JSON object."]}
 
-    metrics_source = raw.get("metrics_source") or {}
+    metrics_source = raw.get("metrics_source")
+    if not isinstance(metrics_source, dict):
+        metrics_source = {}
+    run_id = metrics_source.get("run_id")
     load_cases_metrics = raw.get("load_cases") or []
     if not isinstance(load_cases_metrics, list):
         load_cases_metrics = []
@@ -1058,6 +1143,7 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
     return {
         "schema_version": raw.get("schema_version", FRD_COMPUTED_METRICS_SCHEMA),
         "metrics_source": {
+            **({"run_id": run_id if _valid_run_id(run_id) else ""} if run_id is not None else {}),
             "tool": metrics_source.get("tool") or "external_postprocessor",
             "software": metrics_source.get("software"),
             "source_files": metrics_source.get("source_files") or [],

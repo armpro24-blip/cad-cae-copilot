@@ -7,6 +7,7 @@ so the service starts normally even when aieng is not installed.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import importlib
 import shutil
@@ -122,6 +123,69 @@ def import_step_to_aieng(
                 pass
 
 
+_HANDOFF_PATHS = (
+    "validation/completeness_report.json", "validation/status.yaml",
+    "README_FOR_AI.md", "ai/summary.md",
+)
+_HANDOFF_HASHES = "state/generated_handoff_sha256.json"
+
+
+def _track_handoff(pkg: Path) -> None:
+    from .project_io import write_json_artifact_to_package
+
+    with zipfile.ZipFile(pkg) as archive:
+        hashes = {path: hashlib.sha256(archive.read(path)).hexdigest() for path in _HANDOFF_PATHS}
+    write_json_artifact_to_package(pkg, _HANDOFF_HASHES, hashes)
+
+
+def refresh_solver_handoff(package_path: str | Path, *, aieng_root: str | Path) -> list[str]:
+    """Publish all generated handoff files together, never replacing ambiguous content."""
+    pkg = Path(package_path)
+    original = pkg.stat()
+    with zipfile.ZipFile(pkg) as archive:
+        names = set(archive.namelist())
+        if len(names) != len(archive.infolist()):
+            raise ValueError("duplicate package members")
+        known = json.loads(archive.read(_HANDOFF_HASHES)) if _HANDOFF_HASHES in names else {}
+        for path in _HANDOFF_PATHS:
+            if path in names and known.get(path) != hashlib.sha256(archive.read(path)).hexdigest():
+                raise ValueError(f"preserved edited or untracked {path}")
+        resources = json.loads(archive.read("manifest.json")).get("resources", {})
+        validation = resources.get("validation", {})
+        bindings = (
+            (validation, "completeness_report"), (validation, "status"),
+            (resources, "readme_for_ai"), (resources.get("ai", {}), "summary"),
+        )
+        for path, (group, key) in zip(_HANDOFF_PATHS, bindings):
+            if group.get(key, path) != path:
+                raise ValueError(f"preserved custom manifest reference for {path}")
+
+    candidate, injected = _inject_aieng_src(aieng_root)
+    try:
+        from aieng.ai.summary_writer import summarize_package
+        from aieng.validation.completeness_writer import write_completeness_report_package
+        from aieng.validation.status_writer import update_validation_status_package
+
+        with tempfile.TemporaryDirectory(dir=pkg.parent) as temp:
+            staged = Path(temp) / pkg.name
+            shutil.copyfile(pkg, staged)
+            # Completeness inventories status, and both Markdown files read completeness.
+            update_validation_status_package(staged, overwrite=True)
+            write_completeness_report_package(staged, overwrite=True)
+            summarize_package(staged, overwrite=True)
+            _track_handoff(staged)
+            current = pkg.stat()
+            if (current.st_ino, current.st_mtime_ns, current.st_size) != (
+                original.st_ino, original.st_mtime_ns, original.st_size
+            ):
+                raise RuntimeError("package changed during handoff refresh")
+            staged.replace(pkg)
+    finally:
+        if injected and candidate in sys.path:
+            sys.path.remove(candidate)
+    return [*_HANDOFF_PATHS, _HANDOFF_HASHES]
+
+
 def enrich_imported_package(
     package_path: str | Path,
     *,
@@ -177,6 +241,13 @@ def enrich_imported_package(
                         )
                         continue
                 warnings.append(f"{resource_path}: {type(exc).__name__}: {exc}")
+
+        if all(path in generated_resources for path in _HANDOFF_PATHS):
+            try:
+                _track_handoff(pkg)
+                generated_resources.append(_HANDOFF_HASHES)
+            except Exception as exc:
+                warnings.append(f"Could not track generated handoff: {exc}")
 
         return {
             "status": "ok" if not warnings else "partial",

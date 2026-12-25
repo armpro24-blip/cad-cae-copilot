@@ -721,8 +721,111 @@ class TestGeneratePostprocessingMarkdown:
         assert "Per load case" in md
         assert "lc1" in md
 
+    @pytest.mark.parametrize("kind", ["missing", "empty", "failed", "conflict", "duplicate", "summary"])
+    def test_unavailable_fields(self, tmp_path: Path, kind: str) -> None:
+        frd = "simulation/runs/r/outputs/result.frd"
+        members = {"validation/status.yaml": b"status: ok"}
+        if kind == "summary":
+            members[FIELD_SUMMARY_STRESS_PATH] = b"{}"
+        elif kind != "missing":
+            members[frd] = b"" if kind == "empty" else b"FRD"
+        if kind in ("failed", "conflict"):
+            members["simulation/runs/r/solver_run.json"] = (
+                b'{"state":"failed"}' if kind == "failed"
+                else b'{"run_id":"other","state":"completed","solved":true}'
+            )
+        pkg = _build_package(tmp_path, members)
+        if kind == "duplicate":
+            with zipfile.ZipFile(pkg, "a") as zf, pytest.warns(UserWarning, match="Duplicate name"):
+                zf.writestr(frd, b"other")
+        summary = generate_cae_result_summary(pkg)
+        assert not summary["artifacts"]["archived_run_frds"]
+        assert summary["status"]["warnings"]
+        assert summary["llm_summary"]["risks"]
+        actions = " ".join(summary["llm_summary"]["recommended_next_actions"])
+        assert "Obtain field data" in actions
+        assert "Review" not in actions and "Parse" not in actions
+
+    @pytest.mark.parametrize("case", ["missing", "empty", "complete", "dat_only", "undeclared"])
+    def test_declared_frd_warning_is_per_run(self, tmp_path: Path, case: str) -> None:
+        members = {}
+        for run_id in ("run_001", "run_002"):
+            folder = f"simulation/runs/{run_id}"
+            frd = f"{folder}/outputs/result.frd"
+            run = {"state": "completed", "solved": True}
+            if run_id == "run_002" or case == "complete":
+                members[frd] = b"FRD"
+            elif case == "empty":
+                members[frd] = b""
+            if run_id == "run_001" and case == "dat_only":
+                run["output_files"] = [f"{folder}/outputs/result.dat"]
+            elif run_id == "run_002" or case != "undeclared":
+                run["output_files"] = [frd]
+            members[f"{folder}/solver_run.json"] = json.dumps(run).encode()
+        pkg = _build_package(tmp_path, members)
+        summary = generate_cae_result_summary(pkg)
+        md = generate_postprocessing_markdown(summary, generate_evidence_index(pkg))
+        warning = "Run run_001: declared FRD output is unavailable for field review."
+        unavailable = case in ("missing", "empty")
+        assert summary["status"]["warnings"] == ([warning] if unavailable else [])
+        assert (warning in md) == unavailable
+        if unavailable:
+            assert "simulation/runs/run_001/outputs/result.frd" in summary["source"]["source_files"]
+
+    @pytest.mark.parametrize("linked", [None, "first", "missing"])
+    def test_field_summary_frd_link(self, tmp_path: Path, linked: str | None) -> None:
+        computed = {
+            "metrics_source": {"run_id": linked},
+            "load_cases": [{"id": "lc", "metrics": {"max_displacement": {"value": 2, "unit": "mm"}}}],
+        }
+        pkg = _build_package(tmp_path, {
+            "results/computed_metrics.json": json.dumps(computed).encode(),
+            "simulation/runs/first/outputs/result.frd": b"FRD",
+            "simulation/runs/last/outputs/result.frd": b"FRD",
+            "simulation/runs/missing/solver_run.json": b'{"state":"completed","solved":true}',
+        })
+        write_cae_result_summary_package(pkg, overwrite=True)
+        with zipfile.ZipFile(pkg) as zf:
+            md = zf.read("results/postprocessing_summary.md").decode()
+            summary = json.loads(zf.read("results/result_summary.json"))
+            disp = json.loads(zf.read(FIELD_SUMMARY_DISPLACEMENT_PATH))
+        expected = "simulation/runs/first/outputs/result.frd" if linked == "first" else None
+        assert disp["source"]["frd_path"] == expected
+        assert "Archived run FRDs" in md and "Review archived FRD" in md
+        assert "Standalone VTU" not in md and not summary["llm_summary"]["risks"]
+        if linked == "missing":
+            assert "`missing` (unconfirmed: source FRD unavailable" in md
+
+    @pytest.mark.parametrize(("source", "expected"), [
+        ({"run_id": "run_001"}, "`run_001`"),
+        ({}, "unknown (no run ID recorded)"),
+        ({"run_id": "run_003"}, "`run_003` (unconfirmed: no matching completed run)"),
+        ({"run_id": "run_001", "source_files": ["simulation/runs/run_002/outputs/result.frd"]},
+         "`run_001` (unconfirmed: conflicting source files)"),
+        ({"run_id": "/private/run"}, "unconfirmed (invalid run ID)"),
+    ])
+    def test_metrics_run_not_inferred_from_order(self, tmp_path: Path, source: dict, expected: str) -> None:
+        computed = {
+            "metrics_source": source,
+            "load_cases": [{"id": "lc", "metrics": {"max_displacement": {"value": 2, "unit": "mm"}}}],
+        }
+        run = b'{"state":"completed","solved":true}'
+        pkg = _build_package(tmp_path, {
+            "simulation/runs/run_001/solver_run.json": run,
+            "simulation/runs/run_002/solver_run.json": run,
+            "simulation/runs/run_001/outputs/result.frd": b"FRD",
+            "simulation/runs/run_002/outputs/result.frd": b"FRD",
+            "results/computed_metrics.json": json.dumps(computed).encode(),
+        })
+        md = generate_postprocessing_markdown(generate_cae_result_summary(pkg), generate_evidence_index(pkg))
+        assert f"**Metrics source run:** {expected}" in [line.rstrip() for line in md.splitlines()]
+        assert "2 completed runs. Run order does not establish a governing case." in md
+        assert "2 mm" in md
+        assert "/private" not in md
+
     def test_computed_metrics_source_warning_in_markdown(self, tmp_path: Path) -> None:
         computed = json.dumps({
+            "metrics_source": {"source_files": ["/private/result.frd"]},
             "load_cases": [
                 {
                     "id": "lc1",
@@ -737,6 +840,7 @@ class TestGeneratePostprocessingMarkdown:
         evidence = generate_evidence_index(pkg)
         md = generate_postprocessing_markdown(summary, evidence)
         assert "Source:" in md
+        assert "/private" not in md
         assert "Computed by:" in md
 
 
