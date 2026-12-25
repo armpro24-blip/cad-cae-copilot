@@ -2,7 +2,7 @@
 
 **Keep the [I-section fork](ribbed.step) for the specified static checks.** Under the same loads the worst vertical tip displacement fell 32.6%, from 0.134849 to 0.090922 mm. The new limit is 0.120 mm. Mass rose from 178.686 to 179.280 g, leaving 0.720 g below the cap.
 
-[Open the project with both revisions and eight solves](ribbed.aieng) · [Previous STEP](redistributed.step) · [Previous decision](LOAD_SPLIT.md)
+[Open the project with both revisions and eight solves](ribbed.aieng) · [Previous STEP](redistributed.step) · [Previous decision](LOAD_SPLIT.md) · [Can either finger carry the full load?](OFFSET.md)
 
 > Ask your agent: “Which revision meets the 180 g and 0.120 mm limits across both load splits? Check the loaded faces, force balance and mesh sensitivity using saved results. Show which run controls.”
 
