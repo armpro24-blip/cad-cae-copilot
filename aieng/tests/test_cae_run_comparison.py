@@ -604,6 +604,22 @@ def test_active_revision_is_separate_from_selected_runs(tmp_path, active, pendin
         assert any("requires revalidation" in w for w in result["warnings"])
 
 
+@pytest.mark.parametrize("invalid", [{}, {"reason": "geometry_changed"},
+                                     {"last_validated_geometry_revision": 0},
+                                     {"validated_by_run_id": "run_001"}])
+def test_setup_pending_on_same_geometry(tmp_path, invalid):
+    pkg = _package(tmp_path / "setup.aieng")
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": 1, "last_validated_geometry_revision": 1,
+            "requires_revalidation": True, "geometry_modified": False,
+            "reason": "setup_changed", **invalid,
+        }))
+    result = compare_runs(pkg)
+    assert result["active_geometry_revision"] == (None if invalid else 1)
+    assert result["requires_revalidation"] is (None if invalid else True)
+
+
 def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):
     result = compare_runs(_package(tmp_path / "old.aieng", baseline_revision=False))
     assert result["baseline"]["geometry_revision"] is None

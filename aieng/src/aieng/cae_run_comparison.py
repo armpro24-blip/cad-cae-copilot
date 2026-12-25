@@ -73,11 +73,17 @@ def _active_geometry(zf: zipfile.ZipFile) -> tuple[int | None, bool | None, str 
     pending = status.get("requires_revalidation")
     last = status.get("last_validated_geometry_revision")
     stale = status.get("stale_since_geometry_revision")
+    geometry_pending = pending
+    if status.get("reason") == "setup_changed":
+        if (pending is not True or status.get("geometry_modified") is not False
+                or status.get("validated_by_run_id") is not None):
+            return None, None, None
+        geometry_pending = False
     if (revision is None or type(pending) is not bool
-            or status.get("geometry_modified", pending) is not pending
+            or status.get("geometry_modified", pending) is not geometry_pending
             or (last is not None and (_revision(last) is None
-                                      or (last >= revision if pending else last != revision)))
-            or (stale is not None and (not pending or _revision(stale) != revision))):
+                                      or (last >= revision if geometry_pending else last != revision)))
+            or (stale is not None and (not geometry_pending or _revision(stale) != revision))):
         return None, None, None
     validator = status.get("validated_by_run_id")
     return revision, pending, validator if not pending and isinstance(validator, str) else None

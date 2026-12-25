@@ -1016,6 +1016,62 @@ def test_cae_setup_patch_replace_json_mutates_value(tmp_path: Path) -> None:
     assert updated["solver"] == "CalculiX"
 
 
+@pytest.mark.parametrize("case", ["changed", "noop", "cancelled", "rejected", "geometry_pending", "legacy"])
+def test_setup_patch_result_freshness(tmp_path: Path, case: str) -> None:
+    from aieng.revalidation_status import (
+        REVALIDATION_STATUS_PATH, record_geometry_edit_status, record_solver_validation_status,
+    )
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = save_project(settings, default_project("setup-freshness"))
+    pkg = project_dir(settings, project["id"]) / "modal.aieng"
+    project["aieng_file"] = pkg.name
+    save_project(settings, project)
+    original = record_solver_validation_status({"current_geometry_revision": 1}, run_id="run_003")
+    if case == "geometry_pending":
+        original = record_geometry_edit_status(original)
+    material = "simulation/cae_imports/parsed_materials.json"
+    metrics = "results/computed_metrics.json"
+    raw = "simulation/runs/run_003/outputs/modal.frd"
+    extra = {material: {"materials": [{"elastic": {"youngs_modulus": 210000}}]},
+             metrics: b'{"status":"ok"}', raw: b"old modes"}
+    if case != "legacy":
+        extra[REVALIDATION_STATUS_PATH] = original
+    _make_setup_package(pkg, extra)
+
+    patch = {"path": material, "action_type": "replace_json",
+             "pointer": "/materials/0/elastic/youngs_modulus", "value": 70000}
+    patches = [patch]
+    if case == "noop":
+        patch["value"] = 210000
+    if case in ("cancelled", "rejected"):
+        patches.append(dict(patch, before=1 if case == "rejected" else 70000, value=210000))
+    response = client.post("/api/runtime/runs", json={
+        "message": "apply cae setup patch", "project_id": project["id"],
+        "tool_input": {"project_id": project["id"], "patches": patches,
+                       "refresh_preprocessing_summary": False},
+    })
+    result = response.json()["tool_results"][0]["output"]
+    assert result["status"] == ("error" if case == "rejected" else "ok")
+    with zipfile.ZipFile(pkg) as zf:
+        assert zf.read(metrics) == extra[metrics]
+        assert zf.read(raw) == extra[raw]
+        modulus = json.loads(zf.read(material))["materials"][0]["elastic"]["youngs_modulus"]
+        assert modulus == (210000 if case in ("noop", "cancelled", "rejected") else 70000)
+        status = json.loads(zf.read(REVALIDATION_STATUS_PATH))
+    if case in ("changed", "legacy"):
+        assert status["requires_revalidation"] is True
+        assert status["reason"] == "setup_changed"
+        assert status["affected_artifacts"] == [material]
+        assert status["validated_by_run_id"] is None
+        assert status["geometry_modified"] is False
+        assert status["current_geometry_revision"] == (0 if case == "legacy" else 1)
+        assert status["last_validated_geometry_revision"] == (None if case == "legacy" else 1)
+    else:
+        assert status == original
+
+
 def test_cae_setup_patch_preserves_unrelated_entries(tmp_path: Path) -> None:
     """cae.apply_setup_patch leaves unrelated package entries intact."""
     from app.main import create_app, default_project, project_dir, save_project
