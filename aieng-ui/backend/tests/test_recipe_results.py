@@ -56,6 +56,31 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
 
     monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: {"ready": True})
     monkeypatch.setattr(simulation_runner, "solve_package_static", archived)
+    log = base / "recipe_runs.jsonl"
+
+    def inspect_run(action, expected):
+        before = log.read_bytes()
+        with monkeypatch.context() as guard:
+            guard.setattr(simulation_runner, "check_simulation_tools", lambda: pytest.fail("unexpected probe"))
+            guard.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
+            view = runtime.invoke_tool("cae.preview_recipe", dict(project_id=pid, solver_budget=0))
+        assert view["status"] == "inspection_only" and view["solver_calls"] == 0
+        assert "token" not in json.dumps(view) and "passed" not in view
+        assert log.read_bytes() == before
+        previous = view[f"previous_{action}"]
+        assert previous["status"] == "historical_unverified"
+        check = previous["field_check"]
+        assert check["status"] == expected
+        if expected == "matched":
+            assert previous["checks"] == result["checks"] and previous["passed"] == result["passed"]
+            assert previous["run_id"] == evidence["run_id"]
+            assert previous["equilibrium"]["nodal_balance"] == evidence["nodal_balance"]
+            assert "consistency only" in check["message"] and "convergence" in check["message"]
+        else:
+            assert previous.keys() <= {"status", "field_check", "run_id"}
+            assert check.keys() == {"status", "message"} and "withheld" in check["message"]
+        return previous
+
     request = dict(project_id=pid, solver_budget=1)
     for plate in ("A", "B"):
         package.write_bytes((PLATES / f"{plate}.aieng").read_bytes())
@@ -72,12 +97,15 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         assert "peak_nodes" not in evidence
         assert evidence["loads"]["load_001"]["sampled_max"] == pytest.approx(0.157178 if plate == "A" else 0.199234)
         if plate == "A":
+            pending = inspect_run("trial", "matched")
             save = dict(project_id=pid, action="save", solver_budget=0, token=result["tested_token"])
             assert runtime.invoke_tool("cae.run_recipe", save)["status"] == "saved"
             del request["draft"]
+            assert inspect_run("trial", "matched") == pending
+            ready = runtime.invoke_tool("cae.preview_recipe", request)
+            assert "field_check" not in ready["previous_trial"] and ready["token"]
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
-    log = base / "recipe_runs.jsonl"
     original = log.read_bytes()
     rows = list(map(json.loads, original.splitlines()))
     current = rows[-1]["evidence"]
@@ -108,6 +136,10 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         return pair
 
     pair = compare("matched", "matched")
+    checked = inspect_run("replay", "matched")
+    assert checked["field_check"]["peak_nodes"] == pair["current"]["field_check"]["peak_nodes"]
+    for key in ("sampled_peaks", "equilibrium"):
+        assert checked[key] == pair["current"][key]
     page = pair["decision_markdown"]
     if synthetic:
         peaks = pair["baseline"]["field_check"]["peak_nodes"]
@@ -134,8 +166,15 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
     current["nodal_balance"]["moment_tolerance_n_mm"] += 1
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
     compare("not_retained", "mismatch")
+    inspect_run("replay", "mismatch")
+    rows = list(map(json.loads, original.splitlines()))
+    rows[-1]["evidence"]["run_id"] = "../unsafe"
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert "run_id" not in inspect_run("replay", "mismatch")
     log.write_bytes(original)
     frd.write_bytes(b"9999")
     compare("matched", "mismatch", "aieng_run.frd differs")
+    inspect_run("replay", "mismatch")
     frd.unlink()
     compare("matched", "mismatch", "complete aieng_run.frd")
+    inspect_run("replay", "mismatch")
