@@ -1,6 +1,6 @@
 """Computed Metrics import and target mapping for AIENG Workbench.
 
-Provides explicit user-driven import of postprocessed scalar metrics into the
+Provides explicit user-driven import of postprocessed metrics into the
 `.aieng` package.  Preview/GET are read-only.  PUT mutates only
 ``results/computed_metrics.json`` and does not run solvers, edit CAD, generate
 meshes, refresh claims, or certify engineering safety.
@@ -30,6 +30,7 @@ from .project_io import write_artifact_to_package
 _COMPUTED_METRICS_PATH = "results/computed_metrics.json"
 _MAX_METRICS = 500
 _MAX_STRING_LEN = 500
+_SPECTRUM_METRICS = {"natural_frequencies_hz", "buckling_factors"}
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.:\-]+$")
 
 
@@ -37,16 +38,24 @@ def _error(code: str, message: str, *, row: int | None = None, field: str | None
     return {"code": code, "message": message, "row": row, "field": field}
 
 
-def _metric_value(value: Any, *, unit: Any = None, source: Any = None, field: str = "value", row: int | None = None) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+def _metric_value(value: Any, *, metric: str | None = None, unit: Any = None, source: Any = None, field: str = "value", row: int | None = None) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     errors: list[dict[str, Any]] = []
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return None, [_error("invalid_value", "Metric value must be numeric.", row=row, field=field)]
-    if not math.isfinite(numeric):
-        return None, [_error("invalid_value", "Metric value must be finite; NaN and Infinity are not allowed.", row=row, field=field)]
+    if metric in _SPECTRUM_METRICS and isinstance(value, list):
+        try:
+            valid = value and all(type(v) in (int, float) and math.isfinite(v) for v in value)
+        except OverflowError:
+            valid = False
+        if not valid:
+            return None, [_error("invalid_value", "Spectrum must be a non-empty list of finite numbers.", row=row, field=field)]
+    else:
+        try:
+            value = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None, [_error("invalid_value", "Metric value must be numeric.", row=row, field=field)]
+        if not math.isfinite(value):
+            return None, [_error("invalid_value", "Metric value must be finite; NaN and Infinity are not allowed.", row=row, field=field)]
 
-    item: dict[str, Any] = {"value": numeric}
+    item: dict[str, Any] = {"value": value}
     if unit not in (None, ""):
         if not isinstance(unit, str) or len(unit) > _MAX_STRING_LEN:
             errors.append(_error("invalid_unit", f"Unit must be a string up to {_MAX_STRING_LEN} characters.", row=row, field="unit"))
@@ -80,7 +89,7 @@ def _normalize_metric_mapping(raw: Any, *, row: int | None = None, metric_field:
             errors.append(_error("invalid_metric", "Metric name must be non-empty and contain only letters, numbers, underscore, hyphen, dot, or colon.", row=row, field=metric_field))
             continue
         if isinstance(value, dict):
-            item, item_errors = _metric_value(value.get("value"), unit=value.get("unit"), source=value.get("source"), field=f"{metric}.value", row=row)
+            item, item_errors = _metric_value(value.get("value"), metric=metric, unit=value.get("unit"), source=value.get("source"), field=f"{metric}.value", row=row)
         else:
             item, item_errors = _metric_value(value, field=metric, row=row)
         errors.extend(item_errors)
@@ -272,10 +281,17 @@ def _read_design_targets(
     return []
 
 
+def _scalar_metric_names(metrics: dict[str, Any]) -> set[str]:
+    return {
+        name for name, item in metrics.items()
+        if not isinstance(item.get("value") if isinstance(item, dict) else item, list)
+    }
+
+
 def build_target_mapping(doc: dict[str, Any] | None, design_targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not isinstance(doc, dict):
         doc = {}
-    global_metrics = set((doc.get("global_metrics") or {}).keys())
+    global_metrics = _scalar_metric_names(doc.get("global_metrics") or {})
     metric_load_cases: dict[str, set[str]] = {}
     for lc in doc.get("load_cases") or []:
         if not isinstance(lc, dict):
@@ -283,7 +299,7 @@ def build_target_mapping(doc: dict[str, Any] | None, design_targets: list[dict[s
         load_case_id = lc.get("load_case_id") or lc.get("id")
         if not isinstance(load_case_id, str):
             continue
-        for metric in (lc.get("metrics") or {}).keys():
+        for metric in _scalar_metric_names(lc.get("metrics") or {}):
             metric_load_cases.setdefault(str(metric), set()).add(load_case_id)
 
     mapping: list[dict[str, Any]] = []

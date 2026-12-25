@@ -8,9 +8,11 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from app.computed_metrics import normalize_computed_metrics_document
 from app.main import Settings, create_app, default_project, project_dir, save_project
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
@@ -94,6 +96,52 @@ def test_get_computed_metrics_returns_existing_metrics(tmp_path: Path) -> None:
     assert body["metrics_count"] == 3
     assert body["load_case_count"] == 1
     assert body["document"]["load_cases"][0]["metrics"]["max_displacement"]["value"] == 0.82
+
+
+@pytest.mark.parametrize(("metric", "values", "unit", "scalar"), [
+    ("natural_frequencies_hz", [1645.956845, 3320.975644, 6252.796472], "Hz", "first_natural_frequency_hz"),
+    ("buckling_factors", [-1, 2.5], "dimensionless", "lowest_buckling_factor"),
+])
+def test_solver_spectra_are_preserved_but_only_scalars_map_to_targets(
+    tmp_path: Path, metric: str, values: list[float], unit: str, scalar: str,
+) -> None:
+    metrics = {metric: {"value": values, "unit": unit}, scalar: {"value": values[0], "unit": unit}}
+    doc = {"load_cases": [{"id": "lc1", "metrics": metrics}]}
+    targets = [{"target_id": name, "metric": name, "operator": ">=", "value": 1} for name in metrics]
+    client, project_id, _ = _client_project(tmp_path, computed_metrics=doc, design_targets=targets)
+    body = client.get(f"/api/projects/{project_id}/computed-metrics").json()
+    assert body["ok"], body["errors"]
+    assert body["document"]["load_cases"][0]["metrics"] == metrics
+    assert [m["status"] for m in body["target_mapping"]] == ["missing_metric", "mapped"]
+
+
+@pytest.mark.parametrize(("metric", "values"), [
+    ("natural_frequencies_hz", []),
+    ("natural_frequencies_hz", [1, "2"]),
+    ("natural_frequencies_hz", [True]),
+    ("natural_frequencies_hz", [[1]]),
+    ("natural_frequencies_hz", [float("nan")]),
+    ("buckling_factors", [1, float("inf")]),
+    ("buckling_factors", [10**400]),
+    ("buckling_factors", [None]),
+    ("first_natural_frequency_hz", [1]),
+    ("mass", [1]),
+])
+def test_invalid_metric_lists(metric: str, values: list[Any]) -> None:
+    payload = {"load_cases": [{"id": "lc1", "metrics": {metric: {"value": values}}}]}
+    doc, errors, _ = normalize_computed_metrics_document(payload)
+    assert doc is None
+    assert errors[0]["code"] == "invalid_value"
+    assert errors[0]["field"] == f"{metric}.value"
+
+
+def test_preview_global_spectrum_does_not_map_to_scalar_target(tmp_path: Path) -> None:
+    target = {"target_id": "buckling", "metric": "buckling_factors", "operator": ">=", "value": 1}
+    client, project_id, _ = _client_project(tmp_path, design_targets=[target])
+    document = {"global_metrics": {"buckling_factors": {"value": [2]}}}
+    body = client.post(f"/api/projects/{project_id}/computed-metrics/preview", json={"document": document}).json()
+    assert body["ok"]
+    assert body["target_mapping"][0]["status"] == "missing_metric"
 
 
 def test_preview_json_full_document_succeeds_and_maps_target(tmp_path: Path) -> None:

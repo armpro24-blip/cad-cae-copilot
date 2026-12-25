@@ -317,7 +317,7 @@ def _geometry_link(
 
     if (deck.keys() >= {"geometry_link", "run_id", "solver_input"}
             and solver.keys() >= {"artifact_sha256", "run_id", "input_files", "output_files"}
-            and run["analysis_type"] == "static" and run["solver_executed"] is True):
+            and run["analysis_type"] in ("static", "modal") and run["solver_executed"] is True):
         if result["matching_step_members"]:
             result["status"] = "matched"
         elif run["geometry_relation"] == "older" and snapshot_step is not None:

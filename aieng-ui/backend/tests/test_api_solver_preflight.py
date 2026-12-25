@@ -1623,8 +1623,10 @@ def test_run_solver_skips_auto_import_when_disabled(tmp_path: Path) -> None:
     assert "auto_import" not in result
 
 
-def test_run_solver_writes_frd_to_outputs(tmp_path: Path) -> None:
+@pytest.mark.parametrize("analysis", ["static", "modal"])
+def test_run_solver_writes_frd_to_outputs(tmp_path: Path, analysis: str) -> None:
     """cae.run_solver writes result.frd into simulation/runs/<run_id>/outputs/."""
+    from hashlib import sha256
     from unittest.mock import patch, MagicMock
     from app.main import create_app, default_project, project_dir, save_project
     from starlette.testclient import TestClient
@@ -1636,7 +1638,11 @@ def test_run_solver_writes_frd_to_outputs(tmp_path: Path) -> None:
     project = save_project(settings, default_project("solver-frd"))
     project_id = project["id"]
     pkg_path = project_dir(settings, project_id) / "solver.aieng"
-    _make_preflight_package(pkg_path, input_deck=True)
+    _make_preflight_package(pkg_path)
+    prefix = "simulation/runs/run_001/"
+    procedure = "*STATIC" if analysis == "static" else "*FREQUENCY\n3"
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr(prefix + "solver_input.inp", f"*STEP\n{procedure}\n*END STEP\n")
     project["aieng_file"] = "solver.aieng"
     save_project(settings, project)
 
@@ -1644,6 +1650,8 @@ def test_run_solver_writes_frd_to_outputs(tmp_path: Path) -> None:
         cwd = Path(kwargs.get("cwd", "."))
         frd_path = cwd / "solver_input.frd"
         frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
+        if analysis == "modal":
+            (cwd / "solver_input.dat").write_bytes(b"modal results")
         return MagicMock(returncode=0, stdout="", stderr="")
 
     with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
@@ -1658,7 +1666,14 @@ def test_run_solver_writes_frd_to_outputs(tmp_path: Path) -> None:
     result = data["tool_results"][0]["output"]
     assert result["ok"] is True
     with zipfile.ZipFile(pkg_path, "r") as zf:
-        assert "simulation/runs/run_001/outputs/result.frd" in zf.namelist()
+        record = json.loads(zf.read(prefix + "solver_run.json"))
+        assert record["analysis_type"] == analysis
+        paths = ["solver_input.inp", "outputs/result.frd"]
+        if analysis == "modal":
+            paths.append("outputs/result.dat")
+        assert record["artifact_sha256"] == {
+            path: sha256(zf.read(prefix + path)).hexdigest() for path in paths
+        }
 
 
 def test_run_solver_extracts_results_when_requested(tmp_path: Path) -> None:
