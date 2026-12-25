@@ -206,7 +206,7 @@ def _governing(faces, status):
     return dict(governing=max(faces, key=lambda face: face[key], default=None), governing_metric=key)
 
 
-def _predict(rows, basis, force, component, limit):
+def _predict(rows, basis, force, component, limit, min_share_fraction):
     for row in rows:
         _require(len(row["faces"]) == 2, f"{row['run_id']}: " + (
             row["reason"] if not row["faces"] else "Expected exactly two loaded faces"))
@@ -227,11 +227,21 @@ def _predict(rows, basis, force, component, limit):
     # FRD values have only six significant digits; reject large amplification.
     condition = float(np.linalg.cond(matrix))
     _require(condition <= 1e3, "Dependent or ill-conditioned load splits")
-    weights = np.linalg.inv(matrix) * total
+    inverse = np.linalg.inv(matrix)
+    weights = inverse * total
     _require(np.isfinite(weights).all() and (weights != 0).all(), "Unrepresentable load scaling")
+    if min_share_fraction is not _OMITTED:
+        low = min_share_fraction
+        fractions = [[1 - low, low], [low, 1 - low]]
+        targets = np.array(fractions) * total
+        _require(not low or (targets != 0).all(), "Unrepresentable endpoint force")
+        # A target matching an archived split can legitimately use just one run.
+        weights = targets @ inverse
+        _require(np.isfinite(weights).all() and weights.any(axis=1).all(),
+                 "Unrepresentable endpoint coefficients")
     index = ("Ux", "Uy", "Uz").index(component)
     endpoints = []
-    for loaded, pair in zip(faces, weights):
+    for i, (loaded, pair) in enumerate(zip(faces, weights)):
         a, b = map(float, pair)
         predicted = []
         for face in faces:
@@ -245,14 +255,17 @@ def _predict(rows, basis, force, component, limit):
         endpoints.append(dict(**verdict, loaded_nset=loaded["nset"], faces=predicted,
                               coefficients={rows[0]["run_id"]: a, rows[1]["run_id"]: b},
                               **_governing(predicted, verdict["status"])))
+        if min_share_fraction is not _OMITTED:
+            endpoints[-1]["fractions_by_nset"] = dict(zip((f["nset"] for f in faces), fractions[i]))
     verdict = _verdict(endpoints, "Predicted endpoint nodal displacement exceeds limit")
     return dict(**verdict, endpoints=endpoints, mesh_sha256=digest, basis_condition_number=condition,
                 **_governing([f for e in endpoints for f in e["faces"]], verdict["status"]))
 
 
 def review_load_envelope(package_path: str | Path, *, component: str, limit_mm: float,
-                         run_ids: list[str] | None = None, redistribute_force_n=_OMITTED) -> dict:
-    """Check archived loaded faces, or predict all splits of a signed global force from two runs."""
+                         run_ids: list[str] | None = None, redistribute_force_n=_OMITTED,
+                         min_share_fraction=_OMITTED) -> dict:
+    """Check archived faces or predict redistribution, optionally bounding each face's share below."""
     _require(isinstance(package_path, (str, Path)) and package_path, "Expected package path")
     _require(isinstance(component, str) and component in ("Ux", "Uy", "Uz"), "Expected component Ux, Uy or Uz")
     _require(type(limit_mm) in (float, int) and 0 < limit_mm < math.inf,
@@ -262,6 +275,10 @@ def review_load_envelope(package_path: str | Path, *, component: str, limit_mm: 
                  and all(isinstance(r, str) and _ID.fullmatch(r) for r in run_ids)
                  and len(run_ids) == len(set(run_ids)), "Expected a nonempty unique list of run_### IDs")
     redistribute = redistribute_force_n is not _OMITTED
+    if min_share_fraction is not _OMITTED:
+        _require(redistribute, "min_share_fraction requires redistribute_force_n")
+        _require(type(min_share_fraction) in (float, int) and 0 <= min_share_fraction <= .5,
+                 "Expected finite min_share_fraction in [0, 0.5]")
     if redistribute:
         force = redistribute_force_n
         _require(isinstance(force, list) and len(force) == 3
@@ -300,17 +317,22 @@ def review_load_envelope(package_path: str | Path, *, component: str, limit_mm: 
                 for r in sorted(run_ids or archived)]
     if redistribute:
         try:
-            result = _predict(rows, basis, force, component, limit_mm)
+            result = _predict(rows, basis, force, component, limit_mm, min_share_fraction)
         except (*_ERRORS, np.linalg.LinAlgError) as exc:
             result = dict(status=_UNKNOWN, reason=str(exc) or "Unsupported load basis",
                           endpoints=[], governing=None)
+        splits = ("every nonnegative split. Each signed displacement is a convex "
+                  "combination of the two single-face endpoints.")
+        if min_share_fraction is not _OMITTED:
+            result["min_share_fraction"] = min_share_fraction
+            splits = (f"every split giving each face at least {min_share_fraction} of the total force. "
+                      "Each signed displacement is a convex combination of the endpoint values.")
         return dict(**result, component=component, limit_mm=limit_mm, runs=rows,
                     basis_run_ids=sorted(run_ids), redistribute_force_n=force,
                     warnings=[w for row in rows for w in row.get("warnings", [])],
                     excluded_run_ids=sorted(archived.difference(run_ids)),
                     scope="Linear predictions, not solves: absolute global component on both FE faces "
-                          "for every nonnegative split. Each signed displacement is a convex "
-                          "combination of the two single-face endpoints.",
+                          "for " + splits,
                     limitations=["Fixed uniform load shapes, linear elasticity and unchanged zero restraints.",
                                  "Archived precision and superposition roundoff; no convergence or safety claim."])
     verdict = _verdict(rows)

@@ -17,6 +17,17 @@ In the two original load cases the −Y finger governed at 70 N. Allowing either
 
 The 100 N requirement fails because it permits these extremes. A specified split could still pass.
 
+## What would change the 100 N decision?
+
+If the fixture guarantees at least 10 N on **each** finger, the original I-section passes the displacement check. A 5 N minimum still permits failure. Retain the unrestricted rejection until the fixture guarantee is established.
+
+| Minimum per finger | Permitted +Y load | Worst peak, 4 mm mesh | Worst peak, 3 mm mesh | Decision |
+| --- | --- | ---: | ---: | --- |
+| 5 N | 5 to 95 N | 0.124285 mm | 0.124772 mm | Fail |
+| 10 N | 10 to 90 N | 0.118376 mm | 0.118846 mm | Conditional pass |
+
+For each row, the −Y load is the remainder of 100 N. The highest +Y load governs. At the opposite 10 / 90 N split, the fine-mesh peak is 0.115210 mm. The same weighted-average argument applies between the two allowed endpoints. The 10 N minimum leaves about 1.15 micrometres of modelled margin.
+
 ## Replay in the workbench
 
 Open the linked project. Ask: “Can either finger carry the entire 90 N while both tip faces stay within 0.120 mm vertically? Check every split on each saved mesh, then repeat for 100 N without solving.”
@@ -28,6 +39,8 @@ For a direct check, call `cae_compare_runs` with the project ID and this `load_e
 ```
 
 Repeat with runs 005 and 006 for the coarse mesh. Change −90 to −100 for the higher load. Read the top-level decision and the two predicted endpoints. The archived runs describe the original loads. If the two fields cannot be combined, review the reason before selecting another pair.
+
+For the bounded 100 N check, add `"min_share_fraction": 0.10` inside `load_envelope` for a guaranteed 10% minimum per finger, or use `0.05` for 5%. Omit this field when the minimum is unknown.
 
 ## Replay from the saved fields
 
