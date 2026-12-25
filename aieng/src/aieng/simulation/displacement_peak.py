@@ -15,8 +15,10 @@ from .frd_result_extractor import _detect_frd_layout, _parse_frd_text, _read_frd
 
 def _member(archive: ZipFile, name: str) -> bytes:
     matches = [m for m in archive.infolist() if m.filename.casefold() == name.casefold()]
+    if not matches:
+        raise ValueError(f"Missing archive member: {name}")
     if len(matches) != 1 or matches[0].orig_filename != name:
-        raise ValueError(f"Missing or ambiguous archive member: {name}")
+        raise ValueError(f"Ambiguous archive member: {name}")
     if matches[0].file_size > 512 * 1024**2:
         raise ValueError(f"Archive member exceeds 512 MiB: {name}")
     return archive.read(matches[0])

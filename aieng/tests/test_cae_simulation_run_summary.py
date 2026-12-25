@@ -25,6 +25,30 @@ def _build_package(tmp_path: Path, members: dict[str, bytes]) -> Path:
     return pkg
 
 
+def test_archived_solver_warnings(tmp_path: Path) -> None:
+    prefix = "simulation/runs/run_001/"
+    pkg = _build_package(tmp_path, {
+        prefix + "solver_run.json": json.dumps({
+            "solver": "CalculiX", "run_id": "run_001", "state": "completed",
+            "warnings": ["existing", "*WARNING already recorded"], "log_file": "elsewhere.txt",
+        }).encode(),
+        prefix + "solver_log.txt": (
+            b"*WARNING already recorded\n *WARNING reading *STEP:\r\r\n\r\r\n          NAME=STATIC\n"
+            b"\n\n          unrelated output\n *WARNING already recorded\n"
+        ),
+        "elsewhere.txt": b"*WARNING unrelated",
+        "simulation/runs/run_002/solver_run.json": b'{"solver":"CalculiX","run_id":"run_002"}',
+        "simulation/runs/run_002/solver_log.txt": b"x" * 1_000_000 + b"\n*WARNING too far",
+    })
+    result = generate_simulation_run_summary(pkg)
+    expected = ["existing", "*WARNING already recorded", "*WARNING reading *STEP: NAME=STATIC"]
+    assert result["runs"][0]["warnings"] == expected
+    partial = "Partial warning scan: inspect the full solver_log.txt."
+    assert result["runs"][1]["warnings"] == [partial]
+    assert result["status"]["warnings"] == [f"run_001: {message}" for message in expected] + [f"run_002: {partial}"]
+    assert result["status"]["has_completed_run"] and not result["status"]["has_failed_run"]
+
+
 class TestGenerateSimulationRunSummary:
     @pytest.mark.parametrize("folder", ["B", "A/sub"])
     def test_reject_misplaced_record(self, tmp_path: Path, folder: str) -> None:
