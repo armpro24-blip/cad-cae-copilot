@@ -27,6 +27,7 @@ writes nothing.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -37,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from .revalidation_status import REVALIDATION_STATUS_PATH
+from .simulation import GEOMETRY_STEP_MEMBERS
 from .simulation.frd_result_extractor import extract_computed_metrics
 
 __all__ = [
@@ -171,6 +173,100 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
                     # entry, stale ones included.
                     record["bindings_applied_only"] = isinstance(data.get("setup_nsets"), dict)
     return [runs[key] for key in sorted(runs, key=_sort_key)]
+
+
+def _sha256(zf: zipfile.ZipFile, member: str) -> str:
+    digest = hashlib.sha256()
+    with zf.open(member) as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _geometry_link(zf: zipfile.ZipFile, run: dict[str, Any]) -> dict[str, Any]:
+    """Check archive consistency. The intermediate mesh digest is recorded only."""
+    run_id = run["run_id"]
+    prefix = f"{RUNS_PREFIX}{run_id}/"
+    names = zf.namelist()
+    steps = [name for name in GEOMETRY_STEP_MEMBERS if name in names]
+    result: dict[str, Any] = {
+        "status": "unverified",
+        "matching_step_members": [],
+        "current_step_member": steps[0] if steps and names.count(steps[0]) == 1 else None,
+        "matches_current_step": None,
+    }
+
+    def mismatch(reason: str) -> dict[str, Any]:
+        return {**result, "status": "mismatch", "reason": reason}
+
+    for member in (prefix + "deck_provenance.json", prefix + "solver_run.json"):
+        if names.count(member) > 1:
+            return mismatch(f"Duplicate member: {member}")
+    deck = _read_json(zf, prefix + "deck_provenance.json")
+    solver = _read_json(zf, prefix + "solver_run.json")
+    deck = deck if isinstance(deck, dict) else {}
+    solver = solver if isinstance(solver, dict) else {}
+    if "geometry_link" not in deck and "artifact_sha256" not in solver:
+        return result
+
+    inp, frd, dat = "solver_input.inp", "outputs/result.frd", "outputs/result.dat"
+    outputs = [prefix + frd]
+    if prefix + dat in names:
+        outputs.append(prefix + dat)
+    for member in [prefix + inp, *outputs, *steps]:
+        if names.count(member) > 1:
+            return mismatch(f"Duplicate member: {member}")
+    archived = [name for name in names if name.startswith(prefix + "outputs/")
+                and name.lower().endswith((".frd", ".dat"))]
+    if sorted(archived) != sorted(outputs) or run["frd_member"] != prefix + frd:
+        return mismatch("Unexpected FRD or DAT path")
+
+    if deck.get("run_id", run_id) != run_id or deck.get("solver_input", prefix + inp) != prefix + inp:
+        return mismatch("Deck run_id or solver_input path")
+    files = solver.get("output_files", outputs)
+    if (solver.get("run_id", run_id) != run_id or solver.get("input_files", [prefix + inp]) != [prefix + inp]
+            or not isinstance(files, list) or not all(isinstance(f, str) for f in files)
+            or sorted(files) != sorted(outputs)):
+        return mismatch("Solver run_id or input/output paths")
+    if prefix + inp not in names:
+        return mismatch("Missing solver_input.inp")
+    input_hash = _sha256(zf, prefix + inp)
+    if "geometry_link" in deck:
+        link = deck["geometry_link"]
+        for key in ("step_sha256", "mesh_sha256", "solver_input_sha256"):
+            value = link.get(key) if isinstance(link, dict) else None
+            if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value):
+                return mismatch(f"Invalid {key}")
+            result[key] = value
+        if input_hash != result["solver_input_sha256"]:
+            return mismatch("Deck solver_input.inp hash")
+        if steps:
+            matches = [name for name in steps if _sha256(zf, name) == result["step_sha256"]]
+            result["matching_step_members"] = matches
+            result["matches_current_step"] = steps[0] in matches
+            if run["geometry_relation"] == "same_revision" and steps[0] not in matches:
+                return mismatch("Active STEP differs from the recorded mesh input")
+            if not matches:
+                if run["geometry_relation"] != "older":
+                    return mismatch("No packaged STEP matches the recorded STEP hash")
+                result["reason"] = "Historical STEP unavailable. Only archived results can be compared."
+
+    if "artifact_sha256" in solver:
+        hashes = solver["artifact_sha256"]
+        expected = [inp, frd] + ([dat] if prefix + dat in names else [])
+        if not isinstance(hashes, dict) or set(hashes) != set(expected):
+            return mismatch("Solver artifact hash paths")
+        for path in expected:
+            actual = input_hash if path == inp else _sha256(zf, prefix + path)
+            if actual != hashes[path]:
+                return mismatch(f"Solver {path} hash")
+        result["artifact_sha256"] = hashes
+
+    if (result["matching_step_members"] and deck.keys() >= {"geometry_link", "run_id", "solver_input"}
+            and solver.keys() >= {"artifact_sha256", "run_id", "input_files", "output_files"}
+            and run["analysis_type"] == "static" and run["solver_executed"] is True):
+        result["status"] = "matched"
+    return result
 
 
 def _stage_frd(zf: zipfile.ZipFile, member: str, into: Path) -> Path:
@@ -536,6 +632,24 @@ def compare_runs(
                     warnings.append(f"{run['run_id']}: revision {revision} predates active revision {active}.")
                 else:
                     run["geometry_relation"] = "same_revision"
+                link = run["geometry_link"] = _geometry_link(zf, run)
+                if link["status"] == "unverified" and "reason" in link:
+                    warnings.append(f"{run['run_id']}: {link['reason']}")
+            failures = [
+                f"{run['run_id']}: geometry link mismatch: {run['geometry_link']['reason']}."
+                for run in (baseline, current) if run["geometry_link"]["status"] == "mismatch"
+            ]
+            if failures:
+                return {
+                    "status": "error",
+                    "code": "geometry_link_mismatch",
+                    "message": " ".join(failures),
+                    "baseline": _side(baseline, explicit=bool(baseline_run)),
+                    "current": _side(current, explicit=bool(current_run)),
+                    "comparison": [],
+                    "warnings": failures + warnings,
+                }
+            for role, run in (("baseline", baseline), ("current", current)):
                 staged = _stage_frd(zf, run["frd_member"], tmpdir)
                 metrics = extract_computed_metrics(
                     staged,
@@ -638,7 +752,11 @@ def compare_runs(
         )
     else:
         geometry_changed = before_rev != after_rev
-        if not geometry_changed:
+        if (not geometry_changed and baseline["geometry_link"]["status"] == "matched"
+                and current["geometry_link"]["status"] == "matched"
+                and baseline["geometry_link"]["step_sha256"] != current["geometry_link"]["step_sha256"]):
+            warnings.append(f"Both decks record revision {before_rev} but their STEP bytes differ.")
+        elif not geometry_changed:
             warnings.append(
                 f"Both decks were built for geometry revision {before_rev}: this "
                 "compares two solves of the SAME geometry. Differences may reflect "
@@ -669,6 +787,7 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
         "selected": "explicit" if explicit else "default",
         "geometry_revision": run["geometry_revision"],
         "geometry_relation": run["geometry_relation"],
+        "geometry_link": run["geometry_link"],
         **({"recorded_target_element_size_mm": run["recorded_target_element_size_mm"]}
            if "recorded_target_element_size_mm" in run else {}),
         **({"force_balance": run["force_balance"]} if "force_balance" in run else {}),

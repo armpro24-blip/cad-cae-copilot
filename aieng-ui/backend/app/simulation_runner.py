@@ -26,6 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from aieng.simulation.cae_mapping_writer import mapping_target_id
+from aieng.simulation import GEOMETRY_STEP_MEMBERS
+from aieng.simulation.deck_generator import (
+    SYNTH_MARKER_PATH as _SYNTH_MARKER_PATH,
+    source_deck_input_hash,
+)
 
 import yaml
 
@@ -126,13 +131,6 @@ def _read_mesh_inp_member(package_path: Path) -> tuple[bytes | None, str | None]
         if raw:
             return raw, member
     return None, None
-
-
-# Where a package keeps the geometry to mesh: the CAD path writes generated.step;
-# a STEP import (aieng.convert) writes normalized.step, which its topology map
-# was extracted from, beside the untouched source.step.
-GEOMETRY_STEP_MEMBERS = ("geometry/generated.step", "geometry/model.step", "geometry/part.step",
-                         "geometry/normalized.step", "geometry/source.step")
 
 
 def _extract_step(package_path: Path, work_dir: Path) -> Path | None:
@@ -1395,6 +1393,7 @@ def generate_mesh_for_package(
         jacobian: dict[str, Any] = {}
         diagnosis: dict[str, Any] = {}
         try:
+            step_sha256 = hashlib.sha256(step_path.read_bytes()).hexdigest()
             mesh_inp = _mesh_with_gmsh(
                 step_path, work, size, element_order=order, quality_out=jacobian,
                 mesh_diagnosis=diagnosis,
@@ -1478,6 +1477,8 @@ def generate_mesh_for_package(
         # fixed, reached one layer down.
         "geometry_revision": _package_geometry_revision(package_path),
         "generator": "gmsh",
+        "step_sha256": step_sha256,
+        "mesh_sha256": hashlib.sha256(mesh_bytes).hexdigest(),
         "element_type": element_type,
         "element_order": order,
         "node_count": node_count,
@@ -1724,12 +1725,6 @@ _PARSED_BCS_PATH = "simulation/cae_imports/parsed_boundary_conditions.json"
 _CAE_MAPPING_PATH = "simulation/cae_mapping.json"
 _TOPOLOGY_PATH = "geometry/topology_map.json"
 _LOAD_CASES_PREFIX = "simulation/load_cases/"
-_SYNTH_MARKER_PATH = "simulation/cae_imports/.source_deck_synth.json"
-#: Bump when face -> node binding changes, so synthesized decks are rebuilt.
-#: v2: exact mesh-surface binding (`_FaceNodeResolver`) replaced the band.
-#: v3: internal-only / area-ambiguous matches are refused, not banded.
-#: v4: planar area includes curved quadratic edges.
-_NSET_BINDER_VERSION = "nset-binder:v4"
 
 
 def _topology_face_ids(topology: dict[str, Any]) -> set[str]:
@@ -2425,32 +2420,6 @@ def _reshare_area_loads(
     return report
 
 
-def _source_deck_input_hash(package_path: Path) -> str:
-    """Hash the inputs that determine the synthesized source deck's NSETs/section.
-
-    The binding LOGIC is an input too. A deck synthesized by an older binder
-    would otherwise be served as up to date for unchanged setup files — the
-    `stale-artifact` pattern — so the binder version is hashed alongside them.
-    """
-    h = hashlib.sha256()
-    h.update(_NSET_BINDER_VERSION.encode())
-    for member in (
-        "simulation/mesh/mesh.inp",
-        "simulation/mesh.inp",
-        _CAE_MAPPING_PATH,
-        _PARSED_MATERIALS_PATH,
-        _PARSED_BCS_PATH,
-        _PARSED_LOADS_PATH,
-        "simulation/setup.yaml",
-        _TOPOLOGY_PATH,
-    ):
-        data = _read_member(package_path, member)
-        if data:
-            h.update(member.encode())
-            h.update(data)
-    return h.hexdigest()
-
-
 def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
     """Synthesize ``source_solver_deck.inp`` from a persisted mesh.
 
@@ -2478,7 +2447,7 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
     # Normalize setup BEFORE hashing/binding so derived mappings are accounted for.
     normalization = normalize_cae_bindings(package_path)
 
-    input_hash = _source_deck_input_hash(package_path)
+    input_hash = source_deck_input_hash(lambda name: _read_member(package_path, name))
     existing_deck = _read_member(package_path, SOURCE_SOLVER_DECK_PATH)
     if existing_deck:
         marker_raw = _read_member(package_path, _SYNTH_MARKER_PATH)
@@ -2527,12 +2496,17 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
     deck_text, empty_nsets = build_source_deck_from_mesh(
         mesh_bytes.decode(errors="replace"), setup, nsets, solids
     )
-    marker = json.dumps(
-        {"auto": True, "input_hash": input_hash, "binding_methods": binding_methods}
-    ).encode()
+    source_bytes = deck_text.encode()
+    marker = json.dumps({
+        "auto": True,
+        "input_hash": input_hash,
+        "binding_methods": binding_methods,
+        "mesh_sha256": hashlib.sha256(mesh_bytes).hexdigest(),
+        "source_deck_sha256": hashlib.sha256(source_bytes).hexdigest(),
+    }).encode()
     _write_members_to_package(
         package_path,
-        {SOURCE_SOLVER_DECK_PATH: deck_text.encode(), _SYNTH_MARKER_PATH: marker},
+        {SOURCE_SOLVER_DECK_PATH: source_bytes, _SYNTH_MARKER_PATH: marker},
     )
 
     # Map each empty NSET back to the @face pointer(s) it failed to resolve, so a

@@ -47,12 +47,14 @@ honestly express.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import shutil
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -61,6 +63,7 @@ import yaml
 
 from aieng import FORMAT_VERSION
 from aieng.cae_setup_view import DEFAULT_POISSON_RATIO
+from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.support_constraints import constraint_lines
 from aieng.simulation.surface_loads import (
@@ -86,6 +89,14 @@ PARSED_BCS_PATH = "simulation/cae_imports/parsed_boundary_conditions.json"
 PARSED_LOADS_PATH = "simulation/cae_imports/parsed_loads.json"
 SOLVER_SETTINGS_PATH = "simulation/solver_settings.json"
 CAE_MAPPING_PATH = "simulation/cae_mapping.json"
+
+SYNTH_MARKER_PATH = "simulation/cae_imports/.source_deck_synth.json"
+#: Bump when face -> node binding changes, so synthesized decks are rebuilt.
+#: v2: exact mesh-surface binding (`_FaceNodeResolver`) replaced the band.
+#: v3: internal-only / area-ambiguous matches are refused, not banded.
+#: v4: planar area includes curved quadratic edges.
+_NSET_BINDER_VERSION = "nset-binder:v4"
+
 
 # Keywords that belong to the mesh / structural section of a CalculiX deck.
 # Stored as the first token (before any space or comma) for robust matching.
@@ -401,6 +412,10 @@ def generate_solver_input_package(
         .replace("+00:00", "Z"),
         "solver_input": out_path_in_zip,
     }
+    if analysis_type == "static" and mesh_revision == geometry_revision:
+        link = _geometry_link({info.filename: data for info, data in members}, deck_text)
+        if link:
+            provenance["geometry_link"] = link
     _rewrite_package(
         package_file, members, manifest, out_path_in_zip, deck_text,
         provenance_path=DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=run_id),
@@ -1692,6 +1707,63 @@ def next_run_id(names: set[str]) -> str:
 
 
 MESH_METADATA_PATH = "simulation/mesh/mesh_metadata.json"
+
+
+def source_deck_input_hash(read: Callable[[str], bytes | None]) -> str:
+    """Hash the inputs that determine the synthesized source deck's NSETs/section.
+
+    The binding LOGIC is an input too. A deck synthesized by an older binder
+    would otherwise be served as up to date for unchanged setup files — the
+    `stale-artifact` pattern — so the binder version is hashed alongside them.
+    """
+    h = hashlib.sha256()
+    h.update(_NSET_BINDER_VERSION.encode())
+    for member in (
+        "simulation/mesh/mesh.inp",
+        "simulation/mesh.inp",
+        CAE_MAPPING_PATH,
+        PARSED_MATERIALS_PATH,
+        PARSED_BCS_PATH,
+        PARSED_LOADS_PATH,
+        SETUP_PATH,
+        "geometry/topology_map.json",
+    ):
+        data = read(member)
+        if data:
+            h.update(member.encode())
+            h.update(data)
+    return h.hexdigest()
+
+
+def _geometry_link(files: dict[str, bytes], deck_text: str) -> dict[str, str] | None:
+    """Verify both production steps against the exact package snapshot used for assembly."""
+    try:
+        metadata = json.loads(files[MESH_METADATA_PATH])
+        marker = json.loads(files[SYNTH_MARKER_PATH])
+        mesh = files["simulation/mesh/mesh.inp"]
+        source = files[SOURCE_DECK_PATH]
+    except (KeyError, ValueError):
+        return None
+    step = next((files[name] for name in GEOMETRY_STEP_MEMBERS if files.get(name)), None)
+    if not step or not mesh or not source or not isinstance(metadata, dict) or not isinstance(marker, dict):
+        return None
+    step_hash = hashlib.sha256(step).hexdigest()
+    mesh_hash = hashlib.sha256(mesh).hexdigest()
+    if (
+        metadata.get("generator") != "gmsh"
+        or metadata.get("step_sha256") != step_hash
+        or metadata.get("mesh_sha256") != mesh_hash
+        or marker.get("auto") is not True
+        or marker.get("mesh_sha256") != mesh_hash
+        or marker.get("source_deck_sha256") != hashlib.sha256(source).hexdigest()
+        or marker.get("input_hash") != source_deck_input_hash(files.get)
+    ):
+        return None
+    return {
+        "step_sha256": step_hash,
+        "mesh_sha256": mesh_hash,
+        "solver_input_sha256": hashlib.sha256(deck_text.encode()).hexdigest(),
+    }
 
 
 def _mesh_geometry_revision(zf: zipfile.ZipFile) -> int | None:

@@ -3045,6 +3045,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         }
 
     def _tool_cae_run_solver(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        import hashlib
         import time as _time
         import subprocess as _subprocess
         import tempfile as _tempfile
@@ -3416,10 +3417,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             deck_saved = _write_safe(f"{run_prefix}/solver_input.inp", local_inp)
             _write_safe(f"{run_prefix}/solver_log.txt", log_path)
 
-            run_json_path = work_dir / "solver_run.json"
-            run_json_path.write_text(json.dumps(solver_run, indent=2), encoding="utf-8")
-            run_saved = _write_safe(f"{run_prefix}/solver_run.json", run_json_path)
-
             frd_member = f"{run_prefix}/outputs/result.frd"
             frd_in_package = False
             if frd_path:
@@ -3431,6 +3428,20 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "not written into the package."
                     )
             dat_in_package = bool(dat_path) and _write_safe(f"{run_prefix}/outputs/result.dat", dat_path)
+
+            # Only bind this invocation's outputs, never leftovers in the ZIP.
+            if (solved and analysis_type == "static" and deck_saved and frd_in_package
+                    and (dat_path is None or dat_in_package)):
+                hashes = {"solver_input.inp": hashlib.sha256(inp_data).hexdigest()}
+                for suffix, path in (("frd", frd_path), ("dat", dat_path)):
+                    if path is not None:
+                        with path.open("rb") as stream:
+                            hashes[f"outputs/result.{suffix}"] = hashlib.file_digest(stream, "sha256").hexdigest()
+                solver_run["artifact_sha256"] = hashes
+
+            run_json_path = work_dir / "solver_run.json"
+            run_json_path.write_text(json.dumps(solver_run, indent=2), encoding="utf-8")
+            run_saved = _write_safe(f"{run_prefix}/solver_run.json", run_json_path)
 
             # Extract results if requested — route by analysis type: modal/buckling
             # read the .dat (eigenfrequencies / buckling factors), static reads FRD.
@@ -4186,6 +4197,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "are consistent with equivalent uniform face traction, even at shared nodes. "
             "This does not prove original CAD face binding or load source. "
             "recorded_target_element_size_mm is the archived target, not measured mesh size. "
+            "Check each geometry_link: matched links packaged STEP bytes to archived static inputs "
+            "and outputs. Check matches_current_step separately. The mesh hash is recorded only. "
+            "Unverified means incomplete evidence. A mismatch blocks comparison. "
             "Runs no solver and writes nothing."
         ),
         input_schema=_schema("cae.compare_runs"),
