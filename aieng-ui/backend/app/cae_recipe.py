@@ -327,7 +327,10 @@ def _validate_tested(record: dict) -> dict:
 
 
 def _saved_multi_load(base: Path, project_id: str) -> dict:
-    path = base / "static_recipe.json"
+    return _local_record(base / "static_recipe.json", project_id)
+
+
+def _local_record(path: Path, project_id: str) -> dict:
     if path.is_symlink() or not path.is_file():
         raise ValueError("Missing local saved recipe.")
     limit = 1024 * 1024
@@ -339,6 +342,26 @@ def _saved_multi_load(base: Path, project_id: str) -> dict:
     if not isinstance(record, dict) or record.get("project_id") != project_id:
         raise ValueError("Invalid saved project.")
     return _validate_tested(record)
+
+
+def _pending_multi_load(base: Path, project_id: str) -> tuple[dict, _MultiDraft] | None:
+    try:
+        (base / "static_recipe.json").lstat()
+        return None
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    try:
+        record = _local_record(base / "tested_recipe.json", project_id)
+        return record, _MultiDraft.model_validate(record["draft"])
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        return None
+
+
+def has_pending_multi_load(base: Path, project_id: str) -> bool:
+    """Discover unsaved intent only, without checking geometry or results."""
+    return _pending_multi_load(base, project_id) is not None
 
 
 def has_saved_multi_load(base: Path, project_id: str) -> bool:
@@ -1850,7 +1873,13 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             raise ValueError("Inspect imported intent separately from local draft and replay options.")
         imported = _read_handoff(package)
         draft = imported.draft
-    if draft is None:
+    inspection = request.solver_budget == 0
+    unsaved = None
+    if draft is None and inspection and thickness is None and request.total_solver_budget is None:
+        unsaved = _pending_multi_load(base, pid)
+    if unsaved:
+        previous, draft = unsaved
+    elif draft is None:
         if not saved.is_file():
             raise ValueError(
                 "No saved recipe. For an imported multi-load plan, inspect with "
@@ -1861,7 +1890,6 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         draft = TypeAdapter(_Recipe).validate_python(previous["draft"])
     if retain and not isinstance(draft, _MultiDraft):
         raise ValueError("retain_results is only for multi-load trial or replay.")
-    inspection = request.solver_budget == 0
     if inspection:
         if not isinstance(draft, _MultiDraft):
             raise ValueError("Solver budget exhausted. Authorize one solve before running.")
@@ -1880,7 +1908,18 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             raise ValueError("Local rules changed. Run a fresh trial.")
     if not inspection and request.solver_budget != preview["solver_budget"]:
         raise ValueError(f"Authorize solver_budget={preview['solver_budget']} for this recipe.")
-    if previous is not None:
+    if unsaved:
+        try:
+            lines = _history_tail(base / "recipe_runs.jsonl", count=1)
+            event = json.loads(lines[-1].decode(), object_pairs_hook=_unique)
+            history = _checked_history(event, "trial", preview, record) if _digest(previous) == _digest(record) else None
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError,
+                StopIteration, AttributeError, IndexError):
+            history = None
+        if not history:
+            raise ValueError("Unsaved trial evidence does not match the current geometry and recipe.")
+        preview.update(history, pending_trial=True)
+    elif previous is not None:
         trial_preview = preview
         preview = _replay_preview(preview, previous, record, thickness)
         if action == "preview" and not exporting and isinstance(draft, _MultiDraft):
@@ -1903,7 +1942,8 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             preview.pop("stop")
             return {**preview, "status": "inspection_only", "solver_budget": 0,
                     "project_multi_load_slots_consumed": slots,
-                    "scope": "Inspection only. No solve, current simulation result or execution authorization."}
+                    "scope": ("Unsaved trial. " if unsaved else "") +
+                             "Inspection only. No solve, current simulation result or execution authorization."}
         return {**preview, "status": "ready"}
     if isinstance(draft, _Draft) and preview["checks"] and not preview["checks"][-1]["passed"]:
         return {**preview, "status": "blocked", "message": "Area below minimum. Revise geometry before solving."}
@@ -2097,7 +2137,9 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
                      "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
                      "Optional draft.max_mass_g checks mass at preview without solving and counts toward the verdict. "
-                     "Saved multi-load preview may include previous_trial or previous_replay: "
+                     "Without saved intent, zero-budget inspection without draft, import or thickness can "
+                     "show a matching unsaved multi-load trial (pending_trial=true). "
+                     "Multi-load preview may include previous_trial or previous_replay: "
                      "unverified history, not a current result. "
                      "For saved replay with a fixed top, "
                      "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
