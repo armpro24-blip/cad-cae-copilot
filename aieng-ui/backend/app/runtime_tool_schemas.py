@@ -932,10 +932,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "additionalProperties": False,
             "properties": {
                 "step_member": {
-                    "type": "string", "enum": ["source", "generated"],
+                    "type": "string", "enum": ["source", "normalized", "generated"],
                     "description": (
-                        "Instead of stored faces, independently read geometry/source.step or "
+                        "Instead of stored faces, independently read geometry/source.step, geometry/normalized.step or "
                         "geometry/generated.step (one root, one or more closed solids, global mm). "
+                        "Import topology uses normalized. On a byte mismatch warning, measure source and normalized "
+                        "separately; withhold project acceptance if measurements conflict pending clarification. "
                         "Filter by body_id. IDs are inspection-only, not project selections. No fit check."
                     ),
                 },

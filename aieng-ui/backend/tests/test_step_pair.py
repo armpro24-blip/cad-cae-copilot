@@ -93,9 +93,55 @@ def test_step_faces_ignore_stored_topology(project):
     assert package.read_bytes() == before
 
 
+@pytest.mark.parametrize("case", ["missing", "identical", "different", "edited"])
+def test_import_pair_faces(project, case):
+    pytest.importorskip("build123d")
+    from build123d import Cylinder
+    from aieng.geometry.backend import MockGeometryBackend
+
+    package, inspect = project
+    source = _step(package, "source", Cylinder(2, 10))
+    with ZipFile(package, "a") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(MockGeometryBackend().extract_topology(b"")))
+        if case == "identical":
+            archive.writestr("geometry/normalized.step", archive.read("geometry/source.step"))
+    if case in ("different", "edited"):
+        normalized = _step(package, "normalized", Cylinder(3, 10))
+    if case == "edited":
+        _step(package, "generated", Cylinder(4, 10))
+
+    before = package.read_bytes()
+    query = dict(surface_type="cylinder")
+    stored = inspect(face_query=query)
+    assert stored["faces"][0]["radius"] == 5
+    if case == "different":
+        warning, = stored["warnings"]
+        assert "not necessarily geometry" in warning and "withhold project-level acceptance" in warning
+    else:
+        assert "warnings" not in stored
+    for role in ("source", "normalized"):
+        result = inspect(face_query=dict(query, step_member=role))
+        if case == "missing" and role == "normalized":
+            assert "Missing geometry/normalized.step" in result["message"]
+            continue
+        different = role == "normalized" and case in ("different", "edited")
+        assert result["member"] == f"geometry/{role}.step"
+        assert result["sha256"] == (normalized if different else source)
+        assert result["faces"][0]["radius"] == pytest.approx(3 if different else 2)
+        assert result["faces"][0]["id"].startswith(f"step:{role}:")
+        assert result.get("warnings") == stored.get("warnings")
+    assert package.read_bytes() == before
+
+    if case == "identical":
+        with pytest.warns(UserWarning, match="Duplicate"), ZipFile(package, "a") as archive:
+            archive.writestr("geometry/normalized.step", b"duplicate")
+        for query in ({}, {"step_member": "normalized"}, {"step_member": "source"}):
+            assert "duplicate" in inspect(face_query=query)["message"]
+
+
 def test_step_pair_errors(project):
     package, inspect = project
-    for member in (False, None, [], {}, "geometry/source.step", "../generated", "normalized"):
+    for member in (False, None, [], {}, "geometry/source.step", "../generated", "geometry/normalized.step"):
         error = inspect(face_query={"step_member": member})
         assert error["status"] == "error" and "step_member" in error["message"]
     for selector in (False, None, 1, "true", {}):

@@ -75,7 +75,11 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
     """Measure one packaged STEP independently of the stored topology map."""
     from aieng.geometry.backend import _build_entities_ocp
 
-    member = {"source": "geometry/source.step", "generated": "geometry/generated.step"}[role]
+    member = {
+        "source": "geometry/source.step",
+        "normalized": "geometry/normalized.step",
+        "generated": "geometry/generated.step",
+    }[role]
     with ZipFile(snapshot) as archive:
         solids, info = _read(archive, member)
     assembly = len(solids) > 1

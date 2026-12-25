@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 from filelock import FileLock
@@ -119,6 +119,33 @@ _FACE_FIELDS = (
 )
 
 
+def _import_warnings(archive: ZipFile) -> dict:
+    source, normalized = "geometry/source.step", "geometry/normalized.step"
+    names = archive.namelist()
+    for member in (source, normalized):
+        if names.count(member) > 1:
+            raise HTTPException(422, f"Ambiguous duplicate member: {member}")
+    # Edited builds may retain the import as construction input.
+    if source not in names or normalized not in names or any(
+        name in names for name in ("geometry/generated.step", "geometry/source.py", "geometry/shape_ir.json")
+    ):
+        return {}
+    left, right = archive.getinfo(source), archive.getinfo(normalized)
+    if left.file_size == right.file_size and left.CRC == right.CRC:
+        # Matching ZIP metadata isn't proof of equality. Don't cache either STEP.
+        with archive.open(left) as a, archive.open(right) as b:
+            while chunk := a.read(1024 * 1024):
+                if chunk != b.read(len(chunk)):
+                    break
+            else:
+                return {}
+    return {"warnings": [
+        "source.step and normalized.step differ in bytes, not necessarily geometry. "
+        "Import topology uses normalized.step. Measure both independently with face_query.step_member "
+        "(source and normalized). If measurements conflict, withhold project-level acceptance pending clarification."
+    ]}
+
+
 def _stored_faces(package: Path) -> tuple[dict, list]:
     from ..model_identity import model_snapshot
     from ..package_inspection import PackageReadCache
@@ -126,7 +153,8 @@ def _stored_faces(package: Path) -> tuple[dict, list]:
     try:
         with PackageReadCache(package) as reader:
             identity, topology = model_snapshot(reader)
-    except (ValueError, BadZipFile, OSError) as exc:
+            identity.update(_import_warnings(reader._archive))
+    except (ValueError, BadZipFile, OSError, RuntimeError) as exc:
         raise HTTPException(422, "Invalid package topology or revision") from exc
     entities = topology.get("entities")
     if not isinstance(entities, list):
@@ -147,8 +175,8 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
     fields = {"step_member", "surface_type", "body_id", "offset", "limit"}
     if not isinstance(query, dict) or query.keys() - fields:
         raise HTTPException(422, "face_query must be an object with only step_member, surface_type, body_id, offset, limit")
-    if "step_member" in query and query["step_member"] not in ("source", "generated"):
-        raise HTTPException(422, "face_query.step_member must be source or generated")
+    if "step_member" in query and query["step_member"] not in ("source", "normalized", "generated"):
+        raise HTTPException(422, "face_query.step_member must be source, normalized or generated")
     for key in ("surface_type", "body_id"):
         if key in query and (not isinstance(query[key], str) or not query[key].strip()):
             raise HTTPException(422, f"face_query.{key} must be a nonempty string")
@@ -170,6 +198,9 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
                 snapshot = Path(tmp) / "snapshot.aieng"
                 _copy_valid_package(package, snapshot)
                 info, entities = read_step_faces(snapshot, query["step_member"])
+                if query["step_member"] != "generated":
+                    with ZipFile(snapshot) as archive:
+                        info.update(_import_warnings(archive))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except Exception as exc:
