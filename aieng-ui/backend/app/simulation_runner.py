@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.simulation.cae_mapping_writer import mapping_target_id
+from aieng.simulation.static_mesh_summary import DEGENERATE_VOL_RATIO as _DEGENERATE_VOL_RATIO
 from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.simulation.deck_generator import (
     SYNTH_MARKER_PATH as _SYNTH_MARKER_PATH,
@@ -779,7 +780,6 @@ _TET_TYPES = {"C3D4": 4, "C3D10": 10}
 # A tet is degenerate (flat/collapsed) when its volume is negligible relative to
 # its edge length; "poor" when it is a sliver or highly stretched. Thresholds are
 # scale-invariant (volume normalized by mean-edge cubed; aspect = max/min edge).
-_DEGENERATE_VOL_RATIO = 1e-4
 _POOR_VOL_RATIO = 0.02
 _POOR_ASPECT_RATIO = 10.0
 # Advisory: less than 10% of the straight-sided local volume scale remains.

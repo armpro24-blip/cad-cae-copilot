@@ -5,6 +5,8 @@ import numpy as np
 
 from .surface_loads import Vec, _TET_TYPES
 
+DEGENERATE_VOL_RATIO = 1e-4
+
 
 def _check_coverage(deck: str, node_count: int, element_count: int) -> None:
     # parse_mesh overwrites duplicate nodes and skips malformed or unsupported
@@ -45,7 +47,7 @@ def _check_coverage(deck: str, node_count: int, element_count: int) -> None:
 def mesh_summary(
     deck: str, nodes: dict[int, Vec], elements: list[tuple[int, str, list[int]]],
 ) -> dict:
-    """Return XYZ bounds and summed straight tet volumes for parse_mesh(deck) in mm."""
+    """Report flat corner tets and, when supported, bounds and straight tet volume in mm."""
     try:
         _check_coverage(deck, len(nodes), len(elements))
         if not elements or not nodes:
@@ -71,27 +73,44 @@ def mesh_summary(
             raise ValueError("Unreferenced mesh nodes")
 
         volume = 0.0
+        reason = None
+        flat_count = 0
+        sample = []
+        a, b = [0, 1, 2, 0, 1, 2], [1, 2, 0, 3, 3, 3]
         with np.errstate(over="raise", invalid="raise"):
-            for kind in {t for _, t, _ in elements}:
-                xyz = np.array([[nodes[i] for i in ids] for _, t, ids in elements if t == kind])
+            for kind in sorted({t for _, t, _ in elements}):
+                group = [e for e in elements if e[1] == kind]
+                xyz = np.array([[nodes[i] for i in ids] for _, _, ids in group])
                 edges = xyz[:, 1:4] - xyz[:, :1]
                 scale = np.abs(edges).max(axis=(1, 2))
                 det = np.linalg.det(edges)
+                mean_edge = np.linalg.norm(xyz[:, a] - xyz[:, b], axis=2).mean(axis=1)
+                flat = np.flatnonzero((mean_edge == 0) | (np.abs(det) / 6 < DEGENERATE_VOL_RATIO * mean_edge**3))
+                flat_count += len(flat)
+                sample.extend(group[i][0] for i in flat[:10 - len(sample)])
                 if np.any(det <= 1e-12 * scale**3):
-                    raise ValueError("Degenerate or inverted tetrahedron")
+                    reason = "Degenerate or inverted tetrahedron"
                 if kind == "C3D10":
                     # Allow deck rounding relative to local size, not distance from origin.
-                    a, b = [0, 1, 2, 0, 1, 2], [1, 2, 0, 3, 3, 3]
                     mid = (xyz[:, a] + xyz[:, b]) / 2
                     if np.any(np.abs(xyz[:, 4:] - mid) > 1e-10 * scale[:, None, None]):
-                        raise ValueError("Non-midpoint C3D10 nodes")
+                        reason = reason or "Non-midpoint C3D10 nodes"
                 volume += float((det / 6).sum())
+        evidence = {}
+        if flat_count:
+            evidence["warning"] = {
+                "code": "degenerate_tetrahedra", "count": flat_count,
+                "element_ids": sample, "threshold": DEGENERATE_VOL_RATIO,
+            }
+        if reason:
+            return {"status": "unknown", "reason": reason, **evidence}
         if not 0 < volume < np.inf:
             raise ValueError("Invalid mesh volume")
         return {
             "status": "computed",
             "bounds_mm": {"min": points.min(axis=0).tolist(), "max": points.max(axis=0).tolist()},
             "volume_mm3": volume,
+            **evidence,
         }
     except FloatingPointError:
         return {"status": "unknown", "reason": "Mesh geometry outside numerical range"}

@@ -637,7 +637,33 @@ def test_single_static_run_evidence(tmp_path):
         assert peak[key] == side[key]
 
 
-def _static_run(zf, run_id, force, fault="", *, density_card=None, second_set=None,
+def test_flat_mesh_warning_belongs_to_archived_run(tmp_path):
+    from aieng.simulation.displacement_peak import archived_displacement_peak
+
+    pkg = tmp_path / "mixed.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 30, height=0.0001)
+        _static_run(zf, "run_002", 30)
+    original = pkg.read_bytes()
+    peak = archived_displacement_peak(pkg, "run_001")
+    control = archived_displacement_peak(pkg, "run_002")
+    result = compare_runs(pkg)
+    assert pkg.read_bytes() == original
+    assert result["status"] == "ok"
+    assert _row(result, "max_displacement")["before"] == peak["max_magnitude"] == 1
+    assert peak["static_model"] == result["baseline"]["static_model"]
+    assert peak["static_model"]["mesh"]["warning"] == {
+        "code": "degenerate_tetrahedra", "count": 1, "element_ids": [1], "threshold": 1e-4,
+    }
+    warning, = peak["warnings"]
+    assert warning.startswith("run_001:") and "diagnostic only" in warning
+    assert [w for w in result["warnings"] if "diagnostic only" in w] == [warning]
+    assert "warnings" not in control
+    assert "warning" not in result["current"]["static_model"]["mesh"]
+
+
+def _static_run(zf, run_id, force, fault="", *, height=3, density_card=None, second_set=None,
                 first_set="2", cload_rows=None, provenance=None):
     prefix = f"simulation/runs/{run_id}/"
     inp, frd = prefix + "solver_input.inp", prefix + "outputs/result.frd"
@@ -665,7 +691,7 @@ def _static_run(zf, run_id, force, fault="", *, density_card=None, second_set=No
     material = ("*SOLID SECTION, ELSET=EALL, MATERIAL=TEST\n*MATERIAL, NAME=TEST\n"
                 f"*ELASTIC\n70000,0.3\n{density_card}") if density_card is not None else ""
     zf.writestr(inp, f"*HEADING\n{title}\nGenerated at: {stamp}\n*NODE\n1,0,0,0\n2,1,0,0\n"
-                "3,0,2,0\n4,0,0,3\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n1,1,2,3,4\n"
+                f"3,0,2,0\n4,0,0,{height}\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n1,1,2,3,4\n"
                 f"{material}*NSET,NSET=BC_001\n1,3,4\n*NSET,NSET=LOAD_001\n{first_set}\n"
                 f"{extra_set}*BOUNDARY\nBC_001,1,3,0\n*STEP\n*STATIC\n"
                 f"{loads}*NODE FILE\nU,RF\n*END STEP\n")
@@ -679,7 +705,7 @@ def _static_run(zf, run_id, force, fault="", *, density_card=None, second_set=No
     header = "  100CL  101 1.000000000           4                     0    1           1\n"
     zf.writestr(frd, f"    1C\n    1U{title}\n    1UGenerated at: {stamp}\n"
                 "    2C                         4                                     1\n"
-                + row(1, 0) + row(2, 1) + row(3, 0, 2) + row(4, 0, 0, 3) + " -3\n"
+                + row(1, 0) + row(2, 1) + row(3, 0, 2) + row(4, 0, 0, height) + " -3\n"
                 + header + " -4  DISP        3    1\n -5  D1\n -5  D2\n -5  D3\n"
                 + row(1, 0) + row(2, 1) + row(3, 0) + row(4, 0) + " -3\n"
                 + header + " -4  FORC        3    1\n -5  F1\n -5  F2\n -5  F3\n"
