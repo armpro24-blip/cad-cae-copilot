@@ -461,7 +461,13 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "for a world-axis offset from that solid's current axis-aligned bounding box center. "
             "Optional max_clearance_mm caps the widest radial gap. See measured.min_radial_clearance_mm and measured.max_radial_clearance_mm. Also checks features, "
             "part count, size, position and bounding-box overlap. Each target returns "
-            "pass / fail / unknown with measurements. Not a GD&T solver."
+            "pass / fail / unknown with measurements. Not a GD&T solver. "
+            "geometry_id identifies topology; acceptance_id also covers the feature graph, "
+            "current STEP bytes or absence, and ordered targets. It identifies inputs even "
+            "on failure, not approval. It excludes prose, CAE and unlisted requirements. "
+            "For handoff, pass the prior acceptance_id as expected_acceptance_id with the "
+            "same ordered targets (explicit or stored). On mismatch, stop and review; "
+            "never retry without the ID or substitute a new one."
         ),
     )
 

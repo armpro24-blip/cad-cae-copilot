@@ -1595,6 +1595,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "expected_acceptance_id": {
+                "type": "string",
+                "description": "Prior acceptance_id (64 lowercase SHA-256 hex digits). Must match exactly; use the same ordered targets.",
+            },
             "targets": {
                 "type": "array",
                 "minItems": 1,
