@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from ..cae_run_comparison import _static_run_evidence
 from .field_region_extractor import _extract_node_coords_from_frd
 from .frd_result_extractor import _detect_frd_layout, _parse_frd_text, _read_frd_text
 
@@ -120,6 +121,7 @@ def archived_displacement_peak(package: Path, run_id: str) -> dict:
     with ZipFile(package) as archive:
         text = _member(archive, deck).decode()
         _check_static(text)
+        meta = {}
         if record in archive.namelist():
             meta = json.loads(_member(archive, record))
             if (not isinstance(meta, dict) or meta.get("run_id", run_id) != run_id
@@ -135,6 +137,7 @@ def archived_displacement_peak(package: Path, run_id: str) -> dict:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "result.frd"
             path.write_bytes(_member(archive, frd))
+            evidence = _static_run_evidence(package, archive, run_id, meta, path)
             peak, coords, lines = _peak(path)
             dat = prefix + "outputs/result.dat"
             try:
@@ -147,5 +150,5 @@ def archived_displacement_peak(package: Path, run_id: str) -> dict:
             return {
                 "run_id": run_id, "frd_member": frd, "static_deck_member": deck,
                 "length_unit": unit, "unit_source": "manifest.json:units.length",
-                **peak, "static_forces": forces,
+                **peak, "static_forces": forces, **evidence,
             }

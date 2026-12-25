@@ -76,7 +76,26 @@ def query(tmp_path, *, deck=DECK, dat=DAT, frd=FRD, unit="N"):
     peak = archived_displacement_peak(path, "selected")
     assert path.read_bytes() == original
     assert peak["max_magnitude"] == 5 and peak["peak_nodes"][0]["node_id"] == 4
+    assert peak["geometry_link"]["status"] == "unverified"
+    assert "load_set_displacements" not in peak
     return peak["static_forces"]
+
+
+def test_peak_refuses_wrong_frd_hash(tmp_path):
+    import hashlib
+    import json
+
+    query(tmp_path, dat=None)
+    path = tmp_path / "test.aieng"
+    with ZipFile(path, "a") as archive:
+        archive.writestr("simulation/runs/selected/solver_run.json", json.dumps({
+            "artifact_sha256": {
+                "solver_input.inp": hashlib.sha256(DECK.encode()).hexdigest(),
+                "outputs/result.frd": "0" * 64,
+            },
+        }))
+    with pytest.raises(ValueError, match="geometry link mismatch: Solver outputs/result.frd hash"):
+        archived_displacement_peak(path, "selected")
 
 
 def test_measured_not_inferred_reaction(tmp_path):
