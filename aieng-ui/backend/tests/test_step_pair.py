@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 from zipfile import ZipFile
 
 import pytest
@@ -76,6 +77,7 @@ def test_step_faces_ignore_stored_topology(project):
     for role, digest, radius in (("source", source, 2), ("generated", generated, 3)):
         result = inspect(face_query=dict(step_member=role, surface_type="cylinder"))
         assert result["member"] == f"geometry/{role}.step" and result["sha256"] == digest
+        assert result["volume_mm3"] == pytest.approx(10 * math.pi * radius**2)
         assert "geometry_id" not in result and "revision_id" not in result
         assert "not project selections" in result["scope"]
         assert result["provenance"]["real_step_parsing"] is True
@@ -134,6 +136,63 @@ def test_step_pair_invalid_members(project):
 
     create_package("pair", package, overwrite=True)
     _step(package, "source", box)
-    _step(package, "generated", Compound(children=[box, Pos(10, 0, 0) * box]))
+    _step(package, "generated", Compound(children=[box, Pos(10, 0, 0) * box.faces()[0]]))
     assert inspect(compare_step_pair=True)["status"] == "error"
     assert inspect(face_query=query)["status"] == "error"
+
+
+@pytest.mark.parametrize("role", ["source", "generated"])
+def test_assembly_face_readback(project, role):
+    pytest.importorskip("build123d")
+    from build123d import Compound, Cylinder, Pos
+
+    package, inspect = project
+    pin = Cylinder(2, 10)
+    pins = Compound(children=[pin, Pos(10, 0, 0) * pin])
+    digest = _step(package, role, Pos(3, 0, 0) * pins)
+    _step(package, "generated" if role == "source" else "source", pin)
+    before = package.read_bytes()
+    result = inspect(face_query={"step_member": role})
+    assert result["sha256"] == digest and result["solid_count"] == 2
+    assert "volume_mm3" not in result
+    assert result["total"] == len({f["id"] for f in result["faces"]}) == 6
+    query = dict(step_member=role, surface_type="cylinder", limit=1)
+    first = inspect(face_query=query)
+    second = inspect(face_query=dict(query, offset=first["next_offset"]))
+    assert first["total"] == 2 and first["next_offset"] == 1 and second["next_offset"] is None
+    sides = first["faces"] + second["faces"]
+    assert sorted(f["axis_point"][0] for f in sides) == pytest.approx([3, 13])
+    assert len({f["body_id"] for f in sides}) == 2
+    for side in sides:
+        body = inspect(face_query=dict(step_member=role, body_id=side["body_id"]))
+        assert body["total"] == 3 and side in body["faces"]
+        for face in body["faces"]:
+            assert face["bounding_box"][0] == pytest.approx(side["axis_point"][0] - 2, abs=1e-5)
+    assert "exactly one solid" in inspect(compare_step_pair=True)["message"]
+    assert package.read_bytes() == before
+
+
+@pytest.mark.parametrize("failure", ["missing_face", "missing_owner"])
+def test_assembly_rejects_partial_page(project, monkeypatch, failure):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Pos
+    from aieng.geometry import backend
+
+    package, inspect = project
+    box = Box(1, 1, 1)
+    _step(package, "source", Compound(children=[box, Pos(2, 0, 0) * box]))
+    extract = backend._build_entities_ocp
+
+    def incomplete(solid):
+        entities = extract(solid)
+        face = next(e for e in entities if e["type"] == "face")
+        if face["bounding_box"][0] > 1:
+            if failure == "missing_face":
+                entities.remove(face)
+            else:
+                del face["body_id"]
+        return entities
+
+    monkeypatch.setattr(backend, "_build_entities_ocp", incomplete)
+    result = inspect(face_query={"step_member": "source", "limit": 1})
+    assert result["status"] == "error" and "faces" not in result
