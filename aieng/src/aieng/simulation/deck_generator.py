@@ -144,6 +144,64 @@ class MissingSetupError(DeckGenerationError):
 # ---------------------------------------------------------------------------
 
 
+def _setup_sha256(zf: zipfile.ZipFile) -> str:
+    """Fingerprint deck inputs, not run results, validation flags or mapping history."""
+    setup = _read_optional_yaml(zf, SETUP_PATH)
+    settings = _read_optional_json(zf, SOLVER_SETTINGS_PATH)
+    mapping = _read_optional_json(zf, CAE_MAPPING_PATH)
+    materials = _resolve_materials(
+        setup, _read_optional_json(zf, PARSED_MATERIALS_PATH),
+        cycling=isinstance(settings, dict) and "thermal_cycle" in settings,
+    )
+    bcs = _resolve_boundary_conditions(setup, _read_optional_json(zf, PARSED_BCS_PATH), mapping, [])
+    loads = _resolve_loads(setup, _read_optional_json(zf, PARSED_LOADS_PATH), mapping, [])
+    inputs = [
+        normalize_analysis_type(settings, setup), settings, materials, bcs, loads,
+        _setup_bindings(_applied_mapping(mapping, bcs, loads)),
+    ]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def deck_setup_changed(zf: zipfile.ZipFile, provenance: dict[str, Any], member: str) -> bool:
+    """Return true only for evidence of a setup mismatch on this generated input."""
+    if provenance.get("solver_input") != member:
+        return False
+    recorded = provenance.get("setup_sha256")
+    if isinstance(recorded, str) and len(recorded) == 64 and all(c in "0123456789abcdef" for c in recorded):
+        try:
+            return recorded != _setup_sha256(zf)
+        except (DeckGenerationError, ValueError, TypeError, OverflowError):
+            # A setup that no longer resolves cannot match the one we generated.
+            return True
+
+    # Older static/modal decks can still prove an elastic mismatch when the
+    # geometry link identifies the exact deck and it has one solid material.
+    link = provenance.get("geometry_link")
+    if not isinstance(link, dict) or not link.get("solver_input_sha256"):
+        return False
+    data = zf.read(member)
+    if hashlib.sha256(data).hexdigest() != link["solver_input_sha256"]:
+        return False
+    from aieng.simulation.static_material_summary import material_evidence
+
+    try:
+        materials = _resolve_materials(
+            _read_optional_yaml(zf, SETUP_PATH), _read_optional_json(zf, PARSED_MATERIALS_PATH)
+        )
+        if len(materials) != 1 or not isinstance(materials[0].get("elastic"), dict):
+            return False
+        elastic = materials[0]["elastic"]
+        evidence = material_evidence(data.decode("utf-8"), analysis_type="modal")
+        actual = evidence.get("elasticity", evidence["material"])
+        return any(
+            card in actual and elastic.get(key) is not None
+            and actual[card] != float(_fmt_card_number(float(elastic[key])))
+            for key, card in (("youngs_modulus", "youngs_modulus_mpa"), ("poisson_ratio", "poisson_ratio"))
+        )
+    except (DeckGenerationError, ValueError, TypeError, OverflowError):
+        return False
+
+
 def generate_solver_input_package(
     package_path: str | Path,
     *,
@@ -205,6 +263,7 @@ def generate_solver_input_package(
                 else None
             )
             geometry_revision = _current_geometry_revision(zf)
+            setup_sha256 = _setup_sha256(zf)
             mesh_revision = _mesh_geometry_revision(zf)
             element_size_mm = _mesh_element_size(zf)
             provenance_member = DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=run_id)
@@ -383,6 +442,7 @@ def generate_solver_input_package(
         "schema_version": "0.1",
         "run_id": run_id,
         "geometry_revision": geometry_revision,
+        "setup_sha256": setup_sha256,
         # WHICH faces this deck held and loaded, keyed by the setup entity it
         # serves. The geometry revision alone cannot tell two runs apart when
         # the SETUP moved: measured on a thin-wall housing, an edit retired the

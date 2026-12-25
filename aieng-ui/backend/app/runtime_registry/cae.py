@@ -956,8 +956,8 @@ def _mesh_refusal(member: str, warning: dict[str, Any], free_run_id: str) -> str
     )
 
 
-def _deck_and_current_revision(zf, deck_path: str) -> tuple[int | None, int | None]:
-    """(the revision this deck was built for, the revision the project is at).
+def _deck_staleness(zf, deck_path: str) -> tuple[int | None, int | None, str | None]:
+    """Return deck and current geometry revisions, plus any proven mismatch.
 
     Either may be None, and a None means "cannot tell", not "they differ": a
     deck generated before decks recorded their provenance carries no revision,
@@ -967,6 +967,7 @@ def _deck_and_current_revision(zf, deck_path: str) -> tuple[int | None, int | No
     import json as _json
 
     revision = None
+    provenance = None
     provenance_path = f"{deck_path.rsplit('/', 1)[0]}/deck_provenance.json"
     try:
         if provenance_path in zf.namelist():
@@ -989,7 +990,17 @@ def _deck_and_current_revision(zf, deck_path: str) -> tuple[int | None, int | No
                 current = candidate if isinstance(candidate, int) else current
     except Exception:  # noqa: BLE001
         pass
-    return revision, current
+    if revision is not None and current is not None and revision != current:
+        return revision, current, (
+            f"{deck_path} was generated for geometry revision {revision}; "
+            f"the project is now at revision {current}."
+        )
+    if isinstance(provenance, dict):
+        from aieng.simulation.deck_generator import deck_setup_changed
+
+        if deck_setup_changed(zf, provenance, deck_path):
+            return revision, current, f"{deck_path} was generated for a different simulation setup."
+    return revision, current, None
 
 
 def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema: Any) -> dict[str, Any]:
@@ -2560,7 +2571,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "input": {"project_id": project_id, "run_id": deck_run_id},
                 "reason": (
                     (
-                        f"Generate the deck for the current geometry under {deck_run_id}, "
+                        f"Generate the deck for the current geometry and setup under {deck_run_id}, "
                         "keeping the earlier run intact to compare against."
                         if preflight.get("stale_deck") or rebind_recovers or mesh_refusal
                         else (
@@ -2729,22 +2740,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         mesh_warning = None
         deck_revision: int | None = None
         deck_current_revision: int | None = None
+        stale_reason = None
         if deck_member in names:
             try:
                 with _zipfile.ZipFile(package_path, "r") as _zf:
-                    deck_revision, deck_current_revision = _deck_and_current_revision(
+                    deck_revision, deck_current_revision, stale_reason = _deck_staleness(
                         _zf, deck_member
                     )
                     mesh_warning = _deck_mesh_warning(_zf, deck_member)
             except Exception:  # noqa: BLE001 - unreadable provenance is "cannot tell"
                 mesh_warning = None
-        # None on either side means "cannot tell", never "they differ" — a deck
-        # or package predating revision tracking must not be declared stale.
-        stale_deck = (
-            deck_revision is not None
-            and deck_current_revision is not None
-            and deck_revision != deck_current_revision
-        )
+        stale_deck = stale_reason is not None
         stale_mesh = _stale_mesh_revisions(package_path)
         free_run_id = next_run_id(names)
         mesh_refusal = _mesh_refusal(deck_member, mesh_warning, free_run_id) if mesh_warning else None
@@ -2805,9 +2811,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             )
         if stale_deck:
             missing_items.append(
-                f"stale_deck: {deck_member} was generated for geometry revision "
-                f"{deck_revision} but the project is at {deck_current_revision}. "
-                f"Generate a deck for the current geometry under a new run_id "
+                f"stale_deck: {stale_reason} Use cae.generate_solver_input under a new run_id "
                 f"(e.g. {free_run_id}); running this one is refused."
             )
 
@@ -3305,7 +3309,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "solver_execution_performed": False,
                     })
                 inp_data = zf.read(input_deck_path_str)
-                deck_revision, current_revision = _deck_and_current_revision(
+                deck_revision, current_revision, stale_reason = _deck_staleness(
                     zf, input_deck_path_str
                 )
                 mesh_warning = _deck_mesh_warning(zf, input_deck_path_str, inp_data)
@@ -3326,22 +3330,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # numbers as the new result — 0.0% change on a beam whose thickness had
         # doubled, `status: completed`, nothing flagged. Three tools each
         # behaving correctly in isolation produced a wrong engineering answer.
-        if (
-            deck_revision is not None
-            and current_revision is not None
-            and deck_revision != current_revision
-        ):
+        if stale_reason:
             return _with_run_solver_receipt({
                 "ok": False,
                 "tool": "cae.run_solver",
                 "status": "error",
                 "code": "stale_deck",
                 "message": (
-                    f"{input_deck_path_str} was generated for geometry revision "
-                    f"{deck_revision}; the project is now at revision "
-                    f"{current_revision}. Running it would report the old "
-                    "geometry's results as the current ones. Generate a deck for "
-                    "the current geometry with cae.generate_solver_input using a "
+                    f"{stale_reason} Generate a deck for the current geometry "
+                    "and setup with cae.generate_solver_input using a "
                     "new run_id, then run that."
                 ),
                 "deck_geometry_revision": deck_revision,
