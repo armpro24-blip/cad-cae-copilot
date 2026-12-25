@@ -1809,8 +1809,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Return the compact agent-facing CAD/CAE context: geometry with @face/@feature pointers, "
             "stale-artifact warnings (EDIT IMPACT), CAE setup summary, results, design targets, "
             "and suggested next steps. "
-            "Call this before every project-level action — it gives you the pointer IDs needed "
-            "to construct valid cad.* and cae.* tool calls."
+            "Read at project start for current pointer IDs. Reuse across consecutive read-only "
+            "checks on the same unchanged project. Refresh before edits or solves, after changes, "
+            "and whenever the selection or project may have changed elsewhere."
         ),
         input_schema=_schema("aieng.agent_context"),
     )
