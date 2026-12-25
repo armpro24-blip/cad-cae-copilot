@@ -40,7 +40,7 @@ from typing import Any
 
 from .revalidation_status import REVALIDATION_STATUS_PATH
 from .simulation import GEOMETRY_STEP_MEMBERS
-from .simulation.frd_result_extractor import extract_computed_metrics
+from .simulation.frd_result_extractor import _modal_model, extract_computed_metrics
 
 __all__ = [
     "compare_runs",
@@ -354,7 +354,8 @@ def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
 
 
 def _mesh_warning(run_id: str, metrics: dict) -> str | None:
-    finding = metrics.get("static_model", {}).get("mesh", {}).get("warning")
+    model = metrics.get("static_model") or metrics.get("modal_model", {})
+    finding = model.get("mesh", {}).get("warning")
     if finding:
         return (
             f"{run_id}: Degenerate tetrahedra in archived deck: {finding['count']} "
@@ -766,6 +767,9 @@ def compare_runs(
             for role, run in (("baseline", baseline), ("current", current)):
                 staged = _stage_frd(zf, run["frd_member"], tmpdir)
                 metrics = _run_metrics(package, run, staged)
+                if run["analysis_type"] == "modal" and run["geometry_link"]["status"] == "matched":
+                    if model := _modal_model(zf, run["run_id"]):
+                        metrics["modal_model"] = model
                 if warning := _mesh_warning(run["run_id"], metrics):
                     warnings.append(warning)
                 for warning in metrics.get("warnings") or []:
@@ -773,8 +777,9 @@ def compare_runs(
                 sides[role] = _metrics_by_load_case(metrics)
                 if load_case_id and load_case_id not in sides[role]:
                     continue
-                if "load_set_displacements" in metrics:
-                    run["load_set_displacements"] = metrics["load_set_displacements"]
+                for key in ("load_set_displacements", "modal_model"):
+                    if key in metrics:
+                        run[key] = metrics[key]
                 if run["analysis_type"] == "static":
                     balance = metrics["force_balance"]
                     run["force_balance"] = balance
@@ -896,6 +901,7 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
            if "recorded_target_element_size_mm" in run else {}),
         **({"force_balance": run["force_balance"]} if "force_balance" in run else {}),
         **({"static_model": run["static_model"]} if "static_model" in run else {}),
+        **({"modal_model": run["modal_model"]} if "modal_model" in run else {}),
         "solver_executed": run["solver_executed"],
         "analysis_type": run["analysis_type"],
         "solver": run["solver"],

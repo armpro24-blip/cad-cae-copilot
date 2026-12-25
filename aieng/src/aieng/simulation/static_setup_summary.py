@@ -1,4 +1,4 @@
-"""Nodal setup evidence for generated, single-step static runs."""
+"""Nodal setup evidence for generated, single-step static and modal runs."""
 from __future__ import annotations
 
 import math
@@ -9,7 +9,7 @@ from .force_balance import _cards
 from .surface_loads import Vec
 
 
-def _simple_cards(deck: str) -> bool:
+def _simple_cards(deck: str, analysis_type: str) -> bool:
     # _cards ignores unknown keywords and options; neither may change the loads.
     sequence = []
     for raw in deck.splitlines():
@@ -21,9 +21,13 @@ def _simple_cards(deck: str) -> bool:
                    "*MATERIAL", "*ELASTIC", "*DENSITY", "*NODE FILE", "*EL FILE",
                    "*NODE PRINT", "*EL PRINT"}:
             continue
+        if analysis_type == "modal" and line.replace(" ", "") == "*FREQUENCY,STORAGE=YES":
+            line = key
         if line != key and not re.fullmatch(r"\*STEP,\s*NAME=[^,]+", line):
             return False
         sequence.append(key)
+    if analysis_type == "modal":
+        return sequence == ["*BOUNDARY", "*STEP", "*FREQUENCY", "*END STEP"]
     return sequence == ["*BOUNDARY", "*STEP", "*STATIC", "*CLOAD", "*END STEP"]
 
 
@@ -37,16 +41,21 @@ def _bounds(ids: set[int], nodes: dict[int, Vec]) -> dict:
     }
 
 
-def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]]) -> dict:
+def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]],
+                  *, analysis_type: str = "static") -> dict:
     """Describe a verified mm/N deck using its strict parse_mesh nodes and sets."""
-    if not _simple_cards(deck):
+    modal = analysis_type == "modal"
+    if not _simple_cards(deck, analysis_type):
+        if modal:
+            return {"status": "unknown", "reason": "Expected simple modal restraints only"}
         return {"status": "unknown", "reason": "Expected simple static restraints and CLOAD only"}
     try:
-        members = {k: set(v) for k, v in sets.items() if k.startswith(("BC_", "LOAD_"))}
+        prefixes = ("BC_",) if modal else ("BC_", "LOAD_")
+        members = {k: set(v) for k, v in sets.items() if k.startswith(prefixes)}
         regions = {k: _bounds(ids, nodes) for k, ids in members.items()}
         fixed = {k: set() for k in members if k.startswith("BC_")}
         targets = {k: ids for k, ids in members.items() if k.startswith("LOAD_")}
-        if not fixed or not targets:
+        if not fixed or (not modal and not targets):
             raise ValueError
         allowed = set().union(*targets.values())
         forces = defaultdict(float)
@@ -72,14 +81,16 @@ def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]]) 
             raise ValueError
         for name, dofs in fixed.items():
             regions[name]["fixed_dofs"] = sorted(dofs)
-        total = [math.fsum(f for (_, i), f in forces.items() if i == d) for d in (1, 2, 3)]
-        if not all(map(math.isfinite, total)):
-            raise ValueError
-        return {
+        summary = {
             "status": "available",
             "scope": "Mesh nodes only (XYZ; DOFs 1–3), not continuous coverage or setup equivalence",
             "sets": regions,
-            "concentrated_force": {**_bounds(loaded, nodes), "total_n": total},
         }
+        if not modal:
+            total = [math.fsum(f for (_, i), f in forces.items() if i == d) for d in (1, 2, 3)]
+            if not all(map(math.isfinite, total)):
+                raise ValueError
+            summary["concentrated_force"] = {**_bounds(loaded, nodes), "total_n": total}
+        return summary
     except (KeyError, TypeError, ValueError, OverflowError):
         return {"status": "unknown", "reason": "Unsupported or incomplete restraint/load mapping"}

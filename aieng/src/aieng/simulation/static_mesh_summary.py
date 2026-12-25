@@ -46,6 +46,7 @@ def _check_coverage(deck: str, node_count: int, element_count: int) -> None:
 
 def mesh_summary(
     deck: str, nodes: dict[int, Vec], elements: list[tuple[int, str, list[int]]],
+    *, analysis_type: str = "static",
 ) -> dict:
     """Report flat corner tets and, when supported, bounds and straight tet volume in mm."""
     try:
@@ -97,6 +98,10 @@ def mesh_summary(
                         reason = reason or "Non-midpoint C3D10 nodes"
                 volume += float((det / 6).sum())
         evidence = {}
+        # Curved quadratic tets still have known node and element counts.
+        if analysis_type == "modal":
+            evidence.update(node_count=len(nodes), element_count=len(elements),
+                            element_types=sorted({kind for _, kind, _ in elements}))
         if flat_count:
             evidence["warning"] = {
                 "code": "degenerate_tetrahedra", "count": flat_count,

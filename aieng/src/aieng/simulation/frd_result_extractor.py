@@ -584,6 +584,9 @@ def _generated_step(deck: str, text: str, run_id: str, analysis_type: str,
         "*NODEPRINT", "*ELPRINT", "*ENDSTEP",
     }
     procedure = "*STATIC"
+    if analysis_type == "modal":
+        procedure = "*FREQUENCY,STORAGE=YES" if "*FREQUENCY,STORAGE=YES" in cards else "*FREQUENCY"
+        allowed -= {"*CLOAD", "*DLOAD"}
     if analysis_type == "thermal_structural":
         procedure = "*UNCOUPLEDTEMPERATURE-DISPLACEMENT,STEADYSTATE"
         allowed.update({"*CONDUCTIVITY", "*EXPANSION", "*INITIALCONDITIONS", "*CFLUX"})
@@ -911,6 +914,37 @@ def _package_cycle(package: Path, path: Path, source: dict, case_id: str) -> dic
                                       source, case_id)
         except (KeyError, TypeError, AttributeError, ArithmeticError) as exc:
             raise ValueError("Unverified thermal cycle") from exc
+
+
+def _modal_model(zf: zipfile.ZipFile, run_id: str) -> dict | None:
+    """Summarize a hash-linked modal deck only if the generated FRD echo agrees."""
+    from .static_material_summary import material_evidence
+    from .static_mesh_summary import mesh_summary
+    from .static_setup_summary import setup_summary
+    from .surface_loads import parse_mesh
+
+    prefix = f"simulation/runs/{run_id}/"
+    source = prefix + "solver_input.inp"
+    try:
+        _verified_run(zf, run_id, "modal")
+        if json.loads(zf.read("manifest.json"))["units"].get("force") != "N":
+            return None
+        deck = zf.read(source).decode()
+        with zf.open(prefix + "outputs/result.frd") as frd:
+            if not _generated_step(deck, frd.read(512).decode(), run_id, "modal"):
+                return None
+        nodes, elements, sets = parse_mesh(deck, strict_nsets=True)
+        mesh = mesh_summary(deck, nodes, elements, analysis_type="modal")
+        if "node_count" not in mesh:
+            return None  # Incomplete mesh parsing could also corrupt support bounds.
+        return {
+            "source": source,
+            "mesh": mesh,
+            **material_evidence(deck, analysis_type="modal"),
+            "setup": setup_summary(deck, nodes, sets, analysis_type="modal"),
+        }
+    except (KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile):
+        return None
 
 
 def _verified_set_evidence(
