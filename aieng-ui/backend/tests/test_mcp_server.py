@@ -113,6 +113,67 @@ def receive_project(tmp_path, monkeypatch):
     return call, data / "projects" / pid, source
 
 
+def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
+    import asyncio
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app import mcp_server as ms
+    from app.config import Settings
+    from app.project_io import default_project, project_dir, save_project
+    from app.runtime_registry import cae
+
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    server = _build_mcp_server()
+    _read_guide(server, "cae")
+    tool = _tool_dict(server)["cae_compare_runs"]
+    assert _hint(tool.annotations, "readOnlyHint")
+    assert "load_envelope" in tool.description
+    assert tool.parameters["required"] == ["project_id"]
+    schema = tool.parameters["properties"]["load_envelope"]
+    assert set(schema["required"]) == {"component", "limit_mm"}
+    assert schema["properties"]["component"]["enum"] == ["Ux", "Uy", "Uz"]
+
+    settings = Settings.from_env()
+    project = save_project(settings, {**default_project("review"), "aieng_file": "fixture.aieng"})
+    pid = project["id"]
+    package = project_dir(settings, pid) / "fixture.aieng"
+    review = Mock(return_value={"status": "insufficient_evidence", "runs": [], "governing": None})
+    monkeypatch.setitem(sys.modules, "aieng.simulation.load_envelope", SimpleNamespace(review_load_envelope=review))
+    monkeypatch.setattr(cae, "_compare_runs", Mock(side_effect=AssertionError("unexpected ordinary comparison")))
+
+    def call(envelope, **options):
+        args = {"project_id": pid, "load_envelope": envelope, **options}
+        return json.loads(_tool_text(asyncio.run(server.call_tool("cae_compare_runs", args))))
+
+    valid = {"component": "Uz", "limit_mm": 0.5}
+    assert call(valid)["code"] == "missing_package_path"
+    package.touch()
+    for envelope in (valid, {**valid, "run_ids": ["run_003", "run_001"]}):
+        assert call(envelope)["status"] == "insufficient_evidence"
+        review.assert_called_once_with(str(package.resolve()), **envelope)
+        review.reset_mock()
+
+    for key in ("package_path", "packagePath"):
+        assert call(valid, **{key: str(package)})["code"] == "invalid_input", key
+        args = {key: str(package), "load_envelope": valid}
+        result = asyncio.run(server.call_tool("cae_compare_runs", args))
+        assert json.loads(_tool_text(result))["code"] == "invalid_input", key
+    for key in ("baseline_run", "currentRun", "load_case_id", "unknown_option", "project_id"):
+        assert call(valid, **{key: None})["code"] == "invalid_input", key
+    for invalid in (
+        None, False, {}, {**valid, "component": "U"}, {**valid, "extra": 0},
+        *({**valid, "limit_mm": n} for n in (False, 0, -1, "1", float("inf"), float("nan"), 10**400)),
+        *({**valid, "run_ids": ids} for ids in (None, [], ["run_1"], ["run_001", "run_001"])),
+    ):
+        assert call(invalid)["code"] == "invalid_input", invalid
+    review.assert_not_called()
+    review.side_effect = ValueError("invalid review")
+    assert call(valid)["message"] == "invalid review"
+
+
 def test_archived_displacement_peak(receive_project) -> None:
     import asyncio
     from pathlib import Path

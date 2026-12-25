@@ -2475,7 +2475,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Read-only before/after comparison of two solver runs in one package. "
+            "Read-only load_envelope review or, by default, before/after comparison of two solver runs. "
             "Each side's numbers are re-derived from THAT run's own "
             "simulation/runs/<run_id>/outputs/*.frd, not from the shared "
             "results/computed_metrics.json (which holds only the latest extraction), "
@@ -2495,6 +2495,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "current_run": {"type": "string", "description": "The 'after' run id (e.g. 'run_002')."},
             "load_case_id": {"type": "string", "description": "Compare only this load case."},
+            "load_envelope": {
+                "type": "object",
+                "description": (
+                    "Use with project_id only, no path or comparison options. Check absolute displacement over static loaded "
+                    "FE faces. Defaults to all archived runs. Report scope, exclusions and limitations."
+                ),
+                "required": ["component", "limit_mm"],
+                "properties": {
+                    "component": {"type": "string", "enum": ["Ux", "Uy", "Uz"]},
+                    "limit_mm": {"type": "number", "exclusiveMinimum": 0},
+                    "run_ids": {
+                        "type": "array", "minItems": 1, "uniqueItems": True,
+                        "items": {"type": "string", "pattern": "^run_[0-9]{3}$", "maxLength": 7},
+                    },
+                },
+                "additionalProperties": False,
+            },
         },
         "additionalProperties": True,
     },
