@@ -18,6 +18,8 @@
 
 ## 快速开始
 
+**免安装体验：** [切换两种载荷](https://armpro24-blip.github.io/cad-cae-copilot/#withdrawn)，看看同一根 8 mm 厚的梁在哪种工况下超过 0.58 mm 的位移上限。
+
 **1. 让 AI 助手自己安装。** 把这段话粘贴给它：
 
 ```text
@@ -36,6 +38,17 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 请核对建模方案和求解权限。自由端应**向下挠约 2.3 mm**。如果结果约为 0.58 mm，请检查是否把 20 mm 当成了竖直高度。
+
+<details>
+<summary>再试一句：载荷降到 80 N 后，挠度还超限吗？</summary>
+
+```text
+只把总载荷改为 80 N。按 2.0 mm 的挠度限值比较两次结果，告诉我哪次合格。保留两次结果供复核。
+```
+
+对照自由端向下的最大挠度：100 N 时约 2.30 mm，超限；80 N 时约 1.84 mm，合格。
+
+</details>
 
 **3. 说“打开工作台”**，就能在浏览器里看模型、点选零件。页面随助手的操作更新，助手会话结束后停止。
 
@@ -115,6 +128,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 - [三次盲测设计](scripts/bench/agent_ab/step_handover/blind_suite/README.md)，其中一个更轻的零件没有通过收敛检查。
 - [立柱的每一侧由哪个载荷决定？](scripts/bench/agent_ab/step_handover/case_trial/README.md)
 - [为什么否决更轻的拉伸夹具](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)，以及[一个通过审查的更轻拉杆](scripts/bench/agent_ab/step_handover/edit_control/README.md)。
+- [开口加宽后减轻了 10.7 g，为什么还要保留原方案？](scripts/bench/agent_ab/step_handover/window_plate/README.md)
 - [另一位工程师能否只凭工程文件完成复核？](scripts/bench/agent_ab/step_handover/package_audit/README.md)
 - [一根悬臂梁，从建模到报告](docs/cad-cae-value-demo.md)
 
@@ -128,7 +142,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 - 生成的 build123d 源码，尺寸有名称，可以直接修改，
 - STEP/STL/GLB 导出，以及 PDF 和 DXF 工程图，
-- 网格、求解输入、原始结果和[工程报告（英文）](demo/report.html)，
+- 网格、求解输入、原始结果和[工程报告（英文）](https://armpro24-blip.github.io/cad-cae-copilot/report.html)，
 - 拓扑映射和稳定的 `@face:*` 指针，大多数修改之后，载荷仍作用在原来的面上。
 
 除了看静态渲染图，你还可以从[搬运叉的一页决策（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)打开可编辑的 `.aieng` 工程，复核三次求解记录。

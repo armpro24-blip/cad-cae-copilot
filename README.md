@@ -18,6 +18,8 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 ## Quick start
 
+**Try it without installing:** [Switch between two loads](https://armpro24-blip.github.io/cad-cae-copilot/#withdrawn). Under which load does the same 8 mm thick beam exceed its 0.58 mm displacement limit?
+
 **1. Let your agent install it.** Paste this into the agent:
 
 ```text
@@ -36,6 +38,17 @@ Ignore gravity. Solve and report the vertical deflection at the free end.
 ```
 
 Review the modeling plan and solver permissions. Expect about **2.3 mm downward** at the free end. If you get about 0.58 mm, check whether the 20 mm side is vertical.
+
+<details>
+<summary>Try a follow-up: does the beam pass at 80 N?</summary>
+
+```text
+Change only the total load to 80 N. Compare both runs against a 2.0 mm deflection limit and tell me which passes. Keep both results for review.
+```
+
+Check the largest downward deflection at the free end. Expect about 2.30 mm at 100 N (fails) and 1.84 mm at 80 N (passes).
+
+</details>
 
 **3. Say "open the workbench"** to see the model in your browser and point at parts of it. The page follows the agent's work and stops when the agent session ends.
 
@@ -114,6 +127,7 @@ Open carrier.aieng in a new project. Without solving again, check the 600 N load
 - [Three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md), including a lighter part that missed the convergence check.
 - [Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)
 - [Why a lighter pull fixture was rejected](scripts/bench/agent_ab/step_handover/pull_fixture/README.md), beside [a lighter tie that passed](scripts/bench/agent_ab/step_handover/edit_control/README.md).
+- [Why keep the original plate when a wider opening saves 10.7 g?](scripts/bench/agent_ab/step_handover/window_plate/README.md)
 - [Can another engineer audit a design from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)
 - [A solved cantilever from start to report](docs/cad-cae-value-demo.md)
 
@@ -127,7 +141,7 @@ The drawing comes from the model and is redrawn when the model changes. It also 
 
 - generated build123d source with named dimensions you can edit,
 - STEP/STL/GLB exports, plus drawings as PDF and DXF,
-- the mesh, solver input, raw results and an [engineering report](demo/report.html),
+- the mesh, solver input, raw results and an [engineering report](https://armpro24-blip.github.io/cad-cae-copilot/report.html),
 - topology maps and stable `@face:*` pointers, so a load stays on its face after most edits.
 
 A full `.aieng` project can serve as a portable engineering evidence passport. Open the [transfer fork decision](scripts/bench/agent_ab/transfer_fork/DECISION.md) to check three archived runs against the editable model instead of trusting a static render.
