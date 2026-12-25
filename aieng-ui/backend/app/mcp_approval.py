@@ -42,19 +42,42 @@ class ApprovalConfirmation(BaseModel):
     note: str = Field(default="", description="Optional reason or note for the audit trail.")
 
 
+class ModelingPlanConfirmation(ApprovalConfirmation):
+    """Confirm the proposed modeling plan, not an immediate CAD change."""
+
+    approve: bool = Field(default=False, description="Approve this modeling plan?")
+
+
+def _quoted_details(data: dict[str, Any]) -> str:
+    # Keep controls and bidirectional text escaped, even in Markdown clients.
+    details = json.dumps(data, indent=2, ensure_ascii=False).replace("<", "\\u003c")
+    # Keep translated plans legible while quoting invisible formatting characters.
+    details = "".join(
+        c if c == "\n" or c.isprintable() else json.dumps(c, ensure_ascii=True)[1:-1]
+        for c in details
+    )
+    return indent(details, "    ")
+
+
 def elicit_approval_message(tool_name: str, tool_input: Any) -> str:
     """Human-facing prompt text for a gated tool's approval request."""
+    if tool_name == "cad.confirm_modeling_plan" and isinstance(tool_input, dict):
+        fields = ("project_id", "summary", "steps", "assumptions", "scope")
+        return (
+            "Approve this modeling plan (cad.confirm_modeling_plan)?\n"
+            "This call does not change CAD. Approval covers subsequent ordinary CAD edits "
+            "only within this project and plan. Separate tool approvals still apply.\n\n"
+            + _quoted_details({key: tool_input[key] for key in fields if key in tool_input})
+        )
     if tool_name == "cad.edit_parameters" and isinstance(tool_input, dict):
         group = {"confirmScopeRisk": False, **tool_input}
-        # Keep controls and bidirectional text escaped, even in Markdown clients.
-        details = json.dumps(group, indent=2, ensure_ascii=True).replace("<", "\\u003c")
         return (
             "Approve all changes below as one group (cad.edit_parameters)?\n"
             "Check the project, feature and starting revision (expected_revision_id).\n"
             "If confirmScopeRisk is true, approval also accepts the risk that changes "
             "may affect multiple parts or geometry with no assigned part. "
             "If false, edits that require this confirmation are blocked.\n\n"
-            + indent(details, "    ")
+            + _quoted_details(group)
         )
     project_id = tool_input.get("project_id") if isinstance(tool_input, dict) else None
     target = f" on project '{project_id}'" if project_id else ""

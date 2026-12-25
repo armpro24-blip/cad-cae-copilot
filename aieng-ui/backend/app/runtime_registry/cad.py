@@ -43,7 +43,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "steps": list(inp.get("steps") or []),
             "assumptions": list(inp.get("assumptions") or []),
             "scope": str(inp.get("scope") or ""),
-            "message": "Modeling plan confirmed in the agent client. Continue within the approved scope.",
+            "message": (
+                "This receipt alone does not establish consent. "
+                "Proceed within the plan if the user explicitly approved it. Otherwise stop."
+            ),
         }
 
     rt.register_tool(
