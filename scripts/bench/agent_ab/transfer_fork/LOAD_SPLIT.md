@@ -11,6 +11,8 @@ These are peak absolute vertical nodal displacements on the 3 mm mesh. Both case
 
 **A 10% load increase exceeds the displacement limit.** With the same supports and load directions, the linear model scales each displacement by 1.10. On the 3 mm mesh, 60.5/38.5 N gives an estimated peak of 0.118917 mm. At 22/77 N the −Y tip reaches an estimated 0.148334 mm, exceeding the limit by 0.003334 mm.
 
+[How the agent met the tighter 0.120 mm limit with 0.594 g of extra material](REDESIGN.md)
+
 ## What changed
 
 The underside thickens from 12 to 15 mm over X = 2–52 mm and thins to 8.5 mm over X = 71–116 mm. The top, through-slot, rear clamp face and both end faces keep their original shapes and positions. The single solid measures 66,180 mm³ and weighs 178.686 g.
