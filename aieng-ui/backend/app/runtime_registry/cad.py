@@ -108,6 +108,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "obtain interactive plan approval before executing. "
             "The agent writes the full build123d script and this tool runs it in a sandboxed subprocess — "
             "no LLM API key needed. "
+            "Saved require() checks run again on every edit. Keep design limits fixed, derive "
+            "expected dimensions and volumes from editable parameters, and check one-off targets outside the script. "
             "Code contract: bind the final model to a variable named `result`; omit all export calls "
             "(the runner adds export_step/export_stl/export_gltf automatically). "
             "Name parts by setting `.label` on shapes and combining with `Compound(children=[...])` — "
@@ -410,7 +412,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.validate_subpart"),
         description=(
             "Use aieng.inspect_package with face_query for stored dimensions. "
-            "For repeated edits check the resulting geometry inside the build with require(condition, message). "
+            "Use require(condition, message) in saved builds for persistent design rules. Check one-off values here. "
             "Use this tool for ambiguous evidence and final STEP readback. "
             "Read-only: execute a build123d fragment in an isolated subprocess (no package "
             "write, no project mutation). Returns stdout up to 12,000 characters, with "

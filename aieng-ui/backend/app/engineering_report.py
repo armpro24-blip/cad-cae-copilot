@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from aieng.cae_run_comparison import compare_runs
+from aieng.cae_run_comparison import compare_runs, metrics_link_mismatch
 
 from .config import Settings, now_iso
 from .project_io import get_project, resolve_project_path
@@ -229,6 +229,9 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
         facts["claim_tier"] = contract.get("claim_tier")
         facts["claim_reason"] = contract.get("reason")
         facts["qualifications"] = list(contract.get("qualifications") or [])
+        if mismatch := metrics_link_mismatch(package_path):
+            facts["claim_tier"] = "geometry_link_mismatch"
+            facts["claim_reason"] = mismatch
     except Exception as exc:  # noqa: BLE001 - a report section must not fail the report
         facts["claim_tier"] = None
         facts["claim_error"] = f"{type(exc).__name__}: {exc}"
@@ -1087,7 +1090,10 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
     thumbnail_uri = _thumbnail_data_uri(package_path)
     stress_figure = _stress_figure(package_path)
     run_comparison = _run_comparison(package_path)
+    analysis = _analysis_facts(package_path)
     warnings = list(bom_warnings)
+    if analysis.get("claim_tier") == "geometry_link_mismatch":
+        warnings.append(analysis["claim_reason"])
     warnings.extend(str(item) for item in (review_packet.get("warnings") or []))
     warnings.extend(str(item) for item in (credibility.get("warnings") or []))
     # A comparison whose run did not complete, or whose FRD is missing a field,
@@ -1116,7 +1122,7 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
             "warnings": warnings,
         },
         "credibility": credibility,
-        "analysis": _analysis_facts(package_path),
+        "analysis": analysis,
         "run_comparison": run_comparison,
         "provenance": _provenance(package_path, result_evidence if isinstance(result_evidence, dict) else {}),
         "review_packet": review_packet,
@@ -1127,6 +1133,11 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
         payload["results_scope"] = (
             "The last extraction and its yield ratio are separate from the historical STEP screen. "
             + RESULTS_SCOPE
+        )
+    if analysis.get("claim_tier") == "geometry_link_mismatch":
+        payload["results_scope"] = (
+            f"{analysis['claim_reason']} Saved key results are untrusted; yield margin withheld. "
+            + payload.get("results_scope", RESULTS_SCOPE)
         )
     payload["html"] = _html_report(payload)
     return payload

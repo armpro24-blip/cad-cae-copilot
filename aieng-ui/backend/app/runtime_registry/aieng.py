@@ -1728,7 +1728,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "For independent named loads, see step_load_cases for limits, whole-part and regional "
             "governing cases and caveats. Incomplete screens do not establish a decision. "
             "Call this first when starting work on a project to understand its current state. "
-            "Pass displacement_peak_run with an exact archived run ID for the static peak "
+            "For one static run pass displacement_peak_run with its exact archived ID. "
+            "Check geometry_link, static_model, force_balance and load_set_displacements for each loaded set when available. "
+            "The global peak gives "
             "nodal displacement, vector and undeformed location. Check static_forces for supported deck loads, restraints and archived DAT reactions. "
             'For targeted dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
             "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
@@ -1896,7 +1898,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Then check geometry in aieng.agent_context and revalidate conditions. "
             "Before editing an imported STEP check cad.get_source for has_base. "
             "For initial dimensions use aieng.inspect_package with a targeted face_query. "
-            "Check intermediate dimensions inside builds with require(condition, message). "
+            "Saved require(condition, message) checks persist across edits. Derive expected dimensions from parameters. "
             "Reimport the final exported STEP in cad.validate_subpart to verify delivery."
         ),
         input_schema=_schema("aieng.convert"),

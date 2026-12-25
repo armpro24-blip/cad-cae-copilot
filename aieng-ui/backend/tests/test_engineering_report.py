@@ -38,7 +38,7 @@ def _make_project(settings: Settings) -> tuple[str, Path]:
     return project_id, pkg_path
 
 
-def _write_report_package(pkg_path: Path) -> None:
+def _write_report_package(pkg_path: Path, *, source: dict | None = None) -> None:
     pkg_path.parent.mkdir(parents=True, exist_ok=True)
     feature_graph = {
         "format_version": "0.1.0",
@@ -88,6 +88,8 @@ def _write_report_package(pkg_path: Path) -> None:
             }
         ],
     }
+    if source:
+        metrics["metrics_source"].update(source)
     with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps({"model_id": "report-test", "resources": {}}))
         zf.writestr("graph/feature_graph.json", json.dumps(feature_graph))
@@ -307,6 +309,51 @@ def test_report_identifies_default_pair_and_limits_key_results_to_extraction(tmp
     }
     scope = report["summary"]["results_scope"]
     assert "not a governing envelope" in scope and scope in html
+
+
+@pytest.mark.parametrize("bad_run, source", [
+    ("run_002", {"run_id": "run_002"}),
+    ("run_002", {"source_files": ["simulation/runs/run_002/outputs/result.frd"]}),
+    ("run_003", {"run_id": "run_002"}),
+])
+def test_report_checks_the_extraction_not_just_the_comparison_pair(
+    tmp_path: Path, bad_run: str, source: dict,
+) -> None:
+    from app import runtime as _rt
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings)
+    _write_report_package(pkg_path, source=source)
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr("simulation/cae_imports/parsed_materials.json", json.dumps(
+            {"materials": [{"name": "Al6061-T6", "yield_strength": 276.0}]}))
+        zf.writestr("simulation/runs/run_001/outputs/result.frd", _frd(1.0, 100.0))
+        for run in ("run_002", "run_003"):
+            root = f"simulation/runs/{run}/"
+            files = {"solver_input.inp": b"*HEADING\n", "outputs/result.frd": _frd(0.42, 87.4).encode()}
+            hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+            if run == bad_run:
+                files["outputs/result.frd"] = _frd(0.5, 120.0).encode()
+            for name, data in files.items():
+                zf.writestr(root + name, data)
+            zf.writestr(root + "solver_run.json", json.dumps({
+                "run_id": run, "state": "completed", "solved": True, "artifact_sha256": hashes,
+            }))
+
+    output = _rt.invoke_tool("report.generate", {"project_id": project_id, "include_html": True})
+    summary = output["summary"]
+    if bad_run == "run_002":
+        assert summary["run_comparison"] == {"baseline_run": "run_001", "current_run": "run_003"}
+        assert summary["claim_tier"] == "geometry_link_mismatch"
+        assert summary["yield_margin"] is None
+        assert "run_002: geometry link mismatch: Solver outputs/result.frd hash" in summary["results_scope"]
+        assert "<strong>Claim tier</strong> geometry_link_mismatch" in output["html"]
+        assert "yield 276 MPa / peak" not in output["html"]
+    else:
+        assert "run_003: geometry link mismatch" in output["html"]
+        assert summary["claim_tier"] == "executed_solver_result"
+        assert summary["yield_margin"] == pytest.approx(276.0 / 87.4)
 
 
 def test_a_caveat_on_the_comparison_reaches_the_report_warnings(tmp_path: Path) -> None:

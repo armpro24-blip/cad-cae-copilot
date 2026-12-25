@@ -612,6 +612,31 @@ def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):
     assert result["current"]["geometry_relation"] == "unknown"
 
 
+def test_single_static_run_evidence(tmp_path):
+    from aieng.simulation.displacement_peak import archived_displacement_peak
+
+    pkg = tmp_path / "single.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _static_run(zf, "run_001", 30, first_set="1,2,3", second_set="1,2,4",
+                    cload_rows="1,1,10\n2,1,10\n3,1,10\n1,1,20\n2,1,20\n4,1,20",
+                    provenance={"element_size_mm": 2.5})
+    original = pkg.read_bytes()
+    peak = archived_displacement_peak(pkg, "run_001")
+    assert pkg.read_bytes() == original
+    assert peak["max_magnitude"] == 1
+    assert peak["geometry_link"]["status"] == "unverified"
+    assert peak["recorded_target_element_size_mm"] == 2.5
+    assert peak["static_model"]["mesh"]["bounds_mm"] == {"min": [0, 0, 0], "max": [1, 2, 3]}
+    assert peak["force_balance"]["uniform_face_loads_n"] == {"LOAD_001": [30, 0, 0], "LOAD_002": [60, 0, 0]}
+    assert set(peak["load_set_displacements"]["sets"]) == {"LOAD_001", "LOAD_002"}
+    with zipfile.ZipFile(pkg, "a") as zf:
+        _static_run(zf, "run_002", 100)
+    side = compare_runs(pkg)["baseline"]
+    for key in ("force_balance", "load_set_displacements", "static_model", "geometry_link"):
+        assert peak[key] == side[key]
+
+
 def _static_run(zf, run_id, force, fault="", *, density=None, second_set=None,
                 first_set="2", cload_rows=None, provenance=None):
     prefix = f"simulation/runs/{run_id}/"

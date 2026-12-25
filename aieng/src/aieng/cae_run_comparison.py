@@ -44,6 +44,7 @@ from .simulation.frd_result_extractor import extract_computed_metrics
 __all__ = [
     "compare_runs",
     "list_runs",
+    "metrics_link_mismatch",
 ]
 
 RUNS_PREFIX = "simulation/runs/"
@@ -101,6 +102,34 @@ def _sort_key(run_id: str) -> tuple[int, str]:
     return (int(match.group(1)) if match else -1, run_id)
 
 
+def _solver_status(data: dict) -> dict:
+    record = {}
+    state = str(data.get("state") or data.get("status") or "").lower()
+    # Same definition as `cae_result_summary._solver_run_completed`:
+    # a record that exists is not a run that succeeded.
+    record["solver_executed"] = state == "completed" and data.get("solved") is True
+    record["analysis_type"] = data.get("analysis_type")
+    return record
+
+
+def _deck_geometry(zf: zipfile.ZipFile, run_id: str, data: dict) -> dict:
+    record = {"geometry_revision": None}
+    member = f"{RUNS_PREFIX}{run_id}/deck_provenance.json"
+    revision = data.get("geometry_revision")
+    # `None` = no provenance recorded, which is NOT revision 0.
+    # A deck written before provenance existed cannot say what
+    # geometry it was built for, and saying "0" would invent it.
+    inp = f"{RUNS_PREFIX}{run_id}/solver_input.inp"
+    # Older decks identify the run by its directory alone.
+    if (data.get("run_id", run_id) == run_id and zf.namelist().count(member) == 1
+            and data.get("solver_input", inp) == inp):
+        record["geometry_revision"] = _revision(revision)
+        size = data.get("element_size_mm")
+        if type(size) in (int, float) and 0 < size < math.inf:
+            record["recorded_target_element_size_mm"] = size
+    return record
+
+
 def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
     """Every solver run the package records, oldest id first.
 
@@ -137,29 +166,14 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
                 record["solver_run_member"] = member
                 data = _read_json(zf, member)
                 if isinstance(data, dict):
-                    state = str(data.get("state") or data.get("status") or "").lower()
-                    # Same definition as `cae_result_summary._solver_run_completed`:
-                    # a record that exists is not a run that succeeded.
-                    record["solver_executed"] = state == "completed" and data.get("solved") is True
-                    record["analysis_type"] = data.get("analysis_type")
+                    record.update(_solver_status(data))
                     record["solver"] = data.get("solver")
                     record["finished_at"] = data.get("finished_at")
             elif member == f"{RUNS_PREFIX}{run_id}/deck_provenance.json":
                 record["deck_provenance_member"] = member
                 data = _read_json(zf, member)
                 if isinstance(data, dict):
-                    revision = data.get("geometry_revision")
-                    # `None` = no provenance recorded, which is NOT revision 0.
-                    # A deck written before provenance existed cannot say what
-                    # geometry it was built for, and saying "0" would invent it.
-                    inp = f"{RUNS_PREFIX}{run_id}/solver_input.inp"
-                    # Older decks identify the run by its directory alone.
-                    if (data.get("run_id", run_id) == run_id and names.count(member) == 1
-                            and data.get("solver_input", inp) == inp):
-                        record["geometry_revision"] = _revision(revision)
-                        size = data.get("element_size_mm")
-                        if type(size) in (int, float) and 0 < size < math.inf:
-                            record["recorded_target_element_size_mm"] = size
+                    record.update(_deck_geometry(zf, run_id, data))
                     bindings = data.get("setup_bindings")
                     # `None` = the deck did not record what it bound, which is
                     # not the same as "it bound nothing".
@@ -181,6 +195,39 @@ def _sha256(zf: zipfile.ZipFile, member: str) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _geometry_relation(revision: int | None, active: int | None) -> str:
+    if active is None or revision is None or revision > active:
+        return "unknown"
+    return "older" if revision < active else "same_revision"
+
+
+def metrics_link_mismatch(package_path: str | Path) -> str | None:
+    """Report a known mismatch for the saved extraction, independent of pair selection."""
+    with zipfile.ZipFile(package_path, "r") as zf:
+        metrics = _read_json(zf, "results/computed_metrics.json")
+        source = metrics.get("metrics_source") if isinstance(metrics, dict) else None
+        if not isinstance(source, dict):
+            return None
+        run_id = source.get("run_id")
+        files = source.get("source_files")
+        if not run_id and isinstance(files, list):
+            ids = {_run_id_of(f) for f in files if isinstance(f, str) and f.endswith(_FRD_SUFFIX)}
+            ids.discard(None)
+            if len(ids) == 1:
+                run_id = ids.pop()
+        if not run_id:
+            return None  # Legacy extraction with no attributable run.
+        run = next((r for r in list_runs(package_path) if r["run_id"] == run_id), None)
+        if run is None:
+            return None
+        active, _, _ = _active_geometry(zf)
+        run["geometry_relation"] = _geometry_relation(run["geometry_revision"], active)
+        link = _geometry_link(zf, run)
+        if link["status"] == "mismatch":
+            return f"{run_id}: geometry link mismatch: {link['reason']}."
+        return None
 
 
 def _geometry_link(zf: zipfile.ZipFile, run: dict[str, Any]) -> dict[str, Any]:
@@ -273,6 +320,46 @@ def _stage_frd(zf: zipfile.ZipFile, member: str, into: Path) -> Path:
     target = into / member.replace("/", "_")
     target.write_bytes(zf.read(member))
     return target
+
+
+def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
+    return extract_computed_metrics(
+        staged,
+        source_files=[run["frd_member"]],
+        run_id=run["run_id"],
+        # So buckling mode shapes are compared as buckling factors,
+        # not as "mm" and "MPa" of a normalised eigenvector.
+        analysis_type=run.get("analysis_type"),
+        run_package=package,
+        _compare_static_balance=(
+            run["analysis_type"] == "static"
+            and run["frd_member"] == f"{RUNS_PREFIX}{run['run_id']}/outputs/result.frd"
+        ),
+    )
+
+
+def _static_run_evidence(package: Path, zf: zipfile.ZipFile, run_id: str, solver: dict, staged: Path) -> dict:
+    """Check the selected run before making any peak or setup claims."""
+    prefix = f"{RUNS_PREFIX}{run_id}/"
+    deck = _read_json(zf, prefix + "deck_provenance.json")
+    evidence = _deck_geometry(zf, run_id, deck if isinstance(deck, dict) else {})
+    active, pending, _ = _active_geometry(zf)
+    evidence.update(
+        active_geometry_revision=active,
+        requires_revalidation=pending,
+        geometry_relation=_geometry_relation(evidence["geometry_revision"], active),
+    )
+    run = {"run_id": run_id, "frd_member": prefix + "outputs/result.frd",
+           **_solver_status(solver), **evidence}
+    link = evidence["geometry_link"] = _geometry_link(zf, run)
+    if link["status"] == "mismatch":
+        raise ValueError(f"{run_id}: geometry link mismatch: {link['reason']}.")
+    if run["analysis_type"] == "static":
+        metrics = _run_metrics(package, run, staged)
+        for key in ("force_balance", "load_set_displacements", "static_model"):
+            if key in metrics:
+                evidence[key] = metrics[key]
+    return evidence
 
 
 def _metrics_by_load_case(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -624,14 +711,11 @@ def compare_runs(
             sides: dict[str, dict[str, Any]] = {}
             for role, run in (("baseline", baseline), ("current", current)):
                 revision = run["geometry_revision"]
-                if active is None or revision is None or revision > active:
-                    run["geometry_relation"] = "unknown"
+                run["geometry_relation"] = _geometry_relation(revision, active)
+                if run["geometry_relation"] == "unknown":
                     warnings.append(f"{run['run_id']}: relation to active geometry is unknown.")
-                elif revision < active:
-                    run["geometry_relation"] = "older"
+                elif run["geometry_relation"] == "older":
                     warnings.append(f"{run['run_id']}: revision {revision} predates active revision {active}.")
-                else:
-                    run["geometry_relation"] = "same_revision"
                 link = run["geometry_link"] = _geometry_link(zf, run)
                 if link["status"] == "unverified" and "reason" in link:
                     warnings.append(f"{run['run_id']}: {link['reason']}")
@@ -651,19 +735,7 @@ def compare_runs(
                 }
             for role, run in (("baseline", baseline), ("current", current)):
                 staged = _stage_frd(zf, run["frd_member"], tmpdir)
-                metrics = extract_computed_metrics(
-                    staged,
-                    source_files=[run["frd_member"]],
-                    run_id=run["run_id"],
-                    # So buckling mode shapes are compared as buckling factors,
-                    # not as "mm" and "MPa" of a normalised eigenvector.
-                    analysis_type=run.get("analysis_type"),
-                    run_package=package,
-                    _compare_static_balance=(
-                        run["analysis_type"] == "static"
-                        and run["frd_member"] == f"{RUNS_PREFIX}{run['run_id']}/outputs/result.frd"
-                    ),
-                )
+                metrics = _run_metrics(package, run, staged)
                 for warning in metrics.get("warnings") or []:
                     warnings.append(f"{run['run_id']}: {warning}")
                 sides[role] = _metrics_by_load_case(metrics)
