@@ -10146,11 +10146,12 @@ def _constant_is_shared_in_source(pkg_path: Any, constant_name: str) -> bool:
 
 
 def _parameter_scope_risk(
-    pkg_path: Path, edited_feature: dict[str, Any], cad_parameter_name: str,
+    pkg_path: Path, edited_feature: dict[str, Any], cad_parameter_name: str, *, shared_in_graph: bool,
 ) -> dict[str, Any] | None:
     feature_type = str(edited_feature.get("type") or "")
     return _parameter_scope_risk_details(
         feature_type, edited_feature.get("name"), cad_parameter_name,
+        shared_in_graph=shared_in_graph,
         shared_in_source=feature_type not in ("global_params", "model_params")
         and _constant_is_shared_in_source(pkg_path, cad_parameter_name),
     )
@@ -10158,6 +10159,7 @@ def _parameter_scope_risk(
 
 def _parameter_scope_risk_details(
     feature_type: str, feature_name: str | None, cad_parameter_name: str, *, shared_in_source: bool,
+    shared_in_graph: bool,
 ) -> dict[str, Any] | None:
     """Describe the edit gate using either a single edit check or the listing's batch analysis."""
     scope_risk: dict[str, Any] | None = None
@@ -10190,6 +10192,13 @@ def _parameter_scope_risk_details(
             ),
             "confirmation_field": "confirmScopeRisk",
             "detected_from": "source_usage",
+        }
+    elif shared_in_graph:
+        scope_risk = {
+            "scope": "global",
+            "reason": f"{cad_parameter_name} is indexed under multiple named parts.",
+            "confirmation_field": "confirmScopeRisk",
+            "detected_from": "feature_graph",
         }
     return scope_risk
 
@@ -10575,7 +10584,7 @@ def _apply_parameter_edits(
         feature = resolved["feature"]
         parameter = resolved["parameter"]
         constant = resolved["cad_parameter_name"]
-        risk = _parameter_scope_risk(pkg_path, feature, constant)
+        risk = _parameter_scope_risk(pkg_path, feature, constant, shared_in_graph=resolved["shared_in_graph"])
         if constant in seen:
             return {"status": "error", "code": "duplicate_parameter",
                     "message": f"Multiple edits target {constant!r}."}
@@ -10658,7 +10667,7 @@ def _apply_parameter_edits(
                 "new_value": new_value,
             }
 
-    if scope_risk and not confirm_scope_risk:
+    if scope_risk and confirm_scope_risk is not True:
         return {
             "status": "error",
             "code": "scope_risk_confirmation_required",

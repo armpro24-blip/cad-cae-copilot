@@ -171,7 +171,7 @@ def test_propose_parametric_edit_global_scope_requires_confirmation(tmp_path: Pa
     assert proposal["status"] == "ok"
     assert proposal["scope"] == "global"
     assert proposal["scope_risk"]["scope"] == "global"
-    assert proposal["next_action"]["input"]["confirmScopeRisk"] is True
+    assert proposal["next_action"]["input"]["confirmScopeRisk"] is False
 
 
 def test_edit_parameter_records_pre_edit_snapshot_and_stale_evidence(tmp_path: Path) -> None:

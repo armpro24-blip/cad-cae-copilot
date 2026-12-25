@@ -223,6 +223,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         for entry in parameters:
             entry["scope_risk"] = _parameter_scope_risk_details(
                 entry["feature_type"], entry["feature_name"], entry["cad_parameter_name"],
+                shared_in_graph=entry.get("scope_source") == "feature_graph",
                 shared_in_source=entry.get("scope_source") == "source_usage",
             )
         summary = summarize_parameter_index(index)
@@ -775,7 +776,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             timeout=int(inp.get("timeout", 120)),
             response_detail=str(inp.get("response_detail") or "full"),
             thumbnail=inp.get("thumbnail") if isinstance(inp.get("thumbnail"), bool) else None,
-            confirm_scope_risk=bool(inp.get("confirmScopeRisk")),
+            confirm_scope_risk=inp.get("confirmScopeRisk") is True,
             proposal_id=str(inp.get("proposal_id")) if inp.get("proposal_id") else None,
         )
         # edit_build123d_parameter already records a pre-edit snapshot before mutating

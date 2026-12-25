@@ -291,25 +291,10 @@ def propose_parametric_edit(
     protected_risks = _protected_feature_risks(edited_feature, param_info, pkg_path)
     design_target_impacts = _design_target_impacts(edited_feature, param_info, pkg_path)
 
-    scope = "local"
-    if feature_type == "global_params":
-        scope = "global"
-    elif feature_type == "model_params":
-        scope = "unscoped"
-
-    scope_risk = None
-    if scope == "global":
-        scope_risk = {
-            "scope": "global",
-            "reason": "parameter belongs to shared/global dimensions and may affect multiple parts",
-            "confirmation_field": "confirmScopeRisk",
-        }
-    elif scope == "unscoped":
-        scope_risk = {
-            "scope": "unscoped",
-            "reason": "parameter could not be bound to one named part",
-            "confirmation_field": "confirmScopeRisk",
-        }
+    scope_risk = _cg._parameter_scope_risk(
+        pkg_path, edited_feature, cad_parameter_name, shared_in_graph=contract["shared_in_graph"],
+    )
+    scope = scope_risk["scope"] if scope_risk else "local"
 
     proposal_id = f"pep_{uuid.uuid4().hex[:12]}"
 
@@ -349,9 +334,12 @@ def propose_parametric_edit(
                 "parameterName": parameter_name,
                 "newValue": new_value,
                 "proposal_id": proposal_id,
-                "confirmScopeRisk": scope_risk is not None,
+                "confirmScopeRisk": False,
             },
-            "reason": "Apply the approved proposal; requires explicit user approval.",
+            "reason": (
+                "Set confirmScopeRisk=true only after the user explicitly approves the edit and its scope risk."
+                if scope_risk else "Apply the approved proposal; requires explicit user approval."
+            ),
         },
     }
 

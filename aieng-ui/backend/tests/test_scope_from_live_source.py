@@ -168,6 +168,76 @@ def test_listing_discloses_the_edit_gate_before_confirmation(tmp_path: Path) -> 
         assert package.read_bytes() == before
 
 
+def test_stored_part_owners_gate_single_and_group_edits(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import app_factory, cad_generation, runtime
+    from app.main import default_project, save_project
+    from app.project_io import project_dir
+    from test_parametric_edit_proposal import _make_settings
+
+    settings = _make_settings(tmp_path)
+    app = app_factory.create_app(settings)
+    project = default_project("assembly")
+    project["aieng_file"] = "assembly.aieng"
+    pid = save_project(settings, project)["id"]
+    package = project_dir(settings, pid) / project["aieng_file"]
+    features = [
+        {"id": side, "name": f"rail_{side}", "type": "named_part", "parameters": {
+            f"{side}_width": {"cad_parameter_name": "WIDTH", "current_value": 5},
+            "height": {"cad_parameter_name": "HEIGHT", "current_value": 5},
+            "offset": {"cad_parameter_name": f"{side}_OFFSET", "current_value": 5},
+        }}
+        for side in ("A", "B")
+    ]
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("graph/feature_graph.json", json.dumps({"features": features}))
+        archive.writestr("geometry/source.py", "WIDTH = 5\nHEIGHT = 5\nA_OFFSET = 5\nB_OFFSET = 5\n")
+    before = package.read_bytes()
+    monkeypatch.setattr(cad_generation, "_compute_parameter_edit_preview",
+                        lambda *a, **kw: {"status": "error", "code": "reached_preview"})
+    listed = runtime.invoke_tool("cad.list_editable_parameters", {"project_id": pid})
+    assert listed["summary"]["by_scope"] == {"global": 4, "local": 2, "unscoped": 0}
+    for entry in listed["parameters"]:
+        args = {"project_id": pid, "featureId": entry["featureId"],
+                "parameterName": entry["parameterName"], "newValue": 6}
+        proposal = runtime.invoke_tool("cad.propose_edit_parameter", args)
+        assert proposal["scope"] == entry["scope"]
+        assert proposal["scope_risk"] == entry["scope_risk"]
+        assert proposal["approval_required"] is True
+        assert proposal["next_action"]["input"]["confirmScopeRisk"] is False
+        result = runtime.invoke_tool("cad.edit_parameter", proposal["next_action"]["input"])
+        if entry["parameterName"] == "offset":
+            assert entry["scope"] == "local" and entry["scope_risk"] is None
+            assert result["code"] == "reached_preview"
+        else:
+            assert entry["scope"] == "global"
+            assert result["code"] == "scope_risk_confirmation_required"
+            assert result["scope_risk"] == entry["scope_risk"]
+            for flag, code in (("false", "scope_risk_confirmation_required"), (True, "reached_preview")):
+                assert runtime.invoke_tool("cad.edit_parameter", {**args, "confirmScopeRisk": flag})["code"] == code
+
+    url = f"/api/projects/{pid}/parametric-edit-proposals"
+    client = TestClient(app)
+    proposal = client.post(url, json={"featureId": "A", "parameterName": "height", "newValue": 6}).json()
+    apply_url = f"{url}/{proposal['proposal_id']}/apply"
+    rejected = client.post(apply_url, json={"confirmScopeRisk": "false"}).json()
+    assert rejected["code"] == "scope_risk_confirmation_required"
+    assert client.post(apply_url, json={"confirmScopeRisk": True}).json()["code"] == "reached_preview"
+
+    group = {"project_id": pid, "featureId": "A", "expected_revision_id": "0", "edits": [
+        {"parameterName": "WIDTH", "newValue": 6}, {"parameterName": "height", "newValue": 7},
+    ]}
+    assert runtime.invoke_tool("cad.edit_parameters", group)["code"] == "scope_risk_confirmation_required"
+    group["confirmScopeRisk"] = True
+    assert runtime.invoke_tool("cad.edit_parameters", group)["code"] == "reached_preview"
+    group["edits"][1]["parameterName"] = "offset"
+    assert runtime.invoke_tool("cad.edit_parameters", group)["code"] == "scope_mismatch"
+    assert package.read_bytes() == before
+
+
 def test_the_edit_gate_sees_the_shared_constant(tmp_path: Path) -> None:
     pkg = _package(tmp_path, _SOURCE)
     assert _constant_is_shared_in_source(pkg, "PLATE_THICKNESS") is True

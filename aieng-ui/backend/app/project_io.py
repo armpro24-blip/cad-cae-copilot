@@ -1943,6 +1943,9 @@ def _validate_cad_parameter_edit_contract(
         if max_value is not None and new_value > max_value:
             raise ValueError(f"new_value {new_value!r} is above max_value {max_value!r}")
 
+    from .agent_autopilot.parameter_binding import shared_part_constants
+
+    constant = param.get("cad_parameter_name") or parameter_name
     _model_kind = feature_graph.get("model_kind", "auto")
     if _model_kind not in ("mechanical", "organic", "auto"):
         _model_kind = "auto"
@@ -1950,7 +1953,8 @@ def _validate_cad_parameter_edit_contract(
         "feature": feature,
         "parameter": param,
         "cad_object_name": feature.get("cad_object_name") or feature_id,
-        "cad_parameter_name": param.get("cad_parameter_name") or parameter_name,
+        "cad_parameter_name": constant,
+        "shared_in_graph": constant in shared_part_constants(features),
         "model_kind": _model_kind,
     }
 
