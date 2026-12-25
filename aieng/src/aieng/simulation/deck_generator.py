@@ -162,6 +162,64 @@ def _setup_sha256(zf: zipfile.ZipFile) -> str:
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _legacy_static_changed(zf: zipfile.ZipFile, deck: str, nsets: dict) -> bool:
+    """Compare only simple restraints and unambiguously attributable CLOADs."""
+    from .force_balance import _load_set_resultants, _loads_and_supports
+    from .static_setup_summary import _simple_cards
+
+    if not _simple_cards(deck):
+        return False
+    nodes, supports, forces, _, sets, gravity, _ = _loads_and_supports(deck, strict_nsets=True)
+    setup = _read_optional_yaml(zf, SETUP_PATH)
+    mapping = _read_optional_json(zf, CAE_MAPPING_PATH)
+    bcs = _resolve_boundary_conditions(setup, _read_optional_json(zf, PARSED_BCS_PATH), mapping, [])
+    fixed = {}
+    for bc in bcs:
+        first, last = bc["dof_start"], bc["dof_end"]
+        if not 1 <= first <= last <= 3 or float(bc.get("value", 0)) != 0:
+            return False
+        fixed.setdefault(bc["target"], set()).update(range(first - 1, last))
+    if fixed.keys() == supports.keys() and fixed.keys() <= nsets.keys():
+        if any(fixed[name] != {axis for _, axis in rows} for name, rows in supports.items()):
+            return True
+
+    names = [name for name in nsets if name.startswith("LOAD_")]
+    actual = _load_set_resultants(deck, sets, names, forces, gravity).get("load_sets_n")
+    if not actual or not all(math.isfinite(f) for f in forces.values()):
+        return False
+    parsed = _read_optional_json(zf, PARSED_LOADS_PATH)
+    # The emitter can default malformed or absent components. Those defaults
+    # are not evidence of an edit to a legacy setup.
+    raw = setup.get("loads") if isinstance(setup, dict) else None
+    if not raw:
+        raw = parsed["loads"]
+    for entry in raw:
+        if not isinstance(entry, dict) or entry.get("type", "force") != "force":
+            return False
+        if "dof" not in entry:
+            vector = entry["direction"]
+            if (not isinstance(vector, list) or len(vector) != 3
+                    or not all(math.isfinite(x) for x in vector)
+                    or not any(abs(x) > 1e-9 for x in vector)
+                    or not math.isfinite(float(entry["value_n"]))):
+                return False
+    loads = _resolve_loads(setup, parsed, mapping, [])
+    expected = {}
+    for load in loads:
+        axis, value = load["dof"], float(load["value"])
+        if axis not in (1, 2, 3) or not math.isfinite(value):
+            return False
+        expected.setdefault(load["target"], [0.0] * 3)[axis - 1] += value
+    if actual.keys() != expected.keys():
+        return False
+    # Distributed cards use .8g; equal splits use .6f per node.
+    return any(
+        not math.isclose(a, b, rel_tol=1e-7, abs_tol=len(sets[name]) * 5e-7)
+        for name in names if any(actual[name]) and set(sets[name]) <= nodes.keys()
+        for a, b in zip(actual[name], expected[name])
+    )
+
+
 def deck_setup_changed(zf: zipfile.ZipFile, provenance: dict[str, Any], member: str) -> bool:
     """Return true only for evidence of a setup mismatch on this generated input."""
     if provenance.get("solver_input") != member:
@@ -174,16 +232,31 @@ def deck_setup_changed(zf: zipfile.ZipFile, provenance: dict[str, Any], member: 
             # A setup that no longer resolves cannot match the one we generated.
             return True
 
-    # Older static/modal decks can still prove an elastic mismatch when the
-    # geometry link identifies the exact deck and it has one solid material.
     link = provenance.get("geometry_link")
-    if not isinstance(link, dict) or not link.get("solver_input_sha256"):
+    deck_hash = link.get("solver_input_sha256") if isinstance(link, dict) else None
+    nsets = provenance.get("setup_nsets")
+    if not deck_hash and (link is not None or not isinstance(nsets, dict) or not nsets):
         return False
     data = zf.read(member)
-    if hashlib.sha256(data).hexdigest() != link["solver_input_sha256"]:
+    if deck_hash and hashlib.sha256(data).hexdigest() != deck_hash:
+        return False
+    try:
+        deck = data.decode("utf-8")
+        # Some generated inputs predate geometry links. Match the run stamp
+        # before using their recorded NSETs to interpret the archived cards.
+        title = deck.split("\n", 2)[1].strip()
+        if (isinstance(nsets, dict) and recorded is None
+                and title.startswith(("AIENG generated solver input - model_id=", "AIENG run_id="))
+                and title.endswith(f" run_id={provenance['run_id']}")
+                and _legacy_static_changed(zf, deck, nsets)):
+            return True
+    except (DeckGenerationError, KeyError, IndexError, ValueError, TypeError, OverflowError):
+        pass
+
+    # Elastic evidence still requires a verified geometry link.
+    if not deck_hash:
         return False
     from aieng.simulation.static_material_summary import material_evidence
-
     try:
         materials = _resolve_materials(
             _read_optional_yaml(zf, SETUP_PATH), _read_optional_json(zf, PARSED_MATERIALS_PATH)

@@ -48,8 +48,8 @@ def _cards(deck: str):
             yield keyword, [field.strip() for field in line.split(",")]
 
 
-def _loads_and_supports(deck: str):
-    nodes, elements, sets = parse_mesh(deck)
+def _loads_and_supports(deck: str, *, strict_nsets: bool = False):
+    nodes, elements, sets = parse_mesh(deck, strict_nsets=strict_nsets)
     supports = defaultdict(set)
     loads = defaultdict(float)
     equations = defaultdict(list)
