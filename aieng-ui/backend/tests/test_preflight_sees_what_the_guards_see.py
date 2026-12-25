@@ -142,6 +142,56 @@ def test_a_deck_from_before_the_edit_is_not_ready_to_run(preflight, tmp_path) ->
     assert result["preflight"]["current_geometry_revision"] == 1
 
 
+def test_setup_change_blocks_old_deck_even_after_a_fresh_solve(preflight, tmp_path) -> None:
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+
+    from aieng.simulation.deck_generator import generate_solver_input_package
+    from app import runtime
+
+    pkg = _package(tmp_path / "setup.aieng", with_deck=False)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/cae_imports/source_solver_deck.inp",
+                    "*NODE\n1,0,0,0\n2,1,0,0\n*NSET,NSET=@face:face_001\n1\n*NSET,NSET=@face:face_002\n2\n")
+    generate_solver_input_package(pkg)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/setup.yaml", "materials: {Steel: {youngs_modulus_mpa: 165000}}")
+        zf.writestr("state/revalidation_status.json", '{"requires_revalidation":true,"current_geometry_revision":0}')
+
+    def solve(run_id):
+        return runtime.invoke_tool("cae.run_solver", {
+            "package_path": str(pkg), "input_deck_path": f"simulation/runs/{run_id}/solver_input.inp",
+            "extract_results": False, "refresh_summary": False,
+        })
+
+    with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["fake"], "stub")), \
+         patch("subprocess.run", return_value=CompletedProcess([], 0, "", "")) as solver:
+        def assert_stale(next_run):
+            before = pkg.read_bytes()
+            check = preflight(pkg)
+            assert not check["ready_to_run"] and check["preflight"]["stale_deck"]
+            assert "deck_not_prepared" in check["blocked_reason_codes"]
+            assert "cae.run_solver" not in _tools(check)
+            regenerate = _rec(check, "cae.generate_solver_input")
+            assert regenerate["input"]["run_id"] == next_run
+            refused = solve("run_001")
+            assert refused["code"] == "stale_deck" and not refused["solver_execution_performed"]
+            assert "setup" in refused["message"]
+            assert pkg.read_bytes() == before
+            solver.assert_not_called()
+
+        assert_stale("run_002")
+        generate_solver_input_package(pkg, run_id="run_002")
+        assert preflight(pkg, run_id="run_002")["ready_to_run"]
+        assert solve("run_002")["status"] == "completed"
+        solver.assert_called_once()
+        solver.reset_mock()
+        with zipfile.ZipFile(pkg) as zf:
+            assert not json.loads(zf.read("state/revalidation_status.json"))["requires_revalidation"]
+        assert preflight(pkg, run_id="run_002")["ready_to_run"]
+        assert_stale("run_003")
+
+
 def test_it_recommends_a_free_run_id_and_never_the_baseline(preflight, tmp_path) -> None:
     result = preflight(_package(
         tmp_path / "edited.aieng", mesh_revision=1, deck_revision=0, current_revision=1

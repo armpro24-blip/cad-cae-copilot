@@ -176,7 +176,7 @@ def codes_for_preflight(preflight: dict[str, Any]) -> list[str]:
         codes.add(MISSING_SOLVER)
     if not preflight.get("has_load_case"):
         codes.add(MISSING_LOADS)
-    if not preflight.get("has_input_deck"):
+    if not preflight.get("has_input_deck") or preflight.get("stale_deck"):
         codes.add(DECK_NOT_PREPARED)
     if not preflight.get("ccx_available"):
         codes.add(SOLVER_UNAVAILABLE)
