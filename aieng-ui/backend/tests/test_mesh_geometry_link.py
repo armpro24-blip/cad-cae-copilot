@@ -48,7 +48,11 @@ def _synthesize(pkg):
     assert sr.ensure_source_deck_from_mesh(pkg)["created"]
 
 
-def test_link_survives_remesh(package):
+@pytest.mark.parametrize("analysis", ["static", "modal"])
+def test_link_survives_remesh(package, analysis):
+    sr._write_members_to_package(package, {
+        dg.SOLVER_SETTINGS_PATH: json.dumps({"analysis_type": analysis}).encode()
+    })
     assert sr.ensure_source_deck_from_mesh(package)["reason"] == "up_to_date"
     for run, step in (("before", b"first\r\n"), ("after", b"second\n")):
         if run == "after":
@@ -76,11 +80,11 @@ def test_link_survives_remesh(package):
     STEP, MESH, dg.SOURCE_DECK_PATH, dg.SYNTH_MARKER_PATH, dg.MESH_METADATA_PATH,
     dg.PARSED_LOADS_PATH, dg.SOLVER_SETTINGS_PATH,
 ])
-def test_unverified_or_nonstatic_deck_has_no_link(package, member):
+def test_unverified_or_unsupported_deck_has_no_link(package, member):
     replacement = {
         dg.SYNTH_MARKER_PATH: b"",
         dg.MESH_METADATA_PATH: b'{"geometry_revision":0,"generator":"gmsh"}',
-        dg.SOLVER_SETTINGS_PATH: b'{"analysis_type":"modal"}',
+        dg.SOLVER_SETTINGS_PATH: b'{"analysis_type":"buckling"}',
     }.get(member)
     if replacement is None:
         replacement = sr._read_member(package, member) + b" "

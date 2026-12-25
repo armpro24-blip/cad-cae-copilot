@@ -412,7 +412,7 @@ def generate_solver_input_package(
         .replace("+00:00", "Z"),
         "solver_input": out_path_in_zip,
     }
-    if analysis_type == "static" and mesh_revision == geometry_revision:
+    if analysis_type in ("static", "modal") and mesh_revision == geometry_revision:
         link = _geometry_link({info.filename: data for info, data in members}, deck_text)
         if link:
             provenance["geometry_link"] = link

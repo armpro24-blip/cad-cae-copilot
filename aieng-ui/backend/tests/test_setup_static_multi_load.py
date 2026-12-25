@@ -54,6 +54,33 @@ def test_one_load_keeps_the_single_object_shape(beam) -> None:
     assert out["load_share_basis"] == "single_face"
 
 
+def test_named_and_explicit_face_setups_validate(beam, tmp_path: Path) -> None:
+    from aieng.validate import validate_package
+
+    runtime, project_id, _ = beam
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+
+    def setup(fix, force, pressure):
+        out = runtime.invoke_tool("cae.setup_static", {
+            "project_id": project_id, "material": "Al6061-T6", "fix": fix,
+            "load": [{"at": force, "force_n": 100, "direction": "-Z"},
+                     {"at": pressure, "type": "pressure", "pressure_mpa": 2}],
+        })
+        assert out["status"] == "ok", out
+        report = validate_package(package)
+        assert report.ok, [m.text for m in report.messages if "FAIL" in str(m.level)]
+        with zipfile.ZipFile(package) as zf:
+            return [entry for kind in ("boundary_conditions", "loads")
+                    for entry in json.loads(zf.read(f"simulation/cae_imports/parsed_{kind}.json"))[kind]]
+
+    named = setup("left", "right", "top")
+    assert [entry["target_selector"] for entry in named] == ["left", "right", "top"]
+    targets = [entry["target"] for entry in named]
+    explicit = setup(*[[target] for target in targets])
+    assert [entry["target"] for entry in explicit] == targets
+    assert all("target_selector" not in entry for entry in explicit)
+
+
 def test_forces_on_one_face_become_their_resultant(beam, tmp_path: Path) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, [

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -78,6 +79,35 @@ def test_historical_and_active_steps(tmp_path, with_dat):
     assert after["status"] == "matched" and after["matches_current_step"] is True
     assert after["matching_step_members"] == ["geometry/generated.step", "geometry/model.step"]
     assert after["artifact_sha256"] == members[SECOND + "solver_run.json"]["artifact_sha256"]
+
+
+def test_modal_pair_checks_archived_inputs_and_results(tmp_path):
+    members = _members()
+    members["state/revalidation_status.json"] = {"current_geometry_revision": 1, "requires_revalidation": False}
+    for prefix in (FIRST, SECOND):
+        solver = members[prefix + "solver_run.json"]
+        solver["analysis_type"] = "modal"
+        members[prefix + INP] += b"*STEP\n*FREQUENCY\n3\n*END STEP\n"
+        members[prefix + FRD] = (Path(__file__).parent / "fixtures/frd_ccx_2_23/modal.frd").read_bytes()
+        for path in (INP, FRD):
+            solver["artifact_sha256"][path] = _digest(members[prefix + path])
+        link = members[prefix + "deck_provenance.json"]["geometry_link"]
+        link["solver_input_sha256"] = _digest(members[prefix + INP])
+
+    result = _compare(tmp_path, members)
+    for side in ("baseline", "current"):
+        assert result[side]["geometry_link"]["status"] == "matched"
+        assert "force_balance" not in result[side]
+    metrics = {row["metric"] for row in result["comparison"]}
+    assert "first_natural_frequency_hz" in metrics
+    assert not metrics.intersection({"max_displacement", "max_von_mises_stress"})
+    for path in ("geometry/generated.step", SECOND + INP, SECOND + FRD, SECOND + DAT):
+        changed = _compare(tmp_path, {**members, path: b"changed"})
+        assert changed["code"] == "geometry_link_mismatch" and not changed["comparison"], path
+
+    del members[FIRST + "solver_run.json"]["artifact_sha256"]
+    del members[FIRST + "deck_provenance.json"]["geometry_link"]
+    assert _compare(tmp_path, members)["baseline"]["geometry_link"]["status"] == "unverified"
 
 
 @pytest.mark.parametrize("path", [FRD, DAT, INP])

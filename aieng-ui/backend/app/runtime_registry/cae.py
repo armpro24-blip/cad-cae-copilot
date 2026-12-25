@@ -1473,13 +1473,18 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             str(e.get("id")): e for e in (topology.get("entities") or [])
             if isinstance(e, dict) and e.get("type") == "face"
         }
+
+        def face_target(fid: str, selector: Any) -> dict[str, Any]:
+            target = {"target": f"@face:{fid}", "target_signature": _intent.face_signature(topology, fid)}
+            if isinstance(selector, str):
+                target["target_selector"] = selector
+            return target
+
         boundary_conditions: list[dict[str, Any]] = []
         for support in supports:
             for fid in support["hit"]["face_ids"]:
                 bc = {"id": f"bc_{len(boundary_conditions) + 1:03d}", "type": support["type"],
-                      "target": f"@face:{fid}",
-                      "target_selector": support["at"] if isinstance(support["at"], str) else None,
-                      "target_signature": _intent.face_signature(topology, fid),
+                      **face_target(fid, support["at"]),
                       "dof_start": 1, "dof_end": 3, "value": 0}
                 if support["type"] != "fixed":
                     _intent.follow_surface(bc, faces_by_id[fid])
@@ -1577,9 +1582,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 basis = "single_face"
             share_bases.append(basis)
             entries = [
-                {"id": f"load_{len(loads) + i + 1:03d}", "type": "force", "target": f"@face:{fid}",
-                 "target_selector": group["selector"],
-                 "target_signature": _intent.face_signature(topology, fid),
+                {"id": f"load_{len(loads) + i + 1:03d}", "type": "force",
+                 **face_target(fid, group["selector"]),
                  "value_n": share, "direction": direction}
                 for i, (fid, share) in enumerate(zip(hit["face_ids"], shares))
             ]
@@ -1619,9 +1623,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 common["load_group"] = f"load_{len(loads) + 1:03d}"
             for fid in load["hit"]["face_ids"]:
                 loads.append({
-                    "id": f"load_{len(loads) + 1:03d}", "target": f"@face:{fid}",
-                    "target_selector": load["at"] if isinstance(load["at"], str) else None,
-                    "target_signature": _intent.face_signature(topology, fid), **common})
+                    "id": f"load_{len(loads) + 1:03d}", **face_target(fid, load["at"]), **common})
         if loads:
             patches.append({
                 "action_type": "create_file",
@@ -3584,7 +3586,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             dat_in_package = dat_path is not None and _write_safe(dat_member, dat_path)
 
             # Only bind this invocation's outputs, never leftovers in the ZIP.
-            if (solved and analysis_type == "static" and deck_saved and frd_in_package
+            if (solved and analysis_type in ("static", "modal") and deck_saved and frd_in_package
                     and (dat_path is None or dat_in_package)):
                 hashes = {"solver_input.inp": hashlib.sha256(inp_data).hexdigest()}
                 for suffix, path in (("frd", frd_path), ("dat", dat_path)):
@@ -4379,7 +4381,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "are consistent with equivalent uniform face traction, even at shared nodes. "
             "This does not prove original CAD face binding or load source. "
             "recorded_target_element_size_mm is the archived target, not measured mesh size. "
-            "Check each geometry_link: matched links STEP bytes to archived static inputs and outputs. "
+            "Check each geometry_link: matched links STEP bytes to archived static or modal inputs and outputs. "
             "With project_id and no explicit package path, matching_snapshot identifies an indexed "
             "snapshot STEP matching an older run, not the current geometry. "
             "Check matches_current_step separately. The mesh hash is recorded only. "
