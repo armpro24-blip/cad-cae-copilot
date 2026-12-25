@@ -19,6 +19,7 @@ alone are not proof that two solids do not interfere.
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -27,7 +28,7 @@ import pytest
 from app.app_factory import create_app
 from app.config import Settings
 from app.main import default_project, save_project
-from app.project_io import project_dir
+from app.project_io import compute_topology_hash, project_dir
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -144,6 +145,73 @@ def test_validate_targets_loads_the_brief_when_none_are_passed(project) -> None:
     assert result["targets_source"] == "cad_brief", result.get("targets_source")
     assert result["verdict"] == "pass", result["targets"]
     assert result["summary"]["fail"] == 0
+
+
+def test_acceptance_survives_reopen_and_binds_ordered_criteria(project) -> None:
+    settings, project_id = project
+    targets = _brief(project_id, rib_height=25)["validation_targets"]
+    args = {"project_id": project_id}
+    stored = _tool("cad.validate_targets", args)
+    key = stored["acceptance_id"]
+    assert re.fullmatch("[0-9a-f]{64}", key)
+    assert stored["geometry_id"] == compute_topology_hash(_TOPOLOGY)
+
+    create_app(settings)
+    explicit = _tool("cad.validate_targets", {
+        **args, "targets": targets, "expected_acceptance_id": key,
+    })
+    assert explicit["acceptance_id"] == key
+    assert explicit["verdict"] == "pass"
+    reordered = _tool("cad.validate_targets", {**args, "targets": targets[::-1]})
+    assert reordered["acceptance_id"] != key
+    _brief(project_id, rib_height=40)
+    changed = _tool("cad.validate_targets", args)
+    assert changed["verdict"] == "fail"
+    assert changed["geometry_id"] == stored["geometry_id"]
+    assert changed["acceptance_id"] != key
+    stale = _tool("cad.validate_targets", {**args, "expected_acceptance_id": key})
+    assert stale["code"] == "acceptance_mismatch"
+
+
+def test_acceptance_binds_current_package_inputs(project) -> None:
+    settings, project_id = project
+    package = project_dir(settings, project_id) / f"{project_id}.aieng"
+    args = {"project_id": project_id, "targets": [{"kind": "part_count", "count": 2}]}
+    original = _tool("cad.validate_targets", args)
+
+    def validate(topology=_TOPOLOGY, graph=_FEATURE_GRAPH, step=None):
+        with zipfile.ZipFile(package, "w") as zf:
+            zf.writestr("geometry/topology_map.json", json.dumps(topology, sort_keys=True))
+            zf.writestr("graph/feature_graph.json", json.dumps(graph, sort_keys=True))
+            if step is not None:
+                zf.writestr("geometry/generated.step", step)
+        return _tool("cad.validate_targets", args)
+
+    assert validate()["acceptance_id"] == original["acceptance_id"]
+    changed = validate(topology={"entities": _TOPOLOGY["entities"][:1]})
+    assert changed["geometry_id"] != original["geometry_id"]
+    assert changed["acceptance_id"] != original["acceptance_id"]
+    for report in (validate(graph={"features": []}), validate(step=b"")):
+        assert report["geometry_id"] == original["geometry_id"]
+        assert report["acceptance_id"] != original["acceptance_id"]
+    assert validate(step=b"STEP\n")["acceptance_id"] != validate(step=b"STEP\r\n")["acceptance_id"]
+
+
+@pytest.mark.parametrize("expected", [None, 42, "a" * 63, "A" * 64, "a" * 64 + "\n", "0" * 64])
+def test_bad_acceptance_stops_before_brep(project, monkeypatch, expected) -> None:
+    settings, project_id = project
+    package = project_dir(settings, project_id) / f"{project_id}.aieng"
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("geometry/generated.step", b"STEP")
+    monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks",
+                        lambda *a, **kw: pytest.fail("unexpected BRep check"))
+    result = _tool("cad.validate_targets", {
+        "project_id": project_id, "expected_acceptance_id": expected,
+        "targets": [{"kind": "no_interference", "part_a": "base_plate", "part_b": "rib_main"}],
+    })
+    assert result["status"] == "error"
+    assert result["code"] == ("acceptance_mismatch" if expected == "0" * 64 else "invalid_acceptance_id")
+    assert not {"verdict", "summary", "targets"} & result.keys()
 
 
 def test_a_wrong_promise_in_the_brief_fails_with_the_measurement(project) -> None:

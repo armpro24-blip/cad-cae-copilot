@@ -5941,13 +5941,22 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     size + center within tolerance, part count, no floating/deep-overlap) from the
     package's topology + feature graph. Exact B-Rep checks (interference,
     coaxiality, flushness, clearance) run in a sandboxed subprocess on the STEP
-    geometry. Deterministic; mutates nothing.
+    geometry. The acceptance ID identifies these inputs, not approval of the
+    design, brief prose, CAE results or requirements outside the target list.
     """
     from aieng.converters.geometry_targets import (
         BREP_TARGET_KINDS,
         validate_geometry_targets,
     )
     from .brep_geometry_checks import run_brep_checks
+    from .project_io import compute_topology_hash
+
+    expected = inp.get("expected_acceptance_id")
+    if "expected_acceptance_id" in inp and (
+        not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)
+    ):
+        return {"status": "error", "code": "invalid_acceptance_id",
+                "message": "expected_acceptance_id must be 64 lowercase hexadecimal characters."}
 
     targets = inp.get("targets")
     targets_source = "explicit"
@@ -5982,6 +5991,20 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
         return {"status": "error", "code": "no_geometry",
                 "message": "No geometry to validate â€” build the model with cad.execute_build123d first."}
 
+    geometry_id = compute_topology_hash(topo)
+    identity = {
+        "version": 1,
+        "geometry_id": geometry_id,
+        "feature_graph": fg,
+        "step_sha256": hashlib.sha256(step_bytes).hexdigest() if step_bytes is not None else None,
+        "targets": targets,
+    }
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    acceptance_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if expected is not None and expected != acceptance_id:
+        return {"status": "error", "code": "acceptance_mismatch",
+                "message": "Current validation inputs do not match expected_acceptance_id."}
+
     brep_results: dict[str, Any] | None = None
     brep_error: str | None = None
     needs_brep = any(
@@ -6009,6 +6032,7 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
 
     report = validate_geometry_targets(topo, fg, targets, brep_results=brep_results)
     out: dict[str, Any] = {"status": "ok", "project_id": project_id,
+                           "geometry_id": geometry_id, "acceptance_id": acceptance_id,
                            "targets_source": targets_source, **report}
     if brep_error:
         out["brep_honesty"] = f"Exact B-Rep checks could not run: {brep_error}"
