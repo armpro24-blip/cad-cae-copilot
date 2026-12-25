@@ -67,7 +67,7 @@ def test_solver_artifact_hashes(tmp_path: Path, case: str) -> None:
         assert record["run_id"] == "run_002"
         assert record["input_files"] == [root + "solver_input.inp"]
         assert record["solved"] is (case != "failed")
-        if case in {"both", "frd_only"}:
+        if case in {"both", "frd_only", "modal"}:
             expected = {"solver_input.inp": deck}
             expected.update({f"outputs/result.{ext}": data for ext, data in outputs.items()})
             assert record["artifact_sha256"] == {
