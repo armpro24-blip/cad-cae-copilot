@@ -2746,6 +2746,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "topology_hash_expected": topology_validation.get("topology_hash_expected"),
             "hash_status": topology_validation.get("hash_status"),
             "cae_mapping_stale": topology_validation.get("cae_mapping_stale"),
+            "references_reverified": topology_validation.get("references_reverified", False),
+            "reverification_note": topology_validation.get("reverification_note"),
             "stale_topology_references": topology_validation.get("stale_references", []),
             "nset_binding_valid": nset_binding_valid,
             "nset_validation": nset_validation,
@@ -4232,6 +4234,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Inspect a .aieng package and return a reviewable solver run preflight plan. "
             "Checks for mesh, solver settings, load case, and input deck presence. "
+            "setup_description reflects current geometry. references_reverified checks "
+            "recorded surface type and planar direction, not whether area or position "
+            "is unchanged or the deck is current. "
             "No solver is executed. The response includes recommended_next_calls so the "
             "agent knows exactly which cae.* tool to invoke next. Call this before cae.run_solver."
         ),

@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -89,11 +90,12 @@ def test_prepare_solver_run_reports_missing_artifacts(tmp_path: Path) -> None:
 def _hide_calculix(monkeypatch) -> None:
     """Make every ccx discovery route come up empty, so "solver unavailable" is real.
 
-    The resolver tries AIENG_CCX_CMD, a sibling conda env (CONDA_* hints) and
+    The resolver tries AIENG_CCX_CMD, a sibling conda env (activation or interpreter prefix) and
     PATH; a configured dev machine or the real-ccx lane satisfies at least one.
     """
     for var in ("CONDA_EXE", "CONDA_PREFIX", "CONDA_ROOT", "AIENG_CCX_CMD"):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("app.runtime_tool_registry._interpreter_conda_root", lambda: None)
     real_which = shutil.which
     monkeypatch.setattr(
         shutil, "which",
@@ -674,12 +676,72 @@ def test_prepare_solver_run_stale_topology_recommends_ai_preprocessing(tmp_path:
     result = resp.json()["tool_results"][0]["output"]
     assert result["ok"] is True
     assert result["preflight"]["topology_references_valid"] is False
+    assert result["preflight"]["references_reverified"] is False
+    assert result["preflight"]["reverification_note"] is None
 
     recs = result["recommended_next_calls"]
     ai_rec = next((r for r in recs if r.get("tool") == "ai_preprocessing.run_ai_preprocessing"), None)
     assert ai_rec is not None, "expected ai_preprocessing.run_ai_preprocessing recommendation for stale topology"
     assert ai_rec["input"]["project_id"] == project_id
     assert _blocked_reason_codes.STALE_TOPOLOGY_REFERENCE in ai_rec.get("resolves_blocked_reason_codes", [])
+
+
+@pytest.mark.parametrize("area, normal_z, reverified", [(100, 1, True), (160, 1, True), (160, -1, False)])
+def test_prepare_solver_run_face_reverification(
+    tmp_path: Path, monkeypatch, area: int, normal_z: int, reverified: bool,
+) -> None:
+    from app.blocked_reason_codes import STALE_TOPOLOGY_REFERENCE
+    from app.project_io import compute_topology_hash, validate_cae_topology_references
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = save_project(settings, default_project("preflight-face"))
+    project_id = project["id"]
+    project["aieng_file"] = "preflight.aieng"
+    save_project(settings, project)
+    pkg = project_dir(settings, project_id) / "preflight.aieng"
+    signature = {"surface_type": "plane", "normal": [0, 0, 1]}
+    bound = {"id": "face_001", "type": "face", "area": 100, **signature}
+    base = {"id": "face_002", "type": "face", **signature, "normal": [0, 0, -1]}
+    current = {**bound, "area": area, "normal": [0, 0, normal_z]}
+    stale = current != bound
+    _make_canonical_cae_package(
+        pkg, input_deck=True, topology={"entities": [current, base]},
+        parsed_loads={"loads": [{"type": "force", "target": "top", "dof": 3, "value": 500}]},
+        parsed_bcs={"boundary_conditions": [{"type": "fixed", "target": "base"}]},
+        cae_mapping={
+            "topology_hash": compute_topology_hash({"entities": [bound, base]}),
+            "stale": stale,
+            "mappings": [
+                {"cae_entity": "top", "face_ids": ["face_001"],
+                 "face_signatures": {"face_001": signature}},
+                {"cae_entity": "base", "face_ids": ["face_002"],
+                 "face_signatures": {"face_002": {"surface_type": "plane", "normal": [0, 0, -1]}}},
+            ],
+        },
+    )
+    before = pkg.read_bytes()
+    verdict = validate_cae_topology_references(pkg)
+    monkeypatch.setattr("app.runtime_tool_registry.resolve_ccx_command", lambda: (["ccx"], "stubbed"))
+    resp = client.post("/api/runtime/runs", json={
+        "message": "prepare solver run", "project_id": project_id,
+        "tool_input": {"project_id": project_id, "run_id": "run_001"},
+    })
+    assert resp.status_code == 200
+    result = resp.json()["tool_results"][0]["output"]
+    preflight = result["preflight"]
+    assert preflight["cae_mapping_stale"] is stale
+    assert preflight["references_reverified"] is reverified
+    assert preflight["reverification_note"] == verdict.get("reverification_note")
+    if stale and reverified:
+        assert preflight["reverification_note"] in result["warnings"]
+    else:
+        assert preflight["reverification_note"] is None
+    assert preflight["topology_references_valid"] is reverified
+    assert result["ready_to_run"] is reverified, preflight["missing_items"]
+    assert (STALE_TOPOLOGY_REFERENCE in result["blocked_reason_codes"]) is not reverified
+    assert f"{area:.1f} mm²" in " ".join(result["setup_description"])
+    assert pkg.read_bytes() == before
 
 
 def test_prepare_solver_run_external_input_deck_bypasses_package_deck_check(tmp_path: Path) -> None:
