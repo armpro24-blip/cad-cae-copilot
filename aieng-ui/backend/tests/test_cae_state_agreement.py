@@ -132,6 +132,36 @@ def test_refresh_distinguishes_run_records_from_results(tmp_path: Path, case: st
         assert cae["result_evidence_count"] == int(usable)
 
 
+@pytest.mark.parametrize("copies, planned, expected", [
+    (0, False, False),
+    (1, False, True),
+    (2, False, False),
+    (1, True, False),
+])
+def test_inspection_checks_saved_catalog(tmp_path: Path, copies: int, planned: bool, expected: bool) -> None:
+    from aieng.results.cae_catalog import CAE_CATALOG_PATH, EVIDENCE_INDEX_PATH
+    from app.package_inspection import package_summary_fallback
+
+    package = tmp_path / "saved.aieng"
+    path = "simulation/runs/run_001/outputs/result.frd"
+    catalog = {"entries": [_evidence_entry(path, "result", exists=not planned)]}
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", "{}")
+        zf.writestr(EVIDENCE_INDEX_PATH, json.dumps({"evidence_items": []}))
+        zf.writestr(CAE_CATALOG_PATH, json.dumps(catalog))
+        if copies:
+            zf.writestr(path, "first")
+        if copies == 2:
+            with pytest.warns(UserWarning, match="Duplicate name"):
+                zf.writestr(path, "second")
+
+    before = package.read_bytes()
+    cae = package_summary_fallback(package)["cae"]
+    assert cae["evidence"][0]["artifact_exists"] is expected
+    assert cae["results_available"] is expected
+    assert package.read_bytes() == before
+
+
 class TestTheEntryPointsAgree:
     @staticmethod
     def _cae_payload(package: Path) -> dict:
