@@ -365,6 +365,53 @@ def test_mesh_history(fork, archived_fork, monkeypatch, launched, fine):
         assert invalid["status"] == "inspection_only" and "mesh_sensitivity" not in invalid
 
 
+def test_unsaved_multi_load_inspection(fork, archived_fork, monkeypatch, tmp_path):
+    args, package, revision = fork
+    trial = run("trial", preview(**args)["token"], **args)
+    assert trial["status"] == "completed"
+    monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: pytest.fail("solver probe"))
+    base, pid = package.parent, args["project_id"]
+    request = dict(project_id=pid, solver_budget=0)
+    log = base / "recipe_runs.jsonl"
+    pending = base / "tested_recipe.json"
+    saved = base / "static_recipe.json"
+    original = log.read_bytes(), pending.read_bytes()
+    assert cae_recipe.has_pending_multi_load(base, pid)
+    assert not cae_recipe.has_pending_multi_load(base, "123456abcdef")
+    result = preview(**request)
+    assert result["status"] == "inspection_only" and result["pending_trial"]
+    assert result["solver_calls"] == 0 and "unsaved" in result["scope"].lower()
+    assert result["previous_trial"] == dict(status="historical_unverified", checks=trial["checks"], passed=False)
+    assert not {"token", "tested_token", "passed"} & result.keys()
+    assert not saved.exists() and (log.read_bytes(), pending.read_bytes()) == original
+    assert "pending_trial" not in preview(**request, draft=args["draft"])
+    for extra in (dict(solver_budget=1), dict(imported=True), dict(total_solver_budget=1),
+                  dict(replay_thickness_mm=5)):
+        assert preview(**{**request, **extra})["status"] == "blocked"
+    assert runtime.invoke_tool("cae.export_recipe", dict(project_id=pid, token="wrong"))["status"] == "blocked"
+
+    def blocked():
+        result = preview(**request)
+        assert result["status"] == "blocked" and result["solver_calls"] == 0
+        assert not {"pending_trial", "previous_trial", "passed", "token", "tested_token"} & result.keys()
+
+    saved.write_bytes(b"{")
+    assert not cae_recipe.has_pending_multi_load(base, pid)
+    blocked()
+    saved.unlink()
+    event = json.loads(original[0])
+    event["checks"][0]["actual"] = 0
+    log.write_text(json.dumps(event) + "\n")
+    assert cae_recipe.has_pending_multi_load(base, pid)
+    blocked()
+    log.write_bytes(original[0])
+    changed = tmp_path / "changed.step"
+    changed.write_bytes((FORK / "fork.step").read_bytes() + b"\n")
+    revision(changed)
+    blocked()
+    assert run("replay", trial["token"], project_id=pid, solver_budget=1)["status"] == "blocked"
+
+
 @pytest.mark.parametrize("budgeted", [False, True])
 def test_fork_archived_measurements_and_replay(fork, archived_fork, monkeypatch, budgeted):
     _, frd = archived_fork

@@ -69,6 +69,7 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
         assert package.read_bytes() == original
         assert context["claim_advancement"] == "none"
         assert "saved_multi_load" not in context
+        assert "pending_multi_load" not in context
         assert not context["design_targets"]["count"]
         assert not summary["cae"]["present"] and not summary["cae"]["results_available"]
         for result in (context, summary):
@@ -93,7 +94,7 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
                 assert "edit_guidance" not in plan
 
 
-def test_saved_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatch):
+def test_local_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatch):
     from app import cae_recipe, runtime
 
     settings = _make_settings(tmp_path)
@@ -117,20 +118,29 @@ def test_saved_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatc
     saved = package.parent / "static_recipe.json"
     record = dict(version=2, project_id=pid, bindings={"fix": {}}, draft=draft)
     record["intent_digest"] = cae_recipe._digest(record)
-    saved.write_text(json.dumps(record))
-    context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
-    hint = context["saved_multi_load"]
-    assert hint["status"] == "unverified" and "exclude" in hint["note"]
-    assert hint["next_action"] == {"tool": "cae_preview_recipe", "read_only": True,
-                                   "arguments": {"project_id": pid, "solver_budget": 0}}
-    assert context["package"]["inspection_plan"]["next_action"]["arguments"]["imported"]
-    assert "no draft" in context["agent_brief"]["next_decision_focus"][0]
-    assert "solver_budget=0" in context["agent_brief"]["next_decision_focus"][0]
-    assert "private-material" not in json.dumps(context)
-    assert context["claim_advancement"] == "none"
+    pending = package.parent / "tested_recipe.json"
+    pending.write_text("{")
+    assert "pending_multi_load" not in runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+    for path, state in ((pending, "pending"), (saved, "saved")):
+        path.write_text(json.dumps(record))
+        before = {p: p.read_bytes() for p in package.parent.iterdir() if p.is_file()}
+        context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+        assert before == {p: p.read_bytes() for p in package.parent.iterdir() if p.is_file()}
+        assert {"pending_multi_load", "saved_multi_load"}.intersection(context) == {f"{state}_multi_load"}
+        hint = context[f"{state}_multi_load"]
+        assert hint["status"] == "unverified" and "exclude" in hint["note"]
+        assert hint["next_action"] == {"tool": "cae_preview_recipe", "read_only": True,
+                                       "arguments": {"project_id": pid, "solver_budget": 0}}
+        assert context["package"]["inspection_plan"]["next_action"]["arguments"]["imported"]
+        focus = context["agent_brief"]["next_decision_focus"][0]
+        assert state in focus and "cae_preview_recipe" in focus
+        assert "solver_budget=0" in focus and "no draft or imported flag" in focus
+        assert "private-material" not in json.dumps(context)
+        assert context["claim_advancement"] == "none"
     for data in ("{", json.dumps(dict(record, intent_digest="wrong")), " " * (1024 * 1024) + json.dumps(record)):
         saved.write_text(data)
-        assert "saved_multi_load" not in runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+        context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+        assert "saved_multi_load" not in context and "pending_multi_load" not in context
 
 
 def test_agent_context_brep_uses_current_topology_read_only(tmp_path: Path) -> None:

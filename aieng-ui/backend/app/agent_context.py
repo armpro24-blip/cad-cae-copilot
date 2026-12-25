@@ -14,13 +14,13 @@ from fastapi import HTTPException
 
 from . import action_selector
 from . import cad_observation
+from . import cae_recipe
 from . import computed_metrics as computed_metrics_module
 from . import design_targets as design_targets_module
 from . import snapshots
 from . import target_comparison as target_comparison_module
 from .config import Settings, now_iso
 from .cae_payload_profile import compact_cae_block, profile_payload
-from .cae_recipe import has_saved_multi_load
 from .package_inspection import (
     PackageReadCache,
     _detect_cae_artifacts,
@@ -162,14 +162,19 @@ def build_agent_context(
         }
         if package_path and reader and (plan := inspection_plan(package_path, reader.namelist(), project_id)):
             context["package"]["inspection_plan"] = plan
-        if package_exists and has_saved_multi_load(project_dir(settings, project_id), project_id):
-            context["saved_multi_load"] = {
-                "status": "unverified",
-                "note": "Standard run counts exclude project-local saved recipe trials. "
-                        "Preview does not authorize a solve or confirm a current verdict.",
-                "next_action": {"tool": "cae_preview_recipe", "read_only": True,
-                                "arguments": {"project_id": project_id, "solver_budget": 0}},
-            }
+        if package_exists:
+            base = project_dir(settings, project_id)
+            for state, discover in (("saved", cae_recipe.has_saved_multi_load),
+                                    ("pending", cae_recipe.has_pending_multi_load)):
+                if discover(base, project_id):
+                    context[f"{state}_multi_load"] = {
+                        "status": "unverified",
+                        "note": f"Standard run counts exclude project-local {state} recipe trials. "
+                                "Preview does not authorize a solve or confirm a current verdict.",
+                        "next_action": {"tool": "cae_preview_recipe", "read_only": True,
+                                        "arguments": {"project_id": project_id, "solver_budget": 0}},
+                    }
+                    break
         refused = [
             c for c in (context["assembly"].get("attention") or [])
             if c.get("geometry_status") == "invalid"
@@ -753,9 +758,10 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
     failed_count = len(comparison.get("failed_targets") or [])
     unknown_count = len(comparison.get("unknown_targets") or [])
     focus: list[str] = []
-    if "saved_multi_load" in context:
-        focus.append("Inspect matching history for the project-local saved multi-load check via "
-                     "cae_preview_recipe with solver_budget=0 and no draft or imported flag.")
+    for state in ("saved", "pending"):
+        if f"{state}_multi_load" in context:
+            focus.append(f"Inspect matching history for the project-local {state} multi-load check via "
+                         "cae_preview_recipe with solver_budget=0 and no draft or imported flag.")
     plan = context["package"].get("inspection_plan")
     if plan:
         focus.append("Inspect the unverified multi-load plan via cae_preview_recipe with "
