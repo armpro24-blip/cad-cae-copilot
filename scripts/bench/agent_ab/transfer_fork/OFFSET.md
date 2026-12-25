@@ -1,0 +1,27 @@
+# Transfer fork | What if one finger takes the entire load?
+
+**Keep the I-section fork for 90 N under the specified linear static model. Reject unrestricted sharing at 100 N.** Both tip faces must stay within 0.120 mm of vertical movement everywhere. At 90 N the worst split leaves just 0.002371 mm of displacement margin.
+
+[Reopen the project](ribbed.aieng) · [Design, material and clamp](REDESIGN.md)
+
+## Why the controlling finger changed
+
+In the two original load cases the −Y finger governed at 70 N. Allowing either finger to take the whole load exposes the more flexible +Y finger. Its web is 8 mm thick versus 12 mm on the −Y side.
+
+| Downward load (+Y / −Y) | Peak on either face, 4 mm mesh | 3 mm mesh | Direct 3 mm solve | Decision |
+| --- | ---: | ---: | ---: | --- |
+| 90 / 0 N | 0.117176 mm | 0.117629 mm | — | Pass |
+| 0 / 90 N | 0.113683 mm | 0.114136 mm | — | Pass |
+| 100 / 0 N | 0.130195 mm | 0.130699 mm | 0.130699 mm | Fail |
+| 0 / 100 N | 0.126314 mm | 0.126817 mm | 0.126817 mm | Fail |
+
+The 100 N requirement fails because it permits these extremes. A specified split could still pass.
+
+## Replay from the saved fields
+
+1. Use revision 1. Pair runs 005 and 006 on the coarse mesh, then 007 and 008 on the fine mesh. Check identical nodes, elements, linear material and fixed rear face within each pair. The two uniform end loads must keep their spatial distributions as their magnitudes change.
+2. Read **signed** vertical displacement by node ID from each pair of FRD files. Call the fields U for 20 / 70 N and V for 55 / 35 N. For 90 N on +Y alone use `2V − U`. For 90 N on −Y alone use `(11U − 4V) / 7`. Scale each by 10/9 for 100 N. Combining peak magnitudes would lose location and sign.
+3. At every point, any other split gives a weighted average of the two single-sided responses. Its absolute value cannot exceed the larger endpoint magnitude. Check both faces at each endpoint, including between nodes. On each quadratic triangle, bound absolute displacement by the largest absolute Bernstein coefficient: the three corner values and `2 × midpoint value − average of adjacent corner values` for each edge. Here a corner reaches the overall bound for each endpoint.
+4. On the fine mesh, node 28 at (120, 10, 0) mm controls the +Y case. Node 6 at (120, −30, 0) mm controls the −Y case. To cross-check, retain the run 008 mesh and restraints, remove loads from the opposite tip and rescale the loaded tip's nodal forces to 100 N total. Two separate CalculiX solves agreed with the predicted vertical field within 0.00000061 mm across 32,009 nodes. Force and moment residuals stayed below 0.0004 N and 0.005 N·mm per component.
+
+The 90 N governing peak changed by 0.000453 mm between meshes. That difference does not bound the physical error. Before relying on the small margin, check clamp flexibility and the actual contact footprint. A changing contact patch invalidates this fixed-load-pattern calculation.
