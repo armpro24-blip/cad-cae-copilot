@@ -281,7 +281,7 @@ def _validate_brep_target(
     measured = br.get("measured")
     expected = br.get("expected") if br.get("expected") is not None else _expected_for_brep_kind(t, kind)
 
-    if kind == "radial_fit_within" and status != "unknown" and not _valid_fit_measurement(measured):
+    if kind == "radial_fit_within" and status != "unknown" and not _valid_fit_measurement(measured, t):
         return _result(t, idx, "unknown", "Invalid or incomplete radial fit measurement", expected=expected)
 
     # Validate numeric bounds for clearance_within when a measurement is present.
@@ -304,16 +304,23 @@ def _validate_brep_target(
     return _result(t, idx, status, detail, measured=measured, expected=expected)
 
 
-def _valid_fit_measurement(measured: Any) -> bool:
+def _valid_fit_measurement(measured: Any, target: dict[str, Any]) -> bool:
     if not isinstance(measured, dict) or measured.get("bore_part") not in ("part_a", "part_b"):
         return False
+    frame = target.get("fit_point_frame", "world")
+    if frame != "world":
+        point = measured.get("resolved_fit_point_mm")
+        if frame not in ("part_a_center", "part_b_center") or not isinstance(point, list) or len(point) != 3:
+            return False
+    else:
+        point = []
     bore = measured.get("bore_radius_mm")
     pin = measured.get("pin_radius_mm")
     offset = measured.get("axis_distance_mm")
     overlap = measured.get("overlap_length_mm")
     gap = measured.get("min_radial_clearance_mm")
     try:
-        if not all(type(v) in (int, float) and math.isfinite(v) for v in (bore, pin, offset, overlap, gap)):
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in (bore, pin, offset, overlap, gap, *point)):
             return False
     except OverflowError:
         return False
@@ -328,6 +335,7 @@ def _expected_for_brep_kind(t: dict[str, Any], kind: str) -> Any:
             "part_a": t.get("part_a"),
             "part_b": t.get("part_b"),
             "fit_point_mm": t.get("fit_point_mm"),
+            **{key: t[key] for key in ("fit_point_frame", "max_clearance_mm") if key in t},
             "min_clearance_mm": t.get("min_clearance_mm"),
             "max_axis_distance_mm": t.get("tolerance_mm"),
         }

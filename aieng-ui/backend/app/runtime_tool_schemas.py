@@ -134,6 +134,20 @@ _LOAD_PROPERTIES = {
 }
 
 
+_FIT_POINT_PROPERTIES = {
+    "fit_point_mm": {
+        "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+        "description": "radial_fit_within: required finite [x,y,z] mm in fit_point_frame. The point must lie strictly inside both cylinder envelopes and their shared axial span.",
+    },
+    "fit_point_frame": {
+        "type": "string",
+        "enum": ["world", "part_a_center", "part_b_center"],
+        "default": "world",
+        "description": "radial_fit_within: world uses absolute coordinates. Part frames offset from the selected exact solid's current axis-aligned bounding box center along world axes, without rotation.",
+    },
+}
+
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "cae.export_recipe": {
         "type": "object",
@@ -1621,10 +1635,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                 "or the result is unknown, without fallback."
                             ),
                         },
-                        "fit_point_mm": {
-                            "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
-                            "description": "radial_fit_within: required finite world [x,y,z] mm strictly inside both cylinder envelopes and their shared axial span, e.g. near the pin center midway into the hole.",
-                        },
+                        **_FIT_POINT_PROPERTIES,
                         "min_clearance_mm": {
                             "type": "number",
                             "description": "clearance_within: minimum whole-solid distance (zero for touching parts). radial_fit_within: required finite nonnegative lower bound on local signed clearance (bore radius minus pin radius minus axis offset).",
@@ -1691,7 +1702,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "tolerance_mm": {"type": "number", "description": "Default tolerance for derived size targets (1mm)."},
             "validation_targets": {
                 "type": "array",
-                "items": {"type": "object", "additionalProperties": True},
+                "items": {"type": "object", "properties": _FIT_POINT_PROPERTIES, "additionalProperties": True},
                 "description": "Optional explicit targets (cad.validate_targets kinds), merged with the derived ones.",
             },
             "assumptions": {"type": "array", "items": {"type": "string"}},

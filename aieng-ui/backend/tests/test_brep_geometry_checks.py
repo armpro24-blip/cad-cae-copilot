@@ -374,6 +374,56 @@ def test_radial_fit_selects_one_site_and_checks_inclusive_limits(tmp_path: Path)
         assert results[str(i)]["status"] == "unknown", target
 
 
+@pytest.mark.parametrize("x", [0, 100])
+def test_radial_fit_point_frames_follow_translated_solids(tmp_path: Path, x: int) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    def cylinder(radius, y):
+        axis = gp_Ax2(gp_Pnt(x, y, -10), gp_Dir(1, 0, 0))
+        return BRepPrimAPI_MakeCylinder(axis, radius, 10).Shape()
+
+    ring = BRepAlgoAPI_Cut(cylinder(10, 20), cylinder(6, 20)).Shape()
+    step = _make_compound_step(tmp_path, ring, cylinder(4, 21))
+    target = dict(kind="radial_fit_within", part_a=0, part_b=1, min_clearance_mm=1)
+    world = dict(target, fit_point_mm=[6, 21, -9])
+    pin = dict(target, fit_point_frame="part_b_center", fit_point_mm=[1, 0, 1])
+    invalid = [
+        dict(target, fit_point_mm=[x + 6, 21, -9], fit_point_frame=frame)
+        for frame in (None, False, [], "part_c_center")
+    ] + [
+        dict(target, fit_point_frame="part_a_center"),
+        dict(pin, fit_point_mm=[1, 0, float("inf")]),
+        dict(pin, fit_point_mm=[1, 0, 20]),
+    ]
+    results = run_brep_checks(step, [
+        dict(world, id="default"),
+        dict(world, id="world", fit_point_frame="world"),
+        dict(pin, id="pin"),
+        dict(pin, id="reverse", part_a=1, part_b=0, fit_point_frame="part_a_center"),
+        dict(pin, id="ring", fit_point_frame="part_a_center"),
+        dict(pin, id="tight", min_clearance_mm=1.1),
+        *[dict(t, id=str(i)) for i, t in enumerate(invalid)],
+    ])["results"]
+    assert results["default"]["status"] == results["world"]["status"] == ("unknown" if x else "pass")
+    if not x:
+        assert results["world"]["expected"] == dict(results["default"]["expected"], fit_point_frame="world")
+        assert "fit_point_frame" not in results["default"]["expected"]
+        assert results["world"]["measured"] == results["default"]["measured"]
+        assert "resolved_fit_point_mm" not in results["world"]["measured"]
+    for key, frame, y in (("pin", "part_b_center", 21), ("reverse", "part_a_center", 21),
+                          ("ring", "part_a_center", 20), ("tight", "part_b_center", 21)):
+        result = results[key]
+        assert result["status"] == ("fail" if key == "tight" else "pass")
+        assert result["expected"]["fit_point_frame"] == frame
+        assert result["expected"]["fit_point_mm"] == [1, 0, 1]
+        assert result["measured"]["resolved_fit_point_mm"] == pytest.approx([x + 6, y, -9])
+        assert result["measured"]["min_radial_clearance_mm"] == pytest.approx(1)
+    for i, bad in enumerate(invalid):
+        assert results[str(i)]["status"] == "unknown", bad
+
+
 def test_radial_fit_rotated_offset_and_interference(tmp_path: Path) -> None:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
@@ -452,9 +502,11 @@ def test_radial_fit_rejects_unsuitable_or_ambiguous_faces(tmp_path: Path) -> Non
         dict(target, id="cutout", part_b=2),
         dict(target, id="skew", part_b=3),
         dict(target, id="ambiguous", part_b=4),
+        dict(target, id="relative_ambiguous", part_b=4, fit_point_frame="part_a_center"),
         dict(target, id="two_pins", part_a=5, part_b=6),
     ])["results"]
-    assert len(results) == 5
+    assert len(results) == 6
+    assert results["relative_ambiguous"]["detail"] == results["ambiguous"]["detail"]
     assert "inside the shaft wall" in results["ambiguous"]["detail"]
     assert all(r["status"] == "unknown" and r["measured"] is None for r in results.values())
 

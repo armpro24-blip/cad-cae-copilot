@@ -350,7 +350,7 @@ def _local_cylinders(shape, point):
 def _check_radial_fit(shape_a, shape_b, target):
     from OCP.gp import gp_Pnt, gp_Vec
 
-    allowed = {"kind", "id", "part_a", "part_b", "fit_point_mm",
+    allowed = {"kind", "id", "part_a", "part_b", "fit_point_mm", "fit_point_frame",
                "min_clearance_mm", "max_clearance_mm", "tolerance_mm"}
     if target.keys() - allowed:
         raise ValueError("unsupported local fit fields; use min_clearance_mm and optional "
@@ -361,7 +361,10 @@ def _check_radial_fit(shape_a, shape_b, target):
 
     coords = target.get("fit_point_mm")
     if not isinstance(coords, list) or len(coords) != 3 or not all(map(finite, coords)):
-        raise ValueError("fit_point_mm must be three finite world coordinates")
+        raise ValueError("fit_point_mm must contain three finite numbers")
+    frame = target.get("fit_point_frame", "world")
+    if frame not in ("world", "part_a_center", "part_b_center"):
+        raise ValueError("fit_point_frame must be world, part_a_center or part_b_center")
     minimum = target.get("min_clearance_mm")
     maximum = target.get("max_clearance_mm")
     tolerance = target.get("tolerance_mm")
@@ -372,7 +375,16 @@ def _check_radial_fit(shape_a, shape_b, target):
     if "tolerance_mm" in target and (not finite(tolerance) or tolerance < 0):
         raise ValueError("tolerance_mm must be finite and nonnegative")
 
-    point = gp_Pnt(*coords)
+    resolved = coords
+    if frame != "world":
+        anchor = shape_a if frame == "part_a_center" else shape_b
+        box = OCP["Bnd_Box"]()
+        OCP["BRepBndLib"].AddOptimal_s(anchor, box, False, False)
+        bounds = box.Get()
+        resolved = [(bounds[i] + bounds[i + 3]) / 2 + coords[i] for i in range(3)]
+        if box.IsOpen() or not all(map(math.isfinite, resolved)):
+            raise ValueError("fit_point_frame requires finite solid bounds and resolved coordinates")
+    point = gp_Pnt(*resolved)
     local_a = _local_cylinders(shape_a, point)
     local_b = _local_cylinders(shape_b, point)
     pairs = [(a, b) for a in local_a for b in local_b if a[4] != b[4]]
@@ -402,6 +414,8 @@ def _check_radial_fit(shape_a, shape_b, target):
     eps = 16 * math.ulp(max(bore, pin, offset))
     expected = {"part_a": target["part_a"], "part_b": target["part_b"],
                 "fit_point_mm": coords, "min_clearance_mm": minimum}
+    if "fit_point_frame" in target:
+        expected["fit_point_frame"] = frame
     passed = min_gap >= minimum - eps
     if maximum is not None:
         expected["max_clearance_mm"] = maximum
@@ -409,7 +423,7 @@ def _check_radial_fit(shape_a, shape_b, target):
     if tolerance is not None:
         expected["max_axis_distance_mm"] = tolerance
         passed = passed and offset <= tolerance + eps
-    return {
+    result = {
         "status": "pass" if passed else "fail",
         "detail": (f"local fit: minimum radial clearance {min_gap:.9g} mm, "
                    f"maximum radial clearance {max_gap:.9g} mm, axis offset {offset:.9g} mm"),
@@ -419,6 +433,9 @@ def _check_radial_fit(shape_a, shape_b, target):
                      "bore_part": "part_a" if bore_a else "part_b", "overlap_length_mm": overlap},
         "expected": expected,
     }
+    if frame != "world":
+        result["measured"]["resolved_fit_point_mm"] = resolved
+    return result
 
 
 def _planar_faces(shape):
@@ -915,7 +932,9 @@ def run_brep_checks(
         targets: list of target specs requiring exact geometry
             (no_interference, coaxial_within, faces_flush_within, clearance_within,
             radial_fit_within). A radial fit selects a local bore and pin with
-            fit_point_mm; min_clearance_mm and optional max_clearance_mm bound
+            fit_point_mm (world by default, or a world-axis offset from the solid
+            box center for fit_point_frame part_a_center or part_b_center).
+            min_clearance_mm and optional max_clearance_mm bound
             the radial gaps. tolerance_mm optionally limits their axis offset.
             Flush targets may pair face_a and face_b using global min_x through
             max_z. An optional :N selects the zero-based Nth distinct outward
