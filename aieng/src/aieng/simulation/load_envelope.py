@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from ..cae_run_comparison import RUNS_PREFIX, _active_geometry, _geometry_link, _run_id_of
+from ..cae_run_comparison import RUNS_PREFIX, _active_geometry, _geometry_link, _revision, _run_id_of
 from .archived_forces import _mesh
 from .deck_generator import _setup_bindings, _setup_nsets
 from .displacement_peak import _check_static, _member, _peak
@@ -63,20 +63,29 @@ def _measure(package, run_id, current, component, limit):
     prefix = f"{RUNS_PREFIX}{run_id}/"
     provenance = _record(package, prefix + "deck_provenance.json")
     solver = _record(package, prefix + "solver_run.json")
-    _require(type(provenance.get("geometry_revision")) is int
-             and provenance["geometry_revision"] == revision, "Missing or stale geometry revision")
+    recorded = _revision(provenance.get("geometry_revision"))
+    _require(recorded is not None, f"Missing or invalid geometry revision (active revision {revision})")
+    _require(recorded <= revision, f"Unknown geometry relation: stale metadata or future revision {recorded} "
+                                   f"(active revision {revision})")
     _require(solver.get("solver") == "CalculiX" and solver.get("analysis_type") == "static"
              and solver.get("state") == solver.get("status", "completed") == "completed"
              and solver.get("solved") is True and type(solver.get("return_code")) is int
              and solver["return_code"] == 0 and not solver.get("errors")
              and (solver.get("converged") is None or solver["converged"] is True),
              "No completed static CalculiX solve")
-    deck = _member(package, prefix + "solver_input.inp").decode()
     path = prefix + "outputs/result.frd"
-    raw = _member(package, path)
+    if recorded == revision:
+        deck = _member(package, prefix + "solver_input.inp").decode()
+        raw = _member(package, path)
     link = _geometry_link(package, dict(run_id=run_id, frd_member=path,
-                                        geometry_relation="same_revision",
+                                        geometry_relation="older" if recorded < revision else "same_revision",
                                         analysis_type="static", solver_executed=True))
+    if recorded < revision:
+        _require(link["status"] == "matched" and link["matches_current_step"] is False
+                 and "geometry/source.step" in link["matching_step_members"],
+                 link.get("reason", "Cannot verify a distinct source STEP for this revision"))
+        raise ValueError(f"Older geometry revision {recorded}: verified link to geometry/source.step; "
+                         f"not active revision {revision} ({link['current_step_member']})")
     _require(link["status"] == "matched" and link["matches_current_step"] is True,
              link.get("reason", "Missing STEP, deck or result integrity link"))
     _require(provenance.get("setup_bindings") == bindings and provenance.get("setup_nsets") == sets,

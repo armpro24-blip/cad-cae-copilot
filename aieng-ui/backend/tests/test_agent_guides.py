@@ -387,18 +387,93 @@ def test_topic_guides_include_task_complete_operational_context(
         assert fragment in content, f"{topic} guide is missing {fragment!r}"
 
 
-def test_all_configured_topic_sections_exist_in_canonical_guide() -> None:
+def test_package_split_preserves_all_canonical_material_and_discovery() -> None:
     from app import agent_guides
 
     markdown, _ = agent_guides.read_full_guide()
+    package = agent_guides.guide_result("package")
+    assert len(package["content"]) < 12_000
+    assert {link["topic"] for link in package["see_also"]} == {"design-study", "cae-assembly"}
+    for link in package["see_also"]:
+        assert link["when"] and link["topic"] in package["available_topics"]
+
+    def section(start: str, end: str) -> str:
+        first = markdown.index(start)
+        return markdown[first:markdown.index(end, first)].strip()
+
+    assert package["content"] == "\n\n".join((
+        section("### Package lifecycle", "## Recommended workflows"),
+        section("## Approval-gated tools", "## If the backend"),
+        section("## .aieng package structure", "### Design study"),
+    ))
+    assert agent_guides.guide_result("design-study")["content"] == section(
+        "### Design study", "### Assembly IR",
+    )
+    assert agent_guides.guide_result("cae-assembly")["content"] == section(
+        "### Assembly IR", "## Fallback mode",
+    )
+
+
+def test_package_quickstart_appends_exactly_the_compact_topic() -> None:
+    from app import agent_guides
+
+    default = agent_guides.quickstart_result()
+    assert default == agent_guides.quickstart_result(include_package=False)
+    assert set(default) == {"content", "mode", "path", "available_topics", "version_surface"}
+    assert default["mode"] == "quickstart"
+    assert "### Package lifecycle" not in default["content"]
+    package = agent_guides.guide_result("package")
+    assert agent_guides.quickstart_result(include_package=True) == {
+        **default,
+        "content": default["content"] + "\n\n" + package["content"],
+        "include_package": True,
+        "see_also": package["see_also"],
+    }
+
+
+@pytest.mark.parametrize("heading", [
+    "## CAD contract", "## CAE contract", "### Package lifecycle",
+    "## Approval-gated tools", "## Stale-artifact warnings", "## .aieng package structure",
+])
+def test_incomplete_contract_cannot_unlock_quickstart(monkeypatch, tmp_path, heading) -> None:
+    from app import agent_guides
+
+    markdown, _ = agent_guides.read_full_guide()
+    path = tmp_path / "partial.md"
+    path.write_text(markdown.replace(heading, "## Missing"), encoding="utf-8")
+    monkeypatch.setattr(agent_guides, "canonical_agents_path", lambda: path)
+    results = [agent_guides.quickstart_result(include_package=True)]
+    if heading.endswith("contract"):
+        results.append(agent_guides.quickstart_result())
+    else:
+        results.append(agent_guides.guide_result("package"))
+        assert agent_guides.quickstart_result()["mode"] == "quickstart"
+    for result in results:
+        assert result["status"] == "error"
+        assert result["code"] == "guide_unavailable"
+        assert not {"content", "mode", "include_package"}.intersection(result)
+
+
+def test_exclusion_skips_only_the_named_subtree_outside_fences() -> None:
+    from app import agent_guides
+
+    example = "## Keep\n~~~~\n~~~\n### Optional\n## Example\n~~~~\n"
+    optional = "### Optional\n#### Child\nskip\n"
+    sibling = "### Essential\nkeep"
+    assert agent_guides._extract_sections(
+        example + optional + sibling, ("Keep",), ("Optional",),
+    ) == example + sibling
+    with pytest.raises(ValueError, match="Keep"):
+        agent_guides._extract_sections("## Keep\n" + optional, ("Keep",), ("Optional",))
+
+
+def test_all_configured_topic_sections_exist_in_canonical_guide() -> None:
+    from app import agent_guides
 
     for topic, sections in agent_guides.TOPIC_SECTIONS.items():
-        content = agent_guides._extract_sections(markdown, sections)
+        content = agent_guides.guide_result(topic)["content"]
         for section in sections:
-            assert agent_guides._extract_sections(markdown, (section,)) != (
-                "Requested guide sections were not found in AGENTS.md."
-            ), f"{topic} references missing canonical section {section!r}"
-        assert content != "Requested guide sections were not found in AGENTS.md."
+            assert section in content, f"{topic} references missing canonical section {section!r}"
 
 
 def test_section_extraction_ignores_markdown_headings_inside_fences() -> None:
