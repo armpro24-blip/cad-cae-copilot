@@ -280,7 +280,7 @@ def register_project_workflow_routes(
             timeout=int(data.get("timeout", 120)),
             response_detail=str(data.get("response_detail") or "full"),
             thumbnail=data.get("thumbnail") if isinstance(data.get("thumbnail"), bool) else None,
-            confirm_scope_risk=bool(data.get("confirmScopeRisk")),
+            confirm_scope_risk=data.get("confirmScopeRisk") is True,
             proposal_id=proposal_id,
         )
         return result

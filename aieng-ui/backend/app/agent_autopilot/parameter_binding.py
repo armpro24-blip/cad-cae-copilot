@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from aieng.converters.critique_engine import is_named_part_feature
 from aieng.converters.optimization_variables import is_shape_bearing
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -93,6 +94,23 @@ def scopes_from_source(source_code: Any, constant_names: Any) -> dict[str, str]:
     }
 
 
+def shared_part_constants(features: list[dict[str, Any]]) -> set[str]:
+    """Find explicit source bindings owned by distinct parts, not matching UI aliases."""
+    owners: dict[str, set[str]] = {}
+    for feature in features:
+        if not isinstance(feature, dict) or not is_named_part_feature(feature):
+            continue
+        owner = feature.get("id") or feature.get("feature_id") or feature["name"]
+        params = feature.get("parameters")
+        if not isinstance(params, (dict, list)):
+            continue
+        for info in params.values() if isinstance(params, dict) else params:
+            constant = info.get("cad_parameter_name") if isinstance(info, dict) else None
+            if isinstance(constant, str) and constant:
+                owners.setdefault(constant, set()).add(str(owner))
+    return {constant for constant, parts in owners.items() if len(parts) > 1}
+
+
 def build_parameter_index(
     feature_graph: Any, source_code: Any = None
 ) -> list[dict[str, Any]]:
@@ -143,6 +161,7 @@ def build_parameter_index(
                 "search_tokens": sorted(tokens),
             })
 
+    shared = shared_part_constants(features)
     live = scopes_from_source(source_code, {e["cad_parameter_name"] for e in entries})
     for entry in entries:
         # Only ever WIDEN: a stored `global`/`unscoped` stays as it is (those
@@ -157,6 +176,10 @@ def build_parameter_index(
                 "current source — editing it ripples, despite being listed under "
                 f"'{entry['feature_name']}'"
             )
+        elif entry["scope"] == "local" and entry["cad_parameter_name"] in shared:
+            entry["scope"] = "global"
+            entry["scope_source"] = "feature_graph"
+            entry["scope_note"] = f"{entry['cad_parameter_name']} is indexed under multiple named parts."
     return entries
 
 
