@@ -83,21 +83,63 @@ def test_historical_and_active_steps(tmp_path, with_dat):
 
 def test_modal_pair_checks_archived_inputs_and_results(tmp_path):
     members = _members()
+    members["manifest.json"] = {"units": {"length": "mm", "force": "N"}}
     members["state/revalidation_status.json"] = {"current_geometry_revision": 1, "requires_revalidation": False}
-    for prefix in (FIRST, SECOND):
+    for i, prefix in enumerate((FIRST, SECOND), 1):
         solver = members[prefix + "solver_run.json"]
-        solver["analysis_type"] = "modal"
-        members[prefix + INP] += b"*STEP\n*FREQUENCY\n3\n*END STEP\n"
-        members[prefix + FRD] = (Path(__file__).parent / "fixtures/frd_ccx_2_23/modal.frd").read_bytes()
+        stamp = "2026-01-01T00:00:00Z"
+        solver.update(analysis_type="modal", return_code=0, started_at=stamp)
+        members[prefix + "deck_provenance.json"]["generated_at_utc"] = stamp
+        title = f"Generated run_id={solver['run_id']}"
+        members[prefix + INP] = f"""*HEADING
+{title}
+Generated at: {stamp}
+*NODE
+1,0,0,0
+2,{i},0,0
+3,0,1,0
+4,0,0,1
+*ELEMENT,TYPE=C3D4,ELSET=ALL
+1,1,2,3,4
+*SOLID SECTION,ELSET=ALL,MATERIAL=M
+*NSET,NSET=BC_001
+1,2
+*NSET,NSET=BC_002
+3
+*MATERIAL,NAME=M
+*ELASTIC
+210000,0.3
+*DENSITY
+{i}e-9
+*BOUNDARY
+BC_001,1,{i},0
+BC_002,3,3,0
+*STEP, NAME=modal
+*FREQUENCY, STORAGE=YES
+3
+*END STEP
+""".encode()
+        frd = (Path(__file__).parent / "fixtures/frd_ccx_2_23/modal.frd").read_bytes()
+        members[prefix + FRD] = frd.replace(b"    1UUSER", f"    1U{title}\n    1UGenerated at: {stamp}\n    1UUSER".encode())
         for path in (INP, FRD):
             solver["artifact_sha256"][path] = _digest(members[prefix + path])
         link = members[prefix + "deck_provenance.json"]["geometry_link"]
         link["solver_input_sha256"] = _digest(members[prefix + INP])
 
     result = _compare(tmp_path, members)
-    for side in ("baseline", "current"):
+    for i, side in enumerate(("baseline", "current"), 1):
         assert result[side]["geometry_link"]["status"] == "matched"
         assert "force_balance" not in result[side]
+        model = result[side]["modal_model"]
+        assert model["mesh"]["element_count"] == 1
+        assert model["mesh"]["volume_mm3"] == pytest.approx(i / 6)
+        assert model["material"]["density_tonne_per_mm3"] == i * 1e-9
+        assert "concentrated_force" not in model["setup"]
+        assert model["setup"]["sets"] == {
+            "BC_001": {"node_count": 2, "min_mm": [0, 0, 0], "max_mm": [i, 0, 0],
+                       "fixed_dofs": list(range(1, i + 1))},
+            "BC_002": {"node_count": 1, "min_mm": [0, 1, 0], "max_mm": [0, 1, 0], "fixed_dofs": [3]},
+        }
     metrics = {row["metric"] for row in result["comparison"]}
     assert "first_natural_frequency_hz" in metrics
     assert not metrics.intersection({"max_displacement", "max_von_mises_stress"})
@@ -107,7 +149,9 @@ def test_modal_pair_checks_archived_inputs_and_results(tmp_path):
 
     del members[FIRST + "solver_run.json"]["artifact_sha256"]
     del members[FIRST + "deck_provenance.json"]["geometry_link"]
-    assert _compare(tmp_path, members)["baseline"]["geometry_link"]["status"] == "unverified"
+    baseline = _compare(tmp_path, members)["baseline"]
+    assert baseline["geometry_link"]["status"] == "unverified"
+    assert "modal_model" not in baseline
 
 
 @pytest.mark.parametrize("path", [FRD, DAT, INP])

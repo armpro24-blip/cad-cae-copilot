@@ -12,7 +12,7 @@ _OTHER = {
 }
 
 
-def _properties(deck: str) -> tuple[float, float, float | None]:
+def _properties(deck: str, analysis_type: str) -> tuple[float, float, float | None]:
     headers = {}
     rows = {}
     key = ""
@@ -25,7 +25,7 @@ def _properties(deck: str) -> tuple[float, float, float | None]:
         if line.startswith("*"):
             keyword, *params = line.upper().split(",")
             key = keyword.replace(" ", "")
-            if key in _OTHER:
+            if key in _OTHER or (analysis_type == "modal" and key == "*FREQUENCY"):
                 in_step |= key == "*STEP"
                 continue
             if (in_step or key in headers or key not in
@@ -70,11 +70,11 @@ def _properties(deck: str) -> tuple[float, float, float | None]:
     return young, poisson, density
 
 
-def material_evidence(deck: str) -> dict[str, dict[str, str | float]]:
+def material_evidence(deck: str, *, analysis_type: str = "static") -> dict[str, dict[str, str | float]]:
     """Keep elastic-only evidence separate from the complete material summary."""
     unknown = {"status": "unknown", "reason": "Incomplete or unsupported solid material cards"}
     try:
-        young, poisson, density = _properties(deck)
+        young, poisson, density = _properties(deck, analysis_type)
     except (ValueError, KeyError):
         return {"material": unknown}
     elastic = {
