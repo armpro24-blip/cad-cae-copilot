@@ -909,6 +909,53 @@ def _selector_rebind_preview(
     }
 
 
+def _deck_mesh_warning(zf, member: str, data: bytes | None = None) -> dict[str, Any] | None:
+    """Only judge the exact static deck bound by the generator's geometry link."""
+    import hashlib
+
+    from aieng.simulation.static_mesh_summary import mesh_summary
+    from aieng.simulation.surface_loads import parse_mesh
+
+    try:
+        provenance = json.loads(zf.read(f"{member.rsplit('/', 1)[0]}/deck_provenance.json"))
+    except Exception:  # As for revision checks, unreadable provenance is not evidence.
+        return None
+    if not isinstance(provenance, dict) or provenance.get("solver_input", member) != member:
+        return None
+    link = provenance.get("geometry_link")
+    if not isinstance(link, dict) or not link.get("solver_input_sha256"):
+        return None
+    try:
+        if data is None:
+            data = zf.read(member)
+        if hashlib.sha256(data).hexdigest() != link["solver_input_sha256"]:
+            return None
+        deck = data.decode("utf-8")
+        procedures = {
+            "*STEP", "*STATIC", "*END STEP", "*FREQUENCY", "*BUCKLE", "*DYNAMIC",
+            "*HEAT TRANSFER", "*UNCOUPLED TEMPERATURE-DISPLACEMENT",
+        }
+        cards = (line.split(",", 1)[0].strip().upper() for line in deck.splitlines()
+                 if line.lstrip().startswith("*"))
+        if [c for c in cards if c in procedures] != ["*STEP", "*STATIC", "*END STEP"]:
+            return None
+        nodes, elements, _ = parse_mesh(deck, strict_nsets=True)
+        warning = mesh_summary(deck, nodes, elements).get("warning")
+    except (ValueError, OverflowError):
+        return None  # Legacy or unreadable evidence cannot establish degeneracy.
+    if warning and warning.get("code") == "degenerate_tetrahedra":
+        return warning
+    return None
+
+
+def _mesh_refusal(member: str, warning: dict[str, Any], free_run_id: str) -> str:
+    return (
+        f"{member} contains {warning['count']} degenerate tetrahedra "
+        f"(sample element IDs: {warning['element_ids']}). Remesh with cae.generate_mesh, "
+        f"then rebuild with cae.generate_solver_input under a new run_id (e.g. {free_run_id})."
+    )
+
+
 def _deck_and_current_revision(zf, deck_path: str) -> tuple[int | None, int | None]:
     """(the revision this deck was built for, the revision the project is at).
 
@@ -2426,6 +2473,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # on it — `cae.generate_solver_input` refuses one (`stale_mesh`), and
         # this ordering is why the re-mesh recommendation comes first.
         stale_mesh = preflight.get("stale_mesh")
+        mesh_refusal = preflight.get("mesh_refusal")
         if stale_mesh is not None:
             recs.append({
                 "tool": "cae.generate_mesh",
@@ -2437,8 +2485,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "geometry's numbers as the new ones."
                 ),
             })
-        if not preflight["has_input_deck"] or preflight.get("stale_deck") or rebind_recovers:
-            resolves = [_blocked_reason_codes.DECK_NOT_PREPARED]
+        elif mesh_refusal:
+            recs.append({
+                "tool": "cae.generate_mesh",
+                "input": {"project_id": project_id},
+                "reason": mesh_refusal,
+            })
+        if not preflight["has_input_deck"] or preflight.get("stale_deck") or rebind_recovers or mesh_refusal:
+            resolves = ["degenerate_tetrahedra"] if mesh_refusal else [_blocked_reason_codes.DECK_NOT_PREPARED]
             if rebind_recovers:
                 # Deck generation re-resolves the retired faces from the
                 # setup's recorded phrases (measured on a copy by the preflight).
@@ -2456,7 +2510,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     (
                         f"Generate the deck for the current geometry under {deck_run_id}, "
                         "keeping the earlier run intact to compare against."
-                        if preflight.get("stale_deck") or rebind_recovers
+                        if preflight.get("stale_deck") or rebind_recovers or mesh_refusal
                         else (
                             "Missing solver input deck; generate it once mesh, solver "
                             "settings, material, boundary conditions and loads are present."
@@ -2484,7 +2538,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "project_id": project_id,
                     "run_id": run_id,
                     "load_case_id": load_case_id,
-                    "input_deck_path": f"simulation/runs/{run_id}/solver_input.inp",
+                    "input_deck_path": preflight["deck_member"],
                     "overwrite": False,
                 },
                 "reason": "All preflight checks passed.",
@@ -2600,10 +2654,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             or parsed_bcs_count > 0
         )
 
-        if input_deck_path_str:
+        deck_member = input_deck_path_str or f"simulation/runs/{run_id}/solver_input.inp"
+        has_input_deck = deck_member in names
+        if input_deck_path_str and not has_input_deck:
             has_input_deck = Path(input_deck_path_str).exists()
-        else:
-            has_input_deck = f"simulation/runs/{run_id}/solver_input.inp" in names
+        deck_run_id = _run_id_from_deck_path(deck_member) if deck_member in names else ""
+        if deck_run_id and not (inp.get("runId") or inp.get("run_id")):
+            run_id = deck_run_id
 
         # The two revisions the DOWNSTREAM guards compare, checked here too.
         # `cae.run_solver` refuses a deck built for another geometry revision
@@ -2617,7 +2674,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # the answer handed to the agent was "ready", and the way forward
         # (re-mesh, then a deck under a new run id) went unnamed. That is step 3
         # of AGENTS.md's own workflow E.
-        deck_member = input_deck_path_str or f"simulation/runs/{run_id}/solver_input.inp"
+        mesh_warning = None
         deck_revision: int | None = None
         deck_current_revision: int | None = None
         if deck_member in names:
@@ -2626,8 +2683,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     deck_revision, deck_current_revision = _deck_and_current_revision(
                         _zf, deck_member
                     )
+                    mesh_warning = _deck_mesh_warning(_zf, deck_member)
             except Exception:  # noqa: BLE001 - unreadable provenance is "cannot tell"
-                deck_revision = deck_current_revision = None
+                mesh_warning = None
         # None on either side means "cannot tell", never "they differ" — a deck
         # or package predating revision tracking must not be declared stale.
         stale_deck = (
@@ -2637,6 +2695,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         )
         stale_mesh = _stale_mesh_revisions(package_path)
         free_run_id = next_run_id(names)
+        mesh_refusal = _mesh_refusal(deck_member, mesh_warning, free_run_id) if mesh_warning else None
 
         # Check ccx availability without executing it
         from ..runtime_tool_registry import resolve_ccx_command
@@ -2660,6 +2719,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         nset_binding_valid = nset_validation["valid"]
 
         missing_items: list[str] = []
+        if deck_run_id and run_id != deck_run_id:
+            missing_items.append(f"run_id_conflict: the selected deck belongs to {deck_run_id}, not {run_id}.")
+        if mesh_refusal:
+            missing_items.append(f"degenerate_tetrahedra: {mesh_refusal}")
         if not has_mesh:
             missing_items.append("simulation/mesh/mesh.inp (no mesh deck found in package)")
         if not has_solver_settings:
@@ -2729,6 +2792,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             warnings.append(f"Run is not ready: {len(missing_items)} item(s) missing.")
 
         preflight = {
+            "mesh_warning": mesh_warning,
             "has_mesh": has_mesh,
             "mesh_artifact_path": mesh_artifact_path,
             "has_mesh_metadata": has_mesh_metadata,
@@ -2769,6 +2833,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             run_id,
             load_case_id,
             {
+                "deck_member": deck_member,
+                "mesh_refusal": mesh_refusal,
                 "has_mesh": has_mesh,
                 "has_solver_settings": has_solver_settings,
                 "has_load_case": has_load_case,
@@ -2833,9 +2899,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         preflight["blocked_reason_code_details"] = _blocked_reason_codes.details_for_codes(
             preflight["blocked_reason_codes"]
         )
+        if mesh_refusal:
+            preflight["blocked_reason_codes"].append("degenerate_tetrahedra")
+            preflight["blocked_reason_code_details"].append({
+                "code": "degenerate_tetrahedra",
+                "label": "Degenerate tetrahedra",
+                "description": mesh_refusal,
+                "recommended_action": "Remesh, then rebuild under a new run_id.",
+            })
 
         next_actions_raw: list[dict[str, Any]] = list(recommendations)
-        if not ready_to_run:
+        if not ready_to_run and not mesh_refusal:
             next_actions_raw.insert(
                 0,
                 {
@@ -2844,7 +2918,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "project_id": project_id or "",
                         "run_id": run_id,
                         "load_case_id": load_case_id,
-                        "input_deck_path": f"simulation/runs/{run_id}/solver_input.inp",
+                        "input_deck_path": deck_member,
                         "overwrite": False,
                     },
                     "reason": "Run the solver once all preflight checks pass.",
@@ -3182,6 +3256,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 deck_revision, current_revision = _deck_and_current_revision(
                     zf, input_deck_path_str
                 )
+                mesh_warning = _deck_mesh_warning(zf, input_deck_path_str, inp_data)
         except Exception as exc:
             return _with_run_solver_receipt({
                 "ok": False,
@@ -3219,6 +3294,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 ),
                 "deck_geometry_revision": deck_revision,
                 "current_geometry_revision": current_revision,
+                "solver_execution_performed": False,
+            })
+
+        if mesh_warning:
+            return _with_run_solver_receipt({
+                "ok": False,
+                "tool": "cae.run_solver",
+                "status": "error",
+                "code": mesh_warning["code"],
+                "message": _mesh_refusal(input_deck_path_str, mesh_warning, next_run_id(names)),
+                "mesh_warning": mesh_warning,
                 "solver_execution_performed": False,
             })
 
