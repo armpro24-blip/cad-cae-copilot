@@ -15,6 +15,11 @@ from ..legacy_app_symbols import sync_main_symbols
 
 LOGGER = logging.getLogger("app.app_factory")
 
+_SHAPE_COMPARISON_HINT = (
+    "For shape comparisons, check both cut directions. "
+    "A cut can return a ShapeList: sum disjoint solid volumes (empty means zero)."
+)
+
 STEP_EDIT_HINT = (
     "Imported STEP can be edited geometrically without parameters or Shape IR. "
     "Call cad.get_source; if has_base=true, use cad.execute_build123d under an approved "
@@ -110,6 +115,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "no LLM API key needed. "
             "Saved require() checks run again on every edit. Keep design limits fixed, derive "
             "expected dimensions and volumes from editable parameters, and check one-off targets outside the script. "
+            f"{_SHAPE_COMPARISON_HINT} "
             "Code contract: bind the final model to a variable named `result`; omit all export calls "
             "(the runner adds export_step/export_stl/export_gltf automatically). "
             "Name parts by setting `.label` on shapes and combining with `Compound(children=[...])` — "
@@ -420,8 +426,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "stdout_truncated and stdout_chars (full length) when truncated. If execution "
             "leaves no result variable, mode=inspect skips export and makes no validity "
             "claim; use import_step on the path from cad.export_step and print measurements "
-            "to stdout to verify changed and preserved features. For shape comparisons, check both cut "
-            "directions. A cut can return a ShapeList: sum disjoint solid volumes (empty means zero). "
+            "to stdout to verify changed and preserved features. "
+            f"{_SHAPE_COMPARISON_HINT} "
             "Errors remain "
             "errors. With result, reports whether it builds into a usable solid — "
             "build success or the exact error, a non-empty-solid check, solid/face counts, "

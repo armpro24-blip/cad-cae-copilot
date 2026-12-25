@@ -5607,6 +5607,20 @@ def _printed_output(printed: list[str]) -> dict[str, Any]:
     return {"stdout": text[:_PRINTED_OUTPUT_MAX_CHARS], "stdout_truncated": True, "stdout_chars": len(text)}
 
 
+def _shapelist_volume_hint(error: str) -> str:
+    if not error.rstrip().endswith("\nAttributeError: 'ShapeList' object has no attribute 'volume'"):
+        return ""
+    return (
+        " A boolean can return a shape or a ShapeList. Sum disjoint solids "
+        "(empty difference = 0) and check both directions for a and b:\n"
+        "from build123d import ShapeList\n"
+        "def solid_volume(x):\n"
+        "    shapes = x if isinstance(x, ShapeList) else [x]\n"
+        "    return sum(s.volume for shape in shapes for s in shape.solids())\n"
+        "print(solid_volume(a - b), solid_volume(b - a))"
+    )
+
+
 def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     """Run an isolated fragment, returning stdout and optional solid validation.
 
@@ -5665,16 +5679,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         }
     except RuntimeError as exc:
         message = "The fragment did not build. Fix the error before committing it."
-        if str(exc).rstrip().endswith("\nAttributeError: 'ShapeList' object has no attribute 'volume'"):
-            message += (
-                " A boolean can return a shape or a ShapeList. Sum disjoint solids "
-                "(empty difference = 0) and check both directions for a and b:\n"
-                "from build123d import ShapeList\n"
-                "def solid_volume(x):\n"
-                "    shapes = x if isinstance(x, ShapeList) else [x]\n"
-                "    return sum(s.volume for shape in shapes for s in shape.solids())\n"
-                "print(solid_volume(a - b), solid_volume(b - a))"
-            )
+        message += _shapelist_volume_hint(str(exc))
         return {
             "status": "invalid",
             "code": "build_failed",
@@ -8475,10 +8480,11 @@ def execute_build123d_code(
                     "message": f"Design rule failed: {design_rule_message}",
                     "design_rule": {"message": design_rule_message},
                 }
+            message = last_error or "build123d produced no result"
             return {
                 "status": "error",
                 "code": "execution_failed",
-                "message": last_error or "build123d produced no result",
+                "message": message + _shapelist_volume_hint(message),
             }
         finally:
             if prior_step_path:
