@@ -489,7 +489,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Author the pre-code CAD brief + validation-target list: declare units, model type, "
             "parts, and key dimensions BEFORE building. Stored as a project sidecar; auto-derives "
             "validation_targets that cad.validate_targets checks the built model against — the "
-            "plan→build→verify loop. Planning artifact only; no geometry, no guarantee."
+            "plan→build→verify loop. Planning artifact only; no geometry, no guarantee. "
+            "For a local variant without a brief, get permission to read the source with cad.get_brief. "
+            "Review whether all checks apply before passing its project_id and targets_id in "
+            "reuse_targets_from. Match units and coordinate convention. Only checks carry over, "
+            "not approvals. Specify new requirements separately and revalidate the variant."
         ),
     )
 
@@ -506,7 +510,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_cad_get_brief,
         read_only=True,
         input_schema=_schema("cad.get_brief"),
-        description="Read-only: return the project's authored CAD brief (units, parts, validation_targets), or not_found.",
+        description=(
+            "Read-only: return the project's authored CAD brief and targets_id (digest of ordered "
+            "validation_targets, units and coordinate convention) for cad.author_brief reuse, or not_found."
+        ),
     )
 
     def _tool_cad_diagnose(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:

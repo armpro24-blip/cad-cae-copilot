@@ -2706,6 +2706,106 @@ def test_validate_targets_end_to_end(tmp_path: Path) -> None:
     assert validate_targets(settings, pid, {})["code"] == "missing_targets"
 
 
+def test_brief_reuse_copies_only_ordered_checks_and_keeps_destination_standalone(tmp_path):
+    from aieng.converters.cad_brief import normalize_cad_brief
+    from app import cad_generation as cad
+    from app.main import project_dir
+
+    settings = _make_settings(tmp_path)
+    src, dst = (_make_project(settings, name) for name in ("source", "variant"))
+    prefix = [{"id": "fit", "kind": "no_floating_parts"}, {"kind": "part_count", "count": 1}]
+    raw = {"request": "original", "assumptions": ["old"], "validation_targets": prefix}
+    assert cad.author_brief(settings, src, raw)["status"] == "ok"
+    key = cad.get_brief(settings, src)["targets_id"]
+    assert len(key) == 64 and all(c in "0123456789abcdef" for c in key)
+    source = project_dir(settings, src) / "cad_brief.json"
+    source.write_text(json.dumps({**normalize_cad_brief(raw), "request": "edited", "acceptance_id": "old",
+                                  "approved": True, "code": "old", "targets_id": "forged"}))
+    before = source.read_bytes()
+    assert cad.get_brief(settings, src)["targets_id"] == key
+    extra = {"kind": "no_deep_overlap"}
+    new = {"request": "variant", "parts": [{"name": "pin"}], "validation_targets": [prefix[0], extra]}
+    payload = {**new, "reuse_targets_from": {"project_id": src, "targets_id": key}}
+    result = cad.author_brief(settings, dst, payload)
+    expected = prefix + [{"kind": "named_part_present", "part": "pin"}, extra]
+    assert result["status"] == "ok" and result["validation_targets"] == expected
+    assert source.read_bytes() == before
+    path = project_dir(settings, dst) / "cad_brief.json"
+    assert json.loads(path.read_text()) == {**normalize_cad_brief(new), "validation_targets": expected}
+    assert cad.author_brief(settings, src, {})["status"] == "ok"
+    assert cad.get_brief(settings, dst)["validation_targets"] == expected
+
+
+def test_brief_reuse_rejects_bad_references_context_and_id_collisions(tmp_path):
+    from app import cad_generation as cad
+    from app.main import project_dir
+
+    settings = _make_settings(tmp_path)
+    src, dst = (_make_project(settings, name) for name in ("source", "variant"))
+    path = project_dir(settings, dst) / "cad_brief.json"
+    targets = [{"id": "check", "kind": "no_floating_parts"}, {"kind": "part_count", "count": 1}]
+    assert cad.author_brief(settings, src, {"validation_targets": targets})["status"] == "ok"
+    ref = {"project_id": src, "targets_id": cad.get_brief(settings, src)["targets_id"]}
+    for bad in (None, [], {}, src, {"project_id": src}, {"targets_id": ref["targets_id"]},
+                dict(ref, extra=1), dict(ref, project_id=1), dict(ref, project_id="../" + src),
+                dict(ref, project_id="0"*12), dict(ref, project_id=dst), dict(ref, targets_id="A"*64),
+                dict(ref, targets_id=None), dict(ref, targets_id="0"*64)):
+        assert cad.author_brief(settings, dst, {"reuse_targets_from": bad})["status"] == "error", bad
+        assert not path.exists()
+    for bad in ({"units": "cm"}, {"units": "bad"}, {"coordinate_convention": "y_up"},
+                {"validation_targets": [{}]}, {"validation_targets": [dict(targets[1], id="check")]},
+                {"validation_targets": [dict(targets[0], id="target_001")]}):
+        assert cad.author_brief(settings, dst, {"reuse_targets_from": ref, **bad})["status"] == "error", bad
+        assert not path.exists()
+    for change in ({"units": "cm"}, {"coordinate_convention": "y_up"}, {"validation_targets": targets[::-1]}):
+        assert cad.author_brief(settings, src, {"validation_targets": targets, **change})["status"] == "ok"
+        assert cad.get_brief(settings, src)["targets_id"] != ref["targets_id"]
+        assert cad.author_brief(settings, dst, {"reuse_targets_from": ref, **change})["status"] == "error"
+        assert not path.exists()
+
+
+def test_brief_reuse_requires_valid_source_and_never_overwrites(tmp_path):
+    from app import cad_generation as cad
+    from app.main import project_dir
+
+    settings = _make_settings(tmp_path)
+    src, dst = (_make_project(settings, name) for name in ("source", "variant"))
+    source = project_dir(settings, src) / "cad_brief.json"
+    path = project_dir(settings, dst) / "cad_brief.json"
+    ref = {"project_id": src, "targets_id": "0"*64}
+    payload = {"reuse_targets_from": ref}
+    assert cad.author_brief(settings, dst, payload)["status"] == "error"
+    source.write_text("{")
+    assert cad.author_brief(settings, dst, payload)["status"] == "error"
+    targets = [{"id": "a", "kind": "no_floating_parts"}, {"id": "a", "kind": "no_deep_overlap"}]
+    for invalid in ([], targets):
+        assert cad.author_brief(settings, src, {"validation_targets": invalid})["status"] == "ok"
+        ref["targets_id"] = cad.get_brief(settings, src)["targets_id"]
+        assert cad.author_brief(settings, dst, payload)["status"] == "error"
+    assert not path.exists()
+    assert cad.author_brief(settings, src, {"validation_targets": targets[:1]})["status"] == "ok"
+    ref["targets_id"] = cad.get_brief(settings, src)["targets_id"]
+    path.write_bytes(b"broken")
+    assert cad.author_brief(settings, dst, payload)["status"] == "error"
+    assert path.read_bytes() == b"broken"
+    assert cad.author_brief(settings, dst, {})["status"] == "ok"
+
+
+def test_brief_reuse_rejects_linked_source(tmp_path):
+    from app import cad_generation as cad
+    from app.main import project_dir
+
+    settings = _make_settings(tmp_path)
+    src, dst = (_make_project(settings, name) for name in ("source", "variant"))
+    source = project_dir(settings, src) / "cad_brief.json"
+    assert cad.author_brief(settings, src, {"parts": [{"name": "pin"}]})["status"] == "ok"
+    ref = {"project_id": src, "targets_id": cad.get_brief(settings, src)["targets_id"]}
+    (tmp_path / "elsewhere.json").hardlink_to(source)
+    assert cad.get_brief(settings, src)["status"] != "ok"
+    assert cad.author_brief(settings, dst, {"reuse_targets_from": ref})["status"] == "error"
+    assert not (project_dir(settings, dst) / "cad_brief.json").exists()
+
+
 def test_brief_rejects_invalid_targets_before_replacing_sidecar(tmp_path):
     from app import cad_generation as cad
     from app.main import project_dir

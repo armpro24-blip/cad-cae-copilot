@@ -1678,6 +1678,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "reuse_targets_from": {
+                "type": "object",
+                "required": ["project_id", "targets_id"],
+                "properties": {
+                    "project_id": {"type": "string", "minLength": 1},
+                    "targets_id": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+                },
+                "additionalProperties": False,
+                "description": (
+                    "With permission, read another local project via cad.get_brief and review which checks "
+                    "apply. Reuse copies all targets in order into a variant with no brief and matching "
+                    "units and coordinate convention. Specify new requirements separately and revalidate."
+                ),
+            },
             "request": {"type": "string", "description": "The user's modeling request (recorded verbatim)."},
             "units": {"type": "string", "description": "mm (default) / cm / inch / m."},
             "coordinate_convention": {"type": "string", "description": "e.g. z_up (default)."},

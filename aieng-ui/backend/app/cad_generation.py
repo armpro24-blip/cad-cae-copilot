@@ -6129,6 +6129,75 @@ def _project_not_found_with_create_hint(
     }
 
 
+def _local_brief_path(settings: Any, project_id: str) -> Path | None:
+    """Require a real local project, not an alias or a detached sidecar."""
+    from .project_io import get_project
+
+    path = _cad_brief_path(settings, project_id)
+    if path is None:
+        return None
+    try:
+        root = settings.projects_root.resolve(strict=True)
+        directory = root / project_id
+        if path.parent.resolve(strict=True) != directory:
+            return None
+        metadata = directory / "metadata.json"
+        if metadata.resolve(strict=True) != metadata or not metadata.is_file() or metadata.stat().st_nlink != 1:
+            return None
+        if path.resolve() != directory / path.name or path.is_symlink():
+            return None
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+            return None
+        if get_project(settings, project_id).get("id") != project_id:
+            return None
+    except (HTTPException, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    return directory / path.name
+
+
+def _targets_id(brief: dict[str, Any]) -> str:
+    identity = {key: brief.get(key) for key in ("units", "coordinate_convention", "validation_targets")}
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _reuse_brief_targets(settings: Any, project_id: str, inp: dict[str, Any], brief: dict[str, Any]) -> None:
+    from aieng.converters.cad_brief import _UNITS
+
+    ref = inp["reuse_targets_from"]
+    if (not isinstance(ref, dict) or set(ref) != {"project_id", "targets_id"}
+            or not isinstance(ref["project_id"], str) or not isinstance(ref["targets_id"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", ref["targets_id"])):
+        raise ValueError("reuse_targets_from requires project_id and a 64-character lowercase hex targets_id.")
+    source_id = ref["project_id"]
+    if source_id == project_id or _local_brief_path(settings, source_id) is None:
+        raise ValueError("Choose a different existing local source project.")
+    source, err = _checked_cad_brief(settings, source_id)
+    if err or not source or not source["validation_targets"]:
+        raise ValueError("Source CAD brief must have valid, nonempty validation_targets.")
+    if _targets_id(source) != ref["targets_id"]:
+        raise ValueError("Source targets_id changed; review cad.get_brief again.")
+    units = inp.get("units", "mm")
+    convention = inp.get("coordinate_convention", "z_up")
+    if (not isinstance(units, str) or units.strip().lower() not in _UNITS
+            or not isinstance(convention, str) or not convention.strip()
+            or any(source.get(k) != brief[k] for k in ("units", "coordinate_convention"))):
+        raise ValueError("Valid matching units and coordinate_convention are required.")
+
+    targets = source["validation_targets"].copy()
+    for target in brief["validation_targets"]:
+        if target not in targets:
+            targets.append(target)
+    # Geometry validation also assigns IDs to unnamed checks by their final index.
+    seen = set()
+    for index, target in enumerate(targets):
+        target_id = target.get("id", f"target_{index:03d}")
+        if not isinstance(target_id, str) or not target_id.strip() or target_id in seen:
+            raise ValueError("Invalid or duplicate validation target id.")
+        seen.add(target_id)
+    brief["validation_targets"] = targets
+
+
 def author_brief(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[str, Any]:
     """Author/normalize a CAD brief + validation targets BEFORE building (#290).
 
@@ -6138,25 +6207,27 @@ def author_brief(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[st
     guarantee the built model meets it.
     """
     from aieng.converters.cad_brief import normalize_cad_brief
-    from .project_io import get_project
 
-    try:
-        project = get_project(settings, project_id)
-    except Exception:
-        project = None
-    if not project:
+    path = _local_brief_path(settings, project_id)
+    if path is None:
         return {"status": "error", "code": "project_not_found", "message": f"project {project_id} not found."}
 
     problem = _brief_target_problem(inp.get("validation_targets", []))
     if problem:
         return {"status": "error", "code": "invalid_validation_targets", "message": problem}
-    brief = normalize_cad_brief(inp)
-    path = _cad_brief_path(settings, project_id)
-    if path is None:
-        return {"status": "error", "code": "project_dir_error", "message": "could not resolve project directory."}
+    reuse = "reuse_targets_from" in inp
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(brief, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        brief = normalize_cad_brief(inp)
+        if reuse:
+            _reuse_brief_targets(settings, project_id, inp, brief)
+        content = json.dumps(brief, indent=2, sort_keys=True, allow_nan=not reuse) + "\n"
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        return {"status": "error", "code": "invalid_cad_brief", "message": str(exc)}
+    try:
+        with path.open("x" if reuse else "w", encoding="utf-8") as stream:
+            stream.write(content)
+    except FileExistsError:
+        return {"status": "error", "code": "brief_exists", "message": "Destination already has a CAD brief."}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "code": "brief_write_error", "message": f"{type(exc).__name__}: {exc}"}
     return {"status": "ok", "project_id": project_id, "stored_at": "cad_brief.json", **brief}
@@ -6164,13 +6235,19 @@ def author_brief(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[st
 
 def get_brief(settings: Any, project_id: str, _inp: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read-only: return the project's CAD brief (or a not-found status)."""
+    if _local_brief_path(settings, project_id) is None:
+        return {"status": "not_found", "project_id": project_id, "message": "Local project not found."}
     brief, err = _checked_cad_brief(settings, project_id)
     if err:
         return err
     if brief is None:
         return {"status": "not_found", "project_id": project_id,
                 "message": "No CAD brief authored yet â€” call cad.author_brief first."}
-    return {"status": "ok", "project_id": project_id, **brief}
+    try:
+        targets_id = _targets_id(brief)
+    except (ValueError, RecursionError):
+        return {"status": "error", "code": "invalid_cad_brief", "message": "Invalid CAD brief target data."}
+    return {**brief, "status": "ok", "project_id": project_id, "targets_id": targets_id}
 
 
 def _assembly_feedback(
