@@ -44,6 +44,7 @@ from .core_dependencies import (  # noqa: F401
     _core_build_revalidation_response,
     _core_generate_artifact_manifest,
     _core_record_geometry_edit_status,
+    _core_record_setup_edit_status,
     _core_record_solver_validation_status,
     _core_resolve_evidence_reference,
     _core_run_package_consistency_checks,
@@ -431,7 +432,7 @@ def _json_diff_paths(
         for i in range(common, len(before)):
             removed.append(f"{prefix}/{i}")
     else:
-        if before != after:
+        if before != after or isinstance(before, bool) != isinstance(after, bool):
             changed.append(prefix or "")
 
     return changed, added, removed
@@ -913,6 +914,17 @@ def _validate_mapping_replacement(path: str, members: dict[str, bytes]) -> None:
             raise ValueError(f"{path}: {message.text}")
 
 
+def _setup_changed(path: str, before: bytes | None, after: bytes | None) -> bool:
+    if before == after:
+        return False
+    if path.endswith(".json") and before is not None and after is not None:
+        try:
+            return any(_json_diff_paths(json.loads(before), json.loads(after)))
+        except (ValueError, UnicodeError):
+            pass  # A non-JSON replacement still changed the setup.
+    return True
+
+
 def _apply_patches_to_package(
     package_path: Path,
     patches: list[dict[str, Any]],
@@ -934,6 +946,7 @@ def _apply_patches_to_package(
     warnings_out: list[str] = []
     artifact_diffs: list[dict[str, Any]] = []
 
+    original = {patch["path"]: members.get(patch["path"]) for patch in patches}
     for patch in patches:
         path: str = patch.get("path", "")
         existing_bytes: bytes | None = members.get(path)
@@ -993,6 +1006,19 @@ def _apply_patches_to_package(
     mapping_path = "simulation/cae_mapping.json"
     if mapping_path in existing_names and mapping_path in changed_paths and mapping_path in members:
         _validate_mapping_replacement(mapping_path, members)
+
+    # Compare final values, not individual operations, and commit status in the same ZIP.
+    affected = [path for path, before in original.items()
+                if _setup_changed(path, before, members.get(path))]
+    if affected:
+        status_path = _CORE_REVALIDATION_STATUS_PATH
+        current = json.loads(members[status_path]) if status_path in members else {}
+        if (current.get("last_validated_geometry_revision") is not None
+                or current.get("validated_by_run_id")
+                or any(name.startswith(("results/", "simulation/runs/")) for name in members)):
+            status = _core_record_setup_edit_status(current, affected_artifacts=affected)
+            if status != current:
+                members[status_path] = (json.dumps(status, indent=2) + "\n").encode()
 
     with tempfile.NamedTemporaryFile(
         delete=False, suffix=".aieng", dir=package_path.parent

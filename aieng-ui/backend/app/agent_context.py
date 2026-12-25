@@ -186,8 +186,9 @@ def build_agent_context(
             )
         if impact.get("stale"):
             names = ", ".join(impact.get("affected_artifacts") or []) or "downstream evidence"
+            change = "CAE setup" if impact.get("reason") == "setup_changed" else "geometry"
             context["warnings"].append(
-                f"EDIT IMPACT: geometry changed ({impact.get('triggering_tool') or 'unknown tool'}) "
+                f"EDIT IMPACT: {change} changed ({impact.get('triggering_tool') or 'unknown tool'}) "
                 f"and downstream evidence is stale — {names}. Revalidate before citing results."
             )
         ifaces = context["assembly"].get("interfaces") or {}
@@ -415,7 +416,7 @@ def _edit_impact_block(
         block["affected_domains"] = status.get("affected_domains") or []
         block["guidance"] = (
             "do not cite these artifacts as evidence until a fresh solver run "
-            "validates the current geometry revision"
+            "validates the current geometry and CAE setup"
         )
     else:
         block["validated_by_run_id"] = status.get("validated_by_run_id")

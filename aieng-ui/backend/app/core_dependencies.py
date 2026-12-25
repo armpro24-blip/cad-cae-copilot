@@ -51,6 +51,7 @@ from aieng.revalidation_status import (  # noqa: E402
     REVALIDATION_STATUS_PATH as _CORE_REVALIDATION_STATUS_PATH,
     build_revalidation_response as _core_build_revalidation_response,
     record_geometry_edit_status as _core_record_geometry_edit_status,
+    record_setup_edit_status as _core_record_setup_edit_status,
     record_solver_validation_status as _core_record_solver_validation_status,
 )
 

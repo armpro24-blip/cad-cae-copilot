@@ -17,6 +17,7 @@ __all__ = [
     "REVALIDATION_STATUS_PATH",
     "default_revalidation_status",
     "record_geometry_edit_status",
+    "record_setup_edit_status",
     "record_solver_validation_status",
     "build_revalidation_response",
     "validate_revalidation_status",
@@ -124,6 +125,25 @@ def record_geometry_edit_status(
         validated_by_run_id=None,
         recorded_at=timestamp,
     )
+
+
+def record_setup_edit_status(
+    current: dict[str, Any] | None, *, affected_artifacts: list[str]
+) -> dict[str, Any]:
+    """Invalidate solver evidence without recording a geometry edit."""
+    if current and current.get("requires_revalidation"):
+        return current.copy()
+    status = default_revalidation_status()
+    status.update(current or {})
+    status.update(
+        requires_revalidation=True,
+        reason="setup_changed",
+        triggering_tool="cae.apply_setup_patch",
+        affected_artifacts=affected_artifacts,
+        validated_by_run_id=None,
+        recorded_at=datetime.now(timezone.utc).isoformat(),
+    )
+    return status
 
 
 def record_solver_validation_status(
