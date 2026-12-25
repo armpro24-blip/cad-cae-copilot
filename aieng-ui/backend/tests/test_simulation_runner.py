@@ -1,6 +1,7 @@
 """Tests for the simulation runner module."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -1743,6 +1744,97 @@ def test_cae_mesh_diagnostics_tool_reports_existing_mesh(tmp_path: Path) -> None
     assert data["available"] is True
     assert data["poor_element_ids"] == [11]
     assert data["findings"][0]["code"] == "poor_tetrahedra"
+
+
+def test_mesh_diagnostics_archived_run(tmp_path: Path) -> None:
+    from app.simulation_runner import CANONICAL_MESH_INP_PATH
+
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id, pkg = _make_project(settings, "archived", "archived.aieng")
+    pkg.parent.mkdir(parents=True, exist_ok=True)
+    prefix = "simulation/runs/old/"
+    member = prefix + "solver_input.inp"
+
+    def inspect_run(run_id: str) -> dict:
+        return client.post("/api/agent/invoke-tool", json={
+            "tool": "cae.mesh_diagnostics", "input": {"project_id": project_id, "run_id": run_id},
+        }).json()
+
+    def archive(mesh: str, **overrides) -> str:
+        data = (mesh + "*STEP\n*STATIC\n*END STEP\n").encode()
+        digest = hashlib.sha256(data).hexdigest()
+        provenance = {"run_id": "old", "solver_input": member,
+                      "geometry_link": {"solver_input_sha256": digest}, **overrides}
+        with zipfile.ZipFile(pkg, "w") as zf:
+            zf.writestr("manifest.json", "{}")
+            zf.writestr(CANONICAL_MESH_INP_PATH, _HIGH_ASPECT_TET_MESH_INP)
+            zf.writestr("simulation/mesh/mesh_metadata.json", '{"element_size_mm": 123}')
+            zf.writestr(member, data)
+            zf.writestr(prefix + "deck_provenance.json", json.dumps(provenance))
+        return digest
+
+    mesh = _HIGH_ASPECT_TET_MESH_INP.replace("100.0", "1.0")
+    digest = archive(mesh)
+    before = pkg.read_bytes()
+    active = client.post("/api/agent/invoke-tool", json={
+        "tool": "cae.mesh_diagnostics", "input": {"project_id": project_id},
+    }).json()
+    assert active["status"] == "warning" and "set_coverage" in active
+    result = inspect_run("old")
+    assert pkg.read_bytes() == before
+    assert result["ok"] and result["verdict"] == "ok"
+    assert result["run_id"] == "old" and result["solver_input_member"] == member
+    assert result["solver_input_sha256"] == digest
+    assert result["claim_advancement"] == "none"
+    assert "set_coverage" not in result and "element_size_mm" not in result
+
+    archive(mesh.replace("4, 0.0, 0.0, 1.0", "4, 0.0, 0.0, 0.0"))
+    flat = inspect_run("old")
+    assert flat["verdict"] == "fail" and flat["error_element_ids"] == [11]
+
+    quadratic = """*NODE
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+5,.5,0,0
+6,.5,.5,0
+7,0,.5,0
+8,0,0,.5
+9,.745,0,.255
+10,0,.5,.5
+*ELEMENT,TYPE=C3D10
+17,1,2,3,4,5,6,
+7,8,9,10
+"""
+    archive(quadratic)
+    warning = inspect_run("old")
+    assert warning["status"] == "warning" and warning["warnings"]
+    assert "between samples" in warning["note"]
+    archive(quadratic.replace(".745,0,.255", ".8,0,.2"))
+    failed = inspect_run("old")
+    assert not failed["ok"] and failed["status"] == "fail"
+    assert failed["error_element_ids"] == [17]
+    assert failed["findings"][0]["code"] == "nonpositive_c3d10_jacobian"
+
+    for overrides in ({"geometry_link": {}}, {"run_id": "other"}, {"solver_input": "other"}):
+        archive(mesh, **overrides)
+        assert not inspect_run("old")["available"]
+    for bad_id in ("missing", "", "../old"):
+        assert not inspect_run(bad_id)["ok"]
+    for extra in ("*ELEMENT,TYPE=C3D8\n2,1,2,3,4,5,6,7,8\n", "12,1,2,3\n",
+                  "*NSET,NSET=bad\nx\n", "*INCLUDE,INPUT=other.inp\n"):
+        archive(mesh + extra)
+        assert not inspect_run("old")["ok"], extra
+    archive(mesh, geometry_link={"solver_input_sha256": "0" * 64})
+    mismatch = inspect_run("old")
+    assert not mismatch["ok"] and mismatch["solver_input_sha256"] == digest
+    for name in (member, prefix + "deck_provenance.json"):
+        archive(mesh)
+        with zipfile.ZipFile(pkg, "a") as zf, pytest.warns(UserWarning, match="Duplicate name"):
+            zf.writestr(name, zf.read(name))
+        assert not inspect_run("old")["ok"]
 
 
 def test_cae_mesh_diagnostics_tool_handles_missing_mesh(tmp_path: Path) -> None:
