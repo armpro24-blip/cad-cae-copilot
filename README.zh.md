@@ -128,6 +128,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 - [三次盲测设计](scripts/bench/agent_ab/step_handover/blind_suite/README.md)，其中一个更轻的零件没有通过收敛检查。
 - [立柱的每一侧由哪个载荷决定？](scripts/bench/agent_ab/step_handover/case_trial/README.md)
 - [为什么否决更轻的拉伸夹具](scripts/bench/agent_ab/step_handover/pull_fixture/README.md)，以及[一个通过审查的更轻拉杆](scripts/bench/agent_ab/step_handover/edit_control/README.md)。
+- [底板改版后，旧衬套还能用吗？](scripts/bench/agent_ab/everyday_commands/bushes/README.md)
 - [开口加宽后减轻了 10.7 g，为什么还要保留原方案？](scripts/bench/agent_ab/step_handover/window_plate/README.md)
 - [另一位工程师能否只凭工程文件完成复核？](scripts/bench/agent_ab/step_handover/package_audit/README.md)
 - [一根悬臂梁，从建模到报告](docs/cad-cae-value-demo.md)

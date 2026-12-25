@@ -127,6 +127,7 @@ Open carrier.aieng in a new project. Without solving again, check the 600 N load
 - [Three blind design trials](scripts/bench/agent_ab/step_handover/blind_suite/README.md), including a lighter part that missed the convergence check.
 - [Which load governs each side of a post?](scripts/bench/agent_ab/step_handover/case_trial/README.md)
 - [Why a lighter pull fixture was rejected](scripts/bench/agent_ab/step_handover/pull_fixture/README.md), beside [a lighter tie that passed](scripts/bench/agent_ab/step_handover/edit_control/README.md).
+- [Can the old bushes fit the revised plate?](scripts/bench/agent_ab/everyday_commands/bushes/README.md)
 - [Why keep the original plate when a wider opening saves 10.7 g?](scripts/bench/agent_ab/step_handover/window_plate/README.md)
 - [Can another engineer audit a design from its package alone?](scripts/bench/agent_ab/step_handover/package_audit/README.md)
 - [A solved cantilever from start to report](docs/cad-cae-value-demo.md)
