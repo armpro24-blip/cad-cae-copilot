@@ -846,8 +846,28 @@ def _history_tail(log: Path, count: int | None = 3) -> list[bytes]:
     return data[:-1].rsplit(b"\n", count)[-count:]
 
 
+def _inspect_history(base: Path, event: dict, history: dict) -> dict:
+    evidence = event["evidence"]
+    if "retained_results" not in evidence:
+        return history
+    previous = history[f"previous_{event['action']}"]
+    check = _field_check(base, event)
+    if check["status"] == "matched":
+        previous["equilibrium"] = {k: evidence[k] for k in _Equilibrium.model_fields}
+        previous["sampled_peaks"] = _sampled_peaks(event)
+        check["message"] += " Not evidence of mesh convergence."
+    else:
+        del previous["checks"], previous["passed"]
+        check["message"] += " Historical measurements and verdict withheld."
+    run = evidence.get("run_id")
+    if isinstance(run, str) and re.fullmatch("[0-9a-f]{32}", run):
+        previous["run_id"] = run
+    previous["field_check"] = check
+    return history
+
+
 def _previous_trial(settings, log: Path, preview: dict, record: dict, saved: dict,
-                    trial_preview: dict | None) -> dict | None:
+                    trial_preview: dict | None, *, inspection: bool) -> dict | None:
     try:
         lines = _history_tail(log)
         if not lines:
@@ -860,14 +880,19 @@ def _previous_trial(settings, log: Path, preview: dict, record: dict, saved: dic
                 saved = _saved_multi_load(log.parent, record["project_id"])
                 if (not later and trial["step_sha256"] == preview["step_sha256"]
                         and _rollback_reference(settings, trial, replay, trial_preview, record, saved)):
-                    return {"previous_trial": dict(status="historical_unverified",
-                                                   checks=trial["checks"], passed=trial["passed"])}
-                return None
-            return _checked_replay(settings, event, preview, record, saved)
-        if trial_preview is not None and len(lines) >= 2 and _digest(event) == _digest(_SAVE_EVENT):
+                    event = trial
+                    history = {"previous_trial": dict(status="historical_unverified",
+                                                      checks=trial["checks"], passed=trial["passed"])}
+                else:
+                    return None
+            else:
+                history = _checked_replay(settings, event, preview, record, saved)
+        elif trial_preview is not None and len(lines) >= 2 and _digest(event) == _digest(_SAVE_EVENT):
             event = json.loads(lines[-2].decode(), object_pairs_hook=_unique)
-            return _checked_history(event, "trial", trial_preview, record)
-        return None
+            history = _checked_history(event, "trial", trial_preview, record)
+        else:
+            return None
+        return _inspect_history(log.parent, event, history) if inspection and history else history
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError,
             StopIteration, AttributeError, IndexError):
         return None
@@ -1918,13 +1943,14 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
             history = None
         if not history:
             raise ValueError("Unsaved trial evidence does not match the current geometry and recipe.")
-        preview.update(history, pending_trial=True)
+        preview.update(_inspect_history(base, event, history), pending_trial=True)
     elif previous is not None:
         trial_preview = preview
         preview = _replay_preview(preview, previous, record, thickness)
         if action == "preview" and not exporting and isinstance(draft, _MultiDraft):
             history = _previous_trial(settings, base / "recipe_runs.jsonl", preview, record, previous,
-                                      trial_preview if _digest(previous) == _digest(record) else None)
+                                      trial_preview if _digest(previous) == _digest(record) else None,
+                                      inspection=inspection)
             if history:
                 preview.update(history)
     if exporting:
