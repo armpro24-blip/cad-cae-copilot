@@ -17,6 +17,18 @@ In the two original load cases the −Y finger governed at 70 N. Allowing either
 
 The 100 N requirement fails because it permits these extremes. A specified split could still pass.
 
+## Replay in the workbench
+
+Open the linked project. Ask: “Can either finger carry the entire 90 N while both tip faces stay within 0.120 mm vertically? Check every split on each saved mesh, then repeat for 100 N without solving.”
+
+For a direct check, call `cae_compare_runs` with the project ID and this `load_envelope`:
+
+```json
+{"component":"Uz","limit_mm":0.120,"run_ids":["run_007","run_008"],"redistribute_force_n":[0,0,-90]}
+```
+
+Repeat with runs 005 and 006 for the coarse mesh. Change −90 to −100 for the higher load. Read the top-level decision and the two predicted endpoints. The archived runs describe the original loads. If the two fields cannot be combined, review the reason before selecting another pair.
+
 ## Replay from the saved fields
 
 1. Use revision 1. Pair runs 005 and 006 on the coarse mesh, then 007 and 008 on the fine mesh. Check identical nodes, elements, linear material and fixed rear face within each pair. The two uniform end loads must keep their spatial distributions as their magnitudes change.

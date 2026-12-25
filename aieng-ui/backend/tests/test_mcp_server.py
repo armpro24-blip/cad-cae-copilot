@@ -135,6 +135,10 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     schema = tool.parameters["properties"]["load_envelope"]
     assert set(schema["required"]) == {"component", "limit_mm"}
     assert schema["properties"]["component"]["enum"] == ["Ux", "Uy", "Uz"]
+    assert "redistribute_force_n" in tool.description
+    force_schema = schema["properties"]["redistribute_force_n"]
+    assert force_schema["minItems"] == force_schema["maxItems"] == 3
+    assert force_schema["items"]["type"] == "number"
 
     settings = Settings.from_env()
     project = save_project(settings, {**default_project("review"), "aieng_file": "fixture.aieng"})
@@ -151,11 +155,17 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     valid = {"component": "Uz", "limit_mm": 0.5}
     assert call(valid)["code"] == "missing_package_path"
     package.touch()
-    for envelope in (valid, {**valid, "run_ids": ["run_003", "run_001"]}):
+    pair = {**valid, "run_ids": ["run_003", "run_001"]}
+    split = {**pair, "redistribute_force_n": [0, 0, -90]}
+    for envelope in (valid, pair, split, {**pair, "redistribute_force_n": [12.5, 0, 0]}):
         assert call(envelope)["status"] == "insufficient_evidence"
         review.assert_called_once_with(str(package.resolve()), **envelope)
         review.reset_mock()
 
+    assert call(split, baseline_run="run_001")["code"] == "invalid_input"
+    misplaced = {"project_id": pid, "redistribute_force_n": [0, 0, -90]}
+    result = asyncio.run(server.call_tool("cae_compare_runs", misplaced))
+    assert json.loads(_tool_text(result))["code"] == "invalid_input"
     for key in ("package_path", "packagePath"):
         assert call(valid, **{key: str(package)})["code"] == "invalid_input", key
         args = {key: str(package), "load_envelope": valid}
@@ -167,6 +177,14 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
         None, False, {}, {**valid, "component": "U"}, {**valid, "extra": 0},
         *({**valid, "limit_mm": n} for n in (False, 0, -1, "1", float("inf"), float("nan"), 10**400)),
         *({**valid, "run_ids": ids} for ids in (None, [], ["run_1"], ["run_001", "run_001"])),
+        {**valid, "redistribute_force_n": [0, 0, -90]},
+        *({**split, "run_ids": ids} for ids in (
+            ["run_001"], ["run_001", "run_001"], ["run_001", "run_002", "run_003"],
+        )),
+        *({**pair, "redistribute_force_n": force} for force in (
+            None, "90", [0, 90], [0, 0, 90, 0], [False, 0, 90], [0, 0, "90"],
+            [0, 0, 0], [0, 1, -90], [0, 0, float("nan")], [0, 0, float("inf")], [0, 0, 10**400],
+        )),
     ):
         assert call(invalid)["code"] == "invalid_input", invalid
     review.assert_not_called()

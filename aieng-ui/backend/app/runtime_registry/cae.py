@@ -1973,6 +1973,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         """
         from pathlib import Path as _Path
 
+        if "redistribute_force_n" in inp:
+            return {
+                "status": "error", "code": "invalid_input",
+                "message": "Put redistribute_force_n inside load_envelope.",
+            }
         if "load_envelope" in inp:
             import sys
 
@@ -1994,8 +1999,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return {
                     "status": "error", "code": "invalid_input",
                     "message": "Provide a project_id and load_envelope with component Ux/Uy/Uz, "
-                               "finite positive limit_mm and optionally a nonempty list of unique run_### run_ids.",
+                               "finite positive limit_mm and optionally a nonempty list of unique run_### run_ids. "
+                               "redistribute_force_n requires three numbers and exactly two run_ids.",
                 }
+            if "redistribute_force_n" in envelope:
+                force = envelope["redistribute_force_n"]
+                if not all(abs(n) <= sys.float_info.max for n in force) or sum(n != 0 for n in force) != 1:
+                    return {
+                        "status": "error", "code": "invalid_input",
+                        "message": "Use a finite redistribute_force_n with exactly one nonzero global component.",
+                    }
 
         package_path: str | None = inp.get("packagePath") or inp.get("package_path")
         project_id: str | None = inp.get("project_id")
@@ -4342,6 +4355,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Read-only. Use load_envelope with project_id only (no package path) for a static loaded-face "
             "absolute displacement limit (Ux/Uy/Uz, mm) across all archived FE runs or explicit run_ids. "
+            "Set load_envelope.redistribute_force_n (e.g. [0,0,-90]) with two independent same-mesh run_ids "
+            "to predict all nonnegative two-face load shares. Endpoints are predictions, not solves. "
             "A verified nodal breach fails; pass needs whole-face bounds within the limit on every requested "
             "loaded face. Otherwise report insufficient_evidence. Report scope, exclusions and limitations, "
             "not overall safety or convergence. Without load_envelope compare before/after runs. "
