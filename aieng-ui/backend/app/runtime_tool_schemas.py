@@ -185,6 +185,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "enum": ["quickstart", "full"],
                 "description": "Return compact onboarding by default; use full only when the canonical complete guide is required.",
             },
+            "include_package": {
+                "type": "boolean",
+                "description": "Quickstart only: add the package contract for mixed package/CAD/CAE tasks (default false).",
+            },
             "part": {
                 "type": "integer",
                 "minimum": 1,
@@ -200,7 +204,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "topic": {
                 "type": "string",
-                "enum": ["cad", "cad-reference", "cad-helpers", "cad-modes", "cae", "cae-reference", "cae-assembly", "pointers", "tools", "review", "workflows", "package", "fallback", "frontend", "approvals", "operators", "full"],
+                "enum": ["cad", "cad-reference", "cad-helpers", "cad-modes", "cae", "cae-reference", "cae-assembly", "pointers", "tools", "review", "workflows", "design-study", "package", "fallback", "frontend", "approvals", "operators", "full"],
                 "description": "Guide topic to read from the canonical AGENTS.md.",
             },
             "part": {

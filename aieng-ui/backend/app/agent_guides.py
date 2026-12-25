@@ -32,14 +32,14 @@ to discover capabilities; it is not the runtime.
 
 ## Start
 
-1. `aieng.agent_readme` — this page. It ends with the CAD and CAE contracts;
+1. `aieng.agent_readme` — this page. It includes the CAD and CAE contracts;
    reading it satisfies the server's guide requirement for `cad.*`, `cae.*`,
    `opt.*` and `postprocess.*` tools (a skipped read returns
    `code: "guide_required"` with the exact `next_call`).
 2. `aieng.create_project` for a new part, or `aieng.list_projects` →
    `aieng.agent_context {project_id}` for an existing one.
 
-The core tools, to load together: `aieng.create_project`,
+Load together: `aieng.create_project`,
 `cad.execute_build123d`, `cad.edit_parameter`, `cae.setup_static`,
 `cae.run_simulation_pipeline`.
 
@@ -70,10 +70,10 @@ Long tools (CAD builds, solves) keep running; do not repeat a call that has not
 returned. CAD responses are compact over MCP; pass `response_detail: "full"` for
 the full geometry report and feature graph.
 
-Reference topics via `aieng.guide {topic}`, only when the task needs them:
+On demand: `aieng.guide {topic}`:
 `cad-reference` and `cae-reference` (why each rule exists), `cad-helpers`,
-`cad-modes`, `cae-assembly`, `package` (required before import/validation
-tools), `pointers`, `tools`, `workflows`, `approvals`, `operators`, `fallback`,
+`cad-modes`, `cae-assembly`, `design-study`, `package` (before import/validation
+unless included here), `pointers`, `tools`, `workflows`, `approvals`, `operators`, `fallback`,
 `frontend`, `review`, and `full` (the whole AGENTS.md, in parts).
 Re-read a guide only if the session lost that context.
 """
@@ -124,6 +124,7 @@ TOPIC_SECTIONS: dict[str, tuple[str, ...]] = {
     "cae-assembly": (
         "Assembly IR v0 (optional, multi-part)",
     ),
+    "design-study": ("Design study v0 (optional, parameter studies)",),
     # (see_also below tells an agent these sub-topics exist — a lean core is only
     # an improvement if the material it left out is still findable.)
     "pointers": ("Pointer syntax — `@kind:id`",),
@@ -175,9 +176,18 @@ TOPIC_SECTIONS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+TOPIC_EXCLUSIONS = {
+    "package": TOPIC_SECTIONS["design-study"] + TOPIC_SECTIONS["cae-assembly"],
+}
+
 # What a core topic deliberately leaves out, and when to go get it. A lean core
 # is only an improvement if the material it dropped stays findable.
 TOPIC_SEE_ALSO: dict[str, tuple[tuple[str, str], ...]] = {
+    "package": (
+        ("design-study", "for parameter studies and experimental candidate loops"),
+        ("cae-assembly", "for multi-part packages, interfaces and assembly analysis"),
+    ),
+    "design-study": (("package", "for package layout, approvals and stale artifacts"),),
     "cad": (
         ("cad-reference",
          "when a rule or response field needs its rationale — the measured "
@@ -270,19 +280,20 @@ def available_topics() -> list[str]:
 QUICKSTART_CONTRACT_TOPICS = ("cad", "cae")
 
 
-def quickstart_result() -> dict[str, Any]:
-    """The onboarding page: quickstart followed by the CAD and CAE contracts."""
+def quickstart_result(*, include_package: bool = False) -> dict[str, Any]:
+    """Return the CAD and CAE quickstart, optionally with the package contract."""
     try:
         _, path = read_full_guide()
     except (OSError, UnicodeError) as exc:
         return _guide_unavailable(exc)
-    contract_results = [guide_result(topic) for topic in QUICKSTART_CONTRACT_TOPICS]
+    topics = QUICKSTART_CONTRACT_TOPICS + (("package",) if include_package else ())
+    contract_results = [guide_result(topic) for topic in topics]
     for result in contract_results:
         if result.get("status") == "error":
             return result
     contracts = "\n\n".join(result["content"] for result in contract_results)
     surface = _version_surface()
-    return {
+    page: dict[str, Any] = {
         "content": QUICKSTART + "\n" + contracts,
         "path": str(path),
         "mode": "quickstart",
@@ -294,6 +305,10 @@ def quickstart_result() -> dict[str, Any]:
             **{name: info.get("version") for name, info in (surface.get("surfaces") or {}).items()},
         },
     }
+    if include_package:
+        page["include_package"] = True
+        page["see_also"] = contract_results[-1]["see_also"]
+    return page
 
 
 # One part of the full guide must fit an MCP client's tool-output budget.
@@ -407,9 +422,10 @@ def guide_result(topic: str, part: int = 1) -> dict[str, Any]:
         return _guide_unavailable(exc)
     extracted = _topic_extract_cache.get(normalized)
     if extracted is None:
-        extracted = _extract_sections(content, sections)
-        if extracted == "Requested guide sections were not found in AGENTS.md.":
-            return _guide_unavailable(ValueError(f"Missing sections for topic {normalized!r}"))
+        try:
+            extracted = _extract_sections(content, sections, TOPIC_EXCLUSIONS.get(normalized, ()))
+        except ValueError as exc:
+            return _guide_unavailable(exc)
         _topic_extract_cache[normalized] = extracted
     result = {
         "content": extracted,
@@ -427,34 +443,48 @@ def guide_result(topic: str, part: int = 1) -> dict[str, Any]:
     return result
 
 
-def _extract_sections(markdown: str, requested: tuple[str, ...]) -> str:
+def _extract_sections(
+    markdown: str, requested: tuple[str, ...], excluded: tuple[str, ...] = (),
+) -> str:
     lines = markdown.splitlines()
     selected: list[str] = []
     requested_set = set(requested)
+    missing = requested_set.copy()
     active_level: int | None = None
+    active_title = ""
+    skipped_level: int | None = None
     fence_marker: str | None = None
     for line in lines:
         stripped = line.lstrip()
         if fence_marker is not None:
             heading = None
-            if stripped.startswith(fence_marker):
+            if stripped.startswith(fence_marker) and not stripped.rstrip().strip(fence_marker[0]):
                 fence_marker = None
         elif stripped.startswith("```") or stripped.startswith("~~~"):
-            fence_marker = stripped[:3]
+            fence_marker = stripped[:len(stripped) - len(stripped.lstrip(stripped[0]))]
             heading = None
         else:
             heading = _heading(line)
         if heading:
             level, title = heading
+            if skipped_level is not None and level <= skipped_level:
+                skipped_level = None
             if active_level is not None and level <= active_level:
                 active_level = None
-            if title in requested_set:
+            if active_level is not None and skipped_level is None and title in excluded:
+                skipped_level = level
+            if skipped_level is None and title in requested_set:
                 if selected and selected[-1] != "":
                     selected.append("")
                 active_level = level
-        if active_level is not None:
+                active_title = title
+        if active_level is not None and skipped_level is None:
             selected.append(line)
-    return "\n".join(selected).strip() or "Requested guide sections were not found in AGENTS.md."
+            if not heading and line.strip() not in ("", "---"):
+                missing.discard(active_title)
+    if missing:
+        raise ValueError(f"Missing or empty guide sections: {sorted(missing)}")
+    return "\n".join(selected).strip()
 
 
 def _heading(line: str) -> tuple[int, str] | None:

@@ -50,6 +50,41 @@ def test_uncertain_bound_and_missing_run():
     assert "Missing" in result["runs"][0]["reason"]
 
 
+def test_mixed_geometry_remains_incomplete():
+    result = review_load_envelope(PACKAGE.with_name("ribbed.aieng"), component="Uz",
+                                  limit_mm=1, run_ids=["run_002", "run_005"])
+    old, active = result["runs"]
+    assert result["status"] == old["status"] == "insufficient_evidence"
+    assert old["run_id"] == "run_002" and not old["faces"]
+    assert "Older geometry revision 0: verified link to geometry/source.step" in old["reason"]
+    assert "not active revision 1 (geometry/generated.step)" in old["reason"]
+    assert "run_002" not in result["excluded_run_ids"]
+    assert active["status"] == "pass" and result["governing"]["run_id"] == "run_005"
+
+
+def test_unverified_geometry(tmp_path):
+    path = tmp_path / "unverified.aieng"
+    with zipfile.ZipFile(PACKAGE.with_name("ribbed.aieng")) as src, zipfile.ZipFile(path, "w") as out:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "simulation/runs/run_001/deck_provenance.json":
+                deck = json.loads(data)
+                del deck["geometry_revision"]
+                data = json.dumps(deck)
+            elif name == "simulation/runs/run_002/outputs/result.frd":
+                data += b"!"
+            elif name == "simulation/runs/run_005/deck_provenance.json":
+                data = json.dumps({**json.loads(data), "geometry_revision": 0})
+            out.writestr(name, data)
+    ids = ["run_001", "run_002", "run_005"]
+    result = review_load_envelope(path, component="Uz", limit_mm=1, run_ids=ids)
+    assert result["status"] == "insufficient_evidence" and result["governing"] is None
+    assert [row["run_id"] for row in result["runs"]] == ids
+    for row, expected in zip(result["runs"], ["Missing", "result.frd hash", "Cannot verify"]):
+        assert expected in row["reason"] and "verified link" not in row["reason"]
+        assert row["status"] == "insufficient_evidence" and not row["faces"]
+
+
 def test_damaged_runs(tmp_path):
     path = tmp_path / "damaged.aieng"
     prefix = "simulation/runs/"

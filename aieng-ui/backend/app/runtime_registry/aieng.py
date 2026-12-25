@@ -1503,8 +1503,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_create_project,
         description=(
             "Create an empty project for a new model or file import. Returns id, name and status. "
-            "Pass id as project_id. In this MCP session read aieng_guide with topic='package' "
-            "before aieng_convert or topic='cad' before modeling."
+            "Pass id as project_id. Unless covered by quickstart, read aieng_guide with "
+            "topic='package' before aieng_convert or topic='cad' before modeling."
         ),
         input_schema=_schema("aieng.create_project"),
     )
@@ -1729,7 +1729,19 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         """Return compact onboarding by default, with a full-guide compatibility mode."""
         from .. import agent_guides
 
-        if str(inp.get("detail") or "quickstart").lower() == "full":
+        include_package = inp.get("include_package", False)
+        detail = inp.get("detail", "quickstart")
+        if not isinstance(include_package, bool):
+            return {"status": "error", "code": "invalid_input", "message": "include_package must be a boolean."}
+        if include_package and (detail != "quickstart" or "part" in inp):
+            return {
+                "status": "error",
+                "code": "invalid_input",
+                "message": "include_package=true requires quickstart without part.",
+            }
+        if include_package:
+            result = agent_guides.quickstart_result(include_package=True)
+        elif str(detail).lower() == "full":
             result = agent_guides.full_result(_guide_part(inp))
         else:
             result = agent_guides.quickstart_result()
@@ -1745,7 +1757,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         description=(
             "Onboarding: the quickstart followed by the CAD and CAE contracts. Read it once at "
             "the start of a session; it satisfies the guide requirement for cad.*, cae.*, "
-            "opt.* and postprocess.* tools. aieng.guide serves reference topics on demand; "
+            "opt.* and postprocess.* tools. For mixed package/CAD/CAE tasks set "
+            "include_package=true to cover package tools such as aieng_convert too. "
+            "aieng.guide serves reference topics on demand; "
             "detail=full returns the complete AGENTS.md one part at a time (see `part`)."
         ),
         input_schema=_schema("aieng.agent_readme"),
@@ -1763,8 +1777,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         read_only=True,
         description=(
             "Read one topic per call. Reuse the MCP session: a new server starts with no topics read. "
-            "Use topic='package' before aieng_convert, 'cad' before cad_* and 'cae' before "
-            "cae_*, opt_* or postprocess_*. Reference topics do not unlock tools. "
+            "Unless covered by quickstart, use topic='package' before aieng_convert, 'cad' before "
+            "cad_* and 'cae' before cae_*, opt_* or postprocess_*. Reference topics such as "
+            "'design-study' do not unlock tools. "
             "Use full for the complete guide in parts."
         ),
         input_schema=_schema("aieng.guide"),
@@ -1776,7 +1791,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         read_only=True,
         description=(
             "Inspect a project by project_id. To import a standalone .aieng with permission, "
-            "use aieng_create_project, aieng_guide (topic='package'), then aieng_convert with project_id and sourcePath. "
+            "use aieng_create_project, aieng_guide (topic='package' unless already read), then aieng_convert with project_id and sourcePath. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
             "Return the full project semantic summary "
@@ -1948,7 +1963,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "To open a local .aieng project package, call aieng_create_project, then pass "
             "its id as project_id and the absolute sourcePath here. Copies unchanged without "
             "running code or granting approval. Omit newRevision, overwrite, outPath and "
-            "converterId. Next call aieng_inspect_package. "
+            "converterId. Query only the evidence needed: aieng_inspect_package with compare_step_pair for geometry changes, cae_compare_runs for results. Use aieng_agent_context when you need an overview. "
             "Convert a CAD/Shape source file (.step/.stp/.FCStd/.shape.json/.shape_ir.json) "
             "to a .aieng package. Shape IR sources also generate build123d source.py and, "
             "by default, execute it to publish STEP/STL/GLB viewer artifacts. "

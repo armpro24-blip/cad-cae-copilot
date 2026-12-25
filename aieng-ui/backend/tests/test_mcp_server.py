@@ -556,6 +556,27 @@ def test_agent_readme_defaults_to_compact_and_full_mode_remains_available(mcp_se
         assert result["registry"]["tool_count"] > 0
 
 
+def test_invalid_package_quickstart_does_not_unlock_guides(monkeypatch) -> None:
+    import asyncio
+    from app import mcp_server as ms
+
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    monkeypatch.setenv("AIENG_MCP_REQUIRE_GUIDES", "1")
+    mcp = ms._build_mcp_server()
+    for args in (
+        {"include_package": "true"},
+        {"include_package": 1},
+        {"include_package": None},
+        {"include_package": True, "detail": "full"},
+        {"include_package": True, "detail": "unknown"},
+        {"include_package": True, "part": 1},
+    ):
+        result = json.loads(_tool_text(asyncio.run(mcp.call_tool("aieng_agent_readme", args))))
+        assert result["code"] == "invalid_input", args
+    blocked = json.loads(_tool_text(asyncio.run(mcp.call_tool("aieng_convert", {}))))
+    assert blocked["read_topics"] == []
+
+
 def test_topic_guide_is_available_through_mcp(mcp_server) -> None:
     import asyncio
 
@@ -626,6 +647,7 @@ def test_category_tool_is_blocked_until_required_guide_is_read(monkeypatch) -> N
     ("aieng_guide", {"topic": "full"}),
     ("aieng_agent_readme", {"detail": "full"}),
     ("aieng_agent_readme", {}),
+    ("aieng_agent_readme", {"include_package": True}),
 ])
 @pytest.mark.parametrize("elicit", [False, True])
 def test_unavailable_guide_does_not_unlock_tools(monkeypatch, tmp_path, tool, args, elicit) -> None:
@@ -641,7 +663,7 @@ def test_unavailable_guide_does_not_unlock_tools(monkeypatch, tmp_path, tool, ar
         mcp = ms._build_mcp_server()
         result = json.loads(_tool_text(asyncio.run(mcp.call_tool(tool, args))))
         assert result["code"] == "guide_unavailable"
-        for gated in ("cad_get_source", "cae_prepare_solver_run"):
+        for gated in ("cad_get_source", "cae_prepare_solver_run", "aieng_convert"):
             blocked = json.loads(_tool_text(asyncio.run(mcp.call_tool(gated, {"project_id": "unused"}))))
             assert blocked["code"] == "guide_required"
             assert blocked["read_topics"] == []

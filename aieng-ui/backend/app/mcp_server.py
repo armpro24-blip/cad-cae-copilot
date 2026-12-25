@@ -287,7 +287,8 @@ aieng Workbench — CAD/CAE co-pilot for mechanical engineering: real build123d
 
 Call aieng.agent_readme first. It returns the operating guide followed by the
 CAD and CAE contracts, and reading it satisfies the guide requirement the server
-enforces before cad.*, cae.*, opt.* and postprocess.* tools.
+enforces before cad.*, cae.*, opt.* and postprocess.* tools. For mixed
+package/CAD/CAE tasks set include_package=true to cover package tools too.
 
 Core tools — load them together: aieng.create_project, cad.execute_build123d,
 cad.edit_parameter, cae.setup_static, cae.run_simulation_pipeline. The loop:
@@ -328,9 +329,8 @@ operational contract and current project state:
 3. aieng_agent_context { project_id }
 
 Guide-read enforcement:
-- CAD tools require aieng_guide {topic:"cad"} once per MCP server instance.
-- CAE, post-processing, and topology-optimization tools require topic "cae".
-- Package-lifecycle tools require topic "package".
+- Quickstart covers CAD, CAE, post-processing and topology optimization.
+- For package tools add include_package=true or read aieng_guide {topic:"package"}.
 - Skipping a required read returns code=guide_required before approval/execution.
 - Reading topic "full" (or agent_readme detail="full") unlocks all categories.
 
@@ -405,9 +405,8 @@ def _register_mcp_first_prompts_and_resources(mcp: FastMCP) -> None:
             "You are driving the AIENG Workbench through MCP. Treat the UI as "
             "a live 3D viewer + spatial input surface. MANDATORY: call "
             "aieng.agent_readme FIRST for the current operational contract. Then "
-            "call aieng.list_projects, then aieng.agent_context. Before the first "
-            "CAD modeling/edit action call aieng.guide with topic='cad'; before "
-            "simulation/solver work call it with topic='cae'. Use "
+            "call aieng.list_projects, then aieng.agent_context. Quickstart covers "
+            "CAD and CAE; set include_package=true for mixed package tasks. Use "
             "@face/@edge/@feature/@artifact pointers verbatim and refresh context "
             "after topology-changing edits before reusing old face IDs. "
             "Respect [APPROVAL REQUIRED] tools; AIENG_MCP_MANAGED_APPROVAL=1 routes "
@@ -972,7 +971,7 @@ def _build_mcp_server(
             description = description.removeprefix("[APPROVAL REQUIRED] ")
         topic = _required_guide_topic(tool_name)
         if topic and _guide_guard_enabled():
-            description = f"[Requires guide: {topic}] Read aieng_guide once per session. {description}"
+            description = f"[Requires guide: {topic}] If needed: aieng_guide once per session. {description}"
         if tool_def.get("requires_approval"):
             warning = "" if tool_name == "cad.confirm_modeling_plan" else "This action has side effects. "
             description = f"[APPROVAL REQUIRED] {description}\n\n{warning}{_approval_notice()}"
@@ -1044,6 +1043,9 @@ def _build_mcp_server(
                         read_guide_topics.update(agent_guides.TOPIC_SECTIONS)
                     elif value.get("mode") == "quickstart":
                         read_guide_topics.update(agent_guides.QUICKSTART_CONTRACT_TOPICS)
+                        # A stale backend may ignore the opt-in. Credit only what it served.
+                        if name_ == "aieng.agent_readme" and value.get("include_package") is True:
+                            read_guide_topics.add("package")
                     elif value.get("mode") == "topic" and value.get("topic") in agent_guides.TOPIC_SECTIONS:
                         read_guide_topics.add(value["topic"])
                 return _finalize_result(value)

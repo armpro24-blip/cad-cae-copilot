@@ -15,6 +15,7 @@ managed-approval fail-safe — locally and deterministically:
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from typing import Any
 from pathlib import Path
@@ -157,6 +158,52 @@ def test_inproc_mcp_handshake_lists_tools_and_reads_readme() -> None:
             )
 
     asyncio.run(asyncio.wait_for(_run(), timeout=120))
+
+
+def test_mixed_quickstart_is_session_local_and_preserves_approval(monkeypatch) -> None:
+    from app import mcp_server as ms
+
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    monkeypatch.setenv("AIENG_MCP_REQUIRE_GUIDES", "1")
+    monkeypatch.setenv("AIENG_MCP_BLOCK_APPROVAL_TOOLS", "1")
+    # Probe the exact set via a gate outside the three onboarding contracts.
+    monkeypatch.setitem(ms._GUIDE_REQUIRED_PREFIXES, "aieng.list_projects", "design-study")
+
+    async def call(client, name, **args):
+        result = await client.call_tool(name, args)
+        return json.loads(result.content[0].text)
+
+    async def run():
+        package = {"project_id": "unused", "sourcePath": "unused.step"}
+        async with _connected_client(ms._build_mcp_server()) as client:
+            default = await call(client, "aieng_agent_readme")
+            assert (await call(client, "aieng_convert", **package))["read_topics"] == ["cad", "cae"]
+            assert await call(client, "aieng_agent_readme", include_package=False) == default
+            assert (await call(client, "aieng_convert", **package))["code"] == "guide_required"
+
+        async with _connected_client(ms._build_mcp_server()) as client:
+            mixed = await call(client, "aieng_agent_readme", include_package=True)
+            assert mixed["mode"] == "quickstart"
+            assert mixed["include_package"] is True
+            blocked = await call(client, "aieng_list_projects")
+            assert blocked["read_topics"] == ["cad", "cae", "package"]
+            assert mixed["registry"]["registry_hash"].startswith("sha256:")
+            for name, args in (
+                ("aieng_convert", package),
+                ("cad_execute_build123d", {"project_id": "unused", "code": "pass"}),
+                ("cae_run_solver", {"project_id": "unused", "input_deck_path": "unused.inp"}),
+            ):
+                assert (await call(client, name, **args))["code"] == "approval_blocked"
+
+        async with _connected_client(ms._build_mcp_server()) as client:
+            blocked = await call(client, "aieng_convert", **package)
+            assert blocked["code"] == "guide_required"
+            assert blocked["read_topics"] == []
+            reference = await call(client, "aieng_guide", topic="design-study")
+            assert reference["topic"] == "design-study"
+            assert (await call(client, "aieng_convert", **package))["code"] == "guide_required"
+
+    asyncio.run(asyncio.wait_for(run(), timeout=120))
 
 
 def test_approval_surface_unavailable_without_viewer(tmp_path: Path) -> None:
