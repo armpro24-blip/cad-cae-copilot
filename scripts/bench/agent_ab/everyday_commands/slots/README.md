@@ -31,6 +31,22 @@ The check compares nominal solids in the same coordinate system. It allows up to
 
 </details>
 
+## Hand the design to a colleague · 交给同事复核
+
+Append this to the modeling request above:
+
+> Save the project, reopen it in a fresh workspace and check the exported STEP. Give me a one-page handoff that names the original, the revised STEP inside the project and the separate export. Record each file's SHA-256. Separate the requirements from your measurements and methods. Show which clearance governs, the margin and what remains unverified.
+
+> 保存工程，在新工作区重开并复核导出的 STEP。用一页交接单列出原件、工程包内的改型 STEP 和单独导出的 STEP，分别记录文件名和 SHA-256。把验收要求与实测值、检查方法分开写，说明哪处净距最小、还剩多少余量，以及哪些项目尚未验证。
+
+Give a fresh reviewer the files and page, without the original chat:
+
+> Check both revised solids against the original and the stated tolerances. Decide whether to accept the delivery, return it for correction or request missing evidence. Choose your own checks unless the requirements specify a method.
+
+> 请对照原件和公差要求，独立复核工程包内的改型实体和单独导出的实体。判断整套交付能否验收、需要退回修改，还是缺少证据。除非验收要求指定了检查方法，否则方法自选。
+
+A different hash identifies different bytes. Measure the geometry before concluding that a dimension changed. For a single solid, `aieng.inspect_package` with `face_query={"step_member":"generated"}` reads the packaged STEP directly. Import the separate export into a new project and query `"source"` there.
+
 ## Optional static review · 静力复核
 
 For a separate CAE exercise, use the [original](slide.step) as A and the [reference](reference.step) as B. This step requires CalculiX. Keep the two revisions in one project.
