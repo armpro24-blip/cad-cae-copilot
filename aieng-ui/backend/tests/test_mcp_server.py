@@ -808,6 +808,7 @@ def test_modeling_plan_confirmation_returns_without_cad_mutation(monkeypatch) ->
 
     assert payload["status"] == "ok"
     assert payload["plan_confirmed"] is True
+    assert "does not establish consent" in payload["message"]
     assert payload["project_id"] == "p1"
     assert payload["steps"] == ["Create shell", "Add vents", "Review proportions"]
 

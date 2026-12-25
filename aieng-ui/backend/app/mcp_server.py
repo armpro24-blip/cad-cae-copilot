@@ -739,10 +739,11 @@ async def _elicit_permission_decision(
     """
     if ctx is None or not _client_supports_elicitation(ctx):
         return mcp_approval.no_surface_deny(tool_name)
+    is_plan = tool_name == "cad.confirm_modeling_plan"
     try:
         result = await ctx.elicit(
             message=mcp_approval.elicit_approval_message(tool_name, tool_input),
-            schema=mcp_approval.ApprovalConfirmation,
+            schema=mcp_approval.ModelingPlanConfirmation if is_plan else mcp_approval.ApprovalConfirmation,
         )
     except Exception as exc:
         logger.warning("elicitation approval prompt failed for %s: %s", tool_name, exc)
@@ -751,9 +752,15 @@ async def _elicit_permission_decision(
             "message": f"Approval prompt failed ({type(exc).__name__}); the tool was NOT executed.",
             "recoverable": True,
         }
-    return mcp_approval.decision_from_elicitation(
+    decision = mcp_approval.decision_from_elicitation(
         getattr(result, "action", "cancel"), getattr(result, "data", None)
     )
+    if is_plan and decision["behavior"] == "deny":
+        return {
+            "behavior": "deny",
+            "message": "Modeling plan not approved. Stop. Do not retry or edit CAD.",
+        }
+    return decision
 
 
 def _request_approval_handler(**kwargs: Any) -> Any:
@@ -940,6 +947,7 @@ def _build_mcp_server(
         tool_defs = [t for t in tool_defs if t["name"] in mcp_tool_surface.CAD_MCP_TOOLS]
     elif compact_surface:
         tool_defs = [t for t in tool_defs if mcp_tool_surface.is_essential_mcp_tool(t["name"])]
+    listed_tools = {t["name"] for t in tool_defs}
 
     mcp = FastMCP(name, instructions=_server_instructions(experimental_tools, cad_surface=cad_surface))
     _register_mcp_first_prompts_and_resources(mcp)
@@ -1017,6 +1025,12 @@ def _build_mcp_server(
                 return None, args
 
             def _finish(value: Any) -> Any:
+                if name_ == "aieng.agent_context" and isinstance(value, dict):
+                    actions = value.get("available_actions")
+                    if isinstance(actions, list):
+                        value = {**value, "available_actions": [
+                            action for action in actions if action.get("tool_hint") in listed_tools
+                        ]}
                 # Record only successfully served guides, never attempted reads.
                 if (
                     name_ in {"aieng.guide", "aieng.agent_readme"}
