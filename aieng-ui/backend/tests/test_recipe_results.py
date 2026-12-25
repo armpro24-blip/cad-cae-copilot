@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import Mock
 from zipfile import ZipFile
 
 import pytest
@@ -52,7 +53,9 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         assert force == pytest.approx([0, 0, -180])
         recipe_intent["evidence"].update(resultant_n=force, units="mm-N-MPa-tonne", frame="global")
         recipe_deck.read_results(recipe_intent, deck, frd, dat)
-        return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"})
+        warnings = ["Load 'private-id' has no CAE mapping; falling back to parsed loads.",
+                    "private-path", "private-path"] if plate == "B" else []
+        return dict(status="success", solver_executed=True, mesh_accuracy={"band": "reliable"}, warnings=warnings)
 
     monkeypatch.setattr(simulation_runner, "check_simulation_tools", lambda: {"ready": True})
     monkeypatch.setattr(simulation_runner, "solve_package_static", archived)
@@ -60,7 +63,9 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
 
     def inspect_run(action, expected):
         before = log.read_bytes()
+        read = Mock(wraps=recipe_deck.read_results)
         with monkeypatch.context() as guard:
+            guard.setattr(recipe_deck, "read_results", read)
             guard.setattr(simulation_runner, "check_simulation_tools", lambda: pytest.fail("unexpected probe"))
             guard.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
             view = runtime.invoke_tool("cae.preview_recipe", dict(project_id=pid, solver_budget=0))
@@ -69,9 +74,22 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         assert log.read_bytes() == before
         previous = view[f"previous_{action}"]
         assert previous["status"] == "historical_unverified"
+        assert "private-" not in json.dumps(view)
+        if expected == "log_only":
+            assert "field_check" not in previous and not read.called
+            return previous
         check = previous["field_check"]
         assert check["status"] == expected
         if expected == "matched":
+            read.assert_called_once()
+            assert check["element_count"] == (5066 if action == "trial" else 4805)
+            assert check["warnings"] == ("none recorded" if action == "trial" else
+                                         "load mapping fallback (1), unclassified (2)")
+            folder = base / ("recipe-results-" + evidence["run_id"])
+            assert set(check["files"]) == {"aieng_run.inp", "aieng_run.frd", "aieng_run.dat"}
+            for name, info in check["files"].items():
+                data = (folder / name).read_bytes()
+                assert info == dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
             assert previous["checks"] == result["checks"] and previous["passed"] == result["passed"]
             assert previous["run_id"] == evidence["run_id"]
             assert previous["equilibrium"]["nodal_balance"] == evidence["nodal_balance"]
@@ -126,6 +144,7 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         for side, expected in (("baseline", before), ("current", after)):
             check = pair[side]["field_check"]
             assert check["status"] == expected, check
+            assert not {"files", "element_count", "warnings"}.intersection(check)
             assert check["message"] in pair["decision_markdown"]
             if expected != "matched":
                 assert "peak_nodes" not in check
@@ -168,6 +187,10 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
     compare("not_retained", "mismatch")
     inspect_run("replay", "mismatch")
     rows = list(map(json.loads, original.splitlines()))
+    retained = rows[-1]["evidence"].pop("retained_results")
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    inspect_run("replay", "log_only")
+    rows[-1]["evidence"]["retained_results"] = retained
     rows[-1]["evidence"]["run_id"] = "../unsafe"
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
     assert "run_id" not in inspect_run("replay", "mismatch")

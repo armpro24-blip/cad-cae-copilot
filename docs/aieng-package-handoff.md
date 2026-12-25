@@ -12,6 +12,31 @@ export carries the STEP geometry and check conditions. The trial history
 stays on the original machine. A standard run count of zero can coexist
 with a local saved trial.
 
+## Check a local run before sharing
+
+In the original project, ask your agent:
+
+> Inspect the latest matching multi-load trial or replay without solving.
+> Compare each face against its limit. Report the STEP fingerprint, actual
+> trial settings, run ID, element count, warnings and retained file hashes.
+> Tell me which evidence the recipient can verify from the package alone.
+
+Use `cae_preview_recipe` with `solver_budget=0` and the project ID alone.
+A saved recipe takes priority. If none exists, the preview can inspect a
+matching unsaved trial. Look under `previous_trial` or `previous_replay`:
+
+- **`field_check.status = matched`:** Include `files`, `element_count` and
+  `warnings` from that check in the note. The retained files agree with the
+  local record. Mesh convergence and run provenance need separate evidence.
+- **`mismatch`:** Withhold the result and recover the original files.
+- **No field check:** Treat any listed numbers as reported history.
+
+The lightweight package leaves these files behind. If you also receive
+authorized copies of the input deck, displacement field and force table,
+compare the byte count and SHA-256 of each retained file with the note.
+A changed header or line ending changes the fingerprint. Ask for the
+original or a documented conversion before relying on the copy.
+
 ## Share a mesh comparison without solving again
 
 If you ran trials on an imported plan, send the unchanged package and a separate note.

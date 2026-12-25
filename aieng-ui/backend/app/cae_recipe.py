@@ -851,7 +851,7 @@ def _inspect_history(base: Path, event: dict, history: dict) -> dict:
     if "retained_results" not in evidence:
         return history
     previous = history[f"previous_{event['action']}"]
-    check = _field_check(base, event)
+    check = _field_check(base, event, inspection=True)
     if check["status"] == "matched":
         previous["equilibrium"] = {k: evidence[k] for k in _Equilibrium.model_fields}
         previous["sampled_peaks"] = _sampled_peaks(event)
@@ -1475,7 +1475,7 @@ def _retain_results(base: Path, evidence: dict, step: str, deck: str, frd: Path,
         raise ValueError("Could not retain recipe results. Check project storage and result size limits.") from exc
 
 
-def _field_check(base: Path, event: dict) -> dict:
+def _field_check(base: Path, event: dict, *, inspection: bool = False) -> dict:
     from .recipe_deck import read_results, retained_resultant
 
     logged = event["evidence"]
@@ -1514,9 +1514,13 @@ def _field_check(base: Path, event: dict) -> dict:
             raise ValueError("Remeasured evidence mismatch")
     except Exception:  # Fail closed on malformed fields; never echo file contents or local paths.
         return dict(status="mismatch", message="Retained results missing, invalid or inconsistent. Do not rely on this run.")
-    return dict(status="matched", peak_nodes=peak_nodes,
-                message="Retained loads, nodal peaks and locations, forces and moments match the log; "
-                "consistency only, not provenance or approval.")
+    check = dict(status="matched", peak_nodes=peak_nodes,
+                 message="Retained loads, nodal peaks and locations, forces and moments match the log; "
+                 "consistency only, not provenance or approval.")
+    if inspection:
+        check.update(files=manifest["files"], element_count=measured["loads"]["load_001"]["element_count"],
+                     warnings=_recorded_warnings(event.get("warnings")))
+    return check
 
 
 def _sampled_peaks(event: dict) -> dict:
