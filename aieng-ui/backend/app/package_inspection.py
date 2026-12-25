@@ -165,9 +165,22 @@ def _read_evidence_view(archive: PackageArchiveLike) -> dict[str, Any] | None:
     from aieng.results.cae_catalog import read_evidence_view
 
     try:
-        return read_evidence_view(archive)
+        view = read_evidence_view(archive)
     except (ValueError, KeyError, TypeError):
-        return read_package_json(archive, "results/evidence_index.json")
+        view = read_package_json(archive, "results/evidence_index.json")
+
+    # Reconcile only the inspection view: consistency checks need the original
+    # claims, and a matching member must not promote a planned artifact.
+    counts = Counter(archive.namelist())
+    for key in _EVIDENCE_CONTAINER_KEYS:
+        for item in package_member_items(view, (key,)):
+            if not isinstance(item, dict):
+                continue
+            artifact = item.get("artifact")
+            path = artifact.get("path") if isinstance(artifact, dict) else item.get("path")
+            if isinstance(path, str) and counts[path] != 1:
+                item["exists"] = False
+    return view
 
 
 def summarize_evidence_items(evidence_index: Any) -> list[dict[str, Any]]:
