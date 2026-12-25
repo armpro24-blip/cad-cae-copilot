@@ -8399,8 +8399,18 @@ def execute_build123d_code(
     prior_step_path: str | None = None
     append_step_cache = bool(payload.get("append_step_cache", False))
     existing_pkg = project.get("aieng_file")
-    stale = {"status": "error", "code": "stale_revision",
-             "message": "Cannot verify the starting CAD revision. Reread cad.get_source and reapply your edit."}
+    stale = {
+        "status": "error",
+        "code": "stale_revision",
+        "message": (
+            "Cannot verify the starting CAD revision. Reread cad.get_source and compare the "
+            "current model with the one you used. If the requested change is already present, "
+            "verify it and stop. If someone changed the same target differently or the impact "
+            "is unclear, stop and ask the user which change to keep before writing. "
+            "For unrelated changes, preserve them and reapply your edit to the latest source "
+            "with its expected_revision_id."
+        ),
+    }
     try:
         pkg = resolve_project_path(settings, project_id, existing_pkg) if existing_pkg else None
     except (HTTPException, OSError, TypeError, ValueError):
