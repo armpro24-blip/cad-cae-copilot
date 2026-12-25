@@ -2175,6 +2175,70 @@ def test_validate_subpart_accepts_valid_solid() -> None:
     assert any(c["name"] == "non_empty_solid" and c["status"] == "pass" for c in out["checks"])
 
 
+@pytest.mark.parametrize("named", [False, True])
+def test_validate_subpart_counts_physical_solids(tmp_path, named) -> None:
+    cad = pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    source = tmp_path / "boxes.step"
+    if named:
+        code = """
+a, b, c = [Pos(x, 0, 0) * Box(w, 2, 2) for x, w in [(0, 2), (5, 4), (12, 6)]]
+a.label, b.label, c.label = "left", "middle", "right"
+pair = Compound(children=[a, b], label="pair")
+result = Compound(children=[pair, c], label="assembly")
+result.move(Pos(0, 3, 0))
+"""
+    else:
+        boxes = [cad.Pos(x, 3, 0) * cad.Box(w, 2, 2) for x, w in [(0, 2), (5, 4), (12, 6)]]
+        cad.export_step(cad.Compound(children=boxes), str(source))
+        code = f"result = Compound(children=list(import_step({str(source)!r}).solids()))"
+
+    out = validate_subpart(None, {"code": "from build123d import *\n" + code})
+    assert out["valid"] is True, out
+    assert out["solid_count"] == len(out["parts"]) == 3
+    assert out["face_count"] == 18
+    assert out["total_volume_mm3"] == 48
+    assert out["total_area_mm2"] == 120
+    assert out["bounding_box"] == [-1, 2, -1, 15, 4, 1]
+    parts = sorted(out["parts"], key=lambda part: part["bounding_box"])
+    assert [p["bounding_box"] for p in parts] == [
+        [-1, 2, -1, 1, 4, 1], [3, 2, -1, 7, 4, 1], [9, 2, -1, 15, 4, 1],
+    ]
+    assert [p["volume_mm3"] for p in parts] == [8, 16, 24]
+    assert [p["area_mm2"] for p in parts] == [24, 40, 56]
+    if named:
+        assert [p["name"] for p in parts] == ["left", "middle", "right"]
+        assert sorted(out["named_parts"]) == ["left", "middle", "right"]
+    assert any(c["name"] == "body_count" and c["status"] == "warn" for c in out["checks"])
+
+
+def test_validate_subpart_rounds_after_summing() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    code = """
+from build123d import *
+result = Compound(children=[Pos(x, 0, 0) * Box(1.00002, 1, 1) for x in (0, 3, 6)])
+"""
+    out = validate_subpart(None, {"code": code})
+    assert [p["volume_mm3"] for p in out["parts"]] == [1.0] * 3
+    assert [p["area_mm2"] for p in out["parts"]] == [6.0001] * 3
+    assert out["total_volume_mm3"] == 3.0001
+    assert out["total_area_mm2"] == 18.0002
+
+
+def test_validate_subpart_excludes_non_solids() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    out = validate_subpart(None, {"code": "from build123d import *\nresult = Rectangle(2, 3)"})
+    assert out["executed"] and not out["valid"]
+    assert out["solid_count"] == 0 and out["parts"] == []
+    assert out["bounding_box"] is None
+    assert any(c["name"] == "body_count" and c["status"] == "fail" for c in out["checks"])
+
+
 def test_validate_subpart_reports_build_error_without_raising() -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import validate_subpart
@@ -2243,6 +2307,7 @@ if not isinstance(result, dict):
 Path(sys.argv[2]).write_text(json.dumps(result), encoding="utf-8")
 Path(sys.argv[1]).write_bytes(b"fixture STEP")
 ''')
+    monkeypatch.setattr(cad, "_VALIDATION_RUNNER_TEMPLATE", cad._RUNNER_TEMPLATE)
     run = cad.run_limited
     directories = []
 
