@@ -1949,8 +1949,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "message": f"Package not found: {package_path}",
             }
 
+        def snapshot_step(digest: str) -> tuple[_Path, str, bytes] | None:
+            from ..cae_recipe import _snapshot_steps
+
+            return next(_snapshot_steps(active_settings, project_id, digest), None)
+
+        project_only = project_id and "packagePath" not in inp and "package_path" not in inp
         result = _compare_runs(
             package_path,
+            snapshot_step=snapshot_step if project_only else None,
             baseline_run=str(inp.get("baselineRun") or inp.get("baseline_run") or "") or None,
             current_run=str(inp.get("currentRun") or inp.get("current_run") or "") or None,
             load_case_id=str(inp.get("loadCaseId") or inp.get("load_case_id") or "") or None,
@@ -4197,8 +4204,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "are consistent with equivalent uniform face traction, even at shared nodes. "
             "This does not prove original CAD face binding or load source. "
             "recorded_target_element_size_mm is the archived target, not measured mesh size. "
-            "Check each geometry_link: matched links packaged STEP bytes to archived static inputs "
-            "and outputs. Check matches_current_step separately. The mesh hash is recorded only. "
+            "Check each geometry_link: matched links STEP bytes to archived static inputs and outputs. "
+            "With project_id and no explicit package path, matching_snapshot identifies an indexed "
+            "snapshot STEP matching an older run, not the current geometry. "
+            "Check matches_current_step separately. The mesh hash is recorded only. "
             "Unverified means incomplete evidence. A mismatch blocks comparison. "
             "Runs no solver and writes nothing."
         ),

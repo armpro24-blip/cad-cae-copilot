@@ -33,6 +33,7 @@ import math
 import re
 import tempfile
 import zipfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -230,7 +231,12 @@ def metrics_link_mismatch(package_path: str | Path) -> str | None:
         return None
 
 
-def _geometry_link(zf: zipfile.ZipFile, run: dict[str, Any]) -> dict[str, Any]:
+_SnapshotStep = Callable[[str], tuple[Path, str, bytes] | None]
+
+
+def _geometry_link(
+    zf: zipfile.ZipFile, run: dict[str, Any], snapshot_step: _SnapshotStep | None = None,
+) -> dict[str, Any]:
     """Check archive consistency. The intermediate mesh digest is recorded only."""
     run_id = run["run_id"]
     prefix = f"{RUNS_PREFIX}{run_id}/"
@@ -309,10 +315,19 @@ def _geometry_link(zf: zipfile.ZipFile, run: dict[str, Any]) -> dict[str, Any]:
                 return mismatch(f"Solver {path} hash")
         result["artifact_sha256"] = hashes
 
-    if (result["matching_step_members"] and deck.keys() >= {"geometry_link", "run_id", "solver_input"}
+    if (deck.keys() >= {"geometry_link", "run_id", "solver_input"}
             and solver.keys() >= {"artifact_sha256", "run_id", "input_files", "output_files"}
             and run["analysis_type"] == "static" and run["solver_executed"] is True):
-        result["status"] = "matched"
+        if result["matching_step_members"]:
+            result["status"] = "matched"
+        elif run["geometry_relation"] == "older" and snapshot_step is not None:
+            match = snapshot_step(result["step_sha256"])
+            if match:
+                path, member, step = match
+                if hashlib.sha256(step).hexdigest() == result["step_sha256"]:
+                    result["matching_snapshot"] = {"snapshot_id": path.stem, "member": member}
+                    result["status"] = "matched"
+                    result.pop("reason", None)
     return result
 
 
@@ -629,6 +644,7 @@ def compare_runs(
     baseline_run: str | None = None,
     current_run: str | None = None,
     load_case_id: str | None = None,
+    snapshot_step: _SnapshotStep | None = None,
 ) -> dict[str, Any]:
     """Before/after comparison of two solver runs in one package.
 
@@ -641,6 +657,8 @@ def compare_runs(
         load_case_id: compare only this load case. Defaults to every load case
             the two runs share, plus an honest `unknown` row for any case only
             one of them has.
+        snapshot_step: optional project lookup by STEP digest returning the
+            indexed snapshot path, archive member and STEP bytes.
 
     `current` is the second selection, not approval of the active geometry.
     Each side reports its relation to the active revision and, for verified
@@ -716,7 +734,7 @@ def compare_runs(
                     warnings.append(f"{run['run_id']}: relation to active geometry is unknown.")
                 elif run["geometry_relation"] == "older":
                     warnings.append(f"{run['run_id']}: revision {revision} predates active revision {active}.")
-                link = run["geometry_link"] = _geometry_link(zf, run)
+                link = run["geometry_link"] = _geometry_link(zf, run, snapshot_step)
                 if link["status"] == "unverified" and "reason" in link:
                     warnings.append(f"{run['run_id']}: {link['reason']}")
             failures = [

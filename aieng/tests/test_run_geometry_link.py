@@ -49,7 +49,7 @@ def _members(with_dat=True):
     return members
 
 
-def _compare(tmp_path, members, duplicate=None):
+def _compare(tmp_path, members, duplicate=None, **kwargs):
     package = tmp_path / "test.aieng"
     with zipfile.ZipFile(package, "w") as archive:
         for key, value in members.items():
@@ -57,7 +57,7 @@ def _compare(tmp_path, members, duplicate=None):
         if duplicate:
             with pytest.warns(UserWarning, match="Duplicate name"):
                 archive.writestr(duplicate, members[duplicate])
-    return compare_runs(package)
+    return compare_runs(package, **kwargs)
 
 
 @pytest.mark.parametrize("with_dat", [True, False])
@@ -166,3 +166,31 @@ def test_replaced_active_step_cannot_match_via_auxiliary_member(tmp_path):
     result = _compare(tmp_path, members)
     assert result["status"] == "error" and not result["comparison"]
     assert result["current"]["geometry_link"]["status"] == "mismatch"
+
+
+@pytest.mark.parametrize("fault", ["artifact", "same_revision", "missing_hashes", "incomplete", "nonstatic", "wrong_bytes"])
+def test_snapshot_cannot_override_missing_or_conflicting_evidence(tmp_path, fault):
+    members = _members()
+    members["state/revalidation_status.json"] = {"current_geometry_revision": 1, "requires_revalidation": False}
+    deck = members[FIRST + "deck_provenance.json"]
+    deck["geometry_revision"] = 1 if fault == "same_revision" else 0
+    deck["geometry_link"]["step_sha256"] = _digest(b"historical")
+    solver = members[FIRST + "solver_run.json"]
+    if fault == "artifact":
+        members[FIRST + DAT] = b"changed"
+    elif fault == "missing_hashes":
+        del solver["artifact_sha256"]
+    elif fault == "incomplete":
+        solver["solved"] = False
+    elif fault == "nonstatic":
+        solver["analysis_type"] = "frequency"
+
+    def lookup(digest):
+        assert fault == "wrong_bytes"
+        assert digest == _digest(b"historical")
+        return tmp_path / "snap_0001.aieng", "geometry/generated.step", b"wrong"
+
+    result = _compare(tmp_path, members, snapshot_step=lookup)
+    assert result == compare_runs(tmp_path / "test.aieng")
+    expected = "mismatch" if fault in ("artifact", "same_revision") else "unverified"
+    assert result["baseline"]["geometry_link"]["status"] == expected

@@ -1680,6 +1680,67 @@ def test_cae_compare_runs_reaches_the_tool_layer(tmp_path: Path) -> None:
     assert disp["percent_change"] < -50.0
 
 
+def test_compare_runs_matches_only_indexed_project_snapshot(tmp_path: Path) -> None:
+    from hashlib import sha256
+
+    from app import runtime
+
+    settings = _make_patch_settings(tmp_path)
+    create_app(settings)
+    project = save_project(settings, default_project("compare-snapshot"))
+    pid = project["id"]
+    package = project_dir(settings, pid) / "beam.aieng"
+    project["aieng_file"] = package.name
+    save_project(settings, project)
+    member = "geometry/generated.step"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr(member, b"new")
+        archive.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": 1, "requires_revalidation": False,
+        }))
+        for revision, step in enumerate((b"old", b"new")):
+            run = f"run_00{revision + 1}"
+            prefix = f"simulation/runs/{run}/"
+            inp, frd = "solver_input.inp", "outputs/result.frd"
+            files = {inp: b"*Heading", frd: _make_test_frd({1: [1, 0, 0, 1]}, None).encode()}
+            hashes = {name: sha256(value).hexdigest() for name, value in files.items()}
+            for name, value in files.items():
+                archive.writestr(prefix + name, value)
+            archive.writestr(prefix + "solver_run.json", json.dumps({
+                "run_id": run, "analysis_type": "static", "state": "completed", "solved": True,
+                "input_files": [prefix + inp], "output_files": [prefix + frd], "artifact_sha256": hashes,
+            }))
+            archive.writestr(prefix + "deck_provenance.json", json.dumps({
+                "run_id": run, "geometry_revision": revision, "solver_input": prefix + inp,
+                "geometry_link": {"step_sha256": sha256(step).hexdigest(),
+                                  "solver_input_sha256": hashes[inp], "mesh_sha256": sha256(b"mesh").hexdigest()},
+            }))
+
+    def compare(**kwargs):
+        return runtime.invoke_tool("cae.compare_runs", {"project_id": pid, **kwargs})
+
+    snapshots = package.parent / "snapshots"
+    snapshots.mkdir(exist_ok=True)
+    with zipfile.ZipFile(snapshots / "snap_0001.aieng", "w") as archive:
+        archive.writestr(member, b"old")
+    index = snapshots / "manifest.jsonl"
+    for content in (b"{}", b"\xff"):
+        index.write_bytes(content)
+        assert compare()["baseline"]["geometry_link"]["status"] == "unverified"
+    index.write_text(json.dumps({"snapshot_id": "snap_0001"}), encoding="utf-8")
+    for key in ("packagePath", "package_path"):
+        assert compare(**{key: str(package)})["baseline"]["geometry_link"]["status"] == "unverified"
+    result = compare()
+    before = result["baseline"]
+    assert before["geometry_relation"] == "older"
+    link = before["geometry_link"]
+    assert link["status"] == "matched"
+    assert link["matching_snapshot"] == {"snapshot_id": "snap_0001", "member": member}
+    assert link["matching_step_members"] == [] and link["matches_current_step"] is False
+    assert not any("Historical STEP unavailable" in warning for warning in result["warnings"])
+    assert compare(baseline_run="run_002", current_run="run_001")["current"]["geometry_link"] == link
+
+
 def test_run_solver_does_not_name_a_stale_frd_as_the_new_metrics_source(
     tmp_path: Path,
 ) -> None:
