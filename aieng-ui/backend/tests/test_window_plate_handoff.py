@@ -81,8 +81,9 @@ def test_archived_4mm_results(plate, tmp_path):
     _check_archive(plate, "results.zip", tmp_path, {"A": 0.157178, "B": 0.199234}[plate])
 
 
-def test_archived_b_2_3mm_results(tmp_path):
-    _check_archive("B", "B-refined.zip", tmp_path, 0.200026)
+@pytest.mark.parametrize("plate", ["A", "B"])
+def test_archived_2_3mm_results(plate, tmp_path):
+    _check_archive(plate, f"{plate}-refined.zip", tmp_path, {"A": 0.157829, "B": 0.200026}[plate])
 
 
 def _check_archive(plate, filename, tmp_path, expected_mm):
@@ -121,10 +122,13 @@ def _check_archive(plate, filename, tmp_path, expected_mm):
         assert sample["sampled_max"] == pytest.approx(expected_mm, abs=5e-7)
         assert load["limit_mm"] == 0.20
         assert (sample["sampled_max"] > load["limit_mm"]) == (expected_mm > 0.20)
-        if filename == "B-refined.zip":
+        if filename.endswith("-refined.zip"):
             # The static reader rejects non-C3D10 elements before sampling.
-            assert sample["element_count"] == 26649
-            assert sample["deck_sha256"] == "3743bc5408b499db5c3cf7ea1316107e84c14aec2a57870043b01b0c7b05d1c3"
+            assert sample["element_count"] == {"A": 29165, "B": 26649}[plate]
+            assert sample["deck_sha256"] == {
+                "A": "6b16d95079084a8d8a10e5c5e9e815f22e780bfaca0d4977382da91fb1d15fd3",
+                "B": "3743bc5408b499db5c3cf7ea1316107e84c14aec2a57870043b01b0c7b05d1c3",
+            }[plate]
         assert tuple(sample["sampled_location_mm"]) in ((100, 30, -12), (100, 30, 0))
 
     # DAT and FRD reactions must both exclude load applied directly to the clamp.
