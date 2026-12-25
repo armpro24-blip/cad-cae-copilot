@@ -353,6 +353,16 @@ def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
     )
 
 
+def _mesh_warning(run_id: str, metrics: dict) -> str | None:
+    finding = metrics.get("static_model", {}).get("mesh", {}).get("warning")
+    if finding:
+        return (
+            f"{run_id}: Degenerate tetrahedra in archived deck: {finding['count']} "
+            f"(sample element IDs: {finding['element_ids']}). Results are diagnostic only."
+        )
+    return None
+
+
 def _static_run_evidence(package: Path, zf: zipfile.ZipFile, run_id: str, solver: dict, staged: Path) -> dict:
     """Check the selected run before making any peak or setup claims."""
     prefix = f"{RUNS_PREFIX}{run_id}/"
@@ -371,6 +381,8 @@ def _static_run_evidence(package: Path, zf: zipfile.ZipFile, run_id: str, solver
         raise ValueError(f"{run_id}: geometry link mismatch: {link['reason']}.")
     if run["analysis_type"] == "static":
         metrics = _run_metrics(package, run, staged)
+        if warning := _mesh_warning(run_id, metrics):
+            evidence["warnings"] = [warning]
         for key in ("force_balance", "load_set_displacements", "static_model"):
             if key in metrics:
                 evidence[key] = metrics[key]
@@ -754,6 +766,8 @@ def compare_runs(
             for role, run in (("baseline", baseline), ("current", current)):
                 staged = _stage_frd(zf, run["frd_member"], tmpdir)
                 metrics = _run_metrics(package, run, staged)
+                if warning := _mesh_warning(run["run_id"], metrics):
+                    warnings.append(warning)
                 for warning in metrics.get("warnings") or []:
                     warnings.append(f"{run['run_id']}: {warning}")
                 sides[role] = _metrics_by_load_case(metrics)
