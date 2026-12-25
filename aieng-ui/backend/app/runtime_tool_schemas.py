@@ -2503,7 +2503,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "object",
                 "description": (
                     "Use with project_id only, no path or comparison options. Check absolute displacement over static loaded "
-                    "FE faces. Defaults to all archived runs. Report scope, exclusions and limitations."
+                    "FE faces. Defaults to all archived runs unless redistribute_force_n is set. "
+                    "Report scope, exclusions and limitations."
                 ),
                 "required": ["component", "limit_mm"],
                 "properties": {
@@ -2513,6 +2514,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "type": "array", "minItems": 1, "uniqueItems": True,
                         "items": {"type": "string", "pattern": "^run_[0-9]{3}$", "maxLength": 7},
                     },
+                    "redistribute_force_n": {
+                        "type": "array", "minItems": 3, "maxItems": 3,
+                        "items": {"type": "number"},
+                        "description": (
+                            "Predict all nonnegative shares between two loaded faces for a signed total "
+                            "[Fx, Fy, Fz] in N, exactly one nonzero global component (e.g. [0, 0, -90]). "
+                            "Requires two distinct run_ids with independent splits on the same mesh. No new solves."
+                        ),
+                    },
+                },
+                "if": {"required": ["redistribute_force_n"]},
+                "then": {
+                    "required": ["run_ids"],
+                    "properties": {"run_ids": {"minItems": 2, "maxItems": 2}},
                 },
                 "additionalProperties": False,
             },

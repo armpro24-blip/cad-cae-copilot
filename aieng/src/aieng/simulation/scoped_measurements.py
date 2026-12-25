@@ -111,9 +111,9 @@ class _StaticResults:
         )
 
     def _face_displacement(self, frd, path, ids, target, face_ids, component):
-        facets = facets_within(free_facets(self._elements), ids)
-        faces = [f.corners + f.midsides for f in facets]
-        _require(faces and set().union(*faces) == ids, "incomplete face region")
+        return self._archived_face(self._displacements(frd), path, ids, target, face_ids, component)
+
+    def _displacements(self, frd):
         coords = _extract_node_coords_from_frd(frd)
         fields = parse_frd_steps(frd).get("DISP", [])
         _require(
@@ -132,19 +132,24 @@ class _StaticResults:
             step.get("analysis_code") == 0 and step.get("step_number") == step.get("value") == 1,
             "wrong load case",
         )
-        values = fields[0]["node_data"]
+        return fields[0]["node_data"]
+
+    def _archived_face(self, values, path, ids, target, face_ids, component):
         axis = ("Ux", "Uy", "Uz").index(component)
         _require(all(len(values.get(i, [])) > axis for i in ids), "missing face displacement")
-        u = np.array([[values[i][axis] for i in face] for face in faces], dtype=float)
+        return dict(self._evidence, source=path, target=target, face_ids=face_ids,
+                    component=component, **self._face_metrics({i: values[i][axis] for i in ids}))
+
+    def _face_metrics(self, signed):
+        ids = set(signed)
+        facets = facets_within(free_facets(self._elements), ids)
+        faces = [f.corners + f.midsides for f in facets]
+        _require(faces and set().union(*faces) == ids, "incomplete face region")
+        u = np.array([[signed[i] for i in face] for face in faces], dtype=float)
         _require(np.isfinite(u).all(), "missing face displacement")
         lower, upper = bounds(u)
         node = int(np.asarray(faces).flat[abs(u).argmax()])
         return dict(
-            self._evidence,
-            source=path,
-            target=target,
-            face_ids=face_ids,
-            component=component,
             unit="mm",
             reduction="max_abs",
             sampling="nodes",
