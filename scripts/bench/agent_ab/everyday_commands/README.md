@@ -1,6 +1,6 @@
 # Everyday bracket commands · 日常支架操作
 
-Assembly tasks: [move a sleeve after undo](sleeve/README.md) or [check whether old bushes fit a revised plate](bushes/README.md).
+Assembly tasks: [check full carriage travel](travel/README.md), [move a sleeve after undo](sleeve/README.md) or [check whether old bushes fit a revised plate](bushes/README.md).
 
 ## Recorded trials | 24 December 2026
 
