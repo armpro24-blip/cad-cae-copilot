@@ -1035,6 +1035,80 @@ def compute_mesh_quality(
     return base
 
 
+def get_run_mesh_diagnostics(package_path: Path, run_id: str) -> dict[str, Any]:
+    """Inspect only the selected archived deck, never the active mesh or mapping."""
+    import zlib
+
+    from aieng.simulation.static_mesh_summary import mesh_summary
+    from aieng.simulation.surface_loads import parse_mesh
+    from .project_io import _is_safe_run_id
+    from .step_load_cases import _unique_object
+
+    result: dict[str, Any] = {
+        "scope": "element_quality_only",
+        "available": False,
+        "verdict": "unknown",
+        "limitations": "No current set coverage, volume estimate, element certification or run validation.",
+    }
+    if not isinstance(run_id, str) or not _is_safe_run_id(run_id) or run_id != run_id.strip():
+        return {**result, "code": "invalid_run_id", "message": "Expected a safe run_id."}
+
+    prefix = f"simulation/runs/{run_id}/"
+    member = prefix + "solver_input.inp"
+    provenance = prefix + "deck_provenance.json"
+    result.update(run_id=run_id, solver_input_member=member)
+    try:
+        with zipfile.ZipFile(package_path) as zf:
+            names = zf.namelist()
+            if names.count(member) != 1:
+                raise ValueError(f"Missing or ambiguous {member}")
+            data = zf.read(member)
+            digest = hashlib.sha256(data).hexdigest()
+            result["solver_input_sha256"] = digest
+            if names.count(provenance) != 1:
+                raise ValueError(f"Missing or ambiguous {provenance}")
+            record = json.loads(zf.read(provenance), object_pairs_hook=_unique_object)
+            if (not isinstance(record, dict) or record.get("run_id", run_id) != run_id
+                    or record.get("solver_input", member) != member):
+                raise ValueError("Invalid or conflicting deck provenance")
+            link = record.get("geometry_link")
+            if not isinstance(link, dict) or link.get("solver_input_sha256") != digest:
+                raise ValueError("Missing or mismatched solver input SHA-256 in deck provenance")
+
+        deck = data.decode("utf-8")
+        nodes, elements, _ = parse_mesh(deck, strict_nsets=True)
+        summary = mesh_summary(deck, nodes, elements)
+        # Curved edges preclude straight-sided volume, not sampled Jacobians.
+        # Keep flat tets for the quality failure and its element IDs.
+        unsupported = summary["status"] != "computed" and summary.get("reason") != "Non-midpoint C3D10 nodes"
+        if unsupported and not summary.get("warning"):
+            raise ValueError(summary["reason"])
+        quality = compute_mesh_quality(nodes, [
+            {"id": eid, "type": kind, "nodes": ids} for eid, kind, ids in elements
+        ])
+        if unsupported and quality["verdict"] != "fail":
+            raise ValueError(summary["reason"])
+        # Coincident corners give infinite aspect; keep the failing IDs JSON-safe.
+        for metrics in [quality, *quality["findings"]]:
+            for key in ("max_aspect_ratio", "mean_aspect_ratio"):
+                if metrics.get(key) is not None and not math.isfinite(metrics[key]):
+                    metrics[key] = None
+        json.dumps(quality, allow_nan=False)
+    except (ValueError, ArithmeticError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error) as exc:
+        return {**result, "code": "invalid_run_mesh", "message": str(exc)}
+
+    findings = quality["findings"]
+    return {
+        **result, **quality,
+        "available": quality["verdict"] != "unknown",
+        "node_count": len(nodes),
+        "warnings": [f["message"] for f in findings if f["severity"] == "warning"],
+        "error_element_ids": sorted({
+            eid for f in findings if f["severity"] == "error" for eid in f["element_ids"]
+        }),
+    }
+
+
 def get_mesh_quality_diagnostics(package_path: Path) -> dict[str, Any]:
     """Read the package mesh deck and return an element-quality verdict.
 

@@ -2359,11 +2359,18 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "cae.mesh_diagnostics": {
         "type": "object",
         "description": (
-            "Read-only pre-solver mesh handoff diagnostics for an existing package mesh. "
-            "Reports tetrahedral quality findings and CAE surface-set coverage. Does not "
-            "run Gmsh/ccx, assemble a deck, write artifacts, or advance claims."
+            "Read-only tetrahedral quality and CAE set coverage for the current project mesh. "
+            "With run_id, inspect only that archived solver_input.inp for element quality "
+            "(including sampled C3D10 Jacobians), not current set coverage or run validation. "
+            "No fallback, solver execution, writes or claim advancement."
         ),
         "properties": {
+            "run_id": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+                "description": "Select simulation/runs/<run_id>/solver_input.inp and report its SHA-256. "
+                "Requires a matching deck provenance digest.",
+            },
             "project_id": {
                 "type": "string",
                 "description": "Workbench project ID. Preferred for active projects.",

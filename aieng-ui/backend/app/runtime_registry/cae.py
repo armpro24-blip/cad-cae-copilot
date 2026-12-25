@@ -3916,7 +3916,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "claim_advancement": "none",
             }
 
-        diagnostics = simulation_runner.get_mesh_quality_diagnostics(package_path)
+        if "run_id" in inp:
+            diagnostics = simulation_runner.get_run_mesh_diagnostics(package_path, inp["run_id"])
+        else:
+            diagnostics = simulation_runner.get_mesh_quality_diagnostics(package_path)
         available = bool(diagnostics.get("available"))
         overall = diagnostics.get("overall_verdict") or diagnostics.get("verdict")
         status = "ok" if available else "missing_mesh"
@@ -4373,13 +4376,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.mesh_diagnostics",
         _tool_cae_mesh_diagnostics,
         read_only=True,
-        description=(
-            "Read-only pre-solver mesh handoff diagnostics for the project's existing FE mesh. "
-            "Reports tetrahedral quality findings, high-aspect/degenerate/broken elements, "
-            "and CAE surface-set coverage without running Gmsh, assembling a deck, running "
-            "ccx, writing artifacts, or advancing claims. Call after cae.generate_mesh and "
-            "before cae.prepare_solver_run / cae.run_solver."
-        ),
+        description=_schema("cae.mesh_diagnostics")["description"],
         input_schema=_schema("cae.mesh_diagnostics"),
     )
     rt.register_tool(
