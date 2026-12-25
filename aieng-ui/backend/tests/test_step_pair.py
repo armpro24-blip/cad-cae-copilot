@@ -1,4 +1,5 @@
 import hashlib
+import json
 from zipfile import ZipFile
 
 import pytest
@@ -58,8 +59,43 @@ def test_shifted_equal_volume_and_empty(project):
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
+def test_step_faces_ignore_stored_topology(project):
+    pytest.importorskip("build123d")
+    from build123d import Cylinder
+
+    from aieng.geometry.backend import MockGeometryBackend
+
+    package, inspect = project
+    topology = MockGeometryBackend().extract_topology(b"")
+    with ZipFile(package, "a") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(topology))
+    source = _step(package, "source", Cylinder(2, 10))
+    generated = _step(package, "generated", Cylinder(3, 10))
+    before = package.read_bytes()
+    assert inspect(face_query={"surface_type": "cylinder"})["faces"][0]["radius"] == 5
+    for role, digest, radius in (("source", source, 2), ("generated", generated, 3)):
+        result = inspect(face_query=dict(step_member=role, surface_type="cylinder"))
+        assert result["member"] == f"geometry/{role}.step" and result["sha256"] == digest
+        assert "geometry_id" not in result and "revision_id" not in result
+        assert "not project selections" in result["scope"]
+        assert result["provenance"]["real_step_parsing"] is True
+        face, = result["faces"]
+        assert face["radius"] == pytest.approx(radius)
+        assert face["id"].startswith(f"step:{role}:")
+        query = dict(step_member=role, surface_type="plane", body_id=face["body_id"], limit=1)
+        first = inspect(face_query=query)
+        second = inspect(face_query=dict(query, offset=first["next_offset"]))
+        assert first["total"] == 2 and first["next_offset"] == 1 and second["next_offset"] is None
+        assert first["faces"][0]["id"] != second["faces"][0]["id"]
+        assert inspect(face_query=dict(query, body_id="other"))["total"] == 0
+    assert package.read_bytes() == before
+
+
 def test_step_pair_errors(project):
     package, inspect = project
+    for member in (False, None, [], {}, "geometry/source.step", "../generated", "normalized"):
+        error = inspect(face_query={"step_member": member})
+        assert error["status"] == "error" and "step_member" in error["message"]
     for selector in (False, None, 1, "true", {}):
         error = inspect(compare_step_pair=selector)
         assert error["status"] == "error" and "must be true" in error["message"]
@@ -84,14 +120,20 @@ def test_step_pair_invalid_members(project):
     box = Box(6, 4, 2)
     _step(package, "source", box)
     assert "Missing geometry/generated.step" in inspect(compare_step_pair=True)["message"]
+    query = dict(step_member="generated")
+    assert "Missing geometry/generated.step" in inspect(face_query=query)["message"]
+    assert inspect(face_query={"step_member": "source"})["total"] == 6
     with ZipFile(package, "a") as archive:
         archive.writestr("geometry/generated.step", b"invalid")
+    assert inspect(face_query=query)["status"] == "error"
     assert inspect(compare_step_pair=True)["status"] == "error"
     with pytest.warns(UserWarning, match="Duplicate"):
         _step(package, "generated", box)
     assert "duplicate" in inspect(compare_step_pair=True)["message"]
+    assert "duplicate" in inspect(face_query=query)["message"]
 
     create_package("pair", package, overwrite=True)
     _step(package, "source", box)
     _step(package, "generated", Compound(children=[box, Pos(10, 0, 0) * box]))
     assert inspect(compare_step_pair=True)["status"] == "error"
+    assert inspect(face_query=query)["status"] == "error"

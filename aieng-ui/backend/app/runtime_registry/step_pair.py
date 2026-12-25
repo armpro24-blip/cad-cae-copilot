@@ -1,4 +1,4 @@
-"""Numerical comparison of two fixed members of a validated package snapshot."""
+"""Numerical inspection of fixed STEP members of a validated package snapshot."""
 
 import hashlib
 import math
@@ -61,6 +61,29 @@ def _read(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
         raise ValueError(f"Expected exactly one solid in {member}")
     return solids[0], {"member": member, "sha256": hashlib.sha256(data).hexdigest(),
                        "volume_mm3": _volume(solids[0])}
+
+
+def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
+    """Measure one packaged STEP independently of the stored topology map."""
+    from aieng.geometry.backend import _build_entities_ocp
+
+    member = {"source": "geometry/source.step", "generated": "geometry/generated.step"}[role]
+    with ZipFile(snapshot) as archive:
+        solid, info = _read(archive, member)
+    faces = [e for e in _build_entities_ocp(solid) if e["type"] == "face"]
+    if not faces:
+        raise ValueError(f"No faces extracted from {member}")
+    for face in faces:
+        face["id"] = f"step:{role}:{face['id']}"
+    return {
+        **info,
+        "provenance": {"extraction_backend": "occ", "extraction_mode": "parsed_from_step", "real_step_parsing": True},
+        "scope": (
+            "Independent packaged STEP readback, one solid in imported XYZ (mm, mm^2). "
+            "Measurements depend on kernel tolerances. Face and body IDs are local to this "
+            "inspection only, not project selections. No revision or design intent inferred."
+        ),
+    }, faces
 
 
 def _difference(left: TopoDS_Shape, right: TopoDS_Shape) -> dict:

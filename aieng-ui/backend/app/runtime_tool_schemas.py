@@ -924,15 +924,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "description": (
                 "Omit for full inspection. Use {} to page through all stored faces or "
                 '{"surface_type":"cylinder"} for cylinders. Follow next_offset until null; '
-                "recheck geometry_id and revision_id on every page. Cylinders do not prove "
+                "recheck geometry_id and revision_id for stored faces or member and sha256 for STEP. "
+                "Cylinders do not prove "
                 "hole intent or full depth. axis_point is not a trim endpoint; use bounding_box "
                 "for axis-aligned checks and watch for partial or interrupted cylinders."
             ),
             "additionalProperties": False,
             "properties": {
+                "step_member": {
+                    "type": "string", "enum": ["source", "generated"],
+                    "description": (
+                        "Instead of stored faces, independently read geometry/source.step or "
+                        "geometry/generated.step (one solid, mm). IDs are inspection-only, not project selections."
+                    ),
+                },
                 "surface_type": {
                     "type": "string", "minLength": 1,
-                    "description": "Exact stored surface type, e.g. plane or cylinder.",
+                    "description": "Exact surface type, e.g. plane or cylinder.",
                 },
                 "body_id": {"type": "string", "minLength": 1},
                 "offset": {"type": "integer", "minimum": 0, "default": 0},

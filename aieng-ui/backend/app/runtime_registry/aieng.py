@@ -119,24 +119,10 @@ _FACE_FIELDS = (
 )
 
 
-def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]:
+def _stored_faces(package: Path) -> tuple[dict, list]:
     from ..model_identity import model_snapshot
     from ..package_inspection import PackageReadCache
-    from ..project_io import require_project_package
 
-    if not isinstance(query, dict) or query.keys() - {"surface_type", "body_id", "offset", "limit"}:
-        raise HTTPException(422, "face_query must be an object with only surface_type, body_id, offset, limit")
-    for key in ("surface_type", "body_id"):
-        if key in query and (not isinstance(query[key], str) or not query[key].strip()):
-            raise HTTPException(422, f"face_query.{key} must be a nonempty string")
-    offset = query.get("offset", 0)
-    limit = query.get("limit", 50)
-    if type(offset) is not int or offset < 0:
-        raise HTTPException(422, "face_query.offset must be a nonnegative integer")
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise HTTPException(422, "face_query.limit must be an integer from 1 to 100")
-
-    package = require_project_package(settings, project_id)
     try:
         with PackageReadCache(package) as reader:
             identity, topology = model_snapshot(reader)
@@ -148,6 +134,48 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
     metadata = topology.get("metadata")
     if not isinstance(metadata, dict):
         metadata = {}
+
+    return {
+        **identity,
+        "provenance": {key: metadata.get(key) for key in ("extraction_backend", "extraction_mode", "real_step_parsing")},
+    }, entities
+
+
+def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]:
+    from ..project_io import require_project_package
+
+    fields = {"step_member", "surface_type", "body_id", "offset", "limit"}
+    if not isinstance(query, dict) or query.keys() - fields:
+        raise HTTPException(422, "face_query must be an object with only step_member, surface_type, body_id, offset, limit")
+    if "step_member" in query and query["step_member"] not in ("source", "generated"):
+        raise HTTPException(422, "face_query.step_member must be source or generated")
+    for key in ("surface_type", "body_id"):
+        if key in query and (not isinstance(query[key], str) or not query[key].strip()):
+            raise HTTPException(422, f"face_query.{key} must be a nonempty string")
+    offset = query.get("offset", 0)
+    limit = query.get("limit", 50)
+    if type(offset) is not int or offset < 0:
+        raise HTTPException(422, "face_query.offset must be a nonnegative integer")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise HTTPException(422, "face_query.limit must be an integer from 1 to 100")
+
+    package = require_project_package(settings, project_id)
+    if "step_member" in query:
+        try:
+            from .step_pair import read_step_faces
+        except ImportError as exc:
+            raise HTTPException(422, "STEP inspection requires the backend CAD extra (OCP)") from exc
+        try:
+            with TemporaryDirectory() as tmp:
+                snapshot = Path(tmp) / "snapshot.aieng"
+                _copy_valid_package(package, snapshot)
+                info, entities = read_step_faces(snapshot, query["step_member"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(422, "Cannot read package or measure OCC STEP faces") from exc
+    else:
+        info, entities = _stored_faces(package)
 
     faces = []
     total = unknown = 0
@@ -165,8 +193,7 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
             faces.append({key: entity[key] for key in _FACE_FIELDS if key in entity})
         total += 1
     return {
-        **identity,
-        "provenance": {key: metadata.get(key) for key in ("extraction_backend", "extraction_mode", "real_step_parsing")},
+        **info,
         "unknown_surface_count": unknown,
         "total": total,
         "next_offset": offset + limit if offset + limit < total else None,
@@ -1732,9 +1759,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Check geometry_link, static_model, force_balance and load_set_displacements for each loaded set when available. "
             "The global peak gives "
             "nodal displacement, vector and undeformed location. Check static_forces for supported deck loads, restraints and archived DAT reactions. "
-            'For targeted dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
+            'For stored dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
             "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
-            "recheck geometry_id and revision_id across pages. Stored faces do not prove hole intent or "
+            "recheck geometry_id and revision_id across stored pages. Add step_member (source or generated) "
+            "inside face_query to independently measure that packaged STEP (one solid, mm). Recheck member "
+            "and sha256 across pages; IDs are inspection-only, not project selections. Faces do not prove hole intent or "
             "full depth. axis_point is not a trim endpoint; use bounds for axis-aligned checks and "
             "watch for partial cylinders and interruptions."
         ),
