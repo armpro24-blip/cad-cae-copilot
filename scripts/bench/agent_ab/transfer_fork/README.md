@@ -4,6 +4,8 @@
 
 [Revision decision](DECISION.md) | [Editable project and three solves](fork.aieng) · [Final STEP](fork.step)
 
+**Follow-up:** [Would the fork pass if the same 90 N shifted to the other finger?](LOAD_SPLIT.md) Try the revised STEP with a tighter tip limit.
+
 ## What the agent had to do
 
 Starting from an empty project, model a sorting fork, check the original section, revise it if needed and export the accepted solid. The operator received a Chinese brief with these requirements:
