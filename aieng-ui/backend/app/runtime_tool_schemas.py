@@ -935,7 +935,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "type": "string", "enum": ["source", "generated"],
                     "description": (
                         "Instead of stored faces, independently read geometry/source.step or "
-                        "geometry/generated.step (one solid, mm). IDs are inspection-only, not project selections."
+                        "geometry/generated.step (one root, one or more closed solids, global mm). "
+                        "Filter by body_id. IDs are inspection-only, not project selections. No fit check."
                     ),
                 },
                 "surface_type": {

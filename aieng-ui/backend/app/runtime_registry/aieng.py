@@ -1749,7 +1749,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Inspect a project by project_id. To import a standalone .aieng with permission, "
             "use aieng.create_project then aieng.convert with project_id and sourcePath. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
-            "generated.step solid additions/removals and bounds (not revision history). "
+            "generated.step additions/removals and bounds (one solid each, not revision history). "
             "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
             "For independent named loads, see step_load_cases for limits, whole-part and regional "
@@ -1762,7 +1762,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             'For stored dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
             "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
             "recheck geometry_id and revision_id across stored pages. Add step_member (source or generated) "
-            "inside face_query to independently measure that packaged STEP (one solid, mm). Recheck member "
+            "inside face_query to independently measure that packaged STEP (one root, one or more "
+            "closed solids, global mm). Filter by body_id; this does not verify fit. Recheck member "
             "and sha256 across pages; IDs are inspection-only, not project selections. Faces do not prove hole intent or "
             "full depth. axis_point is not a trim endpoint; use bounds for axis-aligned checks and "
             "watch for partial cylinders and interruptions."

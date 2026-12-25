@@ -15,7 +15,9 @@ from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Precision import Precision
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_SOLID
+from OCP.TopExp import TopExp
+from OCP.TopTools import TopTools_IndexedMapOfShape
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
 _VOLUME_EPS = 1e-8
@@ -43,7 +45,7 @@ def _volume(solid: TopoDS_Shape) -> float:
     return volume
 
 
-def _read(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
+def _read(archive: ZipFile, member: str) -> tuple[list[TopoDS_Shape], dict]:
     if member not in archive.namelist():
         raise ValueError(f"Missing {member}")
     data = archive.read(member)
@@ -57,10 +59,16 @@ def _read(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape in {member}")
     solids = list(_solids(shape))
+    if not solids:
+        raise ValueError(f"No solids in {member}")
+    return solids, {"member": member, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _read_single(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
+    solids, info = _read(archive, member)
     if len(solids) != 1:
         raise ValueError(f"Expected exactly one solid in {member}")
-    return solids[0], {"member": member, "sha256": hashlib.sha256(data).hexdigest(),
-                       "volume_mm3": _volume(solids[0])}
+    return solids[0], {**info, "volume_mm3": _volume(solids[0])}
 
 
 def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
@@ -69,17 +77,39 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
 
     member = {"source": "geometry/source.step", "generated": "geometry/generated.step"}[role]
     with ZipFile(snapshot) as archive:
-        solid, info = _read(archive, member)
-    faces = [e for e in _build_entities_ocp(solid) if e["type"] == "face"]
-    if not faces:
-        raise ValueError(f"No faces extracted from {member}")
-    for face in faces:
-        face["id"] = f"step:{role}:{face['id']}"
+        solids, info = _read(archive, member)
+    assembly = len(solids) > 1
+    scope = "one solid"
+    if assembly:
+        info["solid_count"] = len(solids)
+        scope = "individual solids (no fit assessment or net volume)"
+    faces = []
+    # TopoDS_Iterator accumulates parent placements. Extract occurrences separately
+    # so repeated geometry cannot share a face ID or lose its owner.
+    for index, solid in enumerate(solids, 1):
+        volume = _volume(solid)
+        if not assembly:
+            info["volume_mm3"] = volume
+        expected = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(solid, TopAbs_FACE, expected)
+        extracted = [e for e in _build_entities_ocp(solid) if e["type"] == "face"]
+        if not extracted or len(extracted) != expected.Size():
+            raise ValueError(f"Incomplete face extraction from {member}")
+        body_id = f"body_{index:03d}"
+        prefix = f"step:{role}:{body_id}:" if assembly else f"step:{role}:"
+        ids = set()
+        for face in extracted:
+            if face.get("body_id") != "body_001" or not face.get("id") or face["id"] in ids:
+                raise ValueError(f"Ambiguous face or owner in {member}")
+            ids.add(face["id"])
+            face["body_id"] = body_id
+            face["id"] = prefix + face["id"]
+        faces.extend(extracted)
     return {
         **info,
         "provenance": {"extraction_backend": "occ", "extraction_mode": "parsed_from_step", "real_step_parsing": True},
         "scope": (
-            "Independent packaged STEP readback, one solid in imported XYZ (mm, mm^2). "
+            f"Independent packaged STEP readback, {scope} in imported XYZ (mm, mm^2). "
             "Measurements depend on kernel tolerances. Face and body IDs are local to this "
             "inspection only, not project selections. No revision or design intent inferred."
         ),
@@ -106,8 +136,8 @@ def _difference(left: TopoDS_Shape, right: TopoDS_Shape) -> dict:
 def compare_step_pair(snapshot: Path) -> dict:
     """Measure directed differences in the imported global frame without registration."""
     with ZipFile(snapshot) as archive:
-        source, source_info = _read(archive, "geometry/source.step")
-        generated, generated_info = _read(archive, "geometry/generated.step")
+        source, source_info = _read_single(archive, "geometry/source.step")
+        generated, generated_info = _read_single(archive, "geometry/generated.step")
     return {
         "source": source_info,
         "generated": generated_info,
