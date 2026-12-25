@@ -60,6 +60,10 @@ def test_mixed_geometry_remains_incomplete():
     assert "not active revision 1 (geometry/generated.step)" in old["reason"]
     assert "run_002" not in result["excluded_run_ids"]
     assert active["status"] == "pass" and result["governing"]["run_id"] == "run_005"
+    assert len(active["warnings"]) == 3
+    assert "NAME=STATIC" in active["warnings"][0]
+    assert "minimum increment is changed" in active["warnings"][2]
+    assert "9.9999999999999995E-007" in active["warnings"][2]
 
 
 def test_unverified_geometry(tmp_path):
@@ -107,6 +111,30 @@ def test_damaged_runs(tmp_path):
     assert len(reasons) == 4
     for reason, expected in zip(reasons, ["Missing", "stale", "result.frd hash", "solver_input.inp hash"]):
         assert expected in reason
+
+
+@pytest.mark.parametrize("names, diagnostic", [
+    ([], "Missing archive member"),
+    (["RESULT.FRD"], "Ambiguous archive member"),
+    (["result.frd", "RESULT.FRD"], "Ambiguous archive member"),
+    (["result.frd", "result.frd"], "Duplicate archive member"),
+])
+@pytest.mark.filterwarnings("ignore:Duplicate name:UserWarning")
+def test_result_member_diagnostic(tmp_path, names, diagnostic):
+    path = tmp_path / "members.aieng"
+    prefix = "simulation/runs/run_001/outputs/"
+    member = prefix + "result.frd"
+    with zipfile.ZipFile(PACKAGE) as src, zipfile.ZipFile(path, "w") as out:
+        for name in src.namelist():
+            if name != member:
+                out.writestr(name, src.read(name))
+        for name in names:
+            out.writestr(prefix + name, src.read(member))
+    result = review_load_envelope(path, component="Uz", limit_mm=.145, run_ids=["run_001"])
+    row, = result["runs"]
+    assert result["status"] == row["status"] == "insufficient_evidence"
+    assert not row["faces"] and result["governing"] is None
+    assert row["reason"] == f"{diagnostic}: {member}"
 
 
 def test_duplicate_displacement_even_with_matching_hash(tmp_path):

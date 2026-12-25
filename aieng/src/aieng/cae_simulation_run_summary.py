@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .schema_versions import CAE_SIMULATION_RUN_SUMMARY_SCHEMA
+from .simulation.solver_warnings import run_warnings
 
 SIMULATION_RUN_SUMMARY_PATH = "simulation/simulation_run_summary.json"
 SIMULATION_RUN_MARKDOWN_PATH = "simulation/simulation_run_summary.md"
@@ -219,8 +220,11 @@ def generate_simulation_run_summary(package_path: str | Path) -> dict[str, Any]:
     with zipfile.ZipFile(path, "r") as zf:
         raw_runs, read_warnings = _read_runs_from_package(zf)
         archive = _archive_status(zf, raw_runs)
+        runs = [_normalize_run(r) for r in raw_runs]
+        for run in runs:
+            if run["solver"] == "CalculiX":
+                run["warnings"] = run_warnings(zf, run["log_file"], run["warnings"])
 
-    runs = [_normalize_run(r) for r in raw_runs]
     run_count = len(runs)
     has_simulation_runs = run_count > 0
 

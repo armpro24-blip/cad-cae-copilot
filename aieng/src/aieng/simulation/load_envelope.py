@@ -6,6 +6,7 @@ import math
 import re
 import tempfile
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from ..cae_run_comparison import RUNS_PREFIX, _active_geometry, _geometry_link, _revision, _run_id_of
@@ -15,6 +16,7 @@ from .displacement_peak import _check_static, _member, _peak
 from .force_balance import force_balance
 from .frd_result_extractor import parse_frd_steps
 from .scoped_measurements import _StaticResults, _require
+from .solver_warnings import run_warnings
 
 _ID = re.compile(r"run_[0-9]{3}")
 _UNKNOWN = "insufficient_evidence"
@@ -135,7 +137,8 @@ def _measure(package, run_id, current, component, limit):
             status = "fail" if face["sampled_max"] > limit else "pass" if upper <= limit else _UNKNOWN
             faces.append(dict(face, run_id=run_id, geometry_revision=revision, nset=name,
                               force_n=forces[name], status=status))
-    return dict(run_id=run_id, faces=faces, equilibrium=balance, **_verdict(faces))
+    warnings = run_warnings(package, prefix + "solver_log.txt", solver.get("warnings"))
+    return dict(run_id=run_id, faces=faces, equilibrium=balance, warnings=warnings, **_verdict(faces))
 
 
 def _verdict(items):
@@ -166,7 +169,8 @@ def review_load_envelope(package_path: str | Path, *, component: str, limit_mm: 
         with zipfile.ZipFile(Path(package_path)) as package:
             files = package.namelist()
             archived.update(r for n in files if (r := _run_id_of(n)))
-            _require(len(set(files)) == len(files), "Duplicate archive members")
+            for name, count in Counter(files).items():
+                _require(count == 1, f"Duplicate archive member: {name}")
             manifest = _record(package, "manifest.json")
             declared = manifest.get("resources", {}).get("simulation", {}).get("runs", {})
             _require(isinstance(declared, dict), "Invalid manifest run index")

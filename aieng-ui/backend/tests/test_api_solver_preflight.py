@@ -1416,7 +1416,8 @@ def test_runtime_capabilities_treats_malformed_ccx_cmd_as_unavailable(tmp_path: 
     assert response.json()["environment"]["ccx_available"] is False
 
 
-def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("stale_core", [False, True])
+def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch, stale_core) -> None:
     """cae.run_solver invokes ccx with shell=False and writes solver_run.json + solver_log.txt."""
     from unittest.mock import patch, MagicMock
     from app.main import create_app, default_project, project_dir, save_project
@@ -1427,6 +1428,9 @@ def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> No
     client = TestClient(app)
 
     project = save_project(settings, default_project("solver-success"))
+    if stale_core:
+        import sys
+        monkeypatch.setitem(sys.modules, "aieng.simulation.solver_warnings", None)
     project_id = project["id"]
     pkg_path = project_dir(settings, project_id) / "solver.aieng"
     _make_preflight_package(pkg_path, input_deck=True)
@@ -1437,7 +1441,18 @@ def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> No
         cwd = Path(kwargs.get("cwd", "."))
         frd_path = cwd / "solver_input.frd"
         frd_path.write_text(_make_test_frd({1: [1.0, 0.0, 0.0, 1.0]}, None), encoding="utf-8")
-        return MagicMock(returncode=0, stdout="solver completed\n", stderr="")
+        return MagicMock(
+            returncode=0,
+            stdout=(
+                "No warnings\n *WARNING reading *STEP: parameter not recognized:\n\n"
+                "          NAME=STATIC\n *WARNING reading *STEP. Card image:\n"
+                "          *STEP,NAME=STATIC\n"
+            ),
+            stderr=(
+                " *WARNING reading *STATIC:\n\n          the minimum increment is changed\n\n"
+                "          to 9.9999999999999995E-007\n Static analysis was selected\n"
+            ),
+        )
 
     with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run) as mock_run:
@@ -1493,6 +1508,12 @@ def test_run_solver_mocked_subprocess_success(tmp_path: Path, monkeypatch) -> No
     assert run_meta["solved"] is True
     assert run_meta["converged"] is None
     assert run_meta["return_code"] == 0
+    expected = ["Solver warnings not parsed. Upgrade aieng-format and inspect solver_log.txt."] if stale_core else [
+        "*WARNING reading *STEP: parameter not recognized: NAME=STATIC",
+        "*WARNING reading *STEP. Card image: *STEP,NAME=STATIC",
+        "*WARNING reading *STATIC: the minimum increment is changed to 9.9999999999999995E-007",
+    ]
+    assert run_meta["warnings"] == result["warnings"][:len(expected)] == expected
     assert "started_at" in run_meta
     assert "finished_at" in run_meta
     assert "duration_seconds" in run_meta
@@ -2008,7 +2029,10 @@ def test_run_solver_timeout_records_failed_metadata(tmp_path: Path) -> None:
     save_project(settings, project)
 
     def fake_run(cmd, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 1))
+        raise subprocess.TimeoutExpired(
+            cmd=cmd, timeout=kwargs.get("timeout", 1),
+            output=b"".join((b"*WARNING %d " % i + b"x" * 800 + b"\n") * 2 for i in range(30)),
+        )
 
     with patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["/fake/ccx"], "stubbed")), \
          patch("subprocess.run", side_effect=fake_run):
@@ -2034,6 +2058,11 @@ def test_run_solver_timeout_records_failed_metadata(tmp_path: Path) -> None:
     assert run_meta["solved"] is False
     assert run_meta["return_code"] == -1
     assert any("timed out" in w.lower() for w in run_meta["errors"])
+    assert "lingering solver" in run_meta["warnings"][0]
+    assert len(run_meta["warnings"]) == 22
+    assert len(run_meta["warnings"][1]) == 512
+    assert run_meta["warnings"][2].startswith("*WARNING 1 ")
+    assert "solver_log.txt" in run_meta["warnings"][-1]
 
 
 def test_run_solver_subprocess_launch_failure_records_failed_metadata(tmp_path: Path) -> None:

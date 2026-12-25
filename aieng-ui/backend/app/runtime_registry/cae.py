@@ -3489,6 +3489,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 )
 
             # Build solver_run.json
+            try:
+                from aieng.simulation.solver_warnings import calculix_warnings
+            except ModuleNotFoundError as exc:
+                if exc.name != "aieng.simulation.solver_warnings":
+                    raise
+                warnings.append("Solver warnings not parsed. Upgrade aieng-format and inspect solver_log.txt.")
+            else:
+                warnings.extend(calculix_warnings(stdout, stderr))
             solver_run = {
                 "run_id": run_id,
                 "solver": solver,
