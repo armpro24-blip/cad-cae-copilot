@@ -534,6 +534,29 @@ def test_summary_tool_trace_absent_note(tmp_path):
     assert "no external tool" in readme.lower() or "absent" in readme.lower()
 
 
+@pytest.mark.parametrize("extra, current", [
+    ({}, "source"),
+    ({"normalized": b"import"}, "normalized"),
+    ({"model": b"model", "generated": b"edited"}, "generated"),
+    ({"generated": b""}, None),
+])
+def test_summary_step_priority(tmp_path, extra, current):
+    pkg = tmp_path / "geometry.aieng"
+    with zipfile.ZipFile(pkg, "w") as z:
+        z.writestr("manifest.json", '{"resources":{"geometry":{"source":"geometry/source.step"}}}')
+        z.writestr("geometry/source.step", FAKE_STEP_CONTENT)
+        for name, content in extra.items():
+            z.writestr(f"geometry/{name}.step", content)
+    for text in _summarize_and_read(pkg):
+        assert "Original source STEP: `geometry/source.step`" in text
+        if current:
+            assert f"Current STEP by workbench priority: `geometry/{current}.step`" in text
+        else:
+            assert "Empty STEP member: `geometry/generated.step`" in text
+            assert "Current STEP is uncertain" in text
+            assert "Current STEP by workbench priority" not in text
+
+
 def test_summary_phase15d_content_in_both_outputs(tmp_path):
     from aieng.results.evidence_writer import record_evidence_package
     from aieng.provenance.tool_trace_writer import record_trace_package
@@ -616,9 +639,13 @@ def test_refresh_archived_solver_evidence(tmp_path, case, completed, status):
         assert not any("max_von_mises_stress" in line for line in text.splitlines() if "computed fields" in line)
         assert "No solver result has been attached." not in text
         assert "do not establish current applicability" in text
+        assert "match each archived run and its metrics to the current geometry" in text
+        assert "geometry_link.step_sha256" in text
+        assert "no external tool steps have been recorded" not in text
 
 
 @pytest.mark.parametrize("duplicate", [
+    "geometry/generated.step",
     "simulation/runs/b/outputs/result.frd",
     "simulation/runs/b/solver_run.json",
     "simulation/runs/b/deck_provenance.json",
