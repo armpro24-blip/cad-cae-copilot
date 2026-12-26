@@ -104,7 +104,7 @@ _Artifact:_ `results/computed_metrics.json`
 | stress_pass | Stress pass | max_von_mises_stress | pass | passed_threshold |
 | stress_fail | Stress fail | max_von_mises_stress | fail | failed_threshold |
 
-> Target comparison is a deterministic read-only check against imported computed metrics. It does not certify the design, run a solver, mutate CAD, or advance engineering claims.
+> Target comparison is a deterministic read-only check against package evidence. It does not certify the design, run a solver, mutate CAD, or advance engineering claims.
 
 ## Geometry Inspection Evidence
 
