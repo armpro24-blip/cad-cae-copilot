@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app import cae_recipe, recipe_deck, runtime, simulation_runner
 from app.app_factory import create_app
 from app.config import Settings
-from app.project_io import default_project, project_dir, save_project
+from app.project_io import compute_topology_hash, default_project, project_dir, save_project
 
 ROOT = Path(__file__).resolve().parents[3]
 PLATES = ROOT / "scripts/bench/agent_ab/step_handover/window_plate"
@@ -143,3 +143,163 @@ def _check_archive(plate, filename, tmp_path, expected_mm):
     assert balance["applied_moment_n_mm"] == pytest.approx(moment, abs=0.01)
     assert balance["reaction_moment_n_mm"] == pytest.approx([-m for m in moment], abs=1)
     assert balance["moment_residual_n_mm"] <= balance["moment_tolerance_n_mm"]
+
+
+@pytest.fixture(scope="module")
+def plate_run(tmp_path_factory):
+    """Package the published 4 mm deck and fields as a standard static run, without solving."""
+    from aieng.simulation import deck_generator as dg
+    from aieng.simulation.frd_result_extractor import write_computed_metrics_package
+
+    root = tmp_path_factory.mktemp("plate")
+    package = root / "plate.aieng"
+    package.write_bytes((PLATES / "A.aieng").read_bytes())
+    settings = Settings(platform_root=root, workspace_root=root, data_root=root / "data",
+                        aieng_root=ROOT / "aieng", sample_step=root / "unused.step")
+    create_app(settings)
+    result = runtime.invoke_tool("cae.setup_static", dict(
+        package_path=str(package), mesh_size_mm=4, material="Al6082-T6", fix="@face:face_001",
+        load=[dict(at="@face:face_006", force_n=120, direction="-Z"),
+              dict(at="@face:face_004", force_n=60, direction="-Z")]))
+    assert result["status"] == "ok", result
+    simulation_runner.normalize_cae_bindings(package)
+    with ZipFile(PLATES / "results.zip") as archive:
+        deck = archive.read("A.inp").replace(b"\r\n", b"\n")
+        # Restore the two heading records omitted from the bench FRD export.
+        _, title, stamp, _ = deck.split(b"\n", 3)
+        frd = archive.read("A.frd").replace(b"    1UPGM", b"    1U" + title + b"\n    1U" + stamp + b"\n    1UPGM")
+    run = "sizing_solve"
+    prefix = f"simulation/runs/{run}/"
+    inp, output = prefix + "solver_input.inp", prefix + "outputs/result.frd"
+    mesh = deck[deck.index(b"*NODE"):deck.index(b"** --- Material")]
+    digest = hashlib.sha256(mesh).hexdigest()
+    date = stamp.decode().split(": ", 1)[1]
+    bindings = {"bc_001": ["face_001"], "load_001": ["face_006"], "load_002": ["face_004"]}
+    with ZipFile(package) as z:
+        mapping = json.loads(z.read(dg.CAE_MAPPING_PATH))
+        mapping["topology_hash"] = compute_topology_hash(json.loads(z.read("geometry/topology_map.json")))
+        manifest = json.loads(z.read("manifest.json"))
+    manifest["resources"]["simulation"]["runs"] = {
+        run: dict(solver_input=inp, deck_provenance=prefix + "deck_provenance.json")}
+    simulation_runner._write_members_to_package(package, {
+        dg.CAE_MAPPING_PATH: json.dumps(mapping).encode(), "manifest.json": json.dumps(manifest).encode()})
+    with ZipFile(package, "a") as z:
+        z.writestr("simulation/mesh/mesh.inp", mesh)
+        z.writestr(dg.SOURCE_DECK_PATH, mesh)
+        z.writestr(dg.MESH_METADATA_PATH, json.dumps(dict(
+            geometry_revision=2, generator="gmsh", target_size_mm=4, mesh_sha256=digest,
+            step_sha256=hashlib.sha256(z.read("geometry/source.step")).hexdigest())))
+        files = {name: z.read(name) for name in z.namelist()}
+        files[dg.SYNTH_MARKER_PATH] = json.dumps(dict(
+            auto=True, mesh_sha256=digest, source_deck_sha256=digest,
+            input_hash=dg.source_deck_input_hash(files.get))).encode()
+        z.writestr(dg.SYNTH_MARKER_PATH, files[dg.SYNTH_MARKER_PATH])
+        z.writestr(inp, deck)
+        z.writestr(output, frd)
+        z.writestr(prefix + "deck_provenance.json", json.dumps(dict(
+            run_id=run, solver_input=inp, generated_at_utc=date, geometry_revision=2, element_size_mm=4,
+            geometry_link=dg._geometry_link(files, deck.decode()), setup_sha256=dg._setup_sha256(z),
+            setup_bindings=bindings, setup_nsets={key.upper(): [key] for key in bindings},
+            restraint_dofs={"bc_001": [1, 3]})))
+        z.writestr(prefix + "solver_run.json", json.dumps(dict(
+            run_id=run, solver="CalculiX", analysis_type="static", state="completed", solved=True,
+            return_code=0, started_at=date, input_files=[inp], output_files=[output],
+            artifact_sha256={"solver_input.inp": hashlib.sha256(deck).hexdigest(),
+                             "outputs/result.frd": hashlib.sha256(frd).hexdigest()})))
+        z.writestr(dg.REVALIDATION_STATUS_PATH, json.dumps(dict(
+            current_geometry_revision=2, last_validated_geometry_revision=2,
+            geometry_modified=False, requires_revalidation=False, validated_by_run_id=run)))
+    path = root / "result.frd"
+    path.write_bytes(frd)
+    metrics = write_computed_metrics_package(package, path, run_id=run, load_case_id="static_dual",
+                                             source_files=[output])
+    assert metrics["force_balance"]["status"] == "balanced"
+    assert len(metrics["load_set_displacements"]["sets"]) == 2
+    with ZipFile(package) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    return settings, files
+
+
+@pytest.mark.parametrize("case", [
+    "current", "tight", "old", "draft", "global_only", "wrong_case", "geometry", "material", "binding",
+])
+def test_reopened_plate_targets(plate_run, case):
+    pytest.importorskip("OCP")
+    from app.agent_context import build_agent_context
+    from app.cae_load_cases import acceptance_to_design_targets
+    from app.target_comparison import compare_package_targets
+
+    settings, original = plate_run
+    files = original.copy()
+    tight = case == "tight"
+    targets = acceptance_to_design_targets(dict(name="static_dual", acceptance=dict(
+        loaded_face_nodal_displacement=dict(component="Uz", max_abs_mm=0.15 if tight else 0.2),
+        max_mass_kg=0.13 if tight else 0.165)))
+    files["task/design_targets.yaml"] = json.dumps(targets)
+    if case == "old":
+        key = "state/revalidation_status.json"
+        files[key] = json.dumps(dict(json.loads(files[key]), current_geometry_revision=3))
+    if case == "geometry":
+        files["geometry/source.step"] = (PLATES / "B.step").read_bytes()
+    if case == "binding":
+        key = "simulation/runs/sizing_solve/deck_provenance.json"
+        provenance = json.loads(files[key])
+        provenance["setup_bindings"]["load_002"] = ["face_006"]
+        files[key] = json.dumps(provenance)
+    if case == "material":
+        key = "simulation/cae_imports/parsed_materials.json"
+        parsed = json.loads(files[key])
+        parsed["materials"][0]["density"] = 7.85e-9
+        files[key] = json.dumps(parsed)
+    if case in ("draft", "tight"):
+        key = "engineering_context/multi_load.json"
+        plan = json.loads(files[key])
+        if tight:
+            plan["draft"]["max_mass_g"] = 130
+            for load in plan["draft"]["loads"]:
+                load["limit_mm"] = 0.15
+        else:
+            plan["draft"]["loads"][1]["force_n"] = 80
+        files[key] = json.dumps(plan)
+    if case in ("global_only", "wrong_case"):
+        key = "results/computed_metrics.json"
+        metrics = json.loads(files[key])
+        if case == "global_only":
+            del metrics["load_set_displacements"]
+            del files["simulation/runs/sizing_solve/outputs/result.frd"]
+        else:
+            metrics["load_cases"][0]["id"] = "other"
+        files[key] = json.dumps(metrics)
+
+    project = default_project("recipient")
+    project["aieng_file"] = "plate.aieng"
+    pid = save_project(settings, project)["id"]
+    package = project_dir(settings, pid) / "plate.aieng"
+    with ZipFile(package, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    before = package.read_bytes()
+    report = compare_package_targets(settings, pid)
+    if case == "current":
+        assert build_agent_context(settings, pid)["target_comparison"]["items"] == report["items"]
+    assert package.read_bytes() == before
+    items = {item["target_id"]: item for item in report["items"]}
+    nodal = items["static_dual__each_loaded_face_max_abs_global_nodal_uz"]
+    mass = items["static_dual__total_mass"]
+    if case == "draft":
+        assert nodal["reason_code"] == "load_intent_conflict"
+        focus = " ".join(build_agent_context(settings, pid)["agent_brief"]["next_decision_focus"])
+        assert all(term in focus for term in ("face_004", "80", "60"))
+    if case not in ("current", "tight"):
+        assert nodal["status"] not in ("pass", "fail")
+        if case != "global_only":
+            assert mass["status"] not in ("pass", "fail")
+        return
+    for item, value, unit in ((nodal, 0.157178, "mm"), (mass, 0.130248, "kg")):
+        assert item["status"] == ("fail" if tight else "pass"), item
+        assert item["actual"]["value"] == pytest.approx(value)
+        assert item["actual"]["unit"] == unit
+        assert item["evidence"]["run_id"] == "sizing_solve"
+    evidence = nodal["evidence"]
+    assert evidence["per_face_mm"] == pytest.approx({"face_004": 0.157178, "face_006": 0.157178})
+    assert sorted(evidence["governing_face_ids"]) == ["face_004", "face_006"]

@@ -759,6 +759,10 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
     failed_count = len(comparison.get("failed_targets") or [])
     unknown_count = len(comparison.get("unknown_targets") or [])
     focus: list[str] = []
+    for item in comparison.get("items") or []:
+        if item.get("reason_code") == "load_intent_conflict":
+            focus.append(item["notes"])
+            break
     for state in ("saved", "pending"):
         if f"{state}_multi_load" in context:
             focus.append(f"Inspect matching history for the project-local {state} multi-load check via "
