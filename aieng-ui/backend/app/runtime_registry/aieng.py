@@ -264,15 +264,18 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             if inp.keys() - {"project_id", "compare_step_to"}:
                 raise HTTPException(422, "Cannot combine compare_step_to with other options")
             required = {"project_id", "reference_member"}
-            if not isinstance(target, dict) or not required <= target.keys() <= required | {"body_map"}:
-                raise HTTPException(422, "compare_step_to requires project_id, reference_member and optional body_map")
+            optional = {"delivered_member", "body_map"}
+            if not isinstance(target, dict) or not required <= target.keys() <= required | optional:
+                raise HTTPException(422, "compare_step_to requires project_id and reference_member; "
+                                         "delivered_member and body_map are optional")
             if "body_map" in target:
                 _validate_body_map(target["body_map"])
             other = target["project_id"]
             if not all(isinstance(p, str) and p for p in (pid, other)) or pid == other:
                 raise HTTPException(422, "compare_step_to requires two distinct project IDs")
-            if target["reference_member"] not in ("source", "generated"):
-                raise HTTPException(422, "reference_member must be source or generated")
+            for key in ("reference_member", "delivered_member"):
+                if key in target and target[key] not in ("source", "generated"):
+                    raise HTTPException(422, f"{key} must be source or generated")
         if not pid:
             raise ValueError(
                 "project_id is required for aieng.inspect_package. With import permission, "
@@ -300,7 +303,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                         candidate = Path(tmp) / "delivery.aieng"
                         _copy_valid_package(delivery, candidate)
                         return compare_step_to(snapshot, pid, target["reference_member"], candidate,
-                                               target["project_id"], target.get("body_map"))
+                                               target["project_id"], target.get("body_map"),
+                                               delivered_member=target.get("delivered_member", "source"))
                     return compare_step_pair(snapshot)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -1833,8 +1837,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "use aieng_create_project, aieng_guide (topic='package' unless already read), then aieng_convert with project_id and sourcePath. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
-            "For a separately imported STEP use compare_step_to with its project_id and the "
-            "primary reference_member (source or generated). For assemblies supply a complete "
+            "Use compare_step_to with the second project_id, primary reference_member and optional "
+            "delivered_member (default source); both accept source or generated. For assemblies supply a complete "
             "body_map using face_query body IDs and sha256 for each STEP. "
             "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
