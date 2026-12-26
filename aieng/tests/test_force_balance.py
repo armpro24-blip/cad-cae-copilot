@@ -125,15 +125,17 @@ def test_gravity_and_sliding_share_a_loaded_node():
     assert _check(_TET, values)["status"] == "unknown"
 
 
-def test_quadratic_gravity_requires_consistent_corner_and_edge_forces():
-    deck = _TET.replace("*ELEMENT,TYPE=C3D4", """5,.5,0,0
+_QUADRATIC = _TET.replace("*ELEMENT,TYPE=C3D4", """5,.5,0,0
 6,.5,.5,0
 7,0,.5,0
 8,0,0,.5
 9,.5,0,.5
 10,0,.5,.5
 *ELEMENT,TYPE=C3D10""").replace("1,1,2,3,4", "1,1,2,3,4,5,6,7,8,9,10")
-    deck = deck.replace("1,2,3\n*BOUNDARY", "1,2,3,5,6,7\n*BOUNDARY").replace("24", "120")
+
+
+def test_quadratic_gravity_requires_consistent_corner_and_edge_forces():
+    deck = _QUADRATIC.replace("1,2,3\n*BOUNDARY", "1,2,3,5,6,7\n*BOUNDARY").replace("24", "120")
     deck = deck.replace("*EQUATION\n2\n4,1,1,4,3,1\n", "")
     # 20 N at (1/4,1/4,1/4); shape integrals give +1 per corner,
     # -4 per edge. Superpose a statically equivalent base reaction.
@@ -149,3 +151,49 @@ def test_quadratic_gravity_requires_consistent_corner_and_edge_forces():
     bad = _check(deck, values)
     assert bad["residual_n"] == pytest.approx(0, abs=1e-12)
     assert bad["status"] == "unbalanced"
+
+
+def _vector_balance(rows):
+    # Fully restrained, so zero net nodal forces balance even damaged blocks.
+    deck = _QUADRATIC.split("*NSET")[0] + f"""*NSET,NSET=BASE
+1,2,3,4,5,6,7,8,9,10
+*NSET,NSET=LOAD_001
+1,2,3,5,6,7
+*NSET,NSET=LOAD_002
+1,2,4,5,8,9
+*BOUNDARY
+BASE,1,3,0
+*STEP
+*STATIC
+*CLOAD
+{rows}
+*END STEP
+"""
+    return _check(deck, {n: [0, 0, 0] for n in range(1, 11)},
+                  load_set_names=["LOAD_001", "LOAD_002"])
+
+
+_Y = "5,2,2\n6,2,2\n7,2,2\n"
+_Z = "5,3,-4\n6,3,-4\n7,3,-4\n"
+_OTHER = "5,3,-1\n8,3,-1\n9,3,-1"
+
+
+def test_uniform_vector_blocks_on_adjacent_quadratic_faces():
+    result = _vector_balance(_Y + _Z + _OTHER)
+    assert result["status"] == "balanced"
+    assert result["uniform_face_loads_n"] == {"LOAD_001": [0, 6, -12], "LOAD_002": [0, 0, -3]}
+    assert "load_sets_n" not in result  # shared loaded edge
+
+
+@pytest.mark.parametrize("rows", [
+    _Y + "5,3,-4\n6,3,-5\n7,3,-3\n" + _OTHER,  # same total, unequal weights
+    _Y + "5,3,-4\n6,3,-4\n" + _OTHER,
+    _Y + _Z,
+    _Y + _Y + _Z + _OTHER,
+    _Z + _Y + _OTHER,
+    _Y + "*CLOAD\n" + _Z + _OTHER,
+])
+def test_invalid_vector_blocks_withhold_uniform_evidence(rows):
+    result = _vector_balance(rows)
+    assert result["status"] == "balanced"
+    assert "uniform_face_loads_n" not in result

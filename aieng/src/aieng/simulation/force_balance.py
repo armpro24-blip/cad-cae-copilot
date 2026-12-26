@@ -144,16 +144,13 @@ def _load_set_resultants(deck, sets, names, loads, gravity):
     return {"load_sets_n": totals}
 
 
-def _face_block(rows, shares: dict[int, float]) -> list[float]:
-    """Match one generator block before shared node contributions are added."""
+def _face_block(rows, shares: dict[int, float], axis: str) -> float:
+    """Validate one complete component before shared node contributions are added."""
     low, high = -math.inf, math.inf
-    axis = None
     values = []
-    for node in sorted(shares):
-        target, dof, field = next(rows)
-        if target != str(node) or dof not in ("1", "2", "3") or axis not in (None, dof):
-            raise ValueError("Unexpected CLOAD node or component")
-        axis = dof
+    for target, dof, field in rows:
+        if dof != axis:
+            raise ValueError("Unexpected CLOAD component")
         value = float(field)
         if not math.isfinite(value) or field != f"{value:.8g}":
             raise ValueError("Expected generated force")
@@ -167,7 +164,7 @@ def _face_block(rows, shares: dict[int, float]) -> list[float]:
         # Reformatting the rounded rows' sum alone can shift a last digit.
         mantissa, exponent = f"{abs(value):.7e}".split("e")
         half_step = 0.5 * 10.0 ** (int(exponent) - 7)
-        share = shares[node]
+        share = shares[int(target)]
         # At a power of ten the preceding decimal step is ten times smaller.
         inward = half_step / 10 if mantissa == "1.0000000" else half_step
         sign = math.copysign(1, value)
@@ -180,7 +177,7 @@ def _face_block(rows, shares: dict[int, float]) -> list[float]:
             or any(f"{candidate * shares[n]:.8g}" != f"{v:.8g}"
                    for n, v in zip(sorted(shares), values))):
         raise ValueError("Inconsistent uniform traction")
-    return [total if i == axis else 0.0 for i in ("1", "2", "3")]
+    return total
 
 
 def _uniform_blocks(deck, names, nodes, elements, sets):
@@ -202,7 +199,8 @@ def _uniform_blocks(deck, names, nodes, elements, sets):
                    for _, _, ids in elements)):
         return {}
     boundary = free_facets(elements)
-    rows = (fields for card, fields in _cards(deck) if card == "*CLOAD")
+    rows = [fields for card, fields in _cards(deck) if card == "*CLOAD"]
+    start = 0
     seen = set()
     totals = {}
     for name in names:
@@ -216,8 +214,23 @@ def _uniform_blocks(deck, names, nodes, elements, sets):
         shares = consistent_weights(faces, nodes)
         if not shares:
             return {}
-        totals[name] = _face_block(rows, shares)
-    return totals if next(rows, None) is None else {}
+        # The generator repeats the sorted nodes for each component in DOF
+        # order. Compare the whole sequence: adjacent faces may share nodes.
+        targets = [str(n) for n in sorted(shares)]
+        vector = [0.0] * 3
+        first = start
+        for i, axis in enumerate(("1", "2", "3")):
+            if start == len(rows) or rows[start][1] != axis:
+                continue
+            block = rows[start:start + len(targets)]
+            if [row[0] for row in block] != targets:
+                break
+            vector[i] = _face_block(block, shares, axis)
+            start += len(block)
+        if start == first:
+            return {}
+        totals[name] = vector
+    return totals if start == len(rows) else {}
 
 
 def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float], float]:
