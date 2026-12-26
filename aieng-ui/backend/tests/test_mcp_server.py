@@ -349,6 +349,43 @@ def test_inspect_saved_cases(receive_project, named):
     assert screen["thinning_allowed"] is False and "no strength verification" in screen["scope"]
 
 
+def test_portable_acceptance_through_bore(receive_project):
+    from zipfile import ZipFile
+    from aieng.package import create_package
+
+    b = pytest.importorskip("build123d")
+    call, project, source = receive_project
+    step = source.with_suffix(".step")
+    b.export_step(b.Cylinder(10, 10) - b.Cylinder(4, 12), step)
+    create_package("sleeve", source, overwrite=True)
+    with ZipFile(source, "a") as archive:
+        archive.write(step, "geometry/generated.step")
+        archive.writestr("geometry/topology_map.json", json.dumps({
+            "format_version": "0.1.0", "entities": [
+                {"id": "sleeve", "type": "solid", "bounding_box": [-10, -10, -5, 10, 10, 5]},
+            ],
+        }))
+    args = {"project_id": project.name}
+    assert call("aieng_convert", **args, sourcePath=str(source))["status"] == "completed"
+    bore = dict(kind="through_bore", id="axis", start_mm=[0, 0, 5], end_mm=[0, 0, -5], diameter_mm=8)
+    reviewed = call("cad_validate_targets", **args, targets=[bore])
+    key = reviewed["acceptance_id"]
+    for bad in (dict(bore, tolerance_mm=1), dict(bore, end_mm=bore["start_mm"]),
+                dict(bore, start_mm=[0, 0]), dict(bore, end_mm=[0, True, 5]),
+                dict(bore, diameter_mm=0), {k: v for k, v in bore.items() if k != "diameter_mm"}):
+        result = call("cad_save_acceptance", **args, targets=[bad], expected_acceptance_id=key)
+        assert result["code"] == "invalid_acceptance", (bad, result)
+    saved = call("cad_save_acceptance", **args, targets=[bore], expected_acceptance_id=key)
+    assert saved["status"] == "completed", saved
+    reader = {"project_id": call("aieng_create_project", name="Independent")["id"]}
+    assert call("aieng_convert", **reader, sourcePath=saved["path"])["status"] == "completed"
+    record = call("aieng_inspect_package", **reader)["cad_acceptance"]
+    assert record["status"] == "unverified" and record["targets"] == [bore]
+    replay = call("cad_validate_targets", **reader, targets=record["targets"],
+                  expected_acceptance_id=record["acceptance_id"])
+    assert replay["acceptance_id"] == key and replay["verdict"] == "pass", replay
+
+
 def test_portable_acceptance_assembly(receive_project):
     from pathlib import Path
     from zipfile import ZipFile
