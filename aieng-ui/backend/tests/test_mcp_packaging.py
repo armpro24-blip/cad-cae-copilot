@@ -222,8 +222,8 @@ assert 'include-system-site-packages = false' in (Path(sys.prefix) / 'pyvenv.cfg
     probe = """
 import asyncio, hashlib, json, sys
 from pathlib import Path
-from app import agent_guides
-from app.mcp_server import _build_mcp_server
+from app import agent_guides, runtime
+from app.mcp_server import _build_mcp_server, _render_guide_tools
 root = Path(sys.prefix).resolve()
 assert Path(agent_guides.__file__).resolve().is_relative_to(root)
 resource = Path(agent_guides.__file__).parent / 'data' / 'AGENTS.md'
@@ -244,10 +244,13 @@ async def check():
             parts.append((await call(tool, **args, part=n))['content'])
         assert ''.join(parts) == expected.read_text(encoding='utf-8')
         assert Path(first['path']).resolve() == resource.resolve()
+    listed = {t['name']: t['name'].replace('.', '_') for t in runtime.list_tools_for_mcp()
+              if t['name'].replace('.', '_') in mcp._tool_manager._tools}
     for topic in ('cad', 'cae'):
         result = await call('aieng_guide', topic=topic)
-        assert result['content'] == agent_guides._extract_sections(
+        source = agent_guides._extract_sections(
             expected.read_text(encoding='utf-8'), agent_guides.TOPIC_SECTIONS[topic])
+        assert result['content'] == _render_guide_tools(source, listed)
         assert Path(result['path']).resolve() == resource.resolve()
     quickstart = await call('aieng_agent_readme')
     assert '## CAD contract' in quickstart['content']

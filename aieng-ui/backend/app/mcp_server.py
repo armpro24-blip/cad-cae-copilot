@@ -35,6 +35,7 @@ import json
 import keyword
 import logging
 import os
+import re
 import secrets
 import sys
 import threading
@@ -256,6 +257,15 @@ def _coerce_result(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False, default=str)
     except Exception:
         return repr(value)
+
+
+def _render_guide_tools(content: str, listed_tools: dict[str, str]) -> str:
+    # Match whole dotted identifiers, excluding paths and allowing a sentence-final period.
+    return re.sub(
+        r"(?<![\w./\\-])\w+(?:\.\w+)+(?![\w/\\-]|\.\w)",
+        lambda match: listed_tools.get(match[0], match[0]),
+        content,
+    )
 
 
 def _finalize_result(value: Any) -> Any:
@@ -945,7 +955,7 @@ def _build_mcp_server(
         tool_defs = [t for t in tool_defs if t["name"] in mcp_tool_surface.CAD_MCP_TOOLS]
     elif compact_surface:
         tool_defs = [t for t in tool_defs if mcp_tool_surface.is_essential_mcp_tool(t["name"])]
-    listed_tools = {t["name"] for t in tool_defs}
+    listed_tools = {t["name"]: t["name"].replace(".", "_") for t in tool_defs}
 
     mcp = FastMCP(name, instructions=_server_instructions(experimental_tools, cad_surface=cad_surface))
     _register_mcp_first_prompts_and_resources(mcp)
@@ -964,7 +974,7 @@ def _build_mcp_server(
         # MCP protocol name: dots are not valid in function names for many API
         # providers (e.g. Kimi, OpenAI). Replace with underscores for the
         # external-facing name; internal routing still uses the dotted name.
-        mcp_name = tool_name.replace(".", "_")
+        mcp_name = listed_tools[tool_name]
         description = tool_def.get("description") or tool_name
         if tool_def.get("requires_approval"):
             description = description.removeprefix("[APPROVAL REQUIRED] ")
@@ -1050,6 +1060,8 @@ def _build_mcp_server(
                 ):
                     from . import agent_guides
 
+                    if value.get("mode") in ("quickstart", "topic") and isinstance(value["content"], str):
+                        value = {**value, "content": _render_guide_tools(value["content"], listed_tools)}
                     if value.get("mode") == "full" and value.get("part") == 1:
                         read_guide_topics.update(agent_guides.TOPIC_SECTIONS)
                     elif value.get("mode") == "quickstart":
