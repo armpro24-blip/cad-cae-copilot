@@ -10,7 +10,7 @@ from typing import Any
 
 from app import aieng_bridge
 from app.design_review import read_design_review
-from app.package_inspection import inspection_plan
+from app.package_inspection import enrich_project_result, inspection_plan
 
 
 def sync_main_symbols() -> None:
@@ -901,6 +901,9 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
                 _cae["artifact_detection"] = _artifact_detection
             _result_summary = _generate_cae_result_summary(settings, package_path)
             if _result_summary is not None:
+                enrich_project_result(settings, project_id, package_path, _result_summary)
+                if "revalidation_status" in _result_summary:
+                    summary["validation"]["revalidation_status"] = _result_summary["revalidation_status"]
                 _cae["result_summary"] = _result_summary
             _preprocessing_summary = _generate_cae_preprocessing_summary(settings, package_path)
             if _preprocessing_summary is not None:

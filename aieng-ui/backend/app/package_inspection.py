@@ -8,7 +8,7 @@ import zlib
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -469,13 +469,10 @@ def build_cae_review_report(
     run_status = _dict_at(simulation_run_summary, "status")
     result_status = _dict_at(result_summary, "status")
     computed_values = _dict_at(result_summary, "computed_values")
-    design_target_comparisons = (
-        result_summary.get("design_target_comparisons")
-        if isinstance(result_summary, dict)
-        else None
-    )
-    if not isinstance(design_target_comparisons, dict):
-        design_target_comparisons = {"present": False}
+    result = result_summary or {}
+    comparison = result.get("current_target_comparison", result.get("design_target_comparisons"))
+    if not isinstance(comparison, dict):
+        comparison = {}
 
     evidence_items = summarize_evidence_items(evidence_index)
     stale_artifacts = _list_at(revalidation_status, "stale_artifacts") or _list_at(
@@ -551,9 +548,9 @@ def build_cae_review_report(
             "artifacts": stale_artifacts,
         },
         "design_targets": {
-            "present": bool(design_target_comparisons.get("present")),
-            "summary": design_target_comparisons.get("summary") or {},
-            "items": design_target_comparisons.get("items") or [],
+            "present": bool(comparison.get("present", comparison.get("items"))),
+            "summary": comparison.get("summary") or {},
+            "items": comparison.get("items") or [],
             "note": "Artifact-level comparison only; not engineering certification.",
         },
         "claim_boundary": claim_boundary,
@@ -720,6 +717,58 @@ def _detect_cae_artifacts(
                 sys.path.remove(candidate)
             except ValueError:
                 pass
+
+
+def needs_revalidation(status: dict[str, Any]) -> bool:
+    """A geometry revision mismatch overrides an outdated clean flag."""
+    validated = status.get("last_validated_geometry_revision")
+    return bool(status.get("requires_revalidation") or status.get("geometry_modified")
+                or status.get("stale_since_geometry_revision") is not None
+                or (validated is not None and validated != status.get("current_geometry_revision")))
+
+
+def attach_current_target_comparison(
+    result: dict[str, Any] | None, package_path: Path,
+    load: Callable[[], dict[str, Any]],
+) -> None:
+    """Keep scalar artifact comparisons separate from verified multi-load evidence."""
+    from .cae_load_cases import NODAL_METRICS
+
+    if result is None or not any(
+        t.get("metric") in NODAL_METRICS.values()
+        for t in _list_at(_dict_at(result, "targets"), "items") if isinstance(t, dict)
+    ):
+        return
+    try:
+        with zipfile.ZipFile(package_path) as archive:
+            if "engineering_context/multi_load.json" not in archive.namelist():
+                return
+        comparison = load()
+    except Exception:
+        # A failed comparison must not make an archived pass authoritative.
+        comparison = {}
+    result["design_target_comparisons_scope"] = "Archived scalar metrics only; not current acceptance."
+    summary = _dict_at(comparison, "summary")
+    items = _list_at(comparison, "items")
+    result["current_target_comparison"] = {"summary": summary, "items": items} if summary and items else None
+
+
+def enrich_project_result(
+    settings: Settings, project_id: str, package_path: Path, result: dict[str, Any] | None,
+) -> None:
+    """Attach live target evidence and its revalidation state for project API reads."""
+    from . import target_comparison
+    from .project_io import _read_revalidation_status, _build_revalidation_response
+
+    attach_current_target_comparison(
+        result, package_path, lambda: target_comparison.compare_package_targets(settings, project_id),
+    )
+    if result is not None and "current_target_comparison" in result:
+        status = _read_revalidation_status(package_path)
+        if not isinstance(status, dict):
+            status = {}
+        result["revalidation_status"] = _build_revalidation_response(status)
+        result["revalidation_status"]["requires_revalidation"] = needs_revalidation(status)
 
 
 def _generate_cae_result_summary(settings: Settings, package_path: Path) -> dict[str, Any] | None:

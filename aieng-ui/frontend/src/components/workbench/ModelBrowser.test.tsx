@@ -12,6 +12,10 @@ it("offers a read-only preview only for readable imported checks", () => {
   expect(view.getByText(/read-only preview/)).toBeTruthy();
   expect(view.queryByText("No analysis set up")).toBeNull();
 
+  view.rerender(<ModelBrowser {...props} planStatus="embedded_unverified" />);
+  expect(view.getByText(/Historical checks: unverified/)).toBeTruthy();
+  expect(view.queryByText(/fresh export|read-only preview/)).toBeNull();
+
   view.rerender(<ModelBrowser {...props} planStatus="invalid_or_unreadable" />);
   expect(view.getByText(/fresh export/)).toBeTruthy();
   expect(view.queryByText(/read-only preview/)).toBeNull();

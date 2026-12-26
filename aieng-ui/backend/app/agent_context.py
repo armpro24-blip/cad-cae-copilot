@@ -27,7 +27,9 @@ from .package_inspection import (
     _generate_cae_preprocessing_summary,
     _generate_cae_result_summary,
     _generate_cae_simulation_run_summary,
+    attach_current_target_comparison,
     inspection_plan,
+    needs_revalidation,
     package_summary_fallback,
     read_package_json,
 )
@@ -124,6 +126,9 @@ def build_agent_context(
         )
         raw_members = fallback.get("members", []) if isinstance(fallback, dict) else []
         impact = _edit_impact_block(package_path if package_exists else None, package_reader=reader)
+        live = _target_comparison_block(comparison)
+        if package_path:
+            attach_current_target_comparison(cae_summaries.get("result"), package_path, lambda: live)
 
         context = {
             "schema_version": SCHEMA_VERSION,
@@ -148,7 +153,7 @@ def build_agent_context(
             "cae": _cae_block(fallback, cae_summaries, impact),
             "design_targets": _design_targets_block(design_targets),
             "computed_metrics": _computed_metrics_block(computed_metrics),
-            "target_comparison": _target_comparison_block(comparison),
+            "target_comparison": live,
             "agent_brief": {},
             "available_actions": action_selector.annotate_available_actions(
                 _available_actions(cad, computed_metrics, comparison)
@@ -160,6 +165,11 @@ def build_agent_context(
             "claim_advancement": "none",
             "claim_boundary": CLAIM_BOUNDARY,
         }
+        if "current_target_comparison" in (context["cae"]["result_summary"] or {}):
+            context["cae"]["result_summary"]["revalidation_status"] = {"requires_revalidation": impact["stale"]}
+            context["computed_metrics"]["target_mapping_scope"] = (
+                "Archived scalar metric mapping only; use target_comparison for current acceptance."
+            )
         if package_path and reader and (plan := inspection_plan(package_path, reader.namelist(), project_id)):
             context["package"]["inspection_plan"] = plan
         if package_exists:
@@ -401,7 +411,7 @@ def _edit_impact_block(
     )
     if not isinstance(status, dict):
         return {"stale": False, "available": False}
-    stale = bool(status.get("requires_revalidation"))
+    stale = needs_revalidation(status)
     block: dict[str, Any] = {
         "available": True,
         "stale": stale,
@@ -585,6 +595,8 @@ def _compact_summary(summary: Any) -> Any:
         "summary",
         "computed_values",
         "design_target_comparisons",
+        "design_target_comparisons_scope",
+        "current_target_comparison",
         "recommended_next_actions",
         "limitations",
         "warnings",
