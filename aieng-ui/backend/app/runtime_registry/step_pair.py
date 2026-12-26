@@ -169,6 +169,8 @@ def _compare(before: TopoDS_Shape, after: TopoDS_Shape, left: str, right: str) -
             f"Packaged STEP only, global XYZ without alignment. OCC solid cuts: added = {right} "
             f"minus {left}; removed = {left} minus {right}. Numerical estimates subject to imported "
             "shape and kernel tolerances; empty means no resolved solid, not proof of identity. "
+            "Difference bounds locate changes. Their separation does not measure feature travel. "
+            "Check corresponding faces with face_query on both models before reporting a shift. "
             "No revision history, original CAD provenance or approval inferred."
         ),
         "occ_confusion_mm": Precision.Confusion_s(),
