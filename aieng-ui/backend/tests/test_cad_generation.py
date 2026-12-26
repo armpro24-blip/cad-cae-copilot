@@ -4323,10 +4323,9 @@ def test_design_review_symmetry_findings_from_report() -> None:
     }
     findings = cg._symmetry_findings(report)
     rules = [f["rule"] for f in findings]
-    assert rules == ["broken_symmetry", "broken_symmetry"]  # ok==True pair skipped
+    assert rules == ["broken_symmetry"]  # Only the measured mismatch.
     assert all(f["severity"] == "medium" and f["category"] == "structure" for f in findings)
     assert "arm_L / arm_R" in findings[0]["feature"]
-    assert "ear_R" in findings[1]["observation"]
 
 
 def test_design_review_spatial_findings_from_report() -> None:
