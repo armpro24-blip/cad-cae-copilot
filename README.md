@@ -155,7 +155,7 @@ Results are for engineering review. They are not certified for production.
 
 - **Old results are marked.** After an edit, earlier results read as outdated until you solve again.
 - **Weak results are flagged.** A mesh too coarse to trust lowers the rating of its result. A stress peak at a sharp corner is reported as unreliable.
-- **Recommendations can be withdrawn.** A beam passed at 0.558 mm. With 10% more load, tilted by 5°, it moved 0.611 mm against a 0.58 mm limit, so the recommendation was dropped.
+- **Recommendations can be withdrawn.** The 8 mm beam passed the specified 100 N load at 0.558 mm. An extra check at 110 N tilted 5° gave 0.611 mm, above the 0.58 mm limit. The agent withdrew its recommendation pending confirmation of the service load.
 - **The solver path is tested.** CI compares CalculiX results with [closed-form references](aieng/benchmarks/datasets/analytical_fea) within stated tolerances.
 
 **Supported:** linear static, modal, linear buckling, steady-state heat and one-way thermal stress with steady or time-varying prescribed temperatures.

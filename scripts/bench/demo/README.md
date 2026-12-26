@@ -39,4 +39,4 @@ A 100 × 20 mm Al 6061-T6 beam, fixed at one end, with 100 N down at the other. 
 | 10 mm | As given | 0.2872 mm | Passes |
 | 8 mm | 10% more, turned 5° | 0.6115 mm | Fails, recommendation withdrawn |
 
-The check tries one changed load in one direction. It does not cover every direction.
+The 100 N case is the design brief. The solver ran one extra check on the 8 mm beam to assess its margin. Force and direction changed together, so this check cannot isolate the effect of tilt. Confirm the service loads before choosing a thickness.
