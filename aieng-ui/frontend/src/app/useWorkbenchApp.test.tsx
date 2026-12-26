@@ -265,11 +265,55 @@ it("rejects synthetic fallback instead of presenting it as saved evidence", asyn
   expect(result.current.activeFieldDescriptor).toBeNull();
 });
 
-async function activity(type: string, project_id?: string) {
+async function activity(type: string, project_id?: string, tool = "cae.run_solver") {
   await act(async () => FakeEventSource.current.onmessage?.({
-    data: JSON.stringify({ type, project_id, tool: "cae.run_solver", status: "completed" }),
+    data: JSON.stringify({ type, project_id, tool, status: "completed" }),
   }));
 }
+
+it("keeps a pick through an edit but never shares it across a conversion or project switch", async () => {
+  const { refresh } = setup([], ready);
+  const graph = vi.spyOn(api, "getBrepGraph").mockResolvedValue({ entities: { faces: [{ id: "f", radius_mm: 3 }] } });
+  const diff = vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, revision_id: "r1" });
+  const put = vi.spyOn(api, "putSelection").mockResolvedValue({});
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.brepSnapshot?.faces.f).toBeTruthy());
+  const pick = { pointer: "@face:f", label: "bore", surface_type: "cylinder", roles: [] };
+  act(() => result.current.select(pick));
+  await refresh("v2");
+  await activity("project_changed", "p2", "aieng.convert");
+  expect(result.current.highlightedFaceIds.has("f")).toBe(true);
+  await activity("viewer_asset_changed", "p1");
+  expect(result.current.effectiveViewerUrl).toContain("cad-preview");
+
+  const pending = deferred<ProjectSummary>();
+  const snapshot = result.current.summary!;
+  vi.mocked(api.getProject).mockReturnValueOnce(pending.promise);
+  graph.mockResolvedValue({ entities: { faces: [{ id: "f", radius_mm: 7 }] } });
+  diff.mockResolvedValue({ available: false, revision_id: "r2" });
+  const oldPick = result.current.select;
+  await activity("project_changed", "p1", "aieng.convert");
+  expect(result.current.selection).toEqual([]);
+  expect(result.current.brepSnapshot).toBeNull();
+  await act(async () => pending.resolve(snapshot));
+  expect(result.current.effectiveViewerUrl).toContain("/preview.stl");
+  expect(result.current.brepSnapshot?.faces.f.radius_mm).toBe(7);
+  act(() => oldPick(pick));
+  await waitFor(() => expect(put).toHaveBeenCalledWith("p1", expect.objectContaining({ revision_id: "r2", items: [] }), expect.anything()));
+  act(() => result.current.select(pick));
+  expect(result.current.highlightedFaceIds.has("f")).toBe(true);
+  await waitFor(() => expect(put).toHaveBeenCalledWith("p1", expect.objectContaining({
+    revision_id: "r2", items: [expect.objectContaining({ detail: "R7 mm" })],
+  }), expect.anything()));
+  const previous = result.current.select;
+  await act(async () => result.current.refreshProjects("p2"));
+  act(() => previous(pick));
+  expect(result.current.selection).toEqual([]);
+  await waitFor(() => expect(put).toHaveBeenCalledWith("p2", expect.objectContaining({ items: [] }), expect.anything()));
+  await act(async () => result.current.refreshProjects("p1"));
+  act(() => previous(pick));
+  expect(result.current.selection).toEqual([]);
+});
 
 it("refreshes only active grants on consumption and only project data on solver change", async () => {
   setup();

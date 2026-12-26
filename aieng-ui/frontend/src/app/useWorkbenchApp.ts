@@ -47,6 +47,7 @@ export function useWorkbenchApp() {
   const {
     projects,
     refreshFromActivity,
+    modelEpoch,
     solverRevision,
     selectedId,
     summary,
@@ -109,6 +110,10 @@ export function useWorkbenchApp() {
     refreshViewerAsset,
     resetProjectDerivedState,
   } = useEngineeringActions();
+  const modelId = modelEpoch === null ? null : selectedId;
+  const modelKey = `${modelId}:${modelEpoch}`;
+  const versionForModel = (version?: string | null) => modelEpoch ? `${version}:${modelEpoch}` : version ?? null;
+  const geometryVersion = versionForModel(selectedProject?.updated_at);
   const {
     selection,
     select: selectItem,
@@ -118,19 +123,19 @@ export function useWorkbenchApp() {
     pointerContextValue,
     selectionChecked,
   } = useGeometryPointers({
-    selectedId,
-    geometryVersion: projects.find((item) => item.id === selectedId)?.updated_at ?? null,
+    selectedId: modelId,
+    modelKey,
+    geometryVersion,
     setNotice,
   });
 
-  const geometryVersion = projects.find((item) => item.id === selectedId)?.updated_at ?? null;
   const [timelineRefreshKey, setTimelineRefreshKey] = useState(0);
 
   const [reviewRevision, setReviewRevision] = useState(0);
   const { optimizationStudy, optimizationConvergence, editComparison } = useOptimizationStudy({
     selectedId, geometryVersion, reviewRevision,
   });
-  const { editDiff, revision } = useEditDiff({ selectedId, geometryVersion });
+  const { editDiff, revision } = useEditDiff({ selectedId: modelId, geometryVersion });
   const { shownChange, dismissChange, step: stepHistory, stepping } = useModelHistory({
     revision, setNotice, refresh: refreshFromActivity,
   });
@@ -144,7 +149,7 @@ export function useWorkbenchApp() {
     clearItems();
   }, [dismissChange, clearItems]);
   const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
-  useEffect(() => setViewAxes(null), [selectedId]);
+  useEffect(() => setViewAxes(null), [modelKey]);
   const selectionShared = useSharedSelection({
     revision,
     selection,
@@ -180,10 +185,10 @@ export function useWorkbenchApp() {
     !summary.members.includes("geometry/preview.stl");
   const rawViewerUrl = restoredStep ? `/api/projects/${summary.project.id}/cad-preview`
     : cadPreviewUrl ?? summary?.viewer_url ?? fallbackViewerUrl;
-  const viewerVersion = summary?.project?.updated_at ?? selectedProject?.updated_at ?? null;
+  const viewerVersion = versionForModel(summary?.project?.updated_at ?? selectedProject?.updated_at);
   const effectiveViewerUrl = useMemo(
-    () => withAssetVersion(rawViewerUrl, viewerVersion),
-    [rawViewerUrl, viewerVersion],
+    () => modelId ? withAssetVersion(rawViewerUrl, viewerVersion) : null,
+    [modelId, rawViewerUrl, viewerVersion],
   );
   const summaryViewerFormat = typeof summary?.viewer?.asset_format === "string" ? summary.viewer.asset_format : null;
   const effectiveViewerFormat = restoredStep ? "glb" :
@@ -258,7 +263,7 @@ export function useWorkbenchApp() {
 
   useEffect(() => {
     resetProjectDerivedState();
-  }, [selectedId, resetProjectDerivedState]);
+  }, [modelKey, resetProjectDerivedState]);
 
   async function runBusyTask(task: () => Promise<void>) {
     setBusy(true);
@@ -533,6 +538,7 @@ export function useWorkbenchApp() {
   }, []);
 
   return {
+    modelKey,
     pointerContextValue,
     notice: notice?.packageUploadId && (designReview || notice.packageUploadId !== selectedId) ? null : notice,
     runtimeNotice,

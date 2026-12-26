@@ -19,6 +19,8 @@ export function useProjectState() {
   );
 
   const revision = useRef(0);
+  // A conversion replaces the model even if updated_at and face IDs repeat.
+  const [modelEpoch, setModelEpoch] = useState<number | null>(0);
   // Solver evidence can change without updated_at changing. Suspend the old
   // overlay until the latest summary establishes availability and load cases.
   const [solverRevision, setSolverRevision] = useState<number | null>(0);
@@ -62,12 +64,18 @@ export function useProjectState() {
     } else {
       setSummary(null);
     }
-    if (request === revision.current) setProjects(list);
+    if (request === revision.current) {
+      setProjects(list);
+      setModelEpoch(current => current ?? request);
+    }
   }, [selectedId]);
 
   async function refreshFromActivity(projectId?: string | null, event?: AgentActivityEvent) {
     // An event for the previous selection must not supersede a user switch.
     if (selectionTarget.current && selectionTarget.current !== projectId) return;
+    if (event?.type === "project_changed" && event.tool === "aieng.convert" && event.status === "completed") {
+      setModelEpoch(null);
+    }
     if (event?.type === "project_changed" && event.tool === "cae.run_solver" && event.status === "completed") {
       setSolverRevision(null);
     }
@@ -83,6 +91,7 @@ export function useProjectState() {
   return {
     projects,
     refreshFromActivity,
+    modelEpoch,
     solverRevision,
     selectedId,
     summary,

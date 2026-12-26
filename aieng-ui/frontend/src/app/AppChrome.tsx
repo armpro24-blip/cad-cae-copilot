@@ -199,6 +199,7 @@ export function AppChrome({ app }: AppChromeProps) {
         <main className={embed ? "wb-main app-main embed-main" : "wb-main"}>
           {showBrowser && (
             <ModelBrowser
+              key={app.modelKey}
               brep={app.brepSnapshot}
               planStatus={app.summary?.project.id === app.selectedId ? app.summary?.package?.inspection_plan?.status : undefined}
               setup={app.caeSetupOverlay}
@@ -208,6 +209,7 @@ export function AppChrome({ app }: AppChromeProps) {
             />
           )}
           <ViewerPane
+            key={`viewer:${app.modelKey}`}
             selectedProject={app.selectedProject}
             designReview={app.designReview}
             effectiveViewerFormat={app.effectiveViewerFormat}

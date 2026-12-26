@@ -1088,7 +1088,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
 
         preview_result: dict[str, Any] | None = None
 
-        # Update project aieng_file if project_id is available
+        replacing_step = next_revision is not None and result.get("source_type") == "step"
         if project_id:
             try:
                 proj = get_project(active_settings, project_id)
@@ -1096,6 +1096,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 if new_revision:
                     proj["previous_aieng_file"] = predecessor
                 proj["aieng_file"] = rel_out
+                if replacing_step:
+                    # convert_asset prefers a cached source over extracting the active STEP.
+                    proj.update(source_step=None, web_asset=None, web_asset_format=None, preview_info=None)
                 # Reimporting an export makes it the source: cad.export_step must not replace it.
                 if result.get("source_type") == "step":
                     imported = source_path.resolve()
@@ -1107,12 +1110,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                             sources.append(imported.name)
                 proj["status"] = "converted"
                 save_project(active_settings, proj)
-                if new_revision and get_project(active_settings, project_id).get("aieng_file") != rel_out:
+                if replacing_step and get_project(active_settings, project_id).get("aieng_file") != rel_out:
                     raise ValueError("Project did not retain the new active package")
                 if shape_ir_execution and shape_ir_execution.get("status") == "ok":
                     preview_result = convert_asset(active_settings, project_id)
             except Exception as exc:
-                if new_revision:
+                if replacing_step:
                     raise ValueError(f"Failed to activate {out_path}: {exc}") from exc
                 log_exception(
                     LOGGER,
@@ -1120,6 +1123,17 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     subsystem="app_factory.convert_asset.project_update",
                     context={"project_id": project_id},
                 )
+
+            if replacing_step:
+                # Static viewer URLs and package_summary's preview.json outlive metadata.
+                viewer = resolve_project_path(active_settings, project_id, "viewer")
+                for name in ("model.glb", "model.stl", "preview.glb", "preview.stl", "preview.json"):
+                    (viewer / name).unlink(missing_ok=True)
+                try:
+                    preview_result = convert_asset(active_settings, project_id)
+                except Exception as exc:
+                    # The revision is already active. Leave it usable without a preview.
+                    preview_result = {"status": "error", "message": str(exc)}
 
         return {
             "ok": True,
