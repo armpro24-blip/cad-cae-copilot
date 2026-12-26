@@ -554,7 +554,7 @@ def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
                 if redo != available_redo:
                     return {"status": "error", "code": "wrong_direction", "message": "Operation not available."}
             staged = Path(tmp) / "restore.aieng"
-            revision = _stage_cad_restore(pkg_path, snap_path, staged, tool)
+            revision = _stage_cad_restore(pkg_path, snap_path, staged, "cad.redo" if redo else tool)
             if expected is not None:
                 change = _stage_change(pkg_path, staged, revision, redo)
                 validation = validate_cae_topology_references(staged)

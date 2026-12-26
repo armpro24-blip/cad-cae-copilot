@@ -4,6 +4,7 @@ import math
 from collections import defaultdict
 from typing import Any
 
+from .cylinder_changes import cylinder_changes
 from .project_io import compute_topology_hash
 from .topology_identity import _exact_key, _faces
 
@@ -29,7 +30,7 @@ def _parts(topology: dict[str, Any] | None) -> dict[str, tuple[dict, dict]]:
 def _position_and_shape(solid: dict, faces: dict) -> tuple[list[float], tuple] | None:
     """Measure box center and compare every face in part-relative coordinates."""
     box = solid.get("bounding_box", [])
-    if (not str(solid.get("name") or "").strip() or len(box) != 6 or not all(map(math.isfinite, box))
+    if (len(box) != 6 or not all(map(math.isfinite, box))
             or len(faces) < 3 or not 0 < (solid.get("volume") or 0) < math.inf):
         return None
     size = tuple(round(hi - lo, 4) for lo, hi in zip(box, box[3:]))
@@ -44,10 +45,13 @@ def _position_and_shape(solid: dict, faces: dict) -> tuple[list[float], tuple] |
                 or face.get("surface_type") not in ("plane", "cylinder")):
             return None
         local = [value - box[i % 3] for i, value in enumerate(bounds)]
-        key = _exact_key({**face, "bounding_box": local})
+        # Match the runner's four decimals before _exact_key rounds to three:
+        # double rounding otherwise makes unchanged STEP faces look different.
+        area = round(face["area"], 4)
+        key = _exact_key({**face, "bounding_box": local, "area": area})
         if key is None or not key[1]:
             return None
-        keys.add((key, face.get("radius"), face.get("cylinder_facing"), face.get("sweep_radians")))
+        keys.add((key, area, face.get("radius"), face.get("cylinder_facing"), face.get("sweep_radians")))
     # Missing walls could hide a moved bore. Areas are rounded to 4 decimals
     # individually, so allow half a last digit per face and one for the solid.
     area = math.fsum(f["area"] for f in faces.values())
@@ -55,26 +59,17 @@ def _position_and_shape(solid: dict, faces: dict) -> tuple[list[float], tuple] |
         area, solid.get("area") or 0, rel_tol=0, abs_tol=(len(faces) + 1) * 0.00005,
     ):
         return None
-    return center, (size, solid["volume"], solid["area"], keys)
+    return center, (size, solid["volume"], solid["area"], frozenset(keys))
 
 
-def _bores(faces: dict[str, Any]) -> dict[tuple, dict[str, Any]]:
-    # Stabilization can retire every id in a resized pattern. Compare only
-    # complete inward walls at unambiguous, stationary sites, never by order.
-    sites = defaultdict(list)
-    for face in faces.values():
-        if (face.get("surface_type") == "cylinder"
-                and face.get("cylinder_facing") == "inward"
-                and face.get("sweep_radians", 0) >= math.tau - 1e-6
-                and 0 < face.get("radius", 0) < math.inf
-                and len(face.get("bounding_box", [])) == 6 and len(face.get("axis", [])) == 3):
-            # An imported STEP records no face center, and its box differs by 1e-7.
-            box = face["bounding_box"]
-            center = tuple(round((lo + hi) / 2, 4) for lo, hi in zip(box, box[3:]))
-            # A recut bore can point its axis the other way.
-            axis = tuple(round(v, 5) for v in face["axis"])
-            sites[center, max(axis, tuple(-v for v in axis))].append(face)
-    return {site: group[0] for site, group in sites.items() if len(group) == 1}
+def _by_shape(parts: dict) -> dict:
+    groups = defaultdict(dict)
+    for name, part in parts.items():
+        measurement = _position_and_shape(*part)
+        if measurement:
+            center, shape = measurement
+            groups[shape][name] = center
+    return groups
 
 
 def _changes(
@@ -91,9 +86,36 @@ def _changes(
         kept = {_exact_key(f) for f in before_part[1].values()} & {_exact_key(f) for f in after_part[1].values()}
         if unnamed and kept - {None}:
             old = {now: before_part}
-    for part in sorted(old.keys() | new.keys()):
-        old_solid, a = old.get(part, ({}, {}))
-        new_solid, b = new.get(part, ({}, {}))
+    # Import and rebuild can use different labels. Keep established names,
+    # and never identify repeated shapes by their order in the STEP file.
+    starts, ends = _by_shape(old), _by_shape(new)
+    positions, ambiguous = {}, set()
+    for shape in starts.keys() & ends.keys():
+        left, right = starts[shape], ends[shape]
+        if len(left) != 1 or len(right) != 1:
+            lost, gained = left.keys() - new.keys(), right.keys() - old.keys()
+            if lost and gained:
+                ambiguous.update(lost | gained)
+            continue
+        (was, start), (now, end) = *left.items(), *right.items()
+        if was != now:
+            if was in new or now in old:
+                continue
+            old[now] = old.pop(was)
+        if was != now or start != end:
+            positions[now] = start, end
+    for part in sorted((old.keys() | new.keys()) - ambiguous):
+        _, a = old.get(part, ({}, {}))
+        _, b = new.get(part, ({}, {}))
+        if part in positions:
+            start, end = positions[part]
+            if start != end:
+                changed.update(b)
+                facts.append({
+                    "kind": "position", "part": part, "count": 1,
+                    "before": start, "after": end, "unit": "mm", "face_ids": sorted(b),
+                })
+            continue
         # A retired id isn't a removed face. Report only net loss per part.
         removed += max(0, len(a) - len(b))
         changed.update(fid for fid, face in b.items()
@@ -105,26 +127,9 @@ def _changes(
                 "after": int(part in new), "unit": None, "face_ids": sorted(b),
             })
             continue
-        start = _position_and_shape(old_solid, a)
-        end = _position_and_shape(new_solid, b)
-        if start and end and start[0] != end[0] and start[1] == end[1]:
-            changed.update(b)
-            facts.append({
-                "kind": "position", "part": part, "count": 1,
-                "before": start[0], "after": end[0], "unit": "mm", "face_ids": sorted(b),
-            })
-            continue
-        prior = _bores(a)
-        groups = defaultdict(list)
-        for site, face in _bores(b).items():
-            if site in prior and prior[site]["radius"] != face["radius"]:
-                groups[prior[site]["radius"], face["radius"]].append(face["id"])
-        for (r1, r2), ids in groups.items():
-            changed.update(ids)
-            facts.append({
-                "kind": "diameter", "part": part, "count": len(ids),
-                "before": 2 * r1, "after": 2 * r2, "unit": "mm", "face_ids": sorted(ids),
-            })
+        for fact in cylinder_changes(part, a, b):
+            changed.update(fact["face_ids"])
+            facts.append(fact)
     return facts, sorted(changed), removed
 
 

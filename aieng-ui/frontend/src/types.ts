@@ -1497,7 +1497,11 @@ export type GeometryVerification = {
 };
 
 export type ChangeFact = {
-  kind: "diameter" | "size" | "position" | "part_added" | "part_removed" | "other";
+  kind: "diameter" | "counterbore_depth" | "size" | "position" | "part_added" | "part_removed" | "other";
+  surface?: "outer";
+  diameter_mm?: number;
+  removed_shoulder?: boolean;
+  added_shoulder?: boolean;
   part?: string | null;
   count?: number;
   /** A length, or a point in model coordinates for `position`. */

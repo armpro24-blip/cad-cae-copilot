@@ -6,6 +6,8 @@ const MAX_FACTS = 3;
 
 const WORDS = {
   en: {
+    outer: "outer diameter", depth: (diameter: string) => `Ø${diameter} mm counterbore depth`,
+    removedShoulder: ", shoulder removed", addedShoulder: ", shoulder added",
     whole: "Model", diameter: "diameter", size: "size", moved: "moved", added: "added", removed: "removed", changed: "changed",
     along: (distance: string, axis: string | null) => (axis ? `moved ${distance} along ${axis}` : `moved ${distance}`),
     places: (count: number) => ` (${count} places)`,
@@ -19,6 +21,8 @@ const WORDS = {
     none: "The shape did not change.",
   },
   "zh-CN": {
+    outer: "外径", depth: (diameter: string) => `Ø${diameter} mm 沉孔深度`,
+    removedShoulder: "，已移除台阶", addedShoulder: "，已新增台阶",
     whole: "模型", diameter: "直径", size: "尺寸", moved: "已移动", added: "已新增", removed: "已删除", changed: "已改动",
     along: (distance: string, axis: string | null) => (axis ? `沿 ${axis} 移动 ${distance}` : `移动 ${distance}`),
     places: (count: number) => `（${count} 处）`,
@@ -48,8 +52,14 @@ function factText(fact: ChangeFact, words: (typeof WORDS)["en"]): string {
     const step = after.map((value, axis) => value - before[axis]);
     return part + words.along(quantity(Math.hypot(...step)) + unit, axisOnly(step)) + places;
   }
-  if ((fact.kind === "diameter" || fact.kind === "size") && typeof before === "number" && typeof after === "number") {
-    return `${part}${words[fact.kind]} ${quantity(before)} → ${quantity(after)}${unit}${places}`;
+  if (typeof before === "number" && typeof after === "number") {
+    const change = ` ${quantity(before)} → ${quantity(after)}${unit}${places}`;
+    if (fact.kind === "counterbore_depth" && typeof fact.diameter_mm === "number") {
+      const shoulder = fact.removed_shoulder ? words.removedShoulder : fact.added_shoulder ? words.addedShoulder : "";
+      return part + words.depth(quantity(fact.diameter_mm)) + change + shoulder;
+    }
+    if (fact.kind === "diameter") return part + (fact.surface === "outer" ? words.outer : words.diameter) + change;
+    if (fact.kind === "size") return part + words.size + change;
   }
   return part + words.changed + places;
 }

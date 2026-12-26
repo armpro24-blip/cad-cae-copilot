@@ -113,6 +113,8 @@ def test_undo_retains_analysis_and_flags_faces(history):
         with zipfile.ZipFile(package) as archive:
             assert {k: archive.read(k) for k in evidence} == evidence
             assert json.loads(archive.read("simulation/cae_mapping.json"))["stale"]
+            state = json.loads(archive.read("state/revalidation_status.json"))
+            assert state["triggering_tool"] == ("cad.redo" if redo else "cad.undo")
 
 
 def test_unbound_names_only_affected_load_and_support(recovery_project):

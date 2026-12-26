@@ -15,6 +15,26 @@ describe("changeSentence", () => {
     expect(changeSentence(record(), "zh-CN")).toBe("base_plate：直径 6 → 8 mm（4 处）。其他部分没有变化。");
   });
 
+  it("distinguishes outer diameter from counterbore depth", () => {
+    const change = record({ certainty: "partial", facts: [
+      { kind: "diameter", surface: "outer", before: 20, after: 22, unit: "mm" },
+      { kind: "counterbore_depth", diameter_mm: 12, before: 2, after: 3.5, count: 2, unit: "mm" },
+    ] });
+    expect(changeSentence(change, "en")).toBe("Model: outer diameter 20 → 22 mm. Model: Ø12 mm counterbore depth 2 → 3.5 mm (2 places).");
+    expect(changeSentence(change, "zh-CN")).toBe("模型：外径 20 → 22 mm。模型：Ø12 mm 沉孔深度 2 → 3.5 mm（2 处）。");
+  });
+
+  it.each([
+    [3, 10, { removed_shoulder: true }, "shoulder removed", "已移除台阶"],
+    [10, 3, { added_shoulder: true }, "shoulder added", "已新增台阶"],
+  ] as const)("describes the shoulder when depth changes from %i to %i", (before, after, flags, en, zh) => {
+    const change = record({ certainty: "partial", facts: [
+      { kind: "counterbore_depth", part: "plate", diameter_mm: 8, before, after, unit: "mm", ...flags },
+    ] });
+    expect(changeSentence(change, "en")).toBe(`plate: Ø8 mm counterbore depth ${before} → ${after} mm, ${en}.`);
+    expect(changeSentence(change, "zh-CN")).toBe(`plate：Ø8 mm 沉孔深度 ${before} → ${after} mm，${zh}。`);
+  });
+
   it.each([
     ["partial evidence", record({ certainty: "partial" }), false],
     ["unknown evidence", record({ certainty: "unknown", facts: [] }), false],

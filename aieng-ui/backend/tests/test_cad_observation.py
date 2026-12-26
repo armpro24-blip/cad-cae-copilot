@@ -308,3 +308,44 @@ def test_observe_cad_state_last_edit_none_when_absent(tmp_path: Path) -> None:
     obs = observe_cad_state(settings, project_id)
     assert obs["last_edit"] is None
     assert not any("last CAD edit" in w for w in obs["warnings"])
+
+
+@pytest.mark.parametrize("stale", [None, "to_revision_id", "to_geometry_id"])
+def test_recorded_facts_require_current_model(tmp_path: Path, stale: str | None) -> None:
+    from app.project_io import REVALIDATION_STATUS_PATH, compute_topology_hash
+
+    settings = _make_settings(tmp_path)
+    project_id, pkg = _make_project(settings, "handoff", "final.aieng")
+    topology = {"entities": []}
+    facts = [
+        {"kind": "position", "before": [-30, 0, 6.2], "after": [30, 0, 6.2]},
+        {"kind": "diameter", "before": 14, "after": 12, "surface": "outer"},
+        {"kind": "counterbore_depth", "before": 2, "after": 5, "diameter_mm": 14, "removed_shoulder": True},
+        {"kind": "part_added", "before": 0, "after": 1, "unit": None},
+    ]
+    facts = [{"part": "body_001", "unit": "mm", "count": 1, **f} for f in facts]
+    payload = {
+        "format": "aieng.last_edit_diff.v1", "tool": "cad.redo",
+        "from_revision_id": "2", "to_revision_id": "3", "certainty": "partial",
+        "to_geometry_id": compute_topology_hash(topology),
+        "facts": [{**f, "extra": "untrusted"} for f in facts]
+                 + [{**facts[1], "after": float("inf")}, {**facts[1], "part": "x" * 1000}]
+                 + facts * 5,
+    }
+    if stale:
+        payload[stale] = "4" if stale == "to_revision_id" else "0" * 64
+    _make_minimal_package(pkg, extra_members={
+        "geometry/topology_map.json": json.dumps(topology).encode(),
+        REVALIDATION_STATUS_PATH: b'{"current_geometry_revision": 3}',
+        "state/last_edit_diff.json": json.dumps(payload).encode(),
+    })
+    edit = observe_cad_state(settings, project_id)["last_edit"]
+    if stale:
+        assert edit is None
+        return
+    assert edit["facts"] == facts + facts[:2]
+    assert edit["facts_omitted"] == 20
+    assert edit["from_revision_id"] == "2" and edit["to_revision_id"] == "3"
+    assert edit["certainty"] == "partial"
+    assert "not independently verified" in edit["provenance"]
+    assert not edit["needs_attention"]
