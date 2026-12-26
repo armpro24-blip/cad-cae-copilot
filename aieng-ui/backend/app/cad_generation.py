@@ -5117,13 +5117,14 @@ def _predicate_reads(node: ast.AST) -> set[ast.Name]:
     return set().union(*(_predicate_reads(child) for child in ast.iter_child_nodes(node)))
 
 
-def _placement_coordinates(source: str) -> set[str]:
-    """Only direct coordinate uses are signed; e.g. COUNT_X or a reused box size is not."""
+def _placement_parameters(source: str) -> tuple[set[str], set[str]]:
+    """Find constants used exclusively as placement coordinates or rotation angles."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return set()
+        return set(), set()
     coordinates = set()
+    angles = set()
     checks = set()
     for call in ast.walk(tree):
         if not isinstance(call, ast.Call):
@@ -5142,11 +5143,21 @@ def _placement_coordinates(source: str) -> set[str]:
             for arg in call.args if name == "Locations" else call.args[:1]:
                 if isinstance(arg, (ast.List, ast.Tuple)):
                     coordinates.update(arg.elts)
-    other_uses = {n.id for n in ast.walk(tree)
-                  if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-                  and n not in coordinates and n not in checks}
-    return {n.id for n in coordinates if isinstance(n, ast.Name)
-            and re.search(r"(?:^|_)[XYZ](?:_MM)?$", n.id)} - other_uses
+        if isinstance(call.func, ast.Attribute) and name == "rotate":
+            angle = call.args[1] if len(call.args) == 2 else next(
+                (k.value for k in call.keywords if k.arg == "angle"), None
+            )
+            if (isinstance(angle, ast.BinOp) and isinstance(angle.op, (ast.Add, ast.Sub))
+                    and isinstance(angle.right, ast.Constant) and type(angle.right.value) in (int, float)):
+                angle = angle.left
+            if isinstance(angle, ast.Name):
+                angles.add(angle)
+
+    reads = {n for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)} - checks
+    coordinate_names = {n.id for n in coordinates if isinstance(n, ast.Name)
+                        and re.search(r"(?:^|_)[XYZ](?:_MM)?$", n.id)}
+    return (coordinate_names - {n.id for n in reads - coordinates},
+            {n.id for n in angles} - {n.id for n in reads - angles})
 
 
 def _source_parameter_values(source_code: str) -> dict[str, float]:
@@ -5190,13 +5201,20 @@ def _enrich_feature_graph_with_source_params(
     if not constants:
         return feature_graph
 
-    coordinates = _placement_coordinates(source_code)
+    coordinates, angles = _placement_parameters(source_code)
+
+    def _param_name(cname: str) -> str:
+        inferred = _infer_param_name(cname)
+        if cname not in angles or inferred == "angle_deg":
+            return inferred
+        return cname.lower() if cname.endswith("_DEG") else "angle_deg"
 
     def _param_entry(cval: float, cname: str) -> dict[str, Any]:
-        signed = cname in coordinates
+        signed = cname in coordinates or cname in angles
         upper = max((abs(cval) if signed else cval) * 5.0, 1000.0)
         return {
             "current_value": cval,
+            **({"unit": "deg"} if cname in angles else {}),
             "cad_parameter_name": cname,
             "type": "number",
             "min_value": -upper if signed else max(0.01, cval * 0.05),
@@ -5210,6 +5228,11 @@ def _enrich_feature_graph_with_source_params(
             # they are the ground truth the user can actually edit.
             for key, value in params.items():
                 target = key
+                # Keep an existing rotation binding and its bounds even under a legacy key.
+                cname = value["cad_parameter_name"]
+                if cname in angles:
+                    target = next((k for k, p in existing.items()
+                                   if isinstance(p, dict) and p.get("cad_parameter_name") == cname), key)
                 if (
                     target in existing
                     and isinstance(existing.get(target), dict)
@@ -5231,6 +5254,11 @@ def _enrich_feature_graph_with_source_params(
             feature["parameters"] = existing
         elif isinstance(existing, list):
             for k, v in params.items():
+                cname = v["cad_parameter_name"]
+                if cname in angles and any(
+                    isinstance(p, dict) and p.get("cad_parameter_name") == cname for p in existing
+                ):
+                    continue
                 existing.append({"name": k, **v})
 
     # Source-usage binding (#288): which part(s) actually use each constant.
@@ -5268,7 +5296,7 @@ def _enrich_feature_graph_with_source_params(
                     continue
             elif not _match_constant_to_feature(cname, fname):
                 continue
-            pname = _infer_param_name(cname)
+            pname = _param_name(cname)
             if pname in matched:
                 # Same inferred name from two constants â€” key the 2nd by its
                 # constant name so both stay addressable instead of dropping one.
@@ -5283,7 +5311,7 @@ def _enrich_feature_graph_with_source_params(
     if global_consts and not any(f.get("type") == "global_params" for f in features):
         gparams: dict[str, Any] = {}
         for k, v in global_consts.items():
-            pname = _infer_param_name(k)
+            pname = _param_name(k)
             if pname in gparams:
                 pname = k.lower()
             gparams[pname] = _param_entry(v, k)
@@ -5306,7 +5334,7 @@ def _enrich_feature_graph_with_source_params(
         named_parts = [f for f in features if _is_named_part_feature(f)]
         params: dict[str, Any] = {}
         for k, v in leftover.items():
-            pname = _infer_param_name(k)
+            pname = _param_name(k)
             if pname in params:
                 pname = k.lower()
             params[pname] = _param_entry(v, k)
