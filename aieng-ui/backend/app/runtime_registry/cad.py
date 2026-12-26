@@ -465,7 +465,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "cad_validate_targets input targets (ordered, only kind-specific fields, unique IDs, 64 KiB "
             "record limit) and its acceptance_id as expected_acceptance_id. Not approval or a verdict. "
             "After edits revalidate first; set replace_existing=true only with permission to replace "
-            "previous checks in the new copy. Discover via aieng_inspect_package after import."
+            "previous checks in the new copy. Optional static_criteria are unverified review intent, "
+            "not covered by the CAD ID. Discover via aieng_inspect_package after import."
         ),
     )
 
