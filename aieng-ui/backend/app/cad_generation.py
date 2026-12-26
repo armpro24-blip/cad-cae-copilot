@@ -10728,6 +10728,21 @@ def edit_build123d_parameters(
     )
 
 
+def _parameter_edit_stamp(settings: Any, project_id: str, pkg_path: Path) -> tuple[int, int, str] | None:
+    """Detect package replacement during parameter preview or application."""
+    from .model_identity import model_identity
+    from .project_io import get_project, resolve_project_path
+
+    try:
+        project = get_project(settings, project_id)
+        if resolve_project_path(settings, project_id, project.get("aieng_file")) != pkg_path:
+            return None
+        stat = pkg_path.stat()
+        return stat.st_ino, stat.st_mtime_ns, model_identity(pkg_path)["revision_id"]
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return None
+
+
 def _apply_parameter_edits(
     settings: Any, project_id: str, feature_id: str, targets: list[tuple[str, Any]],
     timeout: int, response_detail: str, thumbnail: bool | None, confirm_scope_risk: bool,
@@ -10758,23 +10773,16 @@ def _apply_parameter_edits(
 
     grouped = len(targets) > 1
     guarded = expected_revision_id is not None
-    starting_package = pkg_path.stat() if guarded else None
+    starting_package = pkg_path.stat() if guarded or proposal_id else None
 
     def stale() -> bool:
-        from .model_identity import model_identity
-
-        current = get_project(settings, project_id)
-        if resolve_project_path(settings, project_id, current.get("aieng_file")) != pkg_path:
-            return True
-        try:
-            now = pkg_path.stat()
-            return (now.st_ino != starting_package.st_ino or now.st_mtime_ns != starting_package.st_mtime_ns
-                    or model_identity(pkg_path)["revision_id"] != expected_revision_id)
-        except (OSError, ValueError, zipfile.BadZipFile):
-            return True
+        return _parameter_edit_stamp(settings, project_id, pkg_path) != (
+            starting_package.st_ino, starting_package.st_mtime_ns, expected_revision_id,
+        )
 
     stale_error = {"status": "error", "code": "stale_revision",
-                   "message": "Cannot verify the starting CAD revision. Reread cad.get_source and reconsider the edit."}
+                   "message": ("Cannot verify the CAD revision. Create a fresh preview before applying."
+                               if proposal_id else "Cannot verify the starting CAD revision. Reread cad.get_source and reconsider the edit.")}
     if guarded and stale():
         return stale_error
 
@@ -10871,6 +10879,16 @@ def _apply_parameter_edits(
                 "current_value": previous_value,
                 "new_value": new_value,
             }
+
+        # Older proposals only recorded values. Check those first to retain
+        # the specific stale-value diagnosis, then guard both build and save.
+        if "revision_id" in proposal:
+            if guarded and expected_revision_id != proposal["revision_id"]:
+                return stale_error
+            expected_revision_id = proposal["revision_id"]
+            guarded = True
+            if stale():
+                return stale_error
 
     if scope_risk and confirm_scope_risk is not True:
         return {
