@@ -119,8 +119,8 @@
       <h3>Why the agent withdrew its 8 mm recommendation</h3>
       <p class="bubble">Find the lightest beam that moves 0.58 mm at most under 100 N.</p>
       <div class="views" role="radiogroup" aria-label="Show a recorded beam load">
-        <label><input type="radio" name="load" value="stated" checked>100 N down</label>
-        <label><input type="radio" name="load" value="varied">110 N, tilted 5°</label>
+        <label><input type="radio" name="load" value="stated" checked>Brief: 100 N</label>
+        <label><input type="radio" name="load" value="varied">Extra check: 110 N at 5°</label>
       </div>
       <figure>
         <svg viewBox="0 0 640 210" role="img" aria-label="A beam fixed on the left bends down under a load at its right end.">
@@ -130,7 +130,7 @@
           <g id="push"><path d="M540 40V104" class="stem"/><path d="M528 100h24l-12 22z"/></g>
         </svg>
         <figcaption>
-          <p>Recorded simulations · Of four thicknesses tested, 8 mm was the lightest that passed at 100 N.</p>
+          <p>The 8 mm beam was the lightest of four to pass at 100 N. It failed the extra check. Confirm the service load before choosing a thickness. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/demo#beam">Recorded results</a></p>
           <div class="beam-results">
             <p class="good">100 N down <strong>0.558 mm</strong> Pass</p>
             <meter-bar class="beam" style="--value:.557995"></meter-bar>
@@ -152,7 +152,7 @@
       <li>The geometry and numbers come from real runs of the tools and the CalculiX solver. The sentences were written for this page, and Claude chose the tool calls. The times cover the tools, not the agent's thinking.</li>
       <li><strong>Bracket.</strong> Aluminium 6061-T6, the four hole walls fixed, 800 N spread over the top edge. Only movement was checked here, not strength. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/demo">Inputs, results and script to repeat it</a></li>
       <li><strong>Gripper.</strong> The hub is assumed rigid. Mount flexibility, strength and fatigue still need review. Two meshes gave 0.0841 and 0.0843 mm, which does not bound the error. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/agent_ab/step_handover/robot_plate">Inputs, results and solved project</a></li>
-      <li><strong>Beam.</strong> 100 × 20 mm aluminium, thickness 7 to 10 mm, fixed at one end. The check tries one changed load, not every direction. The drawing exaggerates the bending. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/demo">Inputs, results and script to repeat it</a></li>
+      <li><strong>Beam.</strong> 100 × 20 mm aluminium, thickness 7 to 10 mm, fixed at one end. The check tries one changed load, not every direction. The drawing exaggerates the bending. <a href="https://github.com/armpro24-blip/cad-cae-copilot/tree/main/scripts/bench/demo#beam">Inputs, results and script to repeat it</a></li>
     </ul>
   </details>
 </main>
