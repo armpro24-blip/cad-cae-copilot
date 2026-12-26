@@ -67,7 +67,7 @@ export function ModelBrowser({ brep, planStatus, setup, regions, selection, onSe
             </div>
           );
         })}
-        {!parts.length && <p className="wb-empty">No geometry yet</p>}
+        {!parts.length && <p className="wb-empty">No parts listed</p>}
       </Section>
       <Section title="Loads and supports" count={physics.length}>
         {physics.map((item) => row(item))}
