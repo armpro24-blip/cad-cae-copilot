@@ -76,7 +76,7 @@ export const zhLabels: Record<string, string> = {
   "Parts": "零件",
   "Loads and supports": "载荷与约束",
   "Hot spots": "热点",
-  "No geometry yet": "还没有几何模型",
+  "No parts listed": "未列出零件",
   "No analysis set up": "尚未设置分析",
   "Imported checks: unverified": "导入的检查项：尚未验证",
   "Import did not apply or run them.": "导入时未应用或执行这些检查。",

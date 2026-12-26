@@ -4,11 +4,16 @@ import { api } from "../api";
 import type { Notice } from "../appTypes";
 import type { AgentActivityEvent } from "../appUtils";
 import type { ProjectRecord, ProjectSummary, RuntimeConfigSnapshot } from "../types";
+import { isEmbedMode } from "./embed";
 import { buildFallbackSummary } from "./projectSummary";
+import { useBrowserStorageState } from "./useBrowserStorageState";
 
 export function useProjectState() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [rememberedId, setRememberedId] = useBrowserStorageState<string | null>(
+    "aieng.selectedProjectId", null, { storage: "session", shouldRemove: id => typeof id !== "string" },
+  );
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<(Notice & { packageUploadId?: string }) | null>(null);
@@ -40,7 +45,9 @@ export function useProjectState() {
       throw error;
     }
     if (request !== revision.current) return;
-    const candidate = nextSelectedId ?? list.find(item => item.id === preferredId)?.id ?? list[0]?.id ?? null;
+    const embed = isEmbedMode();
+    const preference = preferredId ?? (embed ? null : rememberedId);
+    const candidate = nextSelectedId ?? list.find(item => item.id === preference)?.id ?? list[0]?.id ?? null;
     selectionTarget.current = candidate;
     // Publish a changed asset version with its summary, not the previous
     // package's field choice, when importing into the current project.
@@ -49,6 +56,7 @@ export function useProjectState() {
       setSummary(null);
     }
     setSelectedId(candidate);
+    if (!embed) setRememberedId(candidate);
     if (candidate) {
       try {
         const next = await api.getProject(candidate);
@@ -68,7 +76,7 @@ export function useProjectState() {
       setProjects(list);
       setModelEpoch(current => current ?? request);
     }
-  }, [selectedId]);
+  }, [selectedId, rememberedId, setRememberedId]);
 
   async function refreshFromActivity(projectId?: string | null, event?: AgentActivityEvent) {
     // An event for the previous selection must not supersede a user switch.

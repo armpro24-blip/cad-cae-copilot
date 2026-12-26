@@ -90,7 +90,55 @@ function setup(loadCases: string[] = [], review?: ProjectSummary["design_review"
   };
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+const selectionKey = "aieng.selectedProjectId";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  sessionStorage.removeItem(selectionKey);
+  history.replaceState(null, "", "/");
+});
+
+it("restores an explicit project switch on same-tab reload without first loading p1", async () => {
+  setup();
+  const view = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(view.result.current.summary?.project.id).toBe("p1"));
+  await act(async () => view.result.current.refreshProjects("p2"));
+  view.unmount();
+  vi.mocked(api.getProject).mockClear();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p2"));
+  expect(vi.mocked(api.getProject).mock.calls).toEqual([["p2"]]);
+});
+
+it("replaces a removed session project without requesting it", async () => {
+  setup();
+  sessionStorage.setItem(selectionKey, JSON.stringify("removed"));
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  expect(vi.mocked(api.getProject).mock.calls).toEqual([["p1"]]);
+  expect(sessionStorage.getItem(selectionKey)).toBe(JSON.stringify("p1"));
+});
+
+it.each(["?project=p1", "?embed=vscode", "?embed=vscode&project=p1"])(
+  "does not restore a session project over %s", async (query) => {
+    setup();
+    sessionStorage.setItem(selectionKey, JSON.stringify("p2"));
+    history.replaceState(null, "", query);
+    const { result } = renderHook(useWorkbenchApp);
+    await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  },
+);
+
+it("allows selection without session storage", async () => {
+  setup();
+  vi.stubGlobal("sessionStorage", undefined);
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  await act(async () => result.current.refreshProjects("p2"));
+  expect(result.current.summary?.project.id).toBe("p2");
+});
 
 const ready: ProjectSummary["design_review"] = {
   status: "ready", schema_version: "1.0", title: "Plate check", decision: "Revise thickness",
