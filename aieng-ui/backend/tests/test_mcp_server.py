@@ -472,6 +472,22 @@ def test_portable_acceptance_assembly(receive_project):
     assert call("cad_validate_targets", **final, targets=checks["targets"],
                 expected_acceptance_id=checks["acceptance_id"])["verdict"] == "pass"
 
+    motion = {
+        "axis_origin_mm": [0, 0, 0], "axis_direction": [0, 0, 1], "travel_deg": -360,
+        "moving_body_ids": ["shaft"], "fixed_body_ids": ["sleeve"],
+        "clearance_body_ids": ["sleeve"], "min_clearance_mm": 0.6,
+    }
+    rotated = call("cad_save_acceptance", **final, targets=changed, replace_existing=True,
+                   expected_acceptance_id=fresh["acceptance_id"], motion_criteria=motion)
+    assert rotated["status"] == "completed", rotated
+    recipient = {"project_id": call("aieng_create_project", name="Motion")["id"]}
+    call("aieng_convert", **recipient, sourcePath=rotated["path"])
+    record = call("aieng_inspect_package", **recipient)["cad_acceptance"]
+    assert record["version"] == 3 and record["status"] == "unverified"
+    assert record["motion_criteria"] == motion and re.fullmatch("[0-9a-f]{64}", record["motion_id"])
+    assert record["acceptance_id"] == fresh["acceptance_id"]
+    assert call("cad_validate_targets", **recipient, targets=changed)["acceptance_id"] == record["acceptance_id"]
+
 
 def test_portable_acceptance_static_fork(receive_project):
     from pathlib import Path

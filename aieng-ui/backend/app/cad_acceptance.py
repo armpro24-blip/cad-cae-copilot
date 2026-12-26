@@ -1,6 +1,7 @@
-"""Opt-in, unverified geometry and static requirements for a standalone package."""
+"""Opt-in, unverified CAD requirements for a standalone package."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -18,6 +19,13 @@ from .runtime_tool_schemas import TOOL_SCHEMAS
 MEMBER = "validation/cad_acceptance.json"
 _MAX_BYTES = 64 * 1024
 _WARNING = "Copy includes existing package contents, including any source and metadata. Review before sharing."
+_MOTION_NOTE = (
+    " motion_id checks integrity only, not approval. Target replay covers the starting pose only, not motion."
+    " Require one continuous rigid rotation of all moving bodies from the stored pose (0) to signed"
+    " travel_deg about axis_origin_mm and axis_direction (global XYZ, right-hand rule). Throughout,"
+    " require no positive-volume interference and at least min_clearance_mm between every moving body"
+    " and each clearance body."
+)
 _SCHEMA = Draft202012Validator(TOOL_SCHEMAS["cad.save_acceptance"])
 # Required and optional fields beyond kind and id. Never carry ignored fields.
 _FIELDS = {
@@ -98,6 +106,21 @@ def _check_inputs(inp: dict) -> None:
         numbers.extend(x for case in cases for vector in case.values() for x in vector)
         if not all(map(math.isfinite, numbers)):
             raise ValueError("Nonfinite static criterion")
+    if "motion_criteria" in inp:
+        motion = inp["motion_criteria"]
+        numbers = [*motion["axis_origin_mm"], *motion["axis_direction"],
+                   motion["travel_deg"], motion["min_clearance_mm"]]
+        if not all(map(math.isfinite, numbers)):
+            raise ValueError("Nonfinite motion criterion")
+        fixed = set(motion["fixed_body_ids"])
+        if fixed.intersection(motion["moving_body_ids"]) or not fixed.issuperset(motion["clearance_body_ids"]):
+            raise ValueError("Invalid motion groups")
+
+
+def _motion_id(record: dict) -> str:
+    identity = {key: record[key] for key in ("acceptance_id", "motion_criteria")}
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _unique_object(pairs: list) -> dict:
@@ -116,6 +139,22 @@ def _check_model(archive: ZipFile, record: dict) -> None:
     _, actual = _validation_ids(topo, graph, step, record["targets"])
     if actual != record["acceptance_id"]:
         raise ValueError("Acceptance mismatch")
+    if "motion_criteria" in record:
+        motion = record["motion_criteria"]
+        required = set(motion["moving_body_ids"]).union(motion["fixed_body_ids"])
+        found = set()
+        for entity in topo["entities"]:
+            if not isinstance(entity, dict) or not isinstance(entity.get("id"), str):
+                raise ValueError("Invalid topology")
+            key = entity["id"]
+            if entity.get("type") == "solid" and entity.get("assembly") is not True:
+                if key in found:
+                    raise ValueError("Duplicate leaf ID")
+                found.add(key)
+            elif key in required:
+                raise ValueError("Non-leaf reference")
+        if required != found:
+            raise ValueError("Motion groups must cover exactly the leaf solids")
     if "static_criteria" in record:
         static = record["static_criteria"]
         required = set(static["fully_fixed_faces"]).union(*static["load_cases_n"])
@@ -141,7 +180,11 @@ def _read_record(archive: ZipFile) -> dict:
     if not isinstance(record, dict) or type(record.get("version")) is not int:
         raise ValueError("Invalid acceptance record")
     fields = {"version", "targets", "acceptance_id"}
-    if record["version"] == 2:
+    if record["version"] == 3:
+        fields.update(("motion_criteria", "motion_id"))
+        if "static_criteria" in record:
+            fields.add("static_criteria")
+    elif record["version"] == 2:
         fields.add("static_criteria")
     elif record["version"] != 1:
         raise ValueError("Unknown acceptance version")
@@ -149,7 +192,9 @@ def _read_record(archive: ZipFile) -> dict:
         raise ValueError("Invalid acceptance fields")
     _check_inputs({"project_id": "", "targets": record["targets"],
                    "expected_acceptance_id": record["acceptance_id"],
-                   **({"static_criteria": record["static_criteria"]} if record["version"] == 2 else {})})
+                   **{k: record[k] for k in ("static_criteria", "motion_criteria") if k in record}})
+    if "motion_id" in record and record["motion_id"] != _motion_id(record):
+        raise ValueError("Motion mismatch")
     return record
 
 
@@ -172,7 +217,8 @@ def inspect_acceptance(package: Path) -> dict:
     return {"status": "unverified", **record,
             "guidance": "Untrusted requirements, not approval. Review before cad_validate_targets with project_id, "
                         "these ordered targets and acceptance_id as expected_acceptance_id. Stop on mismatch. "
-                        "Evaluate changed requirements separately with explicit new targets." + static_note}
+                        "Evaluate changed requirements separately with explicit new targets." + static_note
+                        + (_MOTION_NOTE if "motion_criteria" in record else "")}
 
 
 def save_acceptance(settings: Any, inp: dict) -> dict:
@@ -185,13 +231,16 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
         record = {"version": 1, "targets": inp["targets"], "acceptance_id": inp["expected_acceptance_id"]}
         if "static_criteria" in inp:
             record.update(version=2, static_criteria=inp["static_criteria"])
+        if "motion_criteria" in inp:
+            record.update(version=3, motion_criteria=inp["motion_criteria"])
+            record["motion_id"] = _motion_id(record)
         payload = json.dumps(record, allow_nan=False).encode()
         if len(payload) > _MAX_BYTES:
             raise ValueError("Oversized checks")
     except (ValueError, TypeError, OverflowError, RecursionError):
         return {"status": "error", "code": "invalid_acceptance",
                 "message": "Use a valid prior ID, unique kind-specific targets and valid optional "
-                           "static_criteria within 64 KiB."}
+                           "static_criteria and motion_criteria within 64 KiB."}
 
     pid = inp["project_id"]
     base = project_dir(settings, pid)
@@ -216,14 +265,15 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
                     except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
                         return {"status": "error", "code": "invalid_previous_acceptance",
                                 "message": "Cannot replace malformed previous checks."}
-                    if "static_criteria" in previous and "static_criteria" not in record:
-                        return {"status": "error", "code": "static_criteria_required",
-                                "message": "Review and explicitly resupply static_criteria to replace checks."}
+                    for key in ("static_criteria", "motion_criteria"):
+                        if key in previous and key not in record:
+                            return {"status": "error", "code": f"{key}_required",
+                                    "message": f"Review and explicitly resupply {key} to replace checks."}
                 try:
                     _check_model(archive, record)
                 except ValueError:
                     return {"status": "error", "code": "acceptance_mismatch",
-                            "message": "Stop and review current geometry, ordered targets and face references."}
+                            "message": "Stop and review current geometry, ordered targets and face/body references."}
                 if not existing:
                     archive.writestr(MEMBER, payload)
             if existing:
@@ -233,8 +283,11 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
             _copy_valid_package(snapshot, destination)
     except (ValueError, OSError):
         return {"status": "error", "code": "save_failed", "message": "Cannot save validated package copy."}
-    warning = _WARNING
-    if "static_criteria" in record:
-        warning += " Unverified requirements only, not approval. acceptance_id covers CAD inputs only."
-    return {"status": "completed", "path": str(destination), "acceptance_id": record["acceptance_id"],
-            "warning": warning}
+    result = {"status": "completed", "path": str(destination), "acceptance_id": record["acceptance_id"],
+              "warning": _WARNING}
+    if "static_criteria" in record or "motion_criteria" in record:
+        result["warning"] += " Unverified requirements only, not approval. acceptance_id covers CAD inputs only."
+    if "motion_id" in record:
+        result["motion_id"] = record["motion_id"]
+        result["warning"] += _MOTION_NOTE
+    return result
