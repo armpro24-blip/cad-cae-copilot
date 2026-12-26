@@ -328,6 +328,50 @@ def _full_cylinder_band(face, axis, other_ends):
     )
 
 
+def _check_through_bore(solids_info, target):
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Vec
+
+    expected = {key: target.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
+    start, end, diameter = expected.values()
+    if target.keys() - {"kind", "id"} - expected.keys():
+        raise ValueError("unsupported through_bore fields")
+    if not isinstance(target["id"], str) or not target["id"].strip():
+        raise ValueError("through_bore id must be a nonempty string")
+    if (not all(isinstance(p, list) and len(p) == 3 for p in (start, end)) or start == end
+            or not all(type(v) in (int, float) and math.isfinite(v) for v in (*start, *end, diameter))
+            or diameter <= 0):
+        raise ValueError("through_bore requires distinct finite XYZ triples and positive diameter_mm")
+    if len(solids_info) != 1:
+        raise ValueError("through_bore requires exactly one solid")
+    solid, box = solids_info[0]["shape"], solids_info[0]["bbox"]
+    if not box or not BRepCheck_Analyzer(solid).IsValid():
+        raise ValueError("through_bore requires a valid bounded solid")
+
+    for face, (axis, ends, radius, bore) in _cylindrical_faces(solid):
+        if not bore or not abs(2 * radius - diameter) <= 1e-6:
+            continue
+        a, b = [list(p.Coord()) for p in ends]
+        if not any(math.dist(x, start) <= 1e-6 and math.dist(y, end) <= 1e-6
+                   for x, y in ((a, b), (b, a))):
+            continue
+        if not _full_cylinder_band(face, axis, ends):
+            continue
+        # A blind pocket also has two complete rims. Sweep the entire disk
+        # beyond both ends of the solid, not just between the requested rims.
+        reach = 2 * math.dist(box[:3], box[3:])
+        origin = ends[0].Translated(gp_Vec(axis.Direction()).Multiplied(-reach))
+        tool = BRepPrimAPI_MakeCylinder(gp_Ax2(origin, axis.Direction()), radius, 2 * reach).Shape()
+        clear = _common_volume(solid, tool) == 0
+        return {"status": "pass" if clear else "fail",
+                "detail": "full inward through bore" if clear else "bore passage obstructed",
+                "measured": {"start_mm": a, "end_mm": b, "diameter_mm": 2 * radius},
+                "expected": expected}
+    return {"status": "fail", "detail": "no full inward cylinder matching both rims and diameter",
+            "measured": None, "expected": expected}
+
+
 def _local_cylinders(shape, point):
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.gp import gp_Vec
@@ -778,6 +822,8 @@ def _check_faces_flush(solid_a, solid_b, tol_dist):
 
 def _run_one(target, solids_info, topo_solids):
     kind = target.get("kind")
+    if kind == "through_bore":
+        return _check_through_bore(solids_info, target)
     part_a = target.get("part_a")
     part_b = target.get("part_b")
     idx_a = _match_solid_index(part_a, solids_info, topo_solids) if part_a is not None else None
@@ -931,7 +977,7 @@ def run_brep_checks(
         step_path: path to the STEP file (e.g. geometry/generated.step).
         targets: list of target specs requiring exact geometry
             (no_interference, coaxial_within, faces_flush_within, clearance_within,
-            radial_fit_within). A radial fit selects a local bore and pin with
+            radial_fit_within, through_bore). A radial fit selects a local bore and pin with
             fit_point_mm (world by default, or a world-axis offset from the solid
             box center for fit_point_frame part_a_center or part_b_center).
             min_clearance_mm and optional max_clearance_mm bound
@@ -966,9 +1012,11 @@ def run_brep_checks(
         }
 
     brep_targets = [
-        dict(t, id=t.get("id") or f"target_{i:03d}")
+        dict(t, id=t["id"] if t.get("kind") == "through_bore" and "id" in t
+             else t.get("id") or f"target_{i:03d}")
         for i, t in enumerate(targets) if isinstance(t, dict) and t.get("kind") in (
             "no_interference", "coaxial_within", "faces_flush_within", "clearance_within", "radial_fit_within",
+            "through_bore",
         )
     ]
     if not brep_targets and assembly_pair_limit is None:

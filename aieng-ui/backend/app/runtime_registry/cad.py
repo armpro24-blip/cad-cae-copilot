@@ -484,7 +484,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_targets"),
         description=(
-            "Read-only geometry checks on builds and STEP imports. For exact checks "
+            "Read-only geometry checks on builds and STEP imports. through_bore checks one solid "
+            "for a straight, full, continuous cylindrical through hole. Supply distinct rim centers "
+            "start_mm and end_mm (finite world XYZ, either order) and positive diameter_mm; "
+            "only id is optional. Nominal CAD comparison only (1e-6 mm). For exact pair checks "
             "(no_interference, coaxial_within, faces_flush_within, clearance_within, radial_fit_within), "
             "supply both part_a and part_b. Get solid IDs from aieng_inspect_package → "
             "topology.entities (type solid). Match by location before use. "

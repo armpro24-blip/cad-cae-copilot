@@ -1,0 +1,79 @@
+"""Exact through-bore checks on exported STEP geometry."""
+import pytest
+
+pytest.importorskip("OCP.STEPControl")
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+from aieng.converters.geometry_targets import validate_geometry_targets
+from app.brep_geometry_checks import run_brep_checks
+
+
+BORE = {"kind": "through_bore", "start_mm": [0, 4, 5], "end_mm": [10, 4, 5], "diameter_mm": 4}
+
+
+def cylinder(length=12, radius=2, x=-1):
+    axis = gp_Ax2(gp_Pnt(x, 4, 5), gp_Dir(1, 0, 0))
+    return BRepPrimAPI_MakeCylinder(axis, radius, length).Shape()
+
+
+def drilled(length=12, width=10):
+    box = BRepPrimAPI_MakeBox(10, width, 10).Shape()
+    return BRepAlgoAPI_Cut(box, cylinder(length)).Shape()
+
+
+def check(tmp_path, shapes, targets):
+    path = tmp_path / "part.step"
+    writer = STEPControl_Writer()
+    for shape in shapes:
+        assert writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(path)) == IFSelect_RetDone
+    result = run_brep_checks(path, targets)
+    assert "error" not in result, result
+    return validate_geometry_targets({}, {}, targets, brep_results=result["results"])["targets"]
+
+
+def test_full_bore_and_nominal_limits(tmp_path):
+    reverse = dict(BORE, id="reverse", start_mm=BORE["end_mm"], end_mm=BORE["start_mm"])
+    targets = [BORE, reverse, dict(BORE, diameter_mm=4.0000005, start_mm=[1e-6, 4, 5]),
+               dict(BORE, diameter_mm=4.000002), dict(BORE, end_mm=[10, 4.000002, 5]),
+               dict(BORE, tolerance_mm=1), dict(BORE, diameter_mm=True), dict(BORE, id=1),
+               dict(BORE, start_mm=[0, float("inf"), 5]), dict(BORE, end_mm=BORE["start_mm"])]
+    results = check(tmp_path, [drilled()], targets)
+    assert [r["status"] for r in results] == ["pass"] * 3 + ["fail"] * 2 + ["unknown"] * 5, results
+    assert results[1]["id"] == "reverse"
+    measured = results[1]["measured"]
+    assert measured["diameter_mm"] == 4
+    assert sorted([measured["start_mm"], measured["end_mm"]]) == [BORE["start_mm"], BORE["end_mm"]]
+    assert results[1]["expected"]["start_mm"] == BORE["end_mm"]
+
+
+@pytest.mark.parametrize("case", ["blind", "narrow_exit", "boss", "partial", "cross_cut", "multiple"])
+def test_not_a_clear_bore(tmp_path, case):
+    target = BORE
+    if case in ("blind", "narrow_exit"):
+        target = dict(BORE, end_mm=[6, 4, 5])
+        shape = drilled(length=7)
+        if case == "narrow_exit":
+            shape = BRepAlgoAPI_Cut(shape, cylinder(radius=1)).Shape()
+    elif case == "boss":
+        shape = cylinder(10, x=0)
+    elif case == "partial":
+        shape = drilled(width=5)
+    elif case == "cross_cut":
+        cut = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 4, 0), gp_Dir(0, 0, 1)), 1, 12)
+        shape = BRepAlgoAPI_Cut(drilled(), cut.Shape()).Shape()
+    else:
+        shape = drilled()
+    shapes = [shape, cylinder(1, x=12)] if case == "multiple" else [shape]
+    result, = check(tmp_path, shapes, [target])
+    assert result["status"] == ("unknown" if case == "multiple" else "fail"), result
+
+
+def test_missing_or_mismatched_evidence():
+    for measured in (None, {}, dict(BORE, diameter_mm=5)):
+        evidence = {"target_000": {"status": "pass", "measured": measured}}
+        assert validate_geometry_targets({}, {}, [BORE], brep_results=evidence)["verdict"] == "unknown"

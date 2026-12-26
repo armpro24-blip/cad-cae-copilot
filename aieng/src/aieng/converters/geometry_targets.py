@@ -22,6 +22,7 @@ BREP_TARGET_KINDS = (
     "faces_flush_within",
     "clearance_within",
     "radial_fit_within",
+    "through_bore",
 )
 
 TARGET_KINDS = (
@@ -113,8 +114,8 @@ def validate_geometry_targets(
         targets: list of target spec dicts.
         brep_results: optional dict mapping target id -> result produced by an
             exact B-Rep kernel subprocess. Required for ``no_interference``,
-            ``coaxial_within``, ``faces_flush_within``, ``clearance_within``
-            and ``radial_fit_within``.
+            ``coaxial_within``, ``faces_flush_within``, ``clearance_within``,
+            ``radial_fit_within`` and ``through_bore``.
     """
     solids = _solids(topology_map)
     by_name = {_solid_key(e): e for e in solids}
@@ -247,7 +248,7 @@ def validate_geometry_targets(
             "'unknown' means the data to judge the target was absent (not guessed). "
             "no_deep_overlap is an opt-in AABB-overlap heuristic. "
             "Exact B-Rep checks (no_interference, coaxial_within, faces_flush_within, "
-            "clearance_within, radial_fit_within) require a CAD-kernel subprocess; without brep_results "
+            "clearance_within, radial_fit_within, through_bore) require a CAD-kernel subprocess; without brep_results "
             "they report 'unknown'. radial_fit_within checks one local pin/bore pair, not whole-solid clearance."
         ),
     }
@@ -281,6 +282,11 @@ def _validate_brep_target(
     measured = br.get("measured")
     expected = br.get("expected") if br.get("expected") is not None else _expected_for_brep_kind(t, kind)
 
+    if kind == "through_bore":
+        expected = _expected_for_brep_kind(t, kind)
+        if status == "pass" and not _valid_bore_measurement(measured, t):
+            return _result(t, idx, "unknown", "Invalid or mismatched through bore evidence", expected=expected)
+
     if kind == "radial_fit_within" and status != "unknown" and not _valid_fit_measurement(measured, t):
         return _result(t, idx, "unknown", "Invalid or incomplete radial fit measurement", expected=expected)
 
@@ -302,6 +308,26 @@ def _validate_brep_target(
             pass
 
     return _result(t, idx, status, detail, measured=measured, expected=expected)
+
+
+def _valid_bore_measurement(measured: Any, target: dict[str, Any]) -> bool:
+    if "id" in target and (not isinstance(target["id"], str) or not target["id"].strip()):
+        return False
+    if target.keys() - {"kind", "id", "start_mm", "end_mm", "diameter_mm"} or not isinstance(measured, dict):
+        return False
+    try:
+        for spec in (target, measured):
+            a, b, d = spec.get("start_mm"), spec.get("end_mm"), spec.get("diameter_mm")
+            if not all(isinstance(p, list) and len(p) == 3 for p in (a, b)) or a == b:
+                return False
+            if not all(type(v) in (int, float) and math.isfinite(v) for v in (*a, *b, d)) or d <= 0:
+                return False
+        return abs(d - target["diameter_mm"]) <= 1e-6 and any(
+            math.dist(x, target["start_mm"]) <= 1e-6 and math.dist(y, target["end_mm"]) <= 1e-6
+            for x, y in ((a, b), (b, a))
+        )
+    except OverflowError:
+        return False
 
 
 def _valid_fit_measurement(measured: Any, target: dict[str, Any]) -> bool:
@@ -330,6 +356,8 @@ def _valid_fit_measurement(measured: Any, target: dict[str, Any]) -> bool:
 
 
 def _expected_for_brep_kind(t: dict[str, Any], kind: str) -> Any:
+    if kind == "through_bore":
+        return {key: t.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
     if kind == "radial_fit_within":
         return {
             "part_a": t.get("part_a"),

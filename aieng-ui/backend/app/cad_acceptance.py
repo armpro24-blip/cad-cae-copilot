@@ -29,6 +29,7 @@ _FIELDS = {
     "part_center": ("part center_mm", "tolerance_mm"),
     "no_floating_parts": ("", ""),
     "no_deep_overlap": ("", "max_overlap_fraction"),
+    "through_bore": ("start_mm end_mm diameter_mm", ""),
     "no_interference": ("part_a part_b", ""),
     "coaxial_within": ("part_a part_b", "tolerance_mm angle_tolerance_deg"),
     "faces_flush_within": ("part_a part_b", "face_a face_b tolerance_mm"),
@@ -55,6 +56,8 @@ def _valid_target(t: dict) -> bool:
                 return False
         elif not math.isfinite(value) or value < 0:
             return False
+    if t["kind"] == "through_bore":
+        return t["start_mm"] != t["end_mm"]
     if t["kind"] == "part_count":
         bounds = [t[k] for k in ("min", "count", "max") if k in t]
         return bool(bounds) and all(type(x) is int for x in bounds) and bounds == sorted(bounds)
