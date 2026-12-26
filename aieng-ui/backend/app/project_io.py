@@ -149,26 +149,50 @@ def write_artifact_to_package(
     Returns:
         Artifact metadata dict with ``path``, ``kind``, ``role``, ``source_path``.
     """
+    return write_artifacts_to_package(
+        package_path, {artifact_path: Path(source_path)}, overwrite=overwrite
+    )[0]
+
+
+def write_artifacts_to_package(
+    package_path: str | Path,
+    sources: dict[str, Path],
+    *,
+    overwrite: bool,
+    skip_identical: bool = False,
+) -> list[dict[str, Any]]:
+    """Atomically write files in one rewrite, returning only changed members.
+
+    With overwrite disabled, skip_identical accepts byte-identical members
+    instead of treating them as conflicts.
+    """
     path = Path(package_path)
-    source = Path(source_path)
     if path.suffix != ".aieng":
         raise ValueError("package path must end with .aieng")
-    if not source.exists():
-        raise FileNotFoundError(f"source file not found: {source}")
+    for source in sources.values():
+        if not source.exists():
+            raise FileNotFoundError(f"source file not found: {source}")
 
     with zipfile.ZipFile(path, mode="r") as package:
         names = set(package.namelist())
         if "manifest.json" not in names:
             raise ValueError("package is missing manifest.json")
-        if not overwrite and artifact_path in names:
-            raise FileExistsError(
-                f"{artifact_path} already exists in package; use overwrite=True to replace"
-            )
+        if not overwrite:
+            sources = sources.copy()
+            for name in names.intersection(sources):
+                if skip_identical and package.read(name) == sources[name].read_bytes():
+                    del sources[name]
+                else:
+                    raise FileExistsError(
+                        f"{name} already exists in package; use overwrite=True to replace"
+                    )
+        if not sources:
+            return []
         manifest = json.loads(package.read("manifest.json"))
         existing_members: list[tuple[zipfile.ZipInfo, bytes]] = []
         seen: set[str] = set()
         for info in package.infolist():
-            if info.filename in seen or info.filename == artifact_path or info.filename == "manifest.json":
+            if info.filename in seen or info.filename in sources or info.filename == "manifest.json":
                 continue
             seen.add(info.filename)
             data = b"" if info.is_dir() else package.read(info.filename)
@@ -184,18 +208,17 @@ def write_artifact_to_package(
             for info, data in existing_members:
                 out_package.writestr(info, data)
             out_package.writestr("manifest.json", manifest_json)
-            out_package.writestr(artifact_path, source.read_bytes())
-        shutil.move(str(temp_path), path)
+            for name, source in sources.items():
+                out_package.writestr(name, source.read_bytes())
+        temp_path.replace(path)
     finally:
         if temp_path.exists():
             temp_path.unlink()
 
-    return {
-        "path": artifact_path,
-        "kind": Path(artifact_path).stem,
-        "role": "artifact",
-        "source_path": str(source),
-    }
+    return [
+        {"path": name, "kind": Path(name).stem, "role": "artifact", "source_path": str(source)}
+        for name, source in sources.items()
+    ]
 
 
 def write_json_artifact_to_package(

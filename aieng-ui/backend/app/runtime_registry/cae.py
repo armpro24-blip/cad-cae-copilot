@@ -3566,35 +3566,59 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     warnings.append(f"Failed to write {artifact_path}: {exc}")
                 return False
 
-            deck_saved = _write_safe(f"{run_prefix}/solver_input.inp", local_inp)
-            _write_safe(f"{run_prefix}/solver_log.txt", log_path)
+            from ..project_io import write_artifacts_to_package
 
+            deck_member = f"{run_prefix}/solver_input.inp"
+            log_member = f"{run_prefix}/solver_log.txt"
             frd_member = f"{run_prefix}/outputs/result.frd"
-            frd_in_package = False
+            dat_member = f"{run_prefix}/outputs/result.dat"
+            run_member = f"{run_prefix}/solver_run.json"
+            run_json_path = work_dir / "solver_run.json"
+            sources = {deck_member: local_inp, log_member: log_path}
             if frd_path:
-                frd_in_package = _write_safe(frd_member, frd_path)
-                if not frd_in_package:
+                sources[frd_member] = frd_path
+            if dat_path:
+                sources[dat_member] = dat_path
+            sources[run_member] = run_json_path
+
+            def _stage_record() -> None:
+                solver_run.pop("artifact_sha256", None)
+                # Only bind this invocation's outputs, never leftovers in the ZIP.
+                if (solved and analysis_type in ("static", "modal") and deck_saved and frd_in_package
+                        and (dat_path is None or dat_in_package)):
+                    hashes = {"solver_input.inp": hashlib.sha256(inp_data).hexdigest()}
+                    for suffix, path in (("frd", frd_path), ("dat", dat_path)):
+                        if path is not None:
+                            with path.open("rb") as stream:
+                                hashes[f"outputs/result.{suffix}"] = hashlib.file_digest(stream, "sha256").hexdigest()
+                    solver_run["artifact_sha256"] = hashes
+
+                run_json_path.write_text(json.dumps(solver_run, indent=2), encoding="utf-8")
+
+            # The staged record is valid only if the entire batch lands.
+            deck_saved = True
+            frd_in_package = frd_path is not None
+            dat_in_package = dat_path is not None
+            try:
+                _stage_record()
+                changed_artifacts.extend(write_artifacts_to_package(
+                    package_path, sources, overwrite=overwrite, skip_identical=True,
+                ))
+                run_saved = True
+            except Exception:
+                # Preserve partial saves, per-member warnings and attribution.
+                deck_saved = _write_safe(deck_member, local_inp)
+                _write_safe(log_member, log_path)
+                frd_in_package = frd_path is not None and _write_safe(frd_member, frd_path)
+                if frd_path and not frd_in_package:
                     warnings.append(
                         f"{frd_member} is NOT this run's result — the extracted "
                         "metrics come from the solver's output file, which was "
                         "not written into the package."
                     )
-            dat_member = f"{run_prefix}/outputs/result.dat"
-            dat_in_package = dat_path is not None and _write_safe(dat_member, dat_path)
-
-            # Only bind this invocation's outputs, never leftovers in the ZIP.
-            if (solved and analysis_type in ("static", "modal") and deck_saved and frd_in_package
-                    and (dat_path is None or dat_in_package)):
-                hashes = {"solver_input.inp": hashlib.sha256(inp_data).hexdigest()}
-                for suffix, path in (("frd", frd_path), ("dat", dat_path)):
-                    if path is not None:
-                        with path.open("rb") as stream:
-                            hashes[f"outputs/result.{suffix}"] = hashlib.file_digest(stream, "sha256").hexdigest()
-                solver_run["artifact_sha256"] = hashes
-
-            run_json_path = work_dir / "solver_run.json"
-            run_json_path.write_text(json.dumps(solver_run, indent=2), encoding="utf-8")
-            run_saved = _write_safe(f"{run_prefix}/solver_run.json", run_json_path)
+                dat_in_package = dat_path is not None and _write_safe(dat_member, dat_path)
+                _stage_record()
+                run_saved = _write_safe(run_member, run_json_path)
 
             # Extract results if requested — route by analysis type: modal/buckling
             # read the .dat (eigenfrequencies / buckling factors), static reads FRD.
