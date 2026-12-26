@@ -211,6 +211,7 @@ def build_agent_context(
         context["agent_brief"] = _agent_brief(context)
         context["agent_brief"]["cad_recovery"] = _cad_recovery(settings, context)
         context["agent_brief"]["cad_acceptance"] = _cad_acceptance(settings, project_id)
+        context["agent_brief"]["package_acceptance"] = _package_acceptance(reader, package_exists)
         return context
     finally:
         if owns_reader and reader is not None:
@@ -720,6 +721,21 @@ def _requires_approval(tool_hint: str) -> bool:
     return tool_hint in {
         "cae.run_solver",
     }
+
+
+def _package_acceptance(reader: PackageReadCache | None, package_exists: bool) -> dict[str, Any]:
+    from .cad_acceptance import MEMBER, inspect_acceptance
+
+    if reader is None and package_exists:
+        return {"scope": "package", "status": "invalid",
+                "guidance": "Unreadable package. Stop and restore a readable copy before checking requirements."}
+    if reader is None or not any(name.rstrip("/").casefold() == MEMBER for name in reader.namelist()):
+        return {"scope": "package", "status": "absent",
+                "guidance": "No portable CAD checks available. Confirm requirements; this is not approval."}
+    checks = inspect_acceptance(reader)
+    if checks["status"] == "invalid":
+        checks["guidance"] = checks.pop("message")
+    return {"scope": "package", **checks}
 
 
 def _cad_acceptance(settings: Settings, project_id: str) -> dict[str, Any]:
