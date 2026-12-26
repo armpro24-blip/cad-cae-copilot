@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from aieng.cae_setup_view import SOLVER_SETTINGS_PATH
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.static_mesh_summary import DEGENERATE_VOL_RATIO as _DEGENERATE_VOL_RATIO
 from aieng.simulation import GEOMETRY_STEP_MEMBERS
@@ -692,27 +693,68 @@ def _auto_mesh_size_mm(package_path: Path) -> tuple[float, str]:
         f"{volume / (_TET_VOLUME_FACTOR * DEFAULT_MESH_SIZE_MM ** 3):,.0f}). Pass mesh_size_mm to override")
 
 
+def _positive_mesh_size_mm(value: Any) -> float:
+    size = float(value)
+    if isinstance(value, bool) or not math.isfinite(size) or size <= 0:
+        raise ValueError("mesh_size_mm must be a positive finite number")
+    return size
+
+
+def _setup_mesh_size_mm(package_path: Path) -> float | None:
+    try:
+        setup = yaml.safe_load(_read_member(package_path, "simulation/setup.yaml") or b"{}")
+        size = (setup.get("mesh") or {}).get("target_size_mm")
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError):
+        return None
+    if size is None:
+        return None
+    try:
+        return _positive_mesh_size_mm(size)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"Invalid setup.yaml mesh.target_size_mm: {exc}") from exc
+
+
+def _results_mesh_size_mm(package_path: Path) -> float | None:
+    try:
+        summary = json.loads(_read_member(package_path, "simulation/results_summary.json") or b"{}")
+        size = summary.get("mesh_size_mm")
+        return _positive_mesh_size_mm(size) if size is not None else None
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return None
+
+
 def _read_mesh_target_size_mm(package_path: Path) -> float | None:
-    """Return the configured mesh target size from setup.yaml or results summary."""
-    setup_raw = _read_member(package_path, "simulation/setup.yaml")
-    if setup_raw:
+    """Resolve the next mesh target, preferring active settings to past results."""
+    size = _setup_mesh_size_mm(package_path)
+    if size is not None:
+        return size
+    raw = _read_member(package_path, SOLVER_SETTINGS_PATH)
+    if raw is not None:
         try:
-            setup = yaml.safe_load(setup_raw)
-            size = (setup.get("mesh") or {}).get("target_size_mm")
-            if size is not None:
-                return float(size)
-        except Exception:
-            pass
-    results_raw = _read_member(package_path, "simulation/results_summary.json")
-    if results_raw:
+            settings = json.loads(raw)
+            if not isinstance(settings, dict):
+                raise ValueError("expected a JSON object")
+            if "mesh_size_mm" in settings:
+                return _positive_mesh_size_mm(settings["mesh_size_mm"])
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(f"Invalid {SOLVER_SETTINGS_PATH}: {exc}") from exc
+    return _results_mesh_size_mm(package_path)
+
+
+def _preview_mesh_size_mm(package_path: Path, mesh: bytes) -> float | None:
+    # Solver settings describe the next mesh, not the deck we are displaying.
+    raw = _read_member(package_path, MESH_METADATA_PATH)
+    if raw:
         try:
-            summary = json.loads(results_raw)
-            size = summary.get("mesh_size_mm")
-            if size is not None:
-                return float(size)
-        except Exception:
+            meta = json.loads(raw)
+            if meta.get("mesh_sha256") == hashlib.sha256(mesh).hexdigest():
+                return _positive_mesh_size_mm(meta["target_size_mm"])
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
             pass
-    return None
+    try:
+        return _results_mesh_size_mm(package_path) or _setup_mesh_size_mm(package_path)
+    except ValueError:
+        return None
 
 
 def get_mesh_preview(package_path: Path) -> dict[str, Any]:
@@ -742,7 +784,7 @@ def get_mesh_preview(package_path: Path) -> dict[str, Any]:
             "node_count": len(nodes),
             "element_count": 0,
             "element_type": None,
-            "target_size_mm": _read_mesh_target_size_mm(package_path),
+            "target_size_mm": _preview_mesh_size_mm(package_path, inp_bytes),
             "nodes": [],
             "edges": [],
             "quality": {"coarse_flag": False},
@@ -752,7 +794,7 @@ def get_mesh_preview(package_path: Path) -> dict[str, Any]:
     element_type = elements[0]["type"]
     node_count = len(nodes)
     element_count = len(elements)
-    target_size_mm = _read_mesh_target_size_mm(package_path)
+    target_size_mm = _preview_mesh_size_mm(package_path, inp_bytes)
 
     # Simple coarse-quality heuristic: fewer than 100 solid elements is treated
     # as a sanity-check warning rather than a rigorous mesh-quality verdict.
@@ -1425,7 +1467,7 @@ def generate_mesh_for_package(
     This produces **only the FE mesh** — it does not build NSETs, bind boundary
     conditions/loads, assemble a solver deck, or run a solver. Those remain the
     job of the setup/deck/solver tools. Mesh size is taken from the ``mesh_size_mm``
-    argument, else the package's configured target size, else a 2.5 mm default.
+    argument, then setup.yaml, solver settings, prior results, or automatic sizing.
 
     Returns a status dict. Degrades honestly: ``tools_unavailable`` when Gmsh is
     not importable, ``no_geometry`` when the package has no STEP, ``mesh_failed``
@@ -1443,16 +1485,19 @@ def generate_mesh_for_package(
             "message": "Gmsh is not importable in this environment; cannot mesh.",
         }
 
-    configured = _read_mesh_target_size_mm(package_path) if mesh_size_mm is None else None
+    try:
+        configured = _read_mesh_target_size_mm(package_path) if mesh_size_mm is None else None
+    except ValueError as exc:
+        return {"status": "error", "code": "bad_input", "message": str(exc)}
     if mesh_size_mm is not None:
         size, size_basis = float(mesh_size_mm), "given"
-    elif configured:
-        size, size_basis = float(configured), "configured in the package's CAE setup"
+    elif configured is not None:
+        size, size_basis = configured, "configured in the package's CAE setup"
     else:
         size, size_basis = _auto_mesh_size_mm(package_path)
-    if size <= 0:
+    if not math.isfinite(size) or size <= 0:
         return {"status": "error", "code": "bad_input",
-                "message": f"mesh_size_mm must be positive, got {size}"}
+                "message": f"mesh_size_mm must be positive and finite, got {size}"}
     order = 2 if int(element_order or DEFAULT_ELEMENT_ORDER) >= 2 else 1
 
     with tempfile.TemporaryDirectory(prefix="aieng_generate_mesh_", ignore_cleanup_errors=True) as tmp_str:
