@@ -2118,6 +2118,47 @@ require(Box(10, 10, SIZE_Z).volume > 0)
     assert limits["SIZE_Z"] == (0.2, 1000)
 
 
+@pytest.mark.parametrize(("name", "arguments", "key"), [
+    ("ARM_ANGLE", "Axis.Z, ARM_ANGLE", "angle_deg"),
+    ("ARM_AZIMUTH_DEG", "Axis.Z, ARM_AZIMUTH_DEG - 90.0", "arm_azimuth_deg"),
+    ("TILT", "axis=Axis.Y, angle=TILT + 15", "angle_deg"),
+])
+def test_param_binding_signed_rotations(name, arguments, key) -> None:
+    from app.cad_generation import _enrich_feature_graph_with_source_params
+
+    source = f"{name} = 60\npart = Box(5, 6, 7).rotate({arguments})\npart.label = 'arm'"
+    graph = {"features": [{"name": "arm", "type": "named_part"}]}
+    params = _enrich_feature_graph_with_source_params(source, graph)["features"][0]["parameters"]
+    assert params[key]["cad_parameter_name"] == name
+    assert params[key]["unit"] == "deg"
+    assert params[key]["min_value"] < -60 < 0 < 60 < params[key]["max_value"]
+
+
+def test_param_binding_rotations_preserve_restrictions() -> None:
+    from app.cad_generation import _enrich_feature_graph_with_source_params
+
+    source = """ARM_ANGLE = 60
+ARM_WIDTH = 20
+ARM_AZIMUTH_DEG = 60
+part = Box(ARM_ANGLE, ARM_WIDTH, 5).rotate(Axis.X, ARM_WIDTH).rotate(Axis.Z, ARM_AZIMUTH_DEG)
+part.label = "arm"
+"""
+    graph = {"features": [{"name": "arm", "type": "named_part", "parameters": {
+        "arm_azimuth_deg_mm": {"cad_parameter_name": "ARM_AZIMUTH_DEG", "min_value": 5, "max_value": 70}
+    }}]}
+    params = _enrich_feature_graph_with_source_params(source, graph)["features"][0]["parameters"]
+    assert params["angle_deg"]["min_value"] == 3
+    assert params["width_mm"]["min_value"] == 1
+    assert len(params) == 3
+    assert params["arm_azimuth_deg_mm"]["min_value"] == 5
+    assert params["arm_azimuth_deg_mm"]["max_value"] == 70
+
+    restricted = {"name": "angle_deg", "cad_parameter_name": "ARM_ANGLE", "min_value": 10}
+    graph = {"features": [{"name": "arm", "type": "named_part", "parameters": [restricted.copy()]}]}
+    source = "ARM_ANGLE = 60\npart = Box(5, 6, 7).rotate(Axis.X, ARM_ANGLE)\npart.label = 'arm'"
+    assert _enrich_feature_graph_with_source_params(source, graph)["features"][0]["parameters"] == [restricted]
+
+
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "1e999"])
 def test_param_binding_rejects_nonfinite_edits(value) -> None:
     from app.cad_generation import _cad_parameter_rhs_source
