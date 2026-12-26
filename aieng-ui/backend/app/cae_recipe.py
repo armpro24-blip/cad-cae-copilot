@@ -126,6 +126,8 @@ _STEP = "geometry/normalized.step"
 _SOURCE = "geometry/source.step"
 _TOPOLOGY = "geometry/topology_map.json"
 _GENERATED = "geometry/generated.step"
+_HANDOFF_CORE = {"manifest.json", _SOURCE, _TOPOLOGY, _HANDOFF}
+_MINIMAL_HANDOFF = _HANDOFF_CORE | {_STEP}
 
 
 def _unique(items: list) -> dict:
@@ -135,13 +137,35 @@ def _unique(items: list) -> dict:
     return data
 
 
+def _handoff_files(source: zipfile.ZipFile) -> set[str]:
+    if len(set(source.namelist())) != len(source.infolist()):
+        raise ValueError("Ambiguous archive")
+    return {m.filename for m in source.infolist() if not m.is_dir()}
+
+
 def _read_handoff(package: Path) -> _Handoff:
     with zipfile.ZipFile(package) as source:
-        expected = {"manifest.json", _STEP, _SOURCE, _TOPOLOGY, _HANDOFF}
-        if {m.filename for m in source.infolist() if not m.is_dir()} != expected:
+        if _handoff_files(source) != _MINIMAL_HANDOFF:
             raise ValueError("Require a minimal multi-load handoff from cae.export_recipe.")
-        with source.open(_HANDOFF) as member:
-            data = member.read(_MAX_INTENT + 1)
+        return _parse_handoff(source)
+
+
+def _embedded_draft(package: Path) -> _PortableDraft | None:
+    """Validate intent for discovery. A minimal export uses the separate preview path."""
+    with zipfile.ZipFile(package) as source:
+        files = _handoff_files(source)
+        if files == _MINIMAL_HANDOFF:
+            _parse_handoff(source)
+            return None
+        if not (_HANDOFF_CORE <= files and files & {_STEP, _GENERATED}
+                and any(name.startswith("simulation/runs/") for name in files)):
+            raise ValueError("Incomplete embedded handoff")
+        return _parse_handoff(source).draft
+
+
+def _parse_handoff(source: zipfile.ZipFile) -> _Handoff:
+    with source.open(_HANDOFF) as member:
+        data = member.read(_MAX_INTENT + 1)
     if len(data) > _MAX_INTENT:
         raise ValueError("Handoff exceeds 32 KiB.")
     try:
