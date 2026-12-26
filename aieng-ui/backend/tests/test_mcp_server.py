@@ -896,6 +896,58 @@ def test_agent_readme_defaults_to_compact_and_full_mode_remains_available(mcp_se
         assert result["registry"]["tool_count"] > 0
 
 
+@pytest.fixture
+def project_call(tmp_path, monkeypatch):
+    import asyncio
+    from app import mcp_server as ms
+
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("AIENG_MCP_REQUIRE_GUIDES", "1")
+    monkeypatch.setattr(ms, "_BACKEND_URL", "")
+    server = _build_mcp_server()
+
+    def call(tool, **args):
+        return json.loads(_tool_text(asyncio.run(server.call_tool(tool, args))))
+
+    return call
+
+
+@pytest.mark.parametrize("quickstart", [False, True])
+def test_create_project_import_hint_does_not_unlock_convert(project_call, quickstart, tmp_path):
+    if quickstart:
+        assert project_call("aieng_agent_readme")["mode"] == "quickstart"
+    project = project_call("aieng_create_project", name="Receiver")
+    assert project["status"] == "empty" and project["name"] == "Receiver"
+    assert project["created_at"] and project["message"]
+    hint = project["import_hint"]
+    assert "If" in hint and "import" in hint and "aieng_convert" in hint
+    assert 'aieng_guide {"topic":"package"}' in hint
+
+    args = {"project_id": project["id"], "sourcePath": str(tmp_path / "missing.step")}
+    blocked = project_call("aieng_convert", **args)
+    assert blocked["code"] == "guide_required" and blocked["required_topic"] == "package"
+    assert project_call("aieng_guide", topic="package")["mode"] == "topic"
+    assert project_call("aieng_convert", **args).get("code") != "guide_required"
+    project_call("aieng_agent_readme")
+    assert "import_hint" not in project_call("aieng_create_project", name="Second")
+
+
+@pytest.mark.parametrize("onboarding", [{"include_package": True}, {"detail": "full"}, None])
+def test_create_project_omits_unneeded_import_hint(project_call, monkeypatch, onboarding):
+    if onboarding is None:
+        monkeypatch.setenv("AIENG_MCP_REQUIRE_GUIDES", "0")
+    else:
+        project_call("aieng_agent_readme", **onboarding)
+    result = project_call("aieng_create_project", name="Receiver")
+    assert result["id"] and "import_hint" not in result
+
+
+def test_create_project_failure_has_no_import_hint(project_call, monkeypatch):
+    error = {"status": "error", "message": "Creation failed"}
+    monkeypatch.setattr(_rt, "invoke_tool", lambda name, args: error)
+    assert project_call("aieng_create_project", name="Receiver") == error
+
+
 def test_invalid_package_quickstart_does_not_unlock_guides(monkeypatch) -> None:
     import asyncio
     from app import mcp_server as ms

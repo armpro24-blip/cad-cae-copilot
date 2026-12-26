@@ -1029,6 +1029,18 @@ def _build_mcp_server(
                         value = {**value, "available_actions": [
                             action for action in actions if action.get("tool_hint") in listed_tools
                         ]}
+                if (
+                    name_ == "aieng.create_project"
+                    and isinstance(value, dict)
+                    and value.get("status") == "empty"
+                    and value.get("id")
+                    and _guide_guard_enabled()
+                    and "package" not in read_guide_topics
+                ):
+                    value = {
+                        **value,
+                        "import_hint": 'If importing a file, call aieng_guide {"topic":"package"} before aieng_convert.',
+                    }
                 # Record only successfully served guides, never attempted reads.
                 if (
                     name_ in {"aieng.guide", "aieng.agent_readme"}
