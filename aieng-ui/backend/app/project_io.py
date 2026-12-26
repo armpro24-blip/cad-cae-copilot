@@ -903,8 +903,17 @@ def _drop_manifest_resource(resources: Any, path: str) -> None:
         _drop_manifest_resource(value, path)
 
 
-def _validate_mapping_replacement(path: str, members: dict[str, bytes]) -> None:
-    """Check the final mapping against the same schema and references as strict import."""
+def _validate_patched_mapping(
+    members: dict[str, bytes], changed_paths: list[str], existing_names: set[str],
+) -> None:
+    """Check references after the whole batch, even when only their targets changed."""
+    path = "simulation/cae_mapping.json"
+    setup_path = "simulation/setup.yaml"
+    supports = "simulation/cae_imports/parsed_boundary_conditions.json"
+    loads = "simulation/cae_imports/parsed_loads.json"
+    if path not in members or {path, setup_path, supports, loads}.isdisjoint(changed_paths):
+        return
+
     from aieng.validate import (
         Level, _cae_target_ids, _schema_validator, _topology_ids_by_type,
         _validate_cae_mapping_semantics,
@@ -914,6 +923,24 @@ def _validate_mapping_replacement(path: str, members: dict[str, bytes]) -> None:
         return json.loads(members[name]) if name in members else None
 
     mapping = document(path)
+    setup = yaml.safe_load(members.get(setup_path, b""))
+    targets = _cae_target_ids(
+        (document(supports), "boundary_conditions"), (document(loads), "loads"),
+        (setup, "boundary_conditions"), (setup, "loads"),
+    )
+    rows = mapping.get("mappings") if isinstance(mapping, dict) else None
+    for index, row in enumerate(rows if isinstance(rows, list) else []):
+        block = row.get("maps_to") if isinstance(row, dict) else None
+        target = block.get("cae_target_id") if isinstance(block, dict) else None
+        if isinstance(target, str) and target not in targets:
+            raise ValueError(
+                f"{path}: CAE mapping at index {index} references unknown cae_target_id {target}. "
+                "Restore the load or support, or update the mapping in the same batch."
+            )
+
+    # Legacy first creates may be minimal. Only overwrites require the full schema.
+    if path not in existing_names or path not in changed_paths:
+        return
     validator = _schema_validator("cae_mapping.schema.json")
     if validator is None:
         raise ValueError(f"{path}: mapping schema validation unavailable")
@@ -921,12 +948,6 @@ def _validate_mapping_replacement(path: str, members: dict[str, bytes]) -> None:
     if error:
         raise ValueError(f"{path} schema error at {error.json_path}: {error.message}")
 
-    setup = yaml.safe_load(members.get("simulation/setup.yaml", b""))
-    targets = _cae_target_ids(
-        (document("simulation/cae_imports/parsed_boundary_conditions.json"), "boundary_conditions"),
-        (document("simulation/cae_imports/parsed_loads.json"), "loads"),
-        (setup, "boundary_conditions"), (setup, "loads"),
-    )
     topology = _topology_ids_by_type(document("geometry/topology_map.json"))
     messages = _validate_cae_mapping_semantics(
         mapping, document("graph/feature_graph.json"), document("objects/interface_graph.json"),
@@ -1024,11 +1045,7 @@ def _apply_patches_to_package(
 
         artifact_diffs.append(diff_meta)
 
-    # Legacy first creates may be minimal. An overwrite (even via create_file)
-    # must leave a valid document, after all operations in this batch.
-    mapping_path = "simulation/cae_mapping.json"
-    if mapping_path in existing_names and mapping_path in changed_paths and mapping_path in members:
-        _validate_mapping_replacement(mapping_path, members)
+    _validate_patched_mapping(members, changed_paths, existing_names)
 
     # Compare final values, not individual operations, and commit status in the same ZIP.
     affected = [path for path, before in original.items()

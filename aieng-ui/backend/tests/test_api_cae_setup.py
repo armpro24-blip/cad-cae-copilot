@@ -604,6 +604,61 @@ def test_setup_static_replaces_old_setup_targets(strict_beam: Path, case: str) -
     }
 
 
+def test_new_mapping_cannot_reference_a_missing_target(tmp_path: Path) -> None:
+    from app.project_io import _apply_patches_to_package
+
+    package = tmp_path / "setup.aieng"
+    _make_setup_package(package)
+    before = package.read_bytes()
+    with pytest.raises(ValueError, match="unknown cae_target_id missing.*same batch"):
+        _apply_patches_to_package(package, [{
+            "path": "simulation/cae_mapping.json", "operation": "create_file",
+            "content": {"mappings": [{"maps_to": {"cae_target_id": "missing"}}]},
+        }])
+    assert package.read_bytes() == before
+
+
+@pytest.mark.parametrize("mapping_first", [False, True])
+def test_setup_patch_checks_final_target_references(strict_beam: Path, mapping_first: bool) -> None:
+    from app import runtime
+    from app.runtime_registry.aieng import _validate_received_package
+
+    package = str(strict_beam)
+    setup = runtime.invoke_tool("cae.setup_static", {
+        "package_path": package, "material": "Al6061-T6", "fix": "@face:face_001",
+        "load": [{"at": f"@face:{face}", "force_n": 50, "direction": "-Z"}
+                 for face in ("face_002", "face_003")],
+    })
+    assert setup["status"] == "ok", setup
+    loads_path = "simulation/cae_imports/parsed_loads.json"
+    mapping_path = "simulation/cae_mapping.json"
+    with zipfile.ZipFile(strict_beam) as archive:
+        loads = json.loads(archive.read(loads_path))["loads"]
+        rows = json.loads(archive.read(mapping_path))["mappings"]
+    assert [load["id"] for load in loads] == ["load_001", "load_002"]
+    shrink = {"path": loads_path, "operation": "merge_object", "value": {"loads": loads[:1]}}
+    before = strict_beam.read_bytes()
+    for patch, missing in [
+        (shrink, "load_002"),
+        ({"path": "simulation/cae_imports/parsed_boundary_conditions.json", "operation": "delete_file"}, "bc_001"),
+    ]:
+        result = runtime.invoke_tool("cae.apply_setup_patch", {"package_path": package, "patch": patch})
+        assert result["status"] == "error", result
+        assert missing in result["message"] and "same batch" in result["message"]
+        assert strict_beam.read_bytes() == before
+
+    keep = [row for row in rows if row["maps_to"]["cae_target_id"] != "load_002"]
+    repair = {"path": mapping_path, "operation": "merge_object", "value": {"mappings": keep}}
+    result = runtime.invoke_tool("cae.apply_setup_patch", {
+        "package_path": package, "patches": [repair, shrink] if mapping_first else [shrink, repair],
+    })
+    assert result["status"] == "ok", result
+    _validate_received_package(strict_beam)
+    with zipfile.ZipFile(strict_beam) as archive:
+        assert json.loads(archive.read(loads_path))["loads"] == loads[:1]
+        assert json.loads(archive.read(mapping_path))["mappings"] == keep
+
+
 def test_mapping_patch_validates_final_document_before_any_write(strict_beam: Path) -> None:
     from app import runtime
     from app.runtime_registry.aieng import _validate_received_package
