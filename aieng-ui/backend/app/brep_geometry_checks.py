@@ -163,7 +163,7 @@ def _match_solid_index(part_ref, solids_info, topo_solids):
         matches = [s for s in topo_solids if name in str(s.get("name") or "").lower()]
     if len(matches) != 1:
         return None
-    # Topology coordinates are rounded to four decimal places. Require
+    # Legacy topology coordinates are rounded to four decimal places. Require
     # uniqueness both ways: stale leaves can claim the same STEP solid.
     box = matches[0].get("bounding_box")
     indices = [i for i, info in enumerate(solids_info) if _same_box(box, info["bbox"])]
@@ -868,10 +868,28 @@ def _run_one(target, solids_info, topo_solids):
             "measured": None, "expected": None}
 
 
+def _step_bounds(solids, topo_solids, parts):
+    # No mesh deflection or shape tolerance padding in dimension checks.
+    info = []
+    for solid in solids:
+        box = OCP["Bnd_Box"]()
+        OCP["BRepBndLib"].AddOptimal_s(solid, box, False, False)
+        bounds = list(box.Get())
+        if not all(map(math.isfinite, bounds)):
+            raise ValueError("nonfinite STEP bounds")
+        info.append({"bbox": bounds})
+    matched = {}
+    for part in parts:
+        index = _match_solid_index(part, info, topo_solids)
+        if index is not None:
+            matched[part] = info[index]["bbox"]
+    return {"parts": matched, "solids": [s["bbox"] for s in info]}
+
+
 def main():
     step_path = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
-        targets, topo_solids, limit, cached, deadline = json.load(f)
+        targets, topo_solids, limit, cached, deadline, parts = json.load(f)
 
     try:
         ocp_solids = _load_solids(step_path)
@@ -883,7 +901,10 @@ def main():
 
     solids_info = [_solid_info(s) for s in ocp_solids]
     if limit is None:
-        print(json.dumps(_run_targets(targets, solids_info, topo_solids)))
+        results = _run_targets(targets, solids_info, topo_solids)
+        if parts is not None:
+            results = {"results": results, "step_bounds": _step_bounds(ocp_solids, topo_solids, parts)}
+        print(json.dumps(results))
         return
 
     report = _run_targets([], solids_info, topo_solids, limit, cached, deadline)
@@ -970,6 +991,7 @@ def run_brep_checks(
     *,
     assembly_pair_limit: int | Literal["auto"] | None = None,
     project_id: str | None = None,
+    measure_bounds: bool = False,
 ) -> dict[str, Any]:
     """Run exact B-Rep checks on a STEP file in an isolated subprocess.
 
@@ -993,6 +1015,7 @@ def run_brep_checks(
             and separate explicit_results from the same isolated STEP load.
         project_id: enable process-local volume reuse for automatic pairs
             within this project. Selection and labels always use current inputs.
+        measure_bounds: return optimal STEP bounds for explicit dimension checks.
 
     Returns:
         Dict mapping target id -> result dict with ``status``, ``detail``,
@@ -1019,7 +1042,7 @@ def run_brep_checks(
             "through_bore",
         )
     ]
-    if not brep_targets and assembly_pair_limit is None:
+    if not brep_targets and assembly_pair_limit is None and not measure_bounds:
         return {"results": {}}
 
     timeout = max(1, min(int(timeout), 600))
@@ -1039,7 +1062,10 @@ def run_brep_checks(
             with _cache_lock:
                 cached = _project_cache(scope).copy()
         deadline = time.monotonic() + timeout
-        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit, cached, deadline]), encoding="utf-8")
+        parts = None
+        if measure_bounds:
+            parts = sorted({str(t["part"]) for t in targets if isinstance(t, dict) and t.get("part")})
+        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit, cached, deadline, parts]), encoding="utf-8")
         cmd = [sys.executable, str(runner_path), str(step_path), str(request)]
         try:
             proc = run_limited(
@@ -1127,4 +1153,4 @@ def run_brep_checks(
                     cache.clear()
                     cache.update(volumes)
             return results
-        return {"results": results}
+        return results if measure_bounds else {"results": results}

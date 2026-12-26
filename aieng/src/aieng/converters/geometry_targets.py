@@ -78,8 +78,43 @@ def _bbox_gap(a: list[float], b: list[float]) -> float:
     return max(max(a[i] - b[i + 3], b[i] - a[i + 3]) for i in range(3))
 
 
-def _r3(v: tuple[float, float, float]) -> list[float]:
-    return [round(v[0], 3), round(v[1], 3), round(v[2], 3)]
+def _tolerance(target: dict[str, Any]) -> float:
+    value = target.get("tolerance_mm")
+    return float(value) if isinstance(value, (int, float)) else 1.0
+
+
+def _needs_step(target: dict[str, Any], bb: list[float] | None) -> bool:
+    tol = _tolerance(target)
+    if tol <= 1e-4:
+        return True
+    center = target["kind"] == "part_center"
+    expected = target.get("center_mm" if center else "size_mm")
+    if bb is None or not isinstance(expected, list) or len(expected) != 3:
+        return False
+    measured = _center(bb) if center else _size(bb)
+    deviation = max(abs(x - float(y)) for x, y in zip(measured, expected))
+    # Each legacy endpoint can move by half a grid step. Averaging keeps
+    # that uncertainty; subtracting doubles it. Never widen the verdict.
+    return abs(deviation - tol) <= (5e-5 if center else 1e-4)
+
+
+def needs_step_bounds(topology_map: dict[str, Any], targets: list[dict[str, Any]]) -> bool:
+    """Request one STEP load for tight or rounding-sensitive dimensions."""
+    solids = _solids(topology_map)
+    boxes = {_solid_key(e): e["bounding_box"] for e in solids}
+    union = _union([e["bounding_box"] for e in solids])
+    for t in targets:
+        if not isinstance(t, dict):
+            continue
+        if t.get("kind") == "overall_size":
+            bb = union
+        elif t.get("kind") in ("part_size", "part_center"):
+            bb = boxes.get(str(t.get("part") or ""))
+        else:
+            continue
+        if _needs_step(t, bb):
+            return True
+    return False
 
 
 def _result(target: dict[str, Any], idx: int, status: str, detail: str,
@@ -105,6 +140,7 @@ def validate_geometry_targets(
     targets: list[dict[str, Any]],
     *,
     brep_results: dict[str, Any] | None = None,
+    step_bounds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate a list of geometry targets against the model.
 
@@ -112,6 +148,7 @@ def validate_geometry_targets(
         topology_map: model topology entities (solids/faces/edges).
         feature_graph: feature graph with named parts and recognized features.
         targets: list of target spec dicts.
+        step_bounds: when provided, require STEP for tight or rounding-sensitive dimensions.
         brep_results: optional dict mapping target id -> result produced by an
             exact B-Rep kernel subprocess. Required for ``no_interference``,
             ``coaxial_within``, ``faces_flush_within``, ``clearance_within``,
@@ -138,7 +175,7 @@ def validate_geometry_targets(
             results.append(_validate_brep_target(t, idx, brep_results, kind))
             continue
 
-        tol = float(t["tolerance_mm"]) if isinstance(t.get("tolerance_mm"), (int, float)) else 1.0
+        tol = _tolerance(t)
         if kind == "named_part_present":
             part = str(t.get("part") or "")
             ok = part in named_parts
@@ -167,36 +204,35 @@ def validate_geometry_targets(
                                     f"{n} solid part(s)", measured=n,
                                     expected={"count": exact, "min": lo, "max": hi}))
 
-        elif kind == "overall_size":
-            exp = t.get("size_mm")
-            if union is None or not (isinstance(exp, list) and len(exp) == 3):
-                results.append(_result(t, idx, "unknown", "no solids or bad size_mm", expected=exp))
-                continue
-            sz = _size(union)
-            dev = [abs(sz[i] - float(exp[i])) for i in range(3)]
-            ok = all(d <= tol for d in dev)
-            results.append(_result(t, idx, "pass" if ok else "fail",
-                                    f"overall size {_r3(sz)} vs {exp} (tol {tol}); max dev {round(max(dev), 3)}mm",
-                                    measured=_r3(sz), expected=exp))
-
-        elif kind in ("part_size", "part_center"):
+        elif kind in ("overall_size", "part_size", "part_center"):
+            overall = kind == "overall_size"
             part = str(t.get("part") or "")
-            e = by_name.get(part)
-            if e is None:
+            if not overall and part not in by_name:
                 results.append(_result(t, idx, "fail", f"part '{part}' not found", expected=part))
                 continue
-            bb = e["bounding_box"]
-            measured = _size(bb) if kind == "part_size" else _center(bb)
-            key = "size_mm" if kind == "part_size" else "center_mm"
+            key = "center_mm" if kind == "part_center" else "size_mm"
             exp = t.get(key)
             if not (isinstance(exp, list) and len(exp) == 3):
                 results.append(_result(t, idx, "unknown", f"bad {key}", expected=exp))
                 continue
+            bb = union if overall else by_name[part]["bounding_box"]
+            if step_bounds is not None and _needs_step(t, bb):
+                # The STEP matcher only sees leaves; never resolve a group to a child.
+                bb = (_union(step_bounds.get("solids", [])) if overall
+                      else step_bounds.get("parts", {}).get(part))
+                if bb is None or (not overall and by_name[part].get("assembly") is True):
+                    results.append(_result(t, idx, "unknown", "no unique current STEP bounds", expected=exp))
+                    continue
+            if bb is None:
+                results.append(_result(t, idx, "unknown", "no solids", expected=exp))
+                continue
+            measured = list(_center(bb) if kind == "part_center" else _size(bb))
+            label = "overall size" if overall else f"{part} {kind}"
             dev = [abs(measured[i] - float(exp[i])) for i in range(3)]
             ok = all(d <= tol for d in dev)
             results.append(_result(t, idx, "pass" if ok else "fail",
-                                    f"{part} {kind} {_r3(measured)} vs {exp} (tol {tol}); max dev {round(max(dev), 3)}mm",
-                                    measured=_r3(measured), expected=exp))
+                                    f"{label} {measured} vs {exp} (tol {tol}); max dev {max(dev)}mm",
+                                    measured=measured, expected=exp))
 
         elif kind == "no_floating_parts":
             if len(solids) < 2:
