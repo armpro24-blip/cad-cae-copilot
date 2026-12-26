@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from aieng.cae_run_comparison import compare_runs, metrics_link_mismatch
 
 from .config import Settings, now_iso
+from .package_inspection import needs_revalidation
 from .project_io import get_project, resolve_project_path
 from .step_load_cases import read_case_screen
 
@@ -595,6 +596,66 @@ def _html_list(items: list[str]) -> str:
     return "<ul>" + "".join(f"<li>{html.escape(str(item))}</li>" for item in items) + "</ul>"
 
 
+def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any]) -> str:
+    # The review packet keeps counts only. Credibility retains the same
+    # comparator's readings, including face evidence absent from Key Results.
+    comparison = credibility.get("design_targets") or {}
+    items = comparison.get("items") or []
+    heading = '<section class="section"><h2>Current target checks</h2>'
+    if analysis.get("claim_tier") in ("stale_geometry", "geometry_link_mismatch") or needs_revalidation(
+        credibility.get("revalidation_status") or {}
+    ):
+        return (
+            heading + '<p class="boundary"><strong>HOLD</strong> · Stale or mismatched geometry evidence. '
+            'Revalidate the current geometry before using saved results.</p></section>'
+        )
+    if not items:
+        return heading + '<p class="muted">No current target comparison available.</p></section>'
+
+    rows = []
+    notes: dict[str, None] = {}
+    for item in items:
+        actual = item.get("actual") or {}
+        expected = item.get("expected") or {}
+        evidence = item.get("evidence") or {}
+        metric = item.get("metric") or item.get("target_type") or item.get("target_id")
+        quantity = item.get("target_label") or str(metric).replace("_", " ")
+        unit = actual.get("unit") or ""
+        value = actual.get("value")
+        reading = "Unavailable" if value is None else f"{value} {unit}".strip()
+        operator = item.get("comparator") or expected.get("comparator") or ""
+        if value is None and not unit:
+            # Withheld readings omit the unit. Do not present a bare dimensioned limit.
+            limit = "See Design Targets"
+        elif "threshold_min" in expected and "threshold_max" in expected:
+            limit = f"{expected['threshold_min']} to {expected['threshold_max']} {unit}"
+        elif expected.get("threshold") is not None:
+            limit = f"{operator} {expected['threshold']} {unit}"
+        else:
+            limit = operator or "—"
+        sources = [item.get("load_case_id"), evidence.get("run_id")]
+        if faces := evidence.get("governing_face_ids"):
+            sources.append("Governing faces: " + ", ".join(faces))
+        status = item.get("status")
+        verdict = {"pass": "PASS", "fail": "FAIL"}.get(status, "HOLD")
+        if verdict == "HOLD" and item.get("reason_code"):
+            sources.append(str(item["reason_code"]).replace("_", " "))
+        source = " · ".join(str(s) for s in sources if s)
+        if note := item.get("notes"):
+            notes[str(note)] = None
+        cells = (quantity, reading, limit.strip(), source or "—")
+        rows.append(
+            f"<tr><td><strong>{verdict}</strong></td>"
+            + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells) + "</tr>"
+        )
+    return (
+        heading + '<div class="table-wrap"><table><thead><tr>'
+        "<th>Verdict</th><th>Quantity</th><th>Actual</th><th>Target</th><th>Evidence</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+        + (_html_list(list(notes)) if notes else "") + "</section>"
+    )
+
+
 def _key_results_html(result_evidence: dict[str, Any]) -> str:
     key_results = result_evidence.get("key_results") if isinstance(result_evidence, dict) else None
     if not isinstance(key_results, dict):
@@ -1007,6 +1068,7 @@ def _html_report(payload: dict[str, Any]) -> str:
     </div>
     {thumbnail_html}
   </header>
+  {_target_checks_html(credibility, analysis)}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
 
   <section class="section boundary">

@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { LiveSyncStatus } from "../../appUtils";
 import { formatFieldValue } from "../viewer/resultFields";
-import type { Verdict } from "../../app/verdicts";
+import { resolveVerdicts, type Verdict } from "../../app/verdicts";
 import type { ProjectSummary } from "../../types";
 
 type StatusStripProps = {
-  verdicts: Verdict[];
-  result: NonNullable<ProjectSummary["cae"]>["result_summary"];
+  summary: ProjectSummary | null;
   loadCase: string | null;
   live: LiveSyncStatus | string;
 };
@@ -21,7 +20,7 @@ const LIVE: Record<string, [string, string]> = {
 };
 
 /** Load case (when there is a choice), headline numbers, and the three separate verdicts. */
-export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripProps) {
+export function StatusStrip({ summary, loadCase, live }: StatusStripProps) {
   const [open, setOpen] = useState<Verdict["key"] | null>(null);
   const rootRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -37,6 +36,11 @@ export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripPro
     };
   }, [open]);
 
+  const message = !summary ? "Loading results…"
+    : summary.summary_mode === "project_fallback" || summary.summary_mode === "error_fallback"
+      ? "Results unavailable" : null;
+  const result = message ? null : summary?.cae?.result_summary;
+  const verdicts = useMemo(() => message ? [] : resolveVerdicts(result), [message, result]);
   const stress = result?.computed_values?.max_von_mises_stress;
   const displacement = result?.computed_values?.max_displacement;
   const [liveLabel, liveTone] = LIVE[live] ?? LIVE.connecting;
@@ -44,6 +48,7 @@ export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripPro
   return (
     <footer className="wb-status" ref={rootRef}>
       <div className="wb-verdicts">
+        {message && <span role="status">{message}</span>}
         {verdicts.map((verdict) => (
           <div key={verdict.key} className="wb-verdict">
             <button
@@ -67,7 +72,7 @@ export function StatusStrip({ verdicts, result, loadCase, live }: StatusStripPro
       <div className="wb-status-facts">
         {stress && <span title="Peak of nodal-averaged stress">Peak stress <b>{formatFieldValue(stress.value, stress.unit)}</b></span>}
         {displacement && <span>Max displacement <b>{formatFieldValue(displacement.value, displacement.unit)}</b></span>}
-        {loadCase && <span className="wb-status-minor">Load case <b data-i18n-skip>{loadCase}</b></span>}
+        {!message && loadCase && <span className="wb-status-minor">Load case <b data-i18n-skip>{loadCase}</b></span>}
         {/* A working connection needs no words. */}
         <span title={liveLabel} role="status" aria-label={liveLabel}>
           <i className={`wb-dot is-${liveTone}`} aria-hidden />{live !== "live" && <> <span>{liveLabel}</span></>}

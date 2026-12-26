@@ -136,6 +136,8 @@ export const zhLabels: Record<string, string> = {
   "Importing\u2026": "正在导入…",
   "Choose a STEP or .aieng file": "选择 STEP 或 .aieng 文件",
   "Did it solve?": "求解完成了吗？",
+  "Loading results…": "正在加载结果…",
+  "Results unavailable": "无法获取结果",
   "Can it be trusted?": "结果可信吗？",
   "Does it pass?": "设计合格吗？",
   "Solved": "已求解",
