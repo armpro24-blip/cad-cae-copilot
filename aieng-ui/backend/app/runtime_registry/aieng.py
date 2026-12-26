@@ -271,11 +271,13 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             if "body_map" in target:
                 _validate_body_map(target["body_map"])
             other = target["project_id"]
-            if not all(isinstance(p, str) and p for p in (pid, other)) or pid == other:
-                raise HTTPException(422, "compare_step_to requires two distinct project IDs")
+            if not all(isinstance(p, str) and p for p in (pid, other)):
+                raise HTTPException(422, "compare_step_to requires both project IDs")
             for key in ("reference_member", "delivered_member"):
                 if key in target and target[key] not in ("source", "generated"):
                     raise HTTPException(422, f"{key} must be source or generated")
+            if pid == other and target.get("delivered_member") in (None, target["reference_member"]):
+                raise HTTPException(422, "Same project requires explicit, distinct reference_member and delivered_member")
         if not pid:
             raise ValueError(
                 "project_id is required for aieng.inspect_package. With import permission, "
@@ -290,7 +292,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise HTTPException(422, "Cannot combine compare_step_pair with face_query or displacement_peak_run")
         if "compare_step_pair" in inp or target:
             package = require_project_package(active_settings, pid)
-            delivery = require_project_package(active_settings, target["project_id"]) if target else None
+            delivery = None
+            if target and target["project_id"] != pid:
+                delivery = require_project_package(active_settings, target["project_id"])
             try:
                 from .step_pair import compare_step_pair, compare_step_to
             except ImportError as exc:
@@ -299,9 +303,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 with TemporaryDirectory() as tmp:
                     snapshot = Path(tmp) / "snapshot.aieng"
                     _copy_valid_package(package, snapshot)
-                    if delivery is not None and target:
-                        candidate = Path(tmp) / "delivery.aieng"
-                        _copy_valid_package(delivery, candidate)
+                    if target:
+                        candidate = snapshot
+                        if delivery is not None:
+                            candidate = Path(tmp) / "delivery.aieng"
+                            _copy_valid_package(delivery, candidate)
                         return compare_step_to(snapshot, pid, target["reference_member"], candidate,
                                                target["project_id"], target.get("body_map"),
                                                delivered_member=target.get("delivered_member", "source"))
@@ -1856,8 +1862,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Look for cad_acceptance: unverified checks only. Review before explicit cad_validate_targets replay. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
-            "Use compare_step_to with the second project_id, primary reference_member and optional "
-            "delivered_member (default source); both accept source or generated. For assemblies supply a complete "
+            "Use compare_step_to with project_id, reference_member and delivered_member (source or generated). "
+            "For the same project_id explicitly select distinct members; across projects delivered_member "
+            "defaults to source. Source does not establish a previous revision. For assemblies supply a complete "
             "body_map using face_query body IDs and sha256 for each STEP. "
             "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
