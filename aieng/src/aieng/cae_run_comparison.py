@@ -344,7 +344,7 @@ def _stage_frd(zf: zipfile.ZipFile, member: str, into: Path) -> Path:
 
 
 def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
-    return extract_computed_metrics(
+    metrics = extract_computed_metrics(
         staged,
         source_files=[run["frd_member"]],
         run_id=run["run_id"],
@@ -357,6 +357,9 @@ def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
             and run["frd_member"] == f"{RUNS_PREFIX}{run['run_id']}/outputs/result.frd"
         ),
     )
+    if "_face_bounds" in metrics and run["geometry_link"]["status"] == "matched":
+        metrics["load_set_displacement_bounds"] = metrics.pop("_face_bounds")
+    return metrics
 
 
 def _mesh_warning(run_id: str, metrics: dict) -> str | None:
@@ -383,14 +386,14 @@ def _static_run_evidence(package: Path, zf: zipfile.ZipFile, run_id: str, solver
     )
     run = {"run_id": run_id, "frd_member": prefix + "outputs/result.frd",
            **_solver_status(solver), **evidence}
-    link = evidence["geometry_link"] = _geometry_link(zf, run)
+    link = run["geometry_link"] = evidence["geometry_link"] = _geometry_link(zf, run)
     if link["status"] == "mismatch":
         raise ValueError(f"{run_id}: geometry link mismatch: {link['reason']}.")
     if run["analysis_type"] == "static":
         metrics = _run_metrics(package, run, staged)
         if warning := _mesh_warning(run_id, metrics):
             evidence["warnings"] = [warning]
-        for key in ("force_balance", "load_set_displacements", "static_model"):
+        for key in ("force_balance", "load_set_displacements", "load_set_displacement_bounds", "static_model"):
             if key in metrics:
                 evidence[key] = metrics[key]
     return evidence
@@ -783,7 +786,7 @@ def compare_runs(
                 sides[role] = _metrics_by_load_case(metrics)
                 if load_case_id and load_case_id not in sides[role]:
                     continue
-                for key in ("load_set_displacements", "modal_model"):
+                for key in ("load_set_displacements", "load_set_displacement_bounds", "modal_model"):
                     if key in metrics:
                         run[key] = metrics[key]
                 if run["analysis_type"] == "static":
@@ -918,4 +921,6 @@ def _side(run: dict[str, Any], *, explicit: bool) -> dict[str, Any]:
         "deck_provenance": run["deck_provenance_member"],
         **({"load_set_displacements": run["load_set_displacements"]}
            if "load_set_displacements" in run else {}),
+        **({"load_set_displacement_bounds": run["load_set_displacement_bounds"]}
+           if "load_set_displacement_bounds" in run else {}),
     }

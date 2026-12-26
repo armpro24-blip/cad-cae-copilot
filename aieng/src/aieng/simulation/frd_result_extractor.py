@@ -982,6 +982,40 @@ def _modal_model(zf: zipfile.ZipFile, run_id: str) -> dict | None:
         return None
 
 
+def _bound_mesh(deck: str, coords: dict, text: str, datasets: list[dict]):
+    """Check records the general parser can skip, truncate or associate by inheritance."""
+    from .archived_forces import _mesh
+
+    lines = text.splitlines()
+    count = len(coords)
+    start, = [i for i, line in enumerate(lines) if line.lstrip().startswith("2C")]
+    if (lines[start].split() not in (["2C", str(count), "0"], ["2C", str(count), "1"])
+            or lines[start + count + 1].strip() != "-3"
+            or any(i <= 0 for i in coords)):
+        raise ValueError("Invalid coordinate records")
+    rows = [(start + 1, sum(_detect_frd_layout(lines)))]
+    for field, prefix in (("DISP", "D"), ("FORC", "F")):
+        data, = [d for d in datasets if d["field_name"] == field]
+        index, = [i for i, line in enumerate(lines)
+                  if line.lstrip().startswith("-4") and line.split()[1].upper() == field]
+        header = lines[index - 1]
+        components = [prefix + str(i) for i in range(1, 4)]
+        n = len(data["components"])
+        fmt = data["step"]["format"]
+        if (index <= start + count or not header.lstrip().startswith("100C")
+                or header[24:36].strip() != str(count) or fmt not in (0, 1)
+                or lines[index].split()[2] != str(n)
+                or data["components"] not in (components, components + ["ALL"])):
+            raise ValueError("Invalid vector field header")
+        rows.append((index + n + 1, 8 if fmt == 0 else 13))
+    for first, offset in rows:
+        if (lines[first + count].strip() != "-3"
+                or any(len(line) < offset + 36 or not line.startswith(" -1")
+                       for line in lines[first:first + count])):
+            raise ValueError("Incomplete vector records")
+    return _mesh(deck, coords, lines)
+
+
 def _verified_set_evidence(
     package: Path, run_id: str, frd_path: Path, text: str, datasets: list[dict],
     analysis_type: str, *, include_balance: bool,
@@ -1012,13 +1046,22 @@ def _verified_set_evidence(
                        or d["step"]["step_number"] != 1 or d["step"]["value"] != 1
                        for d in datasets)):
             return {}
-        nodes, elements, sets = parse_mesh(deck, strict_nsets=True)
         coords = _extract_node_coords_from_frd(frd_path)
+        bound_mesh = None
+        if include_balance and analysis_type == "static":
+            try:
+                bound_mesh = _bound_mesh(deck, coords, text, datasets)
+            except (ValueError, IndexError):
+                # Unsupported topology need not invalidate signed nodal evidence.
+                pass
+        nodes, elements, sets = bound_mesh or parse_mesh(deck, strict_nsets=True)
         values = fields[0]["node_data"]
-        if (nodes.keys() != coords.keys() or nodes.keys() != values.keys()
-                or any(not math.isclose(x, y, rel_tol=6e-6, abs_tol=1e-9)
-                       for i in nodes for x, y in zip(nodes[i], coords[i]))
-                or any(len(v) < 3 or not all(map(math.isfinite, v[:3])) for v in values.values())):
+        if not bound_mesh and (nodes.keys() != coords.keys() or any(
+                not math.isclose(x, y, rel_tol=6e-6, abs_tol=1e-9)
+                for i in nodes for x, y in zip(nodes[i], coords[i]))):
+            return {}
+        if nodes.keys() != values.keys() or any(
+                len(v) < 3 or not all(map(math.isfinite, v[:3])) for v in values.values()):
             return {}
 
         thermal = analysis_type == "thermal_structural"
@@ -1071,6 +1114,19 @@ def _verified_set_evidence(
                 if 0 < grams < math.inf:
                     model["mesh_mass_g"] = grams
             evidence["static_model"] = model
+            forces = balance.get("load_sets_n")
+            # Curved edges preclude a straight-tet volume, not reference-face bounds.
+            if (bound_mesh and balance["status"] == "balanced"
+                    and forces and forces == balance.get("uniform_face_loads_n")
+                    and any(any(force) for force in forces.values())
+                    and all(kind == "C3D10" for _, kind, _ in elements)
+                    and (mesh["status"] == "computed" or mesh.get("reason") == "Non-midpoint C3D10 nodes")):
+                from .scoped_measurements import _load_set_bounds
+
+                try:
+                    evidence["_face_bounds"] = _load_set_bounds(elements, sets, selected, values)
+                except (ValueError, ArithmeticError):
+                    pass  # Never report partial or overflowed bounds.
     return evidence
 
 

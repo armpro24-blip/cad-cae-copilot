@@ -185,7 +185,7 @@ def _face_block(rows, shares: dict[int, float]) -> list[float]:
 
 def _uniform_blocks(deck, names, nodes, elements, sets):
     """Optional consistency check, independent of the nodal partition."""
-    from .deck_generator import _LoadSurfaces
+    from .surface_loads import consistent_weights, facets_within
     from .static_mesh_summary import _check_coverage
 
     cards = [line.strip().upper() for line in deck.splitlines()
@@ -201,19 +201,19 @@ def _uniform_blocks(deck, names, nodes, elements, sets):
             or any(len(set(ids)) != len(ids) or any(n not in nodes for n in ids)
                    for _, _, ids in elements)):
         return {}
-    surfaces = _LoadSurfaces(deck)
+    boundary = free_facets(elements)
     rows = (fields for card, fields in _cards(deck) if card == "*CLOAD")
     seen = set()
     totals = {}
     for name in names:
-        faces = surfaces.facets(name)
+        faces = facets_within(boundary, sets[name])
         covered = {n for face in faces for n in face.corners + face.midsides}
         if (not faces or covered != set(sets[name]) or len(covered) != len(sets[name])
                 or not seen.isdisjoint(faces)
                 or any(not facet_area(face, nodes) > 0 for face in faces)):
             return {}
         seen.update(faces)
-        shares = surfaces.nodal_shares(name)
+        shares = consistent_weights(faces, nodes)
         if not shares:
             return {}
         totals[name] = _face_block(rows, shares)
