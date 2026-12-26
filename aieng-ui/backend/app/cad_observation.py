@@ -37,6 +37,7 @@ from . import package_inspection as _pi
 
 
 from .honesty import CAD_OBSERVATION_CLAIM_BOUNDARY as CLAIM_BOUNDARY
+from .model_identity import model_snapshot
 
 SCHEMA_VERSION = "0.1"
 
@@ -104,14 +105,63 @@ _LIVE_SNAPSHOT_PATH = "geometry/live_snapshot.json"
 _LAST_EDIT_DIFF_PATH = "state/last_edit_diff.json"
 
 
-def _summarize_last_edit_diff(payload: Any) -> dict[str, Any] | None:
+def _label(value: Any) -> str | None:
+    if isinstance(value, str) and 0 < len(value) <= 96 and value.isprintable():
+        return value
+    return None
+
+
+def _measurement(value: Any) -> bool:
+    return type(value) in (float, int) and abs(value) <= 2**53
+
+
+def _recorded_fact(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict) or not _label(item.get("part")):
+        return None
+    kind, count = item.get("kind"), item.get("count")
+    if type(count) is not int or not 0 < count <= 2**53:
+        return None
+    start, end = item.get("before"), item.get("after")
+    unit = item.get("unit")
+    detail = {}
+    if kind in ("part_added", "part_removed"):
+        expected = (0, 1) if kind == "part_added" else (1, 0)
+        if unit is not None or count != 1 or not all(map(_measurement, (start, end))) or (start, end) != expected:
+            return None
+    elif unit != "mm" or start == end:
+        return None
+    elif kind == "position":
+        if count != 1 or not all(isinstance(v, list) and len(v) == 3 and all(map(_measurement, v))
+                                 for v in (start, end)):
+            return None
+    elif kind in ("diameter", "counterbore_depth"):
+        if not all(_measurement(v) and v > 0 for v in (start, end)):
+            return None
+        if kind == "counterbore_depth":
+            diameter = item.get("diameter_mm")
+            if not _measurement(diameter) or diameter <= 0:
+                return None
+            detail["diameter_mm"] = diameter
+            for key in ("added_shoulder", "removed_shoulder"):
+                if item.get(key) is True:
+                    detail[key] = True
+        elif item.get("surface") == "outer":
+            detail["surface"] = "outer"
+    else:
+        return None
+    return {"kind": kind, "part": item["part"], "count": count, "before": start,
+            "after": end, "unit": unit, **detail}
+
+
+def _summarize_last_edit_diff(payload: Any, reader: _pi.PackageReadCache | None = None) -> dict[str, Any] | None:
     """Compact the persisted last-edit diff into an agent-context summary, or None.
 
-    Surfaces the trust verdict of the most recent CAD mutation
+    Include bounded, recorded v1 facts only for the current model, even
+    without verdicts. Legacy records can still surface the trust verdict
     (``regression_diff`` topology drift + ``critique_diff`` manufacturability) so
     a connecting agent sees "the last edit was clean / introduced a collateral
     change / made a new manufacturability finding" in ``aieng.agent_context``
-    without re-running anything. Pure and tolerant of partial payloads.
+    without re-running anything.
 
     ``needs_attention`` is true only for the genuinely-worse verdicts — a
     regression ``collateral_change`` or a critique ``fail`` / ``warn`` — not for
@@ -119,20 +169,45 @@ def _summarize_last_edit_diff(payload: Any) -> dict[str, Any] | None:
     """
     if not isinstance(payload, dict):
         return None
+    recorded = {}
+    if payload.get("format") == "aieng.last_edit_diff.v1":
+        if reader is None:
+            return None
+        try:
+            model, _ = model_snapshot(reader)
+        except (ValueError, KeyError, OSError, zipfile.BadZipFile):
+            return None
+        if (not model["geometry_id"] or model["geometry_id"] != payload.get("to_geometry_id")
+                or not _label(model["revision_id"]) or model["revision_id"] == "0"
+                or model["revision_id"] != payload.get("to_revision_id")):
+            return None
+        source = _label(payload.get("from_revision_id"))
+        raw = payload.get("facts")
+        if (source and source.isascii() and source.isdecimal() and isinstance(raw, list)
+                and payload.get("certainty") == "partial"):
+            facts = [fact for item in raw[:8] if (fact := _recorded_fact(item))]
+            if facts:
+                recorded = {
+                    "from_revision_id": source, "to_revision_id": model["revision_id"],
+                    "certainty": "partial", "facts": facts, "facts_omitted": len(raw) - len(facts),
+                    "provenance": "Recorded in package; not independently verified.",
+                }
     reg = payload.get("regression_diff") if isinstance(payload.get("regression_diff"), dict) else None
     crit = payload.get("critique_diff") if isinstance(payload.get("critique_diff"), dict) else None
-    if reg is None and crit is None:
+    if reg is None and crit is None and not recorded:
         return None
-    reg_verdict = reg.get("verdict") if reg else None
-    crit_verdict = crit.get("verdict") if crit else None
-    collateral = [str(p) for p in (reg.get("collateral_parts") or [])] if reg else []
+    reg_verdict = _label(reg.get("verdict")) if reg else None
+    crit_verdict = _label(crit.get("verdict")) if crit else None
+    parts = reg.get("collateral_parts") if reg else None
+    collateral = [p for p in parts[:8] if _label(p)] if isinstance(parts, list) else []
     try:
         introduced = int(crit.get("introduced_count") or 0) if crit else 0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         introduced = 0
     needs_attention = reg_verdict == "collateral_change" or crit_verdict in ("fail", "warn")
     return {
-        "tool": payload.get("tool"),
+        **recorded,
+        "tool": _label(payload.get("tool")),
         "regression_verdict": reg_verdict,
         "critique_verdict": crit_verdict,
         "collateral_parts": collateral,
@@ -465,7 +540,8 @@ def observe_cad_state(
         feature_graph = _pi.read_package_json(zf, "graph/feature_graph.json")
         topology = _pi.read_package_json(zf, "geometry/topology_map.json")
         last_edit = _summarize_last_edit_diff(
-            _pi.read_package_json(zf, _LAST_EDIT_DIFF_PATH) if _LAST_EDIT_DIFF_PATH in names else None
+            _pi.read_package_json(zf, _LAST_EDIT_DIFF_PATH) if _LAST_EDIT_DIFF_PATH in names else None,
+            zf,
         )
 
         # Evidence level. Order matters: live > exported > metadata > none.
