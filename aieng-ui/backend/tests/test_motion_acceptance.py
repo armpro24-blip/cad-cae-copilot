@@ -8,7 +8,7 @@ import pytest
 
 from aieng.package import create_package
 from app.cad_acceptance import MEMBER, inspect_acceptance, save_acceptance
-from app.cad_generation import _replace_member, _validation_ids, _validation_model
+from app.cad_generation import _replace_member, _validation_ids, _validation_model, validate_targets
 from app.project_io import default_project, save_project
 
 
@@ -19,7 +19,7 @@ MOTION = {
 }
 
 
-def _project(root, *extra):
+def _project(root, *extra, step=False, count=3):
     settings = SimpleNamespace(projects_root=root)
     project = save_project(settings, dict(default_project("hinge"), aieng_file="hinge.aieng"))
     active = root / project["id"] / project["aieng_file"]
@@ -34,8 +34,10 @@ def _project(root, *extra):
         entity["bounding_box"] = [0, 0, 0, 1, 1, 1]
         if entity["type"] == "face":
             entity.update(surface_type="plane", area=1, normal=[0, 0, 1])
-    targets = [{"kind": "part_count", "count": 3}]
+    targets = [{"kind": "part_count", "count": count}]
     with ZipFile(active, "a") as archive:
+        if step:
+            archive.writestr("geometry/generated.step", b"fixture")
         archive.writestr("geometry/topology_map.json", json.dumps({"format_version": "0.1.0", "entities": entities}))
         _, key = _validation_ids(*_validation_model(archive), targets)
     return settings, active, dict(project_id=project["id"], targets=targets, expected_acceptance_id=key)
@@ -55,6 +57,7 @@ def test_motion_integrity(tmp_path):
     checks = inspect_acceptance(active)
     assert checks["status"] == "unverified" and checks["motion_criteria"] == MOTION
     assert checks["motion_id"] == digest and "starting pose only" in checks["guidance"]
+    assert "expected_motion_id" in checks["guidance"]
     for bad in (
         dict(record, motion_criteria=dict(MOTION, travel_deg=90)), dict(record, motion_id="0" * 64),
         dict(record, version=1), dict(record, version=2),
@@ -122,3 +125,67 @@ def test_ambiguous_leaf_id(tmp_path, kind):
     with ZipFile(active, "a") as archive:
         archive.writestr(MEMBER, json.dumps(dict(identity, version=3, targets=args["targets"], motion_id=digest)))
     assert inspect_acceptance(active)["status"] == "invalid"
+
+
+def _replay(tmp_path, **kwargs):
+    settings, active, args = _project(tmp_path, **kwargs)
+    saved = save_acceptance(settings, dict(args, motion_criteria=MOTION))
+    active.write_bytes(Path(saved["path"]).read_bytes())
+    return settings, active, dict(args, expected_motion_id=saved["motion_id"])
+
+
+def test_motion_requires_matching_saved_inputs(tmp_path, monkeypatch):
+    settings, active, args = _replay(tmp_path, step=True)
+    monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks", lambda *a, **kw: pytest.fail("unexpected worker"))
+    for bad in (
+        dict(args, expected_motion_id=None), dict(args, expected_motion_id="0" * 64),
+        dict(args, expected_acceptance_id="0" * 64), dict(args, targets=[{"kind": "part_count", "count": 5}]),
+        *({k: v for k, v in args.items() if k != field} for field in ("targets", "expected_acceptance_id")),
+    ):
+        assert validate_targets(settings, args["project_id"], bad)["status"] == "error"
+    _replace_member(active, "geometry/generated.step", b"edited")
+    assert validate_targets(settings, args["project_id"], args)["status"] == "error"
+    _replace_member(active, "geometry/generated.step", b"fixture")
+    with ZipFile(active) as archive:
+        record = json.loads(archive.read(MEMBER))
+    record["motion_criteria"]["travel_deg"] = 90
+    _replace_member(active, MEMBER, json.dumps(record).encode())
+    assert validate_targets(settings, args["project_id"], args)["status"] == "error"
+
+
+def test_motion_opt_in_and_verdict(tmp_path, monkeypatch):
+    settings, _, args = _replay(tmp_path, step=True, count=4)
+    pid = args["project_id"]
+    calls = []
+    response = {}
+
+    def worker(path, targets, **kwargs):
+        calls.append((path.read_bytes(), targets, kwargs["motion_criteria"]))
+        return response
+
+    monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks", worker)
+    default = validate_targets(settings, pid, {k: v for k, v in args.items() if k != "expected_motion_id"})
+    assert not calls and default["verdict"] == "pass" and "travel_clearance" not in default
+    for verdict in ("fail", "unknown", "pass"):
+        result = dict(verdict=verdict, evaluations=2, detail="checked")
+        if verdict == "fail":
+            result.update(moving_body_id="arm", clearance_body_id="base", angle_deg=-15, distance_mm=0)
+        response["travel_clearance"] = result
+        report = validate_targets(settings, pid, args)
+        assert calls.pop() == (b"fixture", args["targets"], MOTION)
+        assert report["verdict"] == verdict
+        assert report["targets"] == default["targets"] and report["summary"] == default["summary"]
+        assert "Starting pose" in report["summary_scope"]
+        travel = report["travel_clearance"]
+        assert travel.items() >= result.items() and travel["motion_id"] == args["expected_motion_id"]
+        assert "moving vs clearance bodies only" in travel["scope"]
+    for response in (dict(response, error="timeout"), {}, None, {"travel_clearance": {"verdict": "pass"}}):
+        report = validate_targets(settings, pid, args)
+        assert report["verdict"] == report["travel_clearance"]["verdict"] == "unknown"
+
+
+def test_motion_without_step(tmp_path):
+    settings, _, args = _replay(tmp_path, count=4)
+    report = validate_targets(settings, args["project_id"], args)
+    assert report["verdict"] == report["travel_clearance"]["verdict"] == "unknown"
+    assert "STEP" in report["travel_clearance"]["detail"]

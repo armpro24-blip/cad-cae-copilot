@@ -163,9 +163,12 @@ def _match_solid_index(part_ref, solids_info, topo_solids):
         matches = [s for s in topo_solids if name in str(s.get("name") or "").lower()]
     if len(matches) != 1:
         return None
+    return _match_box_index(matches[0].get("bounding_box"), solids_info, topo_solids)
+
+
+def _match_box_index(box, solids_info, topo_solids):
     # Legacy topology coordinates are rounded to four decimal places. Require
     # uniqueness both ways: stale leaves can claim the same STEP solid.
-    box = matches[0].get("bounding_box")
     indices = [i for i, info in enumerate(solids_info) if _same_box(box, info["bbox"])]
     if len(indices) != 1:
         return None
@@ -573,17 +576,122 @@ def _check_clearance(a, b, lo, hi):
             return {"status": "fail", "detail": "clearance invalid: " + check["detail"],
                     "measured": 0.0, "expected": expected}
 
-    dist_tool = OCP["BRepExtrema_DistShapeShape"](a["shape"], b["shape"])
-    if not dist_tool.IsDone() or dist_tool.NbSolution() < 1:
-        raise RuntimeError("clearance distance calculation failed")
-    val = dist_tool.Value()
-    if not math.isfinite(val) or val < 0:
-        raise RuntimeError("invalid clearance distance")
+    val = _distance(a["shape"], b["shape"])
     within = ((lo is None or val >= float(lo) - 1e-9)
               and (hi is None or val <= float(hi) + 1e-9))
     detail = f"clearance {val:.4f}mm {'within' if within else 'outside'} [{lo}, {hi}]mm"
     return {"status": "pass" if within else "fail", "detail": detail,
             "measured": round(val, 4), "expected": expected}
+
+
+def _distance(a, b):
+    dist_tool = OCP["BRepExtrema_DistShapeShape"](a, b)
+    if not dist_tool.IsDone() or dist_tool.NbSolution() < 1:
+        raise RuntimeError("clearance distance calculation failed")
+    val = dist_tool.Value()
+    if not math.isfinite(val) or val < 0:
+        raise RuntimeError("invalid clearance distance")
+    return val
+
+
+def _motion_bodies(criteria, solids_info, leaves):
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE
+
+    moving = set(criteria["moving_body_ids"])
+    fixed = set(criteria["fixed_body_ids"])
+    clearance = set(criteria["clearance_body_ids"])
+    if (not moving or not clearance or moving & fixed or not clearance <= fixed
+            or len(leaves) != len(solids_info) or len(moving | fixed) != len(leaves)):
+        raise ValueError("Invalid motion groups or STEP solid count")
+    bodies = {}
+    for leaf in leaves:
+        key = leaf["id"]
+        index = _match_box_index(leaf.get("bounding_box"), solids_info, leaves)
+        if index is None or key in bodies or key not in moving | fixed:
+            raise ValueError("Missing or ambiguous STEP body mapping")
+        info = solids_info[index]
+        shape = info["shape"]
+        if not BRepCheck_Analyzer(shape).IsValid() or not _volume_of(shape) > 0:
+            raise ValueError("Invalid STEP solid")
+        tolerance = max(OCP["BRep_Tool"].MaxTolerance_s(shape, kind)
+                        for kind in (TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE))
+        if not math.isfinite(tolerance):
+            raise ValueError("Invalid STEP tolerance")
+        bodies[key] = (shape, info["bbox"], tolerance)
+    return bodies
+
+
+def _travel_clearance(criteria, solids_info, leaves, deadline):
+    evaluations = 0
+    budget = 512
+    try:
+        from collections import deque
+        from itertools import product
+        from OCP.gp import gp_Ax1, gp_Dir, gp_Lin, gp_Pnt, gp_Trsf
+        from OCP.TopLoc import TopLoc_Location
+
+        gap = criteria["min_clearance_mm"]
+        travel = criteria["travel_deg"]
+        origin = criteria["axis_origin_mm"]
+        direction = criteria["axis_direction"]
+        norm = math.hypot(*direction)
+        if (not all(map(math.isfinite, (gap, travel, norm, *origin)))
+                or gap <= 0 or not 0 < abs(travel) <= 360 or norm == 0):
+            raise ValueError("Requires positive clearance and a finite nonzero rotation")
+        axis = gp_Ax1(gp_Pnt(*origin), gp_Dir(*(x / norm for x in direction)))
+        line = gp_Lin(axis)
+        if 3 * len(criteria["moving_body_ids"]) * len(criteria["clearance_body_ids"]) > budget:
+            raise ValueError("Travel pair count exceeds evaluation budget")
+        pairs = list(product(criteria["moving_body_ids"], criteria["clearance_body_ids"]))
+        bodies = _motion_bodies(criteria, solids_info, leaves)
+        # Distance to a line is convex: a conservative STEP box bounds the
+        # rotation radius by the largest of its eight corner distances.
+        radii = {}
+        for key in criteria["moving_body_ids"]:
+            box = bodies[key][1]
+            corners = product(*zip(box[:3], box[3:]))
+            radii[key] = max(line.Distance(gp_Pnt(*point)) for point in corners)
+            if not math.isfinite(radii[key]):
+                raise ValueError("Invalid rotation radius")
+
+        pending = deque((a, b, angle, angle) for a, b in pairs for angle in (0, travel))
+        pending.extend((a, b, 0, travel) for a, b in pairs)
+        uncertain = False
+        while pending:
+            if evaluations >= budget or time.monotonic() >= deadline - 0.5:
+                raise ValueError("Travel clearance budget exhausted")
+            a, b, start, end = pending.popleft()
+            angle = (start + end) / 2
+            moving, box, tol = bodies[a]
+            fixed, other_box, other_tol = bodies[b]
+            transform = gp_Trsf()
+            transform.SetRotation(axis, math.radians(angle))
+            distance = _distance(moving.Moved(TopLoc_Location(transform)), fixed)
+            evaluations += 1
+            # Include both STEP tolerances, a kernel confusion margin and
+            # coordinate-scale roundoff on either side of the threshold.
+            scale = max(map(abs, (*origin, *box, *other_box)))
+            margin = tol + other_tol + 1e-6 + 128 * math.ulp(scale)
+            if distance + margin < gap:
+                return {"verdict": "fail", "detail": "Measured distance below required travel clearance",
+                        "evaluations": evaluations, "moving_body_id": a, "clearance_body_id": b,
+                        "angle_deg": angle, "distance_mm": distance}
+            if distance <= gap + margin:
+                uncertain = True
+                continue
+            # The gap can shrink by at most the furthest point's arc length
+            # from the midpoint to either end. Only prune certified intervals.
+            displacement = radii[a] * math.radians(abs(end - start) / 2)
+            if distance - displacement <= gap + margin:
+                pending.extend(((a, b, start, angle), (a, b, angle, end)))
+        if uncertain:
+            raise ValueError("Travel clearance within measurement tolerance")
+        return {"verdict": "pass", "detail": "Required clearance bounded throughout travel",
+                "evaluations": evaluations}
+    except Exception as exc:
+        return {"verdict": "unknown", "detail": f"Travel clearance unresolved: {exc}",
+                "evaluations": evaluations}
 
 
 def _radial_clearance(cyl_a, cyl_b):
@@ -889,7 +997,7 @@ def _step_bounds(solids, topo_solids, parts):
 def main():
     step_path = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
-        targets, topo_solids, limit, cached, deadline, parts = json.load(f)
+        targets, topo_solids, limit, cached, deadline, parts, motion = json.load(f)
 
     try:
         ocp_solids = _load_solids(step_path)
@@ -902,14 +1010,15 @@ def main():
     solids_info = [_solid_info(s) for s in ocp_solids]
     if limit is None:
         results = _run_targets(targets, solids_info, topo_solids)
+        report = {"results": results} if parts is not None or motion is not None else results
         if parts is not None:
-            results = {"results": results, "step_bounds": _step_bounds(ocp_solids, topo_solids, parts)}
-        print(json.dumps(results))
-        return
-
-    report = _run_targets([], solids_info, topo_solids, limit, cached, deadline)
-    # Brief IDs may coincide with generated IDs. Keep evidence and budgets separate.
-    report["explicit_results"] = _run_targets(targets, solids_info, topo_solids)
+            report["step_bounds"] = _step_bounds(ocp_solids, topo_solids, parts)
+    else:
+        report = _run_targets([], solids_info, topo_solids, limit, cached, deadline)
+        # Brief IDs may coincide with generated IDs. Keep evidence and budgets separate.
+        report["explicit_results"] = _run_targets(targets, solids_info, topo_solids)
+    if motion is not None:
+        report["travel_clearance"] = _travel_clearance(motion, solids_info, topo_solids, deadline)
     print(json.dumps(report))
 
 
@@ -992,6 +1101,7 @@ def run_brep_checks(
     assembly_pair_limit: int | Literal["auto"] | None = None,
     project_id: str | None = None,
     measure_bounds: bool = False,
+    motion_criteria: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run exact B-Rep checks on a STEP file in an isolated subprocess.
 
@@ -1016,6 +1126,8 @@ def run_brep_checks(
         project_id: enable process-local volume reuse for automatic pairs
             within this project. Selection and labels always use current inputs.
         measure_bounds: return optimal STEP bounds for explicit dimension checks.
+        motion_criteria: validated saved rotation criteria. Return travel_clearance
+            for moving vs clearance bodies only, independent of static checks.
 
     Returns:
         Dict mapping target id -> result dict with ``status``, ``detail``,
@@ -1023,8 +1135,12 @@ def run_brep_checks(
         key is included and every target is marked ``unknown``.
     """
     step_path = Path(step_path)
+    unavailable = {} if motion_criteria is None else {"travel_clearance": {
+        "verdict": "unknown", "detail": "B-Rep runner unavailable; see error", "evaluations": 0,
+    }}
     if not step_path.exists():
         return {
+            **unavailable,
             "error": f"STEP file not found: {step_path}",
             "results": {str(t.get("id") or f"target_{i:03d}"): {
                 "status": "unknown",
@@ -1042,7 +1158,7 @@ def run_brep_checks(
             "through_bore",
         )
     ]
-    if not brep_targets and assembly_pair_limit is None and not measure_bounds:
+    if not brep_targets and assembly_pair_limit is None and not measure_bounds and motion_criteria is None:
         return {"results": {}}
 
     timeout = max(1, min(int(timeout), 600))
@@ -1065,7 +1181,8 @@ def run_brep_checks(
         parts = None
         if measure_bounds:
             parts = sorted({str(t["part"]) for t in targets if isinstance(t, dict) and t.get("part")})
-        request.write_text(json.dumps([brep_targets, leaves, assembly_pair_limit, cached, deadline, parts]), encoding="utf-8")
+        payload = [brep_targets, leaves, assembly_pair_limit, cached, deadline, parts, motion_criteria]
+        request.write_text(json.dumps(payload), encoding="utf-8")
         cmd = [sys.executable, str(runner_path), str(step_path), str(request)]
         try:
             proc = run_limited(
@@ -1082,6 +1199,7 @@ def run_brep_checks(
             )
         except MemoryCapExceeded as exc:
             return {
+                **unavailable,
                 "error": str(exc),
                 "results": {str(t.get("id") or f"target_{i:03d}"): {
                     "status": "unknown", "detail": str(exc),
@@ -1090,6 +1208,7 @@ def run_brep_checks(
             }
         except subprocess.TimeoutExpired:
             return {
+                **unavailable,
                 "error": f"B-Rep checks timed out after {timeout}s",
                 "results": {str(t.get("id") or f"target_{i:03d}"): {
                     "status": "unknown",
@@ -1100,6 +1219,7 @@ def run_brep_checks(
             }
         except Exception as exc:
             return {
+                **unavailable,
                 "error": f"failed to launch B-Rep checker: {exc}",
                 "results": {str(t.get("id") or f"target_{i:03d}"): {
                     "status": "unknown",
@@ -1112,6 +1232,7 @@ def run_brep_checks(
         if proc.returncode != 0:
             err = (proc.stderr or "")[-2000:]
             return {
+                **unavailable,
                 "error": f"B-Rep checker failed (exit {proc.returncode}): {err}",
                 "results": {str(t.get("id") or f"target_{i:03d}"): {
                     "status": "unknown",
@@ -1125,6 +1246,7 @@ def run_brep_checks(
             results = json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
             return {
+                **unavailable,
                 "error": f"B-Rep checker returned invalid JSON: {exc}; stdout={proc.stdout[:500]}",
                 "results": {str(t.get("id") or f"target_{i:03d}"): {
                     "status": "unknown",
@@ -1136,6 +1258,7 @@ def run_brep_checks(
 
         if "error" in results:
             return {
+                **unavailable,
                 "error": results["error"],
                 "results": {str(t.get("id") or f"target_{i:03d}"): {
                     "status": "unknown",
@@ -1153,4 +1276,4 @@ def run_brep_checks(
                     cache.clear()
                     cache.update(volumes)
             return results
-        return results if measure_bounds else {"results": results}
+        return results if measure_bounds or motion_criteria is not None else {"results": results}

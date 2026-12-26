@@ -1662,6 +1662,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "expected_motion_id": {
+                "type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64,
+                "description": "Reviewed saved motion_id. Requires explicit ordered saved targets and "
+                               "expected_acceptance_id. Adds continuous moving-to-clearance checks only.",
+            },
             "expected_acceptance_id": {
                 "type": "string",
                 "description": "Prior acceptance_id (64 lowercase SHA-256 hex digits). Must match exactly; use the same ordered targets.",

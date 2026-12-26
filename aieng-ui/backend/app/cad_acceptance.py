@@ -21,7 +21,9 @@ MEMBER = "validation/cad_acceptance.json"
 _MAX_BYTES = 64 * 1024
 _WARNING = "Copy includes existing package contents, including any source and metadata. Review before sharing."
 _MOTION_NOTE = (
-    " motion_id checks integrity only, not approval. Target replay covers the starting pose only, not motion."
+    " motion_id checks integrity only, not approval. Default replay covers the starting pose only."
+    " After review, add expected_motion_id=motion_id to cad_validate_targets with explicit saved targets"
+    " and expected_acceptance_id for moving-to-clearance pairs only, not general interference."
     " Require one continuous rigid rotation of all moving bodies from the stored pose (0) to signed"
     " travel_deg about axis_origin_mm and axis_direction (global XYZ, right-hand rule). Throughout,"
     " require no positive-volume interference and at least min_clearance_mm between every moving body"
@@ -131,7 +133,7 @@ def _unique_object(pairs: list) -> dict:
     return obj
 
 
-def _check_model(archive: ZipFile | PackageReadCache, record: dict) -> None:
+def _check_model(archive: ZipFile | PackageReadCache, record: dict) -> tuple[dict, dict, bytes | None]:
     from .cad_generation import _validation_ids, _validation_model
 
     topo, graph, step = _validation_model(archive)
@@ -170,6 +172,7 @@ def _check_model(archive: ZipFile | PackageReadCache, record: dict) -> None:
                 found.add(key)
         if required != found:
             raise ValueError("Missing face")
+    return topo, graph, step
 
 
 def _read_record(archive: ZipFile) -> dict:

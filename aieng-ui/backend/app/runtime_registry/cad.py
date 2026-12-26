@@ -507,7 +507,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "current STEP bytes or absence, and ordered targets. It identifies inputs even "
             "on failure, not approval. It excludes prose, CAE and unlisted requirements. "
             "For handoff, pass the prior acceptance_id as expected_acceptance_id with the "
-            "same ordered targets (explicit or stored). On mismatch, stop and review; "
+            "same ordered targets (explicit or from the CAD brief). Default: starting pose only. "
+            "After reviewing saved motion_criteria, pass motion_id as expected_motion_id with "
+            "explicit saved targets and expected_acceptance_id to add travel_clearance over the "
+            "continuous rotation for moving vs clearance bodies only, not general interference "
+            "or motion approval. On mismatch, stop and review; "
             "never retry without the ID or substitute a new one."
         ),
     )
