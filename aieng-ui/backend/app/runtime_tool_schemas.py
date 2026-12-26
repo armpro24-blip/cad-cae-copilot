@@ -1961,6 +1961,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "featureId", "parameterName", "newValue"],
         "properties": {
             "project_id": {"type": "string"},
+            "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
             "featureId": {
                 "type": "string",
                 "description": "Feature ID (matches @feature: pointers, e.g. 'feat_hole_pattern_001').",

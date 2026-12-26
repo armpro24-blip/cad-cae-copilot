@@ -6,6 +6,7 @@ Extracted from runtime_tool_registry.py to keep domain logic focused.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from .. import operation_receipt as _receipt
@@ -794,10 +795,17 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cad_edit_parameter(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import cad_generation as _cg
-        if "edits" in inp or "expected_revision_id" in inp:
+        if "edits" in inp:
             return {"status": "error", "code": "invalid_request",
                     "message": "Use cad.edit_parameters for a separately approved edit group."}
+        expected = inp.get("expected_revision_id")
+        if "expected_revision_id" in inp and (
+            not isinstance(expected, str) or not re.fullmatch(r"0|[1-9][0-9]*", expected)
+        ):
+            return {"status": "error", "code": "invalid_request",
+                    "message": "Pass expected_revision_id as the decimal string returned by cad.get_source."}
         result = _cg.edit_build123d_parameter(
+            expected_revision_id=expected,
             settings=active_settings,
             project_id=str(inp.get("project_id") or ""),
             feature_id=str(inp.get("featureId") or ""),
@@ -822,6 +830,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Apply an approved parametric edit to a CAD model feature. "
             "The encompassing modeling plan must already be explicitly approved. "
+            "Pass cad.get_source's revision_id as expected_revision_id to guard against stale edits. "
+            "On stale_revision, reread cad.get_source and reconsider the edit. "
             "Records a pre-edit package snapshot (restore point), performs a fast deterministic "
             "text replacement in geometry/source.py (no LLM round-trip), re-executes build123d, "
             "and marks downstream CAE evidence stale. The feature graph must carry editable "
