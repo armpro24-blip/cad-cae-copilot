@@ -28,6 +28,7 @@ criterion, not evidence that the part meets it.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,6 +42,11 @@ __all__ = [
 
 LOAD_CASES_FILENAME = "cae_load_cases.json"
 FORMAT_VERSION = "0.1"
+_NODAL_LIMIT = "loaded_face_nodal_displacement"
+NODAL_METRICS = {
+    component: f"each_loaded_face_max_abs_global_nodal_{component.lower()}"
+    for component in ("Ux", "Uy", "Uz")
+}
 
 # acceptance key -> (design-target metric, operator, unit)
 _ACCEPTANCE_METRICS: dict[str, tuple[str, str, str | None]] = {
@@ -83,15 +89,26 @@ def normalize_load_case(payload: dict[str, Any]) -> dict[str, Any]:
         if parse_load(spec)["kind"] != "gravity" and spec.get("at") in (None, "", []):
             raise ValueError("state where the load acts (`load.at`)")
 
-    acceptance_in = payload.get("acceptance") or {}
+    acceptance_in = payload.get("acceptance", {})
     if not isinstance(acceptance_in, dict):
         raise ValueError("`acceptance` must be an object of criteria, e.g. {min_safety_factor: 2}")
-    acceptance: dict[str, float] = {}
+    acceptance: dict[str, Any] = {}
     for key, value in acceptance_in.items():
+        if key == _NODAL_LIMIT:
+            if not any("at" in spec for spec in loads):
+                raise ValueError(f"acceptance.{key} requires at least one face load (load.at)")
+            if (not isinstance(value, dict) or set(value) != {"component", "max_abs_mm"}
+                    or not isinstance(value["component"], str) or value["component"] not in NODAL_METRICS):
+                raise ValueError(f"acceptance.{key} requires component (Ux, Uy or Uz) and max_abs_mm")
+            limit = value["max_abs_mm"]
+            if type(limit) not in (int, float) or not 0 < limit < math.inf:
+                raise ValueError(f"acceptance.{key}.max_abs_mm must be a finite positive number")
+            acceptance[key] = value.copy()
+            continue
         if key not in _ACCEPTANCE_METRICS:
             raise ValueError(
                 f"unknown acceptance criterion {key!r}. Supported: "
-                + ", ".join(sorted(_ACCEPTANCE_METRICS))
+                + ", ".join(sorted([*_ACCEPTANCE_METRICS, _NODAL_LIMIT]))
             )
         try:
             acceptance[key] = float(value)
@@ -115,14 +132,17 @@ def normalize_load_case(payload: dict[str, Any]) -> dict[str, Any]:
     return case
 
 
+def target_source(name: str) -> str:
+    """Identify targets owned by this exact case, not cases sharing its prefix."""
+    return f"load case {name!r} (cae.author_load_case)"
+
+
 def acceptance_to_design_targets(
     case: dict[str, Any], existing: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
     """Fold a load case's acceptance criteria into a `task/design_targets.yaml` doc.
 
-    Returns ``None`` when the case declares no criteria — an unconstrained load
-    case is legitimate (you may just want the number), and inventing a target
-    would fabricate a requirement nobody wrote.
+    Returns ``None`` when there are no criteria to write.
 
     Targets from the same load case are replaced on re-authoring; targets from
     other load cases and hand-written ones are preserved.
@@ -130,36 +150,52 @@ def acceptance_to_design_targets(
     acceptance = case.get("acceptance") or {}
     if not acceptance:
         return None
+    name = case["name"]
+    source = target_source(name)
+    if existing is not None and not isinstance(existing, dict):
+        raise ValueError("Expected a design targets document")
+    doc = dict(existing or {})
+    targets = doc.get("targets", [])
+    if not isinstance(targets, list) or not all(isinstance(t, dict) for t in targets):
+        raise ValueError("Expected a list of design targets")
+    kept = [t for t in targets if t.get("source") != source]
 
-    doc: dict[str, Any] = dict(existing or {})
     doc["format_version"] = doc.get("format_version") or "0.1.1"
     doc["claim_policy"] = {
+        **doc.get("claim_policy", {}),
         "targets_are_acceptance_criteria": True,
         "compliance_requires_evidence": True,
         "physical_correctness_not_claimed": True,
     }
 
-    name = case["name"]
-    prefix = f"{name}__"
-    kept = [
-        t for t in (doc.get("targets") or [])
-        if isinstance(t, dict) and not str(t.get("id", "")).startswith(prefix)
-    ]
-
     for key, value in sorted(acceptance.items()):
-        metric, operator, unit = _ACCEPTANCE_METRICS[key]
+        if key == _NODAL_LIMIT:
+            component = value["component"]
+            metric = NODAL_METRICS[component]
+            operator, unit, value = "<=", "mm", value["max_abs_mm"]
+        else:
+            metric, operator, unit = _ACCEPTANCE_METRICS[key]
+        target_id = f"{name}__{metric}"
+        if any((t.get("target_id") or t.get("id")) == target_id for t in kept):
+            raise ValueError(f"Design target {target_id!r} already belongs to another source")
         target: dict[str, Any] = {
-            "id": f"{prefix}{metric}",
+            "id": target_id,
             "metric": metric,
             "operator": operator,
             "value": value,
-            "source": f"load case {name!r} (cae.author_load_case)",
+            "source": source,
             "notes": (
                 "Acceptance criterion recorded with the load case. Comparison "
                 "requires computed metrics from an executed solver run; the target "
                 "itself asserts nothing about the part."
             ),
         }
+        if key == _NODAL_LIMIT:
+            target.update(
+                description=f"Maximum absolute global nodal {component} on each loaded face",
+                scope=f"Nodes on each loaded face separately for load case {name!r}; not a continuous whole-face bound",
+                notes="Requirement only. Global displacement magnitude cannot verify this nodal limit.",
+            )
         if unit:
             target["unit"] = unit
         kept.append(target)

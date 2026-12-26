@@ -38,6 +38,13 @@
               "minimum_safety_factor",
               "maximum_von_mises_stress",
               "maximum_displacement",
+              "mass_reduction_percent",
+              "total_mass",
+              "max_von_mises_stress",
+              "max_displacement",
+              "each_loaded_face_max_abs_global_nodal_ux",
+              "each_loaded_face_max_abs_global_nodal_uy",
+              "each_loaded_face_max_abs_global_nodal_uz",
               "preserved_interface",
               "objective_priority"
             ]

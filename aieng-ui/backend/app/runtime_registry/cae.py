@@ -1270,9 +1270,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         if "task/design_targets.yaml" in names else None
                     )
                 prior = _yaml.safe_load(prior_raw) if prior_raw else None
-                merged = _lc_mod.acceptance_to_design_targets(
-                    case, prior if isinstance(prior, dict) else None
-                )
+                merged = _lc_mod.acceptance_to_design_targets(case, prior)
                 if merged is not None:
                     _sr._write_members_to_package(
                         pkg,
@@ -1280,7 +1278,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                          _yaml.safe_dump(merged, sort_keys=False, allow_unicode=True).encode()},
                     )
                     targets_written = [t["id"] for t in merged.get("targets", [])
-                                       if str(t.get("id", "")).startswith(f"{case['name']}__")]
+                                       if t.get("source") == _lc_mod.target_source(case["name"])]
             except Exception as exc:  # noqa: BLE001 - the requirement itself is stored
                 targets_written = None
                 resolution["design_targets_error"] = str(exc)
@@ -4386,10 +4384,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "current geometry AT AUTHORING TIME, so ambiguous wording is caught while it is "
             "still cheap to reword (nothing is stored if it cannot be pinned down); and it is "
             "executable via cae.apply_load_case, so the requirement and what was actually "
-            "solved cannot drift apart. Acceptance criteria (min_safety_factor, "
-            "max_stress_mpa, max_displacement_mm, max_mass_kg) are written into the package's "
-            "existing task/design_targets.yaml, so the normal pass/fail comparison against "
-            "computed metrics picks them up. Stored per project and revisable by re-authoring "
+            "solved cannot drift apart. Acceptance criteria replace this case's targets in "
+            "task/design_targets.yaml when supplied: min_safety_factor, max_stress_mpa, "
+            "max_displacement_mm, max_mass_kg, or loaded_face_nodal_displacement: "
+            "{component: 'Uz', max_abs_mm: 0.25} for the maximum absolute global nodal "
+            "Ux, Uy or Uz on each loaded face separately (no automatic verdict; older "
+            "validators reject these nodal targets). Re-author "
             "the same name. Records a requirement — it does not mesh, solve, or claim compliance."
         ),
         input_schema=_schema("cae.author_load_case"),
@@ -4414,8 +4414,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_cae_setup_static,
         description=(
             "For natural frequencies use analysis_type: modal, num_modes (default 10), "
-            "material with density, fix and no load. Author a CAE setup in one call — the "
-            "fast path that replaces hand-writing four JSON patches with cae.apply_setup_patch. "
+            "material with density, fix and no load. Setup alone saves no acceptance limits. "
+            "To carry limits forward, use cae.author_load_case (including loaded_face_nodal_displacement "
+            "for nodal component limits), then cae.apply_load_case instead. "
             "Say where the part is held and where the load acts in the words an engineer "
             "already uses: fix: \"bottom\" / \"bolt holes\" / \"base_plate bottom\" / an @face: "
             "pointer, and load: {at: \"rib_main top\", force_n: 500, direction: \"-Z\"} — or a LIST of such "
