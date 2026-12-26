@@ -8,7 +8,7 @@
 
 ## Open the solved project
 
-[Download carrier.aieng](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng) and [start the workbench](../../../../../README.md#run-from-source) from this repository. In the sidebar, select **New project**, choose the downloaded file and click **Import**. Use an empty project to keep your work separate. The viewer reads the saved results without a solver or an AI session.
+[Download carrier.aieng](https://github.com/armpro24-blip/cad-cae-copilot/raw/refs/heads/main/docs/assets/gripper/carrier.aieng) and [start the workbench](../../../../../README.md#develop-from-source). In the top bar, click the project name or **No project open**, select **Import as new project** and choose the downloaded file. The viewer reads the saved results without a solver or an AI session.
 
 Check the fixed hub and the four downward loads. The colours show displacement magnitude in mm on the finer mesh, not stress. Expand **Review details and limitations** for the design decision, mesh comparison and machining checks.
 
@@ -51,7 +51,7 @@ A trial mesh at 4.8 mm contained an inverted element. The agent discarded it bef
 | 4.5 mm | 15,640 | +600 N | 0.084089 mm |
 | 3.2 mm | 29,675 | +600 N | 0.084302 mm |
 
-The reactions balance the applied 600 N. The finer mesh puts the peak at the outer edge on the more heavily loaded side. Its peak differs by **0.000213 mm** from the first result, compared with **0.015698 mm** left to the limit. That was enough to retain the shape for this stiffness study. The difference between meshes is not an error bound. Strength, fatigue and actual mount compliance remain open.
+The reactions balance the applied 600 N. The finer mesh puts the peak at the outer edge on the more heavily loaded side. Its peak differs by **0.000213 mm** from the first result, compared with **0.015698 mm** left to the limit. That was enough to retain the shape for this stiffness study. At a tighter limit of 0.0842 mm, the coarse mesh passes and the finer mesh fails. Check convergence before accepting that limit. The difference between meshes is not an error bound. Strength, fatigue and actual mount compliance remain open.
 
 ## Repack the published evidence
 
