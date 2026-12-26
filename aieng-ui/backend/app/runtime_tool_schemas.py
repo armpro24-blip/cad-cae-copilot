@@ -3027,6 +3027,22 @@ _static_fields = {
     },
     "require_force_and_moment_balance": {"type": "boolean", "const": True},
 }
+_xyz = {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+_body_ids = {
+    "type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "minLength": 1},
+}
+_motion_fields = {
+    "axis_origin_mm": _xyz,
+    "axis_direction": {**_xyz, "not": {"const": [0, 0, 0]}},
+    "travel_deg": {"type": "number", "minimum": -360, "maximum": 360, "not": {"const": 0}},
+    "moving_body_ids": _body_ids,
+    "fixed_body_ids": _body_ids,
+    "clearance_body_ids": {**_body_ids, "description": "Subset of fixed_body_ids."},
+    "min_clearance_mm": {
+        "type": "number", "minimum": 0,
+        "description": "Required throughout between every moving body and each clearance body.",
+    },
+}
 _validation = TOOL_SCHEMAS["cad.validate_targets"]["properties"]
 _targets = _validation["targets"]
 TOOL_SCHEMAS["cad.save_acceptance"] = {
@@ -3034,6 +3050,14 @@ TOOL_SCHEMAS["cad.save_acceptance"] = {
     "required": ["project_id", "targets", "expected_acceptance_id"],
     "properties": {
         "project_id": _validation["project_id"],
+        "motion_criteria": {
+            "type": "object", "additionalProperties": False,
+            "description": "Unverified requirement: one continuous rigid rotation from stored pose (0) "
+                           "to signed travel_deg, right-hand rule about the given global axis. Use finite "
+                           "numbers. Partition all exact current leaf solid IDs into disjoint moving and "
+                           "fixed sets. No positive-volume interference between any bodies at any point.",
+            "required": list(_motion_fields), "properties": _motion_fields,
+        },
         "static_criteria": {
             "type": "object", "additionalProperties": False,
             "description": "Explicit linear static review requirements only. Never infer from results. "
