@@ -1,28 +1,30 @@
-# Transfer fork | A tighter tip limit
+# Transfer fork | Keep B for the two specified loads
 
-**Keep the [I-section fork](ribbed.step) for the specified static checks.** Under the same loads the worst vertical tip displacement fell 32.6%, from 0.134849 to 0.090922 mm. The new limit is 0.120 mm. Mass rose from 178.686 to 179.280 g, leaving 0.720 g below the cap.
+This decision applies to the linked B project (SHA-256 prefix `063f930c1251`). Recheck any other copy before acceptance.
 
-[Open the project with both revisions and eight solves](ribbed.aieng) · [Previous STEP](redistributed.step) · [Previous decision](LOAD_SPLIT.md) · [Can either finger carry the full load?](OFFSET.md)
+**B passes the 0.120 mm tip limit and the 180 g cap.** A reaches 0.134849 mm. B reduces the worst vertical movement by 32.6% to 0.090922 mm and adds 0.594 g. The −Y finger under 20/70 N governs both designs.
 
-> Ask your agent: “Which revision meets the 180 g and 0.120 mm limits across both load splits? Check the loaded faces, force balance and mesh sensitivity using saved results. Show which run controls.”
+[A: project](redistributed.aieng) · [A: STEP](redistributed.step) | [B: project with both revisions](ribbed.aieng) · [B: STEP](ribbed.step) | [Previous limit](LOAD_SPLIT.md) · [Other load splits](OFFSET.md)
 
-## What changed
+**What changed?** B deepens the arms to 15 mm between X = 30 and 116 mm. Side pockets leave 8 mm and 12 mm webs on +Y and −Y respectively. The top, slot, rear clamp and end faces stay fixed. Mass rises from 178.686 to 179.280 g.
 
-The agent deepened the arms to 15 mm between X = 30 and 116 mm. It cut 8 mm high side pockets, retaining a central web and two flanges on each arm. The arm carrying up to 70 N has a 12 mm web. The other has an 8 mm web. The top, plan outline, through-slot, rear clamp and two loaded end faces stay fixed.
+## Which checks decide?
 
-## Check the decision
+Both models use linear elastic aluminum (70 GPa, Poisson ratio 0.33, 2,700 kg/m³), a fully fixed rear face at X = 0 and uniform downward loads on the vertical ends at X = 120 mm. Gravity is excluded. Each entry bounds the maximum absolute vertical displacement across the quadratic FE face, in mm.
 
-Both revisions use linear elastic aluminum (70 GPa, Poisson ratio 0.33, 2,700 kg/m³), a fixed rear face at X = 0 and uniform downward loads on both end faces at X = 120 mm, without gravity. The table shows maximum absolute vertical displacement over each loaded face on the revised quadratic tetrahedral meshes.
+| Load +Y/−Y (N) | Tip | A: 4 → 3 mm mesh | B: 4 → 3 mm mesh |
+|---|---|---|---|
+| 20/70 | +Y | 0.046281 → 0.046574 | 0.034438 → 0.034658 |
+| 20/70 | −Y | 0.134132 → **0.134849** | 0.090537 → **0.090922** |
+| 55/35 | +Y | 0.107592 → 0.108106 | 0.075807 → 0.076143 |
+| 55/35 | −Y | 0.072482 → 0.072925 | 0.050660 → 0.050936 |
 
-| Downward N (+Y / −Y) | Tip | Runs, 4 → 3 mm | 4 mm mesh | 3 mm mesh | Change |
-| --- | --- | --- | ---: | ---: | ---: |
-| 20 / 70 | +Y | 005 → 007 | 0.034438 mm | 0.034658 mm | 0.64% |
-| 20 / 70 | −Y | 005 → 007 | 0.090537 mm | **0.090922 mm** | 0.43% |
-| 55 / 35 | +Y | 006 → 008 | 0.075807 mm | 0.076143 mm | 0.44% |
-| 55 / 35 | −Y | 006 → 008 | 0.050660 mm | 0.050936 mm | 0.54% |
+Values rounded to six decimals. All eight solves balance force and moment. Each tip changes by less than 0.65% relative to the coarse mesh, within 5%. The governing peaks occur at nodes. For A at 55/35 N on the coarse mesh, the +Y nodal peak is 0.107587 mm. The quadratic bound covers the space between nodes.
 
-Runs 001–004 belong to the imported STEP. Match the generated STEP to runs 005–008 before using `cae_compare_runs` with `load_envelope`, component `Uz` and those four run IDs. Run 007 controls. The latest summary describes 008. Each input deck contains its mesh. The standalone mesh matches runs 007 and 008.
+**Sensitivity: reject a 35% increase.** At 27/94.5 N, linear scaling predicts 0.122745 mm on B's −Y tip on the finer mesh. Before fabrication check clamp flexibility, strength, pocket access and corner radii.
 
-The CalculiX logs flag the step name and an adjustment to the minimum increment, although the run records list no warnings. All eight solves completed.
+## Verify the handoff
 
-An independent check of the input decks and raw fields confirmed force and moment balance and evaluated the quadratic interpolation across each end face. All changes relative to the coarse mesh met the 5% criterion. This checks displacement on the saved meshes. Before fabrication, review pocket access, corner radii, local stresses and clamp flexibility.
+Match the supplied STEP to B's generated solid, including the clamp and both load faces. Withhold approval if geometry differs, a required result is missing or stale, or equilibrium is unknown.
+
+Ask your agent to check each project with `cae_compare_runs`, `load_envelope`, component `Uz` and limit 0.120 mm. For 20/70 then 55/35 N, compare runs 002 → 001 and 003 → 004 in A, 005 → 007 and 006 → 008 in B. B's latest summary covers 008. **Run 007 governs.** The solver logs flag the step name and a minimum increment adjustment.
