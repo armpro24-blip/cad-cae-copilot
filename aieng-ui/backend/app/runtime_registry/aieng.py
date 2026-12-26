@@ -5,6 +5,7 @@ Extracted from runtime_tool_registry.py to keep domain logic focused.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from contextlib import ExitStack
@@ -41,7 +42,8 @@ def _validate_body_map(mapping: Any) -> None:
             raise HTTPException(422, "Each pair requires only reference and delivered face_query body IDs")
 
 
-def _copy_valid_package(source: Path, destination: Path) -> None:
+def _copy_valid_package(source: Path, destination: Path, *, hash_package: bool = False) -> str | None:
+    digest = hashlib.sha256() if hash_package else None
     with source.open("rb") as src:
         # Exclusive creation protects originals even if another writer races the project lock.
         dst = destination.open("xb")
@@ -51,7 +53,10 @@ def _copy_valid_package(source: Path, destination: Path) -> None:
                     if dst.tell() + len(chunk) > _MAX_RECEIVE_BYTES:
                         raise ValueError("Package exceeds 512 MiB")
                     dst.write(chunk)
+                    if digest is not None:
+                        digest.update(chunk)
             _validate_received_package(destination)
+            return digest.hexdigest() if digest is not None else None
         except Exception as exc:
             destination.unlink()
             raise ValueError(f"Cannot receive .aieng package: {exc}") from exc
@@ -752,7 +757,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     raise ValueError("Project is not empty; use aieng_create_project first")
 
             destination = folder / "packages" / f"{source.stem}.aieng"
-            _copy_valid_package(source, destination)
+            package_sha256 = _copy_valid_package(source, destination, hash_package=True)
             relative = project_relpath(active_settings, pid, destination)
             project.update(aieng_file=relative, status="converted")
             save_project(active_settings, project)
@@ -760,10 +765,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise ValueError("Project did not retain the received package")
         return {
             "ok": True, "tool": "aieng.convert", "status": "completed",
-            "source_type": "aieng", "out_path": str(destination),
+            "source_type": "aieng", "out_path": str(destination), "package_sha256": package_sha256,
             "cad_recovery": {"scope": "project_local", "can_undo": False, "can_redo": False},
             "message": (
-                "Copied unchanged. Undo and redo history and sidecars stay with the sender. "
+                "Copied unchanged. package_sha256 identifies the exact archive bytes. "
+                "Undo and redo history and sidecars stay with the sender. "
                 "For prior edits, request the original workbench project. An embedded source STEP "
                 "does not establish the previous revision. Inspect with aieng_inspect_package "
                 "before editing. No code ran and no approvals were granted."

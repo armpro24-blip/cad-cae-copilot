@@ -12,6 +12,7 @@ Covers:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -540,7 +541,9 @@ def test_portable_acceptance_static_fork(receive_project):
     assert saved["acceptance_id"] == key and "CAD inputs only" in saved["warning"]
     assert source.read_bytes() == active.read_bytes()
     reader = {"project_id": call("aieng_create_project", name="Independent")["id"]}
-    received = Path(call("aieng_convert", **reader, sourcePath=saved["path"])["out_path"])
+    receipt = call("aieng_convert", **reader, sourcePath=saved["path"])
+    received = Path(receipt["out_path"])
+    assert receipt["package_sha256"] == saved["package_sha256"] == hashlib.sha256(received.read_bytes()).hexdigest()
     checks = call("aieng_inspect_package", **reader)["cad_acceptance"]
     assert checks["status"] == "unverified" and "not static_criteria" in checks["guidance"]
     assert checks["version"] == 2 and checks["static_criteria"] == static and checks["targets"] == targets
@@ -553,6 +556,8 @@ def test_portable_acceptance_static_fork(receive_project):
     assert call("cad_save_acceptance", **update)["code"] == "static_criteria_required"
     revised = dict(static, max_mass_g=190)
     copy = call("cad_save_acceptance", **update, static_criteria=revised)
+    assert copy["acceptance_id"] == key and copy["package_sha256"] != saved["package_sha256"]
+    assert copy["package_sha256"] == hashlib.sha256(Path(copy["path"]).read_bytes()).hexdigest()
     member = "validation/cad_acceptance.json"
     with ZipFile(copy["path"]) as archive:
         assert json.loads(archive.read(member))["static_criteria"] == revised
@@ -627,6 +632,7 @@ def test_receive_project_package(receive_project) -> None:
     args = dict(project_id=project.name, sourcePath=str(source))
     result = call("aieng_convert", **args)
     assert result["status"] == "completed" and result["source_type"] == "aieng", result
+    assert result["package_sha256"] == hashlib.sha256(original).hexdigest()
     assert "sidecar" in result["message"] and "history" in result["message"]
     recovery = call("aieng_agent_context", project_id=project.name)["agent_brief"]["cad_recovery"]
     assert result["cad_recovery"] == {"scope": "project_local", "can_undo": False, "can_redo": False}

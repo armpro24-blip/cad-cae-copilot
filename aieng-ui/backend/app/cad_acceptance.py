@@ -19,7 +19,10 @@ from .runtime_tool_schemas import TOOL_SCHEMAS
 
 MEMBER = "validation/cad_acceptance.json"
 _MAX_BYTES = 64 * 1024
-_WARNING = "Copy includes existing package contents, including any source and metadata. Review before sharing."
+_WARNING = (
+    "Copy includes existing package contents, including any source and metadata. Review before sharing."
+    " package_sha256 identifies the exact archive bytes, not approval."
+)
 _MOTION_NOTE = (
     " motion_id checks integrity only, not approval. Default replay covers the starting pose only."
     " After review, add expected_motion_id=motion_id to cad_validate_targets with explicit saved targets"
@@ -288,11 +291,11 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
                 _replace_member(snapshot, MEMBER, payload)
             folder.mkdir(exist_ok=True)
             destination = folder / f"acceptance-{uuid4().hex}.aieng"
-            _copy_valid_package(snapshot, destination)
+            package_sha256 = _copy_valid_package(snapshot, destination, hash_package=True)
     except (ValueError, OSError):
         return {"status": "error", "code": "save_failed", "message": "Cannot save validated package copy."}
     result = {"status": "completed", "path": str(destination), "acceptance_id": record["acceptance_id"],
-              "warning": _WARNING}
+              "package_sha256": package_sha256, "warning": _WARNING}
     if "static_criteria" in record or "motion_criteria" in record:
         result["warning"] += " Unverified requirements only, not approval. acceptance_id covers CAD inputs only."
     if "motion_id" in record:
