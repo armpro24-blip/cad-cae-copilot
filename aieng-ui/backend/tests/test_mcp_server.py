@@ -878,6 +878,41 @@ def test_tools_without_curated_schema_get_permissive_default(mcp_server) -> None
         )
 
 
+def test_mcp_guides_use_listed_names_only(monkeypatch) -> None:
+    import asyncio
+
+    monkeypatch.setattr("app.mcp_server._BACKEND_URL", "")
+    server = _build_mcp_server(compact_surface=False)
+    listed = _tool_dict(server)
+    for topic, dotted in (("cad", "cad.validate_targets"), ("cae", "cae.compare_runs")):
+        name = _mcp_name(dotted)
+        assert name in listed
+        for tool, args in (("aieng_agent_readme", {}), ("aieng_guide", {"topic": topic})):
+            result = json.loads(_tool_text(asyncio.run(server.call_tool(tool, args))))
+            raw = _rt.invoke_tool(tool.replace("_", ".", 1), args)
+            assert dotted in raw["content"]
+            assert dotted not in result["content"]
+            assert re.search(rf"\b{name}\b", result["content"])
+            assert result == {**raw, "content": result["content"]}
+
+
+def test_forwarded_guide_preserves_non_tool_text(monkeypatch) -> None:
+    import asyncio
+    from app import mcp_server as ms
+
+    server = _build_mcp_server(cad_surface=True)
+    assert "cae_compare_runs" not in _tool_dict(server)
+    unchanged = (
+        r"cae.compare_runs cad.unknown cad.get_source.py docs/cad.get_source C:\cad.get_source "
+        r"cad.get_source/file extra.cad.get_source pre-cad.get_source cad.get_source-id cad.get_source_v2"
+    )
+    page = {"mode": "topic", "topic": "cad", "content": "Call cad.get_source. " + unchanged}
+    monkeypatch.setattr(ms, "_BACKEND_URL", "http://unused")
+    monkeypatch.setattr(ms, "_forward_to_backend", lambda name, args: page)
+    result = asyncio.run(server.call_tool("aieng_guide", {"topic": "cad"}))
+    assert json.loads(_tool_text(result))["content"] == "Call cad_get_source. " + unchanged
+
+
 def test_agent_readme_defaults_to_compact_and_full_mode_remains_available(mcp_server) -> None:
     import asyncio
 
