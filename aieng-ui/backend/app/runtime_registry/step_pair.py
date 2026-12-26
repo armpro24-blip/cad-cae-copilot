@@ -1,6 +1,7 @@
 """Numerical inspection of fixed STEP members of a validated package snapshot."""
 
 import hashlib
+import json
 import math
 from io import BytesIO
 from pathlib import Path
@@ -139,13 +140,46 @@ def _difference(left: TopoDS_Shape, right: TopoDS_Shape) -> dict:
             "bounds_xyz_mm": {"min": list(bounds[:3]), "max": list(bounds[3:])}}
 
 
+def _recorded_last_edit(snapshot: Path, archive: ZipFile) -> dict | None:
+    from ..cad_observation import _LAST_EDIT_DIFF_PATH, _summarize_last_edit_diff
+    from ..package_inspection import PackageReadCache
+    from ..project_io import REVALIDATION_STATUS_PATH
+    from ..step_load_cases import _unique_object
+
+    try:
+        topology = "geometry/topology_map.json"
+        for name, mib in ((_LAST_EDIT_DIFF_PATH, 1), (REVALIDATION_STATUS_PATH, 1), (topology, 16)):
+            if archive.getinfo(name).file_size > mib * 1024**2:
+                return None
+        with PackageReadCache(snapshot) as reader:
+            payload = json.loads(reader.read(_LAST_EDIT_DIFF_PATH), object_pairs_hook=_unique_object)
+            # Reject ambiguous identities before model_snapshot parses the cached bytes.
+            for name in (REVALIDATION_STATUS_PATH, topology):
+                json.loads(reader.read(name), object_pairs_hook=_unique_object)
+            edit = _summarize_last_edit_diff(payload, reader)
+        if not edit or not edit.get("facts") or edit["from_revision_id"] != str(int(edit["to_revision_id"]) - 1):
+            return None
+    except (KeyError, ValueError, RecursionError, OSError):
+        return None  # Optional package evidence must not invalidate the STEP measurements.
+    return {key: edit[key] for key in ("from_revision_id", "to_revision_id", "certainty",
+                                       "tool", "facts", "facts_omitted", "provenance")}
+
+
 def compare_step_pair(snapshot: Path) -> dict:
     """Measure directed differences in the imported global frame without registration."""
     with ZipFile(snapshot) as archive:
         source, source_info = _read_single(archive, "geometry/source.step")
         generated, generated_info = _read_single(archive, "geometry/generated.step")
-    return {"source": source_info, "generated": generated_info,
-            **_cuts(source, generated), **_scope("source", "generated")}
+        edit = _recorded_last_edit(snapshot, archive)
+    result = {"source": source_info, "generated": generated_info,
+              **_cuts(source, generated), **_scope("source", "generated")}
+    if edit:
+        result["recorded_last_edit"] = edit
+        result["scope"] += (
+            " The measured source-to-generated delta may span multiple edits. The partial last-edit"
+            " record is separate; source.step is not necessarily the previous revision."
+        )
+    return result
 
 
 def compare_step_to(snapshot: Path, project_id: str, reference_member: str,

@@ -52,12 +52,53 @@ def test_shifted_equal_volume_and_empty(project):
         assert result[role]["bounds_xyz_mm"]["min"] == pytest.approx([x, -2, -1])
         assert result[role]["bounds_xyz_mm"]["max"] == pytest.approx([x + 2, 2, 1])
     assert result["boolean_fuzzy_mm"] > 0
+    assert "recorded_last_edit" not in result
 
     create_package("pair", package, overwrite=True)
     for role in ("source", "generated"):
         _step(package, role, box)
     result = inspect(compare_step_pair=True)
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+
+
+@pytest.mark.parametrize("case", ["current", "stale", "gap", "duplicate", "malformed", "oversize"])
+def test_pair_separates_recorded_edit_from_step_delta(project, case):
+    pytest.importorskip("build123d")
+    from build123d import Box, Pos
+    from app.project_io import REVALIDATION_STATUS_PATH, compute_topology_hash
+
+    package, inspect = project
+    box = Box(6, 4, 2)
+    _step(package, "source", box)
+    _step(package, "generated", Pos(2, 0, 0) * box)
+    topology = {"format_version": "0.1.0", "entities": []}
+    fact = dict(kind="position", part="body_001", count=1, unit="mm", before=[1, 0, 0], after=[2, 0, 0])
+    record = json.dumps({
+        "format": "aieng.last_edit_diff.v1", "certainty": "partial", "tool": "cad.redo",
+        "from_revision_id": "1" if case == "gap" else "2", "to_revision_id": "3",
+        "to_geometry_id": "stale" if case == "stale" else compute_topology_hash(topology),
+        "facts": [dict(fact, extra="untrusted"), dict(fact, count=-1)],
+    })
+    if case == "duplicate":
+        record = '{"to_revision_id":"4",' + record[1:]
+    elif case == "malformed":
+        record = "{"
+    elif case == "oversize":
+        record += " " * 1024**2
+    with ZipFile(package, "a") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(topology))
+        archive.writestr(REVALIDATION_STATUS_PATH, '{"current_geometry_revision":3}')
+        archive.writestr("state/last_edit_diff.json", record)
+    result = inspect(compare_step_pair=True)
+    assert result["added"]["volume_mm3"] == result["removed"]["volume_mm3"] == pytest.approx(16)
+    if case != "current":
+        assert "recorded_last_edit" not in result
+        return
+    edit = result["recorded_last_edit"]
+    assert (edit["from_revision_id"], edit["to_revision_id"]) == ("2", "3")
+    assert edit["tool"] == "cad.redo" and edit["facts"] == [fact] and edit["facts_omitted"] == 1
+    assert edit["certainty"] == "partial" and "not independently verified" in edit["provenance"]
+    assert "not necessarily the previous revision" in result["scope"]
 
 
 def test_compare_step_to(tmp_path, project):
