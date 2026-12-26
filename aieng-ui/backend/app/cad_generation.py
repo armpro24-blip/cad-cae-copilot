@@ -1459,11 +1459,12 @@ def _aieng_recover_boolean_labels(result):
 result = _aieng_recover_boolean_labels(result)
 
 
+def _solid_bounds(bb):
+    return [bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z]
+
+
 def _bbox_list(bb):
-    return [
-        round(bb.min.X, 4), round(bb.min.Y, 4), round(bb.min.Z, 4),
-        round(bb.max.X, 4), round(bb.max.Y, 4), round(bb.max.Z, 4),
-    ]
+    return [round(x, 4) for x in _solid_bounds(bb)]
 
 
 def _face_entity(face, fid, body_id):
@@ -1665,7 +1666,7 @@ def _extract_topology(shape):
     edge_counter = 0
     for pi, (name, part, is_assembly) in enumerate(_collect_parts(shape, include_assemblies=True)):
         body_id = f"body_{pi + 1:03d}"
-        body = {"id": body_id, "type": "solid", "bounding_box": _bbox_list(part.bounding_box())}
+        body = {"id": body_id, "type": "solid", "bounding_box": _solid_bounds(part.bounding_box())}
         # Volume + surface area let the regression diff catch internal-feature
         # edits (e.g. a bore/hole radius change) that leave the part bounding
         # box unchanged. Best-effort: not every shape exposes these cleanly.
@@ -5687,7 +5688,7 @@ def _validation_summary(shape):
     for i, solid in enumerate(shape.solids(), 1):
         bodies.append({
             "type": "solid", "id": f"body_{i:03d}", "name": names.get(solid),
-            "bounding_box": _bbox_list(solid.bounding_box()),
+            "bounding_box": _solid_bounds(solid.bounding_box()),
             "volume": float(solid.volume),
             "area": float(solid.area),
         })
@@ -6054,6 +6055,7 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     """
     from aieng.converters.geometry_targets import (
         BREP_TARGET_KINDS,
+        needs_step_bounds,
         validate_geometry_targets,
     )
     from .brep_geometry_checks import run_brep_checks
@@ -6097,10 +6099,12 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
 
     brep_results: dict[str, Any] | None = None
     brep_error: str | None = None
+    measure_bounds = needs_step_bounds(topo, targets)
+    step_bounds = {} if measure_bounds else None
     needs_brep = any(
         isinstance(t, dict) and t.get("kind") in BREP_TARGET_KINDS for t in targets
     )
-    if needs_brep:
+    if needs_brep or measure_bounds:
         if step_bytes is None:
             brep_error = "No current STEP geometry; exact B-Rep checks unavailable"
         else:
@@ -6116,11 +6120,14 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
                     targets,
                     topology_map=topo,
                     timeout=brep_timeout,
+                    measure_bounds=measure_bounds,
                 )
+                if measure_bounds:
+                    step_bounds = brep_report.get("step_bounds", {})
                 brep_results = brep_report.get("results")
                 brep_error = brep_report.get("error")
 
-    report = validate_geometry_targets(topo, fg, targets, brep_results=brep_results)
+    report = validate_geometry_targets(topo, fg, targets, brep_results=brep_results, step_bounds=step_bounds)
     out: dict[str, Any] = {"status": "ok", "project_id": project_id,
                            "geometry_id": geometry_id, "acceptance_id": acceptance_id,
                            "targets_source": targets_source, **report}

@@ -28,6 +28,75 @@ def _step_control_as_is():
 STEP_CONTROL_AS_IS = _step_control_as_is()
 
 
+def test_tight_dimensions_on_build_legacy_and_import(tmp_path, monkeypatch):
+    import zipfile
+    from app import cad_generation as cad
+    from aieng.geometry.backend import _extract_topology_ocp
+
+    pytest.importorskip("build123d")
+    center = [66.276349, 0, -28.132641]
+    size = [4, 6.000048, 8]
+    step, _, _, topo, _ = cad._execute_build123d_code(
+        "result = Pos(66.276349, 0, -28.132641) * Box(4, 6.000048, 8)\nresult.label = 'post'"
+    )
+    solid, = cad._query_solids(topo)
+    assert solid["bounding_box"] == pytest.approx([64.276349, -3.000024, -32.132641,
+                                                   68.276349, 3.000024, -24.132641], abs=1e-9)
+    package = tmp_path / "post.aieng"
+    monkeypatch.setattr(cad, "_resolve_package_for_assembly", lambda *_: (package, None))
+    legacy = {"entities": [dict(solid, bounding_box=[round(v, 4) for v in solid["bounding_box"]])]}
+    imported = _extract_topology_ocp(step)
+    for model in (topo, legacy, imported):
+        body, = cad._query_solids(model)
+        name = body.get("name") or body["id"]
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("geometry/topology_map.json", json.dumps(model))
+            if model is imported:
+                archive.writestr("geometry/normalized.step", step)
+                archive.writestr("geometry/source.step", step)
+            else:
+                archive.writestr("geometry/generated.step", step)
+        targets = []
+        for kind in ("part_center", "part_size", "overall_size"):
+            key, expected = ("center_mm", center) if kind == "part_center" else ("size_mm", size)
+            target = dict(kind=kind, tolerance_mm=1e-6)
+            if kind != "overall_size":
+                target["part"] = name
+            targets.extend([{**target, key: expected}, {**target, key: [round(v, 4) for v in expected]}])
+        gid, aid = cad._validation_ids(model, {}, step, targets)
+        report = cad.validate_targets(None, "post", {"targets": targets, "expected_acceptance_id": aid})
+        assert report["geometry_id"] == gid and report["acceptance_id"] == aid
+        assert [r["status"] for r in report["targets"]] == ["pass", "fail"] * 3, report
+        for result in report["targets"][1::2]:
+            expected = center if result["kind"] == "part_center" else size
+            assert result["measured"] == pytest.approx(expected, abs=1e-9)
+            deviation = float(result["detail"].split("max dev ")[1].removesuffix("mm"))
+            assert deviation == pytest.approx(49e-6 if expected is center else 48e-6, abs=1e-9)
+
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(legacy))
+        archive.writestr("geometry/generated.step", step)
+    from unittest.mock import patch
+    with patch("app.brep_geometry_checks.run_brep_checks", wraps=run_brep_checks) as runner:
+        coarse = dict(kind="part_center", part=solid["name"], tolerance_mm=0.01)
+        clear = [dict(coarse, center_mm=center), dict(coarse, center_mm=[66, 0, -28])]
+        report = cad.validate_targets(None, "post", {"targets": clear})
+        assert [r["status"] for r in report["targets"]] == ["pass", "fail"]
+        runner.assert_not_called()
+        boundary = [dict(coarse, center_mm=[x, 0, center[2]]) for x in (66.26632, 66.28632)]
+        for kind in ("part_size", "overall_size"):
+            boundary.extend(dict(coarse, kind=kind, size_mm=[4, y, 8]) for y in (5.99002, 6.01002))
+        report = cad.validate_targets(None, "post", {"targets": boundary})
+        assert [r["status"] for r in report["targets"]] == ["fail", "pass"] * 3
+        runner.assert_called_once()
+
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(legacy))
+    target = dict(kind="part_size", part=solid["name"], size_mm=[4, 6, 8], tolerance_mm=1e-6)
+    report = cad.validate_targets(None, "post", {"targets": [target, dict(target, tolerance_mm=0.1)]})
+    assert [r["status"] for r in report["targets"]] == ["unknown", "pass"]
+
+
 def _make_box_step(tmp_path: Path, x: float, y: float, z: float, *, label: str | None = None) -> Path:
     """Create a STEP file with a single box using OCP."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
