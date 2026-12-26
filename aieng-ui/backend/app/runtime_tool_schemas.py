@@ -2969,6 +2969,51 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
+_positive = {"type": "number", "exclusiveMinimum": 0}
+_face_id = {"type": "string", "pattern": "^[A-Za-z0-9_.:-]+$", "maxLength": 128}
+_envelope = TOOL_SCHEMAS["cae.compare_runs"]["properties"]["load_envelope"]["properties"]
+_static_fields = {
+    "max_mass_g": _positive,
+    "isotropic_material": {
+        "type": "object", "additionalProperties": False,
+        "required": ["youngs_modulus_mpa", "poisson_ratio", "density_kg_m3"],
+        "properties": {
+            "youngs_modulus_mpa": _positive,
+            "poisson_ratio": {"type": "number", "exclusiveMinimum": -1, "exclusiveMaximum": 0.5},
+            "density_kg_m3": _positive,
+        },
+    },
+    "fully_fixed_faces": {
+        "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": True, "items": _face_id,
+    },
+    "load_cases_n": {
+        "description": "Separate cases. Each maps topology face IDs to simultaneous nonzero total "
+                       "[Fx,Fy,Fz] N in global axes, uniformly distributed over each face.",
+        "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": True,
+        "items": {
+            "type": "object", "minProperties": 1, "maxProperties": 64, "propertyNames": _face_id,
+            "additionalProperties": {
+                "type": "array", "minItems": 3, "maxItems": 3,
+                "items": {"type": "number"}, "not": {"const": [0, 0, 0]},
+            },
+        },
+    },
+    "gravity": {"type": "boolean", "const": False},
+    "loaded_whole_face_max_abs": {
+        "type": "object", "additionalProperties": False, "required": ["component", "limit_mm"],
+        "properties": {k: _envelope[k] for k in ("component", "limit_mm")},
+    },
+    "target_mesh_sizes_mm": {
+        "type": "array", "minItems": 2, "maxItems": 2, "items": _positive,
+        "description": "Strictly decreasing: coarse then fine.",
+    },
+    "max_relative_change": {
+        "type": "number", "minimum": 0, "maximum": 1,
+        "description": "For each case and each loaded face separately: abs(fine - coarse) / coarse "
+                       "for the specified whole-face maximum absolute displacement component.",
+    },
+    "require_force_and_moment_balance": {"type": "boolean", "const": True},
+}
 _validation = TOOL_SCHEMAS["cad.validate_targets"]["properties"]
 _targets = _validation["targets"]
 TOOL_SCHEMAS["cad.save_acceptance"] = {
@@ -2976,6 +3021,12 @@ TOOL_SCHEMAS["cad.save_acceptance"] = {
     "required": ["project_id", "targets", "expected_acceptance_id"],
     "properties": {
         "project_id": _validation["project_id"],
+        "static_criteria": {
+            "type": "object", "additionalProperties": False,
+            "description": "Explicit linear static review requirements only. Never infer from results. "
+                           "Not checked by acceptance_id. Resupply to replace a copy containing them.",
+            "required": list(_static_fields), "properties": _static_fields,
+        },
         "expected_acceptance_id": {**_validation["expected_acceptance_id"], "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
         "replace_existing": {
             "type": "boolean",

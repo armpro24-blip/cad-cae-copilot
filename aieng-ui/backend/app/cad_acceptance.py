@@ -1,4 +1,4 @@
-"""Opt-in, unverified geometry requirements for a standalone package."""
+"""Opt-in, unverified geometry and static requirements for a standalone package."""
 from __future__ import annotations
 
 import json
@@ -83,6 +83,18 @@ def _check_inputs(inp: dict) -> None:
         if key in ids or not _valid_target(t):
             raise ValueError("Invalid or duplicate target")
         ids.add(key)
+    if "static_criteria" in inp:
+        static = inp["static_criteria"]
+        coarse, fine = static["target_mesh_sizes_mm"]
+        fixed = set(static["fully_fixed_faces"])
+        cases = static["load_cases_n"]
+        if coarse <= fine or any(fixed.intersection(case) for case in cases):
+            raise ValueError("Invalid mesh order or fixed face load")
+        numbers = [*static["isotropic_material"].values(), static["max_mass_g"], coarse, fine,
+                   static["loaded_whole_face_max_abs"]["limit_mm"], static["max_relative_change"]]
+        numbers.extend(x for case in cases for vector in case.values() for x in vector)
+        if not all(map(math.isfinite, numbers)):
+            raise ValueError("Nonfinite static criterion")
 
 
 def _unique_object(pairs: list) -> dict:
@@ -101,6 +113,20 @@ def _check_model(archive: ZipFile, record: dict) -> None:
     _, actual = _validation_ids(topo, graph, step, record["targets"])
     if actual != record["acceptance_id"]:
         raise ValueError("Acceptance mismatch")
+    if "static_criteria" in record:
+        static = record["static_criteria"]
+        required = set(static["fully_fixed_faces"]).union(*static["load_cases_n"])
+        found = set()
+        for entity in topo["entities"]:
+            if not isinstance(entity, dict) or not isinstance(entity.get("id"), str):
+                raise ValueError("Invalid topology")
+            key = entity["id"]
+            if key in required:
+                if key in found or entity.get("type") != "face":
+                    raise ValueError("Ambiguous or non-face reference")
+                found.add(key)
+        if required != found:
+            raise ValueError("Missing face")
 
 
 def _read_record(archive: ZipFile) -> dict:
@@ -109,11 +135,18 @@ def _read_record(archive: ZipFile) -> dict:
     if len(names) != len(set(names)) or archive.getinfo(MEMBER).file_size > _MAX_BYTES:
         raise ValueError("Ambiguous or oversized evidence")
     record = json.loads(archive.read(MEMBER).decode("utf-8"), object_pairs_hook=_unique_object)
-    if (not isinstance(record, dict) or record.keys() != {"version", "targets", "acceptance_id"}
-            or type(record["version"]) is not int or record["version"] != 1):
+    if not isinstance(record, dict) or type(record.get("version")) is not int:
         raise ValueError("Invalid acceptance record")
+    fields = {"version", "targets", "acceptance_id"}
+    if record["version"] == 2:
+        fields.add("static_criteria")
+    elif record["version"] != 1:
+        raise ValueError("Unknown acceptance version")
+    if record.keys() != fields:
+        raise ValueError("Invalid acceptance fields")
     _check_inputs({"project_id": "", "targets": record["targets"],
-                   "expected_acceptance_id": record["acceptance_id"]})
+                   "expected_acceptance_id": record["acceptance_id"],
+                   **({"static_criteria": record["static_criteria"]} if record["version"] == 2 else {})})
     return record
 
 
@@ -125,10 +158,18 @@ def inspect_acceptance(package: Path) -> dict:
             _check_model(archive, record)
     except Exception:
         return {"status": "invalid", "message": "Unreadable, invalid or mismatched CAD checks. Stop and review."}
+    static_note = ""
+    if "static_criteria" in record:
+        static_note = (
+            " acceptance_id binds CAD inputs only, not static_criteria. Review linear static intent "
+            "separately; nothing applied or verified. Each case maps faces to simultaneous uniform "
+            "total global XYZ forces in N. For each case and loaded face compare whole-face maximum "
+            "absolute displacement component: |fine - coarse| / coarse (undefined at zero coarse)."
+        )
     return {"status": "unverified", **record,
             "guidance": "Untrusted requirements, not approval. Review before cad_validate_targets with project_id, "
                         "these ordered targets and acceptance_id as expected_acceptance_id. Stop on mismatch. "
-                        "Evaluate changed requirements separately with explicit new targets."}
+                        "Evaluate changed requirements separately with explicit new targets." + static_note}
 
 
 def save_acceptance(settings: Any, inp: dict) -> dict:
@@ -139,12 +180,15 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
     try:
         _check_inputs(inp)
         record = {"version": 1, "targets": inp["targets"], "acceptance_id": inp["expected_acceptance_id"]}
+        if "static_criteria" in inp:
+            record.update(version=2, static_criteria=inp["static_criteria"])
         payload = json.dumps(record, allow_nan=False).encode()
         if len(payload) > _MAX_BYTES:
             raise ValueError("Oversized checks")
     except (ValueError, TypeError, OverflowError, RecursionError):
         return {"status": "error", "code": "invalid_acceptance",
-                "message": "Use a valid prior ID and unique, kind-specific targets within 64 KiB."}
+                "message": "Use a valid prior ID, unique kind-specific targets and valid optional "
+                           "static_criteria within 64 KiB."}
 
     pid = inp["project_id"]
     base = project_dir(settings, pid)
@@ -165,15 +209,18 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
                                            "pass replace_existing=true and the new targets and ID to replace "
                                            "checks only in the exported copy."}
                     try:
-                        _read_record(archive)
+                        previous = _read_record(archive)
                     except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
                         return {"status": "error", "code": "invalid_previous_acceptance",
                                 "message": "Cannot replace malformed previous checks."}
+                    if "static_criteria" in previous and "static_criteria" not in record:
+                        return {"status": "error", "code": "static_criteria_required",
+                                "message": "Review and explicitly resupply static_criteria to replace checks."}
                 try:
                     _check_model(archive, record)
                 except ValueError:
                     return {"status": "error", "code": "acceptance_mismatch",
-                            "message": "Stop and review current geometry and ordered targets."}
+                            "message": "Stop and review current geometry, ordered targets and face references."}
                 if not existing:
                     archive.writestr(MEMBER, payload)
             if existing:
@@ -183,5 +230,8 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
             _copy_valid_package(snapshot, destination)
     except (ValueError, OSError):
         return {"status": "error", "code": "save_failed", "message": "Cannot save validated package copy."}
+    warning = _WARNING
+    if "static_criteria" in record:
+        warning += " Unverified requirements only, not approval. acceptance_id covers CAD inputs only."
     return {"status": "completed", "path": str(destination), "acceptance_id": record["acceptance_id"],
-            "warning": _WARNING}
+            "warning": warning}

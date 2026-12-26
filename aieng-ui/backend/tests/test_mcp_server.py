@@ -436,6 +436,74 @@ def test_portable_acceptance_assembly(receive_project):
                 expected_acceptance_id=checks["acceptance_id"])["verdict"] == "pass"
 
 
+def test_portable_acceptance_static_fork(receive_project):
+    from pathlib import Path
+    from zipfile import ZipFile
+    from app.cad_generation import _replace_member
+
+    call, project, source = receive_project
+    args = {"project_id": project.name}
+    active = Path(call("aieng_convert", **args, sourcePath=str(source))["out_path"])
+    targets = [{"kind": "part_count", "count": 1}]
+    key = call("cad_validate_targets", **args, targets=targets)["acceptance_id"]
+    save = dict(**args, targets=targets, expected_acceptance_id=key)
+    split = {"face_013": [0, 0, -60], "face_014": [0, 0, -30]}
+    static = {
+        "max_mass_g": 200,
+        "isotropic_material": {"youngs_modulus_mpa": 69000, "poisson_ratio": 0.33, "density_kg_m3": 2700},
+        "fully_fixed_faces": ["face_001"],
+        "load_cases_n": [split, {"face_013": [0, 0, -30], "face_014": [0, 0, -60]}],
+        "gravity": False,
+        "loaded_whole_face_max_abs": {"component": "Uz", "limit_mm": 0.1},
+        "target_mesh_sizes_mm": [4, 2],
+        "max_relative_change": 0.05,
+        "require_force_and_moment_balance": True,
+    }
+    for bad in (
+        dict(run_id="run_003"), dict(max_mass_g=True), dict(max_mass_g=0), dict(gravity=True),
+        dict(isotropic_material=dict(static["isotropic_material"], poisson_ratio=0.5)),
+        dict(require_force_and_moment_balance=False), dict(target_mesh_sizes_mm=[2, 4]),
+        dict(max_relative_change=-1), dict(fully_fixed_faces=["face_001", "face_001"]),
+        dict(load_cases_n=[split, dict(reversed(list(split.items())))]),
+        dict(load_cases_n=[{"face_013": [0, 0, 0]}]), dict(fully_fixed_faces=["face_013"]),
+        dict(loaded_whole_face_max_abs={"component": "magnitude", "limit_mm": 1}),
+    ):
+        result = call("cad_save_acceptance", **save, static_criteria={**static, **bad})
+        assert result["code"] == "invalid_acceptance", (bad, result)
+    for bad in (dict(fully_fixed_faces=["body_001"]), dict(load_cases_n=[{"face_999": [1, 0, 0]}])):
+        result = call("cad_save_acceptance", **save, static_criteria={**static, **bad})
+        assert result["code"] == "acceptance_mismatch", result
+    assert not (project / "exports").exists()
+    saved = call("cad_save_acceptance", **save, static_criteria=static)
+    assert saved["acceptance_id"] == key and "CAD inputs only" in saved["warning"]
+    assert source.read_bytes() == active.read_bytes()
+    reader = {"project_id": call("aieng_create_project", name="Independent")["id"]}
+    received = Path(call("aieng_convert", **reader, sourcePath=saved["path"])["out_path"])
+    checks = call("aieng_inspect_package", **reader)["cad_acceptance"]
+    assert checks["status"] == "unverified" and "not static_criteria" in checks["guidance"]
+    assert checks["version"] == 2 and checks["static_criteria"] == static and checks["targets"] == targets
+    assert call("cad_validate_targets", **reader, targets=targets)["acceptance_id"] == key
+    update = {**save, **reader, "replace_existing": True}
+    assert call("cad_save_acceptance", **update)["code"] == "static_criteria_required"
+    revised = dict(static, max_mass_g=190)
+    copy = call("cad_save_acceptance", **update, static_criteria=revised)
+    member = "validation/cad_acceptance.json"
+    with ZipFile(copy["path"]) as archive:
+        assert json.loads(archive.read(member))["static_criteria"] == revised
+    assert received.read_bytes() == Path(saved["path"]).read_bytes()
+    record = {"version": 2, "targets": targets, "acceptance_id": key, "static_criteria": static}
+    for payload in (
+        json.dumps(record).replace('"face_013":', '"face_013":[1,2,3],"face_013":'),
+        json.dumps(record).replace("69000", "1e999"),
+        json.dumps(record).replace("face_001", "face_999"),
+        json.dumps(dict(record, version=1)),
+        json.dumps({k: v for k, v in record.items() if k != "static_criteria"}),
+    ):
+        _replace_member(received, member, payload.encode())
+        invalid = call("aieng_inspect_package", **reader)["cad_acceptance"]
+        assert invalid["status"] == "invalid" and "static_criteria" not in invalid
+
+
 def test_portable_acceptance_invalid_evidence(receive_project):
     from pathlib import Path
     from zipfile import ZipFile
