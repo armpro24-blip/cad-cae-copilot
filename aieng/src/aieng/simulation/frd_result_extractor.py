@@ -629,6 +629,39 @@ def _temperature_sets(deck: str) -> set[str]:
     return names
 
 
+def _static_origin(zf: zipfile.ZipFile, provenance: dict, hashes: dict, frd: str) -> dict:
+    """Exact retries retain the original deck heading, not the executing run ID."""
+    from ..cae_run_comparison import _sha256
+
+    digest = _sha256(zf, provenance["solver_input"])
+    if (hashes["solver_input.inp"] != digest or hashes["outputs/result.frd"] != _sha256(zf, frd)
+            or provenance.get("geometry_link", {}).get("solver_input_sha256", digest) != digest):
+        raise ValueError("Unverified static artifacts")
+    seen = {provenance["run_id"].casefold()}
+    while "retry_from_run_id" in provenance:
+        source = provenance["retry_from_run_id"]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", source) or source.casefold() in seen:
+            raise ValueError("Invalid retry lineage")
+        seen.add(source.casefold())
+        prefix = f"simulation/runs/{source}/"
+        inp = prefix + "solver_input.inp"
+        run = json.loads(zf.read(prefix + "solver_run.json"))
+        parent = json.loads(zf.read(prefix + "deck_provenance.json"))
+        if not (
+            run["run_id"] == parent["run_id"] == source
+            and run["solver"] == "CalculiX" and run["analysis_type"] == "static"
+            and run["state"] == "failed" and run["solved"] is False
+            and run["input_files"] == [inp] and parent["solver_input"] == inp
+            and _sha256(zf, inp) == digest
+            and ("artifact_sha256" not in run or run["artifact_sha256"]["solver_input.inp"] == digest)
+            and dict(parent, run_id=provenance["run_id"], solver_input=provenance["solver_input"],
+                     retry_from_run_id=source) == provenance
+        ):
+            raise ValueError("Unverified retry source")
+        provenance = parent
+    return provenance
+
+
 def _verified_run(zf: zipfile.ZipFile, run_id: str, analysis_type: str) -> dict:
     prefix = f"simulation/runs/{run_id}/"
     inp = prefix + "solver_input.inp"
@@ -652,6 +685,8 @@ def _verified_run(zf: zipfile.ZipFile, run_id: str, analysis_type: str) -> dict:
         and isinstance(run["output_files"], list) and frd in run["output_files"]
     ):
         raise ValueError("Unverified solver run")
+    if analysis_type == "static" and ("retry_from_run_id" in provenance or "artifact_sha256" in run):
+        return _static_origin(zf, provenance, run["artifact_sha256"], frd)
     return provenance
 
 
@@ -965,7 +1000,7 @@ def _verified_set_evidence(
 
             if _DIRECT in deck.upper().replace(" ", ""):
                 return {}
-            if not _generated_step(deck, text, run_id, analysis_type, zf, provenance):
+            if not _generated_step(deck, text, provenance["run_id"], analysis_type, zf, provenance):
                 return {}
             if include_balance:
                 force_unit = json.loads(zf.read("manifest.json"))["units"].get("force")
