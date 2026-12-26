@@ -1560,6 +1560,73 @@ def _build_real_step_package(pkg_path: Path) -> None:
         zf.writestr("geometry/generated.step", step_bytes)
 
 
+def test_mesh_preview_does_not_ascribe_new_settings_to_old_mesh(tmp_path: Path) -> None:
+    from app.simulation_runner import CANONICAL_MESH_INP_PATH, get_mesh_preview
+
+    pkg = tmp_path / "mesh.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr(CANONICAL_MESH_INP_PATH, _TWO_TET_MESH_INP)
+        zf.writestr("simulation/solver_settings.json", '{"mesh_size_mm": 4}')
+    assert get_mesh_preview(pkg)["target_size_mm"] is None
+
+
+def test_generate_mesh_uses_authored_size_on_fresh_step(tmp_path: Path) -> None:
+    pytest.importorskip("gmsh")
+    from app.simulation_runner import MESH_METADATA_PATH, generate_mesh_for_package, get_mesh_preview
+
+    pkg = tmp_path / "box.aieng"
+    _build_real_step_package(pkg)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/solver_settings.json", '{"mesh_size_mm": 4}')
+
+    result = generate_mesh_for_package(pkg)
+    assert result["status"] == "success", result
+    assert result["target_size_mm"] == 4
+    with zipfile.ZipFile(pkg) as zf:
+        assert json.loads(zf.read(MESH_METADATA_PATH))["target_size_mm"] == 4
+
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/setup.yaml", "mesh: {target_size_mm: 6}")
+    assert get_mesh_preview(pkg)["target_size_mm"] == 4
+
+
+@pytest.mark.parametrize("override,setup,settings,expected", [
+    (8, 6, 4, 8), (None, 6, 4, 6), (None, None, 4, 4), (None, None, None, 3),
+])
+def test_generate_mesh_size_precedence(tmp_path, override, setup, settings, expected):
+    from app.simulation_runner import generate_mesh_for_package
+
+    pkg = tmp_path / "box.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("geometry/generated.step", "step")
+        zf.writestr("simulation/results_summary.json", '{"mesh_size_mm": 3}')
+        if setup:
+            zf.writestr("simulation/setup.yaml", yaml.safe_dump({"mesh": {"target_size_mm": setup}}))
+        if settings:
+            zf.writestr("simulation/solver_settings.json", json.dumps({"mesh_size_mm": settings}))
+    with (
+        patch("app.simulation_runner._gmsh_available", return_value=True),
+        patch("app.simulation_runner._mesh_with_gmsh", side_effect=_fake_mesh) as mesh,
+    ):
+        result = generate_mesh_for_package(pkg, mesh_size_mm=override)
+    assert mesh.call_args.args[2] == expected
+    assert result["target_size_mm"] == expected
+
+
+@pytest.mark.parametrize("raw", ["{", "[]", '{"mesh_size_mm": true}', '{"mesh_size_mm": 0}',
+                                  '{"mesh_size_mm": "nan"}', '{"mesh_size_mm": 1e999}'])
+def test_generate_mesh_rejects_bad_solver_settings(tmp_path: Path, raw: str) -> None:
+    from app.simulation_runner import generate_mesh_for_package
+
+    pkg = tmp_path / "bad.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("simulation/solver_settings.json", raw)
+    with patch("app.simulation_runner._gmsh_available", return_value=True):
+        result = generate_mesh_for_package(pkg)
+    assert result["code"] == "bad_input"
+    assert "solver_settings.json" in result["message"]
+
+
 def test_generate_mesh_for_package_meshes_real_box(tmp_path: Path) -> None:
     pytest.importorskip("gmsh")
     from app.simulation_runner import (
