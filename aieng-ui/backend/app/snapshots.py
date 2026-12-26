@@ -218,6 +218,14 @@ _INVALIDATED = {
 }
 
 
+def _required_resources(archive: zipfile.ZipFile) -> set[str]:
+    from aieng.validate import _resource_paths
+
+    if "manifest.json" not in archive.namelist():
+        return set()
+    return set(_resource_paths(json.loads(archive.read("manifest.json")).get("resources", {})))
+
+
 def _snapshot_cad_members(
     archive: zipfile.ZipFile,
 ) -> tuple[dict[str, bytes], dict[str, Any], dict[str, Any] | None]:
@@ -229,8 +237,11 @@ def _snapshot_cad_members(
     generated = "geometry/generated.step" in members or "geometry/source.py" in members
     if generated:
         members.difference_update({"geometry/normalized.step", "graph/aag.json"})
-        # An edited import still builds on the STEP it came from.
-        if "geometry/source.py" not in members or b"imported_step(" not in archive.read("geometry/source.py"):
+        # Even a fresh replacement can retain a required original import.
+        needs_source = "geometry/source.step" in _required_resources(archive) or (
+            "geometry/source.py" in members and b"imported_step(" in archive.read("geometry/source.py")
+        )
+        if not needs_source:
             members.discard("geometry/source.step")
     else:
         members.discard("geometry/shape_ir.json")
@@ -241,7 +252,7 @@ def _snapshot_cad_members(
             and (changes.get("geometry/preview.glb") or changes.get("geometry/preview.stl"))
         ):
             raise ValueError("Incomplete generated CAD snapshot")
-        required = ("geometry/generated.step",)
+        required = ("geometry/generated.step", "geometry/source.step") if needs_source else ("geometry/generated.step",)
     else:
         required = ("geometry/source.step", "geometry/normalized.step")
     for member in required:
@@ -560,6 +571,9 @@ def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
                 change = _stage_change(pkg_path, staged, revision, redo)
                 validation = validate_cae_topology_references(staged)
             with zipfile.ZipFile(staged) as archive:
+                missing = _required_resources(archive).difference(archive.namelist())
+                if missing:
+                    raise ValueError(f"Missing required resource {min(missing)}")
                 if archive.testzip() is not None:
                     raise ValueError("Corrupt staged package")
                 if expected is not None:

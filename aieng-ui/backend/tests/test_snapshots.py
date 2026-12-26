@@ -232,6 +232,50 @@ def test_restore_import_after_generated_edit(recovery_project, tmp_path, graph) 
         assert "geometry/normalized.step" not in archive.namelist()
 
 
+@pytest.mark.parametrize("undo", [False, True])
+def test_generated_restore_keeps_required_baseline(recovery_project, tmp_path, undo):
+    from app import snapshots
+    from app.cad_generation import _replace_member
+    from app.simulation_runner import _extract_step
+
+    settings, pid, package = recovery_project
+    source = "geometry/source.step"
+    manifest = json.dumps({"resources": {"geometry": {"source": source}}}).encode()
+    imported = _imported_snapshot(package, {"manifest.json": manifest})
+    baseline = imported.replace(b"#1;", b"#3;")
+    _replace_member(package, "manifest.json", manifest)
+    _replace_member(package, source, baseline)
+    if undo:
+        snapshots.record_undo(settings, pid, snapshots.list_snapshots(settings, pid)["snapshots"][0])
+        result = snapshots.undo(settings, pid, {"expected_revision_id": "0"})
+        assert result["status"] == "ok", result
+        restored = snapshots.undo(settings, pid, {"expected_revision_id": result["revision_id"], "redo": True})
+    else:
+        result = snapshots.restore_snapshot(settings, pid, "snap_0001")
+        assert result["status"] == "ok", result
+        restored = snapshots.restore_snapshot(settings, pid, result["backup_snapshot_id"])
+    assert restored["status"] == "ok", restored
+    with zipfile.ZipFile(package) as archive:
+        assert archive.read("manifest.json") == manifest
+        assert archive.read(source) == baseline
+        assert "geometry/normalized.step" not in archive.namelist()
+        assert _extract_step(package, tmp_path).read_bytes() == archive.read("geometry/generated.step")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_missing_required_source_cannot_use_outgoing_step(recovery_project, live):
+    from app import snapshots
+    from app.cad_generation import _replace_member
+
+    settings, pid, package = recovery_project
+    target = package.parent / "snapshots/snap_0001.aieng"
+    _replace_member(package if live else target, "manifest.json", b'{"resources":{"aliases":[{"base":"geometry/source.step"}]}}')
+    _replace_member(package, "geometry/source.step", b"ISO-10303-21; END-ISO-10303-21;")
+    original = package.read_bytes()
+    assert snapshots.restore_snapshot(settings, pid, "snap_0001")["status"] == "error"
+    assert package.read_bytes() == original
+
+
 @pytest.mark.parametrize("extra, graph", [
     ({}, b'{"features":{}}'),
     ({"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;",
