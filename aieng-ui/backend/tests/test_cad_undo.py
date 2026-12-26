@@ -181,11 +181,19 @@ def test_refusals_preserve_current(history, monkeypatch):
     assert package.read_bytes() == original
 
 
-def test_undo_to_step_at_revision_zero(recovery_project, monkeypatch):
+@pytest.mark.parametrize("graphless", [False, True])
+def test_undo_to_step_at_revision_zero(recovery_project, monkeypatch, graphless):
     from app import agent_activity
 
     settings, pid, package = recovery_project
-    step = _imported_snapshot(package, {})
+    if graphless:
+        plate = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/step_handover/window_plate/A.aieng"
+        (package.parent / "snapshots/snap_0001.aieng").write_bytes(plate.read_bytes())
+        with zipfile.ZipFile(plate) as archive:
+            step = archive.read("geometry/source.step")
+            normalized = archive.read("geometry/normalized.step")
+    else:
+        step = normalized = _imported_snapshot(package, {})
     before = snapshots.list_snapshots(settings, pid)["snapshots"][0]
     snapshots.record_undo(settings, pid, before)
     events = []
@@ -194,12 +202,18 @@ def test_undo_to_step_at_revision_zero(recovery_project, monkeypatch):
     assert result["status"] == "ok" and result["revision_id"] == "6"
     assert any(e["type"] == "project_changed" and e["project_id"] == pid for e in events)
     with zipfile.ZipFile(package) as archive:
-        assert archive.read("geometry/source.step") == archive.read("geometry/normalized.step") == step
+        assert archive.read("geometry/source.step") == step
+        assert archive.read("geometry/normalized.step") == normalized
+        assert ("graph/feature_graph.json" not in archive.namelist()) == graphless
         assert "geometry/generated.step" not in archive.namelist()
+    assert snapshots.history_flags(settings, pid)["can_redo"]
     result = snapshots.undo(settings, pid, {"expected_revision_id": "6", "redo": True})
     assert result["status"] == "ok"
     with zipfile.ZipFile(package) as archive:
         assert archive.read("geometry/source.py") == b"length = 2"
+        assert json.loads(archive.read("graph/feature_graph.json"))["features"][0]["parameters"]["length"] == 2
+        assert archive.read("simulation/runs/run_002/outputs/result.frd") == b"run_002"
+    assert snapshots.history_flags(settings, pid)["can_undo"]
 
 
 def test_changed_target_refused(history, monkeypatch):
@@ -260,6 +274,11 @@ def test_imported_step_is_edited_from_the_package(tmp_path):
     step.unlink()
     package = require_project_package(settings, pid)
 
+    def feature_graph():
+        with zipfile.ZipFile(package) as archive:
+            if "graph/feature_graph.json" in archive.namelist():
+                return json.loads(archive.read("graph/feature_graph.json"))
+
     def diameters():
         with zipfile.ZipFile(package) as archive:
             topology = json.loads(archive.read("geometry/topology_map.json"))
@@ -280,15 +299,20 @@ def test_imported_step_is_edited_from_the_package(tmp_path):
         assert diameters() == expected
 
     assert diameters() == [6, 6]
+    imported_graph = feature_graph()
     assert runtime.invoke_tool("cad.get_source", {"project_id": pid})["has_base"] is True
 
     build("HOLE_DIAMETER = 8.0\nresult = previous_result - Pos(30, 0, 0) * Cylinder(HOLE_DIAMETER / 2, 10)\n"
           "result.label = 'bracket'\n")
     assert diameters() == [6, 8]
+    edited_graph = feature_graph()
+    assert edited_graph["features"] and edited_graph != imported_graph
     facts = client.get(f"/api/projects/{pid}/edit-diff").json()["facts"]
     assert [(f["kind"], f["count"], f["before"], f["after"]) for f in facts] == [("diameter", 1, 6.0, 8.0)]
     step_history("undo", [6, 6])
+    assert feature_graph() == imported_graph
     step_history("redo", [6, 8])
+    assert feature_graph() == edited_graph
 
     contract = runtime.invoke_tool("cad.list_editable_parameters", {"project_id": pid})["parameters"][0]
     edited = runtime.invoke_tool("cad.edit_parameter", {
