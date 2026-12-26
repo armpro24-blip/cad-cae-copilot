@@ -20,14 +20,22 @@ PackageArchiveLike = Any
 
 def inspection_plan(package_path: Path, members: list[str], project_id: str) -> dict[str, Any] | None:
     """Discover portable intent using only the bounded handoff reader, never STEP or preview."""
-    from .cae_recipe import _HANDOFF, _read_handoff
+    from .cae_recipe import _HANDOFF, _embedded_draft
 
     if _HANDOFF not in members:
         return None
     try:
-        if len(set(members)) != len(members):
-            raise ValueError("Ambiguous archive")
-        _read_handoff(package_path)
+        draft = _embedded_draft(package_path)
+        if draft is not None:
+            return {
+                "member": _HANDOFF,
+                "status": "embedded_unverified",
+                "note": "Unverified historical multi-load intent only. Check current geometry, material, "
+                        "bindings and results before relying on it.",
+                "historical_intent": draft.model_dump(
+                    include={"fix", "loads", "mesh_size_mm", "max_mass_g"}, exclude_none=True,
+                ),
+            }
     except (ValueError, KeyError, OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
         return {"member": _HANDOFF, "status": "invalid_or_unreadable", "note": "Request a fresh multi-load export."}
     return {

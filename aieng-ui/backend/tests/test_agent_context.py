@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -92,6 +93,63 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
                 assert plan["status"] == "invalid_or_unreadable"
                 assert "next_action" not in plan
                 assert "edit_guidance" not in plan
+
+
+@pytest.mark.parametrize("case", ["generated", "normalized", "malformed", "duplicate_key", "oversize", "missing_source"])
+def test_solved_multi_load_discovery_is_historical_only(recovery_project, case):
+    from app import runtime
+
+    settings, pid, package = recovery_project
+    create_app(settings)
+    args = {"project_id": pid}
+    before = runtime.invoke_tool("aieng.agent_context", args)
+    assert before["cae"]["simulation_run_summary"]["runs"]
+
+    load = dict(normal="+X", point_mm=[3, 0, 0], force_n=10, direction="-Z", component="Uz", limit_mm=1)
+    intent = dict(fix=dict(normal="-X", point_mm=[-3, 0, 0]), mesh_size_mm=2,
+                  loads=[load, dict(load, normal="+Y", point_mm=[0, 4, 0])])
+    if case == "normalized":
+        intent["max_mass_g"] = 120
+    draft = dict(intent, material="private-material")
+    if case == "malformed":
+        draft["fix"] = "untrusted-support"
+    data = json.dumps(dict(format="aieng.multi-load.v1", draft=draft, step_sha256="0"*64, properties_sha256="1"*64))
+    if case == "duplicate_key":
+        data = '{"draft":{},' + data[1:]
+    if case == "oversize":
+        data += " " * 32768
+    with zipfile.ZipFile(package, "a") as out:
+        if case != "missing_source":
+            out.writestr("geometry/source.step", "unchecked")
+        if case == "normalized":
+            out.writestr("geometry/normalized.step", "unchecked")
+        out.writestr("engineering_context/multi_load.json", data)
+
+    original = package.read_bytes()
+    context = runtime.invoke_tool("aieng.agent_context", args)
+    summary = runtime.invoke_tool("aieng.inspect_package", args)
+    assert context["claim_advancement"] == "none"
+    assert context["cae"] == before["cae"]
+    assert not {"saved_multi_load", "pending_multi_load"}.intersection(context)
+    preview = runtime.invoke_tool("cae.preview_recipe", dict(args, imported=True, solver_budget=0))
+    assert preview["status"] == "blocked" and "minimal" in preview["message"]
+    assert "token" not in preview
+    assert package.read_bytes() == original
+    for result in (context, summary):
+        assert "private-material" not in json.dumps(result)
+        assert "untrusted-support" not in json.dumps(result)
+        plan = result["package"]["inspection_plan"]
+        assert not {"next_action", "edit_guidance", "token"}.intersection(plan)
+        if case in ("generated", "normalized"):
+            assert plan["status"] == "embedded_unverified"
+            assert plan["historical_intent"] == intent
+        else:
+            assert plan["status"] == "invalid_or_unreadable"
+            assert "historical_intent" not in plan
+    if case in ("generated", "normalized"):
+        focus = " ".join(context["agent_brief"]["next_decision_focus"]).lower()
+        assert all(term in focus for term in ("geometry", "material", "binding", "result"))
+        assert "cae_preview_recipe" not in focus
 
 
 def test_local_multi_load_discovery_is_separate_from_import(tmp_path, monkeypatch):
