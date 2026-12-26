@@ -32,13 +32,13 @@ export function agentTaskText(task: AgentTask): string {
     `Goal: ${task.goal.trim()}`,
     `Project: ${task.projectName} (project_id: ${task.projectId})`,
     `Units: mm, N, MPa.${task.loadCase ? ` Load case: ${task.loadCase}.` : ""}`,
-    objects.length ? `Selected objects:\n${objects.join("\n")}` : "Selected objects: none; the whole model is in scope.",
-    `May change: ${scope}.`,
+    objects.length ? `Selected objects:\n${objects.join("\n")}` : "Selected objects: none; whole model.",
+    `Scope for authorized edits: ${scope}.`,
     ...(task.keepSetup ? ["Keep the loads, supports and material as they are."] : []),
-    "How to work: use the aieng-workbench MCP tools, starting with aieng.agent_context. Confirm one modeling plan, "
-      + "then work through it without asking again; tools with their own approval still ask. After a geometry change, "
-      + "re-mesh and solve into a new run and compare the runs.",
-    "Report separately whether the solve completed, how credible the numbers are, and whether the design targets are met. "
-      + "Say what is missing instead of estimating it.",
+    "At the start of each aieng-workbench MCP session, call aieng_agent_readme, then aieng_list_projects, "
+      + "then aieng_agent_context with the project_id above. This ID identifies the project at copy time. Stop and clarify any mismatch.",
+    "Follow the goal and required approvals. Confirm one plan before modeling. "
+      + "If the goal requires analysis after edits, re-mesh, solve into a new run and compare results.",
+    "For analysis, report completion, credibility, target compliance and missing evidence separately.",
   ].join("\n");
 }

@@ -47,7 +47,7 @@ export const zhLabels: Record<string, string> = {
   "Set them again before solving.": "求解前请重新设置。",
   "Dismiss": "关闭",
   "Dismiss (Esc)": "关闭 (Esc)",
-  "Your agent sees this selection. In its chat, just say “this”.": "AI 能看到这个选择。在对话里直接说“这个”就行。",
+  "Selection shared for this project. Copy the task to include its project ID.": "已共享此工程的选择。复制任务时会附上工程 ID。",
   "One solved run so far. Change the model and solve again to compare.": "目前只有一次求解。修改模型并再次求解后即可对比。",
   "No solved run yet.": "还没有求解结果。",
   "Before": "改前",

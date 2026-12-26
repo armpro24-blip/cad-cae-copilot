@@ -79,11 +79,13 @@ it("hands over exact objects, units, load case and limits", () => {
   expect(text).toContain("- part base_plate @group:feat_1 (2 faces)");
   expect(text).toContain("- face @face:f1 (plane · 9,600 mm² · faces +Z)");
   expect(text).toContain("- load 500 N −Z load_001 (top · f1 · load_001)");
-  expect(text).toContain("May change: Only the selection.");
+  expect(text).toContain("Scope for authorized edits: Only the selection.");
   expect(text).toContain("Keep the loads, supports and material as they are.");
 
   // "Only the selection" means nothing without one.
   const open = agentTaskText({ ...task, selection: [], keepSetup: false, loadCase: null });
-  expect(open).toContain("May change: Anything in the model.");
+  expect(open).toContain("Scope for authorized edits: Anything in the model.");
   expect(open).not.toContain("Keep the loads");
+  expect(open).toContain("aieng_agent_readme, then aieng_list_projects, then aieng_agent_context with the project_id above");
+  expect(open).not.toContain("aieng.agent_context");
 });
