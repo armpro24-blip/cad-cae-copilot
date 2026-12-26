@@ -103,19 +103,25 @@ def _check_model(archive: ZipFile, record: dict) -> None:
         raise ValueError("Acceptance mismatch")
 
 
+def _read_record(archive: ZipFile) -> dict:
+    """Check structure separately: an edit can legitimately stale the old ID."""
+    names = [name.rstrip("/").casefold() for name in archive.namelist()]
+    if len(names) != len(set(names)) or archive.getinfo(MEMBER).file_size > _MAX_BYTES:
+        raise ValueError("Ambiguous or oversized evidence")
+    record = json.loads(archive.read(MEMBER).decode("utf-8"), object_pairs_hook=_unique_object)
+    if (not isinstance(record, dict) or record.keys() != {"version", "targets", "acceptance_id"}
+            or type(record["version"]) is not int or record["version"] != 1):
+        raise ValueError("Invalid acceptance record")
+    _check_inputs({"project_id": "", "targets": record["targets"],
+                   "expected_acceptance_id": record["acceptance_id"]})
+    return record
+
+
 def inspect_acceptance(package: Path) -> dict:
     """Expose only well-formed checks bound to this model, without running any."""
     try:
         with ZipFile(package) as archive:
-            names = [name.rstrip("/").casefold() for name in archive.namelist()]
-            if len(names) != len(set(names)) or archive.getinfo(MEMBER).file_size > _MAX_BYTES:
-                raise ValueError("Ambiguous or oversized evidence")
-            record = json.loads(archive.read(MEMBER).decode("utf-8"), object_pairs_hook=_unique_object)
-            if (record.keys() != {"version", "targets", "acceptance_id"}
-                    or type(record["version"]) is not int or record["version"] != 1):
-                raise ValueError("Invalid acceptance record")
-            _check_inputs({"project_id": "", "targets": record["targets"],
-                           "expected_acceptance_id": record["acceptance_id"]})
+            record = _read_record(archive)
             _check_model(archive, record)
     except Exception:
         return {"status": "invalid", "message": "Unreadable, invalid or mismatched CAD checks. Stop and review."}
@@ -127,6 +133,7 @@ def inspect_acceptance(package: Path) -> dict:
 
 def save_acceptance(settings: Any, inp: dict) -> dict:
     """Publish a validated standalone copy without touching the working package."""
+    from .cad_generation import _replace_member
     from .runtime_registry.aieng import _copy_valid_package
 
     try:
@@ -150,14 +157,27 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
             snapshot = Path(work) / "model.aieng"
             _copy_valid_package(source, snapshot)
             with ZipFile(snapshot, "a") as archive:
-                if any(name.rstrip("/").casefold() == MEMBER for name in archive.namelist()):
-                    return {"status": "error", "code": "acceptance_already_present"}
+                existing = any(name.rstrip("/").casefold() == MEMBER for name in archive.namelist())
+                if existing:
+                    if inp.get("replace_existing") is not True:
+                        return {"status": "error", "code": "acceptance_already_present",
+                                "message": "Review fresh cad_validate_targets results. With explicit permission, "
+                                           "pass replace_existing=true and the new targets and ID to replace "
+                                           "checks only in the exported copy."}
+                    try:
+                        _read_record(archive)
+                    except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
+                        return {"status": "error", "code": "invalid_previous_acceptance",
+                                "message": "Cannot replace malformed previous checks."}
                 try:
                     _check_model(archive, record)
                 except ValueError:
                     return {"status": "error", "code": "acceptance_mismatch",
                             "message": "Stop and review current geometry and ordered targets."}
-                archive.writestr(MEMBER, payload)
+                if not existing:
+                    archive.writestr(MEMBER, payload)
+            if existing:
+                _replace_member(snapshot, MEMBER, payload)
             folder.mkdir(exist_ok=True)
             destination = folder / f"acceptance-{uuid4().hex}.aieng"
             _copy_valid_package(snapshot, destination)

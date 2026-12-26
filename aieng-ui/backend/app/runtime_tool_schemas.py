@@ -2974,7 +2974,11 @@ TOOL_SCHEMAS["cad.save_acceptance"] = {
     "required": ["project_id", "targets", "expected_acceptance_id"],
     "properties": {
         "project_id": _validation["project_id"],
-        "expected_acceptance_id": {**_validation["expected_acceptance_id"], "pattern": "^[0-9a-f]{64}$"},
+        "expected_acceptance_id": {**_validation["expected_acceptance_id"], "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+        "replace_existing": {
+            "type": "boolean",
+            "description": "Only with explicit permission replace prior checks in the new copy, never the original.",
+        },
         "targets": {**_targets, "maxItems": 128, "uniqueItems": True,
                     "items": {**_targets["items"], "additionalProperties": False}},
     },
