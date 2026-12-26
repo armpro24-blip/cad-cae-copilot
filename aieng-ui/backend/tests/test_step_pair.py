@@ -94,10 +94,90 @@ def test_compare_step_to(tmp_path, project):
     assert "duplicate" in inspect(compare_step_to=target)["message"]
 
 
+@pytest.mark.parametrize("role", ["source", "generated"])
+def test_compare_assembly(tmp_path, project, role):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Pos
+
+    package, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    box = Box(6, 4, 2)
+    fixed = Pos(15, 0, 0) * box
+    _step(package, role, Pos(3, 0, 0) * Compound(children=[box, fixed]))
+    _step(delivery, "source", Pos(3, 0, 0) * Compound(children=[fixed, Pos(2, 0, 0) * box]))
+    before = package.read_bytes(), delivery.read_bytes()
+    target = dict(project_id=other, reference_member=role)
+    assert "body_map" in inspect(compare_step_to=target)["message"]
+    ref = inspect(face_query=dict(step_member=role))
+    got = runtime.invoke_tool("aieng.inspect_package", dict(project_id=other, face_query=dict(step_member="source")))
+
+    def left_to_right(query):
+        faces = sorted(query["faces"], key=lambda face: face["bounding_box"][0])
+        return list(dict.fromkeys(face["body_id"] for face in faces))
+
+    ids = left_to_right(ref)
+    assert ids == left_to_right(got)[::-1]
+    pairs = [dict(reference=a, delivered=b) for a, b in zip(ids, reversed(ids))]
+    mapping = dict(reference_sha256=ref["sha256"], delivered_sha256=got["sha256"], pairs=pairs)
+    result = inspect(compare_step_to=dict(target, body_map=mapping))
+    assert result["reference"]["sha256"] == ref["sha256"]
+    assert result["delivered"]["sha256"] == got["sha256"]
+    assert "added" not in result and "no inferred correspondence" in result["scope"]
+    moved, unchanged = result["body_pairs"]
+    assert unchanged["added"] == unchanged["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+    assert pairs[0].items() <= moved.items()
+    assert moved["reference_volume_mm3"] == pytest.approx(48)
+    assert moved["delivered_volume_mm3"] == pytest.approx(48)
+    for direction, x in (("added", 6), ("removed", 0)):
+        assert moved[direction]["volume_mm3"] == pytest.approx(16)
+        assert moved[direction]["bounds_xyz_mm"]["min"] == pytest.approx([x, -2, -1])
+        assert moved[direction]["bounds_xyz_mm"]["max"] == pytest.approx([x + 2, 2, 1])
+
+    def reject(bad, reason):
+        error = inspect(compare_step_to=dict(target, body_map=bad))
+        assert error["message"].startswith("422:") and reason in error["message"]
+
+    reject(dict(mapping, pairs=pairs[:1]), "exactly once")
+    for side in ("reference", "delivered"):
+        reject(dict(mapping, **{side + "_sha256": "0" * 64}), "Stale " + side)
+        for invalid in ("body_003", pairs[1][side]):
+            reject(dict(mapping, pairs=[dict(pairs[0], **{side: invalid}), pairs[1]]), side)
+    assert before == (package.read_bytes(), delivery.read_bytes())
+
+
+def test_compare_assembly_limit(tmp_path, project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Pos
+
+    package, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    boxes = [Pos(5 * i, 0, 0) * Box(1, 1, 1) for i in range(16)]
+    ref = _step(package, "source", Compound(children=boxes))
+    pairs = [dict(reference=f"body_{i:03d}", delivered=f"body_{17-i:03d}") for i in range(1, 17)]
+    for width in (1, 3):
+        create_package("delivery", delivery, overwrite=True)
+        boxes[0] = Box(width, 1, 1)
+        got = _step(delivery, "source", Compound(children=boxes[::-1]))
+        mapping = dict(reference_sha256=ref, delivered_sha256=got, pairs=pairs)
+        target = dict(project_id=other, reference_member="source", body_map=mapping)
+        results = inspect(compare_step_to=target)["body_pairs"]
+        assert len(results) == 16
+        assert results[0]["added"]["volume_mm3"] == pytest.approx(width - 1)
+        assert all(r["removed"]["volume_mm3"] == 0 for r in results)
+        assert all(r["added"]["volume_mm3"] == 0 for r in results[1:])
+
+
 def test_compare_step_to_errors(project):
     package, inspect = project
     pid = package.parent.name
     target = dict(project_id="000000000000", reference_member="source")
+    pair = dict(reference="body_001", delivered="body_001")
+    mapping = dict(reference_sha256="a" * 64, delivered_sha256="b" * 64, pairs=[pair])
+    for bad in (None, {}, dict(mapping, extra=True), dict(mapping, reference_sha256=None),
+                dict(mapping, delivered_sha256="xyz"), dict(mapping, pairs=[]), dict(mapping, pairs=[pair] * 17),
+                dict(mapping, pairs=[dict(pair, extra=True)]), dict(mapping, pairs=[dict(pair, reference=[])])):
+        assert inspect(compare_step_to=dict(target, body_map=bad))["message"].startswith("422:")
     for bad in (None, [], {}, {"project_id": pid}, dict(target, path="x.step"),
                 dict(target, reference_member="normalized"), dict(target, project_id=pid),
                 dict(target, project_id=[])):

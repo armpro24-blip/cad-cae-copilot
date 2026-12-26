@@ -6,6 +6,7 @@ Extracted from runtime_tool_registry.py to keep domain logic focused.
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,11 +18,27 @@ from filelock import FileLock
 
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
+from ..runtime_tool_schemas import MAX_BODY_PAIRS
 from .cad import STEP_EDIT_HINT
 
 LOGGER = logging.getLogger("app.app_factory")
 _MAX_RECEIVE_BYTES = 512 * 1024**2
 _MAX_RECEIVE_MEMBERS = 10_000
+
+
+def _validate_body_map(mapping: Any) -> None:
+    if not isinstance(mapping, dict) or mapping.keys() != {"reference_sha256", "delivered_sha256", "pairs"}:
+        raise HTTPException(422, "body_map requires only reference_sha256, delivered_sha256 and pairs")
+    for key in ("reference_sha256", "delivered_sha256"):
+        if not isinstance(mapping[key], str) or not re.fullmatch("[a-f0-9]{64}", mapping[key]):
+            raise HTTPException(422, f"Use the face_query sha256 for {key}")
+    pairs = mapping["pairs"]
+    if not isinstance(pairs, list) or not 1 <= len(pairs) <= MAX_BODY_PAIRS:
+        raise HTTPException(422, f"body_map requires 1 to {MAX_BODY_PAIRS} pairs")
+    for pair in pairs:
+        if (not isinstance(pair, dict) or pair.keys() != {"reference", "delivered"}
+                or not all(isinstance(v, str) and re.fullmatch("body_[0-9]{3}", v) for v in pair.values())):
+            raise HTTPException(422, "Each pair requires only reference and delivered face_query body IDs")
 
 
 def _copy_valid_package(source: Path, destination: Path) -> None:
@@ -246,8 +263,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise HTTPException(403, "Cannot compare projects in a single-project context")
             if inp.keys() - {"project_id", "compare_step_to"}:
                 raise HTTPException(422, "Cannot combine compare_step_to with other options")
-            if not isinstance(target, dict) or target.keys() != {"project_id", "reference_member"}:
-                raise HTTPException(422, "compare_step_to requires only project_id and reference_member")
+            required = {"project_id", "reference_member"}
+            if not isinstance(target, dict) or not required <= target.keys() <= required | {"body_map"}:
+                raise HTTPException(422, "compare_step_to requires project_id, reference_member and optional body_map")
+            if "body_map" in target:
+                _validate_body_map(target["body_map"])
             other = target["project_id"]
             if not all(isinstance(p, str) and p for p in (pid, other)) or pid == other:
                 raise HTTPException(422, "compare_step_to requires two distinct project IDs")
@@ -279,7 +299,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     if delivery is not None and target:
                         candidate = Path(tmp) / "delivery.aieng"
                         _copy_valid_package(delivery, candidate)
-                        return compare_step_to(snapshot, pid, target["reference_member"], candidate, target["project_id"])
+                        return compare_step_to(snapshot, pid, target["reference_member"], candidate,
+                                               target["project_id"], target.get("body_map"))
                     return compare_step_pair(snapshot)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -1813,7 +1834,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
             "For a separately imported STEP use compare_step_to with its project_id and the "
-            "primary reference_member (source or generated). "
+            "primary reference_member (source or generated). For assemblies supply a complete "
+            "body_map using face_query body IDs and sha256 for each STEP. "
             "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
             "For independent named loads, see step_load_cases for limits, whole-part and regional "

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
+MAX_BODY_PAIRS = 16
+
 
 def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """Reusable schema for tools that only need a project_id."""
@@ -914,10 +916,31 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "properties": {
                 "project_id": {"type": "string", "description": "Second project containing the imported delivery."},
                 "reference_member": {"type": "string", "enum": ["source", "generated"]},
+                "body_map": {
+                    "type": "object", "additionalProperties": False,
+                    "required": ["reference_sha256", "delivered_sha256", "pairs"],
+                    "properties": {
+                        "reference_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                        "delivered_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                        "pairs": {
+                            "type": "array", "minItems": 1, "maxItems": MAX_BODY_PAIRS,
+                            "items": {
+                                "type": "object", "additionalProperties": False,
+                                "required": ["reference", "delivered"],
+                                "properties": {
+                                    "reference": {"type": "string", "pattern": "^body_[0-9]{3}$"},
+                                    "delivered": {"type": "string", "pattern": "^body_[0-9]{3}$"},
+                                },
+                            },
+                        },
+                    },
+                },
             },
             "description": (
                 "Compare the primary project's reference_member to the second project's source.step "
-                "(one solid each). SHA256, added/removed volumes and bounds in global mm without alignment. "
+                "for added/removed volumes and bounds in global mm without alignment. One solid each unless "
+                "body_map supplied: use face_query.step_member on reference_member and delivered source "
+                "for both sha256 values and pair every local body_id exactly once on each side. "
                 "Exclusive of all other inspection options."
             ),
         },

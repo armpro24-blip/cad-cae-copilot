@@ -45,7 +45,7 @@ def _volume(solid: TopoDS_Shape) -> float:
     return volume
 
 
-def _read(archive: ZipFile, member: str) -> tuple[list[TopoDS_Shape], dict]:
+def _read(archive: ZipFile, member: str) -> tuple[dict[str, TopoDS_Shape], dict]:
     if member not in archive.namelist():
         raise ValueError(f"Missing {member}")
     data = archive.read(member)
@@ -58,7 +58,7 @@ def _read(archive: ZipFile, member: str) -> tuple[list[TopoDS_Shape], dict]:
     shape = reader.OneShape()
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape in {member}")
-    solids = list(_solids(shape))
+    solids = {f"body_{i:03d}": solid for i, solid in enumerate(_solids(shape), 1)}
     if not solids:
         raise ValueError(f"No solids in {member}")
     return solids, {"member": member, "sha256": hashlib.sha256(data).hexdigest()}
@@ -68,7 +68,8 @@ def _read_single(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
     solids, info = _read(archive, member)
     if len(solids) != 1:
         raise ValueError(f"Expected exactly one solid in {member}")
-    return solids[0], {**info, "volume_mm3": _volume(solids[0])}
+    solid, = solids.values()
+    return solid, {**info, "volume_mm3": _volume(solid)}
 
 
 def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
@@ -90,7 +91,7 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
     faces = []
     # TopoDS_Iterator accumulates parent placements. Extract occurrences separately
     # so repeated geometry cannot share a face ID or lose its owner.
-    for index, solid in enumerate(solids, 1):
+    for body_id, solid in solids.items():
         volume = _volume(solid)
         if not assembly:
             info["volume_mm3"] = volume
@@ -99,7 +100,6 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
         extracted = [e for e in _build_entities_ocp(solid) if e["type"] == "face"]
         if not extracted or len(extracted) != expected.Size():
             raise ValueError(f"Incomplete face extraction from {member}")
-        body_id = f"body_{index:03d}"
         prefix = f"step:{role}:{body_id}:" if assembly else f"step:{role}:"
         ids = set()
         for face in extracted:
@@ -115,7 +115,9 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
         "scope": (
             f"Independent packaged STEP readback, {scope} in imported XYZ (mm, mm^2). "
             "Measurements depend on kernel tolerances. Face and body IDs are local to this "
-            "inspection only, not project selections. No revision or design intent inferred."
+            "STEP hash only, not project selections. No revision or design intent inferred."
+            + (" Use body IDs with this sha256 in compare_step_to.body_map for source or generated."
+               if assembly and role != "normalized" else "")
         ),
     }, faces
 
@@ -143,28 +145,54 @@ def compare_step_pair(snapshot: Path) -> dict:
         source, source_info = _read_single(archive, "geometry/source.step")
         generated, generated_info = _read_single(archive, "geometry/generated.step")
     return {"source": source_info, "generated": generated_info,
-            **_compare(source, generated, "source", "generated")}
+            **_cuts(source, generated), **_scope("source", "generated")}
 
 
 def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
-                    delivery: Path, delivery_id: str) -> dict:
+                    delivery: Path, delivery_id: str, body_map: dict | None = None) -> dict:
     """Compare a named reference against the delivered project's imported source."""
     member = {"source": "geometry/source.step", "generated": "geometry/generated.step"}[reference_member]
     with ZipFile(snapshot) as archive:
-        reference, ref_info = _read_single(archive, member)
+        reference, ref_info = _read(archive, member)
     with ZipFile(delivery) as archive:
-        delivered, delivered_info = _read_single(archive, "geometry/source.step")
-    return {
+        delivered, delivered_info = _read(archive, "geometry/source.step")
+    result = {
         "reference": {"project_id": project_id, **ref_info},
         "delivered": {"project_id": delivery_id, **delivered_info},
-        **_compare(reference, delivered, "reference", "delivered"),
+        **_scope("reference", "delivered"),
     }
+    if body_map is None:
+        for side, bodies in (("reference", reference), ("delivered", delivered)):
+            if len(bodies) != 1:
+                raise ValueError(f"Expected exactly one solid in {result[side]['member']}; "
+                                 "use compare_step_to.body_map with both face_query hashes and all body IDs")
+            result[side]["volume_mm3"] = _volume(bodies["body_001"])
+        return {**result, **_cuts(reference["body_001"], delivered["body_001"])}
+
+    pairs = body_map["pairs"]
+    for side, bodies in (("reference", reference), ("delivered", delivered)):
+        if body_map[f"{side}_sha256"] != result[side]["sha256"]:
+            raise ValueError(f"Stale {side} sha256; repeat face_query and check the mapping")
+        if len(pairs) != len(bodies) or {pair[side] for pair in pairs} != bodies.keys():
+            raise ValueError(f"Pair each {side} body ID exactly once")
+        result[side]["solid_count"] = len(bodies)
+    result["scope"] += " Caller-supplied pairs only; no inferred correspondence, fit check or net assembly volume."
+    result["body_pairs"] = []
+    for pair in pairs:
+        before, after = reference[pair["reference"]], delivered[pair["delivered"]]
+        result["body_pairs"].append({
+            **pair, "reference_volume_mm3": _volume(before), "delivered_volume_mm3": _volume(after),
+            **_cuts(before, after),
+        })
+    return result
 
 
-def _compare(before: TopoDS_Shape, after: TopoDS_Shape, left: str, right: str) -> dict:
+def _cuts(before: TopoDS_Shape, after: TopoDS_Shape) -> dict:
+    return {"added": _difference(after, before), "removed": _difference(before, after)}
+
+
+def _scope(left: str, right: str) -> dict:
     return {
-        "added": _difference(after, before),
-        "removed": _difference(before, after),
         "scope": (
             f"Packaged STEP only, global XYZ without alignment. OCC solid cuts: added = {right} "
             f"minus {left}; removed = {left} minus {right}. Numerical estimates subject to imported "
