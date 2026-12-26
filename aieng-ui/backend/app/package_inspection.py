@@ -34,9 +34,9 @@ def inspection_plan(package_path: Path, members: list[str], project_id: str) -> 
         "member": _HANDOFF,
         "status": "unverified",
         "note": "Multi-load intent only, not setup or results. Geometry and material unchecked. Preview does not authorize or run a solve.",
-        "edit_guidance": "Undo may be unavailable for the first edit. If authorized, export STEP and "
-                         "import it into a new project before editing. STEP carries geometry only. "
-                         "Recheck the original conditions on the copy.",
+        "edit_guidance": "Keep the original file. For an authorized edit, stay in this project. Check "
+                         "can_undo and the current revision before undo. Recheck loads, supports and "
+                         "result validity after each change.",
         "next_action": {
             "tool": "cae_preview_recipe",
             "read_only": True,

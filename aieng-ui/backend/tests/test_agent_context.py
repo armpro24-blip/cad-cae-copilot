@@ -87,7 +87,7 @@ def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
                 }
                 focus = context["agent_brief"]["next_decision_focus"][0]
                 assert "cae_preview_recipe" in focus and "solver_budget=0" in focus
-                assert "new project" in plan["edit_guidance"] and plan["edit_guidance"] in focus
+                assert "can_undo" in plan["edit_guidance"] and plan["edit_guidance"] in focus
             else:
                 assert plan["status"] == "invalid_or_unreadable"
                 assert "next_action" not in plan
