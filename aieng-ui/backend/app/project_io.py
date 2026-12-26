@@ -903,15 +903,44 @@ def _drop_manifest_resource(resources: Any, path: str) -> None:
         _drop_manifest_resource(value, path)
 
 
+_PARSED_SUPPORTS = "simulation/cae_imports/parsed_boundary_conditions.json"
+_PARSED_LOADS = "simulation/cae_imports/parsed_loads.json"
+
+
+def _validate_parsed_overwrites(
+    members: dict[str, bytes], original: dict[str, bytes | None],
+) -> None:
+    """Protect valid documents without requiring legacy or first writes to be complete."""
+    from aieng.validate import SCHEMA_FILES, _schema_validator
+
+    for path in (_PARSED_SUPPORTS, _PARSED_LOADS):
+        before = original.get(path)
+        if before is None or path not in members:
+            continue
+        try:
+            previous = json.loads(before)
+        except ValueError:
+            continue
+        validator = _schema_validator(SCHEMA_FILES[path])
+        if validator is None:
+            raise ValueError(f"{path}: schema validation unavailable")
+        if not validator.is_valid(previous):
+            continue
+        error = next(validator.iter_errors(json.loads(members[path])), None)
+        if error:
+            raise ValueError(
+                f"{path} schema error at {error.json_path}: {error.message}. "
+                "Use merge_object for partial updates or supply a complete document."
+            )
+
+
 def _validate_patched_mapping(
     members: dict[str, bytes], changed_paths: list[str], existing_names: set[str],
 ) -> None:
     """Check references after the whole batch, even when only their targets changed."""
     path = "simulation/cae_mapping.json"
     setup_path = "simulation/setup.yaml"
-    supports = "simulation/cae_imports/parsed_boundary_conditions.json"
-    loads = "simulation/cae_imports/parsed_loads.json"
-    if path not in members or {path, setup_path, supports, loads}.isdisjoint(changed_paths):
+    if path not in members or {path, setup_path, _PARSED_SUPPORTS, _PARSED_LOADS}.isdisjoint(changed_paths):
         return
 
     from aieng.validate import (
@@ -925,7 +954,7 @@ def _validate_patched_mapping(
     mapping = document(path)
     setup = yaml.safe_load(members.get(setup_path, b""))
     targets = _cae_target_ids(
-        (document(supports), "boundary_conditions"), (document(loads), "loads"),
+        (document(_PARSED_SUPPORTS), "boundary_conditions"), (document(_PARSED_LOADS), "loads"),
         (setup, "boundary_conditions"), (setup, "loads"),
     )
     rows = mapping.get("mappings") if isinstance(mapping, dict) else None
@@ -1046,6 +1075,7 @@ def _apply_patches_to_package(
         artifact_diffs.append(diff_meta)
 
     _validate_patched_mapping(members, changed_paths, existing_names)
+    _validate_parsed_overwrites(members, original)
 
     # Compare final values, not individual operations, and commit status in the same ZIP.
     affected = [path for path, before in original.items()

@@ -5,8 +5,8 @@ import math
 import re
 from collections import defaultdict
 
-from .force_balance import _cards
-from .surface_loads import Vec
+from .force_balance import _cards, _uniform_blocks
+from .surface_loads import Vec, parse_mesh
 
 
 def _simple_cards(deck: str, analysis_type: str = "static") -> bool:
@@ -59,6 +59,7 @@ def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]],
             raise ValueError
         allowed = set().union(*targets.values())
         forces = defaultdict(float)
+        explicit_zero = False
         for key, fields in _cards(deck):
             if key == "*BOUNDARY":
                 name, first, last, value = fields
@@ -71,13 +72,21 @@ def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]],
                 ids = {int(target)} if target.isdigit() else targets[target]
                 if not 1 <= dof <= 3 or not math.isfinite(force) or not ids <= allowed:
                     raise ValueError
+                explicit_zero |= force == 0
                 for n in ids:
                     forces[n, dof] += force
 
         # Flat quadratic faces can have zero corner shares. Report the actual
         # loaded nodes separately; don't attribute shared nodes to a CAD face.
         loaded = {n for (n, _), force in forces.items() if force}
-        if not all(fixed.values()) or any(ids.isdisjoint(loaded) for ids in targets.values()):
+        if not all(fixed.values()):
+            raise ValueError
+        if explicit_zero:
+            # Only a complete generated block can establish a zero face load.
+            _, elements, _ = parse_mesh(deck)
+            if not loaded or not _uniform_blocks(deck, sorted(targets), nodes, elements, sets):
+                raise ValueError
+        elif any(ids.isdisjoint(loaded) for ids in targets.values()):
             raise ValueError
         for name, dofs in fixed.items():
             regions[name]["fixed_dofs"] = sorted(dofs)
@@ -92,5 +101,5 @@ def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]],
                 raise ValueError
             summary["concentrated_force"] = {**_bounds(loaded, nodes), "total_n": total}
         return summary
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except (KeyError, TypeError, ValueError, ArithmeticError, StopIteration):
         return {"status": "unknown", "reason": "Unsupported or incomplete restraint/load mapping"}

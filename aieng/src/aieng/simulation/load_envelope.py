@@ -123,7 +123,7 @@ def _measure(package, run_id, current, component, limit):
                  balance.get("reason", "Force or moment equilibrium failed"))
         forces = balance.get("load_sets_n")
         _require(forces and forces == balance.get("uniform_face_loads_n")
-                 and all(any(force) for force in forces.values()),
+                 and any(any(force) for force in forces.values()),
                  balance.get("load_sets_reason", "Incomplete or unsupported uniform face load sets"))
         values = results._displacements(frd)
         faces = []
