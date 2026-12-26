@@ -6068,6 +6068,15 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
                 "message": "expected_acceptance_id must be 64 lowercase hexadecimal characters."}
 
     targets = inp.get("targets")
+    motion_id = inp.get("expected_motion_id")
+    if "expected_motion_id" in inp:
+        if not isinstance(motion_id, str) or not re.fullmatch(r"[0-9a-f]{64}", motion_id):
+            return {"status": "error", "code": "invalid_motion_id",
+                    "message": "expected_motion_id must be 64 lowercase hexadecimal characters."}
+        if expected is None or not isinstance(targets, list) or not targets:
+            return {"status": "error", "code": "missing_motion_inputs",
+                    "message": "Pass explicit ordered saved targets and expected_acceptance_id for travel clearance."}
+
     targets_source = "explicit"
     if not isinstance(targets, list) or not targets:
         # fall back to the CAD brief's targets (#290) â€” closes the planâ†’verify loop
@@ -6083,9 +6092,23 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     pkg, err = _resolve_package_for_assembly(settings, project_id)
     if err is not None:
         return err
+    motion = None
     try:
         with zipfile.ZipFile(pkg, "r") as zf:
-            topo, fg, step_bytes = _validation_model(zf)
+            if motion_id is None:
+                topo, fg, step_bytes = _validation_model(zf)
+            else:
+                from .cad_acceptance import _check_model, _read_record
+
+                try:
+                    record = _read_record(zf)
+                    if record.get("motion_id") != motion_id or record["acceptance_id"] != expected:
+                        raise ValueError("Mismatched saved IDs")
+                    topo, fg, step_bytes = _check_model(zf, record)
+                    motion = record["motion_criteria"]
+                except Exception:
+                    return {"status": "error", "code": "motion_mismatch",
+                            "message": "Missing, invalid or mismatched saved motion checks. Stop and review."}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
     if not topo.get("entities"):
@@ -6104,7 +6127,8 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     needs_brep = any(
         isinstance(t, dict) and t.get("kind") in BREP_TARGET_KINDS for t in targets
     )
-    if needs_brep or measure_bounds:
+    travel = None
+    if needs_brep or measure_bounds or motion is not None:
         if step_bytes is None:
             brep_error = "No current STEP geometry; exact B-Rep checks unavailable"
         else:
@@ -6115,13 +6139,23 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
                     brep_timeout = max(1, min(int(inp.get("brep_timeout", 120)), 600))
                 except (TypeError, ValueError):
                     brep_timeout = 120
-                brep_report = run_brep_checks(
-                    step_path,
-                    targets,
-                    topology_map=topo,
-                    timeout=brep_timeout,
-                    measure_bounds=measure_bounds,
-                )
+                try:
+                    brep_report = run_brep_checks(
+                        step_path,
+                        targets,
+                        topology_map=topo,
+                        timeout=brep_timeout,
+                        measure_bounds=measure_bounds,
+                        **({"motion_criteria": motion} if motion is not None else {}),
+                    )
+                except Exception as exc:
+                    if motion is None:
+                        raise
+                    brep_report = {"error": f"B-Rep checker failed: {exc}"}
+                if motion is not None:
+                    if not isinstance(brep_report, dict):
+                        brep_report = {"error": "Missing B-Rep report"}
+                    travel = brep_report.get("travel_clearance")
                 if measure_bounds:
                     step_bounds = brep_report.get("step_bounds", {})
                 brep_results = brep_report.get("results")
@@ -6131,6 +6165,21 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     out: dict[str, Any] = {"status": "ok", "project_id": project_id,
                            "geometry_id": geometry_id, "acceptance_id": acceptance_id,
                            "targets_source": targets_source, **report}
+    if motion is not None:
+        if (brep_error is not None or not isinstance(travel, dict)
+                or travel.get("verdict") not in ("pass", "fail", "unknown")
+                or not isinstance(travel.get("detail"), str)
+                or type(travel.get("evaluations")) is not int or travel["evaluations"] < 0):
+            travel = {"verdict": "unknown", "evaluations": 0,
+                      "detail": brep_error or "Missing or invalid travel clearance result."}
+        out["summary_scope"] = "Starting pose targets only"
+        out["travel_clearance"] = {
+            **travel, "motion_id": motion_id,
+            "scope": "Continuous rigid rotation: moving vs clearance bodies only. "
+                     "No other pairs, general interference check or motion approval.",
+        }
+        if travel["verdict"] == "fail" or (travel["verdict"] == "unknown" and out["verdict"] != "fail"):
+            out["verdict"] = travel["verdict"]
     if brep_error:
         out["brep_honesty"] = f"Exact B-Rep checks could not run: {brep_error}"
     if any(t["kind"] in BREP_TARGET_KINDS and t["status"] == "unknown"
