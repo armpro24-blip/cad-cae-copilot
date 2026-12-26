@@ -914,8 +914,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "type": "object", "additionalProperties": False,
             "required": ["project_id", "reference_member"],
             "properties": {
-                "project_id": {"type": "string", "description": "Second project containing the imported delivery."},
+                "project_id": {"type": "string", "description": "Second project containing the delivered STEP."},
                 "reference_member": {"type": "string", "enum": ["source", "generated"]},
+                "delivered_member": {"type": "string", "enum": ["source", "generated"], "default": "source"},
                 "body_map": {
                     "type": "object", "additionalProperties": False,
                     "required": ["reference_sha256", "delivered_sha256", "pairs"],
@@ -937,9 +938,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "description": (
-                "Compare the primary project's reference_member to the second project's source.step "
+                "Compare the primary project's reference_member to the second project's delivered_member (default source) "
                 "for added/removed volumes and bounds in global mm without alignment. One solid each unless "
-                "body_map supplied: use face_query.step_member on reference_member and delivered source "
+                "body_map supplied: use face_query.step_member on each selected member "
                 "for both sha256 values and pair every local body_id exactly once on each side. "
                 "Exclusive of all other inspection options."
             ),

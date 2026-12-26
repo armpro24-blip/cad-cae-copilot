@@ -71,8 +71,10 @@ def test_compare_step_to(tmp_path, project):
     target = dict(project_id=other, reference_member="generated")
     box = Box(6, 4, 2)
     _step(package, "source", box)
-    _step(delivery, "generated", box)
+    revised = _step(delivery, "generated", Pos(2, 0, 0) * box)
     assert "Missing geometry/generated.step" in inspect(compare_step_to=target)["message"]
+    reverse = dict(project_id=pid, reference_member="generated", delivered_member="generated")
+    assert "Missing geometry/generated.step" in inspect(project_id=other, compare_step_to=reverse)["message"]
     generated = _step(package, "generated", Pos(-2, 0, 0) * box)
     assert "Missing geometry/source.step" in inspect(compare_step_to=target)["message"]
     digest = _step(delivery, "source", box)
@@ -80,6 +82,7 @@ def test_compare_step_to(tmp_path, project):
     same = inspect(compare_step_to=dict(target, reference_member="source"))
     assert same["added"] == same["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
     changed = inspect(compare_step_to=target)
+    assert inspect(compare_step_to=dict(target, delivered_member="source")) == changed
     for role, project_id, member, sha in (("reference", pid, "generated", generated),
                                            ("delivered", other, "source", digest)):
         assert changed[role] == dict(project_id=project_id, member=f"geometry/{member}.step",
@@ -88,6 +91,14 @@ def test_compare_step_to(tmp_path, project):
         assert changed[role]["volume_mm3"] == pytest.approx(16)
         assert changed[role]["bounds_xyz_mm"]["min"] == pytest.approx([x, -2, -1])
         assert changed[role]["bounds_xyz_mm"]["max"] == pytest.approx([x + 2, 2, 1])
+    revisions = inspect(compare_step_to=dict(target, delivered_member="generated"))
+    assert revisions["reference"] == changed["reference"]
+    assert revisions["delivered"] == dict(project_id=other, member="geometry/generated.step",
+                                         sha256=revised, volume_mm3=pytest.approx(48))
+    for role, x in (("added", 1), ("removed", -5)):
+        assert revisions[role]["volume_mm3"] == pytest.approx(32)
+        assert revisions[role]["bounds_xyz_mm"]["min"] == pytest.approx([x, -2, -1])
+        assert revisions[role]["bounds_xyz_mm"]["max"] == pytest.approx([x + 4, 2, 1])
     assert before == (package.read_bytes(), delivery.read_bytes())
     with pytest.warns(UserWarning, match="Duplicate"):
         _step(delivery, "source", box)
@@ -95,7 +106,8 @@ def test_compare_step_to(tmp_path, project):
 
 
 @pytest.mark.parametrize("role", ["source", "generated"])
-def test_compare_assembly(tmp_path, project, role):
+@pytest.mark.parametrize("delivered", ["source", "generated"])
+def test_compare_assembly(tmp_path, project, role, delivered):
     pytest.importorskip("build123d")
     from build123d import Box, Compound, Pos
 
@@ -105,12 +117,12 @@ def test_compare_assembly(tmp_path, project, role):
     box = Box(6, 4, 2)
     fixed = Pos(15, 0, 0) * box
     _step(package, role, Pos(3, 0, 0) * Compound(children=[box, fixed]))
-    _step(delivery, "source", Pos(3, 0, 0) * Compound(children=[fixed, Pos(2, 0, 0) * box]))
+    _step(delivery, delivered, Pos(3, 0, 0) * Compound(children=[fixed, Pos(2, 0, 0) * box]))
     before = package.read_bytes(), delivery.read_bytes()
-    target = dict(project_id=other, reference_member=role)
+    target = dict(project_id=other, reference_member=role, delivered_member=delivered)
     assert "body_map" in inspect(compare_step_to=target)["message"]
     ref = inspect(face_query=dict(step_member=role))
-    got = runtime.invoke_tool("aieng.inspect_package", dict(project_id=other, face_query=dict(step_member="source")))
+    got = runtime.invoke_tool("aieng.inspect_package", dict(project_id=other, face_query=dict(step_member=delivered)))
 
     def left_to_right(query):
         faces = sorted(query["faces"], key=lambda face: face["bounding_box"][0])
@@ -172,6 +184,9 @@ def test_compare_step_to_errors(project):
     package, inspect = project
     pid = package.parent.name
     target = dict(project_id="000000000000", reference_member="source")
+    for invalid in (None, False, [], {}, "normalized", "geometry/generated.step", "../source"):
+        error = inspect(compare_step_to=dict(target, delivered_member=invalid))
+        assert error["message"].startswith("422: delivered_member")
     pair = dict(reference="body_001", delivered="body_001")
     mapping = dict(reference_sha256="a" * 64, delivered_sha256="b" * 64, pairs=[pair])
     for bad in (None, {}, dict(mapping, extra=True), dict(mapping, reference_sha256=None),

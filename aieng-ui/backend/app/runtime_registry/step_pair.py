@@ -149,13 +149,14 @@ def compare_step_pair(snapshot: Path) -> dict:
 
 
 def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
-                    delivery: Path, delivery_id: str, body_map: dict | None = None) -> dict:
-    """Compare a named reference against the delivered project's imported source."""
-    member = {"source": "geometry/source.step", "generated": "geometry/generated.step"}[reference_member]
+                    delivery: Path, delivery_id: str, body_map: dict | None = None,
+                    *, delivered_member: str = "source") -> dict:
+    """Compare selected STEP members of two package snapshots."""
+    members = {"source": "geometry/source.step", "generated": "geometry/generated.step"}
     with ZipFile(snapshot) as archive:
-        reference, ref_info = _read(archive, member)
+        reference, ref_info = _read(archive, members[reference_member])
     with ZipFile(delivery) as archive:
-        delivered, delivered_info = _read(archive, "geometry/source.step")
+        delivered, delivered_info = _read(archive, members[delivered_member])
     result = {
         "reference": {"project_id": project_id, **ref_info},
         "delivered": {"project_id": delivery_id, **delivered_info},
