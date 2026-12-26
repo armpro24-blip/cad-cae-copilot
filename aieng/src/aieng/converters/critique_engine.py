@@ -381,12 +381,24 @@ def assess_modeling_fidelity(
             "sweep() / revolve() between profiles instead of stacking primitives.",
         )
 
-    # Per-part: a bare 6-face axis-aligned box with no features (cylinders excluded).
+    # Six faces suggest a box only in the absence of contrary surface data.
+    # Shared faces may lack body_id; slim graphs may lack face IDs.
+    curved_faces: set[str] = set()
+    curved_bodies: set[str] = set()
+    for face in entities:
+        if face.get("type") != "face" or face.get("surface_type") in (None, "", "unknown", "plane"):
+            continue
+        if face.get("id"):
+            curved_faces.add(face["id"])
+        if face.get("body_id"):
+            curved_bodies.add(face["body_id"])
+
     featureless = 0
     for feat in named:
         geo = feat.get("geometry_refs") or {}
-        fc = _feature_face_count(geo)
-        if fc == 6:
+        if _feature_face_count(geo) != 6:
+            continue
+        if geo.get("body") not in curved_bodies and curved_faces.isdisjoint(geo.get("faces") or []):
             featureless += 1
             if featureless <= 3:
                 score -= 10

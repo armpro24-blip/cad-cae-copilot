@@ -204,6 +204,47 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     assert call(valid)["message"] == "invalid review"
 
 
+def test_compare_steps_in_one_import(receive_project):
+    from pathlib import Path
+    from aieng.package import create_package
+    from test_step_pair import _step
+
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Pos
+
+    call, project, source = receive_project
+    create_package("pair", source, overwrite=True)
+    fixed = Pos(10, 0, 0) * Box(1, 1, 1)
+    for member, width in (("source", 1), ("generated", 3)):
+        _step(source, member, Compound(children=[Box(width, 1, 1), fixed]))
+    pid = project.name
+    active = Path(call("aieng_convert", project_id=pid, sourcePath=str(source))["out_path"])
+    before = active.read_bytes()
+
+    def inspect(**args):
+        return call("aieng_inspect_package", project_id=pid, **args)
+
+    for ref, delivered in (("source", "generated"), ("generated", "source")):
+        target = dict(project_id=pid, reference_member=ref)
+        assert "delivered_member" in inspect(compare_step_to=target)["message"]
+        assert "distinct" in inspect(compare_step_to=dict(target, delivered_member=ref))["message"]
+        target["delivered_member"] = delivered
+        assert "body_map" in inspect(compare_step_to=target)["message"]
+        mapping = {"pairs": [dict(reference=i, delivered=i) for i in ("body_001", "body_002")]}
+        for side, member in (("reference", ref), ("delivered", delivered)):
+            mapping[side + "_sha256"] = inspect(face_query=dict(step_member=member))["sha256"]
+        result = inspect(compare_step_to=dict(target, body_map=mapping))
+        assert result["reference"]["project_id"] == result["delivered"]["project_id"] == pid
+        assert result["reference"]["member"] == f"geometry/{ref}.step"
+        assert result["delivered"]["member"] == f"geometry/{delivered}.step"
+        assert "No revision history" in result["scope"]
+        volumes = [sum(pair[key]["volume_mm3"] for pair in result["body_pairs"]) for key in ("added", "removed")]
+        assert volumes == pytest.approx([2, 0] if ref == "source" else [0, 2])
+        mapping["delivered_sha256"] = mapping["reference_sha256"]
+        assert "Stale delivered" in inspect(compare_step_to=dict(target, body_map=mapping))["message"]
+    assert active.read_bytes() == before
+
+
 def test_archived_displacement_peak(receive_project) -> None:
     import asyncio
     from pathlib import Path

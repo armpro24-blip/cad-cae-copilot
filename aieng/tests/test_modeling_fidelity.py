@@ -59,6 +59,36 @@ def test_cylinder_part_is_not_flagged_featureless() -> None:
     assert not any(f["rule"] == "featureless_box" for f in fid["findings"])
 
 
+def test_six_face_cross_drilled_pin_is_not_a_box() -> None:
+    topo = _topo([("b1", "pin", [0, 0, 0, 50, 8, 8])])
+    faces = [f"face_{i}" for i in range(6)]
+    topo["entities"].extend(
+        {"type": "face", "id": face, "surface_type": surface}
+        for face, surface in zip(faces, ["plane"] * 3 + ["cylinder"] * 3)
+    )
+    graph = {"features": [{
+        "type": "named_part", "name": "pin", "geometry_refs": {"body": "b1", "faces": faces},
+    }]}
+    fid = assess_modeling_fidelity(topo, graph, model_kind="mechanical")
+    assert fid["signals"]["featureless_box_parts"] == 0
+    assert fid["score"] == 100
+    assert fid["level"] == "designed"
+    assert not fid["findings"]
+
+
+def test_six_face_mixed_bodies_only_flag_planar_box_with_slim_graph() -> None:
+    topo = _topo([("b1", "taper", [0, 0, 0, 10, 10, 10]), ("b2", "block", [20, 0, 0, 30, 10, 10])])
+    for body, surface in (("b1", "cone"), ("b2", "plane")):
+        topo["entities"].extend(
+            {"type": "face", "id": f"{body}_{i}", "body_id": body, "surface_type": kind}
+            for i, kind in enumerate(["plane"] * 5 + [surface])
+        )
+    graph = _fg([("taper", 6, "b1"), ("block", 6, "b2")])
+    fid = assess_modeling_fidelity(topo, graph, model_kind="mechanical")
+    assert fid["signals"]["featureless_box_parts"] == 1
+    assert [f["feature"] for f in fid["findings"] if f["rule"] == "featureless_box"] == ["block"]
+
+
 def test_bare_box_part_is_flagged_featureless() -> None:
     topo = _topo([("body_001", "plate", [0, 0, 0, 100, 60, 8])])
     fid = assess_modeling_fidelity(topo, _fg([("plate", 6, "body_001")], adv=("fillet",)))
