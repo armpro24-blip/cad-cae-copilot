@@ -555,6 +555,7 @@ def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
                     return {"status": "error", "code": "wrong_direction", "message": "Operation not available."}
             staged = Path(tmp) / "restore.aieng"
             revision = _stage_cad_restore(pkg_path, snap_path, staged, "cad.redo" if redo else tool)
+            handoff_warnings = _cg._refresh_cad_handoff(staged, settings.aieng_root)
             if expected is not None:
                 change = _stage_change(pkg_path, staged, revision, redo)
                 validation = validate_cae_topology_references(staged)
@@ -613,6 +614,7 @@ def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
         return {
             "status": "ok", "project_id": project_id, "geometry_id": validation["topology_hash_current"],
             "revision_id": str(revision), "undone": not redo, "can_undo": redo, "can_redo": not redo,
+            **({"warnings": handoff_warnings} if handoff_warnings else {}),
             "change": change, "requires_revalidation": True, "unbound": unbound,
             "missing_face_ids": validation.get("missing_face_ids", []),
             "face_character_mismatches": validation.get("face_character_mismatches", []),
@@ -620,6 +622,7 @@ def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
     return {
         "status": "ok",
         "project_id": project_id,
+        **({"warnings": handoff_warnings} if handoff_warnings else {}),
         "restored_from": snapshot_id,
         "backup_snapshot_id": backup["snapshot_id"],
         "current_geometry_revision": revision,

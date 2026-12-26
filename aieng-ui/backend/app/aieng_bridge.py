@@ -138,6 +138,20 @@ def _track_handoff(pkg: Path) -> None:
     write_json_artifact_to_package(pkg, _HANDOFF_HASHES, hashes)
 
 
+def owned_handoff_paths(archive: zipfile.ZipFile) -> set[str]:
+    """Only unchanged, tracked handoff files may be invalidated by a CAD edit."""
+    names = set(archive.namelist())
+    if _HANDOFF_HASHES not in names or len(names) != len(archive.infolist()):
+        return set()
+    known = json.loads(archive.read(_HANDOFF_HASHES))
+    if not isinstance(known, dict):
+        raise ValueError("invalid handoff hashes")
+    return {
+        path for path in _HANDOFF_PATHS if path in names
+        and known.get(path) == hashlib.sha256(archive.read(path)).hexdigest()
+    }
+
+
 def refresh_solver_handoff(package_path: str | Path, *, aieng_root: str | Path) -> list[str]:
     """Publish all generated handoff files together, never replacing ambiguous content."""
     pkg = Path(package_path)
@@ -146,9 +160,9 @@ def refresh_solver_handoff(package_path: str | Path, *, aieng_root: str | Path) 
         names = set(archive.namelist())
         if len(names) != len(archive.infolist()):
             raise ValueError("duplicate package members")
-        known = json.loads(archive.read(_HANDOFF_HASHES)) if _HANDOFF_HASHES in names else {}
+        owned = owned_handoff_paths(archive)
         for path in _HANDOFF_PATHS:
-            if path in names and known.get(path) != hashlib.sha256(archive.read(path)).hexdigest():
+            if path in names and path not in owned:
                 raise ValueError(f"preserved edited or untracked {path}")
         resources = json.loads(archive.read("manifest.json")).get("resources", {})
         validation = resources.get("validation", {})
