@@ -76,3 +76,20 @@ def test_no_partial_evidence(old, new):
     assert result.keys() == {"status", "reason"}
     assert result["status"] == "unknown"
     assert result["reason"] and "unmapped_target" not in result["reason"]
+
+
+@pytest.mark.parametrize("rows", [
+    "",  # missing
+    "3,2,0\n4,2,0",  # partial
+    "3,2,0\n4,2,1\n5,2,0",  # mixed
+    "3,2,0\n4,2,0.0\n5,2,0",  # not generator formatting
+    "3,2,0\n4,1,0\n5,2,0",  # mixed DOF
+    "3,2,0\n4,2,0\n4,2,0",  # duplicate
+    "LOAD_002,2,0",  # not a face block
+])
+def test_zero_rows_require_a_complete_generated_face(rows):
+    deck = (DECK.replace("*NSET,NSET=BC_001", "5,6,0,1\n6,-4,0,0\n*ELEMENT,TYPE=C3D4\n"
+                         "1,1,2,6,3\n2,3,4,5,6\n*NSET,NSET=BC_001")
+            .replace("LOAD_001,GENERATE\n3,4,1", "LOAD_001\n1,2,6\n*NSET,NSET=LOAD_002\n3,4,5")
+            .replace("LOAD_001,2,-5", "1,2,-5\n2,2,-5\n6,2,-5\n" + rows))
+    assert _summary(deck)["status"] == "unknown"

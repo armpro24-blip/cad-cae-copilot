@@ -155,9 +155,14 @@ def _face_block(rows, shares: dict[int, float]) -> list[float]:
             raise ValueError("Unexpected CLOAD node or component")
         axis = dof
         value = float(field)
-        if not math.isfinite(value) or not value or field != f"{value:.8g}":
-            raise ValueError("Expected nonzero generated force")
+        if not math.isfinite(value) or field != f"{value:.8g}":
+            raise ValueError("Expected generated force")
         values.append(value)
+        if value == 0:
+            # Zero fixes the candidate total exactly. The final formatting
+            # check still verifies every weighted row, including signed zeros.
+            low, high = max(low, 0.0), min(high, 0.0)
+            continue
         # All rows must admit the same total at the generator's .8g precision.
         # Reformatting the rounded rows' sum alone can shift a last digit.
         mantissa, exponent = f"{abs(value):.7e}".split("e")

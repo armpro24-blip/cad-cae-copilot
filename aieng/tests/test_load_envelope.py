@@ -156,3 +156,58 @@ def test_duplicate_displacement_even_with_matching_hash(tmp_path):
     result = review_load_envelope(path, component="Uz", limit_mm=.145, run_ids=["run_002"])
     assert result["status"] == "insufficient_evidence"
     assert "duplicate" in result["runs"][0]["reason"]
+
+
+def test_explicit_zero_face(tmp_path):
+    from aieng.simulation.deck_generator import _LoadSurfaces, _distributed_lines
+    from aieng.simulation.static_setup_summary import setup_summary
+
+    # Synthetic endpoint on a current, identical mesh: 2*(55,35) - (20,70).
+    path = tmp_path / "endpoint.aieng"
+    prefix = "simulation/runs/run_003/"
+    with zipfile.ZipFile(PACKAGE) as src, zipfile.ZipFile(path, "w") as out:
+        deck = src.read(prefix + "solver_input.inp").decode()
+        surfaces = _LoadSurfaces(deck)
+        rows = _distributed_lines(
+            [{"target": "LOAD_001", "value": -90}, {"target": "LOAD_002", "value": 0}],
+            surfaces, [], dof_of=lambda _: 3, kind="Load",
+        )
+        deck = (deck[:deck.index("*CLOAD")] + "*CLOAD\n" + "\n".join(rows)
+                + "\n" + deck[deck.index("*NODE FILE"):])
+        fields = src.read(prefix + "outputs/result.frd").decode().splitlines()
+        other = src.read("simulation/runs/run_002/outputs/result.frd").decode().splitlines()
+        for field in ("DISP", "FORC"):
+            a, b = [next(i for i, line in enumerate(lines) if line.startswith(" -4  " + field))
+                    for lines in (fields, other)]
+            for i, line in enumerate(fields[a:]):
+                if line.startswith(" -3"):
+                    break
+                if line.startswith(" -1"):
+                    ref = other[b + i]
+                    assert line[:13] == ref[:13]
+                    fields[a + i] = line[:13] + "".join(
+                        f"{2 * float(line[j:j+12]) - float(ref[j:j+12]):12.5E}" for j in (13, 25, 37)
+                    )
+        data = {"solver_input.inp": deck.encode(), "outputs/result.frd": ("\n".join(fields) + "\n").encode()}
+        solver = json.loads(src.read(prefix + "solver_run.json"))
+        for key, raw in data.items():
+            solver["artifact_sha256"][key] = hashlib.sha256(raw).hexdigest()
+        provenance = json.loads(src.read(prefix + "deck_provenance.json"))
+        provenance["geometry_link"]["solver_input_sha256"] = solver["artifact_sha256"]["solver_input.inp"]
+        data["solver_run.json"] = json.dumps(solver)
+        data["deck_provenance.json"] = json.dumps(provenance)
+        for name in src.namelist():
+            out.writestr(name, data.get(name.removeprefix(prefix), src.read(name)))
+
+    setup = setup_summary(deck, surfaces.nodes, surfaces.nsets)
+    assert setup["concentrated_force"]["total_n"] == pytest.approx([0, 0, -90])
+    report = review_load_envelope(path, component="Uz", limit_mm=1, run_ids=["run_003"])
+    row, = report["runs"]
+    assert row["status"] == "pass", row["reason"]
+    assert row["equilibrium"]["status"] == "balanced"
+    assert [face["force_n"][2] for face in row["faces"]] == pytest.approx([-90, 0])
+    assert all(0 < f["sampled_max"] <= f["bernstein_upper_bound"] <= 1 for f in row["faces"])
+    prediction = review_load_envelope(path, component="Uz", limit_mm=1, run_ids=["run_002", "run_003"],
+                                      redistribute_force_n=[0, 0, -90])
+    assert prediction["status"] == "insufficient_evidence"
+    assert "axis and direction" in prediction["reason"]

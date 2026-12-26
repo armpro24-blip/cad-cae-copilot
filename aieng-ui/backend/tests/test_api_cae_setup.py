@@ -659,6 +659,49 @@ def test_setup_patch_checks_final_target_references(strict_beam: Path, mapping_f
         assert json.loads(archive.read(mapping_path))["mappings"] == keep
 
 
+@pytest.mark.parametrize("key", ["loads", "boundary_conditions"])
+def test_setup_patch_preserves_valid_parsed_documents(strict_beam: Path, key: str) -> None:
+    from app import runtime
+    from app.runtime_registry.aieng import _validate_received_package
+
+    path = f"simulation/cae_imports/parsed_{key}.json"
+    with zipfile.ZipFile(strict_beam) as archive:
+        document = json.loads(archive.read(path))
+    partial = {key: document.pop(key)}
+    replace = {"path": path, "operation": "replace_json", "value": partial}
+    before = strict_beam.read_bytes()
+    result = runtime.invoke_tool("cae.apply_setup_patch", {
+        "package_path": str(strict_beam), "patch": replace,
+    })
+    assert result["status"] == "error", result
+    assert path in result["message"] and "merge_object" in result["message"]
+    assert strict_beam.read_bytes() == before
+
+    result = runtime.invoke_tool("cae.apply_setup_patch", {
+        "package_path": str(strict_beam), "patches": [
+            replace, {"path": path, "operation": "merge_object", "value": document},
+        ],
+    })
+    assert result["status"] == "ok", result
+    _validate_received_package(strict_beam)
+
+
+def test_parsed_patch_without_mapping_allows_legacy_but_protects_valid_data(tmp_path: Path) -> None:
+    from app.project_io import _apply_patches_to_package
+
+    package = tmp_path / "setup.aieng"
+    path = "simulation/cae_imports/parsed_loads.json"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr(path, '{"loads": []}')
+    merge = {"path": path, "operation": "merge_object"}
+    _apply_patches_to_package(package, [{**merge, "value": {"format": "aieng.parsed_cae_loads"}}])
+    _apply_patches_to_package(package, [{**merge, "value": {"format_version": "0.1.0", "authored_by": "test"}}])
+    before = package.read_bytes()
+    with pytest.raises(ValueError, match="parsed_loads.json.*schema"):
+        _apply_patches_to_package(package, [{**merge, "value": {"loads": [42]}}])
+    assert package.read_bytes() == before
+
+
 def test_mapping_patch_validates_final_document_before_any_write(strict_beam: Path) -> None:
     from app import runtime
     from app.runtime_registry.aieng import _validate_received_package
