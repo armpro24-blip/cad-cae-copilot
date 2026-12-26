@@ -308,6 +308,141 @@ def test_inspect_saved_cases(receive_project, named):
     assert screen["thinning_allowed"] is False and "no strength verification" in screen["scope"]
 
 
+def test_portable_acceptance_assembly(receive_project):
+    from pathlib import Path
+    from zipfile import ZipFile
+    from aieng.package import create_package
+
+    b = pytest.importorskip("build123d")
+    call, project, source = receive_project
+    step = source.with_suffix(".step")
+    sleeve = b.Cylinder(10, 10) - b.Cylinder(4.5, 12)
+    b.export_step(b.Compound(children=[sleeve, b.Cylinder(4, 10)]), step)
+    create_package("insert", source, overwrite=True)
+    with ZipFile(source, "a") as archive:
+        archive.write(step, "geometry/generated.step")
+        archive.writestr("geometry/topology_map.json", json.dumps({
+            "format_version": "0.1.0", "entities": [
+                {"id": name, "name": name, "type": "solid", "bounding_box": [-r, -r, -5, r, r, 5]}
+                for name, r in (("sleeve", 10), ("shaft", 4))
+            ],
+        }))
+    args = {"project_id": project.name}
+    result = call("aieng_convert", **args, sourcePath=str(source))
+    assert result["status"] == "completed", result
+    assert "cad_acceptance" not in call("aieng_inspect_package", **args)
+    pair = {"part_a": "shaft", "part_b": "sleeve"}
+    targets = [
+        {"kind": "radial_fit_within", **pair, "fit_point_mm": [0, 0, 0], "min_clearance_mm": 0.4},
+        {"kind": "faces_flush_within", **pair, "face_a": "max_z", "face_b": "max_z"},
+        {"kind": "no_interference", **pair},
+    ]
+    reviewed = call("cad_validate_targets", **args, targets=targets)
+    assert reviewed["verdict"] == "pass", reviewed
+    key = reviewed["acceptance_id"]
+    save = dict(**args, expected_acceptance_id=key)
+    assert call("cad_save_acceptance", **save, targets=targets[::-1])["code"] == "acceptance_mismatch"
+    assert not (project / "exports").exists()
+    saved = call("cad_save_acceptance", **save, targets=targets)
+    assert saved["status"] == "completed" and "metadata" in saved["warning"], saved
+    assert Path(result["out_path"]).read_bytes() == source.read_bytes()
+    with ZipFile(saved["path"]) as archive, ZipFile(source) as original:
+        member = "validation/cad_acceptance.json"
+        assert archive.namelist() == original.namelist() + [member]
+        assert all(archive.read(k) == original.read(k) for k in original.namelist())
+        assert json.loads(archive.read(member)) == {"version": 1, "targets": targets, "acceptance_id": key}
+
+    reader = {"project_id": call("aieng_create_project", name="Independent")["id"]}
+    active = Path(call("aieng_convert", **reader, sourcePath=saved["path"])["out_path"])
+    discovered = call("aieng_inspect_package", **reader)["cad_acceptance"]
+    assert discovered["status"] == "unverified" and discovered["targets"] == targets
+    assert call("cad_validate_targets", **reader)["code"] == "missing_targets"
+    replay = call("cad_validate_targets", **reader, targets=discovered["targets"],
+                  expected_acceptance_id=discovered["acceptance_id"])
+    assert replay["acceptance_id"] == key and replay["targets"] == reviewed["targets"]
+    changed = [dict(targets[0], min_clearance_mm=0.6), *targets[1:]]
+    revision = call("cad_validate_targets", **reader, targets=changed)
+    assert revision["verdict"] == "fail" and revision["acceptance_id"] != key
+
+    # Widen the bore without changing external bounds; the old record is now stale.
+    from app.cad_generation import _replace_member
+
+    sleeve = b.Cylinder(10, 10) - b.Cylinder(4.75, 12)
+    b.export_step(b.Compound(children=[sleeve, b.Cylinder(4, 10)]), step)
+    _replace_member(active, "geometry/generated.step", step.read_bytes())
+    original_bytes = active.read_bytes()
+    assert call("aieng_inspect_package", **reader)["cad_acceptance"]["status"] == "invalid"
+    fresh = call("cad_validate_targets", **reader, targets=changed)
+    assert fresh["verdict"] == "pass" and fresh["acceptance_id"] != revision["acceptance_id"]
+    update = dict(**reader, targets=changed, expected_acceptance_id=fresh["acceptance_id"])
+    blocked = call("cad_save_acceptance", **update)
+    assert blocked["code"] == "acceptance_already_present" and "replace_existing=true" in blocked["message"]
+    stale = dict(update, expected_acceptance_id=revision["acceptance_id"])
+    assert call("cad_save_acceptance", **stale, replace_existing=True)["code"] == "acceptance_mismatch"
+    copy = call("cad_save_acceptance", **update, replace_existing=True)
+    assert copy["status"] == "completed" and active.read_bytes() == original_bytes
+    with ZipFile(active) as original, ZipFile(copy["path"]) as archive:
+        assert sorted(archive.namelist()) == sorted(original.namelist())
+        assert all(archive.read(k) == original.read(k) for k in original.namelist() if k != member)
+        assert json.loads(archive.read(member)) == {
+            "version": 1, "targets": changed, "acceptance_id": fresh["acceptance_id"],
+        }
+    final = {"project_id": call("aieng_create_project", name="Recheck")["id"]}
+    call("aieng_convert", **final, sourcePath=copy["path"])
+    checks = call("aieng_inspect_package", **final)["cad_acceptance"]
+    assert checks["status"] == "unverified" and checks["targets"] == changed
+    assert call("cad_validate_targets", **final, targets=checks["targets"],
+                expected_acceptance_id=checks["acceptance_id"])["verdict"] == "pass"
+
+
+def test_portable_acceptance_invalid_evidence(receive_project):
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    from aieng.package import create_package
+
+    call, project, source = receive_project
+    create_package("block", source, overwrite=True)
+    with ZipFile(source, "a") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps({
+            "format_version": "0.1.0", "entities": [
+                {"id": "block", "type": "solid", "bounding_box": [0, 0, 0, 1, 1, 1]},
+            ],
+        }))
+    args = {"project_id": project.name}
+    active = Path(call("aieng_convert", **args, sourcePath=str(source))["out_path"])
+    target = {"kind": "part_count", "count": 1}
+    key = call("cad_validate_targets", **args, targets=[target])["acceptance_id"]
+    for targets in ([dict(target, request="private")], [target, target], [{"kind": "part_count"}],
+                    [dict(target, id="target_001"), dict(target, count=2)], [dict(target, count=True)]):
+        result = call("cad_save_acceptance", **args, targets=targets, expected_acceptance_id=key)
+        assert result["code"] == "invalid_acceptance", result
+    record = {"version": 1, "targets": [target], "acceptance_id": key}
+    member = "validation/cad_acceptance.json"
+    replacement = dict(**args, targets=[target], expected_acceptance_id=key, replace_existing=True)
+    for payload in (json.dumps(dict(record, request="private")), json.dumps(dict(record, acceptance_id="bad")),
+                    '{"version":1,' + json.dumps(record)[1:], json.dumps(record) + " " * 65536):
+        active.write_bytes(source.read_bytes())
+        with ZipFile(active, "a") as archive:
+            archive.writestr(member, payload)
+        invalid = call("aieng_inspect_package", **args)["cad_acceptance"]
+        assert invalid["status"] == "invalid" and "targets" not in invalid
+        assert call("cad_save_acceptance", **replacement)["code"] == "invalid_previous_acceptance"
+
+    active.write_bytes(source.read_bytes())
+    with ZipFile(active, "a") as archive:
+        archive.writestr(member, json.dumps(record))
+        archive.writestr("geometry/generated.step", b"changed")
+    assert call("aieng_inspect_package", **args)["cad_acceptance"]["status"] == "invalid"
+    active.write_bytes(source.read_bytes())
+    with ZipFile(active, "a") as archive:
+        archive.writestr(member, json.dumps(record))
+        archive.writestr(member.upper(), json.dumps(record))
+    assert call("aieng_inspect_package", **args)["cad_acceptance"]["status"] == "invalid"
+    assert call("cad_save_acceptance", **replacement)["status"] == "error"
+    assert not (project / "exports").exists()
+
+
 def test_receive_project_package(receive_project) -> None:
     from pathlib import Path
     from zipfile import ZipFile
@@ -771,7 +906,7 @@ def test_guide_guard_can_be_explicitly_disabled(monkeypatch) -> None:
 def test_approval_gated_tools_advertise_in_description(mcp_server) -> None:
     tools = _tool_dict(mcp_server)
     # Plan authorization and high-risk operations use the agent client's prompt.
-    for approval_tool in ("cad.confirm_modeling_plan", "cae.run_solver", "cad.restore_snapshot"):
+    for approval_tool in ("cad.save_acceptance", "cad.confirm_modeling_plan", "cae.run_solver", "cad.restore_snapshot"):
         external_name = _mcp_name(approval_tool)
         assert external_name in tools, f"{approval_tool} missing from MCP server"
         assert "[APPROVAL REQUIRED]" in tools[external_name].description
@@ -1503,6 +1638,7 @@ def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
         "cad_get_source", "cad_list_editable_parameters", "cad_propose_edit_parameter",
         "cad_edit_parameter", "cad_edit_parameters", "cad_author_brief", "cad_get_brief",
         "cad_critique", "cad_design_review", "cad_diagnose", "cad_get_named_part_bbox",
+        "cad_save_acceptance",
         "cad_validate_subpart", "cad_validate_targets", "cad_undo", "cad_export_step",
         "cad_generate_drawing",
     }

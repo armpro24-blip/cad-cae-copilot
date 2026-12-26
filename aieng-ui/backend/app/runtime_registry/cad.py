@@ -449,6 +449,26 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         ),
     )
 
+    def _save_acceptance(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..cad_acceptance import save_acceptance
+
+        return save_acceptance(active_settings, inp)
+
+    rt.register_tool(
+        "cad.save_acceptance",
+        _save_acceptance,
+        requires_approval=True,
+        input_schema=_schema("cad.save_acceptance"),
+        description=(
+            "With explicit permission save a separate .aieng copy in exports/ with unverified CAD checks. "
+            "Includes original package source and metadata; review before sharing. Pass exact reviewed "
+            "cad_validate_targets input targets (ordered, only kind-specific fields, unique IDs, 64 KiB "
+            "record limit) and its acceptance_id as expected_acceptance_id. Not approval or a verdict. "
+            "After edits revalidate first; set replace_existing=true only with permission to replace "
+            "previous checks in the new copy. Discover via aieng_inspect_package after import."
+        ),
+    )
+
     def _tool_cad_validate_targets(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import cad_generation as _cg
 

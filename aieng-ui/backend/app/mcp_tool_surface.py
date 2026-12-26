@@ -47,6 +47,7 @@ CAD_MCP_TOOLS = _CAD_CORE | {
     "cad.propose_edit_parameter",
     "cad.get_named_part_bbox",
     "cad.validate_subpart",
+    "cad.save_acceptance",
     "cad.validate_targets",
     "cad.undo",
     "cad.export_step",

@@ -326,6 +326,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         if "face_query" in inp:
             return _inspect_faces(active_settings, pid, inp["face_query"])
         summary = package_summary(active_settings, pid)
+        from ..cad_acceptance import MEMBER, inspect_acceptance
+
+        if MEMBER in summary.get("members", []):
+            summary["cad_acceptance"] = inspect_acceptance(require_project_package(active_settings, pid))
         results = summary.get("manifest")
         for key in ("resources", "results"):
             results = results.get(key) if isinstance(results, dict) else None
@@ -1849,6 +1853,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         description=(
             "Inspect a project by project_id. To import a standalone .aieng with permission, "
             "use aieng_create_project, aieng_guide (topic='package' unless already read), then aieng_convert with project_id and sourcePath. "
+            "Look for cad_acceptance: unverified checks only. Review before explicit cad_validate_targets replay. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
             "Use compare_step_to with the second project_id, primary reference_member and optional "
