@@ -2967,6 +2967,21 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
+_validation = TOOL_SCHEMAS["cad.validate_targets"]["properties"]
+_targets = _validation["targets"]
+TOOL_SCHEMAS["cad.save_acceptance"] = {
+    "type": "object",
+    "required": ["project_id", "targets", "expected_acceptance_id"],
+    "properties": {
+        "project_id": _validation["project_id"],
+        "expected_acceptance_id": {**_validation["expected_acceptance_id"], "pattern": "^[0-9a-f]{64}$"},
+        "targets": {**_targets, "maxItems": 128, "uniqueItems": True,
+                    "items": {**_targets["items"], "additionalProperties": False}},
+    },
+    "additionalProperties": False,
+}
+
+
 def get_schema(tool_name: str) -> dict[str, Any] | None:
     """Lookup helper; returns None if no curated schema exists for the tool."""
     return TOOL_SCHEMAS.get(tool_name)

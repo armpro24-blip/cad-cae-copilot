@@ -6017,6 +6017,31 @@ def _part_reference_hint(solids: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _validation_model(zf: zipfile.ZipFile) -> tuple[dict, dict, bytes | None]:
+    def document(name: str) -> dict:
+        return json.loads(zf.read(name).decode("utf-8")) if name in zf.namelist() else {}
+
+    topo = document("geometry/topology_map.json")
+    fg = document("graph/feature_graph.json")
+    return topo, fg, _assembly_step(zf, topo)
+
+
+def _validation_ids(topo: dict, fg: dict, step_bytes: bytes | None, targets: list) -> tuple[str | None, str]:
+    from .project_io import compute_topology_hash
+
+    geometry_id = compute_topology_hash(topo)
+    identity = {
+        "version": 1,
+        "geometry_id": geometry_id,
+        "feature_graph": fg,
+        "step_sha256": hashlib.sha256(step_bytes).hexdigest() if step_bytes is not None else None,
+        "targets": targets,
+    }
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    acceptance_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return geometry_id, acceptance_id
+
+
 def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dict[str, Any]:
     """Read-only: check declared geometry targets against the built model (#291, #296).
 
@@ -6032,7 +6057,6 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
         validate_geometry_targets,
     )
     from .brep_geometry_checks import run_brep_checks
-    from .project_io import compute_topology_hash
 
     expected = inp.get("expected_acceptance_id")
     if "expected_acceptance_id" in inp and (
@@ -6057,33 +6081,16 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     pkg, err = _resolve_package_for_assembly(settings, project_id)
     if err is not None:
         return err
-    topo: dict[str, Any] = {}
-    fg: dict[str, Any] = {}
-    step_bytes: bytes | None = None
     try:
         with zipfile.ZipFile(pkg, "r") as zf:
-            names = zf.namelist()
-            if "geometry/topology_map.json" in names:
-                topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
-            if "graph/feature_graph.json" in names:
-                fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
-            step_bytes = _assembly_step(zf, topo)
+            topo, fg, step_bytes = _validation_model(zf)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "code": "package_read_error", "message": f"{type(exc).__name__}: {exc}"}
     if not topo.get("entities"):
         return {"status": "error", "code": "no_geometry",
                 "message": "No geometry to validate â€” build the model with cad.execute_build123d first."}
 
-    geometry_id = compute_topology_hash(topo)
-    identity = {
-        "version": 1,
-        "geometry_id": geometry_id,
-        "feature_graph": fg,
-        "step_sha256": hashlib.sha256(step_bytes).hexdigest() if step_bytes is not None else None,
-        "targets": targets,
-    }
-    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
-    acceptance_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    geometry_id, acceptance_id = _validation_ids(topo, fg, step_bytes, targets)
     if expected is not None and expected != acceptance_id:
         return {"status": "error", "code": "acceptance_mismatch",
                 "message": "Current validation inputs do not match expected_acceptance_id."}
