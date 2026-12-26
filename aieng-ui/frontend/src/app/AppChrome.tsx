@@ -21,7 +21,6 @@ import { isEmbedMode } from "./embed";
 import { resolveOnboarding } from "./onboarding";
 import { useBrowserStorageState } from "./useBrowserStorageState";
 import type { useWorkbenchApp } from "./useWorkbenchApp";
-import { resolveVerdicts } from "./verdicts";
 
 type AppChromeProps = {
   app: ReturnType<typeof useWorkbenchApp>;
@@ -65,7 +64,6 @@ export function AppChrome({ app }: AppChromeProps) {
   const showInspector = Boolean(app.selectedProject) && !app.designReview && inspectorOpen;
   const showBrowser = !embed && !app.sidebarCollapsed && Boolean(app.brepSnapshot) && guide.kind !== "unreadable";
   const result = app.summary?.cae?.result_summary;
-  const verdicts = useMemo(() => resolveVerdicts(result), [result]);
 
   async function exportReviewSupportPacket() {
     if (!app.selectedId) return;
@@ -285,8 +283,8 @@ export function AppChrome({ app }: AppChromeProps) {
 
         {app.selectedProject && !app.designReview && (
           <StatusStrip
-            verdicts={verdicts}
-            result={result}
+            key={app.selectedProject.id}
+            summary={app.summary?.project.id === app.selectedProject.id ? app.summary : null}
             loadCase={(app.loadCases?.length ?? 0) > 1 ? app.selectedLoadCaseId : null}
             live={app.liveSyncStatus}
           />

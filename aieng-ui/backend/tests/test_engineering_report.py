@@ -12,7 +12,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.engineering_report import _run_comparison_html, generate_engineering_report
+from app.engineering_report import _html_report, _run_comparison_html, generate_engineering_report
 from app.main import create_app, default_project, project_dir, save_project
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
@@ -152,6 +152,45 @@ def test_engineering_report_endpoint_returns_self_contained_html_read_only(tmp_p
     assert "Return code" in html
     assert "mounting_bolt_M6" in html
     assert "claim advancement" in html.lower()
+    checks = html.split("Honesty Boundary")[0]
+    assert "Current target checks" in checks
+    assert "87.4 MPa" in checks and "&lt;= 200 MPa" in checks
+
+
+@pytest.mark.parametrize(("status", "limit"), [("pass", 0.2), ("fail", 0.1)])
+def test_report_distinguishes_face_check_from_global_result(status: str, limit: float) -> None:
+    item = {
+        "target_label": "Maximum absolute nodal Uy <loaded>",
+        "actual": {"value": 0.157178, "unit": "mm"},
+        "expected": {"comparator": "<=", "threshold": limit},
+        "status": status,
+        "evidence": {"run_id": "run_003", "governing_face_ids": ["face_1", "face_2"]},
+        "notes": "Nodal samples only.",
+    }
+    credibility = {
+        "design_targets": {"items": [item]},
+        "result_evidence": {"key_results": {"max_displacement": {"value": 0.42, "unit": "mm"}}},
+    }
+    payload = {"project": {}, "report": {}, "review_packet": {}, "credibility": credibility}
+    checks, details = _html_report(payload).split("Honesty Boundary", 1)
+    assert status.upper() in checks and "Uy &lt;loaded&gt;" in checks
+    assert "0.157178 mm" in checks and f"&lt;= {limit} mm" in checks
+    assert "run_003" in checks and "face_1, face_2" in checks and "Nodal samples only." in checks
+    assert "0.42" in details and "0.42" not in checks
+
+
+def test_report_holds_conflicting_loads_and_escapes_reason() -> None:
+    item = {
+        "metric": "total_mass", "status": "unknown", "reason_code": "load_intent_conflict",
+        "actual": {"value": None}, "notes": "Draft 95 N vs solved 60 N <script>",
+    }
+    html = _html_report({
+        "project": {}, "report": {}, "review_packet": {},
+        "credibility": {"design_targets": {"items": [item]}},
+    })
+    checks = html.split("Honesty Boundary")[0]
+    assert "HOLD" in checks and "load intent conflict" in checks and "Unavailable" in checks
+    assert "Draft 95 N vs solved 60 N &lt;script&gt;" in checks and "<script>" not in html
 
 
 def _frd(disp: float, stress: float) -> str:
@@ -625,6 +664,8 @@ def test_the_report_checks_each_fact_against_the_current_geometry(tmp_path: Path
     assert "cannot tie to a run" in html                            # temp-name regions
     assert out["analysis"]["margin"] is None                       # solved before the edit
     assert "claim tier is <code>stale_geometry</code>" in html
+    checks = html.split("Honesty Boundary")[0]
+    assert "HOLD" in checks and "Stale" in checks and "87.4 MPa" not in checks
 
 
 def test_report_generate_summary_is_exact_and_each_call_keeps_its_file(tmp_path: Path) -> None:

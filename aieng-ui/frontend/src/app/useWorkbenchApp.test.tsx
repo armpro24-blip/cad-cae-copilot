@@ -102,6 +102,21 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it("withholds verdicts while switching projects and when the new summary fails", async () => {
+  setup();
+  const view = render(<TestViewer />);
+  await view.findByText("No run recorded");
+  const pending = deferred<ProjectSummary>();
+  vi.mocked(api.getProject).mockReturnValueOnce(pending.promise);
+  fireEvent.click(view.getByTitle("Switch project"));
+  fireEvent.click(view.getByText("p2"));
+  await waitFor(() => expect(view.getByTitle("Switch project").textContent).toContain("p2"));
+  const verdicts = () => view.container.querySelector(".wb-verdicts")?.textContent;
+  expect(verdicts()).toBe("Loading results…");
+  await act(async () => pending.reject(new Error("offline")));
+  expect(verdicts()).toBe("Results unavailable");
+});
+
 it("hands off a setup task to the connected agent and keeps it selectable if copying fails", async () => {
   setup();
   vi.mocked(api.getProject).mockResolvedValue({
@@ -111,6 +126,8 @@ it("hands off a setup task to the connected agent and keeps it selectable if cop
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValueOnce().mockRejectedValueOnce(new Error("denied"));
   const view = render(<TestViewer />);
   fireEvent.click(await view.findByRole("button", { name: "Start with an analysis setup" }));
+  view.getByText("Not run");
+  view.getByText("No targets set");
   const button = view.getByRole("button", { name: "Copy task for agent" });
   fireEvent.click(button);
   await view.findByText(/^Copied\./);
