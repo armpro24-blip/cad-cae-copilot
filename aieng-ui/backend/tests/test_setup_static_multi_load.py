@@ -137,13 +137,19 @@ def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, cas
     })
     assert patch["status"] == "ok", patch
     if case == "partial":
+        before = package.read_bytes()
         loads.pop()
     elif case == "invalid":
         loads[1]["at"] = "@face:missing"
     elif case == "moved":
         loads[1]["at"] = "bottom"
     result = _setup(runtime, project_id, loads)
-    assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
+    if case == "partial":
+        assert result["status"] == "error" and result["code"] == "setup_write_failed", result
+        assert "load_002" in result["detail"]["message"]
+        assert package.read_bytes() == before
+    else:
+        assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
     doc = mapping()
     if case in {"partial", "invalid"}:
         assert stale.items() <= doc.items()
