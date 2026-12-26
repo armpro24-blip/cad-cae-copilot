@@ -19,10 +19,11 @@ from .config import Settings
 from .core_diagnostics import record_core_source_mismatch
 from .project_io import require_project_package as _resolve_package
 from .design_targets import get_design_targets
+from .static_target_evidence import static_target_evidence
 
 CLAIM_BOUNDARY = (
-    "Target comparison is a deterministic read-only check against imported "
-    "computed metrics. It does not certify the design, run a solver, mutate "
+    "Target comparison is a deterministic read-only check against package "
+    "evidence. It does not certify the design, run a solver, mutate "
     "CAD, or advance engineering claims."
 )
 
@@ -104,7 +105,7 @@ def compare_package_targets(
         warnings.append("Core comparator returned an unexpected payload.")
 
     enriched = _enrich_with_mapping(
-        settings, project_id, comparisons, warnings,
+        settings, project_id, comparisons, warnings, package_path=package_path,
         targets_response=targets_response, metrics_response=metrics_response,
     )
     return _response(
@@ -163,6 +164,7 @@ def _enrich_with_mapping(
     comparisons: dict[str, Any],
     warnings: list[str],
     *,
+    package_path: Path,
     targets_response: dict[str, Any] | None = None,
     metrics_response: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -183,6 +185,7 @@ def _enrich_with_mapping(
 
     mapping_by_id = {str(m.get("target_id")): m for m in mapping if isinstance(m, dict)}
     targets_by_id = {str(t.get("target_id") or t.get("id") or ""): t for t in design_targets}
+    verified = static_target_evidence(package_path, design_targets, metrics_doc)
     out = dict(comparisons)
     items: list[dict[str, Any]] = []
     for raw in comparisons.get("items") or []:
@@ -193,11 +196,24 @@ def _enrich_with_mapping(
         mapped = mapping_by_id.get(target_id)
         reason_code = _reason_code(item)
         target = targets_by_id.get(target_id, {})
-        if target.get("metric") in NODAL_METRICS.values():
+        if verified and target_id in verified:
+            item.update(verified[target_id], metric=target["metric"], target_label=target.get("description"))
+            reason_code = verified[target_id].get("reason_code")
+            if not reason_code:
+                item["status"] = _compare_scalar_target(target, item["actual"]["value"])
+                reason_code = _reason_code(item)
+        elif target.get("metric") in NODAL_METRICS.values():
             item.update(status="not_evaluated", actual={"value": None},
                         notes=target.get("notes"), target_label=target.get("description"),
                         metric=target.get("metric"))
             reason_code = "nodal_evidence_required"
+        elif verified is not None and target.get("metric") == "total_mass" and any(
+            t.get("metric") in NODAL_METRICS.values() and t.get("source") == target.get("source")
+            and str(t.get("source")).endswith("(cae.author_load_case)") for t in design_targets
+        ):
+            item.update(status="unknown", actual={"value": None}, metric="total_mass",
+                        notes="Current matching static run and solid mass evidence required.")
+            reason_code = "missing_metric"
         elif mapped:
             map_status = mapped.get("status")
             item["target_label"] = mapped.get("target_label")
