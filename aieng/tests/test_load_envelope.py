@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from aieng.cae_run_comparison import compare_runs
+from aieng.simulation.displacement_peak import archived_displacement_peak
 from aieng.simulation.load_envelope import review_load_envelope
 
 PACKAGE = (Path(__file__).resolve().parents[2] /
@@ -64,6 +66,67 @@ def test_mixed_geometry_remains_incomplete():
     assert "NAME=STATIC" in active["warnings"][0]
     assert "minimum increment is changed" in active["warnings"][2]
     assert "9.9999999999999995E-007" in active["warnings"][2]
+
+
+def test_archived_bounds_are_not_nodal_peaks_or_current_design_verdicts():
+    result = compare_runs(PACKAGE.with_name("ribbed.aieng"),
+                          baseline_run="run_003", current_run="run_005")
+    assert result["baseline"]["geometry_relation"] == "older"
+    assert result["current"]["geometry_relation"] == "same_revision"
+    for role in ("baseline", "current"):
+        side = result[role]
+        evidence = side["load_set_displacement_bounds"]
+        assert evidence["unit"] == "mm" and evidence["frame"] == "global"
+        assert evidence["reduction"] == "max_abs"
+        assert evidence["sets"].keys() == side["force_balance"]["uniform_face_loads_n"].keys()
+        for name, face in evidence["sets"].items():
+            assert face["facets"] > 0
+            for axis in ("Ux", "Uy", "Uz"):
+                samples = side["load_set_displacements"]["sets"][name][axis]
+                assert face["bernstein_upper_bound"][axis] >= max(
+                    abs(samples[k]["value"]) for k in ("min", "max")
+                )
+    old = result["baseline"]
+    single = archived_displacement_peak(PACKAGE.with_name("ribbed.aieng"), "run_003")
+    assert single["load_set_displacement_bounds"] == old["load_set_displacement_bounds"]
+    # This run is still active in the unedited package. Its independent
+    # envelope review brackets the threshold between samples and controls.
+    reference = review_load_envelope(PACKAGE, run_ids=["run_003"], component="Uz", limit_mm=.10759)
+    for face in reference["runs"][0]["faces"]:
+        entry = old["load_set_displacement_bounds"]["sets"][face["nset"]]
+        assert entry["bernstein_upper_bound"]["Uz"] == face["bernstein_upper_bound"]
+    assert reference["governing"]["sampled_max"] < .10759 < reference["governing"]["bernstein_upper_bound"]
+
+
+@pytest.mark.parametrize("damage", ["connectivity", "field_count", "unverified", "unbalanced"])
+def test_archived_bounds_require_complete_matched_evidence(tmp_path, damage):
+    path = tmp_path / "comparison.aieng"
+    prefix = "simulation/runs/run_003/"
+    with zipfile.ZipFile(PACKAGE) as src, zipfile.ZipFile(path, "w") as out:
+        frd = src.read(prefix + "outputs/result.frd")
+        solver = json.loads(src.read(prefix + "solver_run.json"))
+        if damage == "connectivity":
+            i = frd.index(b" -2", frd.index(b"    3C")) + 3
+            frd = frd[:i] + frd[i + 10:i + 20] + frd[i:i + 10] + frd[i + 20:]
+        elif damage == "field_count":
+            i = frd.rindex(b"  100C", 0, frd.index(b" -4  DISP")) + 24
+            frd = frd[:i] + b"           1" + frd[i + 12:]
+        elif damage == "unbalanced":
+            i = frd.index(b" -1         1", frd.index(b" -4  FORC")) + 13
+            frd = frd[:i] + b" 1.00000E+03" + frd[i + 12:]
+        if damage == "unverified":
+            del solver["artifact_sha256"]
+        else:
+            solver["artifact_sha256"]["outputs/result.frd"] = hashlib.sha256(frd).hexdigest()
+        changes = {prefix + "outputs/result.frd": frd, prefix + "solver_run.json": json.dumps(solver)}
+        for name in src.namelist():
+            out.writestr(name, changes[name] if name in changes else src.read(name))
+    result = compare_runs(path, baseline_run="run_003", current_run="run_004")
+    old = result["baseline"]
+    assert old["force_balance"]["status"] == ("unbalanced" if damage == "unbalanced" else "balanced")
+    assert old["load_set_displacements"]["sets"]
+    assert "load_set_displacement_bounds" not in old
+    assert "load_set_displacement_bounds" in result["current"]
 
 
 def test_unverified_geometry(tmp_path):

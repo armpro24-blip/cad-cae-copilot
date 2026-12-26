@@ -1,4 +1,4 @@
-"""Measurements on a current, single-step CalculiX static C3D10 project."""
+"""Measurements on single-step CalculiX static C3D10 results."""
 from __future__ import annotations
 
 import hashlib
@@ -28,6 +28,23 @@ def bounds(u):
     lower = abs(u).max()
     controls = 2 * u[:, 3:] - (u[:, :3] + u[:, [1, 2, 0]]) / 2
     return lower, max(lower, abs(controls).max())
+
+
+def _load_set_bounds(elements, sets, names, values):
+    """Reduce validated archived FE fields without mapping sets to CAD faces."""
+    boundary = free_facets(elements)
+    regions = {}
+    for name in names:
+        ids = set(sets[name])
+        faces = [f.corners + f.midsides for f in facets_within(boundary, ids)]
+        _require(faces and set().union(*faces) == ids, "incomplete face region")
+        u = np.array([[values[i][:3] for i in face] for face in faces], dtype=float)
+        with np.errstate(over="raise", invalid="raise"):
+            upper = {axis: float(bounds(u[:, :, j])[1]) for j, axis in enumerate(("Ux", "Uy", "Uz"))}
+        regions[name] = {"facets": len(faces), "bernstein_upper_bound": upper}
+    return {"unit": "mm", "frame": "global", "reduction": "max_abs",
+            "scope": "Archived C3D10 free facets, not current CAD or a convergence check",
+            "sets": regions}
 
 
 # CalculiX C3D10: one point toward each vertex, including curved edges.
