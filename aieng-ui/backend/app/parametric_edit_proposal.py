@@ -256,6 +256,12 @@ def propose_parametric_edit(
             "message": ".aieng package not found — generate a model first",
         }
 
+    stamp = _cg._parameter_edit_stamp(settings, project_id, pkg_path)
+    stale_error = {"status": "error", "code": "stale_revision",
+                   "message": "Cannot verify the preview revision. Create a fresh proposal."}
+    if stamp is None:
+        return stale_error
+
     # 2. Validate contract (reads feature_graph.json, checks min/max bounds)
     try:
         contract = _validate_cad_parameter_edit_contract(
@@ -296,12 +302,15 @@ def propose_parametric_edit(
     )
     scope = scope_risk["scope"] if scope_risk else "local"
 
+    if _cg._parameter_edit_stamp(settings, project_id, pkg_path) != stamp:
+        return stale_error
     proposal_id = f"pep_{uuid.uuid4().hex[:12]}"
 
     proposal: dict[str, Any] = {
         "status": "ok",
         "schema_version": "0.1",
         "proposal_id": proposal_id,
+        "revision_id": stamp[2],
         "project_id": project_id,
         "approval_required": True,
         "target": {

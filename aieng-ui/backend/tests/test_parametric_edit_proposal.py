@@ -242,13 +242,11 @@ def test_edit_parameter_records_pre_edit_snapshot_and_stale_evidence(tmp_path: P
     assert edit_entries[-1]["snapshot_id"] == edited["snapshot_id"]
 
 
-def test_edit_parameter_with_proposal_id_links_to_proposal(tmp_path: Path) -> None:
+def _saved_length_proposal(settings: Settings, pid: str) -> dict[str, Any]:
     pytest.importorskip("build123d")
-    from app.cad_generation import edit_build123d_parameter, execute_build123d_code
+    from app.cad_generation import execute_build123d_code
     from app.parametric_edit_proposal import propose_parametric_edit, save_parametric_edit_proposal
 
-    settings = _make_settings(tmp_path)
-    pid = _make_project(settings, "proposal-link-test")
     result = execute_build123d_code(
         settings,
         pid,
@@ -272,19 +270,55 @@ def test_edit_parameter_with_proposal_id_links_to_proposal(tmp_path: Path) -> No
         new_value=200,
     )
     assert proposal["status"] == "ok"
-    proposal = save_parametric_edit_proposal(settings, pid, proposal)
+    assert proposal["preview"]["status"] == "ok"
+    return save_parametric_edit_proposal(settings, pid, proposal)
+
+
+def test_edit_parameter_with_proposal_id_links_to_proposal(tmp_path: Path) -> None:
+    from app.cad_generation import edit_build123d_parameter
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "proposal-link-test")
+    proposal = _saved_length_proposal(settings, pid)
 
     edited = edit_build123d_parameter(
         settings,
         pid,
-        feature_id=feature_id,
-        parameter_name=parameter_name,
+        feature_id=proposal["target"]["feature_id"],
+        parameter_name=proposal["target"]["parameter_name"],
         new_value=200,
         thumbnail=False,
         proposal_id=proposal["proposal_id"],
     )
     assert edited["status"] == "ok"
     assert edited["proposal_id"] == proposal["proposal_id"]
+
+
+def test_proposal_rejects_changed_width_even_when_length_matches(tmp_path: Path) -> None:
+    from app.cad_generation import edit_build123d_parameter, execute_build123d_code, read_cad_source
+    from app.project_io import get_project, resolve_project_path
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "proposal-revision-test")
+    proposal = _saved_length_proposal(settings, pid)
+    before = read_cad_source(settings, pid)
+    assert proposal["revision_id"] == before["revision_id"]
+    wider = before["source"].replace("BODY_LENGTH, 80", "BODY_LENGTH, 90")
+    assert wider != before["source"]
+    result = execute_build123d_code(settings, pid, {"code": wider, "thumbnail": False})
+    assert result["status"] == "ok"
+    current = read_cad_source(settings, pid)["revision_id"]
+    assert current != before["revision_id"]
+    feature_id, name = _find_parameter(result["feature_graph"], "BODY_LENGTH")
+    pkg = resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
+    unchanged = pkg.read_bytes()
+    for expected in (None, current):
+        edited = edit_build123d_parameter(
+            settings, pid, feature_id, name, 200, thumbnail=False,
+            proposal_id=proposal["proposal_id"], expected_revision_id=expected,
+        )
+        assert edited["status"] == "error" and edited["code"] == "stale_revision", edited
+        assert pkg.read_bytes() == unchanged
 
 
 def test_stale_proposal_is_rejected_without_mutating_package(tmp_path: Path) -> None:
