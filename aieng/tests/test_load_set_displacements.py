@@ -1,4 +1,5 @@
 """Signed set readings must come from the selected run, not the latest setup."""
+import hashlib
 import json
 import zipfile
 
@@ -16,10 +17,11 @@ def _row(i, xyz):
 
 
 def _run(zf, run_id, *, members="1,2", fault="", analysis="static", cycle=False,
-         model_id="test", stamp="2026-01-01T10:00:00Z", echo_width=66):
+         model_id="test", stamp="2026-01-01T10:00:00Z", echo_width=66,
+         origin=None, retry_from=None):
     base = f"simulation/runs/{run_id}/"
     inp, result = base + "solver_input.inp", base + "outputs/result.frd"
-    title = f"AIENG generated solver input - model_id={model_id} run_id={run_id}"
+    title = f"AIENG generated solver input - model_id={model_id} run_id={origin or run_id}"
     if fault == "compact":
         title = f"AIENG run_id={run_id}"
     deck = f"""*HEADING
@@ -102,15 +104,22 @@ U
     if fault == "regenerated":
         deck = deck.replace(stamp, "2026-01-01T10:00:01Z")
     zf.writestr(inp, deck)
-    zf.writestr(base + "deck_provenance.json", json.dumps({
+    provenance = {
         "run_id": run_id, "solver_input": inp, "generated_at_utc": stamp,
         "setup_nsets": setup,
-    }))
-    zf.writestr(base + "solver_run.json", json.dumps({
+    }
+    if retry_from:
+        provenance["retry_from_run_id"] = retry_from
+    zf.writestr(base + "deck_provenance.json", json.dumps(provenance))
+    run = {
         "run_id": run_id, "solver": "CalculiX", "analysis_type": analysis,
         "state": "completed", "solved": fault != "failed", "return_code": 0,
         "started_at": stamp, "input_files": [inp], "output_files": [result],
-    }))
+    }
+    if fault == "source":
+        run.update(state="failed", solved=False, return_code=1, output_files=[])
+        zf.writestr(base + "solver_run.json", json.dumps(run))
+        return
     coords = "".join(_row(i, (i, 0, 0)) for i in range(1, 4))
     data = _row(1, (-3, 0, -4)) + _row(3, (0, 0, -99))
     if fault == "mixed":
@@ -162,7 +171,49 @@ U
         + block * (2 if fault == "multiple" else 1) + " 9999\n"
     ).encode()
     zf.writestr(result, frd)
+    if (retry_from and fault != "hashless") or fault in ("solver_input.inp", "outputs/result.frd"):
+        run["artifact_sha256"] = {
+            "solver_input.inp": hashlib.sha256(deck.encode()).hexdigest(),
+            "outputs/result.frd": hashlib.sha256(frd).hexdigest(),
+        }
+        if fault in run["artifact_sha256"]:
+            run["artifact_sha256"][fault] = "0" * 64
+    zf.writestr(base + "solver_run.json", json.dumps(run))
     return frd
+
+
+@pytest.mark.parametrize("fault", ["solver_input.inp", "outputs/result.frd"])
+@pytest.mark.parametrize("retry", [True, False])
+def test_static_signed_fields_reject_execution_hash_mismatch(tmp_path, retry, fault):
+    package, staged = tmp_path / "test.aieng", tmp_path / "out.frd"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm"}}')
+        source = "run_001" if retry else None
+        if retry:
+            _run(zf, source, fault="source")
+        staged.write_bytes(_run(zf, "run_002", origin=source, retry_from=source, fault=fault))
+    assert KEY not in write_computed_metrics_package(package, staged, run_id="run_002")
+
+
+@pytest.mark.parametrize("fault", ["", "changed", "completed", "cycle", "hashless", "foreign"])
+def test_static_exact_retry_chain(tmp_path, fault):
+    package = tmp_path / "retry.aieng"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("manifest.json", '{"units":{"length":"mm","force":"N"}}')
+        _run(zf, "run_001")
+        _run(zf, "run_002", fault="" if fault == "completed" else "source",
+             members="1" if fault == "changed" else "1,2",
+             retry_from="run_003" if fault == "cycle" else None)
+        _run(zf, "run_003", origin="run_002", retry_from="run_002", fault="source")
+        _run(zf, "run_004", origin="run_002", retry_from=None if fault == "foreign" else "run_003",
+             fault=fault)
+    side = compare_runs(package, baseline_run="run_001", current_run="run_004")["current"]
+    if fault:
+        assert KEY not in side and "static_model" not in side
+        assert side["force_balance"]["reason"] == "Unverified static deck or FRD"
+    else:
+        assert side[KEY]["run_id"] == "run_004"
+        assert side[KEY]["sets"]["LOAD_001"]["Uz"]["min"]["value"] == -4
 
 
 @pytest.mark.parametrize("width, stamp, expected", [
