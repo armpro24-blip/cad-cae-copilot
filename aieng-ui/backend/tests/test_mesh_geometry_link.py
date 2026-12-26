@@ -94,3 +94,102 @@ def test_unverified_or_unsupported_deck_has_no_link(package, member):
     dg.generate_solver_input_package(package)
     with zipfile.ZipFile(package) as z:
         assert "geometry_link" not in json.loads(z.read("simulation/runs/run_001/deck_provenance.json"))
+
+
+@pytest.fixture
+def failed_run(package):
+    from app.main import create_app
+    from _api_support import _make_patch_settings
+
+    create_app(_make_patch_settings(package.parent))
+    dg.generate_solver_input_package(package, run_id="run_013")
+    prefix = "simulation/runs/run_013/"
+    sr._write_members_to_package(package, {
+        prefix + "solver_run.json": json.dumps({
+            "run_id": "run_013", "state": "failed", "solved": False,
+            "input_files": [prefix + "solver_input.inp"],
+        }).encode(),
+        prefix + "solver_log.txt": b"failed",
+        prefix + "outputs/result.dat": b"partial",
+    })
+    return {"package_path": str(package), "retry_from_run_id": "run_013", "run_id": "run_014"}
+
+
+def test_retry_exact_input_only(package, failed_run):
+    import shutil
+    from app import runtime
+    from app.main import default_project, project_dir, save_project
+    from _api_support import _make_patch_settings
+
+    settings = _make_patch_settings(package.parent)
+    project = save_project(settings, default_project("retry"))
+    project["aieng_file"] = package.name
+    package = Path(shutil.copy(package, project_dir(settings, project["id"])))
+    save_project(settings, project)
+    del failed_run["package_path"]
+    failed_run["project_id"] = project["id"]
+
+    tool = "cae.generate_solver_input"
+    assert "retry_from_run_id" in runtime.registered_tool_metadata(tool)["input_schema"]["properties"]
+    assert runtime.registered_tool_metadata("cae.run_solver")["requires_approval"]
+    with zipfile.ZipFile(package) as z:
+        history = {n: z.read(n) for n in z.namelist() if n.startswith("simulation/runs/")}
+    result = runtime.invoke_tool(tool, failed_run)
+    assert result["ok"] and not result["solver_execution_performed"], result
+    old, new = "simulation/runs/run_013/", "simulation/runs/run_014/"
+    with zipfile.ZipFile(package) as z:
+        assert all(z.read(n) == data for n, data in history.items())
+        assert {n for n in z.namelist() if n.startswith(new) and not n.endswith("/")} == {
+            new + "solver_input.inp", new + "deck_provenance.json",
+        }
+        assert z.read(result["out_path"]) == history[old + "solver_input.inp"]
+        assert json.loads(z.read(new + "deck_provenance.json")) == {
+            **json.loads(history[old + "deck_provenance.json"]), "run_id": "run_014",
+            "retry_from_run_id": "run_013", "solver_input": new + "solver_input.inp",
+        }
+        runs = json.loads(z.read("manifest.json"))["resources"]["simulation"]["runs"]
+        assert runs["run_014"]["solver_input"] == result["out_path"]
+    plan = runtime.invoke_tool("cae.prepare_solver_run", {
+        "project_id": project["id"], "run_id": "run_014", "input_deck_path": result["out_path"],
+    })
+    assert plan["preflight"]["has_input_deck"]
+    assert not any("run_id_conflict" in item for item in plan["preflight"]["missing_items"])
+    before = package.read_bytes()
+    assert runtime.invoke_tool(tool, failed_run)["code"] == "retry_refused"
+    assert package.read_bytes() == before
+
+
+@pytest.mark.parametrize("changes", [
+    {"run_id": None}, {"run_id": "run_013"}, {"run_id": "../x"}, {"runId": "other"},
+    {"overwrite": True}, {"retry_from_run_id": "unknown"}, {"retry_from_run_id": "run_013\n"},
+])
+def test_refuse_unsafe_retry(package, failed_run, changes):
+    from app import runtime
+
+    before = package.read_bytes()
+    assert runtime.invoke_tool("cae.generate_solver_input", {**failed_run, **changes})["code"] == "retry_refused"
+    assert package.read_bytes() == before
+
+
+@pytest.mark.parametrize("member", [
+    STEP, MESH, dg.PARSED_LOADS_PATH, dg.REVALIDATION_STATUS_PATH,
+    "simulation/runs/run_013/solver_input.inp", "simulation/runs/run_013/deck_provenance.json",
+    "simulation/runs/run_013/solver_run.json", "simulation/runs/run_014/outputs/result.dat",
+])
+def test_refuse_unverified_retry(package, failed_run, member):
+    from app import runtime
+
+    if member.endswith("solver_run.json"):
+        data = json.loads(sr._read_member(package, member))
+        data.update(state="completed", solved=True)
+        changed = json.dumps(data).encode()
+    elif member == dg.REVALIDATION_STATUS_PATH:
+        changed = b'{"current_geometry_revision":1}'
+    elif member == dg.PARSED_LOADS_PATH:
+        changed = sr._read_member(package, member).replace(b"-50", b"-60")
+    else:
+        changed = b"{}"
+    sr._write_members_to_package(package, {member: changed})
+    before = package.read_bytes()
+    assert runtime.invoke_tool("cae.generate_solver_input", failed_run)["code"] == "retry_refused"
+    assert package.read_bytes() == before

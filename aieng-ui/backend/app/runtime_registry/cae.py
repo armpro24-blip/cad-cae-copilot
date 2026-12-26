@@ -1003,6 +1003,97 @@ def _deck_staleness(zf, deck_path: str) -> tuple[int | None, int | None, str | N
     return revision, current, None
 
 
+def _retry_solver_input(path: Path, inp: dict[str, Any]) -> dict[str, Any]:
+    import tempfile
+    import zipfile
+
+    from aieng.simulation import deck_generator as dg
+    from filelock import FileLock
+    from ..project_io import _RUN_ID_PATTERN
+    from ..step_load_cases import _unique_object
+
+    source, dest = inp.get("retry_from_run_id"), inp.get("run_id")
+    result = {"tool": "cae.generate_solver_input", "solver_execution_performed": False}
+    try:
+        if ("runId" in inp or "retryFromRunId" in inp or inp.get("overwrite", False) is not False
+                or not all(isinstance(s, str) and _RUN_ID_PATTERN.fullmatch(s) for s in (source, dest))
+                or source.casefold() == dest.casefold()):
+            raise ValueError("Specify retry_from_run_id and a distinct fresh run_id, without overwrite or aliases.")
+        if path.suffix != ".aieng":
+            raise ValueError("Expected an .aieng package.")
+        member = dg.SOLVER_INPUT_PATH_TEMPLATE.format(run_id=source)
+        out = dg.SOLVER_INPUT_PATH_TEMPLATE.format(run_id=dest)
+        provenance = dg.DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=source)
+        with FileLock(str(path) + ".lock", timeout=30), zipfile.ZipFile(path) as zf:
+            def record(name: str) -> dict:
+                data = json.loads(zf.read(name), object_pairs_hook=_unique_object)
+                if not isinstance(data, dict):
+                    raise ValueError(f"Invalid {name}")
+                return data
+
+            names = zf.namelist()
+            if len(names) != len(set(names)):
+                raise ValueError("Ambiguous duplicate package members.")
+            manifest = record("manifest.json")
+            runs = manifest["resources"]["simulation"]["runs"]
+            if (not isinstance(runs, dict) or runs[source].get("solver_input") != member
+                    or runs[source].get("deck_provenance") != provenance):
+                raise ValueError("Missing or conflicting manifest entry for the source run.")
+            ids = set(runs)
+            for name in names:
+                parts = name.replace("\\", "/").split("/")
+                if len(parts) >= 3 and "/".join(parts[:2]).casefold() == "simulation/runs":
+                    ids.add(parts[2])
+            if any(s.casefold() == dest.casefold() or (s.casefold() == source.casefold() and s != source) for s in ids):
+                raise ValueError("Destination already used or source run_id ambiguous.")
+
+            run = record(f"simulation/runs/{source}/solver_run.json")
+            if (run.get("run_id") != source or run.get("state") != "failed"
+                    or run.get("solved") is not False or run.get("input_files") != [member]):
+                raise ValueError("Expected a failed run of the standard solver_input.inp.")
+            deck = record(provenance)
+            if deck.get("run_id") != source or deck.get("solver_input") != member:
+                raise ValueError("Conflicting deck provenance.")
+            revision = deck.get("geometry_revision")
+            current = (record(dg.REVALIDATION_STATUS_PATH).get("current_geometry_revision")
+                       if dg.REVALIDATION_STATUS_PATH in names else 0)
+            mesh = record(dg.MESH_METADATA_PATH).get("geometry_revision")
+            if not all(type(r) is int and r >= 0 and r == revision for r in (revision, current, mesh)):
+                raise ValueError("Missing or stale geometry or mesh revision.")
+            if deck.get("setup_sha256") != dg._setup_sha256(zf):
+                raise ValueError("Missing or stale setup fingerprint.")
+            members = dg._read_existing_members(zf, out)
+            files = {info.filename: data for info, data in members}
+            text = files[member].decode("utf-8")
+            link = dg._geometry_link(files, text)
+            if not text.strip() or not link or link != deck.get("geometry_link"):
+                raise ValueError("Cannot verify geometry, mesh and solver input hashes.")
+            if ("artifact_sha256" in run
+                    and run["artifact_sha256"].get("solver_input.inp") != link["solver_input_sha256"]):
+                raise ValueError("Solver record disagrees with deck provenance.")
+
+            # Keep even the original heading intact. The new identity lives in provenance.
+            deck.update(run_id=dest, solver_input=out, retry_from_run_id=source)
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                staged = Path(tmp) / path.name
+                dg._rewrite_package(
+                    staged, members, manifest, out, text,
+                    provenance_path=dg.DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=dest),
+                    provenance=deck,
+                )
+                zf.close()
+                staged.replace(path)
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, OSError,
+            RuntimeError, zipfile.BadZipFile, dg.DeckGenerationError) as exc:
+        return {**result, "ok": False, "status": "error", "code": "retry_refused", "message": str(exc)}
+    return {
+        **result, "ok": True, "status": "completed", "package_path": str(path),
+        "run_id": dest, "retry_from_run_id": source, "out_path": out,
+        "solver_input_sha256": link["solver_input_sha256"],
+        "artifacts": [{"path": out, "kind": "solver_input_deck", "role": "calculix_input"}],
+    }
+
+
 def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema: Any) -> dict[str, Any]:
     """Register cae runtime tools."""
     sync_main_symbols(globals())
@@ -3060,6 +3151,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "message": f"Package not found: {package_path_str}",
             }
 
+        if "retry_from_run_id" in inp or "retryFromRunId" in inp:
+            return _retry_solver_input(package_path, inp)
+
         # Close the decoupled solve loop: if the package has a Gmsh mesh
         # (simulation/mesh/mesh.inp, e.g. from cae.generate_mesh) but no imported
         # A stale MESH is refused by name, the way a stale DECK is. The core
@@ -4445,7 +4539,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Generate a runnable CalculiX solver input deck from existing .aieng setup artifacts. "
             "Preserves mesh from a previously imported source deck and assembles materials, BCs, loads, and step. "
             "Supports linear static only. Refuses with explicit missing_items if mesh or setup is absent. "
-            "Typical input: {project_id, run_id: 'run_001', overwrite: false}."
+            "Typical input: {project_id, run_id: 'run_001', overwrite: false}. "
+            "To retry a failed run with identical input, supply retry_from_run_id and a fresh run_id. "
+            "Verifies the deck, geometry, mesh and setup; never overwrites, copies results or solves. "
+            "Call cae.prepare_solver_run for the new run before requesting approval to solve."
         ),
         input_schema=_schema("cae.generate_solver_input"),
     )

@@ -2202,6 +2202,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {"type": "string"},
             "run_id": {"type": "string", "description": "Solver run id, default run_001."},
+            "retry_from_run_id": {
+                "type": "string",
+                "description": "Copy a failed run's verified input byte-for-byte. Requires an explicit unused run_id and overwrite false.",
+            },
             "overwrite": {"type": "boolean", "description": "Overwrite an existing input deck."},
         },
         "additionalProperties": True,
