@@ -1,4 +1,4 @@
-import type { ProjectSummary } from "../types";
+import type { CurrentTargetItem, ProjectSummary } from "../types";
 
 export type VerdictTone = "ok" | "warn" | "bad" | "idle";
 export type Verdict = {
@@ -53,24 +53,65 @@ export function resolveVerdicts(result: ResultSummary | null | undefined): Verdi
     detail: contract ? [contract.reason, ...qualifications].filter((line): line is string => Boolean(line)) : [],
   };
 
-  const targets = result?.design_target_comparisons?.summary;
-  const total = targets?.total ?? 0;
-  const undecided = (targets?.unknown ?? 0) + (targets?.not_evaluated ?? 0);
-  const compared = !total
-    ? "No targets set"
-    : targets!.fail
-      ? `${targets!.fail} of ${total} fail`
-      : undecided
-        ? `${undecided} of ${total} unknown`
-        : `${total} of ${total} pass`;
-  // The comparison describes the shape that was solved, not the one on screen.
-  const outdated = total > 0 && contract?.claim_tier === "stale_geometry";
-  const acceptance: Verdict = {
-    key: "acceptance",
-    question: "Does it pass?",
-    value: outdated ? "Solve again to know" : compared,
-    tone: !total || outdated ? "idle" : targets!.fail ? "bad" : undecided ? "warn" : "ok",
-    detail: outdated ? [`Before the model changed: ${compared}.`] : total ? [] : ["Record a limit such as a safety factor or maximum displacement to get a pass or fail."],
-  };
+  const acceptance = compareTargets(result);
+  if (contract?.claim_tier === "stale_geometry" || result?.revalidation_status?.requires_revalidation) {
+    acceptance.detail = result?.current_target_comparison === undefined
+      ? [`Before the model changed: ${acceptance.value}.`]
+      : ["Recheck the current loads and supports before solving again."];
+    acceptance.value = "Solve again to know";
+    acceptance.tone = "idle";
+  }
   return [solve, credibility, acceptance];
+}
+
+function compareTargets(result: ResultSummary | null | undefined): Verdict {
+  const verdict = (value: string, tone: VerdictTone, ...detail: string[]): Verdict =>
+    ({ key: "acceptance", question: "Does it pass?", value, tone, detail });
+  const current = result?.current_target_comparison;
+  const legacy = current === undefined;
+  const summary = legacy ? result?.design_target_comparisons?.summary : current?.summary;
+  const items = legacy ? result?.design_target_comparisons?.items : current?.items;
+  const conflicts = current?.items?.filter(item => item.reason_code === "load_intent_conflict");
+  if (conflicts?.length) {
+    const notes = conflicts.flatMap(item => item.notes ? [item.notes] : []);
+    return verdict("On hold: load conflict", "warn", "Current checks", ...new Set(notes));
+  }
+  const noTargets = verdict("No targets set", "idle", "Record a limit such as a safety factor or maximum displacement to get a pass or fail.");
+  if (!summary && legacy) return noTargets;
+  const unavailable = verdict("Not evaluated", "warn", "Current acceptance cannot be verified from the recorded checks.");
+  if (!summary) return unavailable;
+  const { total, pass, fail, unknown = 0, not_evaluated = 0 } = summary;
+  const undecided = unknown + not_evaluated;
+  if (total == null || pass == null || fail == null ||
+      ![total, pass, fail, unknown, not_evaluated].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      pass + fail + undecided !== total) return unavailable;
+  if (!legacy && (!items || summary.unknown == null || summary.not_evaluated == null)) return unavailable;
+  if (items && (items.length !== total ||
+      items.filter(item => item.status === "pass").length !== pass ||
+      items.filter(item => item.status === "fail").length !== fail)) return unavailable;
+  if (!total) return noTargets;
+  const detail = current ? ["Current checks", ...current.items.map(targetDetail)] : ["Archived checks"];
+  if (fail) return verdict(`${fail} of ${total} fail`, "bad", ...detail);
+  if (undecided) return verdict(`${undecided} of ${total} unknown`, "warn", ...detail);
+  return verdict(`${pass} of ${total} pass`, "ok", ...detail);
+}
+
+function targetDetail(item: CurrentTargetItem): string {
+  const { actual, expected, evidence } = item;
+  const name = evidence?.component ? `Peak |${evidence.component}| on loaded faces`
+    : item.metric === "total_mass" ? "Mass" : item.target_label || item.metric || item.target_id;
+  const parts = [`${name}: ${item.status.replace(/_/g, " ")}`];
+  const unit = actual?.unit ? ` ${actual.unit}` : "";
+  if (actual?.value != null) parts.push(`actual ${actual.value}${unit}`);
+  if (expected?.threshold != null) {
+    const operator = expected.comparator || item.comparator;
+    parts.push(`limit ${operator ? operator + " " : ""}${expected.threshold}${unit}`);
+  }
+  const faces = evidence?.governing_face_ids;
+  if (faces?.length) parts.push(`governing${faces.length > 1 ? " (tie)" : ""}: ${faces.join(", ")}`);
+  if (evidence?.run_id) parts.push(`run ${evidence.run_id}`);
+  if (item.reason_code && (item.status === "unknown" || item.status === "not_evaluated")) {
+    parts.push(item.reason_code.replace(/_/g, " "));
+  }
+  return parts.join(" · ");
 }

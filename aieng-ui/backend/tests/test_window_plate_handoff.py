@@ -223,7 +223,7 @@ def plate_run(tmp_path_factory):
 @pytest.mark.parametrize("case", [
     "current", "tight", "old", "draft", "global_only", "wrong_case", "geometry", "material", "binding",
 ])
-def test_reopened_plate_targets(plate_run, case):
+def test_reopened_plate_targets(plate_run, case, monkeypatch):
     pytest.importorskip("OCP")
     from app.agent_context import build_agent_context
     from app.cae_load_cases import acceptance_to_design_targets
@@ -280,15 +280,43 @@ def test_reopened_plate_targets(plate_run, case):
             z.writestr(name, data)
     before = package.read_bytes()
     report = compare_package_targets(settings, pid)
-    if case == "current":
-        assert build_agent_context(settings, pid)["target_comparison"]["items"] == report["items"]
+    if case in ("current", "tight", "old", "draft"):
+        from unittest.mock import patch
+        from app import target_comparison
+
+        with patch.object(target_comparison, "static_target_evidence",
+                          wraps=target_comparison.static_target_evidence) as reads:
+            agent = build_agent_context(settings, pid)
+            assert reads.call_count == 1
+        client = TestClient(create_app(settings))
+        url = f"/api/projects/{pid}"
+        workbench = client.get(url).json()
+        live = {key: report[key] for key in ("summary", "items")}
+        for key in live:
+            assert agent["target_comparison"][key] == live[key]
+        for surface in (agent, workbench):
+            result = surface["cae"]["result_summary"]
+            assert result["current_target_comparison"] == live
+            assert result["revalidation_status"]["requires_revalidation"] == (case == "old")
+            assert "Archived" in result["design_target_comparisons_scope"]
+            assert result["design_target_comparisons"]["summary"]["pass"] == 0
+        assert "Archived" in agent["computed_metrics"]["target_mapping_scope"]
+        assert agent["edit_impact"]["stale"] == (case == "old")
+        assert workbench["validation"]["revalidation_status"]["requires_revalidation"] == (case == "old")
+        if case == "current":
+            def unavailable(*args, **kwargs):
+                raise RuntimeError("comparison unavailable")
+
+            monkeypatch.setattr(target_comparison, "compare_package_targets", unavailable)
+            for path in ("", "/agent-context"):
+                assert client.get(url + path).json()["cae"]["result_summary"]["current_target_comparison"] is None
     assert package.read_bytes() == before
     items = {item["target_id"]: item for item in report["items"]}
     nodal = items["static_dual__each_loaded_face_max_abs_global_nodal_uz"]
     mass = items["static_dual__total_mass"]
     if case == "draft":
         assert nodal["reason_code"] == "load_intent_conflict"
-        focus = " ".join(build_agent_context(settings, pid)["agent_brief"]["next_decision_focus"])
+        focus = " ".join(agent["agent_brief"]["next_decision_focus"])
         assert all(term in focus for term in ("face_004", "80", "60"))
     if case not in ("current", "tight"):
         assert nodal["status"] not in ("pass", "fail")
@@ -303,3 +331,22 @@ def test_reopened_plate_targets(plate_run, case):
     evidence = nodal["evidence"]
     assert evidence["per_face_mm"] == pytest.approx({"face_004": 0.157178, "face_006": 0.157178})
     assert sorted(evidence["governing_face_ids"]) == ["face_004", "face_006"]
+
+
+def test_review_does_not_replace_unavailable_comparison_with_archived_pass(tmp_path):
+    from app.package_inspection import build_cae_review_report
+
+    package = tmp_path / "report.aieng"
+    with ZipFile(package, "w"):
+        pass
+    result = {"design_target_comparisons": {"present": True, "summary": {"pass": 1}}}
+
+    def targets():
+        return build_cae_review_report(
+            package_path=package, project_id="review", preprocessing_summary=None,
+            simulation_run_summary=None, result_summary=result, revalidation_status=None,
+        )["sections"]["design_targets"]
+
+    assert targets()["summary"] == {"pass": 1}
+    result["current_target_comparison"] = None
+    assert not targets()["present"] and targets()["summary"] == {}
