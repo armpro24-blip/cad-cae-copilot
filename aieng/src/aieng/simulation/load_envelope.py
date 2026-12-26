@@ -12,12 +12,14 @@ from pathlib import Path
 
 import numpy as np
 
-from ..cae_run_comparison import RUNS_PREFIX, _active_geometry, _geometry_link, _revision, _run_id_of
+from ..cae_run_comparison import (
+    RUNS_PREFIX, _active_geometry, _deck_geometry, _geometry_link, _revision, _run_id_of,
+)
 from .archived_forces import _mesh
 from .deck_generator import _setup_bindings, _setup_nsets
 from .displacement_peak import _check_static, _member, _peak
 from .force_balance import force_balance
-from .frd_result_extractor import parse_frd_steps
+from .frd_result_extractor import _static_model, parse_frd_steps
 from .scoped_measurements import _StaticResults, _require
 from .solver_warnings import run_warnings
 
@@ -105,10 +107,10 @@ def _measure(package, run_id, current, component, limit):
         frd.write_bytes(raw)
         _, coords, lines = _peak(frd)
         try:
-            _mesh(deck, coords, lines)
+            mesh = _mesh(deck, coords, lines)
         except (ValueError, IndexError) as exc:
             raise ValueError("Invalid or inconsistent deck/FRD mesh or step") from exc
-        results = _StaticResults(deck)
+        results = _StaticResults(deck, mesh=mesh)
         rf = parse_frd_steps(frd).get("FORC", [])
         # The general parser can inherit a previous field's step when a header is missing.
         headers = [i for i, line in enumerate(lines) if re.match(r"\s*-4\s+FORC\b", line, re.I)]
@@ -140,7 +142,10 @@ def _measure(package, run_id, current, component, limit):
             faces.append(dict(face, run_id=run_id, geometry_revision=revision, nset=name,
                               force_n=forces[name], status=_face_status(face, limit)))
     warnings = run_warnings(package, prefix + "solver_log.txt", solver.get("warnings"))
-    row = dict(run_id=run_id, faces=faces, equilibrium=balance, warnings=warnings, **_verdict(faces))
+    row = dict(run_id=run_id, faces=faces, equilibrium=balance, warnings=warnings,
+               geometry_link=link, static_model=_static_model(prefix, deck, *mesh),
+               setup_bindings=provenance["setup_bindings"], setup_nsets=provenance["setup_nsets"],
+               **_deck_geometry(package, run_id, provenance), **_verdict(faces))
     return row, (deck, results, values, link["mesh_sha256"])
 
 

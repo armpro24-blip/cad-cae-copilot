@@ -23,6 +23,18 @@ def test_bad_request(change):
         review_load_envelope(PACKAGE, **{"component": "Uz", "limit_mm": .145, **change})
 
 
+def _check_model(package, row):
+    run_id = row["run_id"]
+    peak = archived_displacement_peak(package, run_id)
+    for key in ("static_model", "geometry_link", "recorded_target_element_size_mm", "geometry_revision"):
+        assert row[key] == peak[key]
+    with zipfile.ZipFile(package) as archive:
+        provenance = json.loads(archive.read(f"simulation/runs/{run_id}/deck_provenance.json"))
+    for key in ("setup_bindings", "setup_nsets"):
+        assert row[key] == provenance[key]
+    assert row["static_model"]["setup"]["sets"].keys() == row["setup_nsets"].keys()
+
+
 def test_redistribution_and_order():
     result = review_load_envelope(PACKAGE, component="Uz", limit_mm=.145)
     assert result["status"] == "pass"
@@ -31,6 +43,7 @@ def test_redistribution_and_order():
     ids = [row["run_id"] for row in result["runs"]]
     assert ids == ["run_001", "run_002", "run_003", "run_004"]
     for row, loads in zip(result["runs"], [(-20, -70)] * 2 + [(-55, -35)] * 2):
+        _check_model(PACKAGE, row)
         assert [f["force_n"][2] for f in row["faces"]] == pytest.approx(loads)
         assert all(f["sampled_max"] <= f["bernstein_upper_bound"] <= .145 for f in row["faces"])
     result = review_load_envelope(PACKAGE, component="Uz", limit_mm=.120, run_ids=ids[::-1])
@@ -62,6 +75,8 @@ def test_mixed_geometry_remains_incomplete():
     assert "not active revision 1 (geometry/generated.step)" in old["reason"]
     assert "run_002" not in result["excluded_run_ids"]
     assert active["status"] == "pass" and result["governing"]["run_id"] == "run_005"
+    assert "static_model" not in old and "geometry_link" not in old
+    _check_model(PACKAGE.with_name("ribbed.aieng"), active)
     assert len(active["warnings"]) == 3
     assert "NAME=STATIC" in active["warnings"][0]
     assert "minimum increment is changed" in active["warnings"][2]
@@ -267,6 +282,7 @@ def test_explicit_zero_face(tmp_path):
     report = review_load_envelope(path, component="Uz", limit_mm=1, run_ids=["run_003"])
     row, = report["runs"]
     assert row["status"] == "pass", row["reason"]
+    assert row["static_model"]["setup"] == setup
     assert row["equilibrium"]["status"] == "balanced"
     assert [face["force_n"][2] for face in row["faces"]] == pytest.approx([-90, 0])
     assert all(0 < f["sampled_max"] <= f["bernstein_upper_bound"] <= 1 for f in row["faces"])

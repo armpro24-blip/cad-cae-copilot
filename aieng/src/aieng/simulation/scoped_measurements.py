@@ -102,7 +102,7 @@ def _printed_fields(data: bytes, element_ids, xyz):
 
 
 class _StaticResults:
-    def __init__(self, deck):
+    def __init__(self, deck, *, mesh=None):
         self._printed = re.search(r"(?im)^\*EL PRINT, *ELSET=EALL\s*\nS, *COORD\s*$", deck)
         cards = [
             s.strip().upper().replace(" ", "") for s in deck.splitlines() if s.strip().startswith("*")
@@ -113,7 +113,7 @@ class _StaticResults:
             and not any(c.startswith(("*TRANSFORM", "*SYSTEM", "*INCLUDE")) for c in cards),
             "unsupported frame or load case",
         )
-        self._nodes, self._elements, self._sets = parse_mesh(deck)
+        self._nodes, self._elements, self._sets = mesh if mesh is not None else parse_mesh(deck)
         _require(
             self._elements
             and all(t == "C3D10" for _, t, _ in self._elements)

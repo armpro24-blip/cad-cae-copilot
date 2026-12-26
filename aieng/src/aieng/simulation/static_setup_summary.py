@@ -42,7 +42,7 @@ def _bounds(ids: set[int], nodes: dict[int, Vec]) -> dict:
 
 
 def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]],
-                  *, analysis_type: str = "static") -> dict:
+                  *, analysis_type: str = "static", elements: list | None = None) -> dict:
     """Describe a verified mm/N deck using its strict parse_mesh nodes and sets."""
     modal = analysis_type == "modal"
     if not _simple_cards(deck, analysis_type):
@@ -83,7 +83,8 @@ def setup_summary(deck: str, nodes: dict[int, Vec], sets: dict[str, list[int]],
             raise ValueError
         if explicit_zero:
             # Only a complete generated block can establish a zero face load.
-            _, elements, _ = parse_mesh(deck)
+            if elements is None:
+                _, elements, _ = parse_mesh(deck)
             if not loaded or not _uniform_blocks(deck, sorted(targets), nodes, elements, sets):
                 raise ValueError
         elif any(ids.isdisjoint(loaded) for ids in targets.values()):

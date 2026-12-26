@@ -1871,7 +1871,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "(geometry, CAE setup, results, verdict, design targets). "
             "For independent named loads, see step_load_cases for limits, whole-part and regional "
             "governing cases and caveats. Incomplete screens do not establish a decision. "
-            "Call this first when starting work on a project to understand its current state. "
+            "For multiple static runs with a loaded-face limit, prefer cae_compare_runs with load_envelope. "
             "For one static run pass displacement_peak_run with its exact archived ID. "
             "Check geometry_link, static_model, force_balance and load_set_displacements for each loaded set when available. "
             "The global peak gives "
