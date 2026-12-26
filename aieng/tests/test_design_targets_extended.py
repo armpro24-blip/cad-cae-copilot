@@ -126,6 +126,15 @@ claim_policy:
 class TestDesignTargetComparisonSchema:
     """The standalone design_target_comparison.schema.json must validate sample blocks."""
 
+    def test_comparison_accepts_declared_metric_names(self) -> None:
+        # The comparison preserves the input metric if no target_type was supplied.
+        root = Path(__file__).resolve().parents[1] / "src" / "aieng" / "schemas"
+        targets = json.loads((root / "design_targets.schema.json").read_text(encoding="utf-8"))
+        report = json.loads((root / "design_target_comparison.schema.json").read_text(encoding="utf-8"))
+        metrics = targets["properties"]["targets"]["items"]["properties"]["metric"]["enum"]
+        types = report["properties"]["items"]["items"]["properties"]["target_type"]["enum"]
+        assert set(metrics) <= set(types)
+
     def test_comparison_block_validates(self, tmp_path: Path) -> None:
         from pathlib import Path
         import jsonschema

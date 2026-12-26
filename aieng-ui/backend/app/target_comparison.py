@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .cae_load_cases import NODAL_METRICS
 from .computed_metrics import build_target_mapping, get_computed_metrics
 from .config import Settings
 from .core_diagnostics import record_core_source_mismatch
@@ -191,7 +192,13 @@ def _enrich_with_mapping(
         target_id = str(item.get("target_id") or item.get("id") or "")
         mapped = mapping_by_id.get(target_id)
         reason_code = _reason_code(item)
-        if mapped:
+        target = targets_by_id.get(target_id, {})
+        if target.get("metric") in NODAL_METRICS.values():
+            item.update(status="not_evaluated", actual={"value": None},
+                        notes=target.get("notes"), target_label=target.get("description"),
+                        metric=target.get("metric"))
+            reason_code = "nodal_evidence_required"
+        elif mapped:
             map_status = mapped.get("status")
             item["target_label"] = mapped.get("target_label")
             item["metric"] = mapped.get("metric")

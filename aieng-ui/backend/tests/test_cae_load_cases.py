@@ -86,6 +86,32 @@ def test_no_acceptance_writes_no_targets() -> None:
     assert acceptance_to_design_targets(case) is None
 
 
+@pytest.mark.parametrize("criterion", [
+    1, {}, {"component": "Ux"}, {"component": "X", "max_abs_mm": 1},
+    {"component": "Uz", "max_abs_mm": 1, "unit": "m"},
+    *({"component": "Uz", "max_abs_mm": v}
+      for v in (0, -1, True, None, "1", float("inf"), float("nan"))),
+])
+def test_invalid_nodal_limit(criterion) -> None:
+    with pytest.raises(ValueError, match="loaded_face_nodal_displacement"):
+        normalize_load_case(_case(acceptance={"loaded_face_nodal_displacement": criterion}))
+
+
+@pytest.mark.parametrize("load", [None, {"type": "gravity"}])
+def test_nodal_limit_requires_a_loaded_face(load) -> None:
+    with pytest.raises(ValueError, match="face load"):
+        normalize_load_case(_case(load=load, acceptance={
+            "loaded_face_nodal_displacement": {"component": "Ux", "max_abs_mm": 1},
+        }))
+
+
+def test_never_replace_a_handwritten_target_with_the_same_id() -> None:
+    case = normalize_load_case(_case())
+    existing = {"targets": [{"target_id": "motor_thrust__minimum_safety_factor"}]}
+    with pytest.raises(ValueError, match="another source"):
+        acceptance_to_design_targets(case, existing)
+
+
 def test_reauthoring_replaces_only_its_own_targets() -> None:
     first = normalize_load_case(_case(acceptance={"min_safety_factor": 2.0}))
     doc = acceptance_to_design_targets(first)

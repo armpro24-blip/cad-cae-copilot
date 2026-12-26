@@ -19,6 +19,7 @@ and runs in the `Real CCX Verification` lane.
 
 from __future__ import annotations
 
+import json
 import zipfile
 from pathlib import Path
 
@@ -166,6 +167,8 @@ def test_authoring_without_geometry_does_not_claim_a_check_it_did_not_run(workbe
 
 def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> None:
     """No parallel verdict system: the normal comparison must pick them up."""
+    from aieng.validate import validate_package
+
     project_id = _project(workbench, "targets")
     _tool("cae.author_load_case", {
         "project_id": project_id, "name": "motor_thrust",
@@ -173,6 +176,8 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
     })
 
     package = project_dir(workbench, project_id) / f"{project_id}.aieng"
+    report = validate_package(package)
+    assert report.ok, report.render()
     with zipfile.ZipFile(package) as zf:
         raw = zf.read("task/design_targets.yaml").decode("utf-8")
     assert "motor_thrust__minimum_safety_factor" in raw, raw[:400]
@@ -192,6 +197,77 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
         "before a solve every criterion is unknown — never a silent pass"
     )
     assert comparison["summary"]["pass"] == 0
+
+
+def test_loaded_face_requirement_survives_readback_not_global_evidence(workbench) -> None:
+    from aieng.cae_result_summary import compare_design_targets_for_package
+    from aieng.validate import validate_package
+    from app.simulation_runner import _write_members_to_package
+
+    project_id = _project(workbench, "nodal")
+    root = project_dir(workbench, project_id)
+    package = root / f"{project_id}.aieng"
+    case = {"project_id": project_id, "name": "push", **_PHYSICS,
+            "load": [_PHYSICS["load"], {"at": "right", "force_n": 50}]}
+    tool = "cae.author_load_case"
+    criterion = {"component": "Uz", "max_abs_mm": 0.25}
+    key = "loaded_face_nodal_displacement"
+    result = _tool(tool, {**case, "acceptance": {key: criterion, "max_displacement_mm": 1}})
+    assert result["status"] == "ok", result
+    report = validate_package(package)
+    assert report.ok, report.render()
+    store = root / "cae_load_cases.json"
+    assert json.loads(store.read_bytes())["load_cases"][0]["acceptance"][key] == criterion
+
+    def context():
+        return _tool("aieng.agent_context", {"project_id": project_id})
+
+    before = context()
+    targets = {t["metric"]: t for t in before["design_targets"]["targets"]}
+    metric = "each_loaded_face_max_abs_global_nodal_uz"
+    target = targets[metric]
+    assert "load case 'push'" in target["scope"]
+    assert "each loaded face" in target["scope"]
+    assert "global nodal Uz" in target["description"]
+    assert (target["operator"], target["value"], target["unit"]) == ("<=", 0.25, "mm")
+    assert len(before["target_comparison"]["unknown_targets"]) == 2
+
+    receiver = _tool("aieng.create_project", {"name": "received"})["id"]
+    received = _tool("aieng.convert", {"project_id": receiver, "source_path": str(package)})
+    assert received["ok"], received
+    reopened = _tool("aieng.agent_context", {"project_id": receiver})
+    assert reopened["design_targets"]["targets"] == before["design_targets"]["targets"]
+    assert len(reopened["target_comparison"]["unknown_targets"]) == 2
+
+    scalar = {"value": 0.1, "unit": "mm"}
+    metrics = {"global_metrics": {"max_displacement": scalar, metric: scalar},
+               "load_cases": [{"id": "other", "metrics": {"max_displacement": scalar, metric: scalar}}]}
+    _write_members_to_package(package, {"results/computed_metrics.json": json.dumps(metrics).encode()})
+    core = compare_design_targets_for_package(package)
+    assert {i["target_type"]: i["status"] for i in core["items"]} == {
+        "max_displacement": "pass", metric: "not_evaluated",
+    }
+    after = context()
+    assert after["computed_metrics"]["global_metrics"][metric]["value"] == 0.1
+    verdicts = {i["metric"]: i["status"] for i in after["target_comparison"]["items"]}
+    assert verdicts == {"max_displacement": "pass", metric: "not_evaluated"}
+    assert [i["metric"] for i in after["target_comparison"]["unknown_targets"]] == [metric]
+
+    old = store.read_bytes()
+    assert _tool(tool, {**case, "load": None, "acceptance": {key: criterion}})["status"] == "error"
+    assert store.read_bytes() == old
+    assert context()["design_targets"] == before["design_targets"]
+
+    other = _tool(tool, {**case, "name": "push__other", "acceptance": {"max_mass_kg": 3}})
+    revision = _tool(tool, {**case, "acceptance": {key: {"component": "Uy", "max_abs_mm": 2}}})
+    assert revision["design_targets_written"] == ["push__each_loaded_face_max_abs_global_nodal_uy"]
+    assert {t["metric"]: t["value"] for t in context()["design_targets"]["targets"]} == {
+        "total_mass": 3, "each_loaded_face_max_abs_global_nodal_uy": 2,
+    }
+    assert _tool(tool, case)["design_targets_written"] is None
+    assert [t["id"] for t in context()["design_targets"]["targets"]] == (
+        other["design_targets_written"] + revision["design_targets_written"]
+    )
 
 
 def test_re_authoring_revises_its_own_targets_and_leaves_the_others(workbench) -> None:

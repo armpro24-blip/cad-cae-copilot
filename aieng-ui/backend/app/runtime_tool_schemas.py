@@ -2271,14 +2271,30 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "object",
                 "description": (
                     "What the part must survive. Supported: min_safety_factor, max_stress_mpa, "
-                    "max_displacement_mm, max_mass_kg. Written as design targets; comparison "
-                    "still requires an executed solver run."
+                    "max_displacement_mm, max_mass_kg, loaded_face_nodal_displacement. "
+                    "Nonempty acceptance replaces this case's packaged targets. "
+                    "The nodal criterion has no automatic verdict."
                 ),
                 "properties": {
                     "min_safety_factor": {"type": "number"},
                     "max_stress_mpa": {"type": "number"},
                     "max_displacement_mm": {"type": "number"},
                     "max_mass_kg": {"type": "number"},
+                    "loaded_face_nodal_displacement": {
+                        "type": "object",
+                        "description": (
+                            "Requires a face load. Limit the maximum absolute global displacement "
+                            "component at nodes on each loaded face separately, in mm. Requirement "
+                            "only; neither global magnitude nor a continuous whole-face bound. "
+                            "Older package validators reject this optional target."
+                        ),
+                        "required": ["component", "max_abs_mm"],
+                        "properties": {
+                            "component": {"type": "string", "enum": ["Ux", "Uy", "Uz"]},
+                            "max_abs_mm": {"type": "number", "exclusiveMinimum": 0},
+                        },
+                        "additionalProperties": False,
+                    },
                 },
             },
             "analysis_type": {
