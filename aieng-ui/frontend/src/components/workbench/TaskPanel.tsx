@@ -85,7 +85,7 @@ export function TaskPanel({
         )}
 
         {selectionShared && selection.length > 0 && (
-          <p className="wb-hint">Your agent sees this selection. In its chat, just say “this”.</p>
+          <p className="wb-hint">Selection shared for this project. Copy the task to include its project ID.</p>
         )}
 
         <label className="wb-field">
