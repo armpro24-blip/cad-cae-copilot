@@ -3,6 +3,7 @@ import math
 import pytest
 
 from app.cylinder_changes import cylinder_changes
+from app.last_edit_diff import compute_last_edit_diff
 
 
 def wall(fid, diameter, low, high, x=0, facing="inward"):
@@ -79,3 +80,47 @@ def test_insufficient_evidence(bad):
     else:
         new[0] = wall("b", 13, 3, 10, 5)
     assert changes(old, new) == changes(new, old) == []
+
+
+def assembly(body, diameter, name=None):
+    entities = [{"type": "solid", "id": "base"}, {"type": "solid", "id": body, "name": name}]
+    for part, faces in (
+        ("base", [wall("hole", 5, 0, 4, x=30)]),
+        (body, [wall("bore", 6, 0, 10), wall("rim", 24, 8, 10, facing="outward"),
+                wall("shaft", diameter, 0, 8, facing="outward")]),
+    ):
+        entities.extend(dict(f, type="face", id=part + f["id"], body_id=part) for f in faces)
+    return {"entities": entities}
+
+
+def diff(a, b):
+    return compute_last_edit_diff(a, b, tool="edit", from_revision_id=0, to_revision_id=1)
+
+
+def test_labeled_diameter_change_and_undo():
+    old, new = assembly("original", 16), assembly("rebuilt", 15, "pin")
+    new["entities"].reverse()
+    for a, b, part, start, end, fid in (
+        (old, new, "pin", 16, 15, "rebuiltshaft"),
+        (new, old, "original", 15, 16, "originalshaft"),
+    ):
+        change = diff(a, b)
+        assert change["facts"] == [{
+            "kind": "diameter", "part": part, "before": start, "after": end,
+            "surface": "outer", "count": 1, "unit": "mm", "face_ids": [fid],
+        }]
+        assert change["removed_face_count"] == 0
+
+
+@pytest.mark.parametrize("case", ["named", "replacement", "duplicate"])
+def test_no_diameter_pairing_without_unique_import_match(case):
+    old, new = assembly("a", 16), assembly("b", 15, "pin")
+    if case == "named":
+        old["entities"][1]["name"] = "bolt"
+    elif case == "replacement":
+        new["entities"][-2] = dict(wall("rim", 30, 8, 10, facing="outward"), type="face", body_id="b")
+    else:
+        copy = assembly("copy", 16)
+        old["entities"].extend(e for e in copy["entities"] if e.get("body_id", e["id"]) == "copy")
+    for a, b in ((old, new), (new, old)):
+        assert {f["kind"] for f in diff(a, b)["facts"]} == {"part_added", "part_removed"}

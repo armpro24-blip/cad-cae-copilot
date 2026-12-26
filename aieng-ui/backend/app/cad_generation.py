@@ -3155,7 +3155,10 @@ def _compute_geometry_report(
                 "part": name,
                 "expected_partner": partner,
                 "status": "missing_partner",
-                "note": "mirror partner not found â€” symmetry likely broken",
+                "note": (
+                    f"{name}: guessed label '{partner}' not found. Verify design intent and "
+                    "existing labels; the name alone does not establish a missing part."
+                ),
             })
             continue
         key = tuple(sorted((name.lower(), partner.lower())))
@@ -3338,6 +3341,13 @@ def _feature_graph_field(feature_graph: dict[str, Any], response_detail: str) ->
     return {"feature_graph": _slim_feature_graph_for_response(feature_graph)}
 
 
+def _symmetry_advisories(report: dict[str, Any]) -> list[str]:
+    return [
+        item["note"] for item in report.get("symmetry", [])
+        if item.get("status") == "missing_partner"
+    ]
+
+
 def _geometry_report_summary(report: dict[str, Any]) -> str:
     if not report or not report.get("available"):
         reason = report.get("reason", "no report") if isinstance(report, dict) else "no report"
@@ -3346,12 +3356,8 @@ def _geometry_report_summary(report: dict[str, Any]) -> str:
     proportions = report.get("overall_proportions") if isinstance(report.get("overall_proportions"), dict) else {}
     gaps = report.get("gaps_summary") if isinstance(report.get("gaps_summary"), dict) else {}
     spatial = report.get("spatial_summary") if isinstance(report.get("spatial_summary"), dict) else {}
-    symmetry = report.get("symmetry") if isinstance(report.get("symmetry"), list) else []
-    symmetry_issues = sum(
-        1
-        for item in symmetry
-        if item.get("ok") is False or item.get("status") == "missing_partner"
-    )
+    symmetry_issues = sum(item.get("ok") is False for item in report.get("symmetry", []))
+    advisories = _symmetry_advisories(report)
     # A pin seated in its bore overlaps by box too, so this is a prompt to check, not a defect.
     bbox_overlaps = spatial.get("deep_overlaps", 0) + spatial.get("containments", 0)
     return (
@@ -3363,6 +3369,7 @@ def _geometry_report_summary(report: dict[str, Any]) -> str:
         f"symmetry_issues={symmetry_issues}, "
         f"bbox_overlaps={bbox_overlaps}"
         + (" (boxes only; cad.validate_targets no_interference tests the shapes)" if bbox_overlaps else "")
+        + (" Advisory: " + " ".join(advisories) if advisories else "")
     )
 
 
@@ -6657,6 +6664,7 @@ def diagnose(
         "modeling_fidelity": fidelity if inspection else dr["summary"].get("modeling_fidelity"),
         "floating_parts": floating,
         "broken_symmetry": broken_sym,
+        "symmetry_advisories": dr["summary"].get("symmetry_advisories", []),
         "structural": struct["summary"],
         "brief_targets": (tv.get("summary") if isinstance(tv, dict) else None),
         "reference_image": has_ref,
@@ -9810,12 +9818,7 @@ def _verdict_from_counts(counts: dict[str, int], critique_verdict: str) -> str:
 
 
 def _symmetry_findings(geometry_report: dict[str, Any]) -> list[dict[str, Any]]:
-    """Structural findings critique does NOT produce: broken / missing mirror pairs.
-
-    Pure. Reads the `symmetry` list from a geometry_report and turns each
-    non-ok pair (`ok == False`) and each `missing_partner` row into a medium
-    finding shaped like critique's findings (so they merge seamlessly).
-    """
+    """Only measured pair mismatches are structural findings."""
     out: list[dict[str, Any]] = []
     symmetry = geometry_report.get("symmetry") if isinstance(geometry_report, dict) else None
     if not isinstance(symmetry, list):
@@ -9824,27 +9827,7 @@ def _symmetry_findings(geometry_report: dict[str, Any]) -> list[dict[str, Any]]:
     for item in symmetry:
         if not isinstance(item, dict):
             continue
-        if item.get("status") == "missing_partner":
-            counter += 1
-            part = item.get("part", "<part>")
-            expected = item.get("expected_partner", "?")
-            out.append({
-                "id": f"sym_{counter:03d}",
-                "severity": "medium",
-                "category": "structure",
-                "rule": "broken_symmetry",
-                "feature": str(part),
-                "feature_id": None,
-                "observation": (
-                    f"{part}: expected mirror partner '{expected}' not found â€” "
-                    "left/right symmetry is likely broken."
-                ),
-                "suggested_fix": (
-                    f"Add the mirrored counterpart of {part} (e.g. "
-                    f"mirror({part}, about=Plane.YZ)) or fix its label."
-                ),
-            })
-        elif item.get("ok") is False:
+        if item.get("ok") is False:
             counter += 1
             pair = item.get("pair") or []
             pair_label = " / ".join(str(p) for p in pair) if pair else "<pair>"
@@ -10255,6 +10238,7 @@ def design_review(
             "actionable_count": len(actions),
             "floating_parts": floating_parts,
             "broken_symmetry": broken_symmetry,
+            "symmetry_advisories": _symmetry_advisories(geometry_report),
             "spatial_issues": spatial_issues,
             **evidence,
             "spatial_summary": spatial_summary,

@@ -230,6 +230,34 @@ def test_observe_cad_state_surfaces_geometry_self_correction_signals(tmp_path: P
     assert "run_design_review" in kinds
 
 
+def test_unmatched_label_is_advisory_only(tmp_path: Path) -> None:
+    from app import cad_generation as cg
+
+    settings = _make_settings(tmp_path)
+    pid, pkg = _make_project(settings, "obs-label", "label.aieng")
+    topo = {"entities": [
+        {"type": "solid", "id": "b1", "name": "left_sleeve", "bounding_box": [-20, 0, 0, 0, 20, 20]},
+        {"type": "solid", "id": "b2", "name": "Sleeve", "bounding_box": [0, 0, 0, 20, 20, 20]},
+    ]}
+    _make_minimal_package(pkg, extra_members={"geometry/topology_map.json": json.dumps(topo).encode()})
+
+    obs = observe_cad_state(settings, pid)
+    assert obs["broken_symmetry"] == []
+    assert "symmetry_issues=0" in obs["geometry_report_summary"]
+    assert "run_design_review" not in {a["kind"] for a in obs["next_recommended_actions"]}
+
+    review = cg.design_review(settings, pid, {"response_detail": "full"})
+    assert review["summary"]["broken_symmetry"] == []
+    advisory, = review["summary"]["symmetry_advisories"]
+    assert "right_sleeve" in advisory and "Verify" in advisory
+    assert advisory in obs["geometry_report_summary"]
+    assert not any(f["feature"] == "left_sleeve" for f in review["findings"])
+    diagnosis = cg.diagnose(settings, pid)
+    assert "broken_symmetry" not in diagnosis["triggers"]
+    assert diagnosis["snapshot"]["symmetry_advisories"] == [advisory]
+    assert "sleeve" not in str(diagnosis["repair_actions"])
+
+
 def test_observe_cad_state_no_geometry_has_empty_self_correction_signals(tmp_path: Path) -> None:
     """No topology → empty signals, no design_review recommendation (nothing to fix)."""
     settings = _make_settings(tmp_path)

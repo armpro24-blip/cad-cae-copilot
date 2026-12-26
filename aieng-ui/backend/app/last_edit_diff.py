@@ -6,7 +6,7 @@ from typing import Any
 
 from .cylinder_changes import cylinder_changes
 from .project_io import compute_topology_hash
-from .topology_identity import _exact_key, _faces
+from .topology_identity import _exact_key, _faces, _unique_matches
 
 
 def _parts(topology: dict[str, Any] | None) -> dict[str, tuple[dict, dict]]:
@@ -72,6 +72,31 @@ def _by_shape(parts: dict) -> dict:
     return groups
 
 
+def _pair_import_edit(old: dict, new: dict) -> None:
+    # Only consider a lone unmatched pair after exact shape and motion matches.
+    lost, gained = old.keys() - new.keys(), new.keys() - old.keys()
+    if len(lost) != 1 or len(gained) != 1:
+        return
+    was, now = lost.pop(), gained.pop()
+    before, a = old[was]
+    after, b = new[now]
+    if (before.get("name") and after.get("name")) or len(a) != len(b):
+        return
+    facts = cylinder_changes(now, a, b)
+    if len(facts) != 1 or facts[0]["kind"] != "diameter" or facts[0]["count"] != 1:
+        return
+    # Require independent stationary anchors unique across the assembly.
+    # Resizing one wall can also change the two faces at its ends.
+    matches = _unique_matches(
+        [f for _, faces in old.values() for f in faces.values()],
+        [f for _, faces in new.values() for f in faces.values()],
+        _exact_key,
+    )
+    kept = sum(matches.get(fid) in a for fid in b)
+    if kept >= 2 and len(b) - kept <= 3:
+        old[now] = old.pop(was)
+
+
 def _changes(
     before: dict[str, Any] | None, after: dict[str, Any] | None,
 ) -> tuple[list[dict[str, Any]], list[str], int]:
@@ -104,6 +129,8 @@ def _changes(
             old[now] = old.pop(was)
         if was != now or start != end:
             positions[now] = start, end
+    if not ambiguous and len(old) > 1:
+        _pair_import_edit(old, new)
     for part in sorted((old.keys() | new.keys()) - ambiguous):
         _, a = old.get(part, ({}, {}))
         _, b = new.get(part, ({}, {}))

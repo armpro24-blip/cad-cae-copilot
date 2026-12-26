@@ -4323,10 +4323,9 @@ def test_design_review_symmetry_findings_from_report() -> None:
     }
     findings = cg._symmetry_findings(report)
     rules = [f["rule"] for f in findings]
-    assert rules == ["broken_symmetry", "broken_symmetry"]  # ok==True pair skipped
+    assert rules == ["broken_symmetry"]  # Only the measured mismatch.
     assert all(f["severity"] == "medium" and f["category"] == "structure" for f in findings)
     assert "arm_L / arm_R" in findings[0]["feature"]
-    assert "ear_R" in findings[1]["observation"]
 
 
 def test_design_review_spatial_findings_from_report() -> None:
@@ -4419,7 +4418,7 @@ def test_design_review_keeps_structural_findings_without_audit(
     project = get_project(settings, pid)
     topo = _topo_from([
         ("arm_L", [0, 0, 0, 10, 10, 10]),
-        ("block", [offset, 0, 0, offset + 10, 10, 10]),
+        ("arm_R", [offset, 0, 0, offset + 10, 10, 11]),
     ])
     pkg = project_dir(settings, pid) / "coverage.aieng"
     with zipfile.ZipFile(pkg, "w") as zf:

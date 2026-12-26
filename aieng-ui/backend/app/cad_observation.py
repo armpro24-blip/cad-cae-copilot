@@ -786,9 +786,7 @@ def observe_cad_state(
                 for sym in report.get("symmetry") or []:
                     if not isinstance(sym, dict):
                         continue
-                    if sym.get("ok") is False or sym.get("status") == "missing_partner":
-                        if sym.get("part"):
-                            broken_symmetry.append(str(sym["part"]))
+                    if sym.get("ok") is False:
                         for name in sym.get("pair") or []:
                             if name:
                                 broken_symmetry.append(str(name))
