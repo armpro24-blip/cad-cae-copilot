@@ -10672,6 +10672,7 @@ def edit_build123d_parameter(
     thumbnail: bool | None = None,
     confirm_scope_risk: bool = False,
     proposal_id: str | None = None,
+    expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Apply a parametric edit by replacing a named constant in source.py.
 
@@ -10691,6 +10692,7 @@ def edit_build123d_parameter(
     return _apply_parameter_edits(
         settings, project_id, feature_id, [(parameter_name, new_value)],
         timeout, response_detail, thumbnail, confirm_scope_risk, proposal_id=proposal_id,
+        expected_revision_id=expected_revision_id,
     )
 
 
@@ -10754,8 +10756,9 @@ def _apply_parameter_edits(
             "message": ".aieng package not found â€” generate a model first",
         }
 
-    grouped = expected_revision_id is not None
-    starting_package = pkg_path.stat() if grouped else None
+    grouped = len(targets) > 1
+    guarded = expected_revision_id is not None
+    starting_package = pkg_path.stat() if guarded else None
 
     def stale() -> bool:
         from .model_identity import model_identity
@@ -10771,8 +10774,8 @@ def _apply_parameter_edits(
             return True
 
     stale_error = {"status": "error", "code": "stale_revision",
-                   "message": "Cannot verify the starting CAD revision. Review the current model before editing."}
-    if grouped and stale():
+                   "message": "Cannot verify the starting CAD revision. Reread cad.get_source and reconsider the edit."}
+    if guarded and stale():
         return stale_error
 
     # Resolve all aliases, bounds and live-source risk against the starting package.
@@ -10908,9 +10911,9 @@ def _apply_parameter_edits(
     modified_source = preview["modified_source"]
 
     with FileLock(str(pkg_path) + ".lock", timeout=30):
+        if guarded and stale():
+            return stale_error
         if grouped:
-            if stale():
-                return stale_error
             # A copied package alone is not enough: native undo must be able
             # to read the pre-edit CAD, including the STEP and preview.
             try:
