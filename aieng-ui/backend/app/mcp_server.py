@@ -285,10 +285,9 @@ _SERVER_DESCRIPTION = """\
 aieng Workbench — CAD/CAE co-pilot for mechanical engineering: real build123d
 (OpenCASCADE) geometry and CalculiX FEA, no API key needed.
 
-Call aieng.agent_readme first. It returns the operating guide followed by the
-CAD and CAE contracts, and reading it satisfies the guide requirement the server
-enforces before cad.*, cae.*, opt.* and postprocess.* tools. For mixed
-package/CAD/CAE tasks set include_package=true to cover package tools too.
+Call aieng.agent_readme first. For imports (including STEP), opening .aieng
+files or other package operations, pass include_package=true on that call.
+The quickstart covers cad.*, cae.*, opt.* and postprocess.* by default.
 
 Core tools — load them together: aieng.create_project, cad.execute_build123d,
 cad.edit_parameter, cae.setup_static, cae.run_simulation_pipeline. The loop:
