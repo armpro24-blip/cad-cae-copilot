@@ -240,6 +240,19 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
 
     def _tool_inspect_package(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         pid = inp.get("project_id")
+        target = inp.get("compare_step_to")
+        if "compare_step_to" in inp:
+            if _ctx.get("project_id"):
+                raise HTTPException(403, "Cannot compare projects in a single-project context")
+            if inp.keys() - {"project_id", "compare_step_to"}:
+                raise HTTPException(422, "Cannot combine compare_step_to with other options")
+            if not isinstance(target, dict) or target.keys() != {"project_id", "reference_member"}:
+                raise HTTPException(422, "compare_step_to requires only project_id and reference_member")
+            other = target["project_id"]
+            if not all(isinstance(p, str) and p for p in (pid, other)) or pid == other:
+                raise HTTPException(422, "compare_step_to requires two distinct project IDs")
+            if target["reference_member"] not in ("source", "generated"):
+                raise HTTPException(422, "reference_member must be source or generated")
         if not pid:
             raise ValueError(
                 "project_id is required for aieng.inspect_package. With import permission, "
@@ -252,16 +265,21 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise HTTPException(422, "compare_step_pair must be true or omitted")
             if "face_query" in inp or "displacement_peak_run" in inp:
                 raise HTTPException(422, "Cannot combine compare_step_pair with face_query or displacement_peak_run")
+        if "compare_step_pair" in inp or target:
             package = require_project_package(active_settings, pid)
+            delivery = require_project_package(active_settings, target["project_id"]) if target else None
             try:
-                from .step_pair import compare_step_pair
+                from .step_pair import compare_step_pair, compare_step_to
             except ImportError as exc:
                 raise HTTPException(422, "STEP comparison requires the backend CAD extra (OCP)") from exc
             try:
-
                 with TemporaryDirectory() as tmp:
                     snapshot = Path(tmp) / "snapshot.aieng"
                     _copy_valid_package(package, snapshot)
+                    if delivery is not None and target:
+                        candidate = Path(tmp) / "delivery.aieng"
+                        _copy_valid_package(delivery, candidate)
+                        return compare_step_to(snapshot, pid, target["reference_member"], candidate, target["project_id"])
                     return compare_step_pair(snapshot)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -1794,6 +1812,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "use aieng_create_project, aieng_guide (topic='package' unless already read), then aieng_convert with project_id and sourcePath. "
             "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
             "generated.step additions/removals and bounds (one solid each, not revision history). "
+            "For a separately imported STEP use compare_step_to with its project_id and the "
+            "primary reference_member (source or generated). "
             "Return the full project semantic summary "
             "(geometry, CAE setup, results, verdict, design targets). "
             "For independent named loads, see step_load_cases for limits, whole-part and regional "
