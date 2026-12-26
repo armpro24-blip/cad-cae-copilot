@@ -77,6 +77,8 @@ export function ModelBrowser({ brep, planStatus, setup, regions, selection, onSe
             <p>Import did not apply or run them.</p>
             <p>Ask your agent for a read-only preview of the imported loads and limits.</p>
           </div>
+        ) : planStatus === "embedded_unverified" ? (
+          <p className="wb-note">Historical checks: unverified. These describe the exported setup, not the current analysis.</p>
         ) : planStatus === "invalid_or_unreadable" ? (
           <p className="wb-note">Cannot read imported checks. Ask the sender for a fresh export.</p>
         ) : !physics.length && <p className="wb-empty">No analysis set up</p>}

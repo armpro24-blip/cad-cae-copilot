@@ -651,7 +651,18 @@ export type DesignReview =
       peak_mm: number;
     };
 
-export type InspectionPlanStatus = "unverified" | "invalid_or_unreadable";
+export type CurrentTargetItem = DesignTargetComparisonItem & {
+  actual?: { value?: number | null; unit?: string } | null;
+  expected?: { threshold?: number; comparator?: string } | null;
+  evidence?: {
+    run_id?: string;
+    component?: string;
+    per_face_mm?: Record<string, number>;
+    governing_face_ids?: string[];
+  };
+};
+
+export type InspectionPlanStatus = "unverified" | "embedded_unverified" | "invalid_or_unreadable";
 
 export type ProjectSummary = {
   design_review?: DesignReview;
@@ -839,6 +850,11 @@ export type ProjectSummary = {
         }> | null;
       };
       design_target_comparisons?: DesignTargetComparisons | null;
+      revalidation_status?: { requires_revalidation?: boolean };
+      current_target_comparison?: {
+        summary: NonNullable<DesignTargetComparisons["summary"]>;
+        items: CurrentTargetItem[];
+      } | null;
       llm_summary: {
         one_line: string;
         key_findings: string[];

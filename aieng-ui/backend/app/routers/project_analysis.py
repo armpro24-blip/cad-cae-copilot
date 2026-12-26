@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import Body, FastAPI
 
 from ..legacy_app_symbols import sync_main_symbols
+from ..package_inspection import enrich_project_result
 
 LOGGER = logging.getLogger("app.app_factory")
 
@@ -317,9 +318,11 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         result = _generate_cae_result_summary(active_settings, package_path)
         if result is None:
             raise HTTPException(status_code=503, detail="aieng summarizer unavailable")
-        result["revalidation_status"] = _build_revalidation_response(
-            _read_revalidation_status(package_path)
-        )
+        enrich_project_result(active_settings, project_id, package_path, result)
+        if "revalidation_status" not in result:
+            result["revalidation_status"] = _build_revalidation_response(
+                _read_revalidation_status(package_path)
+            )
         return result
 
     @app.get("/api/projects/{project_id}/cae-preprocessing-summary")
@@ -385,7 +388,10 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         result = _generate_cae_result_summary(active_settings, package_path)
         if preprocessing is None and simulation_run is None and result is None:
             raise HTTPException(status_code=503, detail="aieng CAE summarizers unavailable")
-        revalidation = _build_revalidation_response(_read_revalidation_status(package_path))
+        enrich_project_result(active_settings, project_id, package_path, result)
+        revalidation = (result or {}).get("revalidation_status") or _build_revalidation_response(
+            _read_revalidation_status(package_path)
+        )
         return build_cae_review_report(
             package_path=package_path,
             project_id=project_id,
