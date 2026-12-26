@@ -4418,7 +4418,7 @@ def test_design_review_keeps_structural_findings_without_audit(
     project = get_project(settings, pid)
     topo = _topo_from([
         ("arm_L", [0, 0, 0, 10, 10, 10]),
-        ("block", [offset, 0, 0, offset + 10, 10, 10]),
+        ("arm_R", [offset, 0, 0, offset + 10, 10, 11]),
     ])
     pkg = project_dir(settings, pid) / "coverage.aieng"
     with zipfile.ZipFile(pkg, "w") as zf:
