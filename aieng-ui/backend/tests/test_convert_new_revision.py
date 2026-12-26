@@ -5,6 +5,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import runtime
 from app.app_factory import create_app
@@ -12,14 +13,18 @@ from app.config import Settings
 
 
 @pytest.fixture
-def project_id(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     settings = Settings(
         platform_root=tmp_path / "platform", workspace_root=tmp_path / "workspace",
         data_root=tmp_path / "data", aieng_root=Path(__file__).resolve().parents[3] / "aieng",
         sample_step=tmp_path / "sample.step",
     )
-    create_app(settings)
+    return TestClient(create_app(settings))
+
+
+@pytest.fixture
+def project_id(client):
     return runtime.invoke_tool("aieng.create_project", {"name": "supplier"})["id"]
 
 
@@ -145,3 +150,42 @@ def test_revision_reports_failed_activation(project, monkeypatch):
     assert result["status"] == "error" and "did not retain" in result["message"]
     assert context(project)["revision_id"] == "0"
     assert active.read_bytes() == original
+
+
+@pytest.mark.parametrize("new_revision", [True, False])
+def test_live_step_replacement(client, project, tmp_path, monkeypatch, new_revision):
+    import build123d as cad
+    from app import agent_activity
+    from app.runtime_registry import aieng
+
+    pid = project["project_id"]
+    active = Path(convert(**project)["out_path"])
+    root = active.parent.parent
+    preview = runtime.invoke_tool("aieng.generate_preview", {"project_id": pid})
+    assert preview["status"] == "ok", preview
+    url = preview["viewer_url"]
+    old = client.get(url).content
+    other = tmp_path / "other.step"
+    cad.export_step(cad.Box(10, 20, 40), str(other))
+    args = {**project, "sourcePath": str(other), "newRevision": new_revision}
+    if not new_revision:
+        def fail_preview(*args):
+            raise RuntimeError("preview unavailable")
+
+        monkeypatch.setattr(aieng, "convert_asset", fail_preview)
+
+    result = client.post("/api/agent/invoke-tool", json={"tool": "aieng.convert", "input": args}).json()
+    assert result["status"] == "completed", result
+    meta = json.loads((root / "metadata.json").read_bytes())
+    if new_revision:
+        assert (root / meta["source_step"]).read_bytes() == other.read_bytes()
+        asset = client.get(result["preview"]["viewer_url"])
+        assert asset.status_code == 200 and asset.content != old
+        assert meta["preview_info"]["selected_asset"] == meta["web_asset"]
+    else:
+        assert meta["web_asset"] is meta["web_asset_format"] is meta["preview_info"] is None
+        assert client.get(url).status_code == 404
+        assert not (root / "viewer" / "preview.json").exists()
+    events = agent_activity.recent(pid)
+    assert [event["type"] for event in events] == ["tool_started", "tool_completed", "project_changed"]
+    assert events[-1]["tool"] == "aieng.convert" and events[-1]["status"] == "completed"

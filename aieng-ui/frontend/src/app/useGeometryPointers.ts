@@ -8,6 +8,7 @@ import { faceItem } from "./modelTree";
 
 type UseGeometryPointersArgs = {
   selectedId: string | null;
+  modelKey: string;
   // Changes when the selected project's geometry is rebuilt; triggers a
   // B-Rep snapshot re-fetch (without clearing the current selection).
   geometryVersion?: string | null;
@@ -21,16 +22,25 @@ export const faceIdsOf = (item: PickedFace): string[] =>
   item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null);
 
 /** The one selection shared by the 3D view, the model browser and the agent task. */
-export function useGeometryPointers({ selectedId, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
-  const [selection, setSelection] = useState<PickedFace[]>([]);
+export function useGeometryPointers({ selectedId, modelKey, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
+  const viewer = useMemo(() => Symbol(modelKey), [modelKey]);
+  const [picks, setPicks] = useState({ viewer, selection: [] as PickedFace[] });
+  const { selection } = picks;
   const [brepSnapshot, setBrepSnapshot] = useState<BrepGraphSnapshot | null>(null);
   const [checkedFor, setCheckedFor] = useState<string | null>(null);
 
-  useEffect(() => {
-    setSelection([]);
+  // Reset before rendering children; a recycled face ID is not a surviving pick.
+  if (picks.viewer !== viewer) {
+    setPicks({ viewer, selection: [] });
     setBrepSnapshot(null);
     setCheckedFor(null);
-  }, [selectedId]);
+  }
+
+  const setSelection = useCallback((update: (items: PickedFace[]) => PickedFace[]) => {
+    // A pick-face request from the previous viewer can finish after replacement.
+    setPicks(current => current.viewer === viewer
+      ? { viewer, selection: update(current.selection) } : current);
+  }, [viewer]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,7 +71,7 @@ export function useGeometryPointers({ selectedId, geometryVersion = null, setNot
     };
     // geometryVersion re-fetches the graph after an in-place geometry rebuild
     // (e.g. agent cad.execute_build123d) so highlight + pick track new faces.
-  }, [selectedId, geometryVersion]);
+  }, [selectedId, geometryVersion, setSelection]);
 
   /** Replace the selection, or with `additive` add/remove one object. */
   const select = useCallback((picked: PickedFace, additive = false) => {
@@ -72,9 +82,9 @@ export function useGeometryPointers({ selectedId, geometryVersion = null, setNot
       const rest = items.filter((existing) => existing.pointer !== item.pointer);
       return rest.length < items.length ? rest : [...items, item];
     });
-  }, [brepSnapshot]);
+  }, [brepSnapshot, setSelection]);
 
-  const clearSelection = useCallback(() => setSelection([]), []);
+  const clearSelection = useCallback(() => setSelection(() => []), [setSelection]);
 
   const highlightedFaceIds = useMemo(
     () => new Set(selection.flatMap(faceIdsOf)),
