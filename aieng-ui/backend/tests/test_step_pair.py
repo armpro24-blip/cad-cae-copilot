@@ -60,6 +60,57 @@ def test_shifted_equal_volume_and_empty(project):
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
+def test_compare_step_to(tmp_path, project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Pos
+
+    package, inspect = project
+    pid = package.parent.name
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    target = dict(project_id=other, reference_member="generated")
+    box = Box(6, 4, 2)
+    _step(package, "source", box)
+    _step(delivery, "generated", box)
+    assert "Missing geometry/generated.step" in inspect(compare_step_to=target)["message"]
+    generated = _step(package, "generated", Pos(-2, 0, 0) * box)
+    assert "Missing geometry/source.step" in inspect(compare_step_to=target)["message"]
+    digest = _step(delivery, "source", box)
+    before = package.read_bytes(), delivery.read_bytes()
+    same = inspect(compare_step_to=dict(target, reference_member="source"))
+    assert same["added"] == same["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+    changed = inspect(compare_step_to=target)
+    for role, project_id, member, sha in (("reference", pid, "generated", generated),
+                                           ("delivered", other, "source", digest)):
+        assert changed[role] == dict(project_id=project_id, member=f"geometry/{member}.step",
+                                     sha256=sha, volume_mm3=pytest.approx(48))
+    for role, x in (("added", 1), ("removed", -5)):
+        assert changed[role]["volume_mm3"] == pytest.approx(16)
+        assert changed[role]["bounds_xyz_mm"]["min"] == pytest.approx([x, -2, -1])
+        assert changed[role]["bounds_xyz_mm"]["max"] == pytest.approx([x + 2, 2, 1])
+    assert before == (package.read_bytes(), delivery.read_bytes())
+    with pytest.warns(UserWarning, match="Duplicate"):
+        _step(delivery, "source", box)
+    assert "duplicate" in inspect(compare_step_to=target)["message"]
+
+
+def test_compare_step_to_errors(project):
+    package, inspect = project
+    pid = package.parent.name
+    target = dict(project_id="000000000000", reference_member="source")
+    for bad in (None, [], {}, {"project_id": pid}, dict(target, path="x.step"),
+                dict(target, reference_member="normalized"), dict(target, project_id=pid),
+                dict(target, project_id=[])):
+        assert inspect(compare_step_to=bad)["message"].startswith("422:")
+    for conflict in ("compare_step_pair", "face_query", "displacement_peak_run"):
+        assert "Cannot combine" in inspect(compare_step_to=target, **{conflict: True})["message"]
+    for missing in ("../part.step", target["project_id"]):
+        assert inspect(compare_step_to=dict(target, project_id=missing))["message"].startswith("404:")
+    scoped = runtime.invoke_tool("aieng.inspect_package", dict(project_id=pid, compare_step_to=target),
+                                 {"project_id": pid})
+    assert scoped["message"].startswith("403:")
+
+
 def test_step_faces_ignore_stored_topology(project):
     pytest.importorskip("build123d")
     from build123d import Cylinder

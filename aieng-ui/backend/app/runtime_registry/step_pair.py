@@ -142,14 +142,32 @@ def compare_step_pair(snapshot: Path) -> dict:
     with ZipFile(snapshot) as archive:
         source, source_info = _read_single(archive, "geometry/source.step")
         generated, generated_info = _read_single(archive, "geometry/generated.step")
+    return {"source": source_info, "generated": generated_info,
+            **_compare(source, generated, "source", "generated")}
+
+
+def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
+                    delivery: Path, delivery_id: str) -> dict:
+    """Compare a named reference against the delivered project's imported source."""
+    member = {"source": "geometry/source.step", "generated": "geometry/generated.step"}[reference_member]
+    with ZipFile(snapshot) as archive:
+        reference, ref_info = _read_single(archive, member)
+    with ZipFile(delivery) as archive:
+        delivered, delivered_info = _read_single(archive, "geometry/source.step")
     return {
-        "source": source_info,
-        "generated": generated_info,
-        "added": _difference(generated, source),
-        "removed": _difference(source, generated),
+        "reference": {"project_id": project_id, **ref_info},
+        "delivered": {"project_id": delivery_id, **delivered_info},
+        **_compare(reference, delivered, "reference", "delivered"),
+    }
+
+
+def _compare(before: TopoDS_Shape, after: TopoDS_Shape, left: str, right: str) -> dict:
+    return {
+        "added": _difference(after, before),
+        "removed": _difference(before, after),
         "scope": (
-            "Packaged STEP only, global XYZ without alignment. OCC solid cuts: added = generated "
-            "minus source; removed = source minus generated. Numerical estimates subject to imported "
+            f"Packaged STEP only, global XYZ without alignment. OCC solid cuts: added = {right} "
+            f"minus {left}; removed = {left} minus {right}. Numerical estimates subject to imported "
             "shape and kernel tolerances; empty means no resolved solid, not proof of identity. "
             "No revision history, original CAD provenance or approval inferred."
         ),

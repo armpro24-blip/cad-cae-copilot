@@ -908,6 +908,19 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 
     # ── read-only inspection ──────────────────────────────────────────────────
     "aieng.inspect_package": _project_id_schema({"properties": {
+        "compare_step_to": {
+            "type": "object", "additionalProperties": False,
+            "required": ["project_id", "reference_member"],
+            "properties": {
+                "project_id": {"type": "string", "description": "Second project containing the imported delivery."},
+                "reference_member": {"type": "string", "enum": ["source", "generated"]},
+            },
+            "description": (
+                "Compare the primary project's reference_member to the second project's source.step "
+                "(one solid each). SHA256, added/removed volumes and bounds in global mm without alignment. "
+                "Exclusive of all other inspection options."
+            ),
+        },
         "compare_step_pair": {
             "type": "boolean", "enum": [True],
             "description": (
