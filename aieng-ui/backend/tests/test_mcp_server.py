@@ -409,6 +409,7 @@ def test_portable_acceptance_assembly(receive_project):
     result = call("aieng_convert", **args, sourcePath=str(source))
     assert result["status"] == "completed", result
     assert "cad_acceptance" not in call("aieng_inspect_package", **args)
+    assert call("aieng_agent_context", **args)["agent_brief"]["package_acceptance"]["status"] == "absent"
     pair = {"part_a": "shaft", "part_b": "sleeve"}
     targets = [
         {"kind": "radial_fit_within", **pair, "fit_point_mm": [0, 0, 0], "min_clearance_mm": 0.4},
@@ -450,6 +451,9 @@ def test_portable_acceptance_assembly(receive_project):
     _replace_member(active, "geometry/generated.step", step.read_bytes())
     original_bytes = active.read_bytes()
     assert call("aieng_inspect_package", **reader)["cad_acceptance"]["status"] == "invalid"
+    stale_checks = call("aieng_agent_context", **reader)["agent_brief"]["package_acceptance"]
+    assert stale_checks["status"] == "invalid" and "targets" not in stale_checks
+    assert "acceptance_id" not in stale_checks and "Stop" in stale_checks["guidance"]
     fresh = call("cad_validate_targets", **reader, targets=changed)
     assert fresh["verdict"] == "pass" and fresh["acceptance_id"] != revision["acceptance_id"]
     update = dict(**reader, targets=changed, expected_acceptance_id=fresh["acceptance_id"])
@@ -486,6 +490,11 @@ def test_portable_acceptance_assembly(receive_project):
     assert record["version"] == 3 and record["status"] == "unverified"
     assert record["motion_criteria"] == motion and re.fullmatch("[0-9a-f]{64}", record["motion_id"])
     assert record["acceptance_id"] == fresh["acceptance_id"]
+    brief = call("aieng_agent_context", **recipient)["agent_brief"]
+    assert brief["cad_acceptance"]["status"] == "absent"
+    assert brief["package_acceptance"] == {"scope": "package", **record}
+    assert record["targets"] == changed and "starting pose only" in record["guidance"]
+    assert call("cad_validate_targets", **recipient)["code"] == "missing_targets"
     assert call("cad_validate_targets", **recipient, targets=changed)["acceptance_id"] == record["acceptance_id"]
 
 
@@ -535,6 +544,10 @@ def test_portable_acceptance_static_fork(receive_project):
     checks = call("aieng_inspect_package", **reader)["cad_acceptance"]
     assert checks["status"] == "unverified" and "not static_criteria" in checks["guidance"]
     assert checks["version"] == 2 and checks["static_criteria"] == static and checks["targets"] == targets
+    brief = call("aieng_agent_context", **reader)["agent_brief"]
+    assert brief["package_acceptance"] == {"scope": "package", **checks}
+    assert checks["acceptance_id"] == key and "expected_acceptance_id" in checks["guidance"]
+    assert received.read_bytes() == Path(saved["path"]).read_bytes()
     assert call("cad_validate_targets", **reader, targets=targets)["acceptance_id"] == key
     update = {**save, **reader, "replace_existing": True}
     assert call("cad_save_acceptance", **update)["code"] == "static_criteria_required"

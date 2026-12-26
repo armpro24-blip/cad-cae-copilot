@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 from jsonschema import Draft202012Validator
 
+from .package_inspection import PackageReadCache
 from .project_io import project_dir, require_project_package
 from .runtime_tool_schemas import TOOL_SCHEMAS
 
@@ -130,7 +131,7 @@ def _unique_object(pairs: list) -> dict:
     return obj
 
 
-def _check_model(archive: ZipFile, record: dict) -> None:
+def _check_model(archive: ZipFile | PackageReadCache, record: dict) -> None:
     from .cad_generation import _validation_ids, _validation_model
 
     topo, graph, step = _validation_model(archive)
@@ -198,12 +199,16 @@ def _read_record(archive: ZipFile) -> dict:
     return record
 
 
-def inspect_acceptance(package: Path) -> dict:
+def inspect_acceptance(package: Path | PackageReadCache) -> dict:
     """Expose only well-formed checks bound to this model, without running any."""
     try:
-        with ZipFile(package) as archive:
-            record = _read_record(archive)
-            _check_model(archive, record)
+        if isinstance(package, PackageReadCache):
+            record = _read_record(package._archive)  # ZipInfo size check before reading
+            _check_model(package, record)
+        else:
+            with ZipFile(package) as archive:
+                record = _read_record(archive)
+                _check_model(archive, record)
     except Exception:
         return {"status": "invalid", "message": "Unreadable, invalid or mismatched CAD checks. Stop and review."}
     static_note = ""
