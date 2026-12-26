@@ -3815,7 +3815,8 @@ def _finish_execute_build123d_response(
             if error := check_revision():
                 return error
             snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
-            previous = _write_cad_artifacts(
+            previous, handoff_warnings = _write_cad_artifacts(
+                aieng_root=settings.aieng_root,
                 edit_tool="cad.execute_build123d",
                 pkg_path=pkg_path,
                 step_bytes=step_bytes,
@@ -3883,6 +3884,7 @@ def _finish_execute_build123d_response(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "written_artifacts": written,
+        **({"warnings": handoff_warnings} if written and handoff_warnings else {}),
         **({"last_edit_diff": edit_diff} if written else {}),
         **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
@@ -6845,13 +6847,36 @@ def _manifest_bytes(manifest: dict[str, Any]) -> bytes:
 
 
 def _stale_step_derivatives(archive: zipfile.ZipFile) -> set[str]:
-    # Markdown summaries can contain hand-written notes. Only invalidate
-    # structured geometry derivatives and the importer's generated status.
-    stale = {"geometry/normalized.step", "graph/aag.json", "validation/completeness_report.json"}
-    status = "validation/status.yaml"
-    if status in archive.namelist() and archive.read(status).startswith(b"generated_by: aieng "):
-        stale.add(status)
+    from .aieng_bridge import owned_handoff_paths
+
+    validation = {"validation/completeness_report.json", "validation/status.yaml"}
+    stale = {"geometry/normalized.step", "graph/aag.json"}
+    try:
+        stale.update(validation & owned_handoff_paths(archive))
+    except ValueError:
+        pass  # Preserve ambiguous validation files; the refresh reports malformed tracking.
     return stale
+
+
+def _refresh_cad_handoff(package: Path, aieng_root: Path | None) -> list[str]:
+    from . import aieng_bridge
+
+    try:
+        with zipfile.ZipFile(package) as archive:
+            names = set(archive.namelist())
+            if aieng_bridge._HANDOFF_HASHES not in names:
+                if names.intersection(aieng_bridge._HANDOFF_PATHS):
+                    return ["Untracked AI handoff preserved; it may be outdated."]
+                return []
+        if aieng_root is None:
+            from .config import Settings
+
+            aieng_root = Settings.from_env().aieng_root
+        aieng_bridge.refresh_solver_handoff(package, aieng_root=aieng_root)
+    except Exception as exc:
+        LOGGER.warning("AI handoff may be outdated: %s", exc)
+        return [f"AI handoff may be outdated: {exc}"]
+    return []
 
 
 def _remove_resource_paths(resources: dict[str, Any], paths: set[str]) -> None:
@@ -6910,7 +6935,9 @@ def _write_cad_artifacts(
     generated_code: str,
     glb_bytes: bytes | None = None,
     edit_tool: str | None = None,
-) -> tuple[dict[str, Any] | None, int]:
+    aieng_root: Path | None = None,
+) -> tuple[tuple[dict[str, Any] | None, int], list[str]]:
+    handoff_warnings = []
     previous_topology = None
     previous_revision = 0
     drop: set[str] = set()
@@ -7016,6 +7043,7 @@ def _write_cad_artifacts(
                         dst.writestr(item, src.read(item.filename))
                 for name, data in artifacts.items():
                     dst.writestr(name, data)
+            handoff_warnings = _refresh_cad_handoff(tmp, aieng_root)
             tmp.replace(pkg_path)
         except Exception:
             tmp.unlink(missing_ok=True)
@@ -7029,7 +7057,7 @@ def _write_cad_artifacts(
     # Any CAD write creates a new topology, so existing CAE face references are
     # no longer trustworthy until AI preprocessing refreshes them.
     _mark_cae_mapping_stale(pkg_path)
-    return previous_topology, previous_revision
+    return (previous_topology, previous_revision), handoff_warnings
 
 
 # Project names default to a UI placeholder ("STEP workbench project"); without
@@ -8662,7 +8690,8 @@ def execute_build123d_code(
             if error := check_revision():
                 return error
             snapshot_record = before_edit(settings, project_id, "cad.execute_build123d")
-            previous = _write_cad_artifacts(
+            previous, handoff_warnings = _write_cad_artifacts(
+                aieng_root=settings.aieng_root,
                 edit_tool="cad.execute_build123d",
                 pkg_path=pkg_path,
                 step_bytes=step_bytes,
@@ -8741,6 +8770,7 @@ def execute_build123d_code(
         "modeling_fidelity": _fidelity_brief(topo, feature_graph),
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "written_artifacts": written,
+        **({"warnings": handoff_warnings} if written and handoff_warnings else {}),
         **({"last_edit_diff": edit_diff} if written else {}),
         **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
@@ -8889,7 +8919,8 @@ def refine_cad_generation(
     if write_files:
         with FileLock(str(package_path) + ".lock", timeout=30):
             snapshot_record = before_edit(settings, project_id, "cad.refine")
-            previous = _write_cad_artifacts(
+            previous, handoff_warnings = _write_cad_artifacts(
+                aieng_root=settings.aieng_root,
                 edit_tool="cad.refine",
                 pkg_path=package_path,
                 step_bytes=step_bytes,
@@ -8942,7 +8973,7 @@ def refine_cad_generation(
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
         "preview_format": "glb" if glb_bytes else "stl",
-        "warnings": [],
+        "warnings": handoff_warnings if written else [],
     }
 
 
@@ -10974,7 +11005,8 @@ def _apply_parameter_edits(
             return {"status": "error", "code": "snapshot_failed", "message": "Cannot save recovery point."}
 
         # 5. Write artifacts back into the package atomically
-        previous = _write_cad_artifacts(
+        previous, handoff_warnings = _write_cad_artifacts(
+            aieng_root=settings.aieng_root,
             edit_tool="cad.edit_parameter",
             pkg_path=pkg_path,
             step_bytes=step_bytes,
@@ -11054,6 +11086,7 @@ def _apply_parameter_edits(
         "scope_risk": scope_risk,
         "confirm_scope_risk": confirm_scope_risk,
         "last_edit_diff": edit_diff,
+        **({"warnings": handoff_warnings} if handoff_warnings else {}),
         "regression_diff": regression_diff,
         "critique_diff": critique_diff,
         "written_artifacts": [
@@ -11282,7 +11315,8 @@ def _rebuild_after_part_edit(
 
     with FileLock(str(pkg_path) + ".lock", timeout=30):
         snapshot_record = before_edit(settings, project_id, f"cad.{action}")
-        previous = _write_cad_artifacts(
+        previous, handoff_warnings = _write_cad_artifacts(
+            aieng_root=settings.aieng_root,
             edit_tool=f"cad.{action}",
             pkg_path=pkg_path,
             step_bytes=step_bytes,
@@ -11344,6 +11378,7 @@ def _rebuild_after_part_edit(
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "geometry_verification": geometry_verification,
         "last_edit_diff": edit_diff,
+        **({"warnings": handoff_warnings} if handoff_warnings else {}),
         "regression_diff": regression_diff,
         "critique_diff": critique_diff,
         "written_artifacts": [

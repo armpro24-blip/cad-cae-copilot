@@ -1160,7 +1160,9 @@ def _attach_package(settings: Settings, project_id: str, members: dict[str, byte
     return pkg_path
 
 
-def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("custom", [False, True])
+def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path, custom: bool) -> None:
+    from app import snapshots
     bd = pytest.importorskip("build123d")
     from app.aieng_bridge import enrich_imported_package, import_step_to_aieng
     from app.cad_generation import edit_build123d_parameter, execute_build123d_code
@@ -1177,13 +1179,27 @@ def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path) -
     with zipfile.ZipFile(pkg) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         assert "validation/completeness_report.json" in archive.namelist()
-        notes = {name: archive.read(name) + b"\nUser notes\n" for name in ("README_FOR_AI.md", "ai/summary.md")}
+        notes = {}
+        if custom:
+            for name in ("README_FOR_AI.md", "ai/summary.md"):
+                notes[name] = archive.read(name) + b"\nUser notes\n"
+            notes["validation/status.yaml"] = archive.read("validation/status.yaml") + b"reviewer_override: hold\n"
     for name, content in notes.items():
         _replace_package_member(pkg, name, content)
     manifest["resources"]["task"]["notes"] = ["task/notes.txt", "graph/aag.json"]
     _replace_package_member(pkg, "task/notes.txt", b"Keep me")
     _replace_package_member(pkg, "manifest.json", json.dumps(manifest).encode())
     assert validate_package(pkg).ok
+
+    def check_handoff(result, current_step):
+        with zipfile.ZipFile(pkg) as archive:
+            if custom:
+                assert any("handoff" in w and "outdated" in w for w in result["warnings"])
+                for name, content in notes.items():
+                    assert archive.read(name) == content
+            else:
+                for name in ("README_FOR_AI.md", "ai/summary.md"):
+                    assert f"Current STEP by workbench priority: `{current_step}`" in archive.read(name).decode()
 
     def check(length: int) -> None:
         report = validate_package(pkg)
@@ -1193,14 +1209,11 @@ def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path) -
             assert current["source_mode"] == "step"
             assert current["resources"]["geometry"]["source"] == "geometry/source.step"
             assert current["resources"]["task"]["notes"] == ["task/notes.txt"]
-            for name, content in notes.items():
-                assert archive.read(name) == content
             assert archive.read("task/notes.txt") == b"Keep me"
             assert archive.read("geometry/source.step") == step.read_bytes()
-            assert not set(archive.namelist()) & {
-                "geometry/normalized.step", "graph/aag.json",
-                "validation/completeness_report.json", "validation/status.yaml",
-            }
+            assert not set(archive.namelist()) & {"geometry/normalized.step", "graph/aag.json"}
+            for path in ("validation/completeness_report.json", "validation/status.yaml"):
+                assert (path in archive.namelist()) == (not custom or path in notes)
             features = json.loads(archive.read("graph/feature_graph.json"))["features"]
             assert next(f for f in features if f["type"] == "pocket")["geometry_refs"] == {}
             generated = tmp_path / "current.step"
@@ -1218,12 +1231,20 @@ def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path) -
         ),
     })
     assert built["status"] == "ok", built
+    check_handoff(built, "geometry/generated.step")
     check(20)
+    undone = snapshots.undo(settings, pid, {"expected_revision_id": "1"})
+    assert undone["status"] == "ok", undone
+    check_handoff(undone, "geometry/normalized.step")
+    redone = snapshots.undo(settings, pid, {"expected_revision_id": undone["revision_id"], "redo": True})
+    assert redone["status"] == "ok", redone
+    check_handoff(redone, "geometry/generated.step")
     part = next(f for f in built["feature_graph"]["features"] if f["name"] == "base_plate")
     edited = edit_build123d_parameter(
         settings, pid, part["id"], "length_mm", 30, thumbnail=False, confirm_scope_risk=True,
     )
     assert edited["status"] == "ok", edited
+    check_handoff(edited, "geometry/generated.step")
     check(30)
 
     # An undeclared normalized copy is ambiguous even if its bytes match.
