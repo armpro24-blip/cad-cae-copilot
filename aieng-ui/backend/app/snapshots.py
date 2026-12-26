@@ -218,7 +218,11 @@ _INVALIDATED = {
 }
 
 
-def _snapshot_cad_members(archive: zipfile.ZipFile) -> dict[str, bytes]:
+def _snapshot_cad_members(
+    archive: zipfile.ZipFile,
+) -> tuple[dict[str, bytes], dict[str, Any], dict[str, Any] | None]:
+    from .part_materials import FEATURE_GRAPH_PATH
+
     members = _CAD_MEMBERS.intersection(archive.namelist())
     # A generated edit can coexist with the original import. Missing pieces
     # must not silently fall back to that older STEP pair.
@@ -244,7 +248,24 @@ def _snapshot_cad_members(archive: zipfile.ZipFile) -> dict[str, bytes]:
         step = changes.get(member, b"").strip()
         if not (step.startswith(b"ISO-10303-21;") and step.endswith(b"END-ISO-10303-21;")):
             raise ValueError(f"Missing or invalid {member}")
-    return changes
+    topology = json.loads(changes["geometry/topology_map.json"])
+    if not (
+        isinstance(topology.get("entities"), list) and topology["entities"]
+        and all(isinstance(e, dict) and e.get("type") for e in topology["entities"])
+    ):
+        raise ValueError("Incomplete CAD snapshot")
+
+    # A raw STEP import may have no graph. Keep absence distinct from an empty graph.
+    if not generated and FEATURE_GRAPH_PATH not in changes:
+        return changes, topology, None
+    graph = json.loads(changes[FEATURE_GRAPH_PATH])
+    if not isinstance(graph.get("features"), list):
+        raise ValueError("Incomplete CAD snapshot")
+    for feature in graph["features"]:
+        params = feature.get("parameters") or {}
+        params.pop("material", None)
+        params.pop("material_properties", None)
+    return changes, topology, graph
 
 
 def _stage_cad_restore(package: Path, snapshot: Path, staged: Path, tool: str = "cad.restore_snapshot") -> int:
@@ -258,27 +279,17 @@ def _stage_cad_restore(package: Path, snapshot: Path, staged: Path, tool: str = 
     with zipfile.ZipFile(snapshot) as old, zipfile.ZipFile(package) as live:
         if len(set(old.namelist())) != len(old.namelist()) or old.testzip() is not None:
             raise ValueError("Invalid snapshot archive")
-        changes = _snapshot_cad_members(old)
-        topology = json.loads(changes["geometry/topology_map.json"])
-        graph = json.loads(changes[FEATURE_GRAPH_PATH])
-        if not (
-            isinstance(topology.get("entities"), list) and topology["entities"]
-            and all(isinstance(e, dict) and e.get("type") for e in topology["entities"])
-            and isinstance(graph.get("features"), list)
-        ):
-            raise ValueError("Incomplete CAD snapshot")
+        changes, topology, graph = _snapshot_cad_members(old)
 
         # Material assignments share the feature graph with CAD parameters.
         names = set(live.namelist())
-        current = assigned_materials(json.loads(live.read(FEATURE_GRAPH_PATH))) if FEATURE_GRAPH_PATH in names else {}
-        for feature in graph["features"]:
-            params = feature.get("parameters")
-            if isinstance(params, dict):
-                params.pop("material", None)
-                params.pop("material_properties", None)
-            if feature.get("name") in current:
-                feature["parameters"] = {**(params or {}), **current[feature["name"]]}
-        changes[FEATURE_GRAPH_PATH] = json.dumps(graph, indent=2).encode()
+        if graph is not None:
+            current = assigned_materials(json.loads(live.read(FEATURE_GRAPH_PATH))) if FEATURE_GRAPH_PATH in names else {}
+            for feature in graph["features"]:
+                if feature.get("name") in current:
+                    params = feature.get("parameters") or {}
+                    feature["parameters"] = {**params, **current[feature["name"]]}
+            changes[FEATURE_GRAPH_PATH] = json.dumps(graph, indent=2).encode()
 
         if mapping_path in names or "simulation/setup.yaml" in names or any(
             name.startswith("simulation/load_cases/") for name in names
@@ -331,12 +342,7 @@ def _cad_digest(package: Path) -> str:
     with zipfile.ZipFile(package) as archive:
         if len(set(archive.namelist())) != len(archive.namelist()):
             raise ValueError("Duplicate package members")
-        members = _snapshot_cad_members(archive)
-        graph = json.loads(members["graph/feature_graph.json"])
-        for feature in graph["features"]:
-            params = feature.get("parameters") or {}
-            params.pop("material", None)
-            params.pop("material_properties", None)
+        members, _, graph = _snapshot_cad_members(archive)
         parts = {name: hashlib.sha256(data).hexdigest() for name, data in members.items()
                  if name.endswith((".step", ".py", "topology_map.json", "shape_ir.json"))}
         return hashlib.sha256(json.dumps([graph, parts], sort_keys=True).encode()).hexdigest()

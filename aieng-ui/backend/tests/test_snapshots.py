@@ -172,26 +172,31 @@ def test_restore_preserves_current_analysis(recovery_project) -> None:
         assert backup.read_bytes() == original
 
 
-def _imported_snapshot(package: Path, extra: dict[str, bytes]) -> bytes:
+_EMPTY_GRAPH = b'{"features":[]}'
+
+
+def _imported_snapshot(package: Path, extra: dict[str, bytes], *, graph: bytes | None = _EMPTY_GRAPH) -> bytes:
     step = b"ISO-10303-21;\nDATA;\n#1;\nEND-ISO-10303-21;"
     with zipfile.ZipFile(package.parent / "snapshots/snap_0001.aieng", "w") as archive:
         archive.writestr("geometry/source.step", step)
         archive.writestr("geometry/normalized.step", step)
         archive.writestr("geometry/topology_map.json", '{"entities":[{"type":"face","id":"imported"}]}')
-        archive.writestr("graph/feature_graph.json", '{"features":[]}')
+        if graph is not None:
+            archive.writestr("graph/feature_graph.json", graph)
         archive.writestr("graph/aag.json", '{"arcs":[]}')
         for name, data in extra.items():
             archive.writestr(name, data)
     return step
 
 
-def test_restore_import_after_generated_edit(recovery_project, tmp_path) -> None:
+@pytest.mark.parametrize("graph", [None, _EMPTY_GRAPH])
+def test_restore_import_after_generated_edit(recovery_project, tmp_path, graph) -> None:
     from app import snapshots
     from app.project_io import ensure_step_source, get_project, save_project
     from app.simulation_runner import _extract_step
 
     settings, pid, package = recovery_project
-    step = _imported_snapshot(package, {})
+    step = _imported_snapshot(package, {}, graph=graph)
     project = get_project(settings, pid)
     project.update(status="viewer_ready_glb", source_step="source/old.step", web_asset="viewer/model.glb",
                    web_asset_format="glb", preview_info={"format": "glb"})
@@ -206,6 +211,7 @@ def test_restore_import_after_generated_edit(recovery_project, tmp_path) -> None
     with zipfile.ZipFile(package) as archive:
         assert archive.read("geometry/source.step") == archive.read("geometry/normalized.step") == step
         assert json.loads(archive.read("graph/aag.json")) == {"arcs": []}
+        assert ("graph/feature_graph.json" in archive.namelist()) == (graph is not None)
         assert not set(archive.namelist()).intersection({
             "geometry/source.py", "geometry/generated.step", "geometry/shape_ir.json",
             "geometry/preview.stl", "geometry/preview.glb", "preview.glb", "state/last_edit_diff.json",
@@ -226,18 +232,22 @@ def test_restore_import_after_generated_edit(recovery_project, tmp_path) -> None
         assert "geometry/normalized.step" not in archive.namelist()
 
 
-@pytest.mark.parametrize("extra", [
-    {"geometry/source.py": b"result = 1", "geometry/preview.stl": b"preview"},
-    {"geometry/generated.step": b"bad", "geometry/source.py": b"result = 1", "geometry/preview.stl": b"preview"},
-    {"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;", "geometry/source.py": b"result = 1"},
-    {"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;", "geometry/preview.stl": b"preview"},
+@pytest.mark.parametrize("extra, graph", [
+    ({}, b'{"features":{}}'),
+    ({"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;",
+      "geometry/source.py": b"result = 1", "geometry/preview.stl": b"preview"}, None),
+    ({"geometry/source.py": b"result = 1", "geometry/preview.stl": b"preview"}, _EMPTY_GRAPH),
+    ({"geometry/generated.step": b"bad", "geometry/source.py": b"result = 1",
+      "geometry/preview.stl": b"preview"}, _EMPTY_GRAPH),
+    ({"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;", "geometry/source.py": b"result = 1"}, _EMPTY_GRAPH),
+    ({"geometry/generated.step": b"ISO-10303-21;\nEND-ISO-10303-21;", "geometry/preview.stl": b"preview"}, _EMPTY_GRAPH),
 ])
-def test_incomplete_generated_edit_cannot_fall_back_to_import(recovery_project, extra) -> None:
+def test_invalid_snapshot_cannot_fall_back_to_import(recovery_project, extra, graph) -> None:
     from app import snapshots
 
     settings, pid, package = recovery_project
     original = package.read_bytes()
-    _imported_snapshot(package, extra)
+    _imported_snapshot(package, extra, graph=graph)
     assert snapshots.restore_snapshot(settings, pid, "snap_0001")["status"] == "error"
     assert package.read_bytes() == original
 
