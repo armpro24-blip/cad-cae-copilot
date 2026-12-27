@@ -848,6 +848,11 @@ def test_report_cad_review(mcp_server, receive_project):
     assert result["status"] == "completed"
     summary = result["summary"]["cad_review"]
     assert summary["verdict"] == "pass"
+    row, = summary["items"]
+    for field in ("id", "kind", "status", "expected", "measured", "detail"):
+        assert isinstance(row[field], str)
+    assert row["kind"] == "part_count" and row["status"] == "pass"
+    assert "1" in row["expected"] and "1" in row["measured"]
     for field in ("geometry_id", "acceptance_id", "summary"):
         assert summary[field] == checked[field]
 

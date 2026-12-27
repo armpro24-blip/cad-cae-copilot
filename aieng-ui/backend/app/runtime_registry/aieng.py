@@ -1317,9 +1317,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "warnings": result.get("report", {}).get("warnings") or [],
         }
         if validated is not None:
-            response["summary"]["cad_review"] = {
-                key: validated[key] for key in ("verdict", "geometry_id", "acceptance_id", "summary")
-            }
+            response["summary"]["cad_review"] = engineering_report.cad_review_summary(validated)
         if pdf_error:
             response["warnings"] = [f"No PDF was written. {pdf_error}", *response["warnings"]]
         if write_error:

@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from aieng.cae_run_comparison import compare_runs, metrics_link_check, report_run_metrics
+from aieng.converters.geometry_targets import _tolerance
 
 from .cae_load_cases import read_package_load_cases
 from .cae_setup_intent import load_specs, parse_load, parse_supports
@@ -661,33 +662,78 @@ def _html_list(items: list[str]) -> str:
     return "<ul>" + "".join(f"<li>{html.escape(str(item))}</li>" for item in items) + "</ul>"
 
 
-def _cad_review_html(review: dict[str, Any]) -> str:
-    def escape(value: Any) -> str:
-        # A checker diagnostic can embed a local path inside a sentence.
-        text = format(value, ".12g") if isinstance(value, float) else str(value)
-        if re.search(r"[A-Za-z]:[\\/]|\\\\|(?:^|[\s'\":=(\[])/", text):
-            return "[local path redacted]"
-        return html.escape(text)
+def _cad_text(value: Any) -> str:
+    # A checker diagnostic can embed a local path inside a sentence.
+    text = format(value, ".12g") if isinstance(value, float) else str(value)
+    if re.search(r"[A-Za-z]:[\\/]|\\\\|(?:^|[\s'\":=(\[])/", text):
+        return "[local path redacted]"
+    return text
 
-    def evidence(value: Any) -> str:
-        if not isinstance(value, dict):
-            return escape(value) if value is not None else "—"
-        lines = []
-        for key, reading in value.items():
-            if reading is None:
-                continue
-            label = {
-                "part": "Component",
-                "min_radial_clearance_mm": "Minimum radial gap",
-                "max_radial_clearance_mm": "Maximum radial gap",
-                "overlap_length_mm": "Axial overlap length",
-            }.get(key, key.removesuffix("_mm").replace("_", " "))
-            unit = " mm" if key.endswith("_mm") else ""
-            lines.append(f"{escape(label)}: {escape(reading)}{unit}")
-        return "<br>".join(lines) or "—"
+
+def _cad_evidence(value: Any) -> str:
+    if not isinstance(value, dict):
+        return _cad_text(value) if value is not None else "—"
+    lines = []
+    for key, reading in value.items():
+        if reading is None:
+            continue
+        label = {
+            "part": "Component",
+            "min_radial_clearance_mm": "Minimum radial gap",
+            "max_radial_clearance_mm": "Maximum radial gap",
+            "overlap_length_mm": "Axial overlap length",
+        }.get(key, key.removesuffix("_mm").replace("_", " "))
+        unit = " mm" if key.endswith("_mm") else ""
+        lines.append(f"{_cad_text(label)}: {_cad_text(reading)}{unit}")
+    return "\n".join(lines) or "—"
+
+
+def _cad_row(item: dict[str, Any]) -> dict[str, str]:
+    def triple(value: Any) -> bool:
+        return isinstance(value, list) and len(value) == 3 and all(
+            type(n) in (int, float) and math.isfinite(n) for n in value
+        )
+
+    def xyz(values: list[float]) -> str:
+        return ", ".join(f"{axis} {n:.12g}" for axis, n in zip("XYZ", values)) + " mm"
+
+    row = {key: _cad_text(item[key]) for key in ("id", "kind", "status")}
+    row["detail"] = _cad_text(item.get("detail", ""))
+    expected, measured = item.get("expected"), item.get("measured")
+    if row["kind"] in ("overall_size", "part_size", "part_center") and triple(expected) and triple(measured):
+        tol = _tolerance(item)
+        row["expected"] = f"{xyz(expected)} (tolerance ±{tol:.12g} mm)"
+        row["measured"] = xyz(measured)
+        details = [] if row["kind"] == "overall_size" else [row["detail"]]
+        if row["status"] == "fail":
+            for axis, actual, target in zip("XYZ", measured, expected):
+                delta = actual - float(target)
+                if abs(delta) > tol:
+                    details.append(f"{axis} deviation {delta:+.12g} mm, excess {abs(delta) - tol:.12g} mm")
+        if details:
+            row["detail"] = "; ".join(details)
+        elif row["status"] == "pass":
+            row["detail"] = "All axes within tolerance."
+    else:
+        row["expected"] = _cad_evidence(expected)
+        row["measured"] = _cad_evidence(measured)
+    return row
+
+
+def cad_review_summary(review: dict[str, Any]) -> dict[str, Any]:
+    """Return bounded evidence alongside the original CAD verdict and counts."""
+    checks = {key: review[key] for key in ("verdict", "geometry_id", "acceptance_id", "summary")}
+    checks["items"] = [_cad_row(item) for item in review["targets"]]
+    return _compact_checks(checks)
+
+
+def _cad_review_html(review: dict[str, Any]) -> str:
+    def escape(text: str) -> str:
+        return html.escape(text).replace("\n", "<br>")
 
     rows = []
-    for item in review["targets"]:
+    for target in review["targets"]:
+        item = _cad_row(target)
         kind = item["kind"]
         label = {
             "through_bore": "Through bore",
@@ -696,14 +742,14 @@ def _cad_review_html(review: dict[str, Any]) -> str:
         rows.append(
             f"<tr><td><strong>{escape(item['status'].upper())}</strong></td>"
             f"<td>{escape(item['id'])}<br>{escape(label)}</td>"
-            f"<td>{evidence(item.get('expected'))}</td><td>{evidence(item.get('measured'))}</td>"
-            f"<td>{escape(item.get('detail', ''))}</td></tr>"
+            f"<td>{escape(item['expected'])}</td><td>{escape(item['measured'])}</td>"
+            f"<td>{escape(item['detail'])}</td></tr>"
         )
     return (
         '<section class="section"><h2>CAD target checks</h2>'
-        f"<p><strong>{escape(review['verdict'].upper())}</strong> · Starting pose only.</p>"
-        f"<p>Geometry ID: <code>{escape(review['geometry_id'])}</code><br>"
-        f"Acceptance ID: <code>{escape(review['acceptance_id'])}</code></p>"
+        f"<p><strong>{escape(_cad_text(review['verdict'].upper()))}</strong> · Starting pose only.</p>"
+        f"<p>Geometry ID: <code>{escape(_cad_text(review['geometry_id']))}</code><br>"
+        f"Acceptance ID: <code>{escape(_cad_text(review['acceptance_id']))}</code></p>"
         '<div class="table-wrap"><table><thead><tr>'
         "<th>Verdict</th><th>Target</th><th>Required</th><th>Measured</th><th>Detail</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div></section>"
@@ -780,15 +826,20 @@ def _simulation_checks(credibility: dict[str, Any], analysis: dict[str, Any]) ->
 def simulation_checks_summary(result: dict[str, Any]) -> dict[str, Any]:
     """Bound MCP output after aggregating all target verdicts."""
     checks = _simulation_checks(result.get("credibility") or {}, result.get("analysis") or {})
+    return _compact_checks(checks)
+
+
+def _compact_checks(checks: dict[str, Any]) -> dict[str, Any]:
     limit = 20
-    items, notes = checks["items"], checks["notes"]
+    items, notes = checks["items"], checks.get("notes", [])
 
     # A single note or governing-face list can itself be large.
     def compact(text: str) -> str:
         return text if len(text) <= 512 else text[:512] + "… [truncated; see full report]"
 
     checks["items"] = [{key: compact(value) for key, value in row.items()} for row in items[:limit]]
-    checks["notes"] = [compact(note) for note in notes[:limit]]
+    if notes or len(items) > limit:
+        checks["notes"] = [compact(note) for note in notes[:limit]]
     if len(items) > limit:
         checks["notes"].append(f"Additional checks omitted: {len(items) - limit}. See the full report for all checks and notes.")
     return checks
