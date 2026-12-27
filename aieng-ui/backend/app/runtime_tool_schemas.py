@@ -1070,7 +1070,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "Engineering report export. Assembles existing project/package evidence "
             "into self-contained HTML, writes it to the project's reports/ folder "
             "(never into the .aieng package) and returns the path plus a summary, "
-            "without running CAD, meshers, solvers or post-processing tools."
+            "without running CAD builds, meshers, solvers or post-processing tools. "
+            "Optional cad_review rechecks explicit CAD targets at the starting pose only."
         ),
     },
     "aieng.value_demo_check": {
@@ -3091,7 +3092,15 @@ TOOL_SCHEMAS["cad.save_acceptance"] = {
 }
 
 
-_validation["preview_motion"] = TOOL_SCHEMAS["cad.save_acceptance"]["properties"]["motion_criteria"]
+_acceptance = TOOL_SCHEMAS["cad.save_acceptance"]["properties"]
+_validation["preview_motion"] = _acceptance["motion_criteria"]
+TOOL_SCHEMAS["report.generate"]["properties"]["cad_review"] = {
+    "type": "object",
+    "additionalProperties": False,
+    "description": "Recheck the ordered cad_validate_targets inputs and matching ID. Starting pose only.",
+    "required": ["targets", "expected_acceptance_id"],
+    "properties": {key: _acceptance[key] for key in ("targets", "expected_acceptance_id")},
+}
 
 
 def get_schema(tool_name: str) -> dict[str, Any] | None:
