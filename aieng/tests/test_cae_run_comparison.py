@@ -254,6 +254,21 @@ def test_a_run_that_is_not_there_is_named(tmp_path: Path) -> None:
     assert "run_001" in result["message"] and "run_002" in result["message"]
 
 
+@pytest.mark.parametrize("with_fields", [False, True])
+def test_imported_plan_is_not_a_project_run(tmp_path: Path, with_fields: bool) -> None:
+    pkg = tmp_path / "imported.aieng"
+    with zipfile.ZipFile(pkg, "w") as archive:
+        archive.writestr("engineering_context/multi_load.json", "{}")
+        if with_fields:
+            archive.writestr("engineering_context/evidence/manifest.json", "{}")
+
+    result = compare_runs(pkg)
+    assert result["code"] == "not_enough_runs" and result["runs"] == []
+    assert "cae_preview_recipe" in result["message"] and "solver_budget=0" in result["message"]
+    assert "Re-solve" not in result["message"]
+    assert ("evidence manifest" in result["message"]) == with_fields
+
+
 def test_one_run_cannot_be_compared(tmp_path: Path) -> None:
     pkg = _package(tmp_path / "single.aieng", current_disp=None)
 
