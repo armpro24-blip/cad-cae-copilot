@@ -173,7 +173,10 @@ def build_agent_context(
             },
             "cad": cad,
             "brep_graph": _brep_graph_block(package_path if package_exists else None, package_reader=reader),
-            "assembly": _assembly_block(package_path if package_exists else None, package_reader=reader),
+            "assembly": _assembly_block(
+                package_path if package_exists else None, package_reader=reader,
+                solids=cad["topology_references"].get("solids"),
+            ),
             "edit_impact": impact,
             "cae": _cae_block(fallback, cae_summaries, impact),
             "design_targets": _design_targets_block(design_targets),
@@ -233,10 +236,10 @@ def build_agent_context(
                 f"{', '.join(ifaces.get('blocking') or []) or 'unnamed'} — "
                 "the assembly is not safe to solve."
             )
-        context["agent_brief"] = _agent_brief(context)
+        context["agent_brief"] = _agent_brief(
+            context, _cad_acceptance(settings, project_id), _package_acceptance(reader, package_exists)
+        )
         context["agent_brief"]["cad_recovery"] = _cad_recovery(settings, context)
-        context["agent_brief"]["cad_acceptance"] = _cad_acceptance(settings, project_id)
-        context["agent_brief"]["package_acceptance"] = _package_acceptance(reader, package_exists)
         if has_cases:
             try:
                 cases = packaged_load_requirements(reader)
@@ -477,9 +480,10 @@ def _edit_impact_block(
 def _assembly_block(
     package_path: Any,
     *,
+    solids: int | None = None,
     package_reader: PackageReadCache | None = None,
 ) -> dict[str, Any]:
-    """Whether this project is an assembly, and which joints are blocking (#496).
+    """Report authored assembly IR separately from multi-solid topology (#496).
 
     Measured on the dogfood gearbox: after three parts, four interfaces and three
     mates were authored, `agent_context` reported nothing about any of it — an
@@ -490,6 +494,10 @@ def _assembly_block(
     if package_path is None:
         return {"present": False}
     try:
+        if (isinstance(solids, int) and solids > 1 and package_reader is not None
+                and not package_reader.has_member("assembly/assembly_ir.json")):
+            return {"present": False, "topology_solid_count": solids,
+                    "note": "present refers to authored assembly IR, not solid count."}
         assembly = _read_package_member(
             package_path, "assembly/assembly_ir.json", package_reader=package_reader
         )
@@ -850,7 +858,9 @@ def _cad_recovery(settings: Settings, context: dict[str, Any]) -> dict[str, Any]
     return recovery
 
 
-def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
+def _agent_brief(
+    context: dict[str, Any], cad_acceptance: dict[str, Any], package_acceptance: dict[str, Any]
+) -> dict[str, Any]:
     cad = context.get("cad") if isinstance(context.get("cad"), dict) else {}
     cae = context.get("cae") if isinstance(context.get("cae"), dict) else {}
     targets = context.get("design_targets") if isinstance(context.get("design_targets"), dict) else {}
@@ -889,10 +899,32 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
         )
     if cad.get("geometry_evidence_level") in {"none", "metadata"}:
         focus.append("obtain real CAD geometry or live CAD snapshot")
-    if not cae.get("materials") and not cae.get("fea_setup_draft"):
-        focus.append("define material and FEA setup")
-    if not targets.get("count"):
-        focus.append("define design targets")
+    fresh_step = (
+        assembly.get("topology_solid_count")
+        and cad.get("status") == "available"
+        and any(path.lower().endswith((".step", ".stp")) for path in cad["source_artifacts"])
+        and not context["package"]["summary_error"]
+        and cad_acceptance["status"] in {"absent", "empty"}
+        and package_acceptance["status"] == "absent"
+    )
+    if fresh_step:
+        focus.append(
+            "For fit/travel, match solid IDs by location; run read-only cad_validate_targets with explicit "
+            "targets (e.g. no_interference, radial_fit_within, clearance_within): starting pose only. "
+            "For continuous rotation, repeat with the same ordered targets, expected_acceptance_id set to "
+            "the returned acceptance_id and top-level preview_motion (motion_criteria format). "
+            "Review travel_clearance for moving vs clearance bodies only; unknown is not a pass."
+        )
+    # A STEP conversion alone records solver_mesh_status=not_run and sets cae.present.
+    artifacts = cae.get("artifact_detection") or {}
+    has_analysis = any(artifacts.get(key) for key in (
+        "has_cae_setup", "has_mesh", "has_solver_settings", "has_results", "has_fields",
+    ))
+    if not fresh_step or has_analysis or cae.get("fea_setup_draft") or targets.get("count"):
+        if not cae.get("materials") and not cae.get("fea_setup_draft"):
+            focus.append("define material and FEA setup")
+        if not targets.get("count"):
+            focus.append("define design targets")
     if failed_count:
         focus.append("propose CAD/CAE changes for failed targets")
     elif unknown_count and not (impact.get("guidance") and not impact.get("stale")):
@@ -901,6 +933,8 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
         focus.append("inspect current evidence and select the next engineering action")
 
     return {
+        "cad_acceptance": cad_acceptance,
+        "package_acceptance": package_acceptance,
         "part_summary": _part_summary(context),
         "physics_summary": _physics_summary(cae),
         "target_status_summary": {
@@ -930,6 +964,8 @@ def _part_summary(context: dict[str, Any]) -> str:
             f" Assembly IR: {assembly.get('part_count')} part(s), "
             f"{assembly.get('connection_count')} connection(s)."
         )
+    elif solids := assembly.get("topology_solid_count"):
+        base += f" Multi-solid topology: {solids} solids; no authored assembly IR. Do not infer parts, mates or motion."
     return base
 
 
