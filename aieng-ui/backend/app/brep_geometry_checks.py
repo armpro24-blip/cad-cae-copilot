@@ -331,10 +331,56 @@ def _full_cylinder_band(face, axis, other_ends):
     )
 
 
-def _check_through_bore(solids_info, topo_solids, target):
-    from OCP.BRepCheck import BRepCheck_Analyzer
+def _bore_clear(solid, box, axis, ends, radius):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Vec
+
+    # A blind pocket also has two complete rims. Sweep the entire disk
+    # beyond both ends of the solid, not just between the requested rims.
+    reach = 2 * math.dist(box[:3], box[3:])
+    origin = ends[0].Translated(gp_Vec(axis.Direction()).Multiplied(-reach))
+    tool = BRepPrimAPI_MakeCylinder(gp_Ax2(origin, axis.Direction()), radius, 2 * reach).Shape()
+    return _common_volume(solid, tool) == 0
+
+
+def _bore_mismatch(solid, box, start, end, diameter):
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
+
+    p, q = gp_Pnt(*start), gp_Pnt(*end)
+    direction = gp_Dir(gp_Vec(p, q))
+    line = gp_Lin(p, direction)
+    candidate = None
+    for face, (axis, ends, radius, bore) in _cylindrical_faces(solid):
+        if not bore or max(axis.Distance(p), axis.Distance(q), *(line.Distance(x) for x in ends)) > 1e-6:
+            continue
+        lo, hi = sorted(gp_Vec(p, x).Dot(gp_Vec(direction)) for x in ends)
+        if min(hi, p.Distance(q)) - max(lo, 0) <= 1e-6:
+            continue
+        a, b = [list(x.Coord()) for x in ends]
+        if gp_Vec(*ends).Dot(gp_Vec(direction)) < 0:
+            a, b = b, a
+        offsets = math.dist(a, start), math.dist(b, end)
+        if min(offsets) > 1e-6:
+            continue
+        if candidate is not None or not _full_cylinder_band(face, axis, ends):
+            return None
+        candidate = axis, ends, radius, a, b, offsets
+
+    if candidate is None:
+        return None
+    axis, ends, radius, a, b, offsets = candidate
+    mismatches = []
+    if abs(2 * radius - diameter) > 1e-6:
+        mismatches.append("diameter")
+    if max(offsets) > 1e-6:
+        mismatches.append("axial extent")
+    passage = "clear" if _bore_clear(solid, box, axis, ends, radius) else "obstructed"
+    return {"detail": f"{' and '.join(mismatches)} mismatch; passage at measured diameter {passage}",
+            "measured": {"start_mm": a, "end_mm": b, "diameter_mm": 2 * radius}}
+
+
+def _check_through_bore(solids_info, topo_solids, target):
+    from OCP.BRepCheck import BRepCheck_Analyzer
 
     expected = {key: target.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
     start, end, diameter = expected.values()
@@ -374,18 +420,18 @@ def _check_through_bore(solids_info, topo_solids, target):
             continue
         if not _full_cylinder_band(face, axis, ends):
             continue
-        # A blind pocket also has two complete rims. Sweep the entire disk
-        # beyond both ends of the solid, not just between the requested rims.
-        reach = 2 * math.dist(box[:3], box[3:])
-        origin = ends[0].Translated(gp_Vec(axis.Direction()).Multiplied(-reach))
-        tool = BRepPrimAPI_MakeCylinder(gp_Ax2(origin, axis.Direction()), radius, 2 * reach).Shape()
-        clear = _common_volume(solid, tool) == 0
+        clear = _bore_clear(solid, box, axis, ends, radius)
         return {"status": "pass" if clear else "fail",
                 "detail": "full inward through bore" if clear else "bore passage obstructed",
                 "measured": {"start_mm": a, "end_mm": b, "diameter_mm": 2 * radius},
                 "expected": expected}
-    return {"status": "fail", "detail": "no full inward cylinder matching both rims and diameter",
-            "measured": None, "expected": expected}
+    try:
+        evidence = _bore_mismatch(solid, box, start, end, diameter)
+    except Exception:
+        # Optional geometry diagnostics must not turn a definite failure into unknown.
+        evidence = None
+    return {"status": "fail", "expected": expected, **(evidence or {
+        "detail": "no full inward cylinder matching both rims and diameter", "measured": None})}
 
 
 def _local_cylinders(shape, point):

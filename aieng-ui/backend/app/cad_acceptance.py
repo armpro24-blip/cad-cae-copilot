@@ -53,6 +53,16 @@ _FIELDS = {
 }
 
 
+class InvalidTargetId(ValueError):
+    """A target ID cannot be carried into saved checks or a report."""
+
+
+def _valid_target_text(key: str, value: str) -> bool:
+    if len(value) > 128 or not value.strip():
+        return False
+    return key in ("face_a", "face_b") or bool(re.fullmatch(r"[\w .()+-]+", value))
+
+
 def _valid_target(t: dict) -> bool:
     required, optional = _FIELDS[t["kind"]]
     if not set(required.split()) <= t.keys() or t.keys() - {"kind", "id", *required.split(), *optional.split()}:
@@ -61,9 +71,7 @@ def _valid_target(t: dict) -> bool:
         return False
     for key, value in t.items():
         if isinstance(value, str):
-            if len(value) > 128 or not value.strip():
-                return False
-            if key not in ("face_a", "face_b") and not re.fullmatch(r"[\w .()+-]+", value):
+            if not _valid_target_text(key, value):
                 return False
         elif isinstance(value, list):
             if not all(math.isfinite(x) and (key != "size_mm" or x > 0) for x in value):
@@ -101,6 +109,8 @@ def _check_inputs(inp: dict) -> None:
     for i, t in enumerate(inp["targets"]):
         key = t.get("id", f"target_{i:03d}")
         if key in ids or not _valid_target(t):
+            if not _valid_target_text("id", key):
+                raise InvalidTargetId(f"targets[{i}].id")
             raise ValueError("Invalid or duplicate target")
         ids.add(key)
     if "static_criteria" in inp:
