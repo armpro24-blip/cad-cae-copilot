@@ -109,10 +109,14 @@ def build_agent_context(
             "computed_metrics",
             default=None,
         )
+        result = _generate_cae_result_summary(settings, package_path) if package_exists else None
+        # Only packages with authored load cases can trigger duplicate run verification.
+        has_cases = reader and reader.has_member(cae_load_cases.PACKAGE_MEMBER)
         comparison = _safe_call(
             lambda: target_comparison_module.compare_package_targets(
                 settings, project_id, diagnostics=diagnostics,
                 targets_response=design_targets, metrics_response=computed_metrics,
+                fresh_result_summary=result if has_cases else None,
             ),
             warnings,
             "target_comparison",
@@ -123,6 +127,7 @@ def build_agent_context(
             settings,
             package_path if package_exists else None,
             warnings,
+            result=result,
             package_reader=reader,
             diagnostics=diagnostics,
         )
@@ -214,12 +219,18 @@ def build_agent_context(
         context["agent_brief"]["cad_recovery"] = _cad_recovery(settings, context)
         context["agent_brief"]["cad_acceptance"] = _cad_acceptance(settings, project_id)
         context["agent_brief"]["package_acceptance"] = _package_acceptance(reader, package_exists)
-        if reader and reader.has_member(cae_load_cases.PACKAGE_MEMBER):
+        if has_cases:
             try:
-                document = cae_load_cases.read_package_load_cases(reader)
-                context["agent_brief"]["load_case_requirements"] = [
-                    _requirement_fields("case", case) for case in document["load_cases"]
-                ]
+                cases = packaged_load_requirements(reader)
+                context["agent_brief"]["load_case_requirements"] = cases
+                indices = {case["name"]: i for i, case in enumerate(cases)}
+                for item in live["unknown_targets"]:
+                    name = str(item.get("target_id")).removesuffix(f"__{item.get('metric')}")
+                    if item.get("reason_code") == "load_case_evidence_required" and name in indices:
+                        item["notes"] = (
+                            f"Requirement recorded in agent_brief.load_case_requirements[{indices[name]}]. "
+                            "Check its loads and supports. A matching result is still unverified."
+                        )
             except Exception:
                 context["warnings"].append("Invalid packaged load case requirements; confirm them before use.")
         return context
@@ -250,6 +261,7 @@ def _build_cae_summaries(
     package_path: Any,
     warnings: list[str],
     *,
+    result: dict[str, Any] | None,
     package_reader: PackageReadCache | None = None,
     diagnostics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -264,7 +276,7 @@ def _build_cae_summaries(
         "artifact_detection": _detect_cae_artifacts(settings, package_path, diagnostics=diagnostics),
         "preprocessing": _generate_cae_preprocessing_summary(settings, package_path),
         "simulation_run": _generate_cae_simulation_run_summary(settings, package_path),
-        "result": _generate_cae_result_summary(settings, package_path),
+        "result": result,
         "fea_setup_draft": _read_package_member(package_path, "task/fea_setup_draft.json", package_reader=package_reader),
         "template_fixture": _read_package_member(package_path, "geometry/template_cad_fixture.json", package_reader=package_reader),
     }
@@ -731,6 +743,12 @@ def _requires_approval(tool_hint: str) -> bool:
     return tool_hint in {
         "cae.run_solver",
     }
+
+
+def packaged_load_requirements(reader: PackageReadCache | zipfile.ZipFile) -> list[dict[str, Any]]:
+    """Read the recorded requirements for inspection, independently of solver evidence."""
+    document = cae_load_cases.read_package_load_cases(reader)
+    return [_requirement_fields("case", case) for case in document["load_cases"]] if document else []
 
 
 _REQUIREMENT_FIELDS = {

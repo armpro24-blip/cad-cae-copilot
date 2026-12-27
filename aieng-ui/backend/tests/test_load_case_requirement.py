@@ -201,6 +201,9 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
 
 
 def test_fork_displacement_requires_matching_load_case(workbench) -> None:
+    from unittest.mock import patch
+
+    from aieng import cae_run_comparison
     from aieng.cae_result_summary import compare_design_targets_for_package
 
     fork = _WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
@@ -227,7 +230,16 @@ def test_fork_displacement_requires_matching_load_case(workbench) -> None:
 
     def check(passing, unknown):
         core = compare_design_targets_for_package(package)
-        context = _tool("aieng.agent_context", project)["target_comparison"]
+        with patch.object(cae_run_comparison, "_run_metrics", wraps=cae_run_comparison._run_metrics) as metrics:
+            response = _tool("aieng.agent_context", project)
+        assert metrics.call_count == 1
+        context = response["target_comparison"]
+        cases = response["agent_brief"]["load_case_requirements"]
+        if passing and unknown:
+            assert _tool("aieng.inspect_package", project)["load_case_requirements"] == cases
+        for item in context["unknown_targets"]:
+            index = next(i for i, case in enumerate(cases) if item["target_id"] == case["name"] + "__max_displacement")
+            assert f"load_case_requirements[{index}]" in item["notes"]
         for comparison in (core, context):
             items = {item["target_id"]: item for item in comparison["items"]}
             for key in passing:
