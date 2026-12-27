@@ -6,7 +6,7 @@ This decision applies to the linked B project (SHA-256 prefix `063f930c1251`). R
 
 [A: project](redistributed.aieng) · [A: STEP](redistributed.step) | [B: project with both revisions](ribbed.aieng) · [B: STEP](ribbed.step) | [Previous limit](LOAD_SPLIT.md) · [Other load splits](OFFSET.md)
 
-**What changed?** B deepens the arms to 15 mm between X = 30 and 116 mm. Side pockets leave 8 mm and 12 mm webs on +Y and −Y respectively. The top, slot, rear clamp and end faces stay fixed. Mass rises from 178.686 to 179.280 g.
+**What changed?** B extends the 15 mm depth from X = 52 to 116 mm. Side pockets leave 8 mm and 12 mm webs on +Y and −Y respectively. The pockets recess the slot walls. The 20 mm opening at the top, rear clamp and end faces stay fixed. Mass rises from 178.686 to 179.280 g.
 
 ## Which checks decide?
 
@@ -25,6 +25,6 @@ Values rounded to six decimals. All eight solves balance force and moment. Each 
 
 ## Verify the handoff
 
-Match the supplied STEP to B's generated solid, including the clamp and both load faces. Withhold approval if geometry differs, a required result is missing or stale, or equilibrium is unknown.
-
-Ask your agent to check each project with `cae_compare_runs`, `load_envelope`, component `Uz` and limit 0.120 mm. For 20/70 then 55/35 N, compare runs 002 → 001 and 003 → 004 in A, 005 → 007 and 006 → 008 in B. B's latest summary covers 008. **Run 007 governs.** The solver logs flag the step name and a minimum increment adjustment.
+1. Import each file into a separate project using its absolute path. Compare each STEP with its archive using `aieng_inspect_package` → `compare_step_to`. Pass the STEP project's ID as `compare_step_to.project_id`. Set `reference_member` to `source` for A and `generated` for B. **B's source is A.** Check the whole solid, including the clamp and both load faces. Mass and overall dimensions alone cannot establish a match. If B differs, withhold acceptance and resolve the mismatch first.
+2. In `cae_compare_runs`, set `load_envelope` to component `Uz`, `limit_mm` of `0.120` and the four `run_ids` for that design. For 20/70 then 55/35 N, compare `run_002` → `run_001` and `run_003` → `run_004` in A, `run_005` → `run_007` and `run_006` → `run_008` in B. B retains A's earlier runs. **Run 007 governs**, although the latest summary shows 008.
+3. Withhold approval if a required result is missing or stale, or equilibrium is unknown. The solver logs flag the step name and a minimum increment adjustment.
