@@ -1051,6 +1051,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "load_envelope": {
+                "type": "object",
+                "description": "Check absolute loaded-face displacement on selected archived runs only.",
+                "required": ["run_ids", "component", "limit_mm"],
+                "additionalProperties": False,
+                "properties": {
+                    "run_ids": {
+                        "type": "array", "minItems": 1, "uniqueItems": True,
+                        "items": {"type": "string", "pattern": "^run_[0-9]{3}$"},
+                    },
+                    "component": {"type": "string", "enum": ["Ux", "Uy", "Uz"]},
+                    "limit_mm": {"type": "number", "exclusiveMinimum": 0},
+                },
+            },
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],

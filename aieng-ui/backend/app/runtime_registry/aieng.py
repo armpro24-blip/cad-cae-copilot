@@ -1192,9 +1192,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             }
         validated = None
         try:
-            if "cad_review" not in inp:
-                result = engineering_report.generate_engineering_report(active_settings, project_id)
-            else:
+            envelope = inp.get("load_envelope")
+            if "load_envelope" in inp and not isinstance(envelope, dict):
+                raise HTTPException(422, "load_envelope must be an object.")
+            if "cad_review" in inp:
                 from .. import cad_acceptance, cad_generation
                 from ..edit_review import package_sha256
                 from ..project_io import require_project_package
@@ -1226,11 +1227,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     return {"ok": False, "tool": "report.generate", **validated}
                 if fingerprint() != before:
                     raise HTTPException(409, "Project package changed during CAD review.")
-                result = engineering_report.generate_engineering_report(
-                    active_settings, project_id, cad_review=validated
-                )
-                if fingerprint() != before:
-                    raise HTTPException(409, "Project package changed during report generation.")
+            result = engineering_report.generate_engineering_report(
+                active_settings, project_id, cad_review=validated, load_envelope=envelope
+            )
+            if validated is not None and fingerprint() != before:
+                raise HTTPException(409, "Project package changed during report generation.")
         except HTTPException as exc:
             return {
                 "ok": False,
@@ -1287,6 +1288,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "report_relpath": f"reports/{report_file.name}" if written else None,
             "html_bytes": len(html_text.encode("utf-8")),
             "summary": {
+                **({"load_envelope": result["load_envelope"]} if "load_envelope" in result else {}),
                 **({"step_load_cases": result["step_load_cases"]} if "step_load_cases" in result else {}),
                 "simulation_checks": engineering_report.simulation_checks_summary(result),
                 "claim_tier": analysis.get("claim_tier"),
@@ -2046,7 +2048,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "computed metrics, before/after, limitations), write it to the project's "
             "reports/ folder and return its path plus a summary; format=pdf also writes a "
             "PDF; pass include_html=true "
-            "to also get the HTML inline. Optional cad_review rechecks starting pose only: "
+            "to also get the HTML inline. Optional load_envelope checks the absolute loaded-face "
+            "component (Ux, Uy or Uz) against limit_mm for explicit archived run_ids. "
+            "Optional cad_review rechecks starting pose only: "
             "pass the ordered cad_validate_targets targets and its acceptance_id as "
             "expected_acceptance_id. Runs no CAD build, mesh, solver or post-processing "
             "and never writes into the .aieng package."
