@@ -1288,6 +1288,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "html_bytes": len(html_text.encode("utf-8")),
             "summary": {
                 **({"step_load_cases": result["step_load_cases"]} if "step_load_cases" in result else {}),
+                "simulation_checks": engineering_report.simulation_checks_summary(result),
                 "claim_tier": analysis.get("claim_tier"),
                 "qualifications": analysis.get("qualifications") or [],
                 "setup": analysis.get("setup_lines") or [],

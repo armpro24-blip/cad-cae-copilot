@@ -710,25 +710,32 @@ def _cad_review_html(review: dict[str, Any]) -> str:
     )
 
 
-def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any], *, with_cad: bool = False) -> str:
+def _simulation_checks(credibility: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
     # The review packet keeps counts only. Credibility retains the same
     # comparator's readings, including face evidence absent from Key Results.
     comparison = credibility.get("design_targets") or {}
     items = comparison.get("items") or []
-    title = "Simulation target checks" if with_cad else "Current target checks"
-    heading = f'<section class="section"><h2>{title}</h2>'
-    if analysis.get("hold") == "setup":
-        return (
-            heading + '<p class="boundary"><strong>HOLD</strong> · The analysis setup changed. '
-            'Revalidate the active setup before using saved results.</p></section>'
-        )
-    if analysis.get("hold") == "geometry":
-        return (
-            heading + '<p class="boundary"><strong>HOLD</strong> · Stale or mismatched geometry evidence. '
-            'Revalidate the current geometry before using saved results.</p></section>'
-        )
-    if not items:
-        return heading + '<p class="muted">No current target comparison available.</p></section>'
+    revalidation = credibility.get("revalidation_status") or {}
+    hold = analysis.get("hold") or _hold_reason(revalidation, analysis.get("claim_tier"))
+    if hold == "setup":
+        message = "The analysis setup changed. Revalidate the active setup before using saved results."
+    elif hold == "geometry":
+        message = "Stale or mismatched geometry evidence. Revalidate the current geometry before using saved results."
+        current = revalidation.get("current_geometry_revision")
+        previous = revalidation.get("last_validated_geometry_revision")
+        if (revalidation.get("reason") == "geometry_changed" and revalidation.get("requires_revalidation") is True
+                and type(current) is int and type(previous) is int and min(current, previous) >= 0
+                and current != previous):
+            message = (
+                f"Geometry changed: current revision {current}, last validated revision {previous}. "
+                "Recheck bindings and mesh, then rerun the analysis on the current geometry."
+            )
+    elif not items:
+        message = "No current target comparison available."
+    else:
+        message = None
+    if message:
+        return {"verdict": "hold", "items": [], "notes": [message]}
 
     rows = []
     notes: dict[str, None] = {}
@@ -755,22 +762,59 @@ def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any], *
         if faces := evidence.get("governing_face_ids"):
             sources.append("Governing faces: " + ", ".join(faces))
         status = item.get("status")
-        verdict = {"pass": "PASS", "fail": "FAIL"}.get(status, "HOLD")
-        if verdict == "HOLD" and item.get("reason_code"):
+        verdict = status if status in ("pass", "fail") else "hold"
+        if verdict == "hold" and item.get("reason_code"):
             sources.append(str(item["reason_code"]).replace("_", " "))
         source = " · ".join(str(s) for s in sources if s)
         if note := item.get("notes"):
             notes[str(note)] = None
-        cells = (quantity, reading, limit.strip(), source or "—")
+        rows.append({
+            "verdict": verdict, "quantity": str(quantity), "actual": reading,
+            "target": limit.strip(), "evidence": source or "—",
+        })
+    verdicts = {row["verdict"] for row in rows}
+    overall = "fail" if "fail" in verdicts else "pass" if verdicts == {"pass"} else "hold"
+    return {"verdict": overall, "items": rows, "notes": list(notes)}
+
+
+def simulation_checks_summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Bound MCP output after aggregating all target verdicts."""
+    checks = _simulation_checks(result.get("credibility") or {}, result.get("analysis") or {})
+    limit = 20
+    items, notes = checks["items"], checks["notes"]
+
+    # A single note or governing-face list can itself be large.
+    def compact(text: str) -> str:
+        return text if len(text) <= 512 else text[:512] + "… [truncated; see full report]"
+
+    checks["items"] = [{key: compact(value) for key, value in row.items()} for row in items[:limit]]
+    checks["notes"] = [compact(note) for note in notes[:limit]]
+    if len(items) > limit:
+        checks["notes"].append(f"Additional checks omitted: {len(items) - limit}. See the full report for all checks and notes.")
+    return checks
+
+
+def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any], *, with_cad: bool = False) -> str:
+    checks = _simulation_checks(credibility, analysis)
+    title = "Simulation target checks" if with_cad else "Current target checks"
+    heading = f'<section class="section"><h2>{title}</h2>'
+    notes = checks["notes"]
+    if not checks["items"]:
+        if analysis.get("hold") not in ("geometry", "setup"):
+            return heading + f'<p class="muted">{html.escape(notes[0])}</p></section>'
+        return heading + f'<p class="boundary"><strong>HOLD</strong> · {html.escape(notes[0])}</p></section>'
+    rows = []
+    for row in checks["items"]:
+        cells = (row["quantity"], row["actual"], row["target"], row["evidence"])
         rows.append(
-            f"<tr><td><strong>{verdict}</strong></td>"
-            + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells) + "</tr>"
+            f"<tr><td><strong>{row['verdict'].upper()}</strong></td>"
+            + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells) + "</tr>"
         )
     return (
         heading + '<div class="table-wrap"><table><thead><tr>'
         "<th>Verdict</th><th>Quantity</th><th>Actual</th><th>Target</th><th>Evidence</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
-        + (_html_list(list(notes)) if notes else "") + "</section>"
+        + (_html_list(notes) if notes else "") + "</section>"
     )
 
 
@@ -1369,4 +1413,5 @@ __all__ = [
     "REPORT_SCHEMA_VERSION",
     "generate_engineering_report",
     "read_case_summary",
+    "simulation_checks_summary",
 ]

@@ -39,7 +39,8 @@ def _make_project(settings: Settings) -> tuple[str, Path]:
     return project_id, pkg_path
 
 
-def _write_report_package(pkg_path: Path, *, source: dict | None = None) -> None:
+def _write_report_package(pkg_path: Path, *, source: dict | None = None, stress_limit: int = 200,
+                          balance: str | None = None) -> None:
     pkg_path.parent.mkdir(parents=True, exist_ok=True)
     feature_graph = {
         "format_version": "0.1.0",
@@ -71,7 +72,7 @@ def _write_report_package(pkg_path: Path, *, source: dict | None = None) -> None
                 "label": "Stress below yield",
                 "metric": "max_von_mises_stress",
                 "operator": "<=",
-                "value": 200,
+                "value": stress_limit,
                 "unit": "MPa",
             }
         ],
@@ -89,6 +90,8 @@ def _write_report_package(pkg_path: Path, *, source: dict | None = None) -> None
             }
         ],
     }
+    if balance:
+        metrics["force_balance"] = {"status": balance}
     if source:
         metrics["metrics_source"].update(source)
     with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -503,6 +506,79 @@ def test_report_generate_runtime_tool_returns_html_without_claim_advancement(tmp
     assert "cad_review" not in output["summary"]
     assert "CAD target checks" not in report.read_text(encoding="utf-8")
     assert "STEP load cases" not in report.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def report_project(tmp_path: Path) -> tuple[str, Path]:
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    return _make_project(settings)
+
+
+@pytest.mark.parametrize(("limit", "balance", "verdict"), [
+    (200, "balanced", "pass"), (80, "balanced", "fail"), (200, None, "hold"),
+])
+def test_report_summary_checks_the_saved_reading_against_the_limit(report_project, limit, balance, verdict):
+    from app import runtime
+
+    project_id, package = report_project
+    _write_report_package(package, stress_limit=limit, balance=balance)
+    out = runtime.invoke_tool("report.generate", {"project_id": project_id})
+    checks = out["summary"]["simulation_checks"]
+    row, = checks["items"]
+    assert checks["verdict"] == row["verdict"] == verdict
+    assert row["quantity"] == "Stress below yield"
+    assert row["actual"] == "87.4 MPa" and row["target"] == f"<= {limit} MPa"
+    if balance is None:
+        assert "force balance" in row["evidence"]
+
+
+def test_summary_counts_failures_beyond_display_limit():
+    from app.engineering_report import simulation_checks_summary
+
+    items = [{"status": "pass"}] * 20 + [{"status": "fail"}]
+    checks = simulation_checks_summary({"credibility": {"design_targets": {"items": items}}})
+    assert checks["verdict"] == "fail"
+    assert len(checks["items"]) == 20 and "omitted" in checks["notes"][-1]
+
+
+def test_report_summary_withholds_reading_on_load_conflict(report_project):
+    from app import runtime
+
+    project_id, package = report_project
+    _write_report_package(package)
+    # Supply the static reader's conflict without requiring the CAD kernel.
+    conflict = {
+        "status": "unknown", "reason_code": "load_intent_conflict", "actual": {"value": None},
+        "notes": "Draft 95 N vs solved 60 N", "evidence": {"run_id": "run_001"},
+    }
+    with patch("app.target_comparison.static_target_evidence", return_value={"stress_pass": conflict}):
+        out = runtime.invoke_tool("report.generate", {"project_id": project_id})
+    checks = out["summary"]["simulation_checks"]
+    row, = checks["items"]
+    assert checks["verdict"] == row["verdict"] == "hold"
+    assert row["actual"] == "Unavailable" and "run_001" in row["evidence"]
+    assert conflict["notes"] in checks["notes"]
+
+
+def test_report_geometry_hold_explains_revalidation_in_both_views(report_project):
+    from app import runtime
+
+    project_id, package = report_project
+    _write_report_package(package)
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "requires_revalidation": True, "reason": "geometry_changed",
+            "current_geometry_revision": 23, "last_validated_geometry_revision": 17,
+        }))
+
+    out = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True})
+    checks = out["summary"]["simulation_checks"]
+    assert checks["verdict"] == "hold" and checks["items"] == []
+    section = out["html"].split("Honesty Boundary")[0]
+    assert "87.4 MPa" not in section
+    for message in (" ".join(checks["notes"]), section):
+        assert all(term in message.lower() for term in ("geometry", "23", "17", "binding", "mesh", "rerun"))
 
 
 @pytest.mark.parametrize("bad_id", ["shaft/hub; clearance passes", "x" * 129])
