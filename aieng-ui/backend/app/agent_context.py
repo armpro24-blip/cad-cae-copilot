@@ -7,6 +7,7 @@ tools, meshers, solvers, package writes, or claim advancement are performed.
 
 from __future__ import annotations
 
+import math
 import zipfile
 from typing import Any, Callable
 
@@ -14,6 +15,7 @@ from fastapi import HTTPException
 
 from . import action_selector
 from . import cad_observation
+from . import cae_load_cases
 from . import cae_recipe
 from . import computed_metrics as computed_metrics_module
 from . import design_targets as design_targets_module
@@ -212,6 +214,14 @@ def build_agent_context(
         context["agent_brief"]["cad_recovery"] = _cad_recovery(settings, context)
         context["agent_brief"]["cad_acceptance"] = _cad_acceptance(settings, project_id)
         context["agent_brief"]["package_acceptance"] = _package_acceptance(reader, package_exists)
+        if reader and reader.has_member(cae_load_cases.PACKAGE_MEMBER):
+            try:
+                document = cae_load_cases.read_package_load_cases(reader)
+                context["agent_brief"]["load_case_requirements"] = [
+                    _requirement_fields("case", case) for case in document["load_cases"]
+                ]
+            except Exception:
+                context["warnings"].append("Invalid packaged load case requirements; confirm them before use.")
         return context
     finally:
         if owns_reader and reader is not None:
@@ -721,6 +731,33 @@ def _requires_approval(tool_hint: str) -> bool:
     return tool_hint in {
         "cae.run_solver",
     }
+
+
+_REQUIREMENT_FIELDS = {
+    "case": ("name", "description", "material", "fix", "load", "acceptance", "analysis_type", "mesh_size_mm"),
+    "fix": ("at", "type"),
+    "load": ("at", "type", "direction", "force_n", "pressure_mpa", "torque_n_m", "point_mm", "acceleration_g"),
+    "material": (
+        "name", "elastic", "youngs_modulus", "youngs_modulus_pa", "youngs_modulus_mpa", "poisson_ratio",
+        "density", "density_kg_m3", "yield_strength", "yield_strength_pa", "yield_strength_mpa",
+        "specific_heat_j_kg_k", "conductivity", "thermal_conductivity_w_mk", "thermal_conductivity",
+        "expansion", "thermal_expansion_per_k", "thermal_expansion",
+    ),
+    "elastic": ("youngs_modulus", "poisson_ratio"),
+}
+
+
+def _requirement_fields(field: str, value: Any) -> Any:
+    """Keep authored intent, never imported resolution, readiness or result metadata."""
+    if isinstance(value, list):
+        return [_requirement_fields(field, item) for item in value]
+    if isinstance(value, dict):
+        # read_package_load_cases validates acceptance keys, including the nodal criterion.
+        keys = value if field in ("acceptance", "loaded_face_nodal_displacement") else _REQUIREMENT_FIELDS[field]
+        return {key: _requirement_fields(key, value[key]) for key in keys if key in value}
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("Non-finite requirement")
+    return value
 
 
 def _package_acceptance(reader: PackageReadCache | None, package_exists: bool) -> dict[str, Any]:
