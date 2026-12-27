@@ -14,6 +14,8 @@ MISSING_MATERIAL = "missing_material"
 MISSING_LOADS = "missing_loads"
 MISSING_CONSTRAINTS = "missing_constraints"
 MISSING_MESH = "missing_mesh"
+MESH_UNVERIFIED = "mesh_unverified"
+GEOMETRY_REVIEW = "geometry_review_required"
 MISSING_SOLVER = "missing_solver"
 SOLVER_UNAVAILABLE = "solver_unavailable"
 STALE_TOPOLOGY_REFERENCE = "stale_topology_reference"
@@ -47,6 +49,16 @@ _CODE_DETAILS: dict[str, dict[str, str]] = {
         "label": "Missing mesh",
         "description": "No mesh deck was found in the package.",
         "recommended_action": "Write a mesh handoff contract, import a meshed CalculiX deck, or generate a mesh artifact.",
+    },
+    MESH_UNVERIFIED: {
+        "label": "Unverified mesh",
+        "description": "The gmsh mesh lacks STEP or mesh SHA-256 evidence, or its bytes differ from the record.",
+        "recommended_action": "Remesh with cae.generate_mesh first, then repeat preflight.",
+    },
+    GEOMETRY_REVIEW: {
+        "label": "Geometry review required",
+        "description": "The active STEP conflicts with mesh provenance or cannot be verified against stored topology.",
+        "recommended_action": "Review geometry and topology, then verify or rebind load and support faces before remeshing.",
     },
     MISSING_SOLVER: {
         "label": "Missing solver target",
@@ -176,7 +188,9 @@ def codes_for_preflight(preflight: dict[str, Any]) -> list[str]:
         codes.add(MISSING_SOLVER)
     if not preflight.get("has_load_case"):
         codes.add(MISSING_LOADS)
-    if not preflight.get("has_input_deck") or preflight.get("stale_deck"):
+    if blocker := preflight.get("mesh_blocker"):
+        codes.add(blocker)
+    elif not preflight.get("has_input_deck") or preflight.get("stale_deck"):
         codes.add(DECK_NOT_PREPARED)
     if not preflight.get("ccx_available"):
         codes.add(SOLVER_UNAVAILABLE)

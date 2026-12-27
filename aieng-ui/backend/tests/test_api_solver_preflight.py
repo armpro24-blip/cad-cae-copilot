@@ -254,6 +254,64 @@ def test_prepare_solver_run_accepts_legacy_top_level_mesh(tmp_path: Path) -> Non
     assert preflight["mesh_artifact_path"] == "simulation/mesh.inp"
 
 
+@pytest.mark.parametrize("case", ["legacy", "swapped_legacy", "changed_step", "changed_mesh", "linked"])
+def test_prepare_solver_run_static_mesh_proof(tmp_path: Path, monkeypatch, case: str) -> None:
+    from hashlib import sha256
+
+    from app import runtime, runtime_tool_registry, simulation_runner
+
+    settings = _make_patch_settings(tmp_path)
+    create_app(settings)
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["ccx"], "stub"))
+    project = save_project(settings, {**default_project("beam"), "aieng_file": "beam.aieng"})
+    pid = project["id"]
+    package = project_dir(settings, pid) / "beam.aieng"
+    root = Path(__file__).resolve().parents[3]
+    shutil.copyfile(root / "docs/assets/cantilever/beam.aieng", package)
+    setup = runtime.invoke_tool("cae.setup_static", {
+        "project_id": pid, "material": "Al6061-T6", "fix": "left",
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"},
+    })
+    assert setup["status"] == "ok", setup
+
+    step = "geometry/generated.step"
+    mesh = "simulation/mesh/mesh.inp"
+    metadata = "simulation/mesh/mesh_metadata.json"
+    changes = {}
+    with zipfile.ZipFile(package) as archive:
+        meta = json.loads(archive.read(metadata))
+        assert "step_sha256" not in meta and "mesh_sha256" not in meta
+        if case not in ("legacy", "swapped_legacy"):
+            meta["step_sha256"] = sha256(archive.read(step)).hexdigest()
+            meta["mesh_sha256"] = sha256(archive.read(mesh)).hexdigest()
+            changes[metadata] = json.dumps(meta).encode()
+        if case == "changed_mesh":
+            changes[mesh] = archive.read(mesh) + b"\n"
+        if case in ("swapped_legacy", "changed_step"):
+            changes[step] = (root / "aieng/examples/bracket.step").read_bytes()
+    if changes:
+        simulation_runner._write_members_to_package(package, changes)
+
+    plan = runtime.invoke_tool("cae.prepare_solver_run", {"project_id": pid, "run_id": "fresh"})
+    assert plan["ok"] and not plan["ready_to_run"]
+    calls = plan["recommended_next_calls"]
+    if case == "linked":
+        assert calls[0]["tool"] == "cae.generate_solver_input"
+        return
+
+    forbidden = {"cae.generate_solver_input", "cae.run_solver"}
+    if case in ("swapped_legacy", "changed_step"):
+        forbidden.add("cae.generate_mesh")
+        advice = str(plan["preflight"]["missing_items"]).lower()
+        assert "geometry" in advice or "step" in advice
+        assert "rebind" in advice or ("load" in advice and "support" in advice)
+    else:
+        assert calls[0]["tool"] == "cae.generate_mesh"
+        assert calls[0]["input"]["mesh_size_mm"] == meta["target_size_mm"]
+    assert not forbidden.intersection(call["tool"] for call in calls)
+    assert not forbidden.intersection(a["tool"] for a in plan["next_actions"] if a["available_now"])
+
+
 def test_prepare_solver_run_ready_to_run_false_when_ccx_unavailable(
     tmp_path: Path, monkeypatch
 ) -> None:
