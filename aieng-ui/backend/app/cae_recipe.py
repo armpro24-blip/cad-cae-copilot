@@ -215,10 +215,12 @@ def _evidence_manifest(run: str, intent: _Handoff, bindings: dict, files: dict) 
     return dict(manifest, identity_sha256=_digest(dict(manifest=manifest, intent=intent.model_dump(), bindings=bindings)))
 
 
-def _export(base: Path, preview: dict, step: bytes, run: str | None, files: dict) -> dict:
+def _export(base: Path, preview: dict, step: bytes, run: str | None = None, files: dict | None = None) -> dict:
     from aieng.geometry.step_importer import import_step_package
     from aieng.geometry.topology_extractor import extract_topology_package
 
+    if bool(run) != bool(files):
+        raise ValueError("A retained run requires its verified files.")
     intent = _Handoff(format="aieng.multi-load.v1", draft=preview["draft"],
                       properties_sha256=_digest(preview["properties"]), step_sha256=preview["step_sha256"])
     data = intent.model_dump_json(exclude_none=True).encode()
