@@ -136,13 +136,10 @@ def receipt_from_execute_build123d(
         for p in _as_list(result.get("written_artifacts"))
     ]
     warnings = _normalize_warnings(result)
-    summary = (
-        f"CAD build completed ({len(artifacts_written)} artifact(s) written)."
-        if status == "ok"
-        else f"CAD build failed: {result.get('message', 'unknown error')}"
-    )
+    mutated = status == "ok" and bool(artifacts_written)
     next_actions: list[dict[str, Any]] = []
-    if status == "ok":
+    if mutated:
+        summary = f"CAD build completed ({len(artifacts_written)} artifact(s) written)."
         next_actions.append(
             {
                 "tool": "cad.critique",
@@ -150,11 +147,15 @@ def receipt_from_execute_build123d(
                 "reason": "Review the new geometry for manufacturability issues.",
             }
         )
+    elif status == "ok":
+        summary = "CAD preview completed. No project artifacts were written."
+    else:
+        summary = f"CAD build failed: {result.get('message', 'unknown error')}"
     return attach_receipt(
         result,
         operation=operation,
         status=status,
-        mutated=(status == "ok"),
+        mutated=mutated,
         approval_required=False,
         approval_used=None,
         artifacts_written=artifacts_written,

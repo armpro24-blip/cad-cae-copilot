@@ -1019,6 +1019,35 @@ def project_call(tmp_path, monkeypatch):
     return call
 
 
+def test_build123d_preview_and_write_receipts(project_call):
+    pytest.importorskip("build123d")
+    project_call("aieng_guide", topic="full")
+    pid = project_call("aieng_create_project", name="Preview")["id"]
+    initial = project_call("cad_execute_build123d", project_id=pid, code="result = Box(10, 10, 5)", thumbnail=False)
+    assert initial["status"] == "ok", initial
+    assert project_call("cad_list_snapshots", project_id=pid)["count"] == 1
+
+    args = dict(project_id=pid, code="result = Box(20, 10, 5)", thumbnail=False)
+    for detail, cached in (("compact", False), ("full", True)):
+        preview = project_call("cad_execute_build123d", **args, write_files=False, response_detail=detail)
+        assert preview["status"] == "ok", preview
+        assert preview["cache_hit"] is cached
+        receipt = preview["receipt"]
+        assert receipt["mutated"] is False
+        assert receipt["artifacts_written"] == preview["written_artifacts"] == []
+        assert receipt["next_actions"] == []
+        assert "preview" in receipt["summary"].lower()
+        assert project_call("cad_list_snapshots", project_id=pid)["count"] == 1
+
+    saved = project_call("cad_execute_build123d", **args)
+    assert saved["status"] == "ok", saved
+    receipt = saved["receipt"]
+    assert receipt["mutated"] is True
+    assert "geometry/generated.step" in [a["path"] for a in receipt["artifacts_written"]]
+    assert any(a["tool"] == "cad.critique" for a in receipt["next_actions"])
+    assert project_call("cad_list_snapshots", project_id=pid)["count"] == 2
+
+
 @pytest.mark.parametrize("quickstart", [False, True])
 def test_create_project_import_hint_does_not_unlock_convert(project_call, quickstart, tmp_path):
     if quickstart:
