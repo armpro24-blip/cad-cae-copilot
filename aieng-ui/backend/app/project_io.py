@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 from fastapi import HTTPException
 
+from .cae_setup_intent import unit_face_normal
 from .config import (
     AIENG_EXT,
     PROJECT_ID,
@@ -1473,7 +1474,8 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
     if result["hash_status"] == "missing_hash":
         result["warnings"].append(
             "CAE setup artifacts do not record a topology_hash; "
-            "face references cannot be checked for topology drift."
+            "hash comparison is unavailable. Face IDs and available surface "
+            "signatures are checked separately."
         )
     elif result["hash_status"] == "mismatch":
         result["warnings"].append(
@@ -1491,13 +1493,7 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
         )
 
     # ── Evidence-based re-verification ───────────────────────────────────────
-    # A topology hash mismatch (or the stale flag that EVERY CAD write sets)
-    # only means "the geometry changed" — which is what a parametric edit is
-    # SUPPOSED to do. Measured on the reference beam: after a thickness edit all
-    # six face ids still resolve, yet the old rule declared the setup invalid.
-    # That blanket refusal is what forced adaptive-rebind machinery into the
-    # sizing sweep, the candidate solver and mesh convergence — and mesh
-    # convergence, which forgot to pass it, could not complete a single solve.
+    # Neither a stale flag nor a hash mismatch proves a binding changed.
     #
     # Existence alone is NOT enough evidence to lift the refusal: an edit that
     # adds or removes geometry can leave `face_002` resolvable while it now
@@ -1522,22 +1518,21 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
                         expected_character[str(fid)] = sig
 
     mismatched_character: list[dict[str, Any]] = []
-    if expected_character:
-        for fid, expected in expected_character.items():
-            current = resolved_refs.get(fid)
-            if current is None:
-                continue  # already counted as missing
-            if not _face_character_matches(expected, current):
-                mismatched_character.append(
-                    {"face_id": fid, "expected": expected, "current": current}
-                )
+    insufficient_evidence = []
+    for fid, current in resolved_refs.items():
+        expected = expected_character.get(fid, {})
+        match = _face_character_matches(expected, current)
+        if match is None:
+            insufficient_evidence.append(fid)
+        elif not match:
+            mismatched_character.append(
+                {"face_id": fid, "expected": expected, "current": current}
+            )
     result["face_character_mismatches"] = mismatched_character
 
-    have_character_for_all = bool(referenced_face_ids) and all(
-        fid in expected_character for fid in referenced_face_ids
-    )
     references_reverified = (
-        have_character_for_all and not missing_face_ids and not mismatched_character
+        has_face_refs and not missing_face_ids and not insufficient_evidence
+        and not mismatched_character
     )
     result["references_reverified"] = references_reverified
 
@@ -1548,24 +1543,31 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
             "may now point at a different face."
         )
 
+    suspicion_only = result["hash_status"] == "mismatch" or result["cae_mapping_stale"]
+    if suspicion_only and insufficient_evidence:
+        result["warnings"].append(
+            f"Insufficient face evidence for {sorted(insufficient_evidence)}: "
+            "both recorded and current surface types and, for planes, usable "
+            "normal directions are required."
+        )
+
     if result["cae_mapping_stale"] and not references_reverified:
         # Not emitted when the bindings were re-verified: the trial read "re-run
         # AI preprocessing" beside `ready_to_run: true` and "bindings were
         # re-verified" in the same response.
         result["warnings"].append(
-            "simulation/cae_mapping.json is marked stale (the geometry changed since "
-            "it was written) and its face references could not be re-verified. "
+            "simulation/cae_mapping.json is marked stale and its face references "
+            "could not be re-verified. "
             "Regenerating the deck rebinds faces a cae.setup_static setup recorded "
             "phrases for; otherwise re-run cae.setup_static or AI preprocessing."
         )
 
-    suspicion_only = result["hash_status"] == "mismatch" or result["cae_mapping_stale"]
     if suspicion_only and references_reverified:
         result["valid"] = True
         result["reverification_note"] = (
-            "Topology changed, but every referenced face still resolves AND still "
-            "matches the character recorded when it was bound, so the CAE bindings "
-            "were re-verified instead of refused."
+            "CAE bindings were re-verified: every referenced face ID resolves "
+            "and matches its recorded surface type and, for planes, normal "
+            "direction. Face area and position are not certified."
         )
         result["warnings"].append(result["reverification_note"])
     else:
@@ -1579,30 +1581,22 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
     return result
 
 
-def _face_character_matches(expected: dict[str, Any], current: dict[str, Any]) -> bool:
-    """Is this still 'the same kind of face', bound to the same thing?
-
-    Deliberately NOT an equality check on geometry: a dimensional edit is meant
-    to move and resize faces, so position and area must be allowed to change.
-    What must hold is the character a binding depends on — the surface type and,
-    for a planar face, the direction it points. A planar +X end face that became
-    a cylinder, or flipped to -X, is no longer the face the load was bound to.
-    """
-    exp_type = str(expected.get("surface_type") or "").lower()
-    cur_type = str(current.get("surface_type") or "").lower()
-    if exp_type and cur_type and exp_type != cur_type:
+def _face_character_matches(expected: dict[str, Any], current: dict[str, Any]) -> bool | None:
+    """Compare binding evidence, returning None when it is insufficient."""
+    exp_type, cur_type = expected.get("surface_type"), current.get("surface_type")
+    if not isinstance(exp_type, str) or not isinstance(cur_type, str):
+        return None
+    exp_type, cur_type = exp_type.strip().lower(), cur_type.strip().lower()
+    if exp_type in ("", "unknown") or cur_type in ("", "unknown"):
+        return None
+    if exp_type != cur_type:
         return False
 
-    exp_n, cur_n = expected.get("normal"), current.get("normal")
-    if isinstance(exp_n, list) and isinstance(cur_n, list) and len(exp_n) == len(cur_n) == 3:
-        try:
-            dot = sum(float(a) * float(b) for a, b in zip(exp_n, cur_n))
-        except (TypeError, ValueError):
-            return True  # unreadable normals: do not manufacture a failure
-        # Same hemisphere. A flipped normal means the binding now faces the
-        # other way, which changes what a pressure/support means.
-        return dot > 0.5
-    return True
+    exp_n = unit_face_normal(expected.get("normal"))
+    cur_n = unit_face_normal(current.get("normal"))
+    if exp_n is None or cur_n is None:
+        return None if exp_type == "plane" else True
+    return sum(a * b for a, b in zip(exp_n, cur_n)) > 0.5
 
 
 # ── Adaptive CAE face rebind helpers ──────────────────────────────────────────
