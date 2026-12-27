@@ -606,7 +606,7 @@ def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
     step_path = _make_compound_step(tmp_path, *boxes, *cylinders)
     pairs = {"remote": (0, 1), "edge": (0, 2), "partial": (0, 3), "gap": (4, 0), "disks": (5, 6)}
     report = run_brep_checks(step_path, [
-        {"id": name, "kind": "faces_flush_within", "part_a": a, "part_b": b, "tolerance_mm": 0.1}
+        {"id": name, "kind": "faces_flush_within", "part_a": a, "part_b": b, "tolerance_mm": 0.05}
         for name, (a, b) in pairs.items()
     ])
     assert "error" not in report
@@ -617,6 +617,25 @@ def test_faces_flush_requires_overlapping_area(tmp_path: Path) -> None:
     for name, distance in (("partial", 0), ("gap", 0.05)):
         assert results[name]["status"] == "pass"
         assert results[name]["measured"]["plane_distance_mm"] == distance
+
+
+@pytest.mark.parametrize("cover_z,status", [(12.05, "pass"), (12.050001, "fail")])
+def test_flush_inclusive_tolerance(tmp_path: Path, cover_z: float, status: str) -> None:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    base = BRepPrimAPI_MakeBox(10, 10, 12).Shape()
+    cover = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, cover_z), 10, 10, 3).Shape()
+    target = dict(kind="faces_flush_within", part_a=0, part_b=1, tolerance_mm=0.05)
+    results = run_brep_checks(_make_compound_step(tmp_path, base, cover), [
+        dict(target, id="selected", face_a="max_z", face_b="min_z"),
+        dict(target, id="best"),
+    ])["results"]
+    for name in ("selected", "best"):
+        expected = 0.05 if status == "pass" else 0.050001
+        assert results[name]["measured"]["plane_distance_mm"] == expected
+        assert f"{expected}mm" in results[name]["detail"]
+    assert [results[name]["status"] for name in ("selected", "best")] == [status, status]
 
 
 @pytest.mark.parametrize("left,right", [(10, 9), (9, 10)])
@@ -896,9 +915,11 @@ def test_direct_step_assembly_and_generated_precedence(tmp_path: Path, monkeypat
     monkeypatch.setattr(project_io, "get_project", lambda *_: {"aieng_file": package.name})
     monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: package)
     monkeypatch.setattr(cad, "load_cad_brief", lambda *_: None)
+    pair = dict(part_a="body_001", part_b="body_002")
     targets = [
-        dict(kind=kind, part_a="body_001", part_b="body_002", tolerance_mm=0.01)
-        for kind in ("no_interference", "faces_flush_within", "coaxial_within")
+        dict(kind="no_interference", **pair),
+        dict(kind="faces_flush_within", tolerance_mm=0.01, **pair),
+        dict(kind="coaxial_within", tolerance_mm=0.01, **pair),
     ]
     report = cad.validate_targets(None, tmp_path.name, {"targets": targets})
     clear, flush, coaxial = report["targets"]
@@ -1089,12 +1110,11 @@ def test_default_exhaustion_preserves_partial_evidence(tmp_path, monkeypatch):
 
 
 def test_default_stops_expansion_near_timeout(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     from app import brep_geometry_checks as brep
 
-    # Expire the soft deadline without timing a real Boolean.
-    monkeypatch.setattr(brep, "_BREP_RUNNER_TEMPLATE", brep._BREP_RUNNER_TEMPLATE.replace(
-        "deadline = json.load(f)", "deadline = json.load(f); deadline = 0"
-    ))
+    # Send an expired deadline to the runner without changing the subprocess clock.
+    monkeypatch.setattr(brep, "time", SimpleNamespace(monotonic=lambda: -1000.0))
     result = _diagnose_boxes(tmp_path, monkeypatch, range(0, 120, 10))
     coverage = result["snapshot"]["brep_pair_coverage"]
     assert coverage["exact_pairs"] == 10

@@ -853,6 +853,18 @@ def _select_plane(shape, selector):
     return faces[0], axis, direction, level, None
 
 
+def _flush_result(label, distance, angle, tolerance):
+    # Allow subtraction roundoff without scaling the allowance with the world origin.
+    passed = distance - tolerance <= 1e-12
+    measured = round(distance, 12)
+    return {
+        "status": "pass" if passed else "fail",
+        "detail": f"{label} plane pair distance {measured}mm" + ("" if passed else " exceeds tolerance"),
+        "measured": {"plane_distance_mm": measured, "plane_angle_deg": round(angle, 4)},
+        "expected": {"max_plane_distance_mm": tolerance},
+    }
+
+
 def _check_selected_flush(solid_a, solid_b, target, tol_dist):
     face_a, axis_a, normal_a, level_a, point_a = _select_plane(solid_a, target.get("face_a"))
     face_b, axis_b, normal_b, level_b, point_b = _select_plane(solid_b, target.get("face_b"))
@@ -870,13 +882,7 @@ def _check_selected_flush(solid_a, solid_b, target, tol_dist):
         gap = offset * normal_a.Coord(axis_a + 1)
         if not _overlap_after_translation(face_a, face_b, normal_a, gap):
             raise ValueError("selected opposing faces have no overlapping area")
-    distance = abs(offset)
-    return {
-        "status": "pass" if distance <= tol_dist else "fail",
-        "detail": f"selected plane pair distance {distance:.4f}mm",
-        "measured": {"plane_distance_mm": round(distance, 4), "plane_angle_deg": 0.0},
-        "expected": {"max_plane_distance_mm": tol_dist},
-    }
+    return _flush_result("selected", abs(offset), 0.0, tol_dist)
 
 
 def _check_faces_flush(solid_a, solid_b, tol_dist):
@@ -909,18 +915,7 @@ def _check_faces_flush(solid_a, solid_b, tol_dist):
             "measured": None,
             "expected": {"max_plane_distance_mm": tol_dist},
         }
-    status = "pass" if best["distance"] <= tol_dist else "fail"
-    detail = (
-        f"best facing plane pair distance {best['distance']:.4f}mm"
-        + ("" if status == "pass" else " exceeds tolerance")
-    )
-    return {
-        "status": status,
-        "detail": detail,
-        "measured": {"plane_distance_mm": round(best["distance"], 4),
-                     "plane_angle_deg": round(best["angle"], 4)},
-        "expected": {"max_plane_distance_mm": tol_dist},
-    }
+    return _flush_result("best facing", best["distance"], best["angle"], tol_dist)
 
 
 def _run_one(target, solids_info, topo_solids, fields):
