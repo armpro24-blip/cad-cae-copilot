@@ -805,8 +805,62 @@ def test_report_generate_returns_the_html_inline_when_asked(tmp_path: Path) -> N
     output = _rt.invoke_tool("report.generate", {"project_id": project_id, "include_html": True})
 
     assert "Engineering Report" in output["html"]
+    assert "load_envelope" not in output["summary"]
     assert Path(output["report_path"]).is_file()
     assert _digest(pkg_path) == before   # never written into the package
+
+
+def test_report_selected_loaded_faces(tmp_path: Path) -> None:
+    from app.runtime import invoke_tool
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings)
+    package.write_bytes((_WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/redistributed.aieng").read_bytes())
+    before = _digest(package)
+    output = invoke_tool("report.generate", {
+        "project_id": project_id, "include_html": True,
+        "load_envelope": {"component": "Uz", "limit_mm": .10759,
+                          "run_ids": ["run_001", "run_003", "run_999"]},
+    })
+    assert _digest(package) == before
+    review = output["summary"]["load_envelope"]
+    assert review["status"] == "fail"
+    failed, uncertain, missing = review["runs"]
+    assert failed["run_id"] == "run_001" and failed["status"] == "fail"
+    assert uncertain["status"] == missing["status"] == "insufficient_evidence"
+    assert not missing["faces"] and "Missing" in missing["reason"]
+    assert any(f["sampled_max"] < .10759 < f["bernstein_upper_bound"] for f in uncertain["faces"])
+    section = output["html"].split("Selected-run load envelope: fail")[1].split("</section>")[0]
+    assert "|Uz| ≤ 0.10759 mm" in section and "run_002" not in section
+    assert missing["reason"] in unescape(section)
+    assert "Requested limit" in section and "excess" in section and "current project" in section
+    for row, loads in ((failed, [-20, -70]), (uncertain, [-55, -35])):
+        assert [f["force_n"][2] for f in row["faces"]] == pytest.approx(loads)
+        assert f'{row["run_id"]}: {row["status"]}' in section
+        assert f'{row["recorded_target_element_size_mm"]} mm' in section
+        for face in row["faces"]:
+            assert face["nset"] in section and ", ".join(map(str, face["force_n"])) in section
+            assert str(face["sampled_max"]) in section and str(face["bernstein_upper_bound"]) in section
+
+
+def test_report_rejects_invalid_load_envelopes(tmp_path: Path) -> None:
+    from app.runtime import invoke_tool
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings)
+    _write_report_package(package)
+    base = {"component": "Uz", "limit_mm": .1, "run_ids": ["run_001"]}
+    for request in (
+        None, {"component": "Uz", "limit_mm": .1},
+        {**base, "run_ids": None}, {**base, "run_ids": []}, {**base, "component": "magnitude"},
+        {**base, "limit_mm": True}, {**base, "limit_mm": float("inf")}, {**base, "limit_mm": 0},
+        {**base, "redistribute_force_n": [0, 0, -90]}, {**base, "status": "pass"},
+    ):
+        output = invoke_tool("report.generate", {"project_id": project_id, "load_envelope": request})
+        assert output["status"] == "error" and "load_envelope" in output["message"], request
+    assert not list((package.parent / "reports").glob("*.html"))
 
 
 def test_report_generate_tool_is_registered() -> None:

@@ -965,6 +965,74 @@ def read_case_summary(package_path: Path) -> dict[str, Any] | None:
     }
 
 
+def _load_envelope(package_path: Path, request: dict[str, Any]) -> dict[str, Any]:
+    from aieng.simulation.load_envelope import review_load_envelope
+
+    if (not isinstance(request, dict) or request.keys() != {"run_ids", "component", "limit_mm"}
+            or request["run_ids"] is None):
+        raise HTTPException(422, "load_envelope requires only explicit run_ids, component and limit_mm.")
+    try:
+        review = review_load_envelope(package_path, **request)
+    except ValueError as exc:
+        raise HTTPException(422, f"Invalid load_envelope: {exc}") from exc
+
+    # Keep the default tool response small: omit model, equilibrium and linkage internals.
+    runs = []
+    for row in review["runs"]:
+        run = {key: row[key] for key in ("run_id", "status", "reason", "warnings",
+                                         "geometry_revision", "recorded_target_element_size_mm") if key in row}
+        run["faces"] = [
+            {key: face[key] for key in ("nset", "face_ids", "force_n", "unit", "sampled_max",
+                                        "bernstein_upper_bound", "status")}
+            for face in row["faces"]
+        ]
+        runs.append(run)
+    return {
+        **{key: review[key] for key in ("status", "reason", "component", "limit_mm", "limitations")},
+        "scope": review["scope"] + ". The setup below describes the current project. Use the forces in this table for each archived run. Global peaks are separate.",
+        "runs": runs,
+    }
+
+
+def _load_envelope_html(review: dict[str, Any]) -> str:
+    parts = [
+        f'<section class="section"><h2>Selected-run load envelope: {review["status"]}</h2>',
+        f'<p><strong>Requested limit: |{review["component"]}| ≤ {review["limit_mm"]} mm</strong> · '
+        f'{html.escape(review["reason"])}</p>',
+        '<table><thead><tr><th>Run / target mesh</th><th>Loaded face / set</th>'
+        '<th>Force (X, Y, Z) N</th><th>Nodal max (mm)</th>'
+        '<th>Face upper bound (mm)</th><th>Face check (mm)</th></tr></thead><tbody>',
+    ]
+    warnings: dict[str, list[str]] = {}
+    for row in review["runs"]:
+        mesh = row.get("recorded_target_element_size_mm")
+        target = f"{mesh} mm" if mesh is not None else "unavailable"
+        run = f'{row["run_id"]}: {row["status"]}'
+        if row.get("geometry_revision") is not None:
+            target += f' · rev {row["geometry_revision"]}'
+        parts.append(f'<tr><td><strong>{run}</strong><br>{target}</td>'
+                     f'<td colspan="5">{html.escape(row["reason"])}</td></tr>')
+        for face in row["faces"]:
+            label = f'{", ".join(face["face_ids"])} / {face["nset"]}'
+            vector = ", ".join(map(str, face["force_n"]))
+            check = face["status"]
+            if check == "pass":
+                check += f' · bound margin {review["limit_mm"] - face["bernstein_upper_bound"]:.6g}'
+            elif check == "fail":
+                check += f' · nodal excess {face["sampled_max"] - review["limit_mm"]:.6g}'
+            parts.append(f'<tr><td>{row["run_id"]}</td><td>{html.escape(label)}</td>'
+                         f'<td>({html.escape(vector)})</td><td>{face["sampled_max"]}</td>'
+                         f'<td>{face["bernstein_upper_bound"]}</td><td>{check}</td></tr>')
+        for warning in row.get("warnings", []):
+            warnings.setdefault(warning, []).append(row["run_id"])
+    parts.append(f'</tbody></table><p>{html.escape(review["scope"])}</p>')
+    parts.append(_html_list(review["limitations"]))
+    if warnings:
+        parts.append("<h3>Solver warnings</h3>")
+        parts.append(_html_list([f"{', '.join(ids)}: {message}" for message, ids in warnings.items()]))
+    return "".join(parts) + "</section>"
+
+
 def _case_screen_html(screen: dict[str, Any]) -> str:
     def names(values: list[str] | None) -> str:
         return ", ".join(html.escape(name) for name in values or []) or "none recorded"
@@ -1307,6 +1375,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     </div>
     {thumbnail_html if thumbnail_uri or cad_review is None else ""}
   </header>
+  {_load_envelope_html(payload["load_envelope"]) if "load_envelope" in payload else ""}
   {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None)}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
 
@@ -1380,14 +1449,16 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
 
 @report_run_metrics()
 def generate_engineering_report(
-    settings: Settings, project_id: str, *, cad_review: dict[str, Any] | None = None
+    settings: Settings, project_id: str, *, cad_review: dict[str, Any] | None = None,
+    load_envelope: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Render existing evidence, optionally including a successful validate_targets result."""
+    """Render existing evidence, optionally reviewing archived loads or including validated CAD targets."""
     project = get_project(settings, project_id)
     package_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     if package_path is None or not package_path.exists():
         raise HTTPException(status_code=404, detail=".aieng package not found")
 
+    envelope = _load_envelope(package_path, load_envelope) if load_envelope is not None else None
     bom_markdown, bom_warnings = _bom_markdown(settings, project_id)
     review_packet = _review_packet(settings, project_id)
     credibility = _credibility(settings, project_id, package_path)
@@ -1432,6 +1503,8 @@ def generate_engineering_report(
         "provenance": _provenance(package_path, result_evidence if isinstance(result_evidence, dict) else {}),
         "review_packet": review_packet,
     }
+    if envelope is not None:
+        payload["load_envelope"] = envelope
     screen = read_case_summary(package_path)
     if screen is not None:
         payload["step_load_cases"] = screen
