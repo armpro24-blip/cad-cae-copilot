@@ -2596,6 +2596,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "current_run": {"type": "string", "description": "The 'after' run id (e.g. 'run_002')."},
             "load_case_id": {"type": "string", "description": "Compare only this load case."},
+            # Accepted for existing clients. Prefer the documented snake_case keys.
+            "packagePath": {"type": "string"},
+            "baselineRun": {"type": "string"},
+            "currentRun": {"type": "string"},
+            "loadCaseId": {"type": "string"},
             "load_envelope": {
                 "type": "object",
                 "description": (
@@ -2637,7 +2642,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "additionalProperties": False,
             },
         },
-        "additionalProperties": True,
+        "additionalProperties": False,
     },
     "cae.extract_field_regions": {
         "type": "object",
