@@ -832,6 +832,7 @@ def test_report_selected_loaded_faces(tmp_path: Path) -> None:
     assert not missing["faces"] and "Missing" in missing["reason"]
     assert any(f["sampled_max"] < .10759 < f["bernstein_upper_bound"] for f in uncertain["faces"])
     section = output["html"].split("Selected-run load envelope: fail")[1].split("</section>")[0]
+    assert review["case_coverage"]["status"] == "unchecked" and "coverage: unchecked" in section
     assert "|Uz| ≤ 0.10759 mm" in section and "run_002" not in section
     assert missing["reason"] in unescape(section)
     assert "Requested limit" in section and "excess" in section and "current project" in section
@@ -844,6 +845,47 @@ def test_report_selected_loaded_faces(tmp_path: Path) -> None:
             assert str(face["sampled_max"]) in section and str(face["bernstein_upper_bound"]) in section
 
 
+def test_report_required_load_cases(tmp_path: Path) -> None:
+    from app.runtime import invoke_tool
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings)
+    package.write_bytes((_WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/redistributed.aieng").read_bytes())
+    case = {"face_014": [0, 0, -70], "face_015": [0, 0, -20]}
+    reverse = {"face_014": [0, 0, 70], "face_015": [0, 0, 20]}
+
+    def report(cases, **options):
+        output = invoke_tool("report.generate", {
+            "project_id": project_id, "include_html": True,
+            "load_envelope": {"component": "Uz", "limit_mm": 1, "run_ids": ["run_001"],
+                              "load_cases_n": cases, **options},
+        })
+        return output["summary"]["load_envelope"], output["html"]
+
+    review, page = report([case], target_element_size_mm=3)
+    assert review["status"] == "pass" and review["case_coverage"]["status"] == "complete"
+    assert "Required recorded mesh target: 3 mm" in page
+    review, page = report([case, reverse, {"face_014": [0, 0, -70]},
+                           {**case, "face_015": [0, 0, -21]}, {**case, "face_015": [1, 0, -20]}])
+    assert review["status"] == "insufficient_evidence"
+    covered, *missing = review["case_coverage"]["cases"]
+    assert covered["matched_run_ids"] == ["run_001"]
+    assert all(c["status"] == "missing" and not c["matched_run_ids"] for c in missing)
+    assert missing[0]["forces_n"] == reverse
+    assert "coverage: incomplete" in page and "Matched runs: run_001" in page
+    assert "Case 2: missing" in page and "face_014: [0, 0, 70]" in page
+    wrong, _ = report([case], target_element_size_mm=4)
+    assert wrong["status"] == "insufficient_evidence"
+    assert not wrong["case_coverage"]["cases"][0]["matched_run_ids"]
+    overlap, _ = report([case, {**case, "face_015": [0, 0, -20.0000001]}])
+    assert overlap["status"] == "insufficient_evidence"
+    assert overlap["case_coverage"]["ambiguous_run_ids"] == ["run_001"]
+    failed, _ = report([case, reverse], limit_mm=.1)
+    assert failed["status"] == failed["case_coverage"]["cases"][0]["status"] == "fail"
+    assert failed["case_coverage"]["status"] == "incomplete"
+
+
 def test_report_rejects_invalid_load_envelopes(tmp_path: Path) -> None:
     from app.runtime import invoke_tool
 
@@ -852,11 +894,19 @@ def test_report_rejects_invalid_load_envelopes(tmp_path: Path) -> None:
     project_id, package = _make_project(settings)
     _write_report_package(package)
     base = {"component": "Uz", "limit_mm": .1, "run_ids": ["run_001"]}
+    case = {"face_001": [1, 0, 0]}
     for request in (
         None, {"component": "Uz", "limit_mm": .1},
         {**base, "run_ids": None}, {**base, "run_ids": []}, {**base, "component": "magnitude"},
         {**base, "limit_mm": True}, {**base, "limit_mm": float("inf")}, {**base, "limit_mm": 0},
         {**base, "redistribute_force_n": [0, 0, -90]}, {**base, "status": "pass"},
+        {**base, "target_element_size_mm": 3},
+        *({**base, "load_cases_n": [case], "target_element_size_mm": x}
+          for x in (0, True, float("nan"), float("inf"))),
+        *({**base, "load_cases_n": cases} for cases in (
+            [], [case, case], [{}], [{"bad id": [1, 0, 0]}], [{"face_001": [1, 2]}],
+            *([{"face_001": [0, x, 0]}] for x in (0, True, float("nan"), float("inf"))),
+        )),
     ):
         output = invoke_tool("report.generate", {"project_id": project_id, "load_envelope": request})
         assert output["status"] == "error" and "load_envelope" in output["message"], request
