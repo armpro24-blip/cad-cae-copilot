@@ -1540,7 +1540,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "project_id": {
                 "type": "string",
-                "description": "Optional / ignored — validation runs in isolation and never touches a project.",
+                "description": (
+                    "Optional. Supply for imported_step(sha256) in your fragment to load the "
+                    "original packaged STEP, not the current edited model. See cad.get_source for the digest."
+                ),
             },
         },
         "additionalProperties": False,
