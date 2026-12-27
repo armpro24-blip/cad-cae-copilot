@@ -397,11 +397,6 @@ def _local_cylinders(shape, point):
 def _check_radial_fit(shape_a, shape_b, target):
     from OCP.gp import gp_Pnt, gp_Vec
 
-    allowed = {"kind", "id", "part_a", "part_b", "fit_point_mm", "fit_point_frame",
-               "min_clearance_mm", "max_clearance_mm", "tolerance_mm"}
-    if target.keys() - allowed:
-        raise ValueError("unsupported local fit fields; use min_clearance_mm and optional "
-                         "max_clearance_mm and tolerance_mm")
 
     def finite(value):
         return type(value) in (int, float) and math.isfinite(value)
@@ -928,10 +923,14 @@ def _check_faces_flush(solid_a, solid_b, tol_dist):
     }
 
 
-def _run_one(target, solids_info, topo_solids):
+def _run_one(target, solids_info, topo_solids, fields):
     kind = target.get("kind")
     if kind == "through_bore":
         return _check_through_bore(solids_info, target)
+    required, optional = fields[kind]
+    extra = target.keys() - {"kind", "id", *required.split(), *optional.split()}
+    if extra:
+        raise ValueError(f"unsupported {kind} fields: {', '.join(sorted(extra))}")
     part_a = target.get("part_a")
     part_b = target.get("part_b")
     idx_a = _match_solid_index(part_a, solids_info, topo_solids) if part_a is not None else None
@@ -997,7 +996,7 @@ def _step_bounds(solids, topo_solids, parts):
 def main():
     step_path = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
-        targets, topo_solids, limit, cached, deadline, parts, motion = json.load(f)
+        targets, topo_solids, limit, cached, deadline, parts, motion, fields = json.load(f)
 
     try:
         ocp_solids = _load_solids(step_path)
@@ -1009,20 +1008,20 @@ def main():
 
     solids_info = [_solid_info(s) for s in ocp_solids]
     if limit is None:
-        results = _run_targets(targets, solids_info, topo_solids)
+        results = _run_targets(targets, solids_info, topo_solids, fields)
         report = {"results": results} if parts is not None or motion is not None else results
         if parts is not None:
             report["step_bounds"] = _step_bounds(ocp_solids, topo_solids, parts)
     else:
-        report = _run_targets([], solids_info, topo_solids, limit, cached, deadline)
+        report = _run_targets([], solids_info, topo_solids, fields, limit, cached, deadline)
         # Brief IDs may coincide with generated IDs. Keep evidence and budgets separate.
-        report["explicit_results"] = _run_targets(targets, solids_info, topo_solids)
+        report["explicit_results"] = _run_targets(targets, solids_info, topo_solids, fields)
     if motion is not None:
         report["travel_clearance"] = _travel_clearance(motion, solids_info, topo_solids, deadline)
     print(json.dumps(report))
 
 
-def _run_targets(targets, solids_info, topo_solids, limit=None, cached=None, deadline=None):
+def _run_targets(targets, solids_info, topo_solids, fields, limit=None, cached=None, deadline=None):
     if limit is not None:
         if len(solids_info) != len(topo_solids):
             raise SystemExit("STEP solid count differs from topology leaf count")
@@ -1049,7 +1048,7 @@ def _run_targets(targets, solids_info, topo_solids, limit=None, cached=None, dea
             if tid in results:
                 raise ValueError(f"duplicate B-Rep target id: {tid}")
             if limit is None:
-                result = _run_one(target, solids_info, topo_solids)
+                result = _run_one(target, solids_info, topo_solids, fields)
             else:
                 i, j = target["part_a"], target["part_b"]
                 a, b = fingerprint(i), fingerprint(j)
@@ -1162,6 +1161,7 @@ def run_brep_checks(
         return {"results": {}}
 
     timeout = max(1, min(int(timeout), 600))
+    from .cad_acceptance import _FIELDS
     from .cad_generation import _resource_limits_from_env  # lazy: avoid circular import
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -1181,7 +1181,7 @@ def run_brep_checks(
         parts = None
         if measure_bounds:
             parts = sorted({str(t["part"]) for t in targets if isinstance(t, dict) and t.get("part")})
-        payload = [brep_targets, leaves, assembly_pair_limit, cached, deadline, parts, motion_criteria]
+        payload = [brep_targets, leaves, assembly_pair_limit, cached, deadline, parts, motion_criteria, _FIELDS]
         request.write_text(json.dumps(payload), encoding="utf-8")
         cmd = [sys.executable, str(runner_path), str(step_path), str(request)]
         try:
