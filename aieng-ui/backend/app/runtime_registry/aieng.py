@@ -341,6 +341,17 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
 
         if MEMBER in summary.get("members", []):
             summary["cad_acceptance"] = inspect_acceptance(require_project_package(active_settings, pid))
+        from ..cae_load_cases import PACKAGE_MEMBER
+
+        if PACKAGE_MEMBER in summary.get("members", []):
+            from ..agent_context import packaged_load_requirements
+
+            try:
+                with ZipFile(require_project_package(active_settings, pid)) as archive:
+                    cases = packaged_load_requirements(archive)
+                summary = {"load_case_requirements": cases, **summary}
+            except (BadZipFile, OSError, RuntimeError, ValueError, TypeError, KeyError):
+                summary.setdefault("warnings", []).append("Cannot verify packaged load requirements.")
         results = summary.get("manifest")
         for key in ("resources", "results"):
             results = results.get(key) if isinstance(results, dict) else None

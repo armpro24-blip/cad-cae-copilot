@@ -63,11 +63,13 @@ def compare_package_targets(
     settings: Settings, project_id: str, *, diagnostics: list[dict[str, Any]] | None = None,
     targets_response: dict[str, Any] | None = None,
     metrics_response: dict[str, Any] | None = None,
+    fresh_result_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare targets read-only, optionally reusing responses loaded by this caller.
 
     None means load the response; supplied empty/missing/error responses are
     reused as-is. Inputs must belong to this project and the current operation.
+    Never supply a stored result summary.
     """
     try:
         package_path = _resolve_package(settings, project_id)
@@ -86,9 +88,19 @@ def compare_package_targets(
     if comparator is None:
         raise HTTPException(status_code=503, detail="aieng target comparator unavailable")
 
+    # Both core paths verify authored cases and build the same comparisons,
+    # except the summary can substitute legacy REST metrics. Empty comparisons
+    # also need the standalone path for missing-target diagnostics.
+    result = fresh_result_summary or {}
+    comparisons = result.get("design_target_comparisons")
     warnings: list[str] = []
     try:
-        comparisons = comparator(package_path)
+        if not (
+            isinstance(comparisons, dict) and comparisons.get("items")
+            and result.get("source", {}).get("package_path") == str(package_path)
+            and result.get("computed_values", {}).get("computed_by") != "legacy_rest_simulation_runner"
+        ):
+            comparisons = comparator(package_path)
     except FileNotFoundError as exc:
         return _response(
             project_id=project_id,
