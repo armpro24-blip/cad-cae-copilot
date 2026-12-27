@@ -965,15 +965,63 @@ def read_case_summary(package_path: Path) -> dict[str, Any] | None:
     }
 
 
+def _case_coverage(runs: list[dict], cases: list[dict], target: float | None) -> dict:
+    if not cases:
+        return {"status": "unchecked", "cases": []}
+
+    matches = [[] for _ in cases]
+    ambiguous = []
+    for run in runs:
+        if run.get("geometry_revision") is None or (
+            target is not None and run.get("recorded_target_element_size_mm") != target
+        ):
+            continue
+        faces = run["faces"]
+        actual = {f["face_ids"][0]: f["force_n"] for f in faces if len(f["face_ids"]) == 1}
+        if len(actual) != len(faces):
+            ambiguous.append(run["run_id"])
+            continue
+        # Match the deck rounding tolerance in force_balance. A zero must stay zero.
+        candidates = [
+            i for i, case in enumerate(cases)
+            if actual.keys() == case.keys() and all(
+                math.isclose(x, y, rel_tol=1e-7)
+                for face, expected in case.items()
+                for x, y in zip(actual[face], expected, strict=True)
+            )
+        ]
+        if len(candidates) == 1:
+            matches[candidates[0]].append(run)
+        elif candidates:
+            ambiguous.append(run["run_id"])
+
+    rows = []
+    for case, matched in zip(cases, matches):
+        statuses = {run["status"] for run in matched}
+        status = ("missing" if not matched else "fail" if "fail" in statuses
+                  else "pass" if statuses == {"pass"} else "insufficient_evidence")
+        rows.append(dict(forces_n=case, matched_run_ids=[r["run_id"] for r in matched], status=status))
+    complete = not ambiguous and all(r["status"] in ("pass", "fail") for r in rows)
+    return dict(status="complete" if complete else "incomplete", cases=rows,
+                target_element_size_mm=target, ambiguous_run_ids=ambiguous)
+
+
 def _load_envelope(package_path: Path, request: dict[str, Any]) -> dict[str, Any]:
     from aieng.simulation.load_envelope import review_load_envelope
+    from jsonschema import Draft202012Validator
+    from .runtime_tool_schemas import TOOL_SCHEMAS
 
-    if (not isinstance(request, dict) or request.keys() != {"run_ids", "component", "limit_mm"}
-            or request["run_ids"] is None):
-        raise HTTPException(422, "load_envelope requires only explicit run_ids, component and limit_mm.")
+    schema = TOOL_SCHEMAS["report.generate"]["properties"]["load_envelope"]
     try:
-        review = review_load_envelope(package_path, **request)
-    except ValueError as exc:
+        if not Draft202012Validator(schema).is_valid(request):
+            raise ValueError("Check run_ids, component, limit_mm and optional cases and mesh target.")
+        cases = request.get("load_cases_n", [])
+        target = request.get("target_element_size_mm")
+        if not (math.isfinite(request["limit_mm"]) and (target is None or math.isfinite(target))
+                and all(math.isfinite(x) for case in cases for v in case.values() for x in v)):
+            raise ValueError("Expected finite numbers.")
+        review = review_load_envelope(package_path, **{k: request[k] for k in schema["required"]})
+    except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(422, f"Invalid load_envelope: {exc}") from exc
 
     # Keep the default tool response small: omit model, equilibrium and linkage internals.
@@ -987,22 +1035,38 @@ def _load_envelope(package_path: Path, request: dict[str, Any]) -> dict[str, Any
             for face in row["faces"]
         ]
         runs.append(run)
+    coverage = _case_coverage(runs, cases, target)
+    if coverage["status"] == "incomplete" and review["status"] == "pass":
+        review.update(status="insufficient_evidence", reason="Incomplete requested load case coverage.")
     return {
         **{key: review[key] for key in ("status", "reason", "component", "limit_mm", "limitations")},
         "scope": review["scope"] + ". The setup below describes the current project. Use the forces in this table for each archived run. Global peaks are separate.",
-        "runs": runs,
+        "runs": runs, "case_coverage": coverage,
     }
 
 
 def _load_envelope_html(review: dict[str, Any]) -> str:
+    coverage = review["case_coverage"]
     parts = [
         f'<section class="section"><h2>Selected-run load envelope: {review["status"]}</h2>',
         f'<p><strong>Requested limit: |{review["component"]}| ≤ {review["limit_mm"]} mm</strong> · '
         f'{html.escape(review["reason"])}</p>',
+        f'<h3>Load case coverage: {coverage["status"]}</h3>',
+    ]
+    if coverage.get("target_element_size_mm") is not None:
+        parts.append(f'<p>Required recorded mesh target: {coverage["target_element_size_mm"]} mm</p>')
+    if coverage.get("ambiguous_run_ids"):
+        parts.append(f'<p>Ambiguous runs: {", ".join(coverage["ambiguous_run_ids"])}</p>')
+    for i, case in enumerate(coverage["cases"], 1):
+        forces = "; ".join(f"{face}: {vector}" for face, vector in case["forces_n"].items())
+        ids = ", ".join(case["matched_run_ids"]) or "none"
+        parts.append(f'<p>Case {i}: {case["status"]} · Global (X, Y, Z) N: {html.escape(forces)} '
+                     f'· Matched runs: {ids}</p>')
+    parts.append(
         '<table><thead><tr><th>Run / target mesh</th><th>Loaded face / set</th>'
         '<th>Force (X, Y, Z) N</th><th>Nodal max (mm)</th>'
         '<th>Face upper bound (mm)</th><th>Face check (mm)</th></tr></thead><tbody>',
-    ]
+    )
     warnings: dict[str, list[str]] = {}
     for row in review["runs"]:
         mesh = row.get("recorded_target_element_size_mm")

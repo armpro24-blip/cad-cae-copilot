@@ -1053,7 +1053,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "load_envelope": {
                 "type": "object",
-                "description": "Check absolute loaded-face displacement on selected archived runs only.",
+                "description": "Check selected archived runs. For coverage, include ALL requested load_cases_n, even missing cases. target_element_size_mm requires load_cases_n.",
+                "dependentRequired": {"target_element_size_mm": ["load_cases_n"]},
                 "required": ["run_ids", "component", "limit_mm"],
                 "additionalProperties": False,
                 "properties": {
@@ -3070,6 +3071,9 @@ _static_fields = {
     },
     "require_force_and_moment_balance": {"type": "boolean", "const": True},
 }
+TOOL_SCHEMAS["report.generate"]["properties"]["load_envelope"]["properties"].update(
+    load_cases_n=_static_fields["load_cases_n"], target_element_size_mm=_positive,
+)
 _xyz = {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
 _body_ids = {
     "type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "minLength": 1},
