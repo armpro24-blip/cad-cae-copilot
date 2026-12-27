@@ -13,6 +13,8 @@ from app.brep_geometry_checks import run_brep_checks
 
 
 BORE = {"kind": "through_bore", "start_mm": [0, 4, 5], "end_mm": [10, 4, 5], "diameter_mm": 4}
+BLOCK = dict(type="solid", id="Block", name="Housing", bounding_box=[0, 0, 0, 10, 10, 10])
+PIN = dict(type="solid", id="Pin", bounding_box=[0, 3, 4, 10, 5, 6])
 
 
 def cylinder(length=12, radius=2, x=-1):
@@ -25,15 +27,50 @@ def drilled(length=12, width=10):
     return BRepAlgoAPI_Cut(box, cylinder(length)).Shape()
 
 
-def check(tmp_path, shapes, targets):
+def check(tmp_path, shapes, targets, entities=()):
     path = tmp_path / "part.step"
     writer = STEPControl_Writer()
     for shape in shapes:
         assert writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
     assert writer.Write(str(path)) == IFSelect_RetDone
-    result = run_brep_checks(path, targets)
+    topology = {"entities": list(entities)}
+    result = run_brep_checks(path, targets, topology)
     assert "error" not in result, result
-    return validate_geometry_targets({}, {}, targets, brep_results=result["results"])["targets"]
+    return validate_geometry_targets(topology, {}, targets, brep_results=result["results"])["targets"]
+
+
+def test_select_only_the_drilled_block(tmp_path):
+    shapes = [drilled(), cylinder(10, radius=1, x=0)]
+    invalid = ["block", "Housing", "Hou", "0", 0, "", None, "Assembly"]
+    targets = [dict(BORE, part=part) for part in ["Block", "Pin", *invalid]]
+    entities = [PIN, BLOCK, dict(BLOCK, id="Assembly", assembly=True)]
+    block, pin, *unknown = check(tmp_path, shapes, targets, entities)
+    assert block["status"] == "pass" and block["expected"]["part"] == "Block"
+    assert pin["status"] == "fail" and pin["expected"]["part"] == "Pin"
+    assert all(r["status"] == "unknown" for r in unknown), unknown
+
+
+def test_selected_blind_recess(tmp_path):
+    shapes = [drilled(length=7), cylinder(5, radius=1, x=0)]
+    target = dict(BORE, part="Block", end_mm=[6, 4, 5])
+    pin = dict(PIN, bounding_box=[0, 3, 4, 5, 5, 6])
+    result, = check(tmp_path, shapes, [target], [BLOCK, pin])
+    assert result["status"] == "fail", result
+
+
+@pytest.mark.parametrize("entities", [
+    [], [dict(BLOCK, bounding_box=PIN["bounding_box"])],
+    [BLOCK, dict(PIN, id="Block")], [BLOCK, dict(BLOCK, id="Other")],
+])
+def test_missing_stale_or_ambiguous_leaf(tmp_path, entities):
+    result, = check(tmp_path, [drilled()], [dict(BORE, part="Block")], entities)
+    assert result["status"] == "unknown", result
+
+
+def test_ambiguous_step_bounds(tmp_path):
+    shapes = [drilled(), drilled(length=7)]
+    result, = check(tmp_path, shapes, [dict(BORE, part="Block")], [BLOCK])
+    assert result["status"] == "unknown", result
 
 
 def test_full_bore_and_nominal_limits(tmp_path):
@@ -77,3 +114,13 @@ def test_missing_or_mismatched_evidence():
     for measured in (None, {}, dict(BORE, diameter_mm=5)):
         evidence = {"target_000": {"status": "pass", "measured": measured}}
         assert validate_geometry_targets({}, {}, [BORE], brep_results=evidence)["verdict"] == "unknown"
+
+
+def test_scoped_bore_requires_matching_evidence():
+    target = dict(BORE, part="Block")
+    measurement = {k: v for k, v in BORE.items() if k != "kind"}
+    for spec in (measurement, dict(measurement, part="Pin")):
+        evidence = {"target_000": dict(status="pass", measured=spec, expected=spec)}
+        result, = validate_geometry_targets({"entities": [BLOCK, PIN]}, {}, [target],
+                                            brep_results=evidence)["targets"]
+        assert result["status"] == "unknown" and result["expected"]["part"] == "Block"

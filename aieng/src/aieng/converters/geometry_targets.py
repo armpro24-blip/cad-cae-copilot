@@ -320,7 +320,13 @@ def _validate_brep_target(
 
     if kind == "through_bore":
         expected = _expected_for_brep_kind(t, kind)
-        if status == "pass" and not _valid_bore_measurement(measured, t):
+        evidence = br.get("expected")
+        if "part" in t:
+            scope_matches = (isinstance(t["part"], str) and t["part"].strip()
+                             and isinstance(evidence, dict) and evidence.get("part") == t["part"])
+        else:
+            scope_matches = not isinstance(evidence, dict) or "part" not in evidence
+        if not scope_matches or (status == "pass" and not _valid_bore_measurement(measured, t)):
             return _result(t, idx, "unknown", "Invalid or mismatched through bore evidence", expected=expected)
 
     if kind == "radial_fit_within" and status != "unknown" and not _valid_fit_measurement(measured, t):
@@ -349,7 +355,7 @@ def _validate_brep_target(
 def _valid_bore_measurement(measured: Any, target: dict[str, Any]) -> bool:
     if "id" in target and (not isinstance(target["id"], str) or not target["id"].strip()):
         return False
-    if target.keys() - {"kind", "id", "start_mm", "end_mm", "diameter_mm"} or not isinstance(measured, dict):
+    if target.keys() - {"kind", "id", "part", "start_mm", "end_mm", "diameter_mm"} or not isinstance(measured, dict):
         return False
     try:
         for spec in (target, measured):
@@ -393,7 +399,10 @@ def _valid_fit_measurement(measured: Any, target: dict[str, Any]) -> bool:
 
 def _expected_for_brep_kind(t: dict[str, Any], kind: str) -> Any:
     if kind == "through_bore":
-        return {key: t.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
+        expected = {key: t.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
+        if "part" in t:
+            expected["part"] = t["part"]
+        return expected
     if kind == "radial_fit_within":
         return {
             "part_a": t.get("part_a"),

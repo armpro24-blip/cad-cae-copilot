@@ -331,13 +331,15 @@ def _full_cylinder_band(face, axis, other_ends):
     )
 
 
-def _check_through_bore(solids_info, target):
+def _check_through_bore(solids_info, topo_solids, target):
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Vec
 
     expected = {key: target.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
     start, end, diameter = expected.values()
+    if "part" in target:
+        expected["part"] = target["part"]
     if target.keys() - {"kind", "id"} - expected.keys():
         raise ValueError("unsupported through_bore fields")
     if not isinstance(target["id"], str) or not target["id"].strip():
@@ -346,9 +348,20 @@ def _check_through_bore(solids_info, target):
             or not all(type(v) in (int, float) and math.isfinite(v) for v in (*start, *end, diameter))
             or diameter <= 0):
         raise ValueError("through_bore requires distinct finite XYZ triples and positive diameter_mm")
-    if len(solids_info) != 1:
+    index = 0
+    if "part" in target:
+        part = target["part"]
+        if not isinstance(part, str) or not part.strip():
+            raise ValueError("through_bore part must be a nonempty solid ID")
+        leaves = [s for s in topo_solids if s.get("id") == part]
+        if len(leaves) != 1:
+            raise ValueError("through_bore part must identify exactly one leaf solid")
+        index = _match_box_index(leaves[0].get("bounding_box"), solids_info, topo_solids)
+        if index is None:
+            raise ValueError("through_bore part has no unique STEP match")
+    elif len(solids_info) != 1:
         raise ValueError("through_bore requires exactly one solid")
-    solid, box = solids_info[0]["shape"], solids_info[0]["bbox"]
+    solid, box = solids_info[index]["shape"], solids_info[index]["bbox"]
     if not box or not BRepCheck_Analyzer(solid).IsValid():
         raise ValueError("through_bore requires a valid bounded solid")
 
@@ -930,7 +943,7 @@ def _check_faces_flush(solid_a, solid_b, tol_dist):
 def _run_one(target, solids_info, topo_solids, fields):
     kind = target.get("kind")
     if kind == "through_bore":
-        return _check_through_bore(solids_info, target)
+        return _check_through_bore(solids_info, topo_solids, target)
     required, optional = fields[kind]
     extra = target.keys() - {"kind", "id", *required.split(), *optional.split()}
     if extra:
@@ -1083,6 +1096,8 @@ def _run_targets(targets, solids_info, topo_solids, fields, limit=None, cached=N
         except Exception as exc:
             results[tid] = {"status": "unknown", "detail": f"B-Rep check error: {exc}",
                             "measured": None, "expected": None}
+            if target.get("kind") == "through_bore" and "part" in target:
+                results[tid]["expected"] = {k: target.get(k) for k in ("start_mm", "end_mm", "diameter_mm", "part")}
         if target.get("kind") == "faces_flush_within":
             selectors = {k: target.get(k) for k in ("face_a", "face_b")}
             if any(isinstance(s, str) and "@" in s for s in selectors.values()):
