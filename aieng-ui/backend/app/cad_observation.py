@@ -28,6 +28,7 @@ Honesty rules (enforced by ``observe_cad_state``):
 
 from __future__ import annotations
 
+import re
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -183,7 +184,7 @@ def _summarize_last_edit_diff(payload: Any, reader: _pi.PackageReadCache | None 
             return None
         source = _label(payload.get("from_revision_id"))
         raw = payload.get("facts")
-        if (source and source.isascii() and source.isdecimal() and isinstance(raw, list)
+        if (source == str(int(model["revision_id"]) - 1) and isinstance(raw, list)
                 and payload.get("certainty") == "partial"):
             facts = [fact for item in raw[:8] if (fact := _recorded_fact(item))]
             if facts:
@@ -192,6 +193,13 @@ def _summarize_last_edit_diff(payload: Any, reader: _pi.PackageReadCache | None 
                     "certainty": "partial", "facts": facts, "facts_omitted": len(raw) - len(facts),
                     "provenance": "Recorded in package; not independently verified.",
                 }
+                previous = payload.get("from_geometry_id")
+                if isinstance(previous, str) and re.fullmatch(r"[0-9a-f]{64}", previous):
+                    recorded["from_geometry_id"] = previous
+                    recorded["provenance"] += (
+                        " Compare a candidate's geometry_id and revision_id to both recorded from_ fields."
+                        " A match proves neither history nor STEP equality."
+                    )
     reg = payload.get("regression_diff") if isinstance(payload.get("regression_diff"), dict) else None
     crit = payload.get("critique_diff") if isinstance(payload.get("critique_diff"), dict) else None
     if reg is None and crit is None and not recorded:
