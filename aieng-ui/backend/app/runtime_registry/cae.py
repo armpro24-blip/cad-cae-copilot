@@ -2240,6 +2240,28 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             current_run=str(inp.get("currentRun") or inp.get("current_run") or "") or None,
             load_case_id=str(inp.get("loadCaseId") or inp.get("load_case_id") or "") or None,
         )
+        if result.get("status") == "ok" and all(
+            result[side]["analysis_type"] == "static" for side in ("baseline", "current")
+        ):
+            from zipfile import BadZipFile, ZipFile
+
+            from ..agent_context import packaged_load_requirements
+
+            try:
+                with ZipFile(package_path) as archive:
+                    cases = packaged_load_requirements(archive)
+            except (BadZipFile, OSError, RuntimeError, ValueError, TypeError, KeyError, OverflowError):
+                result["warnings"].append("Cannot verify packaged load requirements.")
+            else:
+                if cases:
+                    result["load_case_requirements"] = cases
+                    scope = (
+                        "Comparing archived runs, even with matching geometry, does not prove "
+                        "that either run meets these package requirements."
+                    )
+                    if project_only:
+                        scope += " See target_comparison in aieng.agent_context for current project evidence."
+                    result["load_case_scope"] = scope
         if (project_id and set(inp) == {"project_id"} and result.get("code") == "not_enough_runs"
                 and result.get("runs") == []):
             from ..cae_recipe import compare_recipe_history

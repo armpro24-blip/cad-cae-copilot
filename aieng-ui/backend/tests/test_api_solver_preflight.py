@@ -1865,9 +1865,33 @@ def test_compare_runs_matches_only_indexed_project_snapshot(tmp_path: Path) -> N
         index.write_bytes(content)
         assert compare()["baseline"]["geometry_link"]["status"] == "unverified"
     index.write_text(json.dumps({"snapshot_id": "snap_0001"}), encoding="utf-8")
+    other = package.with_name("other.aieng")
+    other.write_bytes(package.read_bytes())
+    case = {
+        "name": "service", "material": "Al6061-T6", "fix": "bottom",
+        "load": {"at": "top", "force_n": 500, "direction": "-Z"},
+        "acceptance": {"max_displacement_mm": 0.5},
+    }
+    cases = [case, {**case, "name": "overload", "acceptance": {"min_safety_factor": 2}}]
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("task/cae_load_cases.json", json.dumps({
+            "format_version": "0.1", "load_cases": [{**c, "passed": True} for c in cases],
+        }))
     for key in ("packagePath", "package_path"):
-        assert compare(**{key: str(package)})["baseline"]["geometry_link"]["status"] == "unverified"
+        explicit = compare(**{key: str(package)})
+        assert explicit["baseline"]["geometry_link"]["status"] == "unverified"
+        assert explicit["load_case_requirements"] == cases
+        assert "aieng.agent_context" not in explicit["load_case_scope"]
+    assert "load_case_requirements" not in compare(package_path=str(other))
+    with zipfile.ZipFile(other, "a") as archive:
+        archive.writestr("task/cae_load_cases.json", "invalid")
+    invalid = compare(package_path=str(other))
+    assert invalid["status"] == "ok" and "load_case_requirements" not in invalid
+    assert "Cannot verify packaged load requirements." in invalid["warnings"]
     result = compare()
+    assert result["load_case_requirements"] == cases
+    assert "either run" in result["load_case_scope"]
+    assert "target_comparison" in result["load_case_scope"]
     before = result["baseline"]
     assert before["geometry_relation"] == "older"
     link = before["geometry_link"]
