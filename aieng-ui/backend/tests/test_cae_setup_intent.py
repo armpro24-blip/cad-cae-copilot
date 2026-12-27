@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from app.cae_setup_intent import describe_face, normalize_direction, resolve_face_intent
 
 
@@ -58,8 +60,9 @@ def test_part_scope_disambiguates_top() -> None:
     assert resolve_face_intent(_BRACKET, "base_plate top")["face_ids"] == ["face_002"]
 
 
-def test_bolt_holes_return_the_whole_pattern() -> None:
-    hit = resolve_face_intent(_BRACKET, "bolt holes")
+@pytest.mark.parametrize("phrase", ["bolt holes", "all bolt holes"])
+def test_bolt_holes_return_the_whole_pattern(phrase) -> None:
+    hit = resolve_face_intent(_BRACKET, phrase)
     assert hit["status"] == "ok"
     assert sorted(hit["face_ids"]) == ["face_010", "face_011"]
     assert "r=2.50" in hit["reason"]
@@ -274,3 +277,69 @@ def test_faces_with_no_recorded_position_are_refused_not_ranked_by_area() -> Non
     hit = resolve_face_intent(no_position, "top")
     assert hit["status"] == "ambiguous" and hit["face_ids"] == []
     assert "does not record where they sit" in hit["reason"]
+
+
+@pytest.mark.parametrize("phrase,normal", [
+    ("all outermost left faces", (-1, 0, 0)),
+    ("both outermost left faces", (-1, 0, 0)),
+    ("最左侧所有平面", (-1, 0, 0)),
+    ("所有最右侧平面", (1, 0, 0)),
+    ("both frontmost planar faces", (0, -1, 0)),
+    ("最后侧全部平面", (0, 1, 0)),
+    ("all outermost -Z faces", (0, 0, -1)),
+    ("最上面的两个平面", (0, 0, 1)),
+])
+def test_outer_group_uses_level_not_area(phrase, normal):
+    tip = [10 * c for c in normal]
+    topology = {"entities": [
+        _face("recess", normal=normal, center=[0, 0, 0], area=500),
+        _face("small", normal=normal, center=tip, area=10),
+        _face("large", normal=normal, bounding_box=tip + tip),
+        _face("slope", normal=[1, 1, 1], center=tip),
+        _face("round", surface="cylinder"),
+    ]}
+    hit = resolve_face_intent(topology, phrase)
+    assert hit["status"] == "ok" and hit["confidence"] == "high"
+    assert sorted(hit["face_ids"]) == ["large", "small"]
+
+
+def test_outer_group_scopes_before_reading_direction_and_preserves_singular():
+    topology = {"entities": [
+        {"type": "solid", "id": "body_001", "name": "right_pad"},
+        _bbox_face("big", (0, 0, 1), 100, 4),
+        _bbox_face("small", (0, 0, 1), 10, 4),
+        _face("other", body="body_002", normal=[0, 0, 1], center=[0, 0, 9]),
+    ]}
+    hit = resolve_face_intent(topology, "both outermost top faces on right_pad")
+    assert sorted(hit["face_ids"]) == ["big", "small"]
+    assert resolve_face_intent({"entities": topology["entities"][1:3]}, "topmost")["face_ids"] == ["big"]
+
+
+@pytest.mark.parametrize("phrase", [
+    "both outermost top faces", "all top faces", "all largest faces",
+    "all outermost top largest flat faces", "all outermost top and bottom faces",
+    "最上最下所有平面", "all outermost top curved faces",
+    "all outermost top faces @face:face_003",
+])
+def test_unsupported_or_conflicting_groups_do_not_pick_one_face(phrase):
+    hit = resolve_face_intent(_FUSED_BRACKET, phrase)
+    assert hit["status"] != "ok" and not hit["face_ids"]
+
+
+@pytest.mark.parametrize("candidate", [
+    _face("unknown", center=[0, 0, 5]),
+    _face("unknown", normal=(0, 0, 1)),
+    _face("unknown", normal=(0, 0, 1), center=[0, 0, math.nan]),
+    _face("unknown", normal=(0, 0, 1), center={}),
+])
+def test_group_requires_evidence_to_exclude_other_planes(candidate):
+    topology = {"entities": [*_PYLON["entities"], candidate]}
+    assert not resolve_face_intent(topology, "all topmost faces")["face_ids"]
+
+
+def test_group_never_falls_back_to_inclined_or_truncates_to_two():
+    slope = {"entities": [_bbox_face("slope", (0.6, 0, 0.8), 100, 4)]}
+    assert not resolve_face_intent(slope, "all topmost faces")["face_ids"]
+    pads = {"entities": [_bbox_face(str(i), (0, 0, 1), i, 4) for i in (1, 2, 9)]}
+    assert not resolve_face_intent(pads, "both topmost faces")["face_ids"]
+    assert sorted(resolve_face_intent(pads, "all topmost faces")["face_ids"]) == ["1", "2", "9"]

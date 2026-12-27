@@ -2118,7 +2118,9 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         """
         selector = item.get("target_selector")
         try:
-            from .cae_setup_intent import match_face_signature, resolve_face_intent
+            from .cae_setup_intent import (
+                is_outer_group_selector, match_face_signature, resolve_face_intent,
+            )
         except Exception:  # noqa: BLE001 - never break deck generation on an import
             return None, "selector"
         try:
@@ -2132,6 +2134,9 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         if _phrases_disagree(item):
             return None, "selector"
         if hit.get("status") != "ok":
+            if is_outer_group_selector(selector):
+                # One matching signature cannot prove group membership.
+                return None, "selector"
             # No phrase, or one that names the face only by its retired id (an
             # explicit `@face:` pointer): fall back to the face's character as
             # recorded at authoring time. Measured 2026-11-05: an agent bound the
@@ -2187,6 +2192,12 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         # recovered face could hand a retired entry a face another entry still
         # holds — two restraints on one hole, none on the other.
         held = {f for sibling in siblings for f in _held_faces(sibling)}
+        from .cae_setup_intent import is_outer_group_selector
+
+        if is_outer_group_selector(selector) and not held.issubset(recovered):
+            # A surviving sibling is no longer in the group. Filling only
+            # the retired slots would leave a different face unbound.
+            return None
         free = [f for f in sorted(recovered) if f not in held]
         retired = sorted(
             (s for s in siblings if not _held_faces(s)), key=lambda s: str(s.get("id") or "")
@@ -3913,7 +3924,9 @@ def _solve_package_static_normalized(
     rebind_report: dict[str, Any] | None = None
     topo_val = validate_cae_topology_references(package_path)
     if not topo_val.get("valid", True):
-        if rebind_faces and baseline_package_path is not None:
+        # A geometric match cannot certify that a selector still means the same group.
+        if (rebind_faces and baseline_package_path is not None
+                and not topo_val.get("outer_group_mismatch")):
             baseline_pkg = Path(baseline_package_path)
             old_topo_raw = _read_member(baseline_pkg, "geometry/topology_map.json")
             old_cae_raw = _read_member(baseline_pkg, "simulation/cae_mapping.json")
