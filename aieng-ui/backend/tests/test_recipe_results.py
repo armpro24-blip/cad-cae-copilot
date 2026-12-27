@@ -7,13 +7,41 @@ from zipfile import ZipFile
 
 import pytest
 
-from app import recipe_deck, runtime, simulation_runner
+from app import cae_recipe, recipe_deck, runtime, simulation_runner
 from app.app_factory import create_app
 from app.config import Settings
 from app.project_io import default_project, project_dir, save_project
 
 ROOT = Path(__file__).resolve().parents[3]
 PLATES = ROOT / "scripts/bench/agent_ab/step_handover/window_plate"
+
+
+def test_portable_fields_reject_generated_nset_before_parsing(tmp_path, monkeypatch):
+    run = "a" * 32
+    files = dict.fromkeys(cae_recipe._RESULT_LIMITS, b"x")
+    files["aieng_run.inp"] = b" *n Set, nset=X, gEn erate=yes\n1,2\n"
+    step = "b" * 64
+    manifest = cae_recipe._manifest(files, step)
+    folder = tmp_path / f"recipe-results-{run}"
+    folder.mkdir()
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    sample = dict(deck_sha256=manifest["files"]["aieng_run.inp"]["sha256"])
+    logged = dict(run_id=run, retained_results=manifest, loads={"load_001": sample})
+    record = dict(draft={}, bindings={}, step_sha256=step, evidence=logged)
+    parser = Mock(side_effect=ValueError("not a complete deck"))
+    monkeypatch.setattr(recipe_deck, "retained_resultant", parser)
+    assert cae_recipe._field_check(tmp_path, record, verified_files={})["status"] == "mismatch"
+    parser.assert_not_called()
+
+    intent = cae_recipe._Handoff.model_construct(step_sha256=step)
+    data = {cae_recipe._FIELDS + name: content for name, content in files.items()}
+    data[cae_recipe._EVIDENCE] = json.dumps(cae_recipe._evidence_manifest(run, intent, {}, files)).encode()
+    with pytest.raises(ValueError, match="Invalid or inconsistent"):
+        cae_recipe._import_fields(data, intent, record)
+    parser.assert_not_called()
+    cae_recipe._field_check(tmp_path, record)
+    parser.assert_called_once()  # Local inspection still uses its existing parser.
 
 
 @pytest.mark.parametrize("synthetic", [False, True])
@@ -99,6 +127,78 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
             assert check.keys() == {"status", "message"} and "withheld" in check["message"]
         return previous
 
+    def export(token, **options):
+        return runtime.invoke_tool("cae.export_recipe", dict(project_id=pid, token=token, **options))
+
+    def members(response):
+        assert response["status"] == "exported" and response["solver_calls"] == 0, response
+        with ZipFile(response["path"]) as archive:
+            return {name: archive.read(name) for name in archive.namelist() if not name.endswith("/")}
+
+    def check_handoff(token, previous, trial_id):
+        run_id = previous["run_id"]
+        # The saved trial belongs to A, not the current STEP B.
+        for wrong in (trial_id, "0" * 32):
+            assert export(token, evidence_run_id=wrong)["status"] == "blocked"
+        assert export("stale", evidence_run_id=run_id)["status"] == "blocked"
+        plain = export(token)
+        intent = members(plain)
+        assert "evidence_run_id" not in plain
+        response = export(token, evidence_run_id=run_id)
+        files = members(response)
+        assert response["evidence_run_id"] == run_id
+        extra = files.keys() - intent.keys()
+        fields = {}
+        for suffix in (".inp", ".frd", ".dat"):
+            name, = (n for n in extra if n.endswith(suffix))
+            fields[suffix] = name
+            assert files[name] == (folder / ("aieng_run" + suffix)).read_bytes()
+        contents = "".join(files).encode() + b"".join(files.values())
+        for private in (pid, token, trial_id, "private-", str(base)):
+            assert private.encode() not in contents
+
+        fresh = save_project(settings, dict(default_project("fresh"), aieng_file="part.aieng"))["id"]
+        target = project_dir(settings, fresh) / "part.aieng"
+
+        def inspect():
+            view = runtime.invoke_tool("cae.preview_recipe", dict(project_id=fresh, imported=True, solver_budget=0))
+            assert "token" not in json.dumps(view) and "passed" not in view
+            assert not {"previous_trial", "previous_replay"}.intersection(view)
+            assert not (target.parent / "recipe_runs.jsonl").exists()
+            return view
+
+        target.write_bytes(Path(plain["path"]).read_bytes())
+        simple = inspect()
+        assert simple["status"] == "inspection_only" and "imported_evidence" not in simple
+        target.write_bytes(Path(response["path"]).read_bytes())
+        view = inspect()
+        assert view["status"] == "inspection_only" and view["solver_calls"] == 0, view
+        assert view["checks"] == simple["checks"]
+        imported = view["imported_evidence"]
+        assert imported["run_id"] == run_id and imported["status"] == "historical_unverified"
+        assert imported["field_check"]["status"] == "matched"
+        assert imported["checks"] == previous["checks"]
+        assert imported["equilibrium"] == previous["equilibrium"]
+        peak = next(c for c in imported["checks"] if c.get("target") == "load_001")
+        assert peak["actual"] == pytest.approx(0.199234) and peak["limit"] == 0.2
+
+        frd_name = fields[".frd"]
+        with ZipFile(PLATES / "results.zip") as archive:
+            swapped = archive.read("A.frd")
+        for replacement in (None, swapped, files[frd_name] + b" "):
+            with ZipFile(target, "w") as archive:
+                for name, data in files.items():
+                    if name != frd_name:
+                        archive.writestr(name, data)
+                    elif replacement is not None:
+                        archive.writestr(name, replacement)
+            rejected = inspect()
+            assert rejected["status"] in ("blocked", "inspection_only")
+            withheld = rejected.get("imported_evidence", {})
+            assert withheld.get("field_check", {}).get("status") != "matched"
+            assert not {"checks", "equilibrium", "sampled_peaks"}.intersection(withheld)
+            assert "0.199234" not in json.dumps(rejected)
+
     request = dict(project_id=pid, solver_budget=1)
     for plate in ("A", "B"):
         package.write_bytes((PLATES / f"{plate}.aieng").read_bytes())
@@ -122,6 +222,9 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
             assert inspect_run("trial", "matched") == pending
             ready = runtime.invoke_tool("cae.preview_recipe", request)
             assert "field_check" not in ready["previous_trial"] and ready["token"]
+            if not synthetic:
+                trial = export(ready["token"], evidence_run_id=pending["run_id"])
+                assert trial["status"] == "exported" and trial["evidence_run_id"] == pending["run_id"], trial
 
     monkeypatch.setattr(simulation_runner, "solve_package_static", lambda *a, **k: pytest.fail("unexpected solve"))
     original = log.read_bytes()
@@ -169,6 +272,7 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         assert "9 tied nodes (first 8 shown)" in page and "1 sampled maximum: node 7" in page
         return
 
+    check_handoff(preview["token"], checked, rows[0]["evidence"]["run_id"])
     for side in ("baseline", "current"):
         peaks = pair[side]["field_check"]["peak_nodes"]
         for role, count in (("load_001", 281), ("load_002", 461)):
@@ -190,12 +294,14 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
     retained = rows[-1]["evidence"].pop("retained_results")
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
     inspect_run("replay", "log_only")
+    assert export(preview["token"], evidence_run_id=current["run_id"])["status"] == "blocked"
     rows[-1]["evidence"]["retained_results"] = retained
     rows[-1]["evidence"]["run_id"] = "../unsafe"
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
     assert "run_id" not in inspect_run("replay", "mismatch")
     log.write_bytes(original)
     frd.write_bytes(b"9999")
+    assert export(preview["token"], evidence_run_id=current["run_id"])["status"] == "blocked"
     compare("matched", "mismatch", "aieng_run.frd differs")
     inspect_run("replay", "mismatch")
     frd.unlink()

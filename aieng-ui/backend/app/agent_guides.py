@@ -64,7 +64,7 @@ Local sensitivity: `draft.local_hotspot="seed_plus_two"`, `solver_budget=3`.
 Check drift and limits separately. Local refinement or one mesh cannot prove
 global convergence.
 
-Saved multi-load: `cae.export_recipe` → upload → preview `imported=true`.
+Saved multi-load: `cae.export_recipe` → upload → preview `imported=true`, budget 0.
 
 Long tools (CAD builds, solves) keep running; do not repeat a call that has not
 returned. CAD responses are compact over MCP; pass `response_detail: "full"` for

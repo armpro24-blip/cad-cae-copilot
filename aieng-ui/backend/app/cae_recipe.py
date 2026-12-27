@@ -103,6 +103,7 @@ class _Run(_Request):
 
 
 class _Export(_Input):
+    evidence_run_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     project_id: str
     token: str = Field(description="Current saved multi-load preview token.")
     replay_thickness_mm: float | None = Field(default=None, gt=0)
@@ -128,6 +129,10 @@ _TOPOLOGY = "geometry/topology_map.json"
 _GENERATED = "geometry/generated.step"
 _HANDOFF_CORE = {"manifest.json", _SOURCE, _TOPOLOGY, _HANDOFF}
 _MINIMAL_HANDOFF = _HANDOFF_CORE | {_STEP}
+_RESULT_LIMITS = {"aieng_run.inp": 16 << 20, "aieng_run.frd": 64 << 20, "aieng_run.dat": 1 << 20}
+_FIELDS = "engineering_context/evidence/"
+_EVIDENCE = _FIELDS + "manifest.json"
+_WITH_EVIDENCE = _MINIMAL_HANDOFF | {_EVIDENCE} | {_FIELDS + name for name in _RESULT_LIMITS}
 
 
 def _unique(items: list) -> dict:
@@ -143,18 +148,33 @@ def _handoff_files(source: zipfile.ZipFile) -> set[str]:
     return {m.filename for m in source.infolist() if not m.is_dir()}
 
 
-def _read_handoff(package: Path) -> _Handoff:
+def _read_handoff(package: Path) -> tuple[_Handoff, dict | None]:
     with zipfile.ZipFile(package) as source:
-        if _handoff_files(source) != _MINIMAL_HANDOFF:
+        files = _handoff_files(source)
+        if files not in (_MINIMAL_HANDOFF, _WITH_EVIDENCE):
             raise ValueError("Require a minimal multi-load handoff from cae.export_recipe.")
-        return _parse_handoff(source)
+        intent = _parse_handoff(source)
+        if files == _MINIMAL_HANDOFF:
+            return intent, None
+        try:
+            limits = {_FIELDS + name: limit for name, limit in _RESULT_LIMITS.items()}
+            limits[_EVIDENCE] = _MAX_INTENT
+            data = {}
+            for name, limit in limits.items():
+                if not 0 < source.getinfo(name).file_size <= limit:
+                    raise ValueError("Invalid member size")
+                with source.open(name) as stream:
+                    data[name] = stream.read(limit + 1)
+            return intent, data
+        except Exception as exc:
+            raise ValueError("Unreadable or oversized imported evidence.") from exc
 
 
 def _embedded_draft(package: Path) -> _PortableDraft | None:
     """Validate intent for discovery. A minimal export uses the separate preview path."""
     with zipfile.ZipFile(package) as source:
         files = _handoff_files(source)
-        if files == _MINIMAL_HANDOFF:
+        if files in (_MINIMAL_HANDOFF, _WITH_EVIDENCE):
             _parse_handoff(source)
             return None
         if not (_HANDOFF_CORE <= files and files & {_STEP, _GENERATED}
@@ -190,10 +210,17 @@ def _portable_geometry(source: zipfile.ZipFile) -> tuple[bytes, bytes]:
     return step, source.read(_TOPOLOGY)
 
 
-def _export(base: Path, preview: dict, step: bytes) -> dict:
+def _evidence_manifest(run: str, intent: _Handoff, bindings: dict, files: dict) -> dict:
+    manifest = dict(run_id=run, **_manifest(files, intent.step_sha256))
+    return dict(manifest, identity_sha256=_digest(dict(manifest=manifest, intent=intent.model_dump(), bindings=bindings)))
+
+
+def _export(base: Path, preview: dict, step: bytes, run: str | None = None, files: dict | None = None) -> dict:
     from aieng.geometry.step_importer import import_step_package
     from aieng.geometry.topology_extractor import extract_topology_package
 
+    if bool(run) != bool(files):
+        raise ValueError("A retained run requires its verified files.")
     intent = _Handoff(format="aieng.multi-load.v1", draft=preview["draft"],
                       properties_sha256=_digest(preview["properties"]), step_sha256=preview["step_sha256"])
     data = intent.model_dump_json(exclude_none=True).encode()
@@ -211,9 +238,17 @@ def _export(base: Path, preview: dict, step: bytes) -> dict:
         extract_topology_package(package, backend="occ")
         with zipfile.ZipFile(package, "a") as out:
             out.writestr(_HANDOFF, data)
+            if run:
+                manifest = _evidence_manifest(run, intent, preview["bindings"], files)
+                out.writestr(_EVIDENCE, json.dumps(manifest))
+                for name, content in files.items():
+                    out.writestr(_FIELDS + name, content)
         with destination.open("xb") as target:
             target.write(package.read_bytes())
-    return {"status": "exported", "path": str(destination), "step_sha256": intent.step_sha256}
+    result = {"status": "exported", "path": str(destination), "step_sha256": intent.step_sha256}
+    if run:
+        result["evidence_run_id"] = run
+    return result
 
 
 def _digest(value: dict) -> str:
@@ -1455,9 +1490,6 @@ def _recorded_warnings(warnings: object) -> str:
     return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
 
 
-_RESULT_LIMITS = {"aieng_run.inp": 16 << 20, "aieng_run.frd": 64 << 20, "aieng_run.dat": 1 << 20}
-
-
 def _result_dir(base: Path, evidence: dict) -> Path:
     run = evidence["run_id"]
     if not re.fullmatch("[0-9a-f]{32}", run) or not _snapshot_path_ok(base):
@@ -1499,9 +1531,32 @@ def _retain_results(base: Path, evidence: dict, step: str, deck: str, frd: Path,
         raise ValueError("Could not retain recipe results. Check project storage and result size limits.") from exc
 
 
-def _field_check(base: Path, event: dict, *, inspection: bool = False) -> dict:
+def _remeasure(files: dict, record: dict, *, portable: bool) -> tuple[dict, dict]:
     from .recipe_deck import read_results, retained_resultant
 
+    deck = files["aieng_run.inp"].decode()
+    if portable:
+        # Match parse_mesh header normalization before it expands unbounded ranges.
+        for line in deck.splitlines():
+            if line.lstrip().startswith("*"):
+                keyword, *params = line.strip().replace(" ", "").upper().split(",")
+                if keyword == "*NSET" and any(p.partition("=")[0] == "GENERATE" for p in params):
+                    raise ValueError("Portable evidence requires explicit node sets.")
+    draft, bindings = record["draft"], record["bindings"]
+    measured = dict(resultant_n=retained_resultant(deck, draft, bindings))
+    # Parse only the bytes just hashed; never reopen project files through a logged path.
+    with tempfile.TemporaryDirectory() as tmp:
+        frd = Path(tmp) / "aieng_run.frd"
+        dat = frd.with_suffix(".dat")
+        frd.write_bytes(files[frd.name])
+        dat.write_bytes(files[dat.name])
+        peak_nodes = {}
+        read_results(dict(draft=draft, bindings=bindings, evidence=measured), deck, frd, dat,
+                     peak_nodes=peak_nodes)
+    return measured, peak_nodes
+
+
+def _field_check(base: Path, event: dict, *, inspection: bool = False, verified_files: dict | None = None) -> dict:
     logged = event["evidence"]
     if "retained_results" not in logged:
         return dict(status="not_retained", message="No retained fields recorded; log only.")
@@ -1522,22 +1577,13 @@ def _field_check(base: Path, event: dict, *, inspection: bool = False) -> dict:
         if (_digest(manifest) != _digest(logged["retained_results"])
                 or manifest["files"]["aieng_run.inp"]["sha256"] != logged["loads"]["load_001"]["deck_sha256"]):
             raise ValueError("Result identity mismatch")
-        deck = files["aieng_run.inp"].decode()
-        draft, bindings = event["draft"], event["bindings"]
-        measured = dict(resultant_n=retained_resultant(deck, draft, bindings))
-        # Parse only the bytes just hashed; never reopen project files through a logged path.
-        with tempfile.TemporaryDirectory() as tmp:
-            frd = Path(tmp) / "aieng_run.frd"
-            dat = frd.with_suffix(".dat")
-            frd.write_bytes(files[frd.name])
-            dat.write_bytes(files[dat.name])
-            peak_nodes = {}
-            read_results(dict(draft=draft, bindings=bindings, evidence=measured), deck, frd, dat,
-                         peak_nodes=peak_nodes)
+        measured, peak_nodes = _remeasure(files, event, portable=verified_files is not None)
         if _digest(measured) != _digest({key: logged[key] for key in measured}):
             raise ValueError("Remeasured evidence mismatch")
     except Exception:  # Fail closed on malformed fields; never echo file contents or local paths.
         return dict(status="mismatch", message="Retained results missing, invalid or inconsistent. Do not rely on this run.")
+    if verified_files is not None:
+        verified_files.update(files)
     check = dict(status="matched", peak_nodes=peak_nodes,
                  message="Retained loads, nodal peaks and locations, forces and moments match the log; "
                  "consistency only, not provenance or approval.")
@@ -1545,6 +1591,52 @@ def _field_check(base: Path, event: dict, *, inspection: bool = False) -> dict:
         check.update(files=manifest["files"], element_count=measured["loads"]["load_001"]["element_count"],
                      warnings=_recorded_warnings(event.get("warnings")))
     return check
+
+
+def _export_fields(settings, base: Path, run: str, saved: dict, record: dict, trial: dict, replay: dict) -> dict:
+    try:
+        events = (json.loads(line.decode(), object_pairs_hook=_unique)
+                  for line in _history_tail(base / "recipe_runs.jsonl", count=None))
+        event, = (e for e in events if e.get("evidence", {}).get("run_id") == run)
+        if event["action"] == "trial":
+            matches = _digest(saved) == _digest(record) and _checked_history(event, "trial", trial, record)
+        else:
+            matches = _checked_replay(settings, event, replay, record, saved)
+        files = {}
+        if matches and _field_check(base, event, verified_files=files)["status"] == "matched":
+            return files
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, AttributeError, IndexError):
+        pass
+    raise ValueError("Require one retained trial or replay matching the saved recipe and current STEP.")
+
+
+def _import_fields(data: dict, intent: _Handoff, preview: dict) -> dict:
+    try:
+        manifest = json.loads(data[_EVIDENCE].decode(), object_pairs_hook=_unique)
+        run = manifest["run_id"]
+        files = {name: data[_FIELDS + name] for name in _RESULT_LIMITS}
+        expected = _evidence_manifest(run, intent, preview["bindings"], files)
+        if not re.fullmatch("[0-9a-f]{32}", run) or _digest(manifest) != _digest(expected):
+            raise ValueError("Invalid evidence identity")
+        measured, peaks = _remeasure(files, preview, portable=True)
+        count = measured["loads"]["load_001"]["element_count"]
+        if not 1 <= count <= 30000:
+            raise ValueError("Invalid imported mesh size")
+        _check_equilibrium(measured, preview)
+        checks = list(preview["checks"])
+        for i, load in enumerate(intent.draft.loads, 1):
+            role = f"load_{i:03d}"
+            value = measured["loads"][role]["sampled_max"]
+            checks.append(dict(metric="max_abs_nodal_displacement_mm", target=role, component=load.component,
+                               limit=load.limit_mm, actual=value, passed=value <= load.limit_mm))
+        return dict(run_id=run, status="historical_unverified", checks=checks,
+                    passed=all(check["passed"] for check in checks),
+                    equilibrium={k: measured[k] for k in _Equilibrium.model_fields},
+                    field_check=dict(status="matched", peak_nodes=peaks, files=expected["files"],
+                                     element_count=count,
+                                     message="Remeasured historical fields only; provenance and convergence unverified."))
+    except Exception as exc:
+        raise ValueError("Invalid or inconsistent imported evidence. Request a fresh export.") from exc
 
 
 def _sampled_peaks(event: dict) -> dict:
@@ -1899,6 +1991,9 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     exporting = isinstance(request, _Export)
     if exporting:
         token = request.token
+        run = request.evidence_run_id
+        if run is None and "evidence_run_id" in request.model_fields_set:
+            raise ValueError("Provide a retained run ID or omit evidence_run_id.")
         request = _Preview(project_id=pid, solver_budget=1, replay_thickness_mm=request.replay_thickness_mm)
     action = request.action if isinstance(request, _Run) else "preview"
     draft = request.draft
@@ -1920,11 +2015,11 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if (action == "trial" and not draft) or (action == "replay" and draft):
         raise ValueError("Include draft for trial only. Replay uses the saved recipe.")
     previous = None
-    imported = None
+    imported = fields = None
     if isinstance(request, _Preview) and request.imported:
         if draft or thickness is not None or request.total_solver_budget is not None:
             raise ValueError("Inspect imported intent separately from local draft and replay options.")
-        imported = _read_handoff(package)
+        imported, fields = _read_handoff(package)
         draft = imported.draft
     inspection = request.solver_budget == 0
     unsaved = None
@@ -1954,7 +2049,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         raise ValueError("Only saved multi-load recipes can be exported.")
     slots = _budget(base, 0, "multi_load")["consumed"] if inspection else 0
     preview, record, step, topo, _ = _prepare(package, pid, draft, portable=exporting or imported is not None,
-                                             inspect_history=(base, slots) if slots and previous is None else None)
+                                             inspect_history=(base, slots) if slots and previous is None and not fields else None)
     if isinstance(draft, _Draft) and draft.local_hotspot:
         preview.update(local_rules=record["local_rules"], solver_budget=3)
         if previous and previous.get("local_rules") != record["local_rules"]:
@@ -1984,12 +2079,16 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if exporting:
         if token != preview["token"]:
             raise ValueError("Preview the current saved recipe and review changes before export.")
-        return _export(base, preview, step)
+        files = _export_fields(settings, base, run, previous, record, trial_preview, preview) if run else {}
+        return _export(base, preview, step, run, files)
     if imported:
         if imported.step_sha256 != preview["step_sha256"] or imported.properties_sha256 != _digest(record["properties"]):
             raise ValueError("Imported STEP or local material properties changed.")
         preview.update(imported=True,
                        next="Untrusted intent only. Review, then preview the explicit draft locally before approved trial.")
+        if fields:
+            preview["imported_evidence"] = _import_fields(fields, imported, preview)
+            preview["next"] = "Unverified history only. Review and preview the explicit draft before approved trial."
     if inspection or imported:
         preview.pop("token")
         if inspection:
@@ -2173,9 +2272,10 @@ def register_recipe_tools(rt, settings, setup) -> None:
     rt.register_tool("cae.export_recipe", handler(_Export), requires_approval=True,
                      input_schema=get_schema("cae.export_recipe"),
                      description="Preview without draft or total_solver_budget (solver_budget=1), review before approved export. "
-                     "Export only saved multi-load inspection intent (2-32 loads) and current geometry-only OCC STEP "
+                     "Export saved multi-load inspection intent (2-32 loads) and current geometry-only OCC STEP "
                      "to a new .aieng in project exports. Repeat explicit replay_thickness_mm if used. "
-                     "Review STEP metadata before sharing. No results or approval transfer. "
+                     "Optional evidence_run_id includes raw retained deck, FRD and DAT. Review STEP and raw solver metadata "
+                     "before sharing: it may identify users or machines. No automatic sharing or approval transfer. "
                      "After fresh project upload use cae.preview_recipe with imported=true.")
     rt.register_tool("cae.preview_recipe", handler(_Preview), read_only=True,
                      input_schema=_Preview.model_json_schema(),
@@ -2197,7 +2297,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "unverified history, not a current result. "
                      "For saved replay with a fixed top, "
                      "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
-                     "After handoff upload set imported=true for inspection only. "
+                     "After upload use imported=true, solver_budget=0 to inspect intent and remeasure any unverified historical fields. "
                      "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
                      "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
                      "Scoped pair requires total_solver_budget including all prior project scoped attempts. "

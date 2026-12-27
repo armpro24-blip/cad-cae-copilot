@@ -161,6 +161,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {"type": "string"},
             "token": {"type": "string", "description": "Current saved multi-load preview token."},
+            "evidence_run_id": {"type": "string", "pattern": "^[0-9a-f]{32}$",
+                                "description": "Include this matching retained trial or replay. Review raw solver metadata before sharing."},
             "replay_thickness_mm": {"type": "number", "exclusiveMinimum": 0},
         },
         "required": ["project_id", "token"],
