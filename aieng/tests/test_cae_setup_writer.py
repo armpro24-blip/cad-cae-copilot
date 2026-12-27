@@ -85,7 +85,16 @@ def test_an_authored_document_satisfies_its_schema(key, schema_name, items) -> N
     jsonschema = pytest.importorskip("jsonschema")
 
     doc = authored_setup_document(key, items, authored_by="cae.setup_static")
-    jsonschema.validate(doc, _schema(schema_name))
+    schema = _schema(schema_name)
+    jsonschema.validate(doc, schema)
+    if key in ("boundary_conditions", "loads"):
+        # Older setups stored null when no face selection phrase was available.
+        record = doc[key][0]
+        for selector in (None, "rib top"):
+            jsonschema.validate({**doc, key: [dict(record, target_selector=selector)]}, schema)
+        for invalid in ("", 42):
+            with pytest.raises(jsonschema.ValidationError):
+                jsonschema.validate({**doc, key: [dict(record, target_selector=invalid)]}, schema)
 
 
 def test_a_deck_shaped_load_is_equally_valid() -> None:
