@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import math
+import zipfile
 from datetime import datetime, timezone
 from typing import Any
 
@@ -36,11 +37,14 @@ from .cae_setup_intent import load_specs, parse_load, parse_supports
 
 __all__ = [
     "LOAD_CASES_FILENAME",
+    "PACKAGE_MEMBER",
+    "read_package_load_cases",
     "normalize_load_case",
     "acceptance_to_design_targets",
 ]
 
 LOAD_CASES_FILENAME = "cae_load_cases.json"
+PACKAGE_MEMBER = f"task/{LOAD_CASES_FILENAME}"
 FORMAT_VERSION = "0.1"
 _NODAL_LIMIT = "loaded_face_nodal_displacement"
 NODAL_METRICS = {
@@ -201,6 +205,28 @@ def acceptance_to_design_targets(
         kept.append(target)
 
     doc["targets"] = kept
+    return doc
+
+
+def read_package_load_cases(zf: zipfile.ZipFile) -> dict[str, Any] | None:
+    """Validate delivered requirements without replacing their authoring metadata."""
+    count = zf.namelist().count(PACKAGE_MEMBER)
+    if not count:
+        return None
+    if count != 1:
+        raise ValueError(f"Duplicate {PACKAGE_MEMBER}")
+    doc = json.loads(zf.read(PACKAGE_MEMBER))
+    if (not isinstance(doc, dict) or doc.get("format_version") != FORMAT_VERSION
+            or not isinstance(doc.get("load_cases"), list)):
+        raise ValueError(f"Invalid or unsupported {PACKAGE_MEMBER}")
+    names = set()
+    for case in doc["load_cases"]:
+        if not isinstance(case, dict):
+            raise ValueError("Expected a load case object")
+        name = normalize_load_case(case)["name"]
+        if name != case["name"] or name in names:
+            raise ValueError(f"Invalid or duplicate load case name {name!r}")
+        names.add(name)
     return doc
 
 

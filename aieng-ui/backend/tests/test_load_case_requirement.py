@@ -30,7 +30,7 @@ pytest.importorskip("build123d", reason="the load-case resolver reads real geome
 from app.app_factory import create_app  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.main import default_project, save_project  # noqa: E402
-from app.project_io import project_dir  # noqa: E402
+from app.project_io import get_project, project_dir, resolve_project_path  # noqa: E402
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -96,7 +96,8 @@ def _members(settings, project_id: str, names=_SETUP_MEMBERS) -> dict[str, bytes
     setup pass a test whose whole claim is that the bytes match — and they do,
     measured across all four members.
     """
-    package = project_dir(settings, project_id) / f"{project_id}.aieng"
+    package = resolve_project_path(settings, project_id, get_project(settings, project_id)["aieng_file"])
+    assert package is not None
     out: dict[str, bytes] = {}
     with zipfile.ZipFile(package) as zf:
         present = set(zf.namelist())
@@ -296,6 +297,58 @@ def test_re_authoring_revises_its_own_targets_and_leaves_the_others(workbench) -
     assert "max_displacement" not in raw, (
         "the revision dropped that criterion; a stale one would be judged forever"
     )
+
+
+def test_delivered_requirements_need_explicit_apply_even_after_revision(workbench) -> None:
+    sender = _project(workbench, "sender")
+    root = project_dir(workbench, sender)
+    service = {**_PHYSICS, "name": "service", "acceptance": {"min_safety_factor": 2}}
+    peak = {**service, "name": "peak", "load": {**service["load"], "force_n": 800},
+            "acceptance": {"max_displacement_mm": 0.5}}
+    for case in (service, peak):
+        result = _tool("cae.author_load_case", {"project_id": sender, **case})
+        assert result["status"] == "ok", result
+
+    package = root / f"{sender}.aieng"
+    with zipfile.ZipFile(package) as zf:
+        assert json.loads(zf.read("task/cae_load_cases.json")) == json.loads(
+            (root / "cae_load_cases.json").read_bytes())
+
+    receiver = _tool("aieng.create_project", {"name": "receiver"})["id"]
+    project = {"project_id": receiver}
+    received = _tool("aieng.convert", {**project, "source_path": str(package)})
+    assert received["ok"], received
+    assert not (project_dir(workbench, receiver) / "cae_load_cases.json").exists()
+
+    def check_requirements(expected_peak):
+        context = _tool("aieng.agent_context", project)
+        cases = context["agent_brief"]["load_case_requirements"]
+        assert isinstance(cases, list) and len(cases) == 2
+        by_name = {case["name"]: case for case in cases}
+        for expected in (service, expected_peak):
+            actual = by_name[expected["name"]]
+            assert {key: actual[key] for key in expected} == expected
+        assert len(context["target_comparison"]["unknown_targets"]) == 2
+
+    check_requirements(peak)
+    before = _members(workbench, receiver)
+    assert _tool("cae.apply_load_case", project)["status"] == "needs_user_input"
+    assert _members(workbench, receiver) == before
+
+    def apply_peak(force_n):
+        applied = _tool("cae.apply_load_case", {**project, "name": "peak"})
+        assert applied["status"] == "ok", applied
+        setup = _members(workbench, receiver)
+        loads = json.loads(setup["simulation/cae_imports/parsed_loads.json"])["loads"]
+        assert [load["value_n"] for load in loads] == [force_n]
+        return setup
+
+    setup = apply_peak(800)
+    revised = {**peak, "load": {**peak["load"], "force_n": 900}}
+    assert _tool("cae.author_load_case", {**project, **revised})["status"] == "ok"
+    check_requirements(revised)
+    assert _members(workbench, receiver) == setup
+    apply_peak(900)
 
 
 def test_applying_a_case_writes_exactly_what_setup_static_would(workbench) -> None:

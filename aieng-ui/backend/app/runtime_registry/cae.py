@@ -1226,6 +1226,19 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except Exception:  # noqa: BLE001
             return None
 
+    def _recorded_load_cases(pkg, path):
+        import zipfile
+
+        from .. import cae_load_cases
+
+        if pkg is not None and pkg.exists():
+            with zipfile.ZipFile(pkg) as zf:
+                doc = cae_load_cases.read_package_load_cases(zf)
+            if doc is not None:
+                return doc
+        # Older packages and requirements authored before geometry use the sidecar.
+        return cae_load_cases.read_load_cases(path.read_bytes() if path and path.exists() else None)
+
     def _tool_cae_author_load_case(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Record a load case as a requirement — in engineering language, checked now."""
         import json as _json
@@ -1307,21 +1320,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     for key, _kind, hit in hits
                 }
 
-        # ── Persist the requirement (project sidecar, survives rebuilds) ─────
         path = _load_case_sidecar(project_id)
         if path is None:
             return {"status": "error", "code": "project_dir_error",
                     "message": "could not resolve the project directory."}
         try:
-            existing_raw = path.read_text(encoding="utf-8") if path.exists() else None
-        except OSError:
-            existing_raw = None
-        doc = _lc_mod.upsert_load_case(_lc_mod.read_load_cases(existing_raw), case)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(_json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-        except OSError as exc:
-            return {"status": "error", "code": "write_failed", "message": str(exc)}
+            doc = _lc_mod.upsert_load_case(_recorded_load_cases(pkg, path), case)
+            raw = (_json.dumps(doc, indent=2, allow_nan=False) + "\n").encode()
+        except Exception as exc:
+            return {"status": "error", "code": "invalid_load_cases", "message": str(exc)}
+        members = {_lc_mod.PACKAGE_MEMBER: raw}
 
         # ── Acceptance criteria → the package's existing design-targets doc ──
         targets_written = None
@@ -1336,16 +1344,22 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 prior = _yaml.safe_load(prior_raw) if prior_raw else None
                 merged = _lc_mod.acceptance_to_design_targets(case, prior)
                 if merged is not None:
-                    _sr._write_members_to_package(
-                        pkg,
-                        {"task/design_targets.yaml":
-                         _yaml.safe_dump(merged, sort_keys=False, allow_unicode=True).encode()},
-                    )
+                    members["task/design_targets.yaml"] = _yaml.safe_dump(
+                        merged, sort_keys=False, allow_unicode=True
+                    ).encode()
                     targets_written = [t["id"] for t in merged.get("targets", [])
                                        if t.get("source") == _lc_mod.target_source(case["name"])]
-            except Exception as exc:  # noqa: BLE001 - the requirement itself is stored
+            except Exception as exc:  # noqa: BLE001 - still store the requirement
                 targets_written = None
                 resolution["design_targets_error"] = str(exc)
+
+        try:
+            if pkg is not None and pkg.exists():
+                _sr._write_members_to_package(pkg, members)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+        except Exception as exc:
+            return {"status": "error", "code": "write_failed", "message": str(exc)}
 
         return {
             "status": "ok",
@@ -1370,18 +1384,19 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cae_apply_load_case(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Materialise a recorded load case into the CAE setup."""
-        import json as _json
-
-        from .. import cae_load_cases as _lc_mod
 
         project_id = str(inp.get("project_id") or "").strip()
         if not project_id:
             return {"status": "error", "code": "missing_project_id",
                     "message": "project_id is required."}
-        path = _load_case_sidecar(project_id)
-        doc = _lc_mod.read_load_cases(
-            path.read_text(encoding="utf-8") if path and path.exists() else None
+        pkg = resolve_project_path(
+            active_settings, project_id,
+            (get_project(active_settings, project_id) or {}).get("aieng_file"),
         )
+        try:
+            doc = _recorded_load_cases(pkg, _load_case_sidecar(project_id))
+        except Exception as exc:
+            return {"status": "error", "code": "invalid_load_cases", "message": str(exc)}
         cases = [c for c in doc.get("load_cases", []) if isinstance(c, dict)]
         if not cases:
             return {
@@ -3179,6 +3194,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "solver": solver,
             "run_id": run_id,
             "load_case_id": load_case_id,
+            "load_case_scope": (
+                "Preflight checks the current input. load_case_id does not select or verify a named requirement. "
+                "Check agent_brief.load_case_requirements. To switch, use cae.apply_load_case and preflight again."
+            ),
             "requires_approval": True,
             "solver_execution_performed": False,
             "setup_description": _describe_cae_setup(package_path),
