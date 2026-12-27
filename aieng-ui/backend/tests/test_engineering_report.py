@@ -375,6 +375,20 @@ def test_report_identifies_default_pair_and_limits_key_results_to_extraction(tmp
     assert previous["baseline"]["run_id"] == "run_002"
     assert default["current"]["run_id"] == previous["current"]["run_id"] == "run_003"
 
+    # A mistaken selector must never silently compare the first and last runs.
+    for selectors in (
+        {"baseline_run_id": "run_002", "current_run_id": "run_003"},
+        {"current_run": "run_002", "baseline_run": ""},
+        {"current_run": "run_002", "currentRun": "run_003"},
+        {"load_case_id": None},
+        {"run_ids": ["run_002", "run_003"]},
+    ):
+        rejected = _rt.invoke_tool("cae.compare_runs", {**args, **selectors})
+        assert rejected.get("code") == "invalid_input", selectors
+        assert "baseline" not in rejected and "current" not in rejected
+    legacy = _rt.invoke_tool("cae.compare_runs", {**args, "baselineRun": "run_001", "currentRun": "run_002"})
+    assert legacy["current"]["run_id"] == "run_002"
+
     report = _rt.invoke_tool("report.generate", {**args, "include_html": True})
     html = report["html"]
     assert "Before:</strong> run_001" in html and "After:</strong> run_003" in html

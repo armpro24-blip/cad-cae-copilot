@@ -2202,6 +2202,21 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         """
         from pathlib import Path as _Path
 
+        # Normalize the legacy spellings before selecting a pair. Only omitted
+        # selectors may use the oldest/newest defaults.
+        if "load_envelope" not in inp:
+            aliases = {"packagePath": "package_path", "baselineRun": "baseline_run",
+                       "currentRun": "current_run", "loadCaseId": "load_case_id"}
+            normalized = {aliases.get(k, k): v for k, v in inp.items()}
+            if (len(normalized) != len(inp)
+                    or normalized.keys() - _schema("cae.compare_runs")["properties"].keys()
+                    or any(not isinstance(v, str) or not v.strip() for v in normalized.values())):
+                return {
+                    "status": "error", "code": "invalid_input",
+                    "message": "Use baseline_run, current_run and load_case_id once each as nonempty strings "
+                               "or omit them for defaults. Put envelope options inside load_envelope.",
+                }
+            inp = normalized
         if "redistribute_force_n" in inp or "min_share_fraction" in inp:
             return {
                 "status": "error", "code": "invalid_input",
@@ -2241,7 +2256,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "message": "Use a finite redistribute_force_n with exactly one nonzero global component.",
                     }
 
-        package_path: str | None = inp.get("packagePath") or inp.get("package_path")
+        package_path: str | None = inp.get("package_path")
         project_id: str | None = inp.get("project_id")
         if not package_path and project_id:
             proj = get_project(active_settings, project_id)
@@ -2280,13 +2295,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
             return next(_snapshot_steps(active_settings, project_id, digest), None)
 
-        project_only = project_id and "packagePath" not in inp and "package_path" not in inp
+        project_only = project_id and "package_path" not in inp
         result = _compare_runs(
             package_path,
             snapshot_step=snapshot_step if project_only else None,
-            baseline_run=str(inp.get("baselineRun") or inp.get("baseline_run") or "") or None,
-            current_run=str(inp.get("currentRun") or inp.get("current_run") or "") or None,
-            load_case_id=str(inp.get("loadCaseId") or inp.get("load_case_id") or "") or None,
+            baseline_run=inp.get("baseline_run"),
+            current_run=inp.get("current_run"),
+            load_case_id=inp.get("load_case_id"),
         )
         if result.get("status") == "ok" and all(
             result[side]["analysis_type"] == "static" for side in ("baseline", "current")
