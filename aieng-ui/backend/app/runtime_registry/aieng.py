@@ -1190,8 +1190,41 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 "code": "missing_project_id",
                 "message": "project_id is required.",
             }
+        validated = None
         try:
-            result = engineering_report.generate_engineering_report(active_settings, project_id)
+            if "cad_review" not in inp:
+                result = engineering_report.generate_engineering_report(active_settings, project_id)
+            else:
+                from .. import cad_acceptance, cad_generation
+                from ..edit_review import package_sha256
+                from ..project_io import require_project_package
+
+                review = inp["cad_review"]
+                if not isinstance(review, dict) or review.keys() != {"targets", "expected_acceptance_id"}:
+                    raise HTTPException(422, "cad_review requires only targets and expected_acceptance_id.")
+                try:
+                    cad_acceptance._check_inputs({"project_id": project_id, **review})
+                except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+                    raise HTTPException(422, "Invalid CAD review targets or acceptance ID.") from exc
+
+                def fingerprint() -> tuple[Path, str]:
+                    package = require_project_package(active_settings, project_id)
+                    try:
+                        return package, package_sha256(package)
+                    except OSError as exc:
+                        raise HTTPException(409, "Cannot verify the project package.") from exc
+
+                before = fingerprint()
+                validated = cad_generation.validate_targets(active_settings, project_id, review)
+                if validated.get("status") != "ok":
+                    return {"ok": False, "tool": "report.generate", **validated}
+                if fingerprint() != before:
+                    raise HTTPException(409, "Project package changed during CAD review.")
+                result = engineering_report.generate_engineering_report(
+                    active_settings, project_id, cad_review=validated
+                )
+                if fingerprint() != before:
+                    raise HTTPException(409, "Project package changed during report generation.")
         except HTTPException as exc:
             return {
                 "ok": False,
@@ -1276,6 +1309,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "stress_figure_embedded": bool(result.get("report", {}).get("stress_figure")),
             "warnings": result.get("report", {}).get("warnings") or [],
         }
+        if validated is not None:
+            response["summary"]["cad_review"] = {
+                key: validated[key] for key in ("verdict", "geometry_id", "acceptance_id", "summary")
+            }
         if pdf_error:
             response["warnings"] = [f"No PDF was written. {pdf_error}", *response["warnings"]]
         if write_error:
@@ -2004,7 +2041,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "computed metrics, before/after, limitations), write it to the project's "
             "reports/ folder and return its path plus a summary; format=pdf also writes a "
             "PDF; pass include_html=true "
-            "to also get the HTML inline. Runs no CAD, mesh, solver or post-processing "
+            "to also get the HTML inline. Optional cad_review rechecks starting pose only: "
+            "pass the ordered cad_validate_targets targets and its acceptance_id as "
+            "expected_acceptance_id. Runs no CAD build, mesh, solver or post-processing "
             "and never writes into the .aieng package."
         ),
         input_schema=_schema("report.generate"),

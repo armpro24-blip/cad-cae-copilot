@@ -661,12 +661,62 @@ def _html_list(items: list[str]) -> str:
     return "<ul>" + "".join(f"<li>{html.escape(str(item))}</li>" for item in items) + "</ul>"
 
 
-def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any]) -> str:
+def _cad_review_html(review: dict[str, Any]) -> str:
+    def escape(value: Any) -> str:
+        # A checker diagnostic can embed a local path inside a sentence.
+        text = format(value, ".12g") if isinstance(value, float) else str(value)
+        if re.search(r"[A-Za-z]:[\\/]|\\\\|(?:^|[\s'\":=(\[])/", text):
+            return "[local path redacted]"
+        return html.escape(text)
+
+    def evidence(value: Any) -> str:
+        if not isinstance(value, dict):
+            return escape(value) if value is not None else "—"
+        lines = []
+        for key, reading in value.items():
+            if reading is None:
+                continue
+            label = {
+                "part": "Component",
+                "min_radial_clearance_mm": "Minimum radial gap",
+                "max_radial_clearance_mm": "Maximum radial gap",
+                "overlap_length_mm": "Axial overlap length",
+            }.get(key, key.removesuffix("_mm").replace("_", " "))
+            unit = " mm" if key.endswith("_mm") else ""
+            lines.append(f"{escape(label)}: {escape(reading)}{unit}")
+        return "<br>".join(lines) or "—"
+
+    rows = []
+    for item in review["targets"]:
+        kind = item["kind"]
+        label = {
+            "through_bore": "Through bore",
+            "radial_fit_within": "Local fit (pin/bore only)",
+        }.get(kind, kind.replace("_", " "))
+        rows.append(
+            f"<tr><td><strong>{escape(item['status'].upper())}</strong></td>"
+            f"<td>{escape(item['id'])}<br>{escape(label)}</td>"
+            f"<td>{evidence(item.get('expected'))}</td><td>{evidence(item.get('measured'))}</td>"
+            f"<td>{escape(item.get('detail', ''))}</td></tr>"
+        )
+    return (
+        '<section class="section"><h2>CAD target checks</h2>'
+        f"<p><strong>{escape(review['verdict'].upper())}</strong> · Starting pose only.</p>"
+        f"<p>Geometry ID: <code>{escape(review['geometry_id'])}</code><br>"
+        f"Acceptance ID: <code>{escape(review['acceptance_id'])}</code></p>"
+        '<div class="table-wrap"><table><thead><tr>'
+        "<th>Verdict</th><th>Target</th><th>Required</th><th>Measured</th><th>Detail</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div></section>"
+    )
+
+
+def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any], *, with_cad: bool = False) -> str:
     # The review packet keeps counts only. Credibility retains the same
     # comparator's readings, including face evidence absent from Key Results.
     comparison = credibility.get("design_targets") or {}
     items = comparison.get("items") or []
-    heading = '<section class="section"><h2>Current target checks</h2>'
+    title = "Simulation target checks" if with_cad else "Current target checks"
+    heading = f'<section class="section"><h2>{title}</h2>'
     if analysis.get("hold") == "setup":
         return (
             heading + '<p class="boundary"><strong>HOLD</strong> · The analysis setup changed. '
@@ -1067,7 +1117,7 @@ def _provenance_html(provenance: dict[str, Any]) -> str:
     return out
 
 
-def _html_report(payload: dict[str, Any]) -> str:
+def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = None) -> str:
     project = payload["project"]
     credibility = payload["credibility"]
     review_packet = payload["review_packet"]
@@ -1160,9 +1210,9 @@ def _html_report(payload: dict[str, Any]) -> str:
         <span class="chip"><strong>Claim advancement</strong> none</span>
       </div>
     </div>
-    {thumbnail_html}
+    {thumbnail_html if thumbnail_uri or cad_review is None else ""}
   </header>
-  {_target_checks_html(credibility, analysis)}
+  {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None)}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
 
   <section class="section boundary">
@@ -1234,8 +1284,10 @@ def _html_report(payload: dict[str, Any]) -> str:
 
 
 @report_run_metrics()
-def generate_engineering_report(settings: Settings, project_id: str) -> dict[str, Any]:
-    """Return a self-contained HTML report from existing project evidence only."""
+def generate_engineering_report(
+    settings: Settings, project_id: str, *, cad_review: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Render existing evidence, optionally including a successful validate_targets result."""
     project = get_project(settings, project_id)
     package_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     if package_path is None or not package_path.exists():
@@ -1307,7 +1359,7 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
             f"{analysis['claim_reason']} Saved key results are untrusted; yield margin withheld. "
             + payload.get("results_scope", RESULTS_SCOPE)
         )
-    payload["html"] = _html_report(payload)
+    payload["html"] = _html_report(payload, cad_review)
     return payload
 
 

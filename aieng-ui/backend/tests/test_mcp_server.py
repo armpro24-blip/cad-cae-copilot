@@ -831,6 +831,27 @@ def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental)
             assert "project_id" in props, f"{name}: expected project_id in schema properties"
 
 
+def test_report_cad_review(mcp_server, receive_project):
+    tools = _tool_dict(mcp_server)
+    schema = tools["report_generate"].parameters["properties"]["cad_review"]
+    assert set(schema["properties"]) == set(schema["required"]) == {"targets", "expected_acceptance_id"}
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["targets"] == tools["cad_save_acceptance"].parameters["properties"]["targets"]
+
+    call, project, source = receive_project
+    args = {"project_id": project.name}
+    assert call("aieng_convert", **args, sourcePath=str(source))["status"] == "completed"
+    targets = [dict(kind="part_count", count=1)]
+    checked = call("cad_validate_targets", **args, targets=targets)
+    review = dict(targets=targets, expected_acceptance_id=checked["acceptance_id"])
+    result = call("report_generate", **args, cad_review=review)
+    assert result["status"] == "completed"
+    summary = result["summary"]["cad_review"]
+    assert summary["verdict"] == "pass"
+    for field in ("geometry_id", "acceptance_id", "summary"):
+        assert summary[field] == checked[field]
+
+
 def test_preview_motion_schema(mcp_server):
     tools = _tool_dict(mcp_server)
     preview = tools["cad_validate_targets"].parameters["properties"]["preview_motion"]

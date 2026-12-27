@@ -500,7 +500,60 @@ def test_report_generate_runtime_tool_returns_html_without_claim_advancement(tmp
     assert output["summary"]["claim_tier"] == "executed_solver_result"
     assert output["summary"]["run_comparison"] is None
     assert "step_load_cases" not in output["summary"]
+    assert "cad_review" not in output["summary"]
+    assert "CAD target checks" not in report.read_text(encoding="utf-8")
     assert "STEP load cases" not in report.read_text(encoding="utf-8")
+
+
+def test_report_cad_review_rejects_stale_or_forged_inputs_before_writing(tmp_path: Path) -> None:
+    from app import runtime as rt
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, pkg = _make_project(settings)
+    _write_report_package(pkg)
+    targets = [dict(kind="part_count", count=1), dict(kind="part_count", count=2)]
+    checked = rt.invoke_tool("cad.validate_targets", dict(project_id=pid, targets=targets))
+    review = dict(targets=targets, expected_acceptance_id=checked["acceptance_id"])
+    for bad in (
+        None, dict(targets=targets), dict(review, targets=[]), dict(review, targets=targets[::-1]),
+        dict(review, verdict="pass"), dict(review, measured=1), dict(review, extra=True),
+        dict(review, preview_motion={}), dict(review, motion_criteria={}),
+        dict(review, targets=[dict(targets[0], measured=1), targets[1]]),
+    ):
+        result = rt.invoke_tool("report.generate", dict(project_id=pid, cad_review=bad))
+        assert result["status"] == "error", bad
+        assert not list((pkg.parent / "reports").glob("*")), bad
+
+
+@pytest.mark.parametrize(("target", "verdict"), [
+    (dict(kind="part_count", count=2), "fail"),
+    # This package has no solid bounds.
+    (dict(kind="overall_size", size_mm=[10, 20, 30]), "unknown"),
+])
+def test_report_cad_review_nonpass(tmp_path: Path, target: dict, verdict: str) -> None:
+    from app import cad_generation, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, pkg = _make_project(settings)
+    _write_report_package(pkg)
+    targets = [dict(target, id="bracket-check")]
+    checked = cad_generation.validate_targets(settings, pid, dict(targets=targets))
+    review = dict(targets=targets, expected_acceptance_id=checked["acceptance_id"])
+    result = runtime.invoke_tool("report.generate", dict(project_id=pid, cad_review=review))
+    assert result["status"] == "completed"
+    assert result["summary"]["cad_review"]["verdict"] == verdict
+    html = Path(result["report_path"]).read_text(encoding="utf-8")
+    section = html.split("<h2>", 2)[1]
+    assert section.startswith("CAD target checks</h2>")
+    assert "starting pose" in section.lower() and verdict in section.lower()
+    assert "bracket-check" in section and checked["targets"][0]["detail"] in section
+
+    checked["targets"][0]["detail"] = "<script>alert(1)</script>"
+    escaped = generate_engineering_report(settings, pid, cad_review=checked)["html"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in escaped
+    assert "<script>alert(1)</script>" not in escaped
 
 
 @pytest.mark.parametrize("stress, verdict, label", [
