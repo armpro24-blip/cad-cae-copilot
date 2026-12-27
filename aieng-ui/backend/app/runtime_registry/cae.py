@@ -3978,6 +3978,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 _stage_record()
                 run_saved = _write_safe(run_member, run_json_path)
 
+            # Archive raw diagnostics only under a fresh failed record. Never
+            # replace prior outputs or pass partial files to extraction.
+            if run_saved and not solved and not timed_out and not solver_subprocess_error and run_member not in names:
+                for member, output in ((frd_member, result_frd), (dat_member, result_dat)):
+                    if member not in names and output.is_file():
+                        _write_safe(member, output)
+
             # Extract results if requested — route by analysis type: modal/buckling
             # read the .dat (eigenfrequencies / buckling factors), static reads FRD.
             # `overwrite` protects this RUN's members. `results/computed_metrics.json`

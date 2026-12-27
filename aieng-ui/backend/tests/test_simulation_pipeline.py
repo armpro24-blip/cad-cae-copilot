@@ -599,6 +599,8 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
     project_id, package = _make_project(settings, "crash")
     prefix = "simulation/runs/run_001"
     _append_to_package(package, f"{prefix}/solver_input.inp", "*STATIC\n")
+    if outcome == "counted":
+        _append_to_package(package, f"{prefix}/outputs/result.dat", "previous")
     real = runtime.invoke_tool
     fake = _fake_invoke_tool(real)
 
@@ -657,6 +659,16 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
             assert "*ERROR: invalid set" in log
             assert "invalid set" in str(record["diagnosis"])
         assert record["output_files"] == ([f"{prefix}/outputs/result.frd"] if result["ok"] else [])
+        if not result["ok"]:
+            assert "artifact_sha256" not in record
+            assert "extracted_metrics" not in result["phase_results"]["run_solver"]
+        if outcome == "partial":
+            assert zf.read(f"{prefix}/outputs/result.frd") == b"partial"
+            assert zf.read(f"{prefix}/outputs/result.dat") == b"partial"
+        if outcome == "counted":
+            assert zf.read(f"{prefix}/outputs/result.dat") == b"previous"
+        if retried:
+            assert f"{prefix}/outputs/result.dat" not in zf.namelist()
         for source in (record, result["phase_results"]["run_solver"]):
             assert ("retry" in str(source.get("warnings"))) is retried
 
