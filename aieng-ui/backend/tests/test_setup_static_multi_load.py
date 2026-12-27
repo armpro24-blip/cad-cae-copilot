@@ -14,7 +14,7 @@ _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture()
-def beam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def beam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request):
     """A 200 x 20 x 10 mm beam imported from STEP; returns (runtime, project_id, step_path)."""
     from build123d import Align, Box, export_step
 
@@ -28,7 +28,11 @@ def beam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                         data_root=tmp_path / "data", aieng_root=_WORKSPACE_ROOT / "aieng",
                         sample_step=workspace / "sample.step"))
     step = tmp_path / "beam.step"
-    export_step(Box(200, 20, 10, align=(Align.MIN, Align.MIN, Align.MIN)), str(step))
+    align = (Align.MIN, Align.MIN, Align.MIN)
+    shape = Box(200, 20, 10, align=align)
+    if getattr(request, "param", None) == "split":
+        shape -= Box(5, 6, 10, align=align).translate((0, 4, 0))
+    export_step(shape, str(step))
     project_id = runtime.invoke_tool("aieng.create_project", {"name": "beam"})["id"]
     converted = runtime.invoke_tool("aieng.convert", {"project_id": project_id, "sourcePath": str(step)})
     assert converted["status"] != "error", converted
@@ -79,6 +83,34 @@ def test_named_and_explicit_face_setups_validate(beam, tmp_path: Path) -> None:
     explicit = setup(*[[target] for target in targets])
     assert [entry["target"] for entry in explicit] == targets
     assert all("target_selector" not in entry for entry in explicit)
+
+
+@pytest.mark.parametrize("beam", ["split"], indirect=True)
+def test_all_outermost_left_faces_persist_as_fixed_pads(beam, tmp_path: Path) -> None:
+    from app.project_io import validate_cae_topology_references
+    from app.simulation_runner import normalize_cae_bindings
+
+    runtime, project_id, _ = beam
+    phrase = "all outermost left faces"
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": phrase,
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"},
+    })
+    assert out["status"] == "ok", out
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    normalize_cae_bindings(package)
+    validation = validate_cae_topology_references(package)
+    assert validation["valid"], validation["warnings"]
+    with zipfile.ZipFile(package) as zf:
+        entities = json.loads(zf.read("geometry/topology_map.json"))["entities"]
+        bcs = json.loads(zf.read("simulation/cae_imports/parsed_boundary_conditions.json"))["boundary_conditions"]
+        mappings = json.loads(zf.read("simulation/cae_mapping.json"))["mappings"]
+    faces = {e["id"]: e for e in entities if e["type"] == "face"}
+    bound = {m["cae_entity"]: m["face_ids"] for m in mappings}
+    assert [bc["target_selector"] for bc in bcs if bc["type"] == "fixed"] == [phrase, phrase]
+    pads = [faces[fid] for bc in bcs for fid in bound[bc["target"]]]
+    assert sorted(p["area"] for p in pads) == pytest.approx([40, 100])
+    assert all(abs(p["bounding_box"][3]) < 1e-6 for p in pads)
 
 
 def test_forces_on_one_face_become_their_resultant(beam, tmp_path: Path) -> None:

@@ -23,6 +23,7 @@ from typing import Any
 
 __all__ = [
     "resolve_face_intent",
+    "is_outer_group_selector",
     "describe_face",
     "unit_face_normal",
     "normalize_direction",
@@ -47,6 +48,8 @@ _LARGEST_FLAT_WORDS = ("largest flat", "largest face", "largest planar", "最大
 _OUTERMOST_WORDS = ("outermost", "topmost", "bottommost", "leftmost", "rightmost",
                     "frontmost", "backmost", "最外", "最上", "最下", "最左", "最右")
 _LARGEST_WORDS = ("largest", "biggest", "最大")
+_GROUP_WORD = re.compile(r"\b(?:all|both)\b|所有|全部|两[个块处片张]?")
+_GROUP_OUTER = (*_OUTERMOST_WORDS, "最前", "最后", "最顶", "最底")
 
 # A normal must be at least this aligned with the requested axis to qualify
 # outright (≈32° cone).
@@ -273,6 +276,61 @@ def _fail(reason: str, candidates: list[dict[str, Any]], body_names: dict[str, s
     }
 
 
+def is_outer_group_selector(selector: Any) -> bool:
+    """Identify explicit outermost groups whose membership must survive an edit."""
+    if not isinstance(selector, str):
+        return False
+    phrase = selector.lower()
+    return bool(_GROUP_WORD.search(phrase)) and any(word in phrase for word in _GROUP_OUTER)
+
+
+def _outer_group(phrase: str, pool: list[dict[str, Any]], body_names: dict[str, str],
+                 scope_note: str) -> dict[str, Any]:
+    # Parse only the supported group vocabulary. Never let a second selector
+    # (e.g. "largest", another direction or a part we didn't match) disappear.
+    counts = _GROUP_WORD.findall(phrase)
+    directions = {spec for word, spec in _AXIS_WORDS.items() if word in phrase}
+    outer = is_outer_group_selector(phrase)
+    rest = _GROUP_WORD.sub(" ", phrase)
+    for word in sorted(_AXIS_WORDS, key=len, reverse=True):
+        rest = rest.replace(word, " ")
+    rest = re.sub(r"\b(?:outermost|most|the|of|on|planar|flat|faces?|planes?|surfaces?)\b"
+                  r"|最外?|侧|的|平面|表面|面|\s", "", rest)
+    if len(counts) != 1 or len(directions) != 1 or not outer or rest:
+        return _fail("specify all or both outermost planar faces in one direction, "
+                     "or use @face: pointers", pool, body_names)
+
+    axis, sign = directions.pop()
+    # The singular alignment cone admits slopes. Only axis-parallel normals
+    # make a shared coordinate evidence of coplanarity.
+    positions: dict[str, float] = {}
+    for face in pool:
+        if face.get("surface_type") != "plane":
+            continue
+        normal = unit_face_normal(face.get("normal"))
+        if normal is None:
+            return _fail("missing planar normal; cannot establish the group", [face], body_names)
+        if not math.isclose(normal[axis], sign):
+            continue
+        try:
+            position = _position(face, axis, sign)
+        except (KeyError, OverflowError):
+            position = None
+        if position is None or not math.isfinite(position):
+            return _fail("missing planar position; cannot establish the group", [face], body_names)
+        positions[str(face["id"])] = position
+    if not positions:
+        return _fail(f"no axis-aligned planar faces in that direction{scope_note}", [], body_names)
+    level = max(positions.values())
+    ids = [fid for fid, pos in positions.items() if level - pos <= _LEVEL_TOLERANCE_MM]
+    if (counts[0] == "both" or counts[0].startswith("两")) and len(ids) != 2:
+        return _fail(f"both requires exactly two outermost faces{scope_note}; found {len(ids)}",
+                     [f for f in pool if str(f["id"]) in ids], body_names)
+    return {"status": "ok", "face_ids": ids, "confidence": "high", "candidates": [],
+            "reason": f"{len(ids)} outermost planar face(s){scope_note} at "
+                      f"{'XYZ'[axis]} = {level * sign:.4g} mm"}
+
+
 def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]:
     """Resolve one engineering-language face intent against a package topology.
 
@@ -286,7 +344,8 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
 
     Understood today: an explicit ``@face:`` pointer (verbatim), the six face
     directions (bottom/top/left/right/front/back and ±X/±Y/±Z, with Chinese
-    aliases), "largest flat face", and bolt/mounting holes (returns the group).
+    aliases), all/both outermost faces in one direction, "largest flat face",
+    and bolt/mounting holes (returns the group).
     Any of these may be scoped to a named part — "rib_main top", "肋的顶面".
     """
     faces = _faces(topology)
@@ -315,9 +374,19 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     lowered = text.lower()
     by_id = {str(f["id"]): f for f in faces}
 
-    # 1. Explicit pointer wins — never reinterpret what the caller already resolved.
+    # A group mixed with a pointer, hole or area selector must not silently
+    # resolve via that selector. Leave ordinary hole patterns alone.
+    scoped_body = _matching_body(text, body_names)
+    phrase = lowered.replace(body_names[scoped_body].lower(), "") if scoped_body else lowered
+    group = _GROUP_WORD.search(phrase) and (
+        not any(word in phrase for word in _HOLE_WORDS)
+        or any(word in phrase for word in _AXIS_WORDS)
+        or any(word in phrase for word in _GROUP_OUTER)
+    )
+
+    # 1. Explicit pointer.
     explicit = _explicit_pointer(text)
-    if explicit:
+    if explicit and not group:
         missing = [fid for fid in explicit if fid not in by_id]
         if missing:
             return {"status": "not_found", "face_ids": [], "confidence": "none",
@@ -329,17 +398,18 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                 "candidates": []}
 
     # A named part scopes every rule below to that body.
-    scoped_body = _matching_body(text, body_names)
     pool = [f for f in faces if not scoped_body or str(f.get("body_id")) == scoped_body]
     scope_note = f" on {body_names[scoped_body]}" if scoped_body else ""
     if not pool:
         return {"status": "not_found", "face_ids": [], "confidence": "none",
                 "reason": f"no faces{scope_note}", "candidates": []}
 
+    if group:
+        return _outer_group(phrase, pool, body_names, scope_note)
+
     # 2. Hole walls. Never break ties by topology order or pattern size.
     if any(word in lowered for word in _HOLE_WORDS):
         holes = [f for f in pool if _hole_wall(f)]
-        phrase = lowered.replace(body_names[scoped_body].lower(), "") if scoped_body else lowered
         size = re.search(r"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*mm\s+radius\b", phrase)
         rest = phrase[:size.start()] + phrase[size.end():] if size else phrase
         if re.search(r"\d|radius|diameter", rest):

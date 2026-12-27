@@ -1259,6 +1259,37 @@ def annotate_cae_mapping_face_character(package_path: str | Path) -> dict[str, A
     return out
 
 
+def _outer_group_warnings(
+    entries: list[Any], topology: dict[str, Any], by_entity: dict[str, list[str]],
+) -> list[str]:
+    """Compare the bound faces of each explicit group with its current meaning."""
+    from .cae_setup_intent import is_outer_group_selector, resolve_face_intent
+
+    groups: dict[str, list[str]] = {}
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        # A summed force can have an outer group as a secondary phrase.
+        phrases = item.get("target_selectors")
+        selectors = [item.get("target_selector")]
+        if isinstance(phrases, list):
+            selectors.extend(phrases)
+        for phrase in {p for p in selectors if is_outer_group_selector(p)}:
+            target = str(item.get("target") or "").strip()
+            faces = by_entity.get(target, [target.removeprefix("@face:")])
+            groups.setdefault(phrase, []).extend(str(fid) for fid in faces)
+
+    warnings = []
+    for phrase, bound in groups.items():
+        hit = resolve_face_intent(topology, phrase)
+        if hit["status"] != "ok" or sorted(hit["face_ids"]) != sorted(bound):
+            warnings.append(
+                f"Bound faces for {phrase!r} no longer match the outermost group. "
+                "Review the faces and re-run cae.setup_static."
+            )
+    return warnings
+
+
 def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]:
     """Validate that face-scoped CAE references still match the current topology.
 
@@ -1315,6 +1346,11 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
                 if n.startswith("simulation/load_cases/") and n.endswith(".json")
             ]
             load_cases: dict[str, Any] = {}
+            parsed_sections = []
+            for path, key in ((_PARSED_SUPPORTS, "boundary_conditions"), (_PARSED_LOADS, "loads")):
+                doc = read_package_json(zf, path)
+                if isinstance(doc, dict) and isinstance(doc.get(key), list):
+                    parsed_sections.append(doc[key])
             for lc in load_case_names:
                 try:
                     load_cases[lc] = json.loads(zf.read(lc))
@@ -1507,10 +1543,12 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
     result["resolved_face_refs"] = [resolved_refs[k] for k in sorted(resolved_refs)]
 
     expected_character: dict[str, dict[str, Any]] = {}
+    by_entity: dict[str, list[str]] = {}
     if isinstance(cae_mapping, dict):
         for mapping in cae_mapping.get("mappings") or []:
             if not isinstance(mapping, dict):
                 continue
+            by_entity[str(mapping.get("cae_entity"))] = mapping.get("face_ids") or []
             recorded = mapping.get("face_signatures")
             if isinstance(recorded, dict):
                 for fid, sig in recorded.items():
@@ -1530,9 +1568,19 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
             )
     result["face_character_mismatches"] = mismatched_character
 
+    # A recessed pad can keep both its ID and its normal. Even a fresh
+    # mapping hash does not establish that the group is still complete.
+    group_warnings = [
+        warning for section in parsed_sections
+        for warning in _outer_group_warnings(section, topology or {}, by_entity)
+    ]
+    if group_warnings:
+        result["outer_group_mismatch"] = True
+        result["warnings"].extend(group_warnings)
+
     references_reverified = (
         has_face_refs and not missing_face_ids and not insufficient_evidence
-        and not mismatched_character
+        and not mismatched_character and not group_warnings
     )
     result["references_reverified"] = references_reverified
 
@@ -1577,6 +1625,7 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
             and not result["cae_mapping_stale"]
             and not missing_face_ids
             and not mismatched_character
+            and not group_warnings
         )
     return result
 

@@ -2069,6 +2069,50 @@ def _build_meshed_setup_package(pkg_path: Path) -> None:
         zf.writestr(CANONICAL_MESH_INP_PATH, _MINIMAL_MESH_INP)
 
 
+@pytest.mark.parametrize("section,selector,levels,valid,recovered", [
+    ("boundary_conditions", "both outermost top faces", {"a": 5, "b": 4}, False, False),
+    ("boundary_conditions", "both outermost top faces", {"a": 5}, False, False),
+    ("loads", "all outermost top faces", {"a": 5, "b": 5, "c": 5}, False, False),
+    ("loads", "all outermost top faces", {"a": 4, "c": 5, "d": 5}, False, False),
+    ("boundary_conditions", "both outermost top faces", {"a": 5, "c": 5}, True, True),
+    ("loads", "all outermost top faces", {"a": 6, "b": 6}, True, False),
+])
+def test_outer_group_after_edit(tmp_path, section, selector, levels, valid, recovered):
+    from app.project_io import compute_topology_hash
+    from app.simulation_runner import normalize_cae_bindings
+
+    def topology(pads):
+        return {"entities": [
+            {"id": fid, "type": "face", "surface_type": "plane", "area": 10,
+             "normal": [0, 0, 1], "center": [i * 10, 0, z]}
+            for i, (fid, z) in enumerate(pads.items())
+        ]}
+
+    pkg = tmp_path / "pads.aieng"
+    physics = ({"type": "fixed"} if section == "boundary_conditions" else
+               {"type": "force", "direction": [0, 0, -1], "value_n": 50})
+    entries = [{**physics, "id": f"entry_{fid}", "target": f"@face:{fid}",
+                "target_selector": selector, "target_signature": {"surface_type": "plane", "area": 10}}
+               for fid in ("a", "b")]
+    original = topology({"a": 5, "b": 5})
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps(original))
+        zf.writestr("simulation/setup.yaml", yaml.dump({"topology_hash": compute_topology_hash(original)}))
+        zf.writestr(f"simulation/cae_imports/parsed_{section}.json", json.dumps({section: entries}))
+    normalize_cae_bindings(pkg)
+    assert validate_cae_topology_references(pkg)["valid"]
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology(levels)).encode())
+    report = normalize_cae_bindings(pkg)
+    result = validate_cae_topology_references(pkg)
+    if "b" in levels:
+        assert result["hash_status"] == "mismatch" and not result["missing_face_ids"]
+    assert bool(report["rebound_from_selector"]) is recovered, report
+    assert result["valid"] is valid, result
+    assert result["references_reverified"] is valid, result
+    if not valid:
+        assert any(selector in warning for warning in result["warnings"])
+
+
 def test_an_unsplittable_area_group_keeps_warning_on_a_cached_deck(tmp_path: Path) -> None:
     """The up-to-date return dropped `area_shares`, so the warning vanished.
 
