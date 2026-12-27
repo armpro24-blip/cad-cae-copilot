@@ -96,6 +96,63 @@ def test_unverified_or_unsupported_deck_has_no_link(package, member):
         assert "geometry_link" not in json.loads(z.read("simulation/runs/run_001/deck_provenance.json"))
 
 
+@pytest.mark.parametrize("sibling", ["current", "absent", "completed", "tampered"])
+def test_preflight_after_load_edit(package, monkeypatch, sibling):
+    from app import runtime, runtime_tool_registry
+    from app.main import create_app
+    from _api_support import _make_patch_settings
+
+    create_app(_make_patch_settings(package.parent))
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["fake"], "stub"))
+    sr._write_members_to_package(package, {
+        dg.SOLVER_SETTINGS_PATH: b'{"analysis_type":"static"}',
+        "geometry/topology_map.json": b'{"entities":[{"type":"face","id":"1"},{"type":"face","id":"4"}]}',
+    })
+    sr.ensure_source_deck_from_mesh(package)
+    dg.generate_solver_input_package(package)
+    loads = sr._read_member(package, dg.PARSED_LOADS_PATH).replace(b"-50", b"-60")
+    sr._write_members_to_package(package, {dg.PARSED_LOADS_PATH: loads})
+    sr.ensure_source_deck_from_mesh(package)
+    if sibling != "absent":
+        dg.generate_solver_input_package(package, run_id="run_002")
+    prefix = "simulation/runs/run_002/"
+    if sibling == "completed":
+        sr._write_members_to_package(package, {prefix + "solver_run.json": b'{"state":"completed","solved":true}'})
+    if sibling == "tampered":
+        sr._write_members_to_package(package, {prefix + "solver_input.inp": b"** changed"})
+
+    tool = "cae.prepare_solver_run"
+    args = {"package_path": str(package), "load_case_id": "custom_case"}
+    before = package.read_bytes()
+    result = runtime.invoke_tool(tool, args)
+    assert package.read_bytes() == before
+    assert result["run_id"] == "run_001" and not result["ready_to_run"]
+    assert result["preflight"]["stale_deck"] and result["blocked_reason_codes"] == ["deck_not_prepared"]
+    assert result["requires_approval"] and not result["solver_execution_performed"]
+    call, = result["recommended_next_calls"]
+    if sibling == "current":
+        assert call["tool"] == tool
+        assert call["input"] == {**args, "run_id": "run_002"}
+        plan = runtime.invoke_tool(tool, call["input"])
+        assert plan["ready_to_run"] and plan["requires_approval"]
+    else:
+        assert call["tool"] == "cae.generate_solver_input"
+        assert call["input"]["run_id"] == ("run_002" if sibling == "absent" else "run_003")
+
+    if sibling == "tampered":
+        from unittest.mock import patch
+
+        selected = {**args, "run_id": "run_002", "input_deck_path": prefix + "solver_input.inp"}
+        plan = runtime.invoke_tool(tool, selected)
+        assert not plan["ready_to_run"] and plan["preflight"]["stale_deck"]
+        assert "differs from the recorded solver input" in str(plan["preflight"]["missing_items"])
+        with patch("subprocess.run") as launch:
+            refusal = runtime.invoke_tool("cae.run_solver", selected)
+            launch.assert_not_called()
+        assert refusal["code"] == "stale_deck" and not refusal["solver_execution_performed"]
+        assert package.read_bytes() == before
+
+
 @pytest.fixture
 def failed_run(package):
     from app.main import create_app
