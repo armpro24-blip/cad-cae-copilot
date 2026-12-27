@@ -1204,6 +1204,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     raise HTTPException(422, "cad_review requires only targets and expected_acceptance_id.")
                 try:
                     cad_acceptance._check_inputs({"project_id": project_id, **review})
+                except cad_acceptance.InvalidTargetId as exc:
+                    raise HTTPException(
+                        422, f"Invalid cad_review.{exc}. Omit the ID or use a unique nonblank label "
+                        "of up to 128 characters (letters, numbers, spaces or _ . ( ) + -). "
+                        "After editing, rerun cad_validate_targets and use its matching acceptance_id.",
+                    ) from exc
                 except (ValueError, TypeError, OverflowError, RecursionError) as exc:
                     raise HTTPException(422, "Invalid CAD review targets or acceptance ID.") from exc
 

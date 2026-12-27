@@ -505,6 +505,30 @@ def test_report_generate_runtime_tool_returns_html_without_claim_advancement(tmp
     assert "STEP load cases" not in report.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("bad_id", ["shaft/hub; clearance passes", "x" * 129])
+def test_report_cad_review_identifies_nonportable_id(tmp_path: Path, bad_id: str) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, pkg = _make_project(settings)
+    _write_report_package(pkg)
+    targets = [dict(kind="part_count", count=1), dict(kind="part_count", count=2, id=bad_id)]
+    checked = runtime.invoke_tool("cad.validate_targets", dict(project_id=pid, targets=targets))
+    review = dict(targets=targets, expected_acceptance_id=checked["acceptance_id"])
+    result = runtime.invoke_tool("report.generate", dict(project_id=pid, cad_review=review))
+    assert result["code"] == "report_error"
+    assert "cad_review.targets[1].id" in result["message"]
+    assert "128" in result["message"] and "cad_validate_targets" in result["message"]
+    assert not list((pkg.parent / "reports").glob("*"))
+
+    targets[1]["id"] = "shaft_fit".ljust(128, "x")
+    checked = runtime.invoke_tool("cad.validate_targets", dict(project_id=pid, targets=targets))
+    review = dict(targets=targets, expected_acceptance_id=checked["acceptance_id"])
+    result = runtime.invoke_tool("report.generate", dict(project_id=pid, cad_review=review))
+    assert result["status"] == "completed"
+
+
 def test_report_cad_review_rejects_stale_or_forged_inputs_before_writing(tmp_path: Path) -> None:
     from app import runtime as rt
 

@@ -1,4 +1,6 @@
 """Exact through-bore checks on exported STEP geometry."""
+import re
+
 import pytest
 
 pytest.importorskip("OCP.STEPControl")
@@ -48,6 +50,43 @@ def test_select_only_the_drilled_block(tmp_path):
     assert block["status"] == "pass" and block["expected"]["part"] == "Block"
     assert pin["status"] == "fail" and pin["expected"]["part"] == "Pin"
     assert all(r["status"] == "unknown" for r in unknown), unknown
+
+
+def test_wrong_diameter_clear_in_selected_block(tmp_path):
+    shapes = [drilled(), cylinder(10, radius=1, x=0)]
+    target = dict(BORE, part="Block", diameter_mm=5)
+    result, = check(tmp_path, shapes, [target], [PIN, BLOCK])
+    assert result["status"] == "fail", result
+    measured = result["measured"]
+    assert measured["diameter_mm"] == pytest.approx(4)
+    assert sorted([measured["start_mm"], measured["end_mm"]]) == [BORE["start_mm"], BORE["end_mm"]]
+    detail = result["detail"].lower()
+    assert "diameter" in detail and any(word in detail for word in ("clear", "unobstructed", "open"))
+
+
+@pytest.mark.parametrize("diameter", [4, 2])
+def test_reversed_short_wall_with_narrow_exit(tmp_path, diameter):
+    shape = BRepAlgoAPI_Cut(drilled(length=7), cylinder(radius=1)).Shape()
+    # Only the wide wall shares a requested endpoint. The 2 mm disk would pass.
+    target = dict(BORE, start_mm=[9, 4, 5], end_mm=BORE["start_mm"], diameter_mm=diameter)
+    result, = check(tmp_path, [shape], [target])
+    assert result["status"] == "fail", result
+    measured = result["measured"]
+    assert measured["diameter_mm"] == pytest.approx(4)
+    assert sorted([measured["start_mm"], measured["end_mm"]]) == [[0, 4, 5], [6, 4, 5]]
+    detail = result["detail"].lower()
+    assert any(word in detail for word in ("axial", "extent", "span", "short", "rim", "length"))
+    assert re.search(r"\b(obstructed|blocked)\b", detail)
+    if diameter == 2:
+        assert "diameter" in detail
+
+
+def test_no_unique_overlapping_wall(tmp_path):
+    shape = BRepAlgoAPI_Cut(drilled(length=7), cylinder(radius=1)).Shape()
+    targets = [BORE, dict(BORE, start_mm=[10, 4, 5], end_mm=[12, 4, 5]),
+               dict(BORE, end_mm=[9, 5, 5]), dict(BORE, start_mm=[1, 4, 5], end_mm=[5, 4, 5])]
+    for result in check(tmp_path, [shape], targets):
+        assert result["status"] == "fail" and result["measured"] is None, result
 
 
 def test_selected_blind_recess(tmp_path):

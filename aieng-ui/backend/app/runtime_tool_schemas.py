@@ -1690,7 +1690,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                             ],
                             "description": "The last five require part_a and part_b for exact checks. radial_fit_within accepts either order and requires fit_point_mm and min_clearance_mm.",
                         },
-                        "id": {"type": "string", "description": "Optional stable id for this target."},
+                        "id": {
+                            "type": "string",
+                            "description": "Label only, not evidence. For report_generate cad_review or "
+                                           "cad_save_acceptance, omit or choose a unique, stable, nonblank ID "
+                                           "before validation (e.g. shaft_fit; max 128 characters, letters, "
+                                           "numbers, spaces or _ . ( ) + - only).",
+                        },
                         "start_mm": _RIM_CENTER,
                         "end_mm": _RIM_CENTER,
                         "diameter_mm": {"type": "number", "exclusiveMinimum": 0, "description": "through_bore: required nominal hole diameter."},
