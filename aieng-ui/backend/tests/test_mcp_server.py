@@ -830,6 +830,14 @@ def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental)
             assert "project_id" in props, f"{name}: expected project_id in schema properties"
 
 
+def test_preview_motion_schema(mcp_server):
+    tools = _tool_dict(mcp_server)
+    preview = tools["cad_validate_targets"].parameters["properties"]["preview_motion"]
+    saved = tools["cad_save_acceptance"].parameters["properties"]["motion_criteria"]
+    for key in ("type", "properties", "required", "additionalProperties"):
+        assert preview[key] == saved[key]
+
+
 def test_cae_tools_advertise_guided_workflow(mcp_server) -> None:
     """cae.prepare_solver_run and cae.apply_setup_patch mention recommended_next_calls and linear_static examples."""
     tools = _tool_dict(mcp_server)

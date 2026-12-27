@@ -181,6 +181,10 @@ def _check_model(archive: ZipFile | PackageReadCache, record: dict) -> tuple[dic
     return topo, graph, step
 
 
+def _has_record(archive: ZipFile) -> bool:
+    return any(name.rstrip("/").casefold() == MEMBER for name in archive.namelist())
+
+
 def _read_record(archive: ZipFile) -> dict:
     """Check structure separately: an edit can legitimately stale the old ID."""
     names = [name.rstrip("/").casefold() for name in archive.namelist()]
@@ -206,6 +210,17 @@ def _read_record(archive: ZipFile) -> dict:
     if "motion_id" in record and record["motion_id"] != _motion_id(record):
         raise ValueError("Motion mismatch")
     return record
+
+
+def _check_preview(archive: ZipFile, targets: list, expected: str, motion: dict) -> tuple[dict, dict, bytes | None]:
+    if _has_record(archive):
+        saved = _read_record(archive)
+        if "motion_id" in saved:
+            raise ValueError("Use saved motion replay")
+        _check_model(archive, saved)
+    _check_inputs({"project_id": "", "targets": targets, "expected_acceptance_id": expected,
+                   "motion_criteria": motion})
+    return _check_model(archive, {"targets": targets, "acceptance_id": expected, "motion_criteria": motion})
 
 
 def inspect_acceptance(package: Path | PackageReadCache) -> dict:
@@ -267,7 +282,7 @@ def save_acceptance(settings: Any, inp: dict) -> dict:
             snapshot = Path(work) / "model.aieng"
             _copy_valid_package(source, snapshot)
             with ZipFile(snapshot, "a") as archive:
-                existing = any(name.rstrip("/").casefold() == MEMBER for name in archive.namelist())
+                existing = _has_record(archive)
                 if existing:
                     if inp.get("replace_existing") is not True:
                         return {"status": "error", "code": "acceptance_already_present",

@@ -3090,6 +3090,9 @@ TOOL_SCHEMAS["cad.save_acceptance"] = {
 }
 
 
+_validation["preview_motion"] = TOOL_SCHEMAS["cad.save_acceptance"]["properties"]["motion_criteria"]
+
+
 def get_schema(tool_name: str) -> dict[str, Any] | None:
     """Lookup helper; returns None if no curated schema exists for the tool."""
     return TOOL_SCHEMAS.get(tool_name)
