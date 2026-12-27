@@ -1160,6 +1160,62 @@ def _attach_package(settings: Settings, project_id: str, members: dict[str, byte
     return pkg_path
 
 
+@pytest.mark.parametrize("case", ["legacy", "custom", "redirect", "mismatched_hash", "tracked"])
+def test_step_report_invalidation(tmp_path: Path, case: str) -> None:
+    from app import aieng_bridge
+    from app.cad_generation import _write_cad_artifacts
+    from aieng.validate import validate_package
+
+    root = _make_settings(tmp_path).aieng_root
+    step = tmp_path / "vendor.step"
+    step.write_bytes(_FAKE_STEP)
+    pkg = tmp_path / "vendor.aieng"
+    aieng_bridge.import_step_to_aieng(step, pkg, aieng_root=root)
+    aieng_bridge.enrich_imported_package(pkg, aieng_root=root, topology_backend="mock")
+    with zipfile.ZipFile(pkg) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    report = "validation/completeness_report.json"
+    tracking = "state/generated_handoff_sha256.json"
+    if case == "mismatched_hash":
+        members[tracking] = b"{}"
+    elif case != "tracked":
+        del members[tracking]
+        members["ai/summary.md"] += b"\nUser notes\n"
+    if case == "custom":
+        members[report] = members[report].replace(b"Geometry artifacts", b"Reviewed artifacts")
+    elif case == "redirect":
+        manifest = json.loads(members["manifest.json"])
+        manifest["resources"]["validation"]["completeness_report"] = "validation/custom.json"
+        members["manifest.json"] = json.dumps(manifest).encode()
+        members["validation/custom.json"] = b"{}"
+    members["simulation/cae_imports/source_solver_deck.inp"] = b"*STATIC\n"
+    with zipfile.ZipFile(pkg, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+
+    _, warnings = _write_cad_artifacts(
+        pkg, _FAKE_STEP, _FAKE_STL, json.loads(members["geometry/topology_map.json"]),
+        json.loads(members["graph/feature_graph.json"]), "", aieng_root=root,
+    )
+    with zipfile.ZipFile(pkg) as archive:
+        validation = json.loads(archive.read("manifest.json"))["resources"]["validation"]
+        if case == "tracked":
+            assert not warnings
+            assert "geometry/normalized.step" not in json.loads(archive.read(report))["source_artifacts"]
+        else:
+            assert any("outdated" in warning for warning in warnings)
+            assert archive.read("ai/summary.md") == members["ai/summary.md"]
+            if case == "legacy":
+                assert report not in archive.namelist()
+                assert "completeness_report" not in validation
+                assert archive.read("validation/status.yaml") == members["validation/status.yaml"]
+                assert validate_package(pkg).ok
+            else:
+                assert archive.read(report) == members[report]
+                if case == "redirect":
+                    assert validation["completeness_report"] == "validation/custom.json"
+
+
 @pytest.mark.parametrize("custom", [False, True])
 def test_imported_step_package_after_append_and_parameter_edit(tmp_path: Path, custom: bool) -> None:
     from app import snapshots

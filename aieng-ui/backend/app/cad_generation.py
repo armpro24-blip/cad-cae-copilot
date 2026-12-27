@@ -6936,11 +6936,43 @@ def _manifest_bytes(manifest: dict[str, Any]) -> bytes:
     return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
+def _matches_legacy_step_report(archive: zipfile.ZipFile, path: str) -> bool:
+    from aieng.validation.completeness_writer import build_completeness_report
+
+    # enrich_imported_package wrote completeness before status, summaries or CAE.
+    # Reproduce that inventory, not the contents of the now-solved package.
+    inventory = {_IMPORTED_STEP, "geometry/normalized.step", "geometry/topology_map.json",
+                 "graph/aag.json", "graph/feature_graph.json"}
+    names = set(archive.namelist())
+    if len(names) != len(archive.infolist()) or not inventory.union({path, "manifest.json"}) <= names:
+        return False
+    try:
+        manifest = json.loads(archive.read("manifest.json"))
+        if (manifest["source_mode"] != "step"
+                or manifest["resources"]["validation"]["completeness_report"] != path):
+            return False
+        raw = archive.read(path)
+        timestamp = json.loads(raw)["generated_at_utc"]
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        expected = build_completeness_report(
+            manifest, inventory, topology_map=json.loads(archive.read("geometry/topology_map.json")),
+        )
+        expected["generated_at_utc"] = datetime.strptime(timestamp, fmt).strftime(fmt)
+        return raw == _manifest_bytes(expected)
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return False
+
+
 def _stale_step_derivatives(archive: zipfile.ZipFile) -> set[str]:
-    from .aieng_bridge import owned_handoff_paths
+    from .aieng_bridge import _HANDOFF_HASHES, owned_handoff_paths
 
     validation = {"validation/completeness_report.json", "validation/status.yaml"}
     stale = {"geometry/normalized.step", "graph/aag.json"}
+    if _HANDOFF_HASHES not in archive.namelist():
+        report = "validation/completeness_report.json"
+        if _matches_legacy_step_report(archive, report):
+            stale.add(report)
+        return stale
     try:
         stale.update(validation & owned_handoff_paths(archive))
     except ValueError:
