@@ -229,6 +229,68 @@ def test_agent_context_brep_uses_current_topology_read_only(tmp_path: Path) -> N
         assert block["entity_index_sample"]["E1"]["pointer"] == "@edge:E1"
 
 
+@pytest.mark.parametrize("case", ["fresh", "single", "authored", "cae", "invalid", "saved"])
+def test_step_solid_discovery(tmp_path, monkeypatch, case):
+    from app import cad_acceptance, runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, case, "part.aieng")
+    count = 1 if case == "single" else 4
+    topology = {
+        "metadata": {"extraction_backend": "occ", "real_step_parsing": True},
+        "entities": [{"type": "solid", "id": f"S{i}"} for i in range(count)],
+    }
+    with zipfile.ZipFile(package, "w") as out:
+        out.writestr("manifest.json", "{}")
+        out.writestr("geometry/source.step", "unchecked")
+        out.writestr("geometry/normalized.step", "unchecked")
+        out.writestr("geometry/topology_map.json", json.dumps(topology))
+        # A normal STEP import records conversion status even without a CAE setup.
+        out.writestr("validation/status.yaml", "solver_mesh_status: {solver_execution: not_run, mesh_generation: not_run}\n")
+        if case == "authored":
+            out.writestr("assembly/assembly_ir.json", '{"parts":[{},{}],"connections":[{}]}')
+        if case == "cae":
+            out.writestr("simulation/cae_mapping.json", '{"mappings":[{"face_ids":["F1"]}]}')
+        if case in {"invalid", "saved"}:
+            out.writestr(cad_acceptance.MEMBER, "{}")
+        if case == "saved":
+            monkeypatch.setattr(cad_acceptance, "inspect_acceptance", lambda reader: {
+                "status": "unverified", "motion_id": "a" * 64, "guidance": "Use expected_motion_id",
+            })
+
+    original = package.read_bytes()
+    context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+    assert package.read_bytes() == original
+    assembly, brief = context["assembly"], context["agent_brief"]
+    focus = brief["next_decision_focus"]
+    assert context["cad"]["topology_references"]["solids"] == count
+    if case == "single":
+        assert assembly == {"present": False}
+        assert "define material and FEA setup" in focus
+    elif case == "authored":
+        assert assembly["present"] and assembly["part_count"] == 2
+        assert "Assembly IR: 2 part(s), 1 connection(s)" in brief["part_summary"]
+    else:
+        assert assembly["present"] is False and "part_count" not in assembly
+        assert assembly["topology_solid_count"] == 4
+        assert "4 solids" in brief["part_summary"] and "parts, mates or motion" in brief["part_summary"]
+    if case == "fresh":
+        assert all(term in focus[0] for term in (
+            "read-only cad_validate_targets", "no_interference", "radial_fit_within", "starting pose only",
+            "same ordered targets", "expected_acceptance_id", "top-level preview_motion", "continuous",
+        ))
+        assert "define material and FEA setup" not in focus
+    elif case == "cae":
+        assert "define material and FEA setup" in focus
+    else:
+        assert "preview_motion" not in json.dumps(brief)
+        if case == "saved":
+            assert "expected_motion_id" in brief["package_acceptance"]["guidance"]
+        if case == "invalid":
+            assert brief["package_acceptance"]["status"] == "invalid"
+
+
 def test_agent_context_brep_unavailable_vs_empty(tmp_path: Path) -> None:
     from app import brep_graph, runtime
 
