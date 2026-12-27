@@ -1,7 +1,8 @@
 """CAE/post-processing result summary generator for .aieng packages.
 
 This module generates LLM-readable summaries from detected CAE artifacts.
-It does NOT run solvers, parse VTU/FRD numerical fields, or synthesize results.
+It does NOT run solvers or synthesize results. Authored scalar targets can
+require rechecking an archived static run.
 All claims are honest: presence-only unless explicitly parsed.
 """
 
@@ -169,7 +170,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         # Same reader the result map uses, so the two credibility stamps cannot
         # drift apart again.
         solver_evidence = read_solver_evidence(zf)
-        design_targets = _read_design_targets(zf)
+        design_targets = _read_design_targets(zf, computed_metrics)
 
     # Artifact presence used by the Phase 35 PR 2 design-target evaluator to
     # distinguish "unknown" (evidence file present, field missing) from
@@ -683,8 +684,8 @@ def compare_design_targets_for_package(package_path: str | Path) -> dict[str, An
                 raise FileNotFoundError(
                     f"task/design_targets.yaml not found in package: {path}"
                 )
-            design_targets = _read_design_targets(zf)
             computed_metrics = _read_computed_metrics(zf)
+            design_targets = _read_design_targets(zf, computed_metrics)
             load_cases = _read_load_cases(zf)
             artifact_presence = {
                 "results/computed_metrics.json": "results/computed_metrics.json" in namelist,
@@ -1804,7 +1805,7 @@ def _build_result_contract(
     }
 
 
-def _read_design_targets(zf: zipfile.ZipFile) -> dict[str, Any] | None:
+def _read_design_targets(zf: zipfile.ZipFile, metrics: dict | None) -> dict[str, Any] | None:
     """Read task/design_targets.yaml. Return None when absent or malformed."""
     path = "task/design_targets.yaml"
     if path not in zf.namelist():
@@ -1813,7 +1814,13 @@ def _read_design_targets(zf: zipfile.ZipFile) -> dict[str, Any] | None:
         raw = yaml.safe_load(zf.read(path).decode("utf-8", errors="replace"))
     except Exception:
         return {"malformed": True, "targets": []}
-    return raw if isinstance(raw, dict) else {"malformed": True, "targets": []}
+    if not isinstance(raw, dict):
+        return {"malformed": True, "targets": []}
+    if isinstance(raw.get("targets"), list):
+        from .cae_case_evidence import mark_unverified_targets
+
+        mark_unverified_targets(zf, raw["targets"], metrics)
+    return raw
 
 
 def _compare_design_targets(
@@ -1838,7 +1845,7 @@ def _compare_design_targets(
         metric = target.get("target_type") or target.get("metric")
         operator = target.get("comparator") or target.get("operator")
         target_value = target.get("threshold") if target.get("threshold") is not None else target.get("value")
-        actual = _actual_metric_value(metric, computed_values)
+        actual = None if target.get("_unverified_case") else _actual_metric_value(metric, computed_values)
         met: bool | str
         if actual is None or not isinstance(target_value, NUMERIC_TYPES_COMPAT):
             met = "unknown"
@@ -1854,7 +1861,7 @@ def _compare_design_targets(
             "actual_value": actual,
             "unit": target.get("unit"),
             "met": met,
-            "source": _metric_source(metric, computed_values),
+            "source": _metric_source(metric, computed_values) if actual is not None else None,
         })
 
     return {
@@ -2171,7 +2178,12 @@ def _build_design_target_comparisons(
         if not isinstance(raw, dict):
             continue
         normalized = _normalize_design_target(raw)
-        items.append(_evaluate_design_target(normalized, computed_values, artifact_presence))
+        item = _evaluate_design_target(normalized, computed_values, artifact_presence)
+        if raw.get("_unverified_case"):
+            item.pop("source_artifacts", None)
+            item.update(status="unknown", actual={"value": None}, reason_code="load_case_evidence_required",
+                        notes="No verified result for this authored load case.")
+        items.append(item)
 
     summary_counts: dict[str, int] = {
         "total": len(items),

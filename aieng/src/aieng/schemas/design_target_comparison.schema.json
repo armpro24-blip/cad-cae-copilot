@@ -80,6 +80,7 @@
             "type": "array",
             "items": {"type": "string"}
           },
+          "reason_code": {"const": "load_case_evidence_required"},
           "notes": {"type": "string"}
         }
       }
