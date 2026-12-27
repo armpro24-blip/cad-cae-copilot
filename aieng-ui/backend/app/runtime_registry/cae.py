@@ -1007,6 +1007,54 @@ def _deck_staleness(zf, deck_path: str) -> tuple[int | None, int | None, str | N
     return revision, current, None
 
 
+def _mesh_preflight(path: Path, names: set[str], setup: dict) -> tuple[str | None, float | None]:
+    """Check the mesh half of deck_generator._geometry_link before synthesis."""
+    import zipfile
+
+    from aieng.cae_run_comparison import _sha256
+    from aieng.simulation import GEOMETRY_STEP_MEMBERS, deck_generator as dg
+    from ..simulation_runner import CANONICAL_MESH_INP_PATH, _positive_mesh_size_mm
+
+    if not {CANONICAL_MESH_INP_PATH, dg.MESH_METADATA_PATH} <= names:
+        return None, None
+    if dg.SOURCE_DECK_PATH in names and dg.SYNTH_MARKER_PATH not in names:
+        return None, None  # An imported source deck takes precedence over synthesis.
+    with zipfile.ZipFile(path) as zf:
+        step = next((n for n in GEOMETRY_STEP_MEMBERS if n in names and zf.getinfo(n).file_size), None)
+        if not step:
+            return None, None
+        try:
+            mesh = json.loads(zf.read(dg.MESH_METADATA_PATH))
+            settings = json.loads(zf.read(dg.SOLVER_SETTINGS_PATH)) if dg.SOLVER_SETTINGS_PATH in names else {}
+        except ValueError:
+            return None, None
+        if (not isinstance(mesh, dict) or mesh.get("generator") != "gmsh"
+                or dg.unsupported_analysis_type(settings, setup) or normalize_analysis_type(settings, setup) != "static"):
+            return None, None
+        if digest := mesh.get("step_sha256"):
+            if digest != _sha256(zf, step):
+                return _blocked_reason_codes.GEOMETRY_REVIEW, None
+            if mesh.get("mesh_sha256") == _sha256(zf, CANONICAL_MESH_INP_PATH):
+                return None, None
+        else:
+            # Legacy topology can reveal a substituted part, not prove mesh ancestry.
+            try:
+                from .. import cae_recipe
+
+                stored = json.loads(zf.read("geometry/topology_map.json"))
+                if step == cae_recipe._GENERATED:
+                    cae_recipe._generated_topology(zf.read(step), stored)
+                elif stored["entities"] != cae_recipe._step_topology(zf.read(step))["entities"]:
+                    return _blocked_reason_codes.GEOMETRY_REVIEW, None
+            except Exception:  # OCC unavailable or geometry cannot be verified.
+                return _blocked_reason_codes.GEOMETRY_REVIEW, None
+        try:
+            size = _positive_mesh_size_mm(mesh.get("target_size_mm"))
+        except (ValueError, TypeError, OverflowError):
+            size = None
+        return _blocked_reason_codes.MESH_UNVERIFIED, size
+
+
 def _current_unused_input(path: Path, selected: str) -> str | None:
     """Recommend only a uniquely verified generated deck, never an executed run."""
     import zipfile
@@ -2615,6 +2663,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         """
         recs: list[dict[str, Any]] = []
         deck_run_id = free_run_id or run_id
+        if blocker := preflight.get("mesh_blocker"):
+            detail = _blocked_reason_codes.detail_for_code(blocker)
+            reason = f"{detail['description']} {detail['recommended_action']}"
+            if blocker == _blocked_reason_codes.GEOMETRY_REVIEW:
+                return [{"tool": None, "action": detail["recommended_action"], "reason": reason}]
+            args: dict[str, Any] = {"project_id": project_id}
+            if size := preflight.get("remesh_size"):
+                args["mesh_size_mm"] = size
+            return [{"tool": "cae.generate_mesh", "input": args, "reason": reason,
+                     "resolves_blocked_reason_codes": [blocker]}]
         if not preflight["has_mesh"]:
             recs.append({
                 "tool": "cae.write_mesh_handoff",
@@ -2880,6 +2938,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         has_parsed_loads = "simulation/cae_imports/parsed_loads.json" in names
         has_setup_loads = False
         has_setup_constraints = False
+        setup_doc = {}
         if has_setup_yaml:
             try:
                 with _zipfile.ZipFile(package_path, "r") as zf:
@@ -2948,8 +3007,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 mesh_warning = None
         stale_deck = stale_reason is not None
         stale_mesh = _stale_mesh_revisions(package_path)
+        # A recorded revision change already has its own edit/rebind workflow.
+        mesh_blocker, remesh_size = None, None
+        if has_load_case and not stale_mesh:
+            mesh_blocker, remesh_size = _mesh_preflight(package_path, names, setup_doc)
         free_run_id = next_run_id(names)
-        mesh_refusal = _mesh_refusal(deck_member, mesh_warning, free_run_id) if mesh_warning else None
+        mesh_refusal = _mesh_refusal(deck_member, mesh_warning, free_run_id) if mesh_warning and not mesh_blocker else None
 
         # Check ccx availability without executing it
         from ..runtime_tool_registry import resolve_ccx_command
@@ -2964,7 +3027,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # engineering words recovers moved faces at deck time. Measure it.
         selector_rebind = (
             _selector_rebind_preview(package_path, topology_validation)
-            if not topology_refs_ok else None
+            if not topology_refs_ok and not mesh_blocker else None
         )
         rebind_recovers = bool(selector_rebind and selector_rebind["recovers_all"])
 
@@ -2973,6 +3036,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         nset_binding_valid = nset_validation["valid"]
 
         missing_items: list[str] = []
+        if mesh_blocker:
+            detail = _blocked_reason_codes.detail_for_code(mesh_blocker)
+            missing_items.append(f"{mesh_blocker}: {detail['description']} {detail['recommended_action']}")
         if deck_run_id and run_id != deck_run_id:
             missing_items.append(f"run_id_conflict: the selected deck belongs to {deck_run_id}, not {run_id}.")
         if mesh_refusal:
@@ -3008,7 +3074,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         current_run = None
         if stale_deck and not missing_items and deck_member == f"simulation/runs/{run_id}/solver_input.inp":
             current_run = _current_unused_input(package_path, run_id)
-        if current_run:
+        if stale_deck and mesh_blocker:
+            missing_items.append(f"stale_deck: {stale_reason}")
+        elif current_run:
             advice = f"Use cae.prepare_solver_run with run_id={current_run} to check its existing input."
             missing_items.append(f"stale_deck: {stale_reason} Running {run_id} is refused. {advice}")
         elif stale_deck:
@@ -3093,6 +3161,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             {
                 "deck_member": deck_member,
                 "mesh_refusal": mesh_refusal,
+                "mesh_blocker": mesh_blocker,
+                "remesh_size": remesh_size,
                 "has_mesh": has_mesh,
                 "has_solver_settings": has_solver_settings,
                 "has_load_case": has_load_case,
@@ -3130,7 +3200,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "solving."
                 )
             )
-        elif not topology_refs_ok:
+        elif not topology_refs_ok and not mesh_blocker:
             resolves_codes = [_blocked_reason_codes.STALE_TOPOLOGY_REFERENCE]
             if nset_validation.get("missing_face_ids"):
                 resolves_codes.append(_blocked_reason_codes.NSET_BINDING_INVALID)
@@ -3154,10 +3224,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "resolves_blocked_reason_codes": resolves_codes,
             })
 
+        if mesh_blocker:
+            preflight["mesh_blocker"] = mesh_blocker
         preflight["blocked_reason_codes"] = _blocked_reason_codes.codes_for_preflight(preflight)
         preflight["blocked_reason_code_details"] = _blocked_reason_codes.details_for_codes(
             preflight["blocked_reason_codes"]
         )
+        if mesh_blocker and not topology_refs_ok:
+            for detail in preflight["blocked_reason_code_details"]:
+                if detail["code"] == _blocked_reason_codes.STALE_TOPOLOGY_REFERENCE:
+                    detail["recommended_action"] = "Review and rebind load and support faces on verified geometry."
         if mesh_refusal:
             preflight["blocked_reason_codes"].append("degenerate_tetrahedra")
             preflight["blocked_reason_code_details"].append({
@@ -3168,7 +3244,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             })
 
         next_actions_raw: list[dict[str, Any]] = list(recommendations)
-        if not ready_to_run and not mesh_refusal:
+        if not ready_to_run and not mesh_refusal and not mesh_blocker:
             next_actions_raw.insert(
                 0,
                 {
