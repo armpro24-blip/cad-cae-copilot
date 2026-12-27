@@ -1117,8 +1117,8 @@ def _build_credibility_report(
 
     geometry_evidence, _, _, _ = _read_geometry_evidence(package_path, warnings)
     cae_evidence = _read_cae_evidence(package_path)
-    result_evidence = _read_result_evidence(settings, project_id, package_path)
     design_targets = _read_design_target_comparison(settings, project_id, warnings)
+    result_evidence = _read_result_evidence(settings, project_id, package_path, design_targets["items"])
     assumptions = _read_assumptions(settings, project_id, missing_evidence)
     warnings.extend(result_evidence.get("warnings") or [])
     warnings.extend(design_targets.get("warnings") or [])
@@ -1269,6 +1269,7 @@ def _read_result_evidence(
     settings: Any,
     project_id: str,
     package_path: Path,
+    comparison_items: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Read computed metrics and extract headline result scalars."""
     has_computed_metrics = False
@@ -1278,7 +1279,7 @@ def _read_result_evidence(
     except zipfile.BadZipFile:
         pass
 
-    cm = get_computed_metrics(settings, project_id)
+    cm = get_computed_metrics(settings, project_id, core_items=comparison_items)
     document = cm.get("document")
     status = "present" if (has_computed_metrics and cm.get("ok") and document is not None) else "missing"
     if has_computed_metrics and not (cm.get("ok") and document is not None):

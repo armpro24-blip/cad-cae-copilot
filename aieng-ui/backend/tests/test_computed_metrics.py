@@ -135,6 +135,29 @@ def test_invalid_metric_lists(metric: str, values: list[Any]) -> None:
     assert errors[0]["field"] == f"{metric}.value"
 
 
+def test_unverified_scalars_do_not_map_authored_load_targets(tmp_path: Path) -> None:
+    source = "load case 'load_case_001' (cae.author_load_case)"
+    displacement = {"metric": "max_displacement", "operator": "<=", "value": 1}
+    targets = [
+        {"id": "load_case_001__max_displacement", "source": source, **displacement},
+        {"id": "load_case_001__mass", "source": source, "metric": "mass", "operator": "<=", "value": 2},
+        {"id": "manual", **displacement},
+    ]
+    client, project_id, _ = _client_project(tmp_path, computed_metrics=_simple_doc(), design_targets=targets)
+    url = f"/api/projects/{project_id}/computed-metrics"
+    preview = {"document": {"global_metrics": {"max_displacement": 0.1, "mass": 1}}}
+    for response in (client.get(url), client.post(f"{url}/preview", json=preview)):
+        body = response.json()
+        assert body["ok"], body["errors"]
+        rows = {row["target_id"]: row for row in body["target_mapping"]}
+        authored = rows["load_case_001__max_displacement"]
+        assert authored["status"] != "mapped"
+        assert authored["matched_metric"] is None
+        assert authored["load_case_id"] is None
+        assert rows["load_case_001__mass"]["status"] == "mapped"
+        assert rows["manual"]["status"] == "mapped"
+
+
 def test_preview_global_spectrum_does_not_map_to_scalar_target(tmp_path: Path) -> None:
     target = {"target_id": "buckling", "metric": "buckling_factors", "operator": ">=", "value": 1}
     client, project_id, _ = _client_project(tmp_path, design_targets=[target])

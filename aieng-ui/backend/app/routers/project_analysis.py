@@ -82,7 +82,7 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         from .. import cae_calibration, computed_metrics
 
         data = payload or {}
-        metrics = computed_metrics.get_computed_metrics(active_settings, project_id)
+        metrics = computed_metrics.get_computed_metrics(active_settings, project_id, core_items=[])
         if not metrics.get("ok"):
             return {
                 "status": "error",
