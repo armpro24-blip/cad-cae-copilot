@@ -103,13 +103,16 @@ def build_agent_context(
             "design_targets",
             default=None,
         )
+        result = _generate_cae_result_summary(settings, package_path) if package_exists else None
+        core_comparisons = (result or {}).get("design_target_comparisons") or {}
         computed_metrics = _safe_call(
-            lambda: computed_metrics_module.get_computed_metrics(settings, project_id, package_reader=reader),
+            lambda: computed_metrics_module.get_computed_metrics(
+                settings, project_id, package_reader=reader, core_items=core_comparisons.get("items") or [],
+            ),
             warnings,
             "computed_metrics",
             default=None,
         )
-        result = _generate_cae_result_summary(settings, package_path) if package_exists else None
         # Only packages with authored load cases can trigger duplicate run verification.
         has_cases = reader and reader.has_member(cae_load_cases.PACKAGE_MEMBER)
         comparison = _safe_call(

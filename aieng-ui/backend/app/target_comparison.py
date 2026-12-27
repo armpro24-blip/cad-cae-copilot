@@ -184,11 +184,11 @@ def _enrich_with_mapping(
         if targets_response is None:
             targets_response = get_design_targets(settings, project_id)
         if metrics_response is None:
-            metrics_response = get_computed_metrics(settings, project_id)
+            metrics_response = get_computed_metrics(settings, project_id, core_items=comparisons.get("items") or [])
         targets = targets_response.get("targets") or []
         metrics_doc = metrics_response.get("document")
         design_targets = [t for t in targets if isinstance(t, dict)]
-        mapping = build_target_mapping(metrics_doc, design_targets)
+        mapping = build_target_mapping(metrics_doc, design_targets, core_items=comparisons.get("items"))
     except Exception as exc:
         warnings.append(f"Could not enrich target mapping: {type(exc).__name__}.")
         design_targets = []

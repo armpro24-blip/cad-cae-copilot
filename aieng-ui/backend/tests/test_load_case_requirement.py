@@ -203,6 +203,8 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
 def test_fork_displacement_requires_matching_load_case(workbench) -> None:
     from unittest.mock import patch
 
+    from fastapi.testclient import TestClient
+
     from aieng import cae_run_comparison
     from aieng.cae_result_summary import compare_design_targets_for_package
 
@@ -228,14 +230,30 @@ def test_fork_displacement_requires_matching_load_case(workbench) -> None:
         assert result["status"] == "ok", result
         return result["design_targets_written"][0]
 
+    def check_mapping(metrics, passing, unknown):
+        rows = {row["target_id"]: row for row in metrics["target_mapping"]}
+        for key in passing:
+            assert rows[key]["status"] == "mapped"
+            assert rows[key]["matched_metric"] == "max_displacement"
+            assert rows[key]["load_case_id"] == "load_case_001"
+        for key in unknown:
+            assert rows[key]["status"] != "mapped"
+            assert rows[key]["matched_metric"] is None
+            assert rows[key]["load_case_id"] is None
+
     def check(passing, unknown):
         core = compare_design_targets_for_package(package)
         with patch.object(cae_run_comparison, "_run_metrics", wraps=cae_run_comparison._run_metrics) as metrics:
             response = _tool("aieng.agent_context", project)
         assert metrics.call_count == 1
+        check_mapping(response["computed_metrics"], passing, unknown)
         context = response["target_comparison"]
         cases = response["agent_brief"]["load_case_requirements"]
         if passing and unknown:
+            client = TestClient(create_app(workbench))
+            result = client.get(f"/api/projects/{project_id}/computed-metrics")
+            assert result.status_code == 200
+            check_mapping(result.json(), passing, unknown)
             assert _tool("aieng.inspect_package", project)["load_case_requirements"] == cases
         for item in context["unknown_targets"]:
             index = next(i for i, case in enumerate(cases) if item["target_id"] == case["name"] + "__max_displacement")

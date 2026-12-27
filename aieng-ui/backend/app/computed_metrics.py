@@ -288,7 +288,18 @@ def _scalar_metric_names(metrics: dict[str, Any]) -> set[str]:
     }
 
 
-def build_target_mapping(doc: dict[str, Any] | None, design_targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _requires_case_evidence(target: dict[str, Any]) -> bool:
+    metric = target.get("metric") or target.get("target_type")
+    return str(target.get("source")).endswith("(cae.author_load_case)") and str(metric).replace(
+        "maximum_", "max_"
+    ) in {"max_displacement", "max_von_mises_stress", "minimum_safety_factor"}
+
+
+def build_target_mapping(
+    doc: dict[str, Any] | None, design_targets: list[dict[str, Any]],
+    *, core_items: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Map metrics using only fresh, same-package core items for authored scalar cases."""
     if not isinstance(doc, dict):
         doc = {}
     global_metrics = _scalar_metric_names(doc.get("global_metrics") or {})
@@ -303,7 +314,7 @@ def build_target_mapping(doc: dict[str, Any] | None, design_targets: list[dict[s
             metric_load_cases.setdefault(str(metric), set()).add(load_case_id)
 
     mapping: list[dict[str, Any]] = []
-    for target in design_targets:
+    for index, target in enumerate(design_targets):
         target_id = str(target.get("target_id") or target.get("id") or "unknown")
         label = str(target.get("label") or target.get("target_type") or target_id)
         metric = target.get("metric") or target.get("target_type")
@@ -311,10 +322,22 @@ def build_target_mapping(doc: dict[str, Any] | None, design_targets: list[dict[s
         if not isinstance(metric, str) or not metric:
             mapping.append({"target_id": target_id, "target_label": label, "metric": "", "load_case_id": load_case_id, "status": "unknown", "matched_metric": None, "summary": "Target has no metric name to map."})
             continue
-        if metric in global_metrics:
+        cases = metric_load_cases.get(metric, set())
+        if _requires_case_evidence(target):
+            # Core preserves target order and withholds actuals unless the archived
+            # run proves this exact setup. A failed limit still has a valid result.
+            item = core_items[index] if core_items and index < len(core_items) else {}
+            case = next(iter(cases)) if len(cases) == 1 else None
+            if not (case and target_id == item.get("target_id") == f"{case}__{metric}"
+                    and item.get("target_type") == metric and item.get("actual", {}).get("value") is not None):
+                mapping.append({"target_id": target_id, "target_label": label, "metric": metric,
+                                "load_case_id": None, "status": "unknown", "matched_metric": None,
+                                "summary": "No verified result for this authored load case."})
+                continue
+            load_case_id = case
+        elif metric in global_metrics:
             mapping.append({"target_id": target_id, "target_label": label, "metric": metric, "load_case_id": load_case_id, "status": "mapped", "matched_metric": metric, "summary": f"Metric '{metric}' is available globally."})
             continue
-        cases = metric_load_cases.get(metric, set())
         if isinstance(load_case_id, str) and load_case_id:
             if load_case_id in cases:
                 mapping.append({"target_id": target_id, "target_label": label, "metric": metric, "load_case_id": load_case_id, "status": "mapped", "matched_metric": metric, "summary": f"Metric '{metric}' is available for load case '{load_case_id}'."})
@@ -347,8 +370,13 @@ def _response(project_id: str, doc: dict[str, Any] | None, warnings: list[str], 
 
 def get_computed_metrics(
     settings: Settings, project_id: str, *, package_reader: PackageReadCache | None = None,
+    core_items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Read metrics, optionally borrowing this package's reader for this operation."""
+    """Read metrics and map targets using fresh evidence from this operation.
+
+    With no supplied comparisons, verify authored cases on demand. Callers
+    using just the metric document can pass core_items=[] to skip verification.
+    """
     try:
         pkg = _resolve_package(settings, project_id)
     except HTTPException as exc:
@@ -374,7 +402,17 @@ def get_computed_metrics(
         # produced a user import. Nothing recorded stays nothing.
         stored = raw.get("metrics_source") if isinstance(raw, dict) else None
         doc["metrics_source"] = dict(stored) if isinstance(stored, dict) else {}
-    return _response(project_id, doc, warnings, [], artifact_path=_COMPUTED_METRICS_PATH, target_mapping=build_target_mapping(doc, design_targets))
+    if core_items is None and any(_requires_case_evidence(t) for t in design_targets):
+        from .target_comparison import _import_core_comparator
+
+        comparator = _import_core_comparator(settings)
+        if comparator:
+            try:
+                core_items = comparator(pkg).get("items")
+            except (FileNotFoundError, ValueError):
+                warnings.append("Could not verify authored load case evidence.")
+    mapping = build_target_mapping(doc, design_targets, core_items=core_items)
+    return _response(project_id, doc, warnings, [], artifact_path=_COMPUTED_METRICS_PATH, target_mapping=mapping)
 
 
 def preview_computed_metrics(settings: Settings, project_id: str, payload: Any) -> dict[str, Any]:

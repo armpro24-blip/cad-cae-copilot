@@ -354,7 +354,7 @@ def _section_engineering_setup_draft(pkg: Path | None) -> dict[str, Any]:
 
 
 def _section_computed_metrics(settings: Settings, project_id: str) -> dict[str, Any]:
-    resp = get_computed_metrics(settings, project_id)
+    resp = get_computed_metrics(settings, project_id, core_items=[])
     doc = resp.get("document")
     metrics_count = resp.get("metrics_count") or 0
     if not doc or metrics_count == 0:
