@@ -350,6 +350,34 @@ def test_inspect_saved_cases(receive_project, named):
     assert screen["thinning_allowed"] is False and "no strength verification" in screen["scope"]
 
 
+def test_flush_interval_acceptance(mcp_server):
+    from app.cad_acceptance import _check_inputs
+
+    tools = _tool_dict(mcp_server)
+    assert "min_plane_distance_mm" in tools["cad_validate_targets"].description
+    for name in ("cad_validate_targets", "cad_save_acceptance"):
+        item = tools[name].parameters["properties"]["targets"]["items"]
+        assert item["properties"]["min_plane_distance_mm"]["minimum"] == 0
+
+    def check(target):
+        _check_inputs(dict(project_id="p", expected_acceptance_id="a" * 64, targets=[target]))
+
+    pair = dict(kind="faces_flush_within", part_a="a", part_b="b")
+    check(pair)
+    check(dict(pair, face_a="max_z", face_b="max_z", tolerance_mm=1))
+    gap = dict(pair, face_a="max_z:1", face_b="min_z", min_plane_distance_mm=0, tolerance_mm=0.5)
+    check(gap)
+    check(dict(gap, face_a="max_z@1,2", face_b="min_z@1,2", min_plane_distance_mm=0.5))
+    for key in ("face_a", "face_b", "tolerance_mm"):
+        with pytest.raises(ValueError):
+            check({k: v for k, v in gap.items() if k != key})
+    for change in (dict(face_b="max_z"), dict(min_plane_distance_mm=1), dict(min_plane_distance_mm=-1),
+                   dict(min_plane_distance_mm=False), dict(tolerance_mm=True), dict(tolerance_mm=float("inf")),
+                   dict(min_plane_distance_mm=float("nan")), dict(min_plane_distance_mm="0")):
+        with pytest.raises(ValueError):
+            check({**gap, **change})
+
+
 def test_portable_acceptance_through_bore(receive_project):
     from zipfile import ZipFile
     from aieng.package import create_package

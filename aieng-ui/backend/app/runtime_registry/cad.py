@@ -494,6 +494,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "topology.entities (type solid). Match by location before use. "
             "faces_flush_within defaults to the best facing pair. Set face_a and face_b by "
             "extreme, height rank (:N) or location (max_z@-30,0 and min_z@-30,0). "
+            "With both selectors, optionally specify an inclusive gap range on opposing planar faces with "
+            "overlapping projections via min_plane_distance_mm and explicit tolerance_mm (maximum). "
             "Check no_interference separately. "
             "coaxial_within checks the best cylinder pair only. clearance_within measures whole-solid "
             "distance. radial_fit_within requires fit_point_mm and min_clearance_mm for one local "

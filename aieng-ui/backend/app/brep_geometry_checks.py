@@ -853,15 +853,21 @@ def _select_plane(shape, selector):
     return faces[0], axis, direction, level, None
 
 
-def _flush_result(label, distance, angle, tolerance):
+def _flush_result(label, distance, angle, tolerance, minimum=None):
     # Allow subtraction roundoff without scaling the allowance with the world origin.
     passed = distance - tolerance <= 1e-12
+    expected = {"max_plane_distance_mm": tolerance}
+    failure = " exceeds tolerance"
+    if minimum is not None:
+        expected["min_plane_distance_mm"] = minimum
+        passed = passed and distance >= 0 and minimum - distance <= 1e-12
+        failure = " outside interval"
     measured = round(distance, 12)
     return {
         "status": "pass" if passed else "fail",
-        "detail": f"{label} plane pair distance {measured}mm" + ("" if passed else " exceeds tolerance"),
+        "detail": f"{label} plane pair distance {measured}mm" + ("" if passed else failure),
         "measured": {"plane_distance_mm": measured, "plane_angle_deg": round(angle, 4)},
-        "expected": {"max_plane_distance_mm": tolerance},
+        "expected": expected,
     }
 
 
@@ -874,15 +880,18 @@ def _check_selected_flush(solid_a, solid_b, target, tol_dist):
     if not math.isfinite(offset):
         raise ValueError("invalid plane offset")
     opposing = normal_a.IsOpposite(normal_b, 1e-10)
+    minimum = target.get("min_plane_distance_mm")
+    if minimum is not None and not opposing:
+        raise ValueError("flush interval requires opposing normals")
+    gap = offset * normal_a.Coord(axis_a + 1)
     if point_a is not None or point_b is not None:
         # A shared interior point already establishes overlapping projected area.
         if point_a != point_b or not opposing:
             raise ValueError("positional flush requires the same point and opposing normals")
     elif opposing:
-        gap = offset * normal_a.Coord(axis_a + 1)
         if not _overlap_after_translation(face_a, face_b, normal_a, gap):
             raise ValueError("selected opposing faces have no overlapping area")
-    return _flush_result("selected", abs(offset), 0.0, tol_dist)
+    return _flush_result("selected", gap if minimum is not None else abs(offset), 0.0, tol_dist, minimum)
 
 
 def _check_faces_flush(solid_a, solid_b, tol_dist):
@@ -963,6 +972,12 @@ def _run_one(target, solids_info, topo_solids, fields):
         tol = target.get("tolerance_mm", 1.0)
         if type(tol) not in (int, float) or not math.isfinite(tol) or tol < 0:
             raise ValueError("flush tolerance must be a finite nonnegative number")
+        if "min_plane_distance_mm" in target:
+            if not {"face_a", "face_b", "tolerance_mm"} <= target.keys():
+                raise ValueError("min_plane_distance_mm requires face_a, face_b and tolerance_mm")
+            lo = target["min_plane_distance_mm"]
+            if type(lo) not in (int, float) or not math.isfinite(lo) or not 0 <= lo <= tol:
+                raise ValueError("min_plane_distance_mm must be finite and between 0 and tolerance_mm")
         if "face_a" in target or "face_b" in target:
             return _check_selected_flush(shape_a, shape_b, target, tol)
         return _check_faces_flush(shape_a, shape_b, tol)
@@ -1111,6 +1126,8 @@ def run_brep_checks(
             Flush targets may pair face_a and face_b using global min_x through
             max_z. An optional :N selects the zero-based Nth distinct outward
             plane inward from that side, e.g. max_z:1 for a recessed seat.
+            With opposing selected faces, min_plane_distance_mm and explicit
+            tolerance_mm bound their signed separation inclusively.
         topology_map: optional topology map used to map part names to STEP solids.
         timeout: subprocess timeout in seconds.
         assembly_pair_limit: automatic STEP pair budget in addition to explicit
