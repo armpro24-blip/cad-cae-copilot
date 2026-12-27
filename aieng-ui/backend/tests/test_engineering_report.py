@@ -620,6 +620,64 @@ def test_the_report_states_what_a_reviewer_needs_to_judge_the_numbers(tmp_path: 
     assert str(pkg_path) not in " ".join(out["report"]["warnings"])
 
 
+@pytest.mark.parametrize(("deck_revision", "changed"), [(1, True), (0, True), (1, False)])
+def test_report_reopened_with_load_requirements(tmp_path: Path, deck_revision: int, changed: bool) -> None:
+    from app.cae_load_cases import FORMAT_VERSION
+
+    settings = _make_settings(tmp_path)
+    project_id, package = _make_project(settings)
+    _write_report_package(package, source={"run_id": "run_001"})
+    service = {
+        "name": "service <pull>", "material": "Al6061-T6", "fix": "bottom",
+        "load": {"at": "end face", "force_n": 315, "direction": "-Z"},
+        "acceptance": {"max_displacement_mm": 0.65},
+    }
+    peak = {
+        **service, "name": "peak combination",
+        "load": [service["load"], {"at": "rib top", "force_n": 175, "direction": "-Y"}],
+        "acceptance": {"max_displacement_mm": 0.85},
+    }
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("state/revalidation_status.json", json.dumps({
+            "requires_revalidation": changed, "geometry_modified": False,
+            "reason": "setup_changed" if changed else "validated",
+            "current_geometry_revision": 1, "last_validated_geometry_revision": 1,
+        }))
+        zf.writestr("simulation/runs/run_001/deck_provenance.json", json.dumps(
+            {"run_id": "run_001", "geometry_revision": deck_revision}))
+        zf.writestr("simulation/cae_imports/parsed_materials.json", json.dumps(
+            {"materials": [{"name": "Al6061-T6", "yield_strength": 276.0}]}))
+        zf.writestr("task/cae_load_cases.json", json.dumps(
+            {"format_version": FORMAT_VERSION, "load_cases": [service, peak]}))
+        zf.writestr("simulation/runs/run_002/solver_input.inp", "*HEADING\nprepared\n")
+
+    out = generate_engineering_report(settings, project_id)
+    html = out["html"]
+    checks = html.split("Honesty Boundary")[0].lower()
+    if not changed:
+        assert "peak combination" in html and "0.85 mm" in html
+        assert "The analysis setup changed" not in html
+        return
+    assert "hold" in checks
+    if deck_revision == 0:
+        assert "stale" in checks and "geometry" in checks
+        assert out["analysis"]["claim_tier"] == "stale_geometry"
+        assert out["analysis"]["margin"] is None
+        return
+
+    assert "setup" in checks and "stale or mismatched geometry" not in checks
+    assert out["analysis"]["margin"] is None
+    assert "archiv" in html.lower() and "87.4" in html
+    assert "<pull>" not in html and "service &lt;pull&gt;" in html
+    service_text, peak_name, peak_text = html.partition("service &lt;pull&gt;")[2].partition("peak combination")
+    assert peak_name
+    assert "315 N" in service_text and "0.65 mm" in service_text
+    for field in ("315 N", "end face", "-Z", "175 N", "rib top", "-Y", "0.85 mm"):
+        assert field in peak_text
+    assert "run_002" in html
+    assert "prepared" in html.lower() or "input only" in html.lower().replace("-", " ")
+
+
 def test_the_report_checks_each_fact_against_the_current_geometry(tmp_path: Path) -> None:
     """Independent review of #559: facts were shown without checking that they
     describe the current geometry, and a local temp path reached Provenance."""
