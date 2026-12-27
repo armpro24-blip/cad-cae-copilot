@@ -300,7 +300,11 @@ def test_prepare_solver_run_static_mesh_proof(tmp_path: Path, monkeypatch, case:
         return
 
     forbidden = {"cae.generate_solver_input", "cae.run_solver"}
-    if case in ("swapped_legacy", "changed_step"):
+    # Without the optional CAD kernel, topology cannot clear a legacy mesh for remeshing.
+    from importlib.util import find_spec
+
+    if case in ("swapped_legacy", "changed_step") or (case == "legacy" and find_spec("OCP") is None):
+        assert "geometry_review_required" in plan["blocked_reason_codes"]
         forbidden.add("cae.generate_mesh")
         advice = str(plan["preflight"]["missing_items"]).lower()
         assert "geometry" in advice or "step" in advice
