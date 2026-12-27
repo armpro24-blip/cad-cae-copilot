@@ -2802,15 +2802,22 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "input": {"project_id": project_id},
                 "reason": mesh_refusal,
             })
+        deck_codes = []
+        if not preflight["has_input_deck"] or preflight.get("stale_deck"):
+            deck_codes.append(_blocked_reason_codes.DECK_NOT_PREPARED)
+        if preflight["run_already_used"]:
+            deck_codes.append(_blocked_reason_codes.RUN_ALREADY_USED)
         if current_run := preflight.get("current_unused_run"):
             recs.append({
                 "tool": "cae.prepare_solver_run",
                 "input": {"project_id": project_id, "run_id": current_run, "load_case_id": load_case_id},
                 "reason": f"{current_run} already has an unused input matching the current geometry, mesh and setup.",
-                "resolves_blocked_reason_codes": [_blocked_reason_codes.DECK_NOT_PREPARED],
+                "resolves_blocked_reason_codes": deck_codes,
             })
-        elif not preflight["has_input_deck"] or preflight.get("stale_deck") or rebind_recovers or mesh_refusal:
-            resolves = ["degenerate_tetrahedra"] if mesh_refusal else [_blocked_reason_codes.DECK_NOT_PREPARED]
+        elif deck_codes or rebind_recovers or mesh_refusal:
+            if mesh_refusal:
+                deck_codes.append("degenerate_tetrahedra")
+            resolves = deck_codes or [_blocked_reason_codes.DECK_NOT_PREPARED]
             if rebind_recovers:
                 # Deck generation re-resolves the retired faces from the
                 # setup's recorded phrases (measured on a copy by the preflight).
@@ -2827,8 +2834,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "reason": (
                     (
                         f"Generate the deck for the current geometry and setup under {deck_run_id}, "
-                        "keeping the earlier run intact to compare against."
-                        if preflight.get("stale_deck") or rebind_recovers or mesh_refusal
+                        "preserving the earlier run as history. Preflight again before requesting approval."
+                        if preflight["run_already_used"] or preflight.get("stale_deck") or rebind_recovers or mesh_refusal
                         else (
                             "Missing solver input deck; generate it once mesh, solver "
                             "settings, material, boundary conditions and loads are present."
@@ -3055,8 +3062,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if not has_input_deck:
             deck_hint = f" (or external: {input_deck_path_str})" if input_deck_path_str else ""
             missing_items.append(f"simulation/runs/{run_id}/solver_input.inp{deck_hint}")
-        if not ccx_available:
-            missing_items.append(f"CalculiX command unavailable: {ccx_reason}")
         if not topology_refs_ok:
             missing_items.append(
                 "stale_topology_references: CAE face references do not match current geometry."
@@ -3071,13 +3076,25 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 f"{stale_mesh[0]} but the project is at {stale_mesh[1]}. Re-run "
                 "cae.generate_mesh before generating a deck."
             )
+        # overwrite=False protects stored files, not execution: a second solve
+        # can leave the old record or results alongside new metrics.
+        run_prefix = f"simulation/runs/{run_id}"
+        used = any(f"{run_prefix}/{name}" in names for name in (
+            "solver_run.json", "solver_log.txt", "outputs/result.frd", "outputs/result.dat",
+        ))
         current_run = None
-        if stale_deck and not missing_items and deck_member == f"simulation/runs/{run_id}/solver_input.inp":
+        if (stale_deck or used) and not missing_items and deck_member == f"{run_prefix}/solver_input.inp":
             current_run = _current_unused_input(package_path, run_id)
+        if not ccx_available:
+            missing_items.append(f"CalculiX command unavailable: {ccx_reason}")
+        if current_run:
+            advice = f"Use cae.prepare_solver_run with run_id={current_run} to check its existing input."
+        if used:
+            used_reason = f"{run_id} has solver artifacts. Archived results alone do not verify the current setup."
+            missing_items.append(f"run_already_used: {used_reason}")
         if stale_deck and mesh_blocker:
             missing_items.append(f"stale_deck: {stale_reason}")
-        elif current_run:
-            advice = f"Use cae.prepare_solver_run with run_id={current_run} to check its existing input."
+        elif stale_deck and current_run:
             missing_items.append(f"stale_deck: {stale_reason} Running {run_id} is refused. {advice}")
         elif stale_deck:
             missing_items.append(
@@ -3091,7 +3108,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             and nset_binding_valid
         )
 
-        run_prefix = f"simulation/runs/{run_id}"
         planned_artifacts: list[dict[str, str]] = [
             {"path": f"{run_prefix}/solver_run.json", "kind": "solver_run_record", "role": "run_metadata"},
             {"path": f"{run_prefix}/solver_log.txt", "kind": "solver_log", "role": "solver_stdout"},
@@ -3114,6 +3130,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         ]
         warnings.extend(topology_validation.get("warnings") or [])
         warnings.extend(nset_validation.get("warnings") or [])
+        if used:
+            warnings.append(used_reason)
         if not ready_to_run:
             warnings.append(f"Run is not ready: {len(missing_items)} item(s) missing.")
 
@@ -3129,6 +3147,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "has_parsed_bcs": has_parsed_bcs,
             "has_legacy_load_case": legacy_load_case,
             "has_input_deck": has_input_deck,
+            "run_already_used": used,
             "ccx_available": ccx_available,
             "missing_items": missing_items,
             "topology_references_valid": topology_refs_ok,
@@ -3172,6 +3191,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "stale_mesh": stale_mesh,
                 "stale_deck": stale_deck,
                 "current_unused_run": current_run,
+                "run_already_used": used,
                 "selector_rebind_recovers": rebind_recovers,
                 "selector_rebind_nsets_valid": bool(
                     selector_rebind and selector_rebind.get("nset_valid_after")
@@ -3244,7 +3264,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             })
 
         next_actions_raw: list[dict[str, Any]] = list(recommendations)
-        if not ready_to_run and not mesh_refusal and not mesh_blocker:
+        if not ready_to_run and not mesh_refusal and not mesh_blocker and not used:
             next_actions_raw.insert(
                 0,
                 {
@@ -3300,7 +3320,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "solver_execution_performed": False,
             "setup_description": _describe_cae_setup(package_path),
             "preflight": preflight,
-            "planned_artifacts": planned_artifacts,
+            "planned_artifacts": [] if used else planned_artifacts,
             "warnings": warnings,
             "blocked_reason_codes": preflight["blocked_reason_codes"],
             "blocked_reason_code_details": preflight["blocked_reason_code_details"],
@@ -3315,6 +3335,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     for detail in item.get(key, []):
                         if detail["code"] == _blocked_reason_codes.DECK_NOT_PREPARED:
                             detail.update(description=stale_reason, recommended_action=advice)
+                        elif detail["code"] == _blocked_reason_codes.RUN_ALREADY_USED:
+                            detail.update(recommended_action=advice)
         return result
 
     def _tool_cae_generate_solver_input(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:

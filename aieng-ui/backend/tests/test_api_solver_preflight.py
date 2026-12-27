@@ -523,6 +523,77 @@ def test_prepare_solver_run_recommended_next_calls(tmp_path: Path, monkeypatch) 
     assert "cae.run_solver" not in tools
 
 
+@pytest.mark.parametrize("artifact", ["solver_run.json", "solver_log.txt", "outputs/result.frd", "outputs/result.dat"])
+def test_prepare_solver_run_preserves_used_run(tmp_path, monkeypatch, artifact):
+    from app import runtime, runtime_tool_registry
+
+    create_app(_make_patch_settings(tmp_path))
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["fake"], "stub"))
+    pkg = tmp_path / "used.aieng"
+    _make_preflight_package(pkg, input_deck=True)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr(f"simulation/runs/run_001/{artifact}", "{}")
+
+    before = pkg.read_bytes()
+    result = runtime.invoke_tool("cae.prepare_solver_run", {"package_path": str(pkg)})
+    assert pkg.read_bytes() == before
+    assert not result["ready_to_run"] and not result["preflight"]["stale_deck"]
+    assert result["blocked_reason_codes"] == ["run_already_used"]
+    assert result["receipt"]["status"] == "warning" and result["requires_approval"]
+    for calls in (result["recommended_next_calls"], result["next_actions"], result["receipt"]["next_actions"]):
+        call, = calls
+        assert call["tool"] == "cae.generate_solver_input"
+        assert call["input"] == {"package_path": str(pkg), "run_id": "run_002"}
+
+
+def test_prepare_solver_run_redirects_used_run_to_verified_input(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from aieng.simulation import deck_generator as dg
+    from app import runtime, runtime_tool_registry, simulation_runner as sr
+
+    create_app(_make_patch_settings(tmp_path))
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["fake"], "stub"))
+    pkg = tmp_path / "used.aieng"
+    _make_preflight_package(pkg, input_deck=True)
+    with zipfile.ZipFile(pkg) as zf:
+        setup = dg._setup_sha256(zf)
+        mesh = zf.read("simulation/mesh/mesh.inp")
+    member = "simulation/runs/run_002/solver_input.inp"
+    entry = {"solver_input": member, "deck_provenance": "simulation/runs/run_002/deck_provenance.json"}
+    hashes = {"step_sha256": sha256(b"step").hexdigest(), "mesh_sha256": sha256(mesh).hexdigest()}
+    sr._write_members_to_package(pkg, {
+        "simulation/runs/run_001/solver_run.json": b'{"state":"completed","solved":true}',
+        "geometry/normalized.step": b"step",
+        dg.MESH_METADATA_PATH: json.dumps(dict(hashes, generator="gmsh", geometry_revision=0)).encode(),
+        "manifest.json": json.dumps({"resources": {"simulation": {"runs": {"run_002": entry}}}}).encode(),
+        member: b"deck",
+        entry["deck_provenance"]: json.dumps({
+            "solver_input": member, "run_id": "run_002", "geometry_revision": 0, "setup_sha256": setup,
+            "geometry_link": dict(hashes, solver_input_sha256=sha256(b"deck").hexdigest()),
+        }).encode(),
+    })
+    tool = "cae.prepare_solver_run"
+    args = {"package_path": str(pkg)}
+    result = runtime.invoke_tool(tool, args)
+    assert result["run_id"] == "run_001" and not result["ready_to_run"]
+    for calls in (result["recommended_next_calls"], result["next_actions"], result["receipt"]["next_actions"]):
+        call, = calls
+        assert call["tool"] == tool and call["input"]["run_id"] == "run_002"
+        assert "generate_solver_input" not in json.dumps(call)
+    fresh = runtime.invoke_tool(tool, call["input"])
+    assert fresh["ready_to_run"] and fresh["requires_approval"]
+    conflict = runtime.invoke_tool(tool, {**args, "run_id": "run_001", "input_deck_path": member})
+    assert not conflict["ready_to_run"] and "run_id_conflict" in str(conflict["preflight"]["missing_items"])
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (None, "missing"))
+    unavailable = runtime.invoke_tool(tool, args)
+    assert "solver_unavailable" in unavailable["blocked_reason_codes"]
+    assert unavailable["recommended_next_calls"][0]["tool"] == tool
+    sr._write_members_to_package(pkg, {member: b"changed"})
+    fallback = runtime.invoke_tool(tool, args)["recommended_next_calls"][0]
+    assert fallback["tool"] == "cae.generate_solver_input" and fallback["input"]["run_id"] == "run_003"
+
+
 def test_prepare_solver_run_recommends_run_solver_when_ready(tmp_path: Path) -> None:
     """When all artifacts are present and ccx is available, the final recommendation is cae.run_solver."""
     from unittest.mock import patch
