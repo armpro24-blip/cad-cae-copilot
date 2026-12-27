@@ -191,7 +191,7 @@
                   "type": "string"
                 },
                 "normal": {
-                  "type": "array",
+                  "type": ["array", "null"],
                   "items": {
                     "type": "number"
                   }

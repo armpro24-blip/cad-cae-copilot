@@ -163,6 +163,14 @@ def test_the_finalized_document_satisfies_the_packaged_schema() -> None:
     assert region["mappings"][0]["cae_type"] == "analysis_region"
     jsonschema.validate(region, schema)
 
+    # Older packages recorded null for a curved face with no single normal.
+    signature = {"surface_type": "cylinder", "normal": None}
+    region["mappings"][0]["face_signatures"] = {"face_012": signature}
+    jsonschema.validate(region, schema)
+    signature["normal"] = "unknown"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(region, schema)
+
 
 def test_partially_mapped_keeps_a_real_confidence() -> None:
     """`partially_mapped` + `confidence: "none"` is rejected by validate.py.
