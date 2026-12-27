@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-l
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "../api";
+import { loadProjectSummary } from "../loadProjectSummary";
 import type { ProjectRecord, ProjectSummary, SolverFieldDescriptor } from "../types";
 import { useWorkbenchApp } from "./useWorkbenchApp";
 import { AppChrome } from "./AppChrome";
@@ -98,6 +99,31 @@ afterEach(() => {
   vi.unstubAllGlobals();
   sessionStorage.removeItem(selectionKey);
   history.replaceState(null, "", "/");
+});
+
+it.each([
+  ["imported STEP", ["geometry/source.step", "geometry/normalized.step"], "/api/projects/p1/cad-preview"],
+  ["no CAD", ["manifest.json"], null],
+  ["edited base", ["geometry/source.step", "geometry/normalized.step", "geometry/source.py"], null],
+] as const)("opens a solved package with %s via the composed summary", async (_, paths, preview) => {
+  setup();
+  const get = vi.fn(async (path: string) => {
+    if (path === "/api/projects") return [{ id: "p1", status: "converted", updated_at: "v1" }];
+    if (path.endsWith("/cae-result-summary")) return { status: { has_results: true } };
+    if (path.endsWith("/artifact-manifest")) return { artifacts: paths.map(path => ({ path })) };
+    return { exists: !path.includes("design_review"), parsed_json: {} };
+  });
+  vi.mocked(api.getProject).mockImplementation(id =>
+    loadProjectSummary(id, get as unknown as Parameters<typeof loadProjectSummary>[1]));
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.summary_mode).toBe("composed"));
+  if (preview) {
+    expect(result.current.effectiveViewerUrl).toContain(preview);
+    expect(result.current.effectiveViewerFormat).toBe("glb");
+  } else {
+    expect(result.current.effectiveViewerUrl).toBeNull();
+  }
+  expect(get).not.toHaveBeenCalledWith("/api/projects/p1");
 });
 
 it("restores an explicit project switch on same-tab reload without first loading p1", async () => {

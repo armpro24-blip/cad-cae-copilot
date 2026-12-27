@@ -179,11 +179,13 @@ export function useWorkbenchApp() {
   );
 
   const fallbackViewerUrl = useMemo(() => projectViewerUrl(selectedProject), [selectedProject]);
-  // A restored STEP import can have no published asset. Never reuse the
+  // A new or restored STEP import can have no published asset. Never reuse the
   // outgoing edit's live preview URL or format for that package.
   const restoredStep = summary?.project.status === "converted" && !summary.viewer_url &&
     summary.members.includes("geometry/source.step") && summary.members.includes("geometry/normalized.step") &&
-    !summary.members.includes("geometry/preview.stl");
+    !summary.members.includes("geometry/preview.stl") &&
+    (summary.members.includes("geometry/preview.glb") ||
+      (!summary.members.includes("geometry/source.py") && !summary.members.includes("geometry/generated.step")));
   const rawViewerUrl = restoredStep ? `/api/projects/${summary.project.id}/cad-preview`
     : cadPreviewUrl ?? summary?.viewer_url ?? fallbackViewerUrl;
   const viewerVersion = versionForModel(summary?.project?.updated_at ?? selectedProject?.updated_at);

@@ -39,6 +39,12 @@ async function fastSummary(projectId: string, get: Get): Promise<ProjectSummary 
   // A setup kept elsewhere (simulation/setup.yaml) is normalised by the full endpoint.
   if (!materials.exists || !supports.exists) return null;
 
+  // Unpublished imports need actual ZIP membership for the read-only CAD preview.
+  const members = project.status === "converted" && !project.web_asset
+    ? (await get<{ artifacts: { path: string }[] }>(`/api/projects/${projectId}/artifact-manifest`))
+        .artifacts.map(entry => entry.path)
+    : [];
+
   const rows = (response: ArtifactResponse, key: string): Rows => {
     const value = (response.parsed_json as Record<string, unknown> | null)?.[key];
     return Array.isArray(value) ? (value as Rows) : [];
@@ -53,5 +59,5 @@ async function fastSummary(projectId: string, get: Get): Promise<ProjectSummary 
     mapping: mapping.parsed_json,
     result_summary: results,
   } as unknown as Cae;
-  return { project, members: [], manifest: manifest.parsed_json as Record<string, unknown>, summary_mode: "composed", cae };
+  return { project, members, manifest: manifest.parsed_json as Record<string, unknown>, summary_mode: "composed", cae };
 }
