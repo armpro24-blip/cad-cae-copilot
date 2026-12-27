@@ -154,7 +154,10 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
     even when it has no result, because "this run exists and produced nothing"
     is a fact the caller needs in order to refuse honestly.
     """
-    package = Path(package_path)
+    return _run_inventory(Path(package_path))[0]
+
+
+def _run_inventory(package: Path) -> tuple[list[dict[str, Any]], list[str]]:
     runs: dict[str, dict[str, Any]] = {}
     with zipfile.ZipFile(package, "r") as zf:
         names = zf.namelist()
@@ -203,7 +206,7 @@ def list_runs(package_path: str | Path) -> list[dict[str, Any]]:
                     # entities they APPLIED; earlier ones listed every mapping
                     # entry, stale ones included.
                     record["bindings_applied_only"] = isinstance(data.get("setup_nsets"), dict)
-    return [runs[key] for key in sorted(runs, key=_sort_key)]
+    return [runs[key] for key in sorted(runs, key=_sort_key)], names
 
 
 def _sha256(zf: zipfile.ZipFile, member: str) -> str:
@@ -741,17 +744,25 @@ def compare_runs(
             "message": f"No package at {package}",
         }
 
-    runs = list_runs(package)
+    runs, members = _run_inventory(package)
     solved = [run for run in runs if run["frd_member"]]
     if not baseline_run and not current_run and len(solved) < 2:
+        message = (
+            f"A before/after comparison needs two runs with results; this "
+            f"package has {len(solved)}. Re-solve after the edit under a new "
+            "run_id (see workflow E)."
+        )
+        if not runs and "engineering_context/multi_load.json" in members:
+            evidence = " and evidence manifest" if "engineering_context/evidence/manifest.json" in members else ""
+            message = (
+                "Comparison needs two project runs with results. Found zero project runs. "
+                f"Portable plan{evidence} detected by filename only. "
+                "Inspect each imported project with cae_preview_recipe(project_id=..., imported=true, solver_budget=0)."
+            )
         return {
             "status": "error",
             "code": "not_enough_runs",
-            "message": (
-                f"A before/after comparison needs two runs with results; this "
-                f"package has {len(solved)}. Re-solve after the edit under a new "
-                "run_id (see workflow E)."
-            ),
+            "message": message,
             "runs": [run["run_id"] for run in runs],
         }
 
