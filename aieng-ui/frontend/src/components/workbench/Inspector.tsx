@@ -63,6 +63,7 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               goal={goal}
               onGoal={setGoal}
               selection={app.selection ?? []}
+              selectionRevision={app.selectionRevision}
               selectionShared={Boolean(app.selectionShared)}
               onSelect={app.select}
               loadCase={app.selectedLoadCaseId ?? null}

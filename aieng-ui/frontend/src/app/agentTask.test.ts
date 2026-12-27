@@ -72,6 +72,7 @@ it("hands over exact objects, units, load case and limits", () => {
   const [load] = setupItems(setupFromSummary(cae, brep));
   const task = {
     projectId: "p1", projectName: "Bracket", goal: " Cut stress by 30% ", selection: [plate.item, plate.faces[0], load],
+    selectionRevision: { projectId: "p1", geometryId: "g1", revisionId: "r1" },
     scope: "selection" as const, keepSetup: true, loadCase: "load_case_001",
   };
   const text = agentTaskText(task);
@@ -81,11 +82,31 @@ it("hands over exact objects, units, load case and limits", () => {
   expect(text).toContain("- load 500 N −Z load_001 (top · f1 · load_001)");
   expect(text).toContain("Scope for authorized edits: Only the selection.");
   expect(text).toContain("Keep the loads, supports and material as they are.");
+  expect(text).toContain("geometry_id: g1, revision_id: r1");
+  expect(text).toContain("Before resolving pointers, verify both geometry_id and revision_id against aieng_agent_context");
+  expect(text).toContain("Without a live selection, matching explicit copied references may be checked for read-only measurement");
+  expect(text).toContain("Follow the goal and required approvals");
 
   // "Only the selection" means nothing without one.
   const open = agentTaskText({ ...task, selection: [], keepSetup: false, loadCase: null });
   expect(open).toContain("Scope for authorized edits: Anything in the model.");
   expect(open).not.toContain("Keep the loads");
+  expect(open).not.toMatch(/geometry_id|revision_id|Selection at copy time/);
   expect(open).toContain("aieng_agent_readme, then aieng_list_projects, then aieng_agent_context with the project_id above");
   expect(open).not.toContain("aieng.agent_context");
+});
+
+it.each([
+  null,
+  { projectId: "other", geometryId: "g1", revisionId: "r1" },
+  { projectId: "p1", geometryId: null, revisionId: "r1" },
+  { projectId: "p1", geometryId: "g1", revisionId: "" },
+])("requires clarification for unverified selection identity %j", (selectionRevision) => {
+  const text = agentTaskText({
+    projectId: "p1", projectName: "Bracket", goal: "Measure", selection: [partNodes(brep)[0].faces[0]],
+    selectionRevision, scope: "selection", keepSetup: false, loadCase: null,
+  });
+  expect(text).toContain("Selection at copy time: unverified");
+  expect(text).not.toMatch(/geometry_id:|revision_id:/);
+  expect(text).toContain("Stop and clarify stale, unverified or conflicting targets");
 });

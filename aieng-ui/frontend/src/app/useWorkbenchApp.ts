@@ -150,11 +150,12 @@ export function useWorkbenchApp() {
   }, [dismissChange, clearItems]);
   const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
   useEffect(() => setViewAxes(null), [modelKey]);
+  const selectionReady = selectionChecked && revision?.projectId === selectedId && revision.version === geometryVersion;
   const selectionShared = useSharedSelection({
     revision,
     selection,
     view: viewAxes,
-    ready: selectionChecked && revision?.projectId === selectedId && revision.version === geometryVersion,
+    ready: selectionReady,
   });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
@@ -623,6 +624,7 @@ export function useWorkbenchApp() {
     stepHistory,
     stepping,
     selectionShared,
+    selectionRevision: selectionReady ? revision : null,
     setViewAxes,
     sizingSweepReport,
     meshConvergenceReport,

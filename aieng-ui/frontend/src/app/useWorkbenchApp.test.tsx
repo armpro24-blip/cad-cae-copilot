@@ -194,6 +194,43 @@ it("hands off a setup task to the connected agent and keeps it selectable if cop
   expect(view.getByLabelText("Workbench project status").textContent).toContain("1 waiting");
 });
 
+it("copies a face with both IDs only once its graph and revision are current", async () => {
+  const { refresh } = setup();
+  const graph = { entities: { faces: [{ id: "f", radius_mm: 3 }] } };
+  const getGraph = vi.spyOn(api, "getBrepGraph").mockResolvedValue(graph);
+  const diff = vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, geometry_id: "g", revision_id: "r1" });
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.selectionRevision?.revisionId).toBe("r1"));
+  act(() => result.current.select({ pointer: "@face:f", label: "bore", surface_type: "cylinder", roles: [] }));
+  const view = render(<I18nProvider><AppChrome app={result.current} /></I18nProvider>);
+  fireEvent.change(view.getByLabelText("Goal"), { target: { value: "Measure this" } });
+  fireEvent.click(view.getByRole("button", { name: "Copy task for agent" }));
+  await view.findByText(/^Copied\./);
+  expect(write.mock.calls[0][0]).toContain("@face:f");
+  expect(write.mock.calls[0][0]).toContain("geometry_id: g, revision_id: r1");
+
+  const pendingGraph = deferred<typeof graph>();
+  const pendingDiff = deferred<Awaited<ReturnType<typeof api.getEditDiff>>>();
+  getGraph.mockReturnValueOnce(pendingGraph.promise);
+  diff.mockReturnValueOnce(pendingDiff.promise);
+  await refresh("v2");
+  expect(result.current.selectionRevision).toBeNull();
+  await act(async () => pendingGraph.resolve(graph));
+  expect(result.current.selectionRevision).toBeNull();
+  await act(async () => pendingDiff.resolve({ available: false, geometry_id: "g", revision_id: "r2" }));
+  expect(result.current.selectionRevision?.revisionId).toBe("r2");
+
+  const unchecked = deferred<typeof graph>();
+  getGraph.mockReturnValueOnce(unchecked.promise);
+  diff.mockResolvedValueOnce({ available: false, geometry_id: "g", revision_id: "r3" });
+  await refresh("v3");
+  expect(result.current.revision?.revisionId).toBe("r3");
+  expect(result.current.selectionRevision).toBeNull();
+  await act(async () => unchecked.resolve(graph));
+  expect(result.current.selectionRevision?.revisionId).toBe("r3");
+});
+
 it("offers one file picker in the empty viewer and imports the chosen file", async () => {
   setup().clearProjects();
   const create = vi.spyOn(api, "createProject").mockResolvedValue({

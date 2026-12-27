@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Copy, Play, X } from "lucide-react";
 
-import { agentTaskText, CHANGE_SCOPES, type ChangeScope } from "../../app/agentTask";
+import { agentTaskText, CHANGE_SCOPES, type AgentTask, type ChangeScope } from "../../app/agentTask";
 import { partNodes } from "../../app/modelTree";
 import { translateText } from "../../i18n";
 import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
@@ -15,6 +15,7 @@ type TaskPanelProps = {
   goal: string;
   onGoal(goal: string): void;
   selection: PickedFace[];
+  selectionRevision: AgentTask["selectionRevision"];
   /** The connected agent can read the selection itself. */
   selectionShared: boolean;
   onSelect(item: PickedFace, additive: boolean): void;
@@ -34,7 +35,8 @@ const SETUP_GOAL =
 
 /** State a goal about the selected objects and hand it to the connected agent. */
 export function TaskPanel({
-  project, goal, onGoal, selection, selectionShared, onSelect, loadCase, brep, parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
+  project, goal, onGoal, selection, selectionRevision, selectionShared, onSelect, loadCase, brep,
+  parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
 }: TaskPanelProps) {
   const [scope, setScope] = useState<ChangeScope>("adjacent");
   const [keepSetup, setKeepSetup] = useState(true);
@@ -42,7 +44,7 @@ export function TaskPanel({
   const [edit, setEdit] = useState<{ param: EditableParameter; value: number } | null>(null);
 
   const text = agentTaskText({
-    projectId: project.id, projectName: project.name, goal, selection, scope, keepSetup: hasSetup && keepSetup, loadCase,
+    projectId: project.id, projectName: project.name, goal, selection, selectionRevision, scope, keepSetup: hasSetup && keepSetup, loadCase,
   });
   const copyState = copied?.text === text ? copied : null;
 
