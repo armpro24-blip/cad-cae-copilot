@@ -918,6 +918,9 @@ def test_mcp_guides_use_listed_names_only(monkeypatch) -> None:
     monkeypatch.setattr("app.mcp_server._BACKEND_URL", "")
     server = _build_mcp_server(compact_surface=False)
     listed = _tool_dict(server)
+    for dotted in ("aieng.agent_readme", "cad.execute_build123d", "cae.setup_static"):
+        assert dotted not in server.instructions
+        assert _mcp_name(dotted) in listed and _mcp_name(dotted) in server.instructions
     for topic, dotted in (("cad", "cad.validate_targets"), ("cae", "cae.compare_runs")):
         name = _mcp_name(dotted)
         assert name in listed

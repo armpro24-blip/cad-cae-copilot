@@ -957,7 +957,8 @@ def _build_mcp_server(
         tool_defs = [t for t in tool_defs if mcp_tool_surface.is_essential_mcp_tool(t["name"])]
     listed_tools = {t["name"]: t["name"].replace(".", "_") for t in tool_defs}
 
-    mcp = FastMCP(name, instructions=_server_instructions(experimental_tools, cad_surface=cad_surface))
+    instructions = _server_instructions(experimental_tools, cad_surface=cad_surface)
+    mcp = FastMCP(name, instructions=_render_guide_tools(instructions, listed_tools))
     _register_mcp_first_prompts_and_resources(mcp)
     read_guide_topics: set[str] = set()
 
