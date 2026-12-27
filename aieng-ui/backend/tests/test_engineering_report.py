@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import zipfile
+from html import unescape
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,8 +42,11 @@ def _make_project(settings: Settings) -> tuple[str, Path]:
 
 
 def _write_report_package(pkg_path: Path, *, source: dict | None = None, stress_limit: int = 200,
-                          balance: str | None = None) -> None:
+                          balance: str | None = None, bounds: list[float] | None = None) -> None:
     pkg_path.parent.mkdir(parents=True, exist_ok=True)
+    solid: dict = {"id": "body_001", "type": "solid", "name": "machined_bracket"}
+    if bounds is not None:
+        solid["bounding_box"] = bounds
     feature_graph = {
         "format_version": "0.1.0",
         "features": [
@@ -102,7 +107,7 @@ def _write_report_package(pkg_path: Path, *, source: dict | None = None, stress_
             json.dumps({
                 "format_version": "0.1",
                 "entities": [
-                    {"id": "body_001", "type": "solid", "name": "machined_bracket"},
+                    solid,
                     {"id": "face_001", "type": "face"},
                 ],
             }),
@@ -626,6 +631,39 @@ def test_report_cad_review_rejects_stale_or_forged_inputs_before_writing(tmp_pat
         assert not list((pkg.parent / "reports").glob("*")), bad
 
 
+def test_report_cad_review_dimensions(report_project):
+    from app import runtime
+
+    pid, pkg = report_project
+    _write_report_package(pkg, balance="balanced", bounds=[0, 0, 0, 20, 40, 60])
+    part = "machined_bracket"
+    targets = [
+        dict(id="envelope", kind="overall_size", size_mm=[20, 40, 60]),
+        dict(id="stock", kind="part_size", part=part, size_mm=[20, 45, 52], tolerance_mm=2),
+        dict(id="position", kind="part_center", part=part, center_mm=[6, 20, 30]),
+    ]
+    checked = runtime.invoke_tool("cad.validate_targets", dict(project_id=pid, targets=targets))
+    review = dict(targets=targets, expected_acceptance_id=checked["acceptance_id"])
+    out = runtime.invoke_tool("report.generate", dict(project_id=pid, cad_review=review, include_html=True))
+    assert out["summary"]["simulation_checks"]["verdict"] == "pass"
+    envelope, stock, position = out["summary"]["cad_review"]["items"]
+    assert [row["status"] for row in (envelope, stock, position)] == ["pass", "fail", "fail"]
+    html = unescape(out["html"])
+    for row, target in zip((envelope, stock, position), targets):
+        assert row["id"] == target["id"] and row["kind"] == target["kind"]
+        for field in ("expected", "measured", "detail"):
+            assert row[field] and row[field] in html
+    assert re.search(r"X.*Y.*Z", stock["measured"]) and "mm" in stock["measured"]
+    assert re.search(r"20.*40.*60", stock["measured"])
+    assert re.search(r"20.*45.*52.*\b2\b", stock["expected"])
+    assert re.search(r"\b1\b", position["expected"])
+    assert part in stock["detail"] and part in position["detail"]
+    # Signed measured minus expected, then excess beyond explicit 2 mm / default 1 mm.
+    assert re.search(r"Y.*-5.*\b3\b", stock["detail"])
+    assert re.search(r"Z.*\+8.*\b6\b", stock["detail"])
+    assert re.search(r"X.*\+4.*\b3\b", position["detail"])
+
+
 @pytest.mark.parametrize(("target", "verdict"), [
     (dict(kind="part_count", count=2), "fail"),
     # This package has no solid bounds.
@@ -644,6 +682,10 @@ def test_report_cad_review_nonpass(tmp_path: Path, target: dict, verdict: str) -
     result = runtime.invoke_tool("report.generate", dict(project_id=pid, cad_review=review))
     assert result["status"] == "completed"
     assert result["summary"]["cad_review"]["verdict"] == verdict
+    row, = result["summary"]["cad_review"]["items"]
+    assert row["status"] == verdict and checked["targets"][0]["detail"] in row["detail"]
+    if verdict == "unknown":
+        assert not re.search(r"[+-]\d", row["detail"])
     html = Path(result["report_path"]).read_text(encoding="utf-8")
     section = html.split("<h2>", 2)[1]
     assert section.startswith("CAD target checks</h2>")
