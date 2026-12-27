@@ -24,6 +24,7 @@ from typing import Any
 __all__ = [
     "resolve_face_intent",
     "describe_face",
+    "unit_face_normal",
     "normalize_direction",
 ]
 
@@ -75,6 +76,24 @@ def _body_names(topology: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def unit_face_normal(normal: Any) -> list[float] | None:
+    """Return a unit vector for a usable recorded face normal."""
+    if not isinstance(normal, list) or len(normal) != 3:
+        return None
+    try:
+        if not all(type(c) in (int, float) and math.isfinite(c) for c in normal):
+            return None
+    except OverflowError:  # JSON integer outside the float range
+        return None
+    # Scale first so extreme finite magnitudes do not distort the direction.
+    scale = max(map(abs, normal))
+    if not scale:
+        return None
+    scaled = [c / scale for c in normal]
+    length = math.hypot(*scaled)
+    return [c / length for c in scaled]
+
+
 def describe_face(face: dict[str, Any], body_names: dict[str, str] | None = None) -> str:
     """One human-readable line for a face — what an engineer needs to sanity-check."""
     parts = [f"@face:{face.get('id')}"]
@@ -83,9 +102,9 @@ def describe_face(face: dict[str, Any], body_names: dict[str, str] | None = None
     area = face.get("area")
     if isinstance(area, (int, float)):
         parts.append(f"{float(area):.1f} mm²")
-    normal = face.get("normal")
-    if isinstance(normal, list) and len(normal) >= 3:
-        parts.append("normal=[{:.2f}, {:.2f}, {:.2f}]".format(*[float(c) for c in normal[:3]]))
+    normal = unit_face_normal(face.get("normal"))
+    if normal is not None:
+        parts.append("normal=[{:.2f}, {:.2f}, {:.2f}]".format(*normal))
     radius = face.get("radius")
     if isinstance(radius, (int, float)):
         parts.append(f"r={float(radius):.2f} mm")

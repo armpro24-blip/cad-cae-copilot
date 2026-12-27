@@ -686,9 +686,33 @@ def test_prepare_solver_run_stale_topology_recommends_ai_preprocessing(tmp_path:
     assert _blocked_reason_codes.STALE_TOPOLOGY_REFERENCE in ai_rec.get("resolves_blocked_reason_codes", [])
 
 
-@pytest.mark.parametrize("area, normal_z, reverified", [(100, 1, True), (160, 1, True), (160, -1, False)])
+def _plane(normal: list[Any]) -> dict[str, Any]:
+    return {"surface_type": "plane", "normal": normal}
+
+
+_UP = _plane([0, 0, 1])
+
+
+@pytest.mark.parametrize("hash_status, signature, observed, outcome", [
+    pytest.param("ok", _UP, _UP, "verified", id="unchanged"),
+    pytest.param("mismatch", _UP, _UP, "verified", id="resized"),
+    pytest.param("mismatch", _UP, _plane([0, 0, -1]), "changed", id="reversed"),
+    pytest.param("mismatch", _plane([0, 0, 0.1]), _UP, "verified", id="scaled-aligned"),
+    pytest.param("mismatch", _UP, _plane([3, 0, 1]), "changed", id="scaled-oblique"),
+    pytest.param("missing_hash", _UP, _UP, "verified", id="stale-without-hash"),
+    pytest.param("missing_hash", _UP, {"surface_type": "plane"}, "unknown", id="missing-current-normal"),
+    pytest.param("mismatch", {"surface_type": "plane"}, _UP, "unknown", id="missing-bound-normal"),
+    pytest.param("mismatch", _UP, _plane([0, None, 1]), "unknown", id="null-component"),
+    pytest.param("mismatch", _plane([0, 0, True]), _UP, "unknown", id="boolean-component"),
+    pytest.param("mismatch", _plane([0, 0, float("inf")]), _UP, "unknown", id="nonfinite"),
+    pytest.param("mismatch", _UP, _plane([0, 0, 0]), "unknown", id="zero-vector"),
+    pytest.param("mismatch", {}, _UP, "unknown", id="empty-signature"),
+    pytest.param("mismatch", {"surface_type": " "}, _UP, "unknown", id="blank-surface"),
+    pytest.param("mismatch", _UP, {"normal": [0, 0, 1]}, "unknown", id="missing-current-surface"),
+])
 def test_prepare_solver_run_face_reverification(
-    tmp_path: Path, monkeypatch, area: int, normal_z: int, reverified: bool,
+    tmp_path: Path, monkeypatch, hash_status: str, signature: dict[str, Any],
+    observed: dict[str, Any], outcome: str,
 ) -> None:
     from app.blocked_reason_codes import STALE_TOPOLOGY_REFERENCE
     from app.project_io import compute_topology_hash, validate_cae_topology_references
@@ -700,18 +724,18 @@ def test_prepare_solver_run_face_reverification(
     project["aieng_file"] = "preflight.aieng"
     save_project(settings, project)
     pkg = project_dir(settings, project_id) / "preflight.aieng"
-    signature = {"surface_type": "plane", "normal": [0, 0, 1]}
-    bound = {"id": "face_001", "type": "face", "area": 100, **signature}
-    base = {"id": "face_002", "type": "face", **signature, "normal": [0, 0, -1]}
-    current = {**bound, "area": area, "normal": [0, 0, normal_z]}
-    stale = current != bound
+    area = 100 if hash_status == "ok" else 160
+    bound = {"id": "face_001", "type": "face", "area": 100, **_UP}
+    base = {"id": "face_002", "type": "face", **_plane([0, 0, -1])}
+    current = {"id": "face_001", "type": "face", "area": area, **observed}
+    stale = hash_status == "missing_hash"
+    binding = {"stale": True} if stale else {"topology_hash": compute_topology_hash({"entities": [bound, base]})}
     _make_canonical_cae_package(
         pkg, input_deck=True, topology={"entities": [current, base]},
         parsed_loads={"loads": [{"type": "force", "target": "top", "dof": 3, "value": 500}]},
         parsed_bcs={"boundary_conditions": [{"type": "fixed", "target": "base"}]},
         cae_mapping={
-            "topology_hash": compute_topology_hash({"entities": [bound, base]}),
-            "stale": stale,
+            **binding,
             "mappings": [
                 {"cae_entity": "top", "face_ids": ["face_001"],
                  "face_signatures": {"face_001": signature}},
@@ -730,10 +754,13 @@ def test_prepare_solver_run_face_reverification(
     assert resp.status_code == 200
     result = resp.json()["tool_results"][0]["output"]
     preflight = result["preflight"]
+    reverified = outcome == "verified"
+    assert preflight["hash_status"] == hash_status
     assert preflight["cae_mapping_stale"] is stale
     assert preflight["references_reverified"] is reverified
+    assert bool(verdict["face_character_mismatches"]) is (outcome == "changed")
     assert preflight["reverification_note"] == verdict.get("reverification_note")
-    if stale and reverified:
+    if hash_status != "ok" and reverified:
         assert preflight["reverification_note"] in result["warnings"]
     else:
         assert preflight["reverification_note"] is None
