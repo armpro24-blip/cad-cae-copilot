@@ -25,14 +25,15 @@ def mark_unverified_targets(zf: zipfile.ZipFile, targets: list, metrics: dict | 
         if not isinstance(t, dict):
             continue
         metric = t.get("target_type") or t.get("metric")
-        t["_unverified_case"] = (str(t.get("source")).endswith("(cae.author_load_case)")
-                                 and str(metric).replace("maximum_", "max_") in _LIMITS)
-        if t["_unverified_case"]:
+        t["_unverified_case"] = None
+        if (str(t.get("source")).endswith("(cae.author_load_case)")
+                and str(metric).replace("maximum_", "max_") in _LIMITS):
+            t["_unverified_case"] = "No verified result for this authored load case."
             authored.append(t)
     if not authored or not metrics:
         return
     try:
-        case, verified = _verified_case(zf, metrics)
+        case, verified, link_issue = _verified_case(zf, metrics)
         name = case["name"]
         for t in authored:
             metric = t.get("target_type") or t.get("metric")
@@ -40,20 +41,24 @@ def mark_unverified_targets(zf: zipfile.ZipFile, targets: list, metrics: dict | 
                 continue
             limit, unit = _LIMITS[metric]
             key = f"{name}__{metric}"
+            if (t["source"] != f"load case {name!r} (cae.author_load_case)"
+                    or t.get("load_case_id", name) != name or not t.get("target_id", key) == t.get("id") == key):
+                continue
+            if link_issue:
+                t["_unverified_case"] = link_issue
+                continue
             operator = ">=" if metric == "minimum_safety_factor" else "<="
-            if (t["source"] == f"load case {name!r} (cae.author_load_case)"
-                    and t.get("load_case_id", name) == name and t.get("target_id", key) == t.get("id") == key
-                    and t.get("operator") == t.get("comparator", operator) == operator
+            if (t.get("operator") == t.get("comparator", operator) == operator
                     and t.get("unit") == unit and t.get("value") == case["acceptance"].get(limit)
                     and t.get("threshold", t.get("value")) == t.get("value")
                     and metric in verified and verified[metric] == metrics["load_cases"][0]["metrics"].get(metric)):
-                t["_unverified_case"] = False
+                t["_unverified_case"] = None
     except Exception:
         # Malformed evidence or unavailable optional FRD reader: no attribution.
         return
 
 
-def _verified_case(zf: zipfile.ZipFile, metrics: dict) -> tuple[dict, dict]:
+def _verified_case(zf: zipfile.ZipFile, metrics: dict) -> tuple[dict, dict, str | None]:
     from . import cae_run_comparison as runs
 
     source = metrics["metrics_source"]
@@ -95,15 +100,17 @@ def _verified_case(zf: zipfile.ZipFile, metrics: dict) -> tuple[dict, dict]:
         raise ValueError("Unlinked run")
     selected = dict(run_id=run, frd_member=frd, geometry_relation="current", **runs._solver_status(solver))
     link = selected["geometry_link"] = runs._geometry_link(zf, selected)
-    if link["status"] == "mismatch" or link["matches_current_step"] is False:
-        raise ValueError("Geometry mismatch")
+    if link["status"] != "matched" or link["matches_current_step"] is not True:
+        if link["status"] == "mismatch" or link["matches_current_step"] is False:
+            return case, {}, "Archived run evidence does not match the current STEP or solver artifacts."
+        return case, {}, "Missing evidence linking the archived run to the current STEP and solver artifacts."
     with tempfile.TemporaryDirectory() as tmp:
         evidence = runs._run_metrics(Path(zf.filename), selected, runs._stage_frd(zf, frd, Path(tmp)))
     parsed, = evidence["load_cases"]
     if (source != evidence["metrics_source"] or evidence["force_balance"]["status"] != "balanced"
             or not _matches_setup(case, deck, record("geometry/topology_map.json")["entities"], evidence)):
         raise ValueError("Unverified static setup")
-    return case, parsed["metrics"]
+    return case, parsed["metrics"], None
 
 
 def _matches_setup(case: dict, deck: dict, entities: list, evidence: dict) -> bool:
@@ -115,8 +122,7 @@ def _matches_setup(case: dict, deck: dict, entities: list, evidence: dict) -> bo
             and requested["density_kg_m3"] / 1e12 == material["density_tonne_per_mm3"]):
         return False
 
-    # Older runs lack geometry hashes. Cross-check each provenance binding
-    # against the actual node extent, not just its ordinal or face label.
+    # Cross-check each binding against the node extent, not just its ordinal or face label.
     faces = [e for e in entities if e["type"] == "face"]
     sets = model["setup"]["sets"]
     forces = evidence["force_balance"]["uniform_face_loads_n"]

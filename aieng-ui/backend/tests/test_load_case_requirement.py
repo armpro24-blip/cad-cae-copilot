@@ -200,13 +200,16 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
     assert comparison["summary"]["pass"] == 0
 
 
-def test_fork_displacement_requires_matching_load_case(workbench) -> None:
+@pytest.mark.parametrize("fixture", ["legacy", "legacy_swapped_step", "linked"])
+def test_fork_displacement_requires_matching_load_case(workbench, fixture) -> None:
+    from hashlib import sha256
     from unittest.mock import patch
 
     from fastapi.testclient import TestClient
 
     from aieng import cae_run_comparison
     from aieng.cae_result_summary import compare_design_targets_for_package
+    from app.simulation_runner import _write_members_to_package
 
     fork = _WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
     project_id = _tool("aieng.create_project", {"name": "fork"})["id"]
@@ -245,7 +248,9 @@ def test_fork_displacement_requires_matching_load_case(workbench) -> None:
         core = compare_design_targets_for_package(package)
         with patch.object(cae_run_comparison, "_run_metrics", wraps=cae_run_comparison._run_metrics) as metrics:
             response = _tool("aieng.agent_context", project)
-        assert metrics.call_count == 1
+        assert metrics.call_count == (1 if fixture == "linked" else 0)
+        historical, = response["computed_metrics"]["load_cases"]
+        assert historical["metrics"]["max_displacement"]["value"] == pytest.approx(0.126941)
         check_mapping(response["computed_metrics"], passing, unknown)
         context = response["target_comparison"]
         cases = response["agent_brief"]["load_case_requirements"]
@@ -269,6 +274,31 @@ def test_fork_displacement_requires_matching_load_case(workbench) -> None:
                 assert items[key]["reason_code"] == "load_case_evidence_required"
 
     original = author("load_case_001", 55)
+    step = "geometry/generated.step"
+    if fixture != "linked":
+        if fixture == "legacy_swapped_step":
+            _write_members_to_package(package, {step: fork.with_name("ribbed.step").read_bytes()})
+        check([], [original])
+        return
+
+    # Synthetic links only on this disposable copy of the pre-hash fixture.
+    prefix = "simulation/runs/run_003/"
+    deck_path = prefix + "deck_provenance.json"
+    solver_path = prefix + "solver_run.json"
+    with zipfile.ZipFile(package) as zf:
+        deck = json.loads(zf.read(deck_path))
+        solver = json.loads(zf.read(solver_path))
+        hashes = {path: sha256(zf.read(prefix + path)).hexdigest()
+                  for path in ("solver_input.inp", "outputs/result.frd", "outputs/result.dat")}
+        deck["geometry_link"] = {
+            "step_sha256": sha256(zf.read(step)).hexdigest(),
+            "mesh_sha256": sha256(zf.read("simulation/mesh/mesh.inp")).hexdigest(),
+            "solver_input_sha256": hashes["solver_input.inp"],
+        }
+        solver["artifact_sha256"] = hashes
+    _write_members_to_package(package, {
+        deck_path: json.dumps(deck).encode(), solver_path: json.dumps(solver).encode(),
+    })
     check([original], [])
     peak = author("Peak", 100)
     check([original], [peak])

@@ -232,7 +232,7 @@ def build_agent_context(
                     if item.get("reason_code") == "load_case_evidence_required" and name in indices:
                         item["notes"] = (
                             f"Requirement recorded in agent_brief.load_case_requirements[{indices[name]}]. "
-                            "Check its loads and supports. A matching result is still unverified."
+                            f"{item['notes']} Check its loads and supports."
                         )
             except Exception:
                 context["warnings"].append("Invalid packaged load case requirements; confirm them before use.")
