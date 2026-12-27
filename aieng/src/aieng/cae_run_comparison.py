@@ -33,7 +33,10 @@ import math
 import re
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +49,7 @@ __all__ = [
     "compare_runs",
     "list_runs",
     "metrics_link_mismatch",
+    "report_run_metrics",
 ]
 
 RUNS_PREFIX = "simulation/runs/"
@@ -343,8 +347,26 @@ def _stage_frd(zf: zipfile.ZipFile, member: str, into: Path) -> Path:
     return target
 
 
-def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
-    metrics = extract_computed_metrics(
+_report_metrics: ContextVar[dict | None] = ContextVar("report_metrics", default=None)
+
+
+@contextmanager
+def report_run_metrics() -> Iterator[None]:
+    """Reuse raw field extractions only within one engineering report."""
+    token = _report_metrics.set({})
+    try:
+        yield
+    finally:
+        _report_metrics.reset(token)
+
+
+def _file_digest(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
+def _extract_run_metrics(package: Path, run: dict, staged: Path) -> dict:
+    return extract_computed_metrics(
         staged,
         source_files=[run["frd_member"]],
         run_id=run["run_id"],
@@ -357,6 +379,20 @@ def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
             and run["frd_member"] == f"{RUNS_PREFIX}{run['run_id']}/outputs/result.frd"
         ),
     )
+
+
+def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
+    cache = _report_metrics.get()
+    if cache is None or not isinstance(run["analysis_type"], (str, type(None))):
+        metrics = _extract_run_metrics(package, run, staged)
+    else:
+        # Verification also reads the archived deck, provenance and units.
+        key = (package, _file_digest(package), _file_digest(staged),
+               run["run_id"], run["frd_member"], run["analysis_type"])
+        if key not in cache:
+            cache[key] = _extract_run_metrics(package, run, staged)
+        # Geometry promotion and downstream annotations are caller-specific.
+        metrics = deepcopy(cache[key])
     if "_face_bounds" in metrics and run["geometry_link"]["status"] == "matched":
         metrics["load_set_displacement_bounds"] = metrics.pop("_face_bounds")
     return metrics

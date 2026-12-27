@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from aieng.cae_run_comparison import compare_runs, metrics_link_mismatch
+from aieng.cae_run_comparison import compare_runs, metrics_link_mismatch, report_run_metrics
 
 from .cae_load_cases import read_package_load_cases
 from .cae_setup_intent import load_specs, parse_load, parse_supports
@@ -1228,6 +1228,7 @@ def _html_report(payload: dict[str, Any]) -> str:
 """
 
 
+@report_run_metrics()
 def generate_engineering_report(settings: Settings, project_id: str) -> dict[str, Any]:
     """Return a self-contained HTML report from existing project evidence only."""
     project = get_project(settings, project_id)

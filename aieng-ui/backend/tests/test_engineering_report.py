@@ -6,6 +6,7 @@ import hashlib
 import json
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -223,7 +224,7 @@ def _frd(disp: float, stress: float) -> str:
     ]) + "\n"
 
 
-def _add_second_run(pkg_path: Path, *, second_run_completed: bool = True) -> None:
+def _add_second_run(pkg_path: Path, *, second_run_completed: bool = True, second_disp: float = 0.3) -> None:
     """Give the fixture the two runs a before/after actually needs.
 
     run_001 already has its `solver_run.json` from `_write_report_package`; only
@@ -232,7 +233,7 @@ def _add_second_run(pkg_path: Path, *, second_run_completed: bool = True) -> Non
     with zipfile.ZipFile(pkg_path, "a") as zf:
         for run_id, disp, stress, revision in (
             ("run_001", 2.4, 140.0, 0),
-            ("run_002", 0.3, 34.0, 1),
+            ("run_002", second_disp, 34.0, 1),
         ):
             zf.writestr(f"simulation/runs/{run_id}/outputs/result.frd", _frd(disp, stress))
             zf.writestr(f"simulation/runs/{run_id}/deck_provenance.json", json.dumps(
@@ -245,6 +246,36 @@ def _add_second_run(pkg_path: Path, *, second_run_completed: bool = True) -> Non
             "solved": second_run_completed,
             "analysis_type": "static",
         }))
+
+
+def test_report_extracts_each_run_once_per_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aieng import cae_run_comparison as runs
+    from app import target_comparison
+
+    def read_static_evidence(package, targets, metrics):
+        # Exercise the same archived fields as the comparison without a full CAD handoff.
+        with zipfile.ZipFile(package) as archive:
+            root = "simulation/runs/run_002/"
+            solver = json.loads(archive.read(root + "solver_run.json"))
+            staged = runs._stage_frd(archive, root + "outputs/result.frd", tmp_path)
+            runs._static_run_evidence(package, archive, "run_002", solver, staged)
+
+    monkeypatch.setattr(target_comparison, "static_target_evidence", read_static_evidence)
+
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id, pkg_path = _make_project(settings)
+    for disp, change in [(0.3, "-87.5%"), (1.2, "-50.0%")]:
+        _write_report_package(pkg_path, source={"run_id": "run_002"})
+        _add_second_run(pkg_path, second_disp=disp)
+        with patch.object(
+            runs, "extract_computed_metrics", wraps=runs.extract_computed_metrics,
+        ) as extract:
+            response = client.get(f"/api/projects/{project_id}/report")
+
+        assert response.status_code == 200, response.text
+        assert change in response.text
+        assert sorted(call.kwargs["run_id"] for call in extract.call_args_list) == ["run_001", "run_002"]
 
 
 def test_report_carries_the_before_after_comparison(tmp_path: Path) -> None:
