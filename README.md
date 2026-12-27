@@ -147,7 +147,7 @@ The drawing comes from the model and is redrawn when the model changes. It also 
 
 A full `.aieng` project can serve as a portable engineering evidence passport. Open the [transfer fork decision](scripts/bench/agent_ab/transfer_fork/DECISION.md) to check three archived runs against the editable model instead of trusting a static render.
 
-A lightweight multi-load export carries geometry and check conditions only. See [what to send and how to verify it](docs/aieng-package-handoff.md).
+A multi-load export carries geometry and check conditions by default. Include one retained run to let a colleague recheck the fields without solving. See [what to send and how to verify it](docs/aieng-package-handoff.md).
 
 ## How far to trust a result
 

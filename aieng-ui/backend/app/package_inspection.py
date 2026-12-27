@@ -20,7 +20,7 @@ PackageArchiveLike = Any
 
 def inspection_plan(package_path: Path, members: list[str], project_id: str) -> dict[str, Any] | None:
     """Discover portable intent using only the bounded handoff reader, never STEP or preview."""
-    from .cae_recipe import _HANDOFF, _embedded_draft
+    from .cae_recipe import _EVIDENCE, _HANDOFF, _embedded_draft
 
     if _HANDOFF not in members:
         return None
@@ -41,7 +41,9 @@ def inspection_plan(package_path: Path, members: list[str], project_id: str) -> 
     return {
         "member": _HANDOFF,
         "status": "unverified",
-        "note": "Multi-load intent only, not setup or results. Geometry and material unchecked. Preview does not authorize or run a solve.",
+        "note": ("Multi-load intent with unverified historical evidence. Preview to remeasure without solving."
+                 if _EVIDENCE in members else
+                 "Multi-load intent only, not setup or results. Geometry and material unchecked. Preview does not authorize or run a solve."),
         "edit_guidance": "Keep the original file. For an authorized edit, stay in this project. Check "
                          "can_undo and the current revision before undo. Recheck loads, supports and "
                          "result validity after each change.",

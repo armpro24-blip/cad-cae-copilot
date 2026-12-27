@@ -7,10 +7,9 @@ a short decision note. The [transfer fork example](../scripts/bench/agent_ab/tra
 links the editable project and identifies the governing tip across three runs.
 Follow the full-project steps below.
 
-**Need to repeat a check on another machine?** A lightweight multi-load
-export carries the STEP geometry and check conditions. The trial history
-stays on the original machine. A standard run count of zero can coexist
-with a local saved trial.
+**Need to check one multi-load run on another machine?** [Send the saved
+check](#repeat-a-saved-multi-load-check) with its retained solver files. The
+default export carries the STEP geometry and check conditions alone.
 
 ## Check a local run before sharing
 
@@ -31,7 +30,7 @@ matching unsaved trial. Look under `previous_trial` or `previous_replay`:
 - **`mismatch`:** Withhold the result and recover the original files.
 - **No field check:** Treat any listed numbers as reported history.
 
-The lightweight package leaves these files behind. If you also receive
+The default export leaves these files behind. If you also receive
 authorized copies of the input deck, displacement field and force table,
 compare the byte count and SHA-256 of each retained file with the note.
 A changed header or line ending changes the fingerprint. Ask for the
@@ -73,6 +72,14 @@ Treat the note as reported history until you verify the inputs and result fields
    `solver_budget=1`, omitting the draft. The preview uses zero solves.
    If present, `previous_trial` reports unverified local history. Review
    the current bindings and STEP metadata before approving `cae_export_recipe`.
+
+   **To include one run**, first inspect the saved check with `solver_budget=0`.
+   Choose a matching trial or replay with `field_check.status = matched`.
+   Supply its `run_id` as `evidence_run_id` on the approved export. The run
+   must have used `retain_results=true`. Portable fields require explicit node
+   lists in the deck. Review the input deck, displacement
+   field and force table before sharing. Solver headers can identify people,
+   computers and directories.
 2. **Send the exported copy unchanged.** Alongside it, give the recipient
    the STEP SHA-256 from the preview, the changed dimensions, material,
    restraints, simultaneous forces, mesh target and each measured value
@@ -87,6 +94,12 @@ Treat the note as reported history until you verify the inputs and result fields
    The agent uses `cae_preview_recipe` with `imported=true` and
    `solver_budget=0`, omitting `total_solver_budget`. This inspection requires
    no solver installation and returns no execution token.
+
+   If the sender included a run, ask the agent to read `imported_evidence`.
+   Compare the run ID and file fingerprints with the sender’s note. Require
+   a matched field check before quoting the peaks and reactions. A match
+   establishes consistency with the archived files. The source of those files
+   and mesh convergence still need separate evidence.
 4. **To reproduce the decision**, preview the reviewed conditions as an
    explicit local draft with `solver_budget=1`. Authorize one trial if the bindings match.
    Check the applied loads and reactions, then compare each face separately.

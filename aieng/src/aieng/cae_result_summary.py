@@ -241,7 +241,10 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         warnings.append("No standalone VTU or archived run FRD available for field review.")
     if mode == "cae_setup" and not mesh_files:
         warnings.append("CAE setup present but no mesh files detected.")
-    if mode == "cad_only":
+    portable_plan = mode == "cad_only" and "engineering_context/multi_load.json" in namelist
+    if portable_plan:
+        warnings.append("The unverified portable plan does not establish CAE setup, a solver run or validated results.")
+    elif mode == "cad_only":
         warnings.append("No CAE artifacts detected; package is CAD-only.")
     if computed_metrics and computed_metrics.get("warnings"):
         for w in computed_metrics["warnings"]:
@@ -251,14 +254,19 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
 
     # Honest LLM summary
     summary_solver_meta = effective_source if solver_executed else solver_metadata
-    one_line = _build_one_line_summary(mode, detection, summary_solver_meta, computed_values, solver_executed)
+    if portable_plan:
+        evidence = " and evidence manifest" if "engineering_context/evidence/manifest.json" in namelist else ""
+        one_line = f"Unverified portable plan{evidence} detected by filename only."
+        recommended_next_actions = ["Open the zero-solve imported preview in Workbench."]
+    else:
+        one_line = _build_one_line_summary(mode, detection, summary_solver_meta, computed_values, solver_executed)
+        recommended_next_actions = _build_recommended_actions(mode, archived, field_files, computed_values)
     key_findings = _build_key_findings(mode, detection, field_files, mesh_files, summary_solver_meta, load_cases, computed_values, solver_executed)
     risks = _build_risks(mode, detection, computed_values)
     if archived:
         key_findings.append(f"Archived run FRD files: {', '.join(archived)}.")
     if field_summaries:
         key_findings.append(f"Compact field summaries: {', '.join(field_summaries)}.")
-    recommended_next_actions = _build_recommended_actions(mode, archived, field_files, computed_values)
     limitations = _build_limitations(mode, detection, computed_values, solver_executed)
 
     return {
@@ -827,7 +835,7 @@ def _build_key_findings(
         if load_cases:
             findings.append("No canonical CAE setup artifacts present, but load case definitions were detected.")
         else:
-            findings.append("No CAE setup or result artifacts present.")
+            findings.append("No canonical CAE setup or project run detected.")
     if detection["has_cae_setup"]:
         findings.append("CAE setup artifacts present (constraints, materials, BCs, loads, or mapping).")
     if detection["has_mesh"]:

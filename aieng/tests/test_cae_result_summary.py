@@ -47,6 +47,23 @@ class TestGenerateCaeResultSummary:
         assert result["field_metadata"] is None
         assert result["source"]["solver"] == "external_or_unknown"
 
+    @pytest.mark.parametrize("with_evidence", [False, True])
+    def test_portable_plan_preview_only(self, tmp_path: Path, with_evidence: bool) -> None:
+        members = {"engineering_context/multi_load.json": b"unverified"}
+        if with_evidence:
+            members["engineering_context/evidence/manifest.json"] = b'{"solved":true}'
+        result = generate_cae_result_summary(_build_package(tmp_path, members))
+        status = result["status"]
+        assert status["mode"] == "cad_only"
+        assert not status["has_cae_setup"] and not status["has_results"] and not status["has_validation"]
+        assert status["solved"] is None
+        assert "unverified" in " ".join(status["warnings"]).lower()
+        summary = result["llm_summary"]
+        assert "portable plan" in summary["one_line"]
+        assert "No CAE setup or result artifacts present." not in summary["key_findings"]
+        assert ("evidence manifest" in summary["one_line"]) == with_evidence
+        assert summary["recommended_next_actions"] == ["Open the zero-solve imported preview in Workbench."]
+
     def test_cae_setup_package(self, tmp_path: Path) -> None:
         pkg = _build_package(
             tmp_path,
