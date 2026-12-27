@@ -1714,6 +1714,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                 "or the result is unknown, without fallback."
                             ),
                         },
+                        "min_plane_distance_mm": {
+                            "type": "number", "minimum": 0,
+                            "description": (
+                                "faces_flush_within: inclusive minimum signed gap between opposing planar "
+                                "faces with overlapping projections. Requires face_a, face_b and explicit "
+                                "tolerance_mm as inclusive maximum. Both bounds must be finite and nonnegative. "
+                                "Check no_interference separately."
+                            ),
+                        },
                         **_FIT_POINT_PROPERTIES,
                         "min_clearance_mm": {
                             "type": "number",

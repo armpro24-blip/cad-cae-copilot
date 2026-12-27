@@ -638,6 +638,42 @@ def test_flush_inclusive_tolerance(tmp_path: Path, cover_z: float, status: str) 
     assert [results[name]["status"] for name in ("selected", "best")] == [status, status]
 
 
+def test_flush_interval(tmp_path: Path) -> None:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    step = _make_compound_step(tmp_path, *[
+        BRepPrimAPI_MakeBox(gp_Pnt(x, y, 0), 10, 10, 10).Shape()
+        for x, y in [(0, 0), (10.05, 0), (9.95, 0), (10.05, 20)]
+    ])
+    seat = dict(kind="faces_flush_within", part_a=0, part_b=1, face_a="max_x", face_b="min_x",
+                min_plane_distance_mm=0.05, tolerance_mm=0.05)
+    invalid = [
+        {k: v for k, v in seat.items() if k != missing}
+        for missing in ("face_a", "face_b", "tolerance_mm")
+    ] + [
+        dict(seat, face_a="max_z", face_b="max_z"), dict(seat, part_b=3),
+        dict(seat, min_plane_distance_mm=0.06),
+        *(dict(seat, min_plane_distance_mm=v) for v in (None, False, -1, "0", float("inf"), float("nan"))),
+    ]
+    results = run_brep_checks(step, [
+        dict(seat, id="exact"),
+        dict(seat, id="reverse", part_a=1, part_b=0, face_a="min_x@5,5", face_b="max_x@5,5"),
+        dict(seat, id="below", min_plane_distance_mm=0.050001, tolerance_mm=1),
+        dict(seat, id="above", min_plane_distance_mm=0, tolerance_mm=0.049999),
+        dict(seat, id="penetration", part_b=2, min_plane_distance_mm=0),
+        *(dict(t, id=str(i)) for i, t in enumerate(invalid)),
+    ])["results"]
+    for tid in ("exact", "reverse"):
+        assert results[tid]["status"] == "pass", results[tid]
+    assert results["exact"]["expected"] == {"min_plane_distance_mm": 0.05, "max_plane_distance_mm": 0.05}
+    for tid in ("below", "above", "penetration"):
+        assert results[tid]["status"] == "fail", results[tid]
+    assert results["penetration"]["measured"]["plane_distance_mm"] == -0.05
+    for i, target in enumerate(invalid):
+        assert results[str(i)]["status"] == "unknown", target
+
+
 @pytest.mark.parametrize("left,right", [(10, 9), (9, 10)])
 def test_flush_tolerances_follow_pad_positions(tmp_path: Path, left: int, right: int) -> None:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse

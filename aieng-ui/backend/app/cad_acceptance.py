@@ -46,7 +46,7 @@ _FIELDS = {
     "through_bore": ("start_mm end_mm diameter_mm", ""),
     "no_interference": ("part_a part_b", ""),
     "coaxial_within": ("part_a part_b", "tolerance_mm angle_tolerance_deg"),
-    "faces_flush_within": ("part_a part_b", "face_a face_b tolerance_mm"),
+    "faces_flush_within": ("part_a part_b", "face_a face_b tolerance_mm min_plane_distance_mm"),
     "clearance_within": ("part_a part_b", "min_clearance_mm max_clearance_mm"),
     "radial_fit_within": ("part_a part_b fit_point_mm min_clearance_mm",
                           "max_clearance_mm tolerance_mm fit_point_frame"),
@@ -77,11 +77,14 @@ def _valid_target(t: dict) -> bool:
         return bool(bounds) and all(type(x) is int for x in bounds) and bounds == sorted(bounds)
     if t["kind"] == "clearance_within" and not t.keys() & {"min_clearance_mm", "max_clearance_mm"}:
         return False
-    if "face_a" in t or "face_b" in t:
+    interval = "min_plane_distance_mm" in t
+    if interval and ("tolerance_mm" not in t or t["min_plane_distance_mm"] > t["tolerance_mm"]):
+        return False
+    if interval or "face_a" in t or "face_b" in t:
         number = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
         pattern = rf"(min|max)_([xyz])(?::[0-9]+|@({number}),({number}))?"
         a, b = (re.fullmatch(pattern, t.get(key, "")) for key in ("face_a", "face_b"))
-        if not a or not b or a[2] != b[2]:
+        if not a or not b or a[2] != b[2] or (interval and a[1] == b[1]):
             return False
         if a[3] or b[3]:
             if not a[3] or not b[3] or a[1] == b[1]:
