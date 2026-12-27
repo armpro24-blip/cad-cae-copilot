@@ -2278,6 +2278,45 @@ def test_param_binding_uses_source_usage_not_name_token() -> None:
 
 # -- cad.validate_subpart (read-only isolated fragment validation) -------------
 
+def test_validate_subpart_previews_packaged_import(tmp_path: Path) -> None:
+    import hashlib
+    import math
+
+    bd = pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "Imported")
+    step = tmp_path / "vendor.step"
+    bd.export_step(bd.Box(10, 10, 4), str(step))
+    digest = hashlib.sha256(step.read_bytes()).hexdigest()
+    pkg = _attach_package(settings, pid, {
+        "geometry/source.step": step.read_bytes(),
+        "geometry/source.py": b"raise AssertionError('must not run')",
+    })
+    before = {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
+    code = f'result = imported_step("{digest}") - Cylinder(1, 6)'
+    out = validate_subpart(settings, {"project_id": pid, "code": code})
+    assert out["valid"], out
+    assert out["total_volume_mm3"] == pytest.approx(400 - 4 * math.pi)
+    wrong = validate_subpart(settings, {"project_id": pid, "code": code.replace(digest, "0" * 64)})
+    assert wrong["status"] == "invalid"
+    assert "missing or changed" in wrong["checks"][0]["detail"]
+    assert before == {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
+
+
+def test_validate_subpart_only_resolves_project_for_import(tmp_path: Path) -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    settings = _make_settings(tmp_path)
+    invalid = "../other"
+    out = validate_subpart(settings, {"project_id": invalid, "code": 'print("imported_step()")'})
+    assert out["mode"] == "inspect"
+    rejected = validate_subpart(settings, {"project_id": invalid, "code": 'result = imported_step("x")'})
+    assert rejected["code"] == "package_unavailable"
+
+
 def test_validate_subpart_accepts_valid_solid() -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import validate_subpart
