@@ -43,7 +43,7 @@ _FIELDS = {
     "part_center": ("part center_mm", "tolerance_mm"),
     "no_floating_parts": ("", ""),
     "no_deep_overlap": ("", "max_overlap_fraction"),
-    "through_bore": ("start_mm end_mm diameter_mm", ""),
+    "through_bore": ("start_mm end_mm diameter_mm", "part"),
     "no_interference": ("part_a part_b", ""),
     "coaxial_within": ("part_a part_b", "tolerance_mm angle_tolerance_deg"),
     "faces_flush_within": ("part_a part_b", "face_a face_b tolerance_mm min_plane_distance_mm"),

@@ -378,7 +378,8 @@ def test_flush_interval_acceptance(mcp_server):
             check({**gap, **change})
 
 
-def test_portable_acceptance_through_bore(receive_project):
+@pytest.mark.parametrize("scope", [{}, {"part": "sleeve"}])
+def test_portable_acceptance_through_bore(receive_project, scope):
     from zipfile import ZipFile
     from aieng.package import create_package
 
@@ -396,10 +397,10 @@ def test_portable_acceptance_through_bore(receive_project):
         }))
     args = {"project_id": project.name}
     assert call("aieng_convert", **args, sourcePath=str(source))["status"] == "completed"
-    bore = dict(kind="through_bore", id="axis", start_mm=[0, 0, 5], end_mm=[0, 0, -5], diameter_mm=8)
+    bore = dict(kind="through_bore", id="axis", start_mm=[0, 0, 5], end_mm=[0, 0, -5], diameter_mm=8, **scope)
     reviewed = call("cad_validate_targets", **args, targets=[bore])
     key = reviewed["acceptance_id"]
-    for bad in (dict(bore, tolerance_mm=1), dict(bore, end_mm=bore["start_mm"]),
+    for bad in (dict(bore, part=""), dict(bore, part=0), dict(bore, tolerance_mm=1), dict(bore, end_mm=bore["start_mm"]),
                 dict(bore, start_mm=[0, 0]), dict(bore, end_mm=[0, True, 5]),
                 dict(bore, diameter_mm=0), {k: v for k, v in bore.items() if k != "diameter_mm"}):
         result = call("cad_save_acceptance", **args, targets=[bad], expected_acceptance_id=key)
