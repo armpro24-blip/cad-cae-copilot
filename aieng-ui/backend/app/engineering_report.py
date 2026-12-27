@@ -19,6 +19,8 @@ from fastapi import HTTPException
 
 from aieng.cae_run_comparison import compare_runs, metrics_link_mismatch
 
+from .cae_load_cases import read_package_load_cases
+from .cae_setup_intent import load_specs, parse_load, parse_supports
 from .config import Settings, now_iso
 from .package_inspection import needs_revalidation
 from .project_io import get_project, resolve_project_path
@@ -212,6 +214,55 @@ def _credibility(settings: Settings, project_id: str, package_path: Path) -> dic
         }
 
 
+def _hold_reason(status: dict[str, Any], tier: str | None) -> str | None:
+    if tier in ("stale_geometry", "geometry_link_mismatch"):
+        return "geometry"
+    if not needs_revalidation(status):
+        return None
+    if (status.get("reason") == "setup_changed" and status.get("requires_revalidation") is True
+            and not needs_revalidation({**status, "requires_revalidation": False})):
+        return "setup"
+    return "geometry"
+
+
+def _load_requirements(package_path: Path) -> list[str]:
+    try:
+        with zipfile.ZipFile(package_path) as zf:
+            document = read_package_load_cases(zf)
+        lines = []
+        for case in (document or {}).get("load_cases", []):
+            loads = []
+            for spec in load_specs(case.get("load")):
+                load = parse_load(spec)
+                unit = {"pressure": "MPa", "gravity": "g", "torque": "N·m"}.get(load["kind"], "N")
+                text = f"{load['size']:g} {unit}"
+                if load["direction"]:
+                    text += f" along {spec.get('direction', load['direction'])}"
+                if load["at"]:
+                    text += f" on {load['at']}"
+                if load["point"]:
+                    text += f" at {load['point']} mm"
+                loads.append(text)
+            line = f"{case['name']}: " + (" + ".join(loads) or "No loads specified")
+            for support in parse_supports(case["fix"]):
+                line += f" · {support['type']} at {support['at']}"
+            acceptance = case.get("acceptance", {})
+            for key, label, unit in (
+                ("max_displacement_mm", "Maximum displacement ≤", " mm"),
+                ("max_stress_mpa", "Maximum von Mises stress ≤", " MPa"),
+                ("min_safety_factor", "Minimum safety factor ≥", ""),
+                ("max_mass_kg", "Mass ≤", " kg"),
+            ):
+                if key in acceptance:
+                    line += f" · {label} {acceptance[key]}{unit}"
+            if nodal := acceptance.get("loaded_face_nodal_displacement"):
+                line += f" · Each loaded face: maximum nodal |{nodal['component']}| ≤ {nodal['max_abs_mm']} mm"
+            lines.append(line)
+        return lines
+    except Exception:  # Invalid requirements must not hide the hold.
+        return ["Could not read the recorded load requirements."]
+
+
 def _analysis_facts(package_path: Path) -> dict[str, Any]:
     """What a reviewer needs to judge the numbers, read from the package.
 
@@ -275,10 +326,13 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
             "traceable": source.startswith("simulation/runs/"),
             "clusters": [c for c in (regions.get("clusters") or []) if isinstance(c, dict)][:5],
         }
-    # Yield over the peak only for a result that describes this geometry: after
-    # an edit without a re-solve the two numbers belong to different designs.
+    status = _read_package_json(package_path, "state/revalidation_status.json")
+    hold = _hold_reason(status if isinstance(status, dict) else {}, facts["claim_tier"])
+    if hold:
+        facts["hold"] = hold
+    facts["load_requirements"] = _load_requirements(package_path)
     facts["margin"] = (
-        _yield_margin(package_path) if facts.get("claim_tier") == "executed_solver_result" else None
+        _yield_margin(package_path) if not hold and facts["claim_tier"] == "executed_solver_result" else None
     )
     return facts
 
@@ -310,13 +364,17 @@ def _yield_margin(package_path: Path) -> dict[str, Any] | None:
 def _analysis_html(facts: dict[str, Any]) -> str:
     parts: list[str] = []
     tier = facts.get("claim_tier") or "unknown"
-    parts.append(f"<p><strong>Claim tier:</strong> <code>{html.escape(str(tier))}</code>"
+    archived = "Archived " if facts.get("hold") else ""
+    parts.append(f"<p><strong>{archived}Claim tier:</strong> <code>{html.escape(str(tier))}</code>"
                  + (f" — {html.escape(str(facts['claim_reason']))}" if facts.get("claim_reason") else "")
                  + "</p>")
     for qualification in facts.get("qualifications") or []:
         parts.append(f"<blockquote>{html.escape(str(qualification))}</blockquote>")
     setup_lines = facts.get("setup_lines") or []
-    parts.append("<h3>Setup</h3>")
+    if facts.get("load_requirements"):
+        parts.append("<h3>Authored load cases (loads act together within each case)</h3>")
+        parts.append(_html_list(facts["load_requirements"]))
+    parts.append("<h3>Active analysis setup</h3>" if facts.get("hold") else "<h3>Setup</h3>")
     parts.append(
         _html_list([str(line) for line in setup_lines])
         if setup_lines else "<p class=\"muted\">No CAE setup recorded.</p>"
@@ -374,7 +432,7 @@ def _analysis_html(facts: dict[str, Any]) -> str:
         parts.append("<p class=\"muted\">No convergence study has been run; the result is "
                      "mesh-dependent to an unknown degree.</p>")
     regions = facts.get("regions")
-    parts.append("<h3>Where the peaks are</h3>")
+    parts.append("<h3>Archived peaks</h3>" if archived else "<h3>Where the peaks are</h3>")
     if regions and regions.get("clusters"):
         rows = []
         for cluster in regions["clusters"]:
@@ -409,7 +467,9 @@ def _analysis_html(facts: dict[str, Any]) -> str:
         parts.append("<p class=\"muted\">No field regions extracted (cae.extract_field_regions).</p>")
     margin = facts.get("margin")
     parts.append("<h3>Margin against yield</h3>")
-    if margin:
+    if facts.get("hold") == "setup":
+        parts.append("<p>Withheld until the active analysis setup is revalidated.</p>")
+    elif margin:
         parts.append(
             f"<p>{html.escape(str(margin['material']))}: yield {margin['yield_mpa']:.4g} MPa / peak nodal "
             f"von Mises {margin['peak_von_mises_mpa']:.4g} MPa = <strong>{margin['ratio']:.3g}</strong>. "
@@ -602,9 +662,12 @@ def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any]) -
     comparison = credibility.get("design_targets") or {}
     items = comparison.get("items") or []
     heading = '<section class="section"><h2>Current target checks</h2>'
-    if analysis.get("claim_tier") in ("stale_geometry", "geometry_link_mismatch") or needs_revalidation(
-        credibility.get("revalidation_status") or {}
-    ):
+    if analysis.get("hold") == "setup":
+        return (
+            heading + '<p class="boundary"><strong>HOLD</strong> · The analysis setup changed. '
+            'Revalidate the active setup before using saved results.</p></section>'
+        )
+    if analysis.get("hold"):
         return (
             heading + '<p class="boundary"><strong>HOLD</strong> · Stale or mismatched geometry evidence. '
             'Revalidate the current geometry before using saved results.</p></section>'
@@ -916,6 +979,26 @@ def _run_comparison_html(comparison: dict[str, Any]) -> str:
     return header + table + sources
 
 
+def _run_files_html(provenance: dict[str, Any]) -> str:
+    inputs = {path.split("/")[2] for path in provenance.get("deck_paths", [])}
+    results = {path.split("/")[2] for path in provenance.get("result_paths", [])}
+    records = {run["path"].split("/")[2] for run in provenance.get("solver_runs", [])}
+    lines = []
+    for run in sorted(inputs | results | records):
+        if run in results:
+            label = "Archived result files"
+        elif run in records:
+            label = "Solver record without result files"
+        else:
+            label = "Input only · no solver record or result files"
+        lines.append(f"{run}: {label}")
+    return (
+        "<h3>Run files</h3>" + _html_list(lines)
+        + "<p>Compare the loads with the active setup. Run names and input files alone "
+        "cannot establish which cases were solved.</p>"
+    )
+
+
 def _provenance_html(provenance: dict[str, Any]) -> str:
     solver_runs = provenance.get("solver_runs") if isinstance(provenance, dict) else []
     deck_paths = provenance.get("deck_paths") if isinstance(provenance, dict) else []
@@ -1000,6 +1083,12 @@ def _html_report(payload: dict[str, Any]) -> str:
         else "<div class=\"thumbnail placeholder\">No embedded thumbnail available</div>"
     )
     analysis = payload.get("analysis") if isinstance(payload.get("analysis"), dict) else {}
+    hold = analysis.get("hold") or _hold_reason(
+        credibility.get("revalidation_status") or {}, analysis.get("claim_tier")
+    )
+    if hold:
+        analysis = {**analysis, "hold": hold, "margin": None}
+    archived = "Archived " if hold else ""
     # The V&V claim tier, not the evidence-status roll-up: the roll-up read
     # "unknown" for an executed solver result whenever no design targets exist.
     status_chip = html.escape(str(analysis.get("claim_tier") or "unknown"))
@@ -1062,7 +1151,7 @@ def _html_report(payload: dict[str, Any]) -> str:
       <div class="meta">
         <span class="chip"><strong>Project</strong> {project_id}</span>
         <span class="chip"><strong>Generated</strong> {generated_at}</span>
-        <span class="chip"><strong>Claim tier</strong> {status_chip}</span>
+        <span class="chip">{archived if hold == "setup" else ""}<strong>Claim tier</strong> {status_chip}</span>
         <span class="chip"><strong>Claim advancement</strong> none</span>
       </div>
     </div>
@@ -1092,23 +1181,24 @@ def _html_report(payload: dict[str, Any]) -> str:
   </section>
 
   <section class="section">
-    <h2>Key Results</h2>
+    <h2>{archived}Key Results</h2>
     <p>{html.escape(payload.get("results_scope", RESULTS_SCOPE))}</p>
     {_key_results_html(result_evidence if isinstance(result_evidence, dict) else {})}
   </section>
 
   <section class="section">
-    <h2>Stress Result</h2>
+    <h2>{archived}Stress Result</h2>
     {_stress_figure_html(report.get("stress_figure"))}
   </section>
 
   <section class="section">
     <h2>Analysis Setup and Result Quality</h2>
     {_analysis_html(analysis)}
+    {_run_files_html(provenance) if hold else ""}
   </section>
 
   <section class="section">
-    <h2>Design Change (Before / After)</h2>
+    <h2>{archived}Design Change (Before / After)</h2>
     {_run_comparison_html(payload.get("run_comparison") or {})}
   </section>
 
@@ -1195,6 +1285,11 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
         payload["results_scope"] = (
             "The last extraction and its yield ratio are separate from the historical STEP screen. "
             + RESULTS_SCOPE
+        )
+    if analysis.get("hold") == "setup":
+        payload["results_scope"] = (
+            "These saved readings do not validate the active setup. "
+            "Each metric shows the global value or the first matching case in the saved extraction."
         )
     if analysis.get("claim_tier") == "geometry_link_mismatch":
         payload["results_scope"] = (
