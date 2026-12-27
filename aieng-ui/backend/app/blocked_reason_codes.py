@@ -22,6 +22,7 @@ STALE_TOPOLOGY_REFERENCE = "stale_topology_reference"
 TARGET_NOT_FOUND = "target_not_found"
 NSET_BINDING_INVALID = "nset_binding_invalid"
 DECK_NOT_PREPARED = "deck_not_prepared"
+RUN_ALREADY_USED = "run_already_used"
 APPROVAL_REQUIRED = "approval_required"
 
 _CODE_DETAILS: dict[str, dict[str, str]] = {
@@ -94,6 +95,11 @@ _CODE_DETAILS: dict[str, dict[str, str]] = {
         "label": "Solver deck not prepared",
         "description": "The CalculiX input deck for this run is missing.",
         "recommended_action": "Run cae.generate_solver_input after mesh, solver settings, loads, constraints, and material are ready.",
+    },
+    RUN_ALREADY_USED: {
+        "label": "Run already used",
+        "description": "This run contains solver artifacts. Archived results alone do not verify the current setup.",
+        "recommended_action": "For a new solve, prepare an unused run_id and request explicit approval.",
     },
     APPROVAL_REQUIRED: {
         "label": "Approval required",
@@ -192,6 +198,8 @@ def codes_for_preflight(preflight: dict[str, Any]) -> list[str]:
         codes.add(blocker)
     elif not preflight.get("has_input_deck") or preflight.get("stale_deck"):
         codes.add(DECK_NOT_PREPARED)
+    if preflight.get("run_already_used"):
+        codes.add(RUN_ALREADY_USED)
     if not preflight.get("ccx_available"):
         codes.add(SOLVER_UNAVAILABLE)
     if not preflight.get("topology_references_valid", True):

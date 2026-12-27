@@ -254,6 +254,15 @@ def test_fork_displacement_requires_matching_load_case(workbench, fixture) -> No
         check_mapping(response["computed_metrics"], passing, unknown)
         context = response["target_comparison"]
         cases = response["agent_brief"]["load_case_requirements"]
+        impact = response["edit_impact"]
+        assert impact["stale"] is False and impact["validated_by_run_id"] == "run_003"
+        focus = " ".join(response["agent_brief"]["next_decision_focus"])
+        if unknown:
+            assert "revision" in impact["guidance"] and "target_comparison" in impact["guidance"]
+            assert all(term in focus for term in ("run_003", "historical", "STEP", "loads", "supports", *unknown))
+            assert all(key not in focus for key in passing)
+        else:
+            assert "guidance" not in impact and "run_003" not in focus
         if passing and unknown:
             client = TestClient(create_app(workbench))
             result = client.get(f"/api/projects/{project_id}/computed-metrics")

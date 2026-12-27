@@ -137,6 +137,21 @@ def build_agent_context(
         raw_members = fallback.get("members", []) if isinstance(fallback, dict) else []
         impact = _edit_impact_block(package_path if package_exists else None, package_reader=reader)
         live = _target_comparison_block(comparison)
+        recorded_run = impact.get("validated_by_run_id")
+        if isinstance(recorded_run, str) and recorded_run.strip():
+            unresolved = [
+                item["target_id"] for item in live["unknown_targets"]
+                if item.get("reason_code") == "load_case_evidence_required"
+                and isinstance(item.get("target_id"), str)
+            ]
+            if unresolved:
+                impact["guidance"] = (
+                    f"edit_impact.stale=false records revision validation by {recorded_run}, "
+                    "not target acceptance or solver input readiness. "
+                    f"For {', '.join(unresolved)}, treat that run's readings as historical only. "
+                    "Check target_comparison for evidence linking results to the current STEP "
+                    "and matching loads and supports."
+                )
         if package_path:
             attach_current_target_comparison(cae_summaries.get("result"), package_path, lambda: live)
 
@@ -861,6 +876,8 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
     impact = context.get("edit_impact") if isinstance(context.get("edit_impact"), dict) else {}
     if impact.get("stale"):
         focus.append("revalidate downstream evidence against the current geometry")
+    elif impact.get("guidance"):
+        focus.append(impact["guidance"])
     invalid_joints = [
         c for c in (assembly.get("attention") or [])
         if c.get("geometry_status") == "invalid"
@@ -878,7 +895,7 @@ def _agent_brief(context: dict[str, Any]) -> dict[str, Any]:
         focus.append("define design targets")
     if failed_count:
         focus.append("propose CAD/CAE changes for failed targets")
-    elif unknown_count:
+    elif unknown_count and not (impact.get("guidance") and not impact.get("stale")):
         focus.append("resolve unknown target comparisons")
     if not focus:
         focus.append("inspect current evidence and select the next engineering action")

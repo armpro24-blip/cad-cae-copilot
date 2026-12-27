@@ -188,7 +188,11 @@ def test_setup_change_blocks_old_deck_even_after_a_fresh_solve(preflight, tmp_pa
         solver.reset_mock()
         with zipfile.ZipFile(pkg) as zf:
             assert not json.loads(zf.read("state/revalidation_status.json"))["requires_revalidation"]
-        assert preflight(pkg, run_id="run_002")["ready_to_run"]
+        completed = preflight(pkg, run_id="run_002")
+        assert not completed["preflight"]["stale_deck"]
+        assert not completed["ready_to_run"]
+        assert "run_already_used" in completed["blocked_reason_codes"]
+        assert _rec(completed, "cae.generate_solver_input")["input"]["run_id"] == "run_003"
         assert_stale("run_003")
 
 
