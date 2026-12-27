@@ -194,6 +194,14 @@ def _enrich_with_mapping(
         item = dict(raw)
         target_id = str(item.get("target_id") or item.get("id") or "")
         mapped = mapping_by_id.get(target_id)
+        if item.get("reason_code") == "load_case_evidence_required":
+            # Neither a metric name match nor another run's balance gate
+            # can establish a verdict for an unverified case.
+            if mapped:
+                item.update(target_label=mapped.get("target_label"), metric=mapped.get("metric"),
+                            metric_mapping_status="unknown")
+            items.append(item)
+            continue
         reason_code = _reason_code(item)
         target = targets_by_id.get(target_id, {})
         if verified and target_id in verified:

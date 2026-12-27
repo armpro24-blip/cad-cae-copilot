@@ -200,6 +200,54 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
     assert comparison["summary"]["pass"] == 0
 
 
+def test_fork_displacement_requires_matching_load_case(workbench) -> None:
+    from aieng.cae_result_summary import compare_design_targets_for_package
+
+    fork = _WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
+    project_id = _tool("aieng.create_project", {"name": "fork"})["id"]
+    project = {"project_id": project_id}
+    received = _tool("aieng.convert", {**project, "source_path": str(fork)})
+    assert received["ok"], received
+    package = resolve_project_path(workbench, project_id, get_project(workbench, project_id)["aieng_file"])
+    assert package is not None
+
+    def author(name, first_force, second_force=35):
+        result = _tool("cae.author_load_case", {
+            **project, "name": name, "fix": "-X", "mesh_size_mm": 3,
+            "material": {"name": "Al", "youngs_modulus_mpa": 70000,
+                         "poisson_ratio": 0.33, "density_kg_m3": 2700},
+            "load": [
+                {"at": "@face:face_014", "direction": "-Z", "force_n": first_force},
+                {"at": "@face:face_013", "direction": "-Z", "force_n": second_force},
+            ],
+            "acceptance": {"max_displacement_mm": 0.2},
+        })
+        assert result["status"] == "ok", result
+        return result["design_targets_written"][0]
+
+    def check(passing, unknown):
+        core = compare_design_targets_for_package(package)
+        context = _tool("aieng.agent_context", project)["target_comparison"]
+        for comparison in (core, context):
+            items = {item["target_id"]: item for item in comparison["items"]}
+            for key in passing:
+                assert items[key]["status"] == "pass"
+                assert items[key]["actual"]["value"] == pytest.approx(0.126941)
+            for key in unknown:
+                assert items[key]["status"] == "unknown"
+                assert items[key]["actual"]["value"] is None
+                assert items[key]["reason_code"] == "load_case_evidence_required"
+
+    original = author("load_case_001", 55)
+    check([original], [])
+    peak = author("Peak", 100)
+    check([original], [peak])
+    assert author("load_case_001", 35, 55) == original
+    check([], [original, peak])
+    assert author("load_case_001", 150) == original
+    check([], [original, peak])
+
+
 def test_loaded_face_requirement_survives_readback_not_global_evidence(workbench) -> None:
     from aieng.cae_result_summary import compare_design_targets_for_package
     from aieng.validate import validate_package
@@ -246,13 +294,15 @@ def test_loaded_face_requirement_survives_readback_not_global_evidence(workbench
     _write_members_to_package(package, {"results/computed_metrics.json": json.dumps(metrics).encode()})
     core = compare_design_targets_for_package(package)
     assert {i["target_type"]: i["status"] for i in core["items"]} == {
-        "max_displacement": "pass", metric: "not_evaluated",
+        "max_displacement": "unknown", metric: "not_evaluated",
     }
     after = context()
     assert after["computed_metrics"]["global_metrics"][metric]["value"] == 0.1
     verdicts = {i["metric"]: i["status"] for i in after["target_comparison"]["items"]}
-    assert verdicts == {"max_displacement": "pass", metric: "not_evaluated"}
-    assert [i["metric"] for i in after["target_comparison"]["unknown_targets"]] == [metric]
+    assert verdicts == {"max_displacement": "unknown", metric: "not_evaluated"}
+    assert {i["metric"] for i in after["target_comparison"]["unknown_targets"]} == {
+        "max_displacement", metric,
+    }
 
     old = store.read_bytes()
     assert _tool(tool, {**case, "load": None, "acceptance": {key: criterion}})["status"] == "error"

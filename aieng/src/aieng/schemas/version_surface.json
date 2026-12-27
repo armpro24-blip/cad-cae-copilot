@@ -19,8 +19,8 @@
   "surfaces": {
     "artifact_schemas": {
       "policy": "unstable",
-      "sha256": "91958a9d59b0f803808e719c896c796bef72e8d4e420427d917f3724ef8fdf8a",
-      "version": "0.1.0-alpha.18"
+      "sha256": "b7044220484ee4e8dc30de0ed56865dcea4a7fde16f3864732b3fd96a35f176a",
+      "version": "0.1.0-alpha.19"
     },
     "mcp_tool_surface": {
       "policy": "unstable",
