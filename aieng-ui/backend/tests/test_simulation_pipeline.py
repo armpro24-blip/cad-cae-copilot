@@ -589,6 +589,78 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         assert "solver stderr: \ufffd" in log.splitlines()
 
 
+@pytest.mark.parametrize("outcome", ["success", "again", "missing", "reported", "timeout", "partial", "counted"])
+def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
+    from app import runtime
+    from app.runtime_registry.cae import _counted_analysis
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings, "crash")
+    prefix = "simulation/runs/run_001"
+    _append_to_package(package, f"{prefix}/solver_input.inp", "*STATIC\n")
+    real = runtime.invoke_tool
+    fake = _fake_invoke_tool(real)
+
+    def invoke(tool, inp):
+        return (real if tool == "cae.run_solver" else fake)(tool, inp)
+
+    decks = []
+    wrapper = "ERROR conda.cli.main_run:execute(49): `conda run ccx solver_input` failed. (See above for error)"
+    if outcome == "again":
+        wrapper = ""  # Direct ccx launch.
+
+    def launch(cmd, cwd, timeout, **kwargs):
+        deck = Path(cwd) / "solver_input.inp"
+        decks.append(deck.read_bytes())
+        if run.call_count == 1:
+            deck.write_bytes(b"changed")
+            deck.with_suffix(".dat").write_bytes(b"partial")
+            if outcome == "partial":
+                deck.with_suffix(".frd").write_bytes(b"partial")
+            error = "*ERROR: invalid set\n" if outcome == "reported" else ""
+            return subprocess.CompletedProcess(cmd, 4294967295, "property cards: 0", error + wrapper)
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if outcome == "again":
+            return subprocess.CompletedProcess(cmd, 4294967295, "property cards: 0", "")
+        if outcome == "success":
+            deck.with_suffix(".frd").write_bytes(b"fresh")
+        return subprocess.CompletedProcess(cmd, 0, "done", "")
+
+    with (
+        patch("app.runtime.invoke_tool", side_effect=invoke),
+        patch("app.runtime_tool_registry.resolve_ccx_command", return_value=(["ccx"], {})),
+        patch("subprocess.run", side_effect=launch) as run,
+        patch("app.aieng_bridge.extract_frd_solver_results", return_value={}) as extract,
+    ):
+        token = _counted_analysis.set(outcome == "counted")
+        try:
+            result = real("cae.run_simulation_pipeline", {"project_id": project_id, "run_id": "run_001"})
+        finally:
+            _counted_analysis.reset(token)
+
+    retried = outcome not in {"reported", "partial", "counted"}
+    assert run.call_count == 1 + retried
+    assert decks == [b"*STATIC\n"] * run.call_count
+    assert 0 < run.call_args.kwargs["timeout"] <= 180
+    assert result["ok"] is (outcome == "success"), result
+    assert extract.call_count == int(result["ok"])
+    if outcome == "timeout":
+        assert result["recovery"]["reason"] == "solver_timeout"
+    with zipfile.ZipFile(package) as zf:
+        record = json.loads(zf.read(f"{prefix}/solver_run.json"))
+        log = zf.read(f"{prefix}/solver_log.txt").decode()
+        if wrapper:
+            assert wrapper in log
+        if outcome == "reported":
+            assert "*ERROR: invalid set" in log
+            assert "invalid set" in str(record["diagnosis"])
+        assert record["output_files"] == ([f"{prefix}/outputs/result.frd"] if result["ok"] else [])
+        for source in (record, result["phase_results"]["run_solver"]):
+            assert ("retry" in str(source.get("warnings"))) is retried
+
+
 @pytest.mark.parametrize("returncode", [0, 3, pytest.param(None, id="timeout")])
 def test_run_solver_records_undecodable_process_diagnostics(tmp_path, monkeypatch, returncode) -> None:
     settings = _make_settings(tmp_path)

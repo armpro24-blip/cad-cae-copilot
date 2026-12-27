@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,9 @@ from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 
 LOGGER = logging.getLogger("app.app_factory")
+
+# Named STEP cases count one launch per distinct load, even through the pipeline.
+_counted_analysis = ContextVar("counted_analysis", default=False)
 
 # Windows NTSTATUS failure codes (e.g. 0xC0000005 access violation) are >= this.
 _WINDOWS_CRASH_THRESHOLD = 0xC0000000
@@ -3740,15 +3744,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             stem = _Path(input_deck_path_str).stem
             local_inp = work_dir / f"{stem}.inp"
             local_inp.write_bytes(inp_data)
+            from ..simulation_runner import _diagnose_solver_log, _interactive_retry, _solver_log_error_line
 
-            try:
-                proc = _subprocess.run(
+            def launch(timeout: float):
+                return _subprocess.run(
                     ccx_parts + [stem],
                     cwd=str(work_dir),
                     capture_output=True,
                     text=True,
                     errors="replace",
-                    timeout=timeout_seconds,
+                    timeout=timeout,
                     shell=False,
                     # Explicit env: gmsh corrupts the native Win32 environment
                     # block that children inherit, so a run_simulation_pipeline
@@ -3761,6 +3766,25 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     # children until the client's 1800s idle timeout).
                     stdin=_subprocess.DEVNULL,
                 )
+
+            retry = None
+            first_log = ""
+            try:
+                proc = launch(timeout_seconds)
+                if not _counted_analysis.get():
+                    retry = _interactive_retry(
+                        proc.returncode, proc.stdout or "", proc.stderr or "", local_inp, inp_data,
+                        start_ts + timeout_seconds,
+                    )
+                if retry:
+                    first_log = (
+                        f"=== STDOUT ===\n{proc.stdout}\n=== STDERR ===\n{proc.stderr}\n"
+                        f"=== RETURN CODE ===\n{proc.returncode}\n=== RETRY ===\n"
+                    )
+                    local_inp, remaining, notice = retry
+                    work_dir = local_inp.parent
+                    warnings.append(notice)
+                    proc = launch(remaining)
                 return_code = proc.returncode
                 stdout = proc.stdout or ""
                 stderr = proc.stderr or ""
@@ -3782,23 +3806,22 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             # Write solver log
             log_path = work_dir / "solver_log.txt"
             log_path.write_text(
-                f"=== STDOUT ===\n{stdout}\n=== STDERR ===\n{stderr}\n=== RETURN CODE ===\n{return_code}\n",
+                f"{first_log}=== STDOUT ===\n{stdout}\n=== STDERR ===\n{stderr}\n=== RETURN CODE ===\n{return_code}\n",
                 encoding="utf-8",
             )
 
-            solved = return_code == 0
+            if return_code == 0 and (error := _solver_log_error_line(stdout + "\n" + stderr)):
+                errors.append(f"CalculiX reported: {error[:500]}")
             # Conservative: don't claim convergence without reliable evidence
             converged = None
 
             # Locate generated FRD in temp working directory
             result_frd = work_dir / f"{stem}.frd"
-            # A timed-out job may leave parseable but incomplete results. Keep
-            # them out of both run comparisons and the latest package metrics.
-            if not timed_out and result_frd.exists():
-                frd_path = result_frd
 
             # Steer past the silent "bare ccx.exe can't load its DLLs" crash.
-            _crash_hint = None if timed_out else _ccx_dll_crash_hint(return_code, stdout, result_frd.exists())
+            _crash_hint = None if timed_out or solver_subprocess_error else _ccx_dll_crash_hint(
+                return_code, stdout, result_frd.exists()
+            )
             if _crash_hint:
                 warnings.append(_crash_hint)
                 errors.append(_crash_hint)
@@ -3821,11 +3844,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             else:
                 analysis_type = "static"
             result_dat = work_dir / f"{stem}.dat"
-            dat_path = result_dat if not timed_out and result_dat.exists() else None
+            if retry and return_code == 0 and not errors:
+                output = result_dat if analysis_type in ("modal", "buckling") else result_frd
+                if not output.is_file() or not output.stat().st_size:
+                    errors.append(f"CalculiX retry produced no {output.suffix} result.")
+            # Failed jobs can leave parseable but partial results.
+            solved = return_code == 0 and not errors
+            frd_path = result_frd if solved and result_frd.exists() else None
+            dat_path = result_dat if solved and result_dat.exists() else None
 
             # Build diagnosis from solver log when the solve did not succeed.
-            from ..simulation_runner import _diagnose_solver_log
-
             diagnosis: list[str] = []
             if not solved:
                 diagnosis = _diagnose_solver_log(
@@ -4058,7 +4086,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
             # Refresh summaries if requested
             refreshed_summaries: list[str] = []
-            if refresh_summary and not timed_out:
+            if refresh_summary and solved:
                 try:
                     aieng_bridge.refresh_cae_result_summary(
                         str(package_path),
@@ -5451,7 +5479,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if named or contact:
             package = resolve_project_path(
                 active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
-            result = analyze_contact(inp, package) if contact else analyze_cases(inp, package, setup_input, pipeline_input)
+            token = _counted_analysis.set(True)
+            try:
+                result = analyze_contact(inp, package) if contact else analyze_cases(inp, package, setup_input, pipeline_input)
+            finally:
+                _counted_analysis.reset(token)
             return {"tool": "cae.analyze_step", "project_id": project_id, "reused_import": reused_import,
                     "imported": imported, **result}
         setup = results["setup"]

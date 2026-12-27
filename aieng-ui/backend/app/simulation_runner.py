@@ -3638,6 +3638,37 @@ def _run_calculix(
     return result.returncode, log, frd if frd.exists() else None
 
 
+def _interactive_retry(
+    code: int, stdout: str, stderr: str, deck: Path, original: bytes, deadline: float,
+) -> tuple[Path, float, str] | None:
+    """Retry only the silent Windows size-estimate crash, within the original timeout."""
+    if code != 0xFFFFFFFF or deck.with_suffix(".frd").exists():
+        return None
+    if not re.search(r"property cards\s*:|\bestimate[sd]?\b", stdout, re.I):
+        return None
+    # Conda echoes the child's failure status. Ignore only that complete line
+    # for classification, including on the REST path's combined log.
+    log = re.sub(
+        r"(?m)^ERROR conda\.cli\.main_run:execute\(\d+\): `conda run [^`\r\n]+` failed\. "
+        r"\(See above for error\)\r?$", "", stdout + "\n" + stderr,
+    )
+    if _solver_log_error_line(log) or re.search(
+        r"\b(error|fatal|failed|singular|divergence|zero pivot|zero diagonal|too many increments|"
+        r"no elements|empty element set|inconsistent orientation)\b", log, re.I,
+    ):
+        return None
+    if time.monotonic() >= deadline:
+        return None
+    # Isolate all outputs (including partial DAT), not just the FRD.
+    retry = deck.parent / "retry" / deck.name
+    retry.parent.mkdir()
+    retry.write_bytes(original)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    return retry, remaining, f"CalculiX exited silently (code {code}); one retry with the identical deck."
+
+
 def _run_calculix_with_crash_retry(
     inp_path: Path,
     work_dir: Path,
@@ -4365,7 +4396,20 @@ def _run_simulation_core(
 
         # ── Step 5: solve ─────────────────────────────────────────────────────
         yield {"step": "solving", "message": f"Running CalculiX ({node_count:,} nodes)…"}
+        original = deck_inp.read_bytes()
+        deadline = time.monotonic() + timeout
         returncode, solver_log, frd_path = _run_calculix(deck_inp, work_dir, timeout=timeout)
+        retry = _interactive_retry(returncode, solver_log, "", deck_inp, original, deadline)
+        first_log = ""
+        if retry:
+            retry_deck, remaining, notice = retry
+            first_log = f"{solver_log}\n=== RETRY ===\n"
+            deck_warnings.append(notice)
+            try:
+                returncode, solver_log, frd_path = _run_calculix(retry_deck, retry_deck.parent, timeout=remaining)
+            except Exception as exc:
+                message = f"{notice} Retry failed: {_solver_exception_message(exc)}"
+                raise _SimAbort(500, message, {"step": "error", "message": message}) from exc
 
         # ── Step 6: parse results ─────────────────────────────────────────────
         yield {"step": "parsing", "message": "Parsing FRD results…"}
@@ -4383,7 +4427,8 @@ def _run_simulation_core(
         full_metrics: dict[str, Any] = {}
         result_extraction_failed = False
 
-        if frd_path:
+        solver_error = _solver_log_error_line(solver_log)
+        if returncode == 0 and not solver_error and frd_path:
             frd_bytes = frd_path.read_bytes()
             try:
                 extracted = _extract_metrics(frd_path)
@@ -4397,7 +4442,7 @@ def _run_simulation_core(
                 result_extraction_failed = True
                 warnings.append(f"FRD result parsing failed: {exc}")
 
-        status = "success" if returncode == 0 and frd_path and not result_extraction_failed else "solver_error"
+        status = "success" if frd_bytes and not result_extraction_failed else "solver_error"
 
         # ── Post-processing: verdict vs design targets ────────────────────────
         verdict: dict[str, Any] = {}
@@ -4449,7 +4494,7 @@ def _run_simulation_core(
         ]
         if frd_bytes:
             written.append("simulation/result.frd")
-        _write_results_to_package(package_path, solver_log, frd_bytes, results_summary, mesh_inp_bytes)
+        _write_results_to_package(package_path, first_log + solver_log, frd_bytes, results_summary, mesh_inp_bytes)
 
         result = {
             "status": status,
@@ -4464,7 +4509,7 @@ def _run_simulation_core(
             "force_balance": balance,
             "verdict": verdict,
         }
-        if returncode != 0:
+        if status == "solver_error":
             result["solver_log_tail"] = solver_log[-2000:]
             result["diagnosis"] = _diagnose_solver_log(solver_log)
 

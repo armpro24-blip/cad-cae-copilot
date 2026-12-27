@@ -22,13 +22,16 @@ package manager). None of the steps below edit a shell profile.
 uv --version        # runs the MCP server
 ```
 
-If it is missing, step 2 installs it.
+On Windows, use **uv 0.12.13 or later**. Earlier versions can fail with
+`Failed to update Windows PE resources` while creating command launchers.
+[uv 0.12.13 changed how it writes Windows launchers](https://github.com/astral-sh/uv/pull/18713).
 
-## 2. Install uv (if missing)
+## 2. Install or update uv if needed
 
-Use the official installer for the user's OS:
-<https://docs.astral.sh/uv/getting-started/installation/>. Open a new shell, or
-use the full path the installer prints, so `uvx` is found.
+If uv is missing, follow the [official installation guide](https://docs.astral.sh/uv/getting-started/installation/).
+If Windows has an older version, update it using the original installation method.
+Open a new shell and run `uv --version` and `uvx --version` to confirm both meet
+the Windows minimum before continuing.
 
 ## 3. Install the CalculiX solver (`ccx`)
 
