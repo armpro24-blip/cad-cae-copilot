@@ -61,7 +61,7 @@ def test_shifted_equal_volume_and_empty(project):
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
-@pytest.mark.parametrize("case", ["current", "stale", "gap", "duplicate", "malformed", "oversize"])
+@pytest.mark.parametrize("case", ["current", "missing", "invalid", "stale", "gap", "duplicate", "malformed", "oversize"])
 def test_pair_separates_recorded_edit_from_step_delta(project, case):
     pytest.importorskip("build123d")
     from build123d import Box, Pos
@@ -73,12 +73,15 @@ def test_pair_separates_recorded_edit_from_step_delta(project, case):
     _step(package, "generated", Pos(2, 0, 0) * box)
     topology = {"format_version": "0.1.0", "entities": []}
     fact = dict(kind="position", part="body_001", count=1, unit="mm", before=[1, 0, 0], after=[2, 0, 0])
-    record = json.dumps({
+    payload = {
         "format": "aieng.last_edit_diff.v1", "certainty": "partial", "tool": "cad.redo",
         "from_revision_id": "1" if case == "gap" else "2", "to_revision_id": "3",
         "to_geometry_id": "stale" if case == "stale" else compute_topology_hash(topology),
         "facts": [dict(fact, extra="untrusted"), dict(fact, count=-1)],
-    })
+    }
+    if case != "missing":
+        payload["from_geometry_id"] = ["bad"] if case == "invalid" else "a" * 64
+    record = json.dumps(payload)
     if case == "duplicate":
         record = '{"to_revision_id":"4",' + record[1:]
     elif case == "malformed":
@@ -91,10 +94,15 @@ def test_pair_separates_recorded_edit_from_step_delta(project, case):
         archive.writestr("state/last_edit_diff.json", record)
     result = inspect(compare_step_pair=True)
     assert result["added"]["volume_mm3"] == result["removed"]["volume_mm3"] == pytest.approx(16)
-    if case != "current":
+    if case not in ("current", "missing", "invalid"):
         assert "recorded_last_edit" not in result
         return
     edit = result["recorded_last_edit"]
+    if case == "current":
+        assert edit["from_geometry_id"] == "a" * 64
+        assert "geometry_id" in edit["provenance"]
+    else:
+        assert "from_geometry_id" not in edit
     assert (edit["from_revision_id"], edit["to_revision_id"]) == ("2", "3")
     assert edit["tool"] == "cad.redo" and edit["facts"] == [fact] and edit["facts_omitted"] == 1
     assert edit["certainty"] == "partial" and "not independently verified" in edit["provenance"]

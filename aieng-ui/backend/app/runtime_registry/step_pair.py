@@ -157,12 +157,13 @@ def _recorded_last_edit(snapshot: Path, archive: ZipFile) -> dict | None:
             for name in (REVALIDATION_STATUS_PATH, topology):
                 json.loads(reader.read(name), object_pairs_hook=_unique_object)
             edit = _summarize_last_edit_diff(payload, reader)
-        if not edit or not edit.get("facts") or edit["from_revision_id"] != str(int(edit["to_revision_id"]) - 1):
+        if not edit or not edit.get("facts"):
             return None
     except (KeyError, ValueError, RecursionError, OSError):
         return None  # Optional package evidence must not invalidate the STEP measurements.
-    return {key: edit[key] for key in ("from_revision_id", "to_revision_id", "certainty",
-                                       "tool", "facts", "facts_omitted", "provenance")}
+    keys = ("from_revision_id", "from_geometry_id", "to_revision_id", "certainty",
+            "tool", "facts", "facts_omitted", "provenance")
+    return {key: edit[key] for key in keys if key in edit}
 
 
 def compare_step_pair(snapshot: Path) -> dict:

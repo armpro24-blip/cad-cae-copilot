@@ -338,8 +338,12 @@ def test_observe_cad_state_last_edit_none_when_absent(tmp_path: Path) -> None:
     assert not any("last CAD edit" in w for w in obs["warnings"])
 
 
-@pytest.mark.parametrize("stale", [None, "to_revision_id", "to_geometry_id"])
-def test_recorded_facts_require_current_model(tmp_path: Path, stale: str | None) -> None:
+@pytest.mark.parametrize("stale, previous", [
+    (None, "b" * 64), (None, "a" * 65), (None, "z" * 64),
+    ("to_revision_id", "b" * 64), ("to_geometry_id", "b" * 64), ("from_revision_id", "b" * 64),
+])
+def test_recorded_facts_require_current_model(tmp_path: Path, stale: str | None, previous: str) -> None:
+    from app.agent_context import build_agent_context
     from app.project_io import REVALIDATION_STATUS_PATH, compute_topology_hash
 
     settings = _make_settings(tmp_path)
@@ -355,22 +359,27 @@ def test_recorded_facts_require_current_model(tmp_path: Path, stale: str | None)
     payload = {
         "format": "aieng.last_edit_diff.v1", "tool": "cad.redo",
         "from_revision_id": "2", "to_revision_id": "3", "certainty": "partial",
-        "to_geometry_id": compute_topology_hash(topology),
+        "from_geometry_id": previous, "to_geometry_id": compute_topology_hash(topology),
         "facts": [{**f, "extra": "untrusted"} for f in facts]
                  + [{**facts[1], "after": float("inf")}, {**facts[1], "part": "x" * 1000}]
                  + facts * 5,
     }
     if stale:
-        payload[stale] = "4" if stale == "to_revision_id" else "0" * 64
+        payload[stale] = "1" if stale.endswith("revision_id") else "0" * 64
     _make_minimal_package(pkg, extra_members={
         "geometry/topology_map.json": json.dumps(topology).encode(),
         REVALIDATION_STATUS_PATH: b'{"current_geometry_revision": 3}',
         "state/last_edit_diff.json": json.dumps(payload).encode(),
     })
-    edit = observe_cad_state(settings, project_id)["last_edit"]
+    edit = build_agent_context(settings, project_id)["cad"]["last_edit"]
     if stale:
         assert edit is None
         return
+    if previous == "b" * 64:
+        assert edit["from_geometry_id"] == previous
+        assert "geometry_id" in edit["provenance"] and "revision_id" in edit["provenance"]
+    else:
+        assert "from_geometry_id" not in edit
     assert edit["facts"] == facts + facts[:2]
     assert edit["facts_omitted"] == 20
     assert edit["from_revision_id"] == "2" and edit["to_revision_id"] == "3"
