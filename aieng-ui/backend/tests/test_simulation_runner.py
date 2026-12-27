@@ -714,6 +714,51 @@ def test_solver_failures_retain_diagnostics(tmp_path, monkeypatch, entrypoint, o
         assert message == expected
 
 
+@pytest.mark.parametrize("second", ["success", "error", "timeout", "no_retry"])
+def test_interactive_retry(tmp_path, monkeypatch, second):
+    import subprocess
+    import app.simulation_runner as sr
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "crash", "crash.aieng")
+    _build_test_package(package)
+    monkeypatch.setattr(sr, "_gmsh_available", lambda: True)
+    monkeypatch.setattr(sr, "_find_ccx", lambda: ["fake-ccx"])
+    monkeypatch.setattr(sr, "_mesh_with_gmsh", _fake_mesh)
+    decks = []
+    wrapper = "ERROR conda.cli.main_run:execute(49): `conda run ccx aieng_run` failed. (See above for error)"
+
+    def launch(deck, work, timeout):
+        decks.append(deck.read_bytes())
+        if len(decks) == 1:
+            error = "\n*ERROR: invalid set" if second == "no_retry" else ""
+            return 4294967295, f"property cards: 0\n{wrapper}{error}\n", None
+        if second == "timeout":
+            raise subprocess.TimeoutExpired("ccx", timeout)
+        rc, log, frd = _fake_calculix(deck, work)
+        return rc, "*ERROR: failed" if second == "error" else log, frd
+
+    monkeypatch.setattr(sr, "_run_calculix", launch)
+    with patch.object(sr, "_extract_metrics", return_value=_MOCK_FRD_METRICS) as extract:
+        end = _parse_sse_events("".join(sr.run_simulation_stream(settings, pid, {"confirmed": True})))[-1]
+    assert extract.call_count == int(second == "success")
+    if second != "timeout":
+        with zipfile.ZipFile(package) as zf:
+            log = zf.read("simulation/solver_log.txt").decode()
+            assert wrapper in log
+    if second == "no_retry":
+        assert len(decks) == 1 and "*ERROR: invalid set" in log
+        assert "invalid set" in str(end["result"]["diagnosis"])
+        return
+    assert len(decks) == 2 and decks[0] == decks[1]
+    if second == "timeout":
+        assert end["step"] == "error" and "retry" in end["message"] and "timed out" in end["message"]
+    else:
+        assert "retry" in str(end["result"]["warnings"])
+        assert end["result"]["status"] == ("success" if second == "success" else "solver_error")
+
+
 def test_run_simulation_full_mock(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     app = create_app(settings)
