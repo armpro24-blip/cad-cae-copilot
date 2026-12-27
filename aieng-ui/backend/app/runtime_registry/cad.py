@@ -102,7 +102,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if not project_id:
             return {"status": "error", "code": "missing_project_id", "message": "project_id is required."}
         result = _cg.execute_build123d_code(active_settings, project_id, inp)
-        _record_cad_snapshot(result, project_id, "cad.execute_build123d")
+        if result.get("written_artifacts"):
+            _record_cad_snapshot(result, project_id, "cad.execute_build123d")
         return _receipt.receipt_from_execute_build123d(result)
 
     rt.register_tool(
