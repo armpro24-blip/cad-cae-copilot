@@ -48,6 +48,7 @@ from .simulation.frd_result_extractor import _modal_model, extract_computed_metr
 __all__ = [
     "compare_runs",
     "list_runs",
+    "metrics_link_check",
     "metrics_link_mismatch",
     "report_run_metrics",
 ]
@@ -221,11 +222,16 @@ def _geometry_relation(revision: int | None, active: int | None) -> str:
 
 def metrics_link_mismatch(package_path: str | Path) -> str | None:
     """Report a known mismatch for the saved extraction, independent of pair selection."""
+    return metrics_link_check(package_path)[1]
+
+
+def metrics_link_check(package_path: str | Path) -> tuple[bool, str | None]:
+    """Return whether the extraction matches the current STEP and any known mismatch reason."""
     with zipfile.ZipFile(package_path, "r") as zf:
         metrics = _read_json(zf, "results/computed_metrics.json")
         source = metrics.get("metrics_source") if isinstance(metrics, dict) else None
         if not isinstance(source, dict):
-            return None
+            return False, None
         run_id = source.get("run_id")
         files = source.get("source_files")
         if not run_id and isinstance(files, list):
@@ -234,16 +240,16 @@ def metrics_link_mismatch(package_path: str | Path) -> str | None:
             if len(ids) == 1:
                 run_id = ids.pop()
         if not run_id:
-            return None  # Legacy extraction with no attributable run.
+            return False, None  # Legacy extraction with no attributable run.
         run = next((r for r in list_runs(package_path) if r["run_id"] == run_id), None)
         if run is None:
-            return None
+            return False, None
         active, _, _ = _active_geometry(zf)
         run["geometry_relation"] = _geometry_relation(run["geometry_revision"], active)
         link = _geometry_link(zf, run)
         if link["status"] == "mismatch":
-            return f"{run_id}: geometry link mismatch: {link['reason']}."
-        return None
+            return False, f"{run_id}: geometry link mismatch: {link['reason']}."
+        return link["status"] == "matched" and link["matches_current_step"] is True, None
 
 
 _SnapshotStep = Callable[[str], tuple[Path, str, bytes] | None]

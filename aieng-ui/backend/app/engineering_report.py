@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from aieng.cae_run_comparison import compare_runs, metrics_link_mismatch, report_run_metrics
+from aieng.cae_run_comparison import compare_runs, metrics_link_check, report_run_metrics
 
 from .cae_load_cases import read_package_load_cases
 from .cae_setup_intent import load_specs, parse_load, parse_supports
@@ -225,12 +225,13 @@ def _hold_reason(status: dict[str, Any], tier: str | None) -> str | None:
     return "geometry"
 
 
-def _load_requirements(package_path: Path) -> list[str]:
+def _load_requirements(package_path: Path) -> tuple[list[str], bool]:
     try:
         with zipfile.ZipFile(package_path) as zf:
             document = read_package_load_cases(zf)
         lines = []
-        for case in (document or {}).get("load_cases", []):
+        cases = (document or {}).get("load_cases", [])
+        for case in cases:
             loads = []
             for spec in load_specs(case.get("load")):
                 load = parse_load(spec)
@@ -258,9 +259,9 @@ def _load_requirements(package_path: Path) -> list[str]:
             if nodal := acceptance.get("loaded_face_nodal_displacement"):
                 line += f" · Each loaded face: maximum nodal |{nodal['component']}| ≤ {nodal['max_abs_mm']} mm"
             lines.append(line)
-        return lines
+        return lines, any(case.get("analysis_type", "static") == "static" for case in cases)
     except Exception:  # Invalid requirements must not hide the hold.
-        return ["Could not read the recorded load requirements."]
+        return ["Could not read the recorded load requirements."], False
 
 
 def _analysis_facts(package_path: Path) -> dict[str, Any]:
@@ -274,6 +275,7 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
     beyond the yield / peak-stress ratio, which says what it is.
     """
     facts: dict[str, Any] = {"current_revision": _package_geometry_revision(package_path)}
+    linked = False
     try:
         from aieng.cae_result_summary import generate_cae_result_summary
 
@@ -281,7 +283,8 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
         facts["claim_tier"] = contract.get("claim_tier")
         facts["claim_reason"] = contract.get("reason")
         facts["qualifications"] = list(contract.get("qualifications") or [])
-        if mismatch := metrics_link_mismatch(package_path):
+        linked, mismatch = metrics_link_check(package_path)
+        if mismatch:
             facts["claim_tier"] = "geometry_link_mismatch"
             facts["claim_reason"] = mismatch
     except Exception as exc:  # noqa: BLE001 - a report section must not fail the report
@@ -328,9 +331,11 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
         }
     status = _read_package_json(package_path, "state/revalidation_status.json")
     hold = _hold_reason(status if isinstance(status, dict) else {}, facts["claim_tier"])
+    facts["load_requirements"], has_static_case = _load_requirements(package_path)
+    if not hold and has_static_case and not linked:
+        hold = "unverified_link"
     if hold:
         facts["hold"] = hold
-    facts["load_requirements"] = _load_requirements(package_path)
     facts["margin"] = (
         _yield_margin(package_path) if not hold and facts["claim_tier"] == "executed_solver_result" else None
     )
@@ -667,7 +672,7 @@ def _target_checks_html(credibility: dict[str, Any], analysis: dict[str, Any]) -
             heading + '<p class="boundary"><strong>HOLD</strong> · The analysis setup changed. '
             'Revalidate the active setup before using saved results.</p></section>'
         )
-    if analysis.get("hold"):
+    if analysis.get("hold") == "geometry":
         return (
             heading + '<p class="boundary"><strong>HOLD</strong> · Stale or mismatched geometry evidence. '
             'Revalidate the current geometry before using saved results.</p></section>'
@@ -1151,7 +1156,7 @@ def _html_report(payload: dict[str, Any]) -> str:
       <div class="meta">
         <span class="chip"><strong>Project</strong> {project_id}</span>
         <span class="chip"><strong>Generated</strong> {generated_at}</span>
-        <span class="chip">{archived if hold == "setup" else ""}<strong>Claim tier</strong> {status_chip}</span>
+        <span class="chip">{archived if hold in ("setup", "unverified_link") else ""}<strong>Claim tier</strong> {status_chip}</span>
         <span class="chip"><strong>Claim advancement</strong> none</span>
       </div>
     </div>
@@ -1291,6 +1296,11 @@ def generate_engineering_report(settings: Settings, project_id: str) -> dict[str
         payload["results_scope"] = (
             "These saved readings do not validate the active setup. "
             "Each metric shows the global value or the first matching case in the saved extraction."
+        )
+    elif analysis.get("hold") == "unverified_link":
+        payload["results_scope"] = (
+            "The saved extraction has no verified run link to the current STEP. "
+            "These readings are archived; yield margin withheld."
         )
     if analysis.get("claim_tier") == "geometry_link_mismatch":
         payload["results_scope"] = (

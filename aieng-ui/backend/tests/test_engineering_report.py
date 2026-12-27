@@ -651,6 +651,28 @@ def test_the_report_states_what_a_reviewer_needs_to_judge_the_numbers(tmp_path: 
     assert str(pkg_path) not in " ".join(out["report"]["warnings"])
 
 
+def test_archived_static_readings_keep_missing_link_target_note(tmp_path: Path) -> None:
+    from app.cae_load_cases import FORMAT_VERSION, acceptance_to_design_targets
+
+    settings = _make_settings(tmp_path)
+    project_id, package = _make_project(settings)
+    package.write_bytes((_WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/fork.aieng").read_bytes())
+    case = {
+        "name": "load_case_001", "analysis_type": "static", "material": "Al", "fix": "-X",
+        "load": {"at": "end face", "force_n": 90, "direction": "-Z"},
+        "acceptance": {"max_displacement_mm": 0.2},
+    }
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("task/cae_load_cases.json", json.dumps({"format_version": FORMAT_VERSION, "load_cases": [case]}))
+        zf.writestr("task/design_targets.yaml", yaml.safe_dump(acceptance_to_design_targets(case)))
+
+    out = generate_engineering_report(settings, project_id)
+    assert "Missing evidence linking the archived run" in out["html"]
+    assert "Archived Key Results" in out["html"]
+    assert out["analysis"]["claim_tier"] != "geometry_link_mismatch"
+    assert out["analysis"]["margin"] is None
+
+
 @pytest.mark.parametrize(("deck_revision", "changed"), [(1, True), (0, True), (1, False)])
 def test_report_reopened_with_load_requirements(tmp_path: Path, deck_revision: int, changed: bool) -> None:
     from app.cae_load_cases import FORMAT_VERSION
@@ -688,6 +710,9 @@ def test_report_reopened_with_load_requirements(tmp_path: Path, deck_revision: i
     if not changed:
         assert "peak combination" in html and "0.85 mm" in html
         assert "The analysis setup changed" not in html
+        assert out["analysis"]["claim_tier"] == "executed_solver_result"
+        assert out["analysis"]["margin"] is None
+        assert "yield 276 MPa / peak" not in html
         return
     assert "hold" in checks
     if deck_revision == 0:

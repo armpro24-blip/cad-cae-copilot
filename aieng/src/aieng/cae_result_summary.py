@@ -2182,7 +2182,7 @@ def _build_design_target_comparisons(
         if raw.get("_unverified_case"):
             item.pop("source_artifacts", None)
             item.update(status="unknown", actual={"value": None}, reason_code="load_case_evidence_required",
-                        notes="No verified result for this authored load case.")
+                        notes=raw["_unverified_case"])
         items.append(item)
 
     summary_counts: dict[str, int] = {
