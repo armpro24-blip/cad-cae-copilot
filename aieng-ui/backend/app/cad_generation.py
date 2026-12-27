@@ -5538,6 +5538,10 @@ def imported_step_input(package: Path | None, code: str) -> dict[str, bytes]:
     """Executor argument carrying the packaged import, when ``code`` builds on it."""
     if "imported_step(" not in code or package is None or not package.exists():
         return {}
+    return _packaged_step_input(package)
+
+
+def _packaged_step_input(package: Path) -> dict[str, bytes]:
     with zipfile.ZipFile(package) as archive:
         return {"imported_step": archive.read(_IMPORTED_STEP)} if _IMPORTED_STEP in archive.namelist() else {}
 
@@ -5699,12 +5703,23 @@ Path(sys.argv[2]).write_text(json.dumps(_validation_summary(result)), encoding="
 """
 
 
+def _uses_imported_step(code: str) -> bool:
+    if "imported_step" not in code:
+        return False
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False  # Let the runner report the fragment error.
+    return any(isinstance(n, ast.Name) and n.id == "imported_step" and isinstance(n.ctx, ast.Load)
+               for n in ast.walk(tree))
+
+
 def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     """Run an isolated fragment, returning stdout and optional solid validation.
 
     Runs the fragment through the same sandboxed subprocess as
     ``cad.execute_build123d`` but in a throwaway temp dir â€” **no project is
-    touched and no package artifact is written**. It answers "would this
+    modified and no package artifact is written**. It answers "would this
     sub-structure build into a usable solid?" so an agent can verify a sketch->
     solid, a boolean, or one sub-assembly *before* committing it to a complex
     model, instead of one-shotting the whole script and hoping.
@@ -5739,11 +5754,22 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         '\'{"_aieng_inspect": true}\', encoding="utf-8")\n'
         '    raise SystemExit(0)\n'
     )
+    inputs = {}
+    project_id = inp.get("project_id")
+    if project_id and _uses_imported_step(code):
+        from .project_io import require_project_package
+
+        try:
+            inputs = _packaged_step_input(require_project_package(settings, project_id))
+        except (HTTPException, OSError, TypeError, ValueError, zipfile.BadZipFile, RuntimeError):
+            return {"status": "error", "code": "package_unavailable",
+                    "message": "Cannot read the project's .aieng package for imported_step."}
+
     printed: list[str] = []
     try:
         _step, _stl, _glb, topo, _mesh_meta = _execute_build123d_code(
             code + inspection_exit, timeout=timeout, stdout_sink=printed,
-            runner_template=_VALIDATION_RUNNER_TEMPLATE,
+            runner_template=_VALIDATION_RUNNER_TEMPLATE, **inputs,
         )
     except DesignRuleViolation as exc:
         return {
