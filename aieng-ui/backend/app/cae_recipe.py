@@ -132,6 +132,7 @@ _MINIMAL_HANDOFF = _HANDOFF_CORE | {_STEP}
 _RESULT_LIMITS = {"aieng_run.inp": 16 << 20, "aieng_run.frd": 64 << 20, "aieng_run.dat": 1 << 20}
 _FIELDS = "engineering_context/evidence/"
 _EVIDENCE = _FIELDS + "manifest.json"
+_EVIDENCE_COMPATIBILITY = "Older readers may reject evidence with warning counts. Omit evidence_run_id for intent only."
 _WITH_EVIDENCE = _MINIMAL_HANDOFF | {_EVIDENCE} | {_FIELDS + name for name in _RESULT_LIMITS}
 
 
@@ -210,16 +211,20 @@ def _portable_geometry(source: zipfile.ZipFile) -> tuple[bytes, bytes]:
     return step, source.read(_TOPOLOGY)
 
 
-def _evidence_manifest(run: str, intent: _Handoff, bindings: dict, files: dict) -> dict:
+def _evidence_manifest(run: str, intent: _Handoff, bindings: dict, files: dict,
+                       warning_counts: dict | None = None) -> dict:
     manifest = dict(run_id=run, **_manifest(files, intent.step_sha256))
+    if warning_counts is not None:
+        manifest["warning_counts"] = warning_counts
     return dict(manifest, identity_sha256=_digest(dict(manifest=manifest, intent=intent.model_dump(), bindings=bindings)))
 
 
-def _export(base: Path, preview: dict, step: bytes, run: str | None = None, files: dict | None = None) -> dict:
+def _export(base: Path, preview: dict, step: bytes, run: str | None = None,
+            fields: tuple[dict, dict] | None = None) -> dict:
     from aieng.geometry.step_importer import import_step_package
     from aieng.geometry.topology_extractor import extract_topology_package
 
-    if bool(run) != bool(files):
+    if bool(run) != bool(fields):
         raise ValueError("A retained run requires its verified files.")
     intent = _Handoff(format="aieng.multi-load.v1", draft=preview["draft"],
                       properties_sha256=_digest(preview["properties"]), step_sha256=preview["step_sha256"])
@@ -238,8 +243,9 @@ def _export(base: Path, preview: dict, step: bytes, run: str | None = None, file
         extract_topology_package(package, backend="occ")
         with zipfile.ZipFile(package, "a") as out:
             out.writestr(_HANDOFF, data)
-            if run:
-                manifest = _evidence_manifest(run, intent, preview["bindings"], files)
+            if fields:
+                files, counts = fields
+                manifest = _evidence_manifest(run, intent, preview["bindings"], files, counts)
                 out.writestr(_EVIDENCE, json.dumps(manifest))
                 for name, content in files.items():
                     out.writestr(_FIELDS + name, content)
@@ -248,6 +254,7 @@ def _export(base: Path, preview: dict, step: bytes, run: str | None = None, file
     result = {"status": "exported", "path": str(destination), "step_sha256": intent.step_sha256}
     if run:
         result["evidence_run_id"] = run
+        result["message"] = _EVIDENCE_COMPATIBILITY
     return result
 
 
@@ -892,10 +899,13 @@ _MULTI_SCOPE = "One simultaneous solve. Maximum absolute global nodal samples pe
 _SAVE_EVENT = dict(action="save", intervention=None, status="saved", solver_calls=0, evidence={"solver_calls": 0})
 
 
+_HISTORY_LIMIT = 1024 * 1024
+
+
 def _history_tail(log: Path, count: int | None = 3) -> list[bytes]:
     if log.is_symlink() or not log.is_file():
         return []
-    limit = 1024 * 1024
+    limit = _HISTORY_LIMIT
     with log.open("rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit or not data.endswith(b"\n"):
@@ -1464,15 +1474,13 @@ def _volume_comparison(path: Path | None, member: str, step: bytes, current_step
                         f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).")
 
 
-def _recorded_warnings(warnings: object) -> str:
-    if not isinstance(warnings, list):
-        return "unknown (invalid record)"
-    if not warnings:
-        return "none recorded"
+_WARNING_LABELS = ("mesh revision missing", "load mapping fallback", "BC mapping fallback",
+                   "material rename", "unclassified")
 
+
+def _warning_counts(warnings: list) -> dict[str, int]:
     # Match deck_generator messages without displaying identifiers or free text.
-    counts = dict.fromkeys(("mesh revision missing", "load mapping fallback", "BC mapping fallback",
-                            "material rename", "unclassified"), 0)
+    counts = dict.fromkeys(_WARNING_LABELS, 0)
     for warning in warnings:
         message = warning.strip() if isinstance(warning, str) else ""
         if message.startswith("The mesh records no geometry revision,"):
@@ -1487,7 +1495,15 @@ def _recorded_warnings(warnings: object) -> str:
             counts["material rename"] += 1
         else:
             counts["unclassified"] += 1
-    return ", ".join(f"{label} ({count})" for label, count in counts.items() if count)
+    return counts
+
+
+def _warning_summary(counts: dict) -> str:
+    return ", ".join(f"{label} ({counts[label]})" for label in _WARNING_LABELS if counts[label]) or "none recorded"
+
+
+def _recorded_warnings(warnings: object) -> str:
+    return _warning_summary(_warning_counts(warnings)) if isinstance(warnings, list) else "unknown (invalid record)"
 
 
 def _result_dir(base: Path, evidence: dict) -> Path:
@@ -1593,7 +1609,8 @@ def _field_check(base: Path, event: dict, *, inspection: bool = False, verified_
     return check
 
 
-def _export_fields(settings, base: Path, run: str, saved: dict, record: dict, trial: dict, replay: dict) -> dict:
+def _export_fields(settings, base: Path, run: str, saved: dict, record: dict,
+                   trial: dict, replay: dict) -> tuple[dict, dict]:
     try:
         events = (json.loads(line.decode(), object_pairs_hook=_unique)
                   for line in _history_tail(base / "recipe_runs.jsonl", count=None))
@@ -1603,8 +1620,9 @@ def _export_fields(settings, base: Path, run: str, saved: dict, record: dict, tr
         else:
             matches = _checked_replay(settings, event, replay, record, saved)
         files = {}
-        if matches and _field_check(base, event, verified_files=files)["status"] == "matched":
-            return files
+        if matches and isinstance(event["warnings"], list) and _field_check(
+                base, event, verified_files=files)["status"] == "matched":
+            return files, _warning_counts(event["warnings"])
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, AttributeError, IndexError):
         pass
     raise ValueError("Require one retained trial or replay matching the saved recipe and current STEP.")
@@ -1615,7 +1633,14 @@ def _import_fields(data: dict, intent: _Handoff, preview: dict) -> dict:
         manifest = json.loads(data[_EVIDENCE].decode(), object_pairs_hook=_unique)
         run = manifest["run_id"]
         files = {name: data[_FIELDS + name] for name in _RESULT_LIMITS}
-        expected = _evidence_manifest(run, intent, preview["bindings"], files)
+        counts = manifest.get("warning_counts")
+        if "warning_counts" in manifest:
+            # Even a minimal JSON array takes at least two bytes per warning in the source log.
+            if (not isinstance(counts, dict) or counts.keys() != set(_WARNING_LABELS)
+                    or any(type(n) is not int or n < 0 for n in counts.values())
+                    or sum(counts.values()) > _HISTORY_LIMIT // 2):
+                raise ValueError("Invalid warning counts")
+        expected = _evidence_manifest(run, intent, preview["bindings"], files, counts)
         if not re.fullmatch("[0-9a-f]{32}", run) or _digest(manifest) != _digest(expected):
             raise ValueError("Invalid evidence identity")
         measured, peaks = _remeasure(files, preview, portable=True)
@@ -1634,6 +1659,7 @@ def _import_fields(data: dict, intent: _Handoff, preview: dict) -> dict:
                     equilibrium={k: measured[k] for k in _Equilibrium.model_fields},
                     field_check=dict(status="matched", peak_nodes=peaks, files=expected["files"],
                                      element_count=count,
+                                     warnings=_warning_summary(counts) if counts is not None else "unknown (not supplied)",
                                      message="Remeasured historical fields only; provenance and convergence unverified."))
     except Exception as exc:
         raise ValueError("Invalid or inconsistent imported evidence. Request a fresh export.") from exc
@@ -2079,8 +2105,8 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
     if exporting:
         if token != preview["token"]:
             raise ValueError("Preview the current saved recipe and review changes before export.")
-        files = _export_fields(settings, base, run, previous, record, trial_preview, preview) if run else {}
-        return _export(base, preview, step, run, files)
+        fields = _export_fields(settings, base, run, previous, record, trial_preview, preview) if run else None
+        return _export(base, preview, step, run, fields)
     if imported:
         if imported.step_sha256 != preview["step_sha256"] or imported.properties_sha256 != _digest(record["properties"]):
             raise ValueError("Imported STEP or local material properties changed.")
@@ -2276,7 +2302,7 @@ def register_recipe_tools(rt, settings, setup) -> None:
                      "to a new .aieng in project exports. Repeat explicit replay_thickness_mm if used. "
                      "Optional evidence_run_id includes raw retained deck, FRD and DAT. Review STEP and raw solver metadata "
                      "before sharing: it may identify users or machines. No automatic sharing or approval transfer. "
-                     "After fresh project upload use cae.preview_recipe with imported=true.")
+                     "After fresh project upload use cae.preview_recipe with imported=true. " + _EVIDENCE_COMPATIBILITY)
     rt.register_tool("cae.preview_recipe", handler(_Preview), read_only=True,
                      input_schema=_Preview.model_json_schema(),
                      description="Draft with my agent when no preset fits. Preview static uniform traction. "

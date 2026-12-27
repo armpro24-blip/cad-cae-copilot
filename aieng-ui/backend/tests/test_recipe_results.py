@@ -143,11 +143,17 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         assert export("stale", evidence_run_id=run_id)["status"] == "blocked"
         plain = export(token)
         intent = members(plain)
-        assert "evidence_run_id" not in plain
+        assert "evidence_run_id" not in plain and "message" not in plain
         response = export(token, evidence_run_id=run_id)
         files = members(response)
         assert response["evidence_run_id"] == run_id
+        assert "Older readers may reject" in response["message"]
         extra = files.keys() - intent.keys()
+        assert len(extra) == 4 and cae_recipe._EVIDENCE in extra
+        manifest = json.loads(files[cae_recipe._EVIDENCE])
+        counts = manifest["warning_counts"]
+        assert counts == {"mesh revision missing": 0, "load mapping fallback": 1,
+                          "BC mapping fallback": 0, "material rename": 0, "unclassified": 2}
         fields = {}
         for suffix in (".inp", ".frd", ".dat"):
             name, = (n for n in extra if n.endswith(suffix))
@@ -163,10 +169,14 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         def inspect():
             view = runtime.invoke_tool("cae.preview_recipe", dict(project_id=fresh, imported=True, solver_budget=0))
             assert "token" not in json.dumps(view) and "passed" not in view
+            assert "private-" not in json.dumps(view)
             assert not {"previous_trial", "previous_replay"}.intersection(view)
             assert not (target.parent / "recipe_runs.jsonl").exists()
             return view
 
+        target.write_bytes(Path(trial["path"]).read_bytes())
+        baseline = inspect()["imported_evidence"]
+        assert baseline["run_id"] == trial_id and baseline["field_check"]["warnings"] == "none recorded"
         target.write_bytes(Path(plain["path"]).read_bytes())
         simple = inspect()
         assert simple["status"] == "inspection_only" and "imported_evidence" not in simple
@@ -177,10 +187,35 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         imported = view["imported_evidence"]
         assert imported["run_id"] == run_id and imported["status"] == "historical_unverified"
         assert imported["field_check"]["status"] == "matched"
+        assert imported["field_check"]["warnings"] == "load mapping fallback (1), unclassified (2)"
         assert imported["checks"] == previous["checks"]
         assert imported["equilibrium"] == previous["equilibrium"]
         peak = next(c for c in imported["checks"] if c.get("target") == "load_001")
         assert peak["actual"] == pytest.approx(0.199234) and peak["limit"] == 0.2
+
+        handoff = cae_recipe._Handoff.model_validate_json(files[cae_recipe._HANDOFF])
+
+        def inspect_manifest(changed):
+            with ZipFile(target, "w") as archive:
+                for name, data in files.items():
+                    archive.writestr(name, json.dumps(changed) if name == cae_recipe._EVIDENCE else data)
+            return inspect()
+
+        def with_identity(body):
+            identity = cae_recipe._digest(dict(manifest=body, intent=handoff.model_dump(), bindings=view["bindings"]))
+            return dict(body, identity_sha256=identity)
+
+        legacy = manifest.copy()
+        del legacy["identity_sha256"], legacy["warning_counts"]
+        old = inspect_manifest(with_identity(legacy))["imported_evidence"]
+        assert old["field_check"]["warnings"].startswith("unknown")
+        assert old["checks"] == imported["checks"]
+        changed = dict(counts, unclassified=3)
+        assert inspect_manifest(dict(manifest, warning_counts=changed))["status"] == "blocked"
+        for invalid in (None, {}, {"private-id": 1, **counts},
+                        *(dict(counts, unclassified=n) for n in (True, -1, 1.0, "private-path", 10**9))):
+            rejected = inspect_manifest(with_identity(dict(legacy, warning_counts=invalid)))
+            assert rejected["status"] == "blocked" and "imported_evidence" not in rejected
 
         frd_name = fields[".frd"]
         with ZipFile(PLATES / "results.zip") as archive:
