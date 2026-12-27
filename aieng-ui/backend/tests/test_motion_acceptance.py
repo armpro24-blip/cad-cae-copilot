@@ -153,8 +153,45 @@ def test_motion_requires_matching_saved_inputs(tmp_path, monkeypatch):
     assert validate_targets(settings, args["project_id"], args)["status"] == "error"
 
 
-def test_motion_opt_in_and_verdict(tmp_path, monkeypatch):
-    settings, _, args = _replay(tmp_path, step=True, count=4)
+def test_preview_requires_reviewed_inputs(tmp_path, monkeypatch):
+    settings, active, args = _project(tmp_path, step=True, count=4)
+    pid = args["project_id"]
+    targets = [*args["targets"], {"kind": "named_part_present", "part": "Lever"}]
+    (active.parent / "cad_brief.json").write_text(json.dumps({"validation_targets": targets}))
+    initial = validate_targets(settings, pid, {"targets": targets})
+    preview = dict(targets=targets, expected_acceptance_id=initial["acceptance_id"], preview_motion=MOTION)
+    monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks", lambda *a, **kw: {})
+    assert validate_targets(settings, pid, preview)["status"] == "ok"
+    monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks", lambda *a, **kw: pytest.fail("unexpected worker"))
+    for bad in (
+        {k: v for k, v in preview.items() if k != "targets"},
+        dict(preview, targets=targets[::-1]), dict(preview, targets=[]),
+        dict(targets=targets, preview_motion=MOTION), dict(preview, expected_motion_id="0" * 64),
+        dict(preview, preview_motion=None), dict(preview, preview_motion=dict(MOTION, travel_deg=0)),
+        dict(preview, preview_motion=dict(MOTION, fixed_body_ids=["base"])),
+        dict(preview, preview_motion=dict(MOTION, moving_body_ids=["arm", "pin"])),
+    ):
+        assert validate_targets(settings, pid, bad)["status"] == "error", bad
+    _replace_member(active, "geometry/generated.step", b"edited")
+    assert validate_targets(settings, pid, preview)["status"] == "error"
+
+
+def test_preview_cannot_bypass_saved_checks(tmp_path, monkeypatch):
+    settings, active, args = _replay(tmp_path, step=True)
+    pid = args["project_id"]
+    preview = dict(args, preview_motion=MOTION)
+    monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks", lambda *a, **kw: pytest.fail("unexpected worker"))
+    assert validate_targets(settings, pid, preview)["status"] == "error"
+    del preview["expected_motion_id"]
+    assert validate_targets(settings, pid, preview)["status"] == "error"
+    _replace_member(active, MEMBER, b"{}")
+    assert validate_targets(settings, pid, preview)["status"] == "error"
+
+
+@pytest.mark.parametrize("mode", ["saved", "preview"])
+def test_motion_opt_in_and_verdict(tmp_path, monkeypatch, mode):
+    setup = _replay if mode == "saved" else _project
+    settings, active, args = setup(tmp_path, step=True, count=4)
     pid = args["project_id"]
     calls = []
     response = {}
@@ -166,6 +203,9 @@ def test_motion_opt_in_and_verdict(tmp_path, monkeypatch):
     monkeypatch.setattr("app.brep_geometry_checks.run_brep_checks", worker)
     default = validate_targets(settings, pid, {k: v for k, v in args.items() if k != "expected_motion_id"})
     assert not calls and default["verdict"] == "pass" and "travel_clearance" not in default
+    if mode == "preview":
+        original = active.read_bytes()
+        args.update(preview_motion=MOTION, expected_acceptance_id=default["acceptance_id"])
     for verdict in ("fail", "unknown", "pass"):
         result = dict(verdict=verdict, evaluations=2, detail="checked")
         if verdict == "fail":
@@ -177,11 +217,18 @@ def test_motion_opt_in_and_verdict(tmp_path, monkeypatch):
         assert report["targets"] == default["targets"] and report["summary"] == default["summary"]
         assert "Starting pose" in report["summary_scope"]
         travel = report["travel_clearance"]
-        assert travel.items() >= result.items() and travel["motion_id"] == args["expected_motion_id"]
+        assert travel.items() >= result.items()
+        if mode == "saved":
+            assert travel["motion_id"] == args["expected_motion_id"]
+        else:
+            assert report["motion_source"] == "preview"
+            assert "motion_id" not in report and "motion_id" not in travel
         assert "moving vs clearance bodies only" in travel["scope"]
     for response in (dict(response, error="timeout"), {}, None, {"travel_clearance": {"verdict": "pass"}}):
         report = validate_targets(settings, pid, args)
         assert report["verdict"] == report["travel_clearance"]["verdict"] == "unknown"
+    if mode == "preview":
+        assert active.read_bytes() == original and not (active.parent / "exports").exists()
 
 
 def test_motion_without_step(tmp_path):

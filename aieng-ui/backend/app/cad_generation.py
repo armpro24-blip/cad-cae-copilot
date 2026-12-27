@@ -6069,13 +6069,17 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
 
     targets = inp.get("targets")
     motion_id = inp.get("expected_motion_id")
+    preview = "preview_motion" in inp
     if "expected_motion_id" in inp:
+        if preview:
+            return {"status": "error", "code": "conflicting_motion_inputs",
+                    "message": "Do not combine preview_motion with expected_motion_id."}
         if not isinstance(motion_id, str) or not re.fullmatch(r"[0-9a-f]{64}", motion_id):
             return {"status": "error", "code": "invalid_motion_id",
                     "message": "expected_motion_id must be 64 lowercase hexadecimal characters."}
-        if expected is None or not isinstance(targets, list) or not targets:
-            return {"status": "error", "code": "missing_motion_inputs",
-                    "message": "Pass explicit ordered saved targets and expected_acceptance_id for travel clearance."}
+    if (preview or motion_id is not None) and (expected is None or not isinstance(targets, list) or not targets):
+        return {"status": "error", "code": "missing_motion_inputs",
+                "message": "Pass explicit ordered targets and expected_acceptance_id for travel clearance."}
 
     targets_source = "explicit"
     if not isinstance(targets, list) or not targets:
@@ -6095,7 +6099,17 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
     motion = None
     try:
         with zipfile.ZipFile(pkg, "r") as zf:
-            if motion_id is None:
+            if preview:
+                from .cad_acceptance import _check_preview
+
+                motion = inp["preview_motion"]
+                try:
+                    topo, fg, step_bytes = _check_preview(zf, targets, expected, motion)
+                except Exception:
+                    return {"status": "error", "code": "invalid_motion_preview",
+                            "message": "Check current targets, ID and motion groups. Stop on invalid saved checks; "
+                                       "use expected_motion_id for reviewed saved motion instead."}
+            elif motion_id is None:
                 topo, fg, step_bytes = _validation_model(zf)
             else:
                 from .cad_acceptance import _check_model, _read_record
@@ -6174,10 +6188,15 @@ def validate_targets(settings: Any, project_id: str, inp: dict[str, Any]) -> dic
                       "detail": brep_error or "Missing or invalid travel clearance result."}
         out["summary_scope"] = "Starting pose targets only"
         out["travel_clearance"] = {
-            **travel, "motion_id": motion_id,
+            **travel,
             "scope": "Continuous rigid rotation: moving vs clearance bodies only. "
                      "No other pairs, general interference check or motion approval.",
         }
+        if preview:
+            out["motion_source"] = "preview"
+            out["travel_clearance"].pop("motion_id", None)
+        else:
+            out["travel_clearance"]["motion_id"] = motion_id
         if travel["verdict"] == "fail" or (travel["verdict"] == "unknown" and out["verdict"] != "fail"):
             out["verdict"] = travel["verdict"]
     if brep_error:
