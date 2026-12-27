@@ -14,9 +14,19 @@ B saves 10.692 g, but its nominal displacement crosses the 0.20 mm limit when th
 
 **Check the evidence:** [A and B at 4 mm](results.zip) · [A at 2.3 mm](A-refined.zip) · [B at 2.3 mm](B-refined.zip). Extract each archive into a separate folder to avoid overwriting results.
 
-Upload each package to a separate new workbench project. Each carries geometry and a proposed load case. The STEP links above carry geometry alone. Give your agent this page and ask:
+**In the workbench:** Upload each project separately. These packages contain the proposed loads and geometry. The archived results stay in the ZIP files. Ask your agent:
 
-> Inspect both imported plans without solving. Match the STEP hashes, geometry, material, supports, forces and limits to this page. Stop on any mismatch. Compare the archived peak on each face for both designs at both mesh sizes. Would you replace A? Explain what you can verify and what still needs checking.
+> Inspect both imported plans without solving. Compare the STEP fingerprints, geometry, material, supports, forces, mass and limits with this page. Flag any mismatch. Which requirements still need the displacement fields?
+
+**Replay the archived checks:** From the repository root with the backend development dependencies installed, run:
+
+```sh
+python -m pytest -q -o "pythonpath=. ../../aieng/src" aieng-ui/backend/tests/test_window_plate_handoff.py -k archived
+```
+
+The tests read the four archived cases, check the loaded faces and force balance, and compare the peak absolute Uz on each face with the table. The archives lack a record linking each mesh to its source STEP. Request that record before relying on the revision match.
+
+To inspect saved runs directly in the workbench, open the [transfer fork project and decision](../../transfer_fork/DECISION.md).
 
 **Geometry.** B removes two 55 × 3 × 12 mm strips along the opening. The fixed and loaded faces stay unchanged. Dimensions are in mm.
 
