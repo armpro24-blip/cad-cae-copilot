@@ -601,10 +601,15 @@ def test_active_revision_is_separate_from_selected_runs(tmp_path, active, pendin
         expected or ("unknown", "unknown")
     )
     if pending:
-        assert any("requires revalidation" in w for w in result["warnings"])
+        assert any("Active geometry revision" in w and "requires revalidation" in w
+                   for w in result["warnings"])
+        assert not any("setup changed" in w for w in result["warnings"])
 
 
 @pytest.mark.parametrize("invalid", [{}, {"reason": "geometry_changed"},
+                                     {"geometry_modified": True},
+                                     {"requires_revalidation": False},
+                                     {"stale_since_geometry_revision": 1},
                                      {"last_validated_geometry_revision": 0},
                                      {"validated_by_run_id": "run_001"}])
 def test_setup_pending_on_same_geometry(tmp_path, invalid):
@@ -618,6 +623,14 @@ def test_setup_pending_on_same_geometry(tmp_path, invalid):
     result = compare_runs(pkg)
     assert result["active_geometry_revision"] == (None if invalid else 1)
     assert result["requires_revalidation"] is (None if invalid else True)
+    warnings = result["warnings"]
+    assert not any("Active geometry revision" in w for w in warnings)
+    if invalid:
+        assert any("unknown or inconsistent" in w for w in warnings)
+        assert not any("setup changed" in w for w in warnings)
+    else:
+        assert any("setup changed and requires revalidation" in w
+                   and "Archived results do not validate the active setup" in w for w in warnings)
 
 
 def test_boolean_deck_revision_and_missing_status_are_unknown(tmp_path):

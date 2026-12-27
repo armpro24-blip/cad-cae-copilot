@@ -68,29 +68,34 @@ def _revision(value: Any) -> int | None:
 
 
 def _active_geometry(zf: zipfile.ZipFile) -> tuple[int | None, bool | None, str | None]:
+    return _active_state(zf)[:3]
+
+
+def _active_state(zf: zipfile.ZipFile) -> tuple[int | None, bool | None, str | None, bool | None]:
     if zf.namelist().count(REVALIDATION_STATUS_PATH) != 1:
-        return None, None, None
+        return None, None, None, None
     status = _read_json(zf, REVALIDATION_STATUS_PATH)
     if not isinstance(status, dict):
-        return None, None, None
+        return None, None, None, None
     revision = _revision(status.get("current_geometry_revision"))
     pending = status.get("requires_revalidation")
     last = status.get("last_validated_geometry_revision")
     stale = status.get("stale_since_geometry_revision")
     geometry_pending = pending
-    if status.get("reason") == "setup_changed":
+    setup_pending = status.get("reason") == "setup_changed"
+    if setup_pending:
         if (pending is not True or status.get("geometry_modified") is not False
                 or status.get("validated_by_run_id") is not None):
-            return None, None, None
+            return None, None, None, None
         geometry_pending = False
     if (revision is None or type(pending) is not bool
             or status.get("geometry_modified", pending) is not geometry_pending
             or (last is not None and (_revision(last) is None
                                       or (last >= revision if geometry_pending else last != revision)))
             or (stale is not None and (not geometry_pending or _revision(stale) != revision))):
-        return None, None, None
+        return None, None, None, None
     validator = status.get("validated_by_run_id")
-    return revision, pending, validator if not pending and isinstance(validator, str) else None
+    return revision, pending, validator if not pending and isinstance(validator, str) else None, setup_pending
 
 
 def _run_id_of(member: str) -> str | None:
@@ -745,7 +750,7 @@ def compare_runs(
         }
 
     with zipfile.ZipFile(package, "r") as zf:
-        active, pending, validator = _active_geometry(zf)
+        active, pending, validator, setup_pending = _active_state(zf)
     if not baseline_run or not current_run:
         _order_results(solved, active, validator)
 
@@ -782,6 +787,11 @@ def compare_runs(
         with zipfile.ZipFile(package, "r") as zf:
             if pending is None:
                 warnings.append("Active geometry or revalidation status is unknown or inconsistent.")
+            elif setup_pending:
+                warnings.append(
+                    "The setup changed and requires revalidation. Archived results do not validate "
+                    "the active setup, even when geometry matches."
+                )
             elif pending:
                 warnings.append(f"Active geometry revision {active} requires revalidation.")
             sides: dict[str, dict[str, Any]] = {}
