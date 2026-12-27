@@ -678,6 +678,37 @@ def test_positional_flush_requires_unique_interior_pair(tmp_path: Path) -> None:
         assert results[str(i)]["expected"]["face_a"] == target["face_a"]
 
 
+def test_pair_fields_are_kind_specific(tmp_path: Path) -> None:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    step = _make_compound_step(tmp_path, *[
+        BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 10, 10, 10).Shape() for x in (0, 10.05)
+    ])
+    pair = dict(part_a=0, part_b=1)
+    flush = dict(pair, kind="faces_flush_within", face_a="max_x", face_b="min_x", tolerance_mm=0.1)
+    clearance = dict(pair, kind="clearance_within", min_clearance_mm=0.08)
+    invalid = [
+        (flush, "min_clearance_mm", 0.08),
+        (flush, "max_clearance_mm", 0.04),
+        (clearance, "tolerance_mm", 0.1),
+        (dict(pair, kind="no_interference"), "min_clearance_mm", 0.08),
+        (dict(pair, kind="coaxial_within"), "face_a", "max_x"),
+    ]
+    results = run_brep_checks(step, [
+        dict(flush, id="flush"),
+        *(dict(target, id=str(i), **{field: value}) for i, (target, field, value) in enumerate(invalid)),
+        dict(clearance, id="clearance"),
+    ])["results"]
+    assert results["flush"]["status"] == "pass"
+    assert results["flush"]["measured"]["plane_distance_mm"] == pytest.approx(0.05)
+    assert results["clearance"]["status"] == "fail"
+    for i, (target, field, _) in enumerate(invalid):
+        result = results[str(i)]
+        assert result["status"] == "unknown", (target, field, result)
+        assert field in result["detail"]
+
+
 def test_selected_flush_planes(tmp_path: Path) -> None:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
