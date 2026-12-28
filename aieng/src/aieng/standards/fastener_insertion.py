@@ -7,12 +7,12 @@ hole feature IDs. It does not edit CAD source, rebuild geometry, or run solvers.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.graph.feature_graph import FEATURE_GRAPH_PATH
 from aieng.standards.fastener_planner import plan_fastener_for_hole
 
@@ -283,7 +283,7 @@ def _rewrite_package(
             out_package.writestr("manifest.json", _json_bytes(manifest))
             out_package.writestr(FEATURE_GRAPH_PATH, _json_bytes(feature_graph))
             out_package.writestr(FASTENER_INSERTION_REPORT_PATH, _json_bytes(report))
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

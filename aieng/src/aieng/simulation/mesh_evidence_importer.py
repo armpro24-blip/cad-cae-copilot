@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.results.evidence_writer import record_evidence_package
 
 SUPPORTED_MESH_FORMATS = {"gmsh_msh"}
@@ -314,7 +314,7 @@ def _write_package_artifact(package_path: Path, member: str, data: bytes) -> Non
             if _MESH_ARTIFACT_DIR not in names:
                 out.writestr(_MESH_ARTIFACT_DIR, b"")
             out.writestr(member, data)
-        shutil.move(str(temp_path), package_path)
+        replace_file(temp_path, package_path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

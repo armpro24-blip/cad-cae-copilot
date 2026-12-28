@@ -22,6 +22,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.converters.mesh_brep_solidification import (
     MESH_BREP_ROUNDTRIP_PATH,
@@ -481,7 +482,7 @@ def write_mesh_to_cad_reconstruction_status(package_path: str | Path) -> dict[st
                 if item.filename != STATUS_PATH:
                     dst.writestr(item, src.read(item.filename))
             dst.writestr(STATUS_PATH, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

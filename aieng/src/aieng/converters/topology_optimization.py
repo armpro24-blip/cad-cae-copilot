@@ -42,6 +42,7 @@ import numpy as np
 from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import MatrixRankWarning, spsolve
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.cae_setup_view import load_cae_setup
 from aieng.simulation.cae_mapping_writer import mapping_target_id
@@ -1273,7 +1274,7 @@ def _replace_members(package_path: Path, members: dict[str, bytes]) -> None:
                     dst.writestr(item, src.read(item.filename))
             for name, data in members.items():
                 dst.writestr(name, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

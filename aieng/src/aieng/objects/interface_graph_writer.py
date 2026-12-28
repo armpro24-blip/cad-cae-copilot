@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -594,7 +594,7 @@ def _rewrite_package_with_interface_graph(
                 out_package.writestr(OBJECTS_DIR, b"")
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(INTERFACE_GRAPH_PATH, interface_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 
 MESH_REGION_GRAPH_PATH = "graph/mesh_region_graph.json"
@@ -386,7 +387,7 @@ def write_mesh_region_graph(package_path: str | Path, *, normal_angle_deg: float
                     dst.writestr(item, src.read(item.filename))
             for name, data in members.items():
                 dst.writestr(name, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 
 from .shape_ir import _shape_nodes, _node_id, _node_kind, resolve_representation
@@ -275,7 +276,7 @@ def write_shape_ir_verification(package_path: str | Path) -> dict[str, Any]:
                 if item.filename != VERIFICATION_PATH:
                     dst.writestr(item, src.read(item.filename))
             dst.writestr(VERIFICATION_PATH, payload)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

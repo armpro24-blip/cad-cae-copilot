@@ -8,12 +8,12 @@ validate physical correctness. All claims are honest: presence-only.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.zip_copy import read_raw, write_raw
 from .cae_simulation_run_summary import ARCHIVE_REVIEW, _archived_run_ids
 from .schema_versions import CAE_PREPROCESSING_SUMMARY_SCHEMA
@@ -466,7 +466,7 @@ def _rewrite_package_with_preprocessing(
                 json.dumps(summary, indent=2, sort_keys=True) + "\n",
             )
             out_package.writestr(PREPROCESSING_MARKDOWN_PATH, markdown.encode("utf-8"))
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

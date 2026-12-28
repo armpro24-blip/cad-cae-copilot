@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any, Protocol
 
+from aieng.replace_file import replace_file
 from .backend import MockGeometryBackend, OCCGeometryBackend, get_backend
 
 TOPOLOGY_MAP_PATH = "geometry/topology_map.json"
@@ -115,7 +115,7 @@ def _rewrite_package_with_topology(
                 out_package.writestr(info, data)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(TOPOLOGY_MAP_PATH, topology_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

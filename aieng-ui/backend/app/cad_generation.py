@@ -24,6 +24,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member, read_raw, write_raw
 import zipfile
 from collections import Counter
@@ -3657,7 +3658,7 @@ def _write_build123d_cache(
             (tmp_entry / "mesh_meta.json").write_text(json.dumps(mesh_meta, indent=2), encoding="utf-8")
         (tmp_entry / ".complete").write_text("ok", encoding="utf-8")
 
-        os.replace(str(tmp_entry), str(entry))
+        replace_file(tmp_entry, entry)
         _prune_build123d_cache(root)
 
     try:
@@ -7202,7 +7203,7 @@ def _write_cad_artifacts(
                 for name, data in artifacts.items():
                     dst.writestr(name, data)
             handoff_warnings = _refresh_cad_handoff(tmp, aieng_root)
-            tmp.replace(pkg_path)
+            replace_file(tmp, pkg_path)
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
@@ -7441,7 +7442,7 @@ def _write_last_edit_diff(
                     if item.filename != _LAST_EDIT_DIFF_MEMBER:
                         copy_member(dst, item, src)
                 dst.writestr(_LAST_EDIT_DIFF_MEMBER, data)
-            tmp.replace(pkg_path)
+            replace_file(tmp, pkg_path)
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
@@ -7739,7 +7740,7 @@ def reconcile_shape_ir_provenance(
                         copy_member(dst, item, src)
                 for name, data in replacements.items():
                     dst.writestr(name, data)
-            tmp.replace(pkg_path)
+            replace_file(tmp, pkg_path)
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
@@ -7927,7 +7928,7 @@ def _write_mesh_artifacts(
                     copy_member(dst, item, src)
             for name, data in artifacts.items():
                 dst.writestr(name, data)
-        tmp.replace(pkg_path)
+        replace_file(tmp, pkg_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -8042,7 +8043,7 @@ def _replace_member(pkg_path: Path, name: str, data: bytes) -> None:
                 if item.filename != name:
                     copy_member(dst, item, src)
             dst.writestr(name, data)
-        tmp.replace(pkg_path)
+        replace_file(tmp, pkg_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -9342,7 +9343,7 @@ def _mark_cae_mapping_stale(pkg_path: Path) -> None:
                     dst.writestr(item, json.dumps(data, indent=2).encode())
                 else:
                     copy_member(dst, item, src)
-        tmp.replace(pkg_path)
+        replace_file(tmp, pkg_path)
     except Exception:
         tmp.unlink(missing_ok=True)
 
@@ -9673,7 +9674,7 @@ def set_reference_image(
                         copy_member(dst, item, src)
                 for name, data in artifacts.items():
                     dst.writestr(name, data)
-            tmp.replace(pkg_path)
+            replace_file(tmp, pkg_path)
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
@@ -11334,7 +11335,7 @@ def _append_parametric_edit_audit_log(
                 seen.add(info.filename)
                 write_raw(out_zf, info, data)
             out_zf.writestr(_AUDIT_LOG_MEMBER, new_log)
-        shutil.move(str(tmp_path), pkg_path)
+        replace_file(tmp_path, pkg_path)
     except Exception as exc:
         LOGGER.warning("Failed to append parametric edit audit log: %s", exc)
     finally:

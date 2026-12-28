@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 
 from .shape_ir import _node_id, _shape_nodes, resolve_representation
@@ -383,7 +384,7 @@ def write_patch_report(package_path: str | Path, report: dict[str, Any]) -> None
                 if item.filename != PATCH_REPORT_PATH:
                     dst.writestr(item, src.read(item.filename))
             dst.writestr(PATCH_REPORT_PATH, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

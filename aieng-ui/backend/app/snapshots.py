@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import tempfile
+from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member
 import zipfile
 from pathlib import Path
@@ -598,7 +599,7 @@ def _restore(settings: Any, project_id: str, *, snapshot_id: str | None = None,
                 current = pkg_path.stat()
                 if current.st_ino != original.st_ino or current.st_mtime_ns != original.st_mtime_ns:
                     raise OSError("Package changed during restore; retry")
-                staged.replace(pkg_path)
+                replace_file(staged, pkg_path)
             except Exception:
                 if expected is not None:
                     (directory / "undo.json").write_bytes(previous)

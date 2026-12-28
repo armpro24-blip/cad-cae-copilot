@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import uuid
+from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member, read_raw, write_raw
 import zipfile
 
@@ -212,7 +213,7 @@ def write_artifacts_to_package(
             out_package.writestr("manifest.json", manifest_json)
             for name, source in sources.items():
                 out_package.writestr(name, source.read_bytes())
-        temp_path.replace(path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()
@@ -280,7 +281,7 @@ def write_json_artifact_to_package(
                 write_raw(out_package, info, data_bytes)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(artifact_path, payload)
-        temp_path.replace(path)  # shutil.move may fall back to a non-atomic copy on Windows
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()
@@ -1107,7 +1108,7 @@ def _apply_patches_to_package(
                     continue
                 seen.add(name)
                 out_zf.writestr(name, data)
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -1247,7 +1248,7 @@ def annotate_cae_mapping_face_character(package_path: str | Path) -> dict[str, A
                         continue
                     copy_member(dst, item, src)
                 dst.writestr("simulation/cae_mapping.json", payload)
-            shutil.move(str(tmp_path), pkg)
+            replace_file(tmp_path, pkg)
         finally:
             if tmp_path.exists():
                 tmp_path.unlink()
@@ -2137,7 +2138,7 @@ def _write_modified_step_into_package(
                 out_zf.writestr("geometry/", b"")
             out_zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             out_zf.writestr(dest, source_step.read_bytes())
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -2179,7 +2180,7 @@ def _write_revalidation_status_dict(package_path: Path, status: dict[str, Any]) 
                 REVALIDATION_STATUS_PATH,
                 json.dumps(status, indent=2) + "\n",
             )
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -2308,7 +2309,7 @@ def _append_audit_event_to_package(
             if "audit/" not in seen:
                 out_zf.writestr("audit/", b"")
             out_zf.writestr(AUDIT_EVENTS_PATH, new_jsonl.encode("utf-8"))
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -2421,7 +2422,7 @@ def _write_claim_proposal_to_package(
             if f"{CLAIM_PROPOSALS_DIR}/" not in seen:
                 out_zf.writestr(f"{CLAIM_PROPOSALS_DIR}/", b"")
             out_zf.writestr(internal_path, data)
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -2559,7 +2560,7 @@ def _write_mesh_into_package_atomic(
                 out_zf.writestr("simulation/mesh/", b"")
             out_zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             out_zf.writestr(internal_path, mesh_file.read_bytes())
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()

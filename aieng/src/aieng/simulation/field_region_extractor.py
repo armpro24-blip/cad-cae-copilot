@@ -45,12 +45,12 @@ from __future__ import annotations
 import json
 import math
 import re
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.zip_copy import read_raw, write_raw
 from .. import FORMAT_VERSION
 from ..schema_versions import FIELD_REGIONS_SCHEMA
@@ -862,7 +862,7 @@ def _write_regions_package(
                 write_raw(zf, info, data)
             zf.writestr("manifest.json", manifest_json)
             zf.writestr(FIELD_REGIONS_PATH, payload_bytes)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

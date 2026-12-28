@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.cae_run_comparison import compare_runs as _compare_runs
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.deck_generator import next_run_id, normalize_analysis_type
@@ -1242,7 +1243,7 @@ def _retry_solver_input(path: Path, inp: dict[str, Any]) -> dict[str, Any]:
                     provenance=deck,
                 )
                 zf.close()
-                staged.replace(path)
+                replace_file(staged, path)
     except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, OSError,
             RuntimeError, zipfile.BadZipFile, dg.DeckGenerationError) as exc:
         return {**result, "ok": False, "status": "error", "code": "retry_refused", "message": str(exc)}
@@ -3556,7 +3557,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "code": "mesh_validation_failed", "solver_execution_performed": False,
                         "message": f"Stop: deck not published. Could not verify mesh reuse: {exc}",
                     }
-                staged.replace(package_path)
+                replace_file(staged, package_path)
         except ValueError as exc:
             return {
                 "ok": False,

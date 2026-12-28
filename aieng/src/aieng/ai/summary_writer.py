@@ -2,12 +2,12 @@
 
 import ast
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng.zip_copy import read_raw, write_raw
@@ -1387,7 +1387,7 @@ def _rewrite_package_with_summaries(
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(README_FOR_AI_PATH, readme_bytes)
             out_package.writestr(AI_SUMMARY_PATH, summary_bytes)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

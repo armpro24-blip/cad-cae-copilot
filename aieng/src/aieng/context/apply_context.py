@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -323,7 +323,7 @@ def _rewrite_package_with_context(
             out_package.writestr(CONSTRAINTS_PATH, constraints_json)
             out_package.writestr(SIMULATION_SETUP_PATH, simulation_yaml)
             out_package.writestr(PROTECTED_REGIONS_PATH, protected_regions_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

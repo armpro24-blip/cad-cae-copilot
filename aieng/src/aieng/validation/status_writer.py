@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng.zip_copy import read_raw, write_raw
@@ -527,7 +527,7 @@ def _rewrite_package_with_status(
                 out_package.writestr(VALIDATION_DIR, b"")
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(STATUS_PATH, status_yaml)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

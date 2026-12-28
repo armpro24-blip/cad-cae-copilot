@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import shutil
 import tempfile
 import zipfile
 from collections import Counter
@@ -19,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng.zip_copy import read_raw, write_raw
@@ -786,7 +786,7 @@ def write_design_target_comparisons_package(
                 summary_path,
                 json.dumps(summary_payload, indent=2, sort_keys=True) + "\n",
             )
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()
@@ -1035,7 +1035,7 @@ def _rewrite_package_with_summary(
                     out_package.writestr(FIELD_SUMMARIES_DIR, b"")
                 for _fs_path, _fs_data in field_summaries.items():
                     out_package.writestr(_fs_path, json.dumps(_fs_data, indent=2, sort_keys=True) + "\n")
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

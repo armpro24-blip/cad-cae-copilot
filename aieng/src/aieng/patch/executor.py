@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 FEATURE_GRAPH_PATH = "graph/feature_graph.json"
@@ -343,7 +343,7 @@ def _rewrite_package(
                 zf.writestr(step_member, step_bytes)
             if status_bytes is not None:
                 zf.writestr(STATUS_PATH, status_bytes)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

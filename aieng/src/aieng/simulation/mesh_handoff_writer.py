@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION, __version__
@@ -180,7 +180,7 @@ def _rewrite_package_with_contract(
                 out_package.writestr(info, data)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(MESH_HANDOFF_PATH, contract_json)
-        shutil.move(str(temp_path), package_file)
+        replace_file(temp_path, package_file)
     finally:
         if temp_path.exists():
             temp_path.unlink()

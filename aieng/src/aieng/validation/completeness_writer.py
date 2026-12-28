@@ -7,13 +7,13 @@ missing CAD/CAE facts.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.zip_copy import read_raw, write_raw
 from aieng import FORMAT_VERSION
 from aieng.validation.status_writer import reject_duplicate_solver_sources
@@ -101,7 +101,7 @@ def write_completeness_report_package(
                 out.writestr(VALIDATION_DIR, b"")
             out.writestr("manifest.json", manifest_json)
             out.writestr(COMPLETENESS_REPORT_PATH, report_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

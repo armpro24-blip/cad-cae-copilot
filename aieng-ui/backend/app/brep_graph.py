@@ -21,6 +21,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from aieng.replace_file import replace_file
 from .model_identity import model_snapshot
 from .package_inspection import PackageReadCache
 
@@ -838,7 +839,7 @@ def _write_members_atomic(package_path: Path, files: dict[str, bytes]) -> None:
                     dst.writestr(item, src.read(item.filename))
             for name, content in files.items():
                 dst.writestr(name, content)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

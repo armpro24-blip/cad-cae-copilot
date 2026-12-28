@@ -6,12 +6,12 @@ fields, run solvers, interpolate meshes, or claim physical correctness.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.zip_copy import read_raw, write_raw
 from .schema_versions import FIELD_SUMMARY_SCHEMA
 
@@ -323,7 +323,7 @@ def _rewrite_package(
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             zf.writestr(FIELD_SUMMARY_PATH, json.dumps(summary, indent=2, sort_keys=True) + "\n")
             zf.writestr(FIELD_SUMMARY_MD_PATH, markdown)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()
