@@ -59,6 +59,67 @@ def test_changed_opening_is_not_a_match(tmp_path):
     assert "No supported changes measured" in report
 
 
+def seated(opening, depth):
+    part = Box(20, 20, 12) - Cylinder(2, 14)
+    part -= Pos(0, 0, -5.5) * Cone(3, 2, 1)
+    return part - Pos(0, 0, 6 - depth / 2) * Cone(2, opening, depth)
+
+
+@pytest.mark.parametrize("rotation, location", [
+    (0, "Z axis at X=1.0000, Y=2.0000, +Z end, mouth Z=9.0000"),
+    (-90, "X axis at Y=2.0000, Z=3.0000, -X end, mouth X=-5.0000"),
+])
+def test_conical_seat(tmp_path, rotation, location):
+    loc = Pos(1, 2, 3) * Rot(0, rotation, 0)
+    report = compare(tmp_path, loc * seated(4, 2), loc * seated(5, 1.5))
+    assert report.count("\n- ") == 1
+    assert location in report
+    assert "conical seat mouth diameter 8.0000 → 10.0000 mm" in report
+    assert "included angle 90.0000° → 126.8699°" in report
+    assert "axial depth 2.0000 → 1.5000 mm" in report
+
+
+@pytest.mark.parametrize("normal, offset, expected", [
+    ([0, 0, 1], 0, True),
+    ([0.0002, 0, 0.99999998], 0, False),
+    ([0, 0, 1], 0.0001, False),
+])
+def test_padded_mouth_plane(tmp_path, normal, offset, expected):
+    from app.step_change_list import _faces, _measurements
+
+    export_step(seated(4, 2), tmp_path / "before.step")
+    export_step(seated(5, 1.5), tmp_path / "after.step")
+    before, after = _faces(tmp_path / "before.step"), _faces(tmp_path / "after.step")
+    top, = [f for f in after.values() if f.get("normal") == [0, 0, 1]]
+    top["normal"] = normal
+    bounds = top["bounding_box"]
+    bounds[2], bounds[5] = 5.9946297569 + offset, 6.0053702431 + offset
+    assert any("conical seat" in row for row in _measurements(before, after)) == expected
+
+
+@pytest.mark.parametrize("case", ["partial cone", "partial bore", "step", "transition",
+                                  "duplicate", "moved"])
+def test_no_conical_seat_match(tmp_path, case):
+    from app.step_change_list import render_changes
+
+    before, after = seated(4, 2), seated(5, 1.5)
+    if case == "partial cone":
+        after -= Pos(4, 0, 6) * Cylinder(0.5, 3)
+    elif case == "partial bore":
+        after -= Pos(2, 0, 0) * Rot(0, 90, 0) * Cylinder(1, 6)
+    elif case == "step":
+        after -= Pos(0, 0, 5) * Cylinder(5, 2)
+    elif case == "transition":
+        after += Pos(0, 0, 7) * (Box(20, 20, 2) - Cylinder(5, 2))
+    elif case == "duplicate":
+        after = Compound(children=[after, seated(6, 3)])
+    elif case == "moved":
+        after = Pos(0, 0, 1) * after
+    export_step(before, tmp_path / "before.step")
+    export_step(after, tmp_path / "after.step")
+    assert "conical seat" not in render_changes(tmp_path / "before.step", tmp_path / "after.step")
+
+
 def test_two_seams_to_one_wall(tmp_path):
     part = Box(20, 20, 10)
     with SkipClean():
