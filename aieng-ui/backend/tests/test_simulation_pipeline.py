@@ -30,7 +30,7 @@ def _make_settings(tmp_path: Path) -> Settings:
     )
 
 
-def _make_project(settings: Settings, name: str) -> tuple[str, Path]:
+def _make_project(settings: Settings, name: str, *, with_setup: bool = True) -> tuple[str, Path]:
     from app.main import default_project, project_dir, save_project
 
     project = save_project(settings, default_project(name))
@@ -42,6 +42,8 @@ def _make_project(settings: Settings, name: str) -> tuple[str, Path]:
         zf.writestr("geometry/topology_map.json", json.dumps({"format_version": "0.1", "entities": []}))
         zf.writestr("graph/feature_graph.json", json.dumps({"features": []}))
         zf.writestr("geometry/generated.step", "ISO-10303-21;\nEND-ISO-10303-21;\n")
+        if with_setup:  # Without one the pipeline stops before its first stage.
+            zf.writestr("simulation/load_cases/recorded.json", json.dumps({"loads": []}))
     project["aieng_file"] = "model.aieng"
     save_project(settings, project)
     return project_id, pkg_path
@@ -1011,3 +1013,18 @@ def test_auto_order_tool_uses_one_credible_series(tmp_path: Path) -> None:
     with zipfile.ZipFile(pkg) as zf:
         saved = json.loads(zf.read("analysis/mesh_convergence_report.json"))
     assert saved["solves"] == result["solves"]
+
+
+def test_pipeline_refuses_a_missing_setup_before_meshing(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings, "no-setup", with_setup=False)
+    before = package.read_bytes()
+
+    result = runtime.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id})
+
+    assert result["code"] == "missing_setup"
+    assert "cae.setup_static" in result["message"]
+    assert package.read_bytes() == before

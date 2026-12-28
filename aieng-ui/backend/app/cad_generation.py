@@ -2195,7 +2195,8 @@ def render_mesh_thumbnail(
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         from matplotlib.gridspec import GridSpec
-        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+        from matplotlib.collections import PolyCollection
+        from mpl_toolkits.mplot3d import proj3d
 
         verts = np.asarray(triangles).reshape((-1, 3))
 
@@ -2251,18 +2252,21 @@ def render_mesh_thumbnail(
             fig = plt.figure(figsize=(size / 100, size / 100), dpi=100)
             gs = GridSpec(2, 2, figure=fig)
 
+        class ShadedTriangles(PolyCollection):
+            """Poly3DCollection's picture, projected and depth-sorted as one array."""
+
+            def do_3d_projection(self) -> float:
+                x, y, depth = (np.asarray(c).reshape(-1, 3)
+                               for c in proj3d.proj_transform(*verts.T, self.axes.M))
+                farthest_first = np.argsort(-depth.mean(axis=1), kind="stable")
+                self.set_verts(np.stack([x, y], axis=2)[farthest_first])
+                self.set_facecolor(facecolors[farthest_first])
+                return float(depth.min())
+
         for i, (elev, azim, label) in enumerate(_REVIEW_VIEWS):
             row, col = divmod(i, 2)
             ax = fig.add_subplot(gs[row, col], projection="3d")
-            # Use a fresh Poly3DCollection per axis â€” sharing one across multiple
-            # 3D axes causes matplotlib to render only on the last one.
-            coll = Poly3DCollection(
-                triangles,
-                facecolors=facecolors,
-                edgecolors=(0, 0, 0, 0.08),
-                linewidths=0.12,
-            )
-            ax.add_collection3d(coll)
+            ax.add_collection(ShadedTriangles([], edgecolors=(0, 0, 0, 0.08), linewidths=0.12), autolim=False)
             ax.set_xlim(center[0] - span, center[0] + span)
             ax.set_ylim(center[1] - span, center[1] + span)
             ax.set_zlim(center[2] - span, center[2] + span)

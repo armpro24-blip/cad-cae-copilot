@@ -838,6 +838,39 @@ def test_render_mesh_thumbnail_returns_png_base64() -> None:
     assert raw[:8] == b"\x89PNG\r\n\x1a\n"
 
 
+def test_render_mesh_thumbnail_draws_near_faces_over_far_ones_in_every_view() -> None:
+    """The full renderer, not its basic fallback: colours, depth order, four tiles."""
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from app import cad_generation
+
+    # Two parallel squares facing +Z: red at z=0 and, above it, green at z=10.
+    facets = [
+        ((0, 0, z), (10, corner, z), (10 - corner, 10, z)) for z in (0, 10) for corner in (0, 10)
+    ]
+    stl = "solid t\n" + "".join(
+        "facet normal 0 0 1\nouter loop\n"
+        + "".join("vertex %g %g %g\n" % point for point in facet) + "endloop\nendfacet\n"
+        for facet in facets
+    ) + "endsolid t\n"
+    colors = np.array([[1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0]], dtype=float)
+    with patch.object(cad_generation, "_render_mesh_thumbnail_basic", side_effect=AssertionError("fell back")):
+        png = cad_generation.render_mesh_thumbnail(stl.encode(), face_colors=colors)
+    image = np.asarray(Image.open(io.BytesIO(base64.b64decode(png))).convert("RGB")).astype(int)
+    half = image.shape[0] // 2
+    # _REVIEW_VIEWS order: front, side / top, iso.
+    top = image[half:, :half]
+    iso = image[half:, half:]
+    green = lambda tile: int(((tile[..., 1] > 120) & (tile[..., 0] < 60)).sum())
+    red = lambda tile: int(((tile[..., 0] > 120) & (tile[..., 1] < 60)).sum())
+    assert green(top) > 2000 and red(top) < 0.2 * green(top)  # perspective may leave a red rim
+    assert green(iso) > 2000 and red(iso) > 200
+
+
 def test_render_mesh_thumbnail_empty_bytes_returns_none() -> None:
     from app.cad_generation import render_mesh_thumbnail
 
