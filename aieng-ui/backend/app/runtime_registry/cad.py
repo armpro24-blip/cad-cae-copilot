@@ -441,8 +441,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Read-only build/STEP checks: features, count, size, pose, overlap and exact pairs (part_a "
             "and part_b). Match solid IDs by location via aieng_inspect_package topology.entities. "
-            "through_bore tests a continuous straight cylindrical hole in one solid only (others "
-            "ignored, ambiguous selection unknown, nominal 1e-6 mm). coaxial_within tests best pair. "
+            "through_bore: exact hole; pin_passage: centered pin through whole solid, contact OK. "
+            "Both: full cylindrical rims (1e-6 mm), one solid (part ID if multiple), others ignored. "
+            "coaxial_within tests best pair. "
             "faces_flush_within: min_plane_distance_mm needs explicit selectors and tolerance_mm. Check "
             "interference separately. radial_fit_within needs fit_point_mm and min_clearance_mm in "
             "either part order and measures local min/max radial gaps. Returns pass/fail/unknown per "

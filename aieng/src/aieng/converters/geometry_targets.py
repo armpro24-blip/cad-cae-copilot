@@ -23,6 +23,7 @@ BREP_TARGET_KINDS = (
     "clearance_within",
     "radial_fit_within",
     "through_bore",
+    "pin_passage",
 )
 
 TARGET_KINDS = (
@@ -152,7 +153,7 @@ def validate_geometry_targets(
         brep_results: optional dict mapping target id -> result produced by an
             exact B-Rep kernel subprocess. Required for ``no_interference``,
             ``coaxial_within``, ``faces_flush_within``, ``clearance_within``,
-            ``radial_fit_within`` and ``through_bore``.
+            ``radial_fit_within``, ``through_bore`` and ``pin_passage``.
     """
     solids = _solids(topology_map)
     by_name = {_solid_key(e): e for e in solids}
@@ -284,7 +285,7 @@ def validate_geometry_targets(
             "'unknown' means the data to judge the target was absent (not guessed). "
             "no_deep_overlap is an opt-in AABB-overlap heuristic. "
             "Exact B-Rep checks (no_interference, coaxial_within, faces_flush_within, "
-            "clearance_within, radial_fit_within, through_bore) require a CAD-kernel subprocess; without brep_results "
+            "clearance_within, radial_fit_within, through_bore, pin_passage) require a CAD-kernel subprocess; without brep_results "
             "they report 'unknown'. radial_fit_within checks one local pin/bore pair, not whole-solid clearance."
         ),
     }
@@ -318,7 +319,7 @@ def _validate_brep_target(
     measured = br.get("measured")
     expected = br.get("expected") if br.get("expected") is not None else _expected_for_brep_kind(t, kind)
 
-    if kind == "through_bore":
+    if kind in ("through_bore", "pin_passage"):
         expected = _expected_for_brep_kind(t, kind)
         evidence = br.get("expected")
         if "part" in t:
@@ -327,7 +328,7 @@ def _validate_brep_target(
         else:
             scope_matches = not isinstance(evidence, dict) or "part" not in evidence
         if not scope_matches or (status == "pass" and not _valid_bore_measurement(measured, t)):
-            return _result(t, idx, "unknown", "Invalid or mismatched through bore evidence", expected=expected)
+            return _result(t, idx, "unknown", f"Invalid or mismatched {kind.replace('_', ' ')} evidence", expected=expected)
 
     if kind == "radial_fit_within" and status != "unknown" and not _valid_fit_measurement(measured, t):
         return _result(t, idx, "unknown", "Invalid or incomplete radial fit measurement", expected=expected)
@@ -358,6 +359,15 @@ def _valid_bore_measurement(measured: Any, target: dict[str, Any]) -> bool:
     if target.keys() - {"kind", "id", "part", "start_mm", "end_mm", "diameter_mm"} or not isinstance(measured, dict):
         return False
     try:
+        if target["kind"] == "pin_passage":
+            bore = measured.get("bore_diameter_mm")
+            pin = measured.get("pin_diameter_mm")
+            overlap = measured.get("overlap_mm3")
+            if not (type(bore) in (int, float) and math.isfinite(bore)
+                    and type(pin) in (int, float) and pin == target.get("diameter_mm") and pin <= bore
+                    and type(overlap) in (int, float) and overlap == 0):
+                return False
+            measured = dict(measured, diameter_mm=pin)
         for spec in (target, measured):
             a, b, d = spec.get("start_mm"), spec.get("end_mm"), spec.get("diameter_mm")
             if not all(isinstance(p, list) and len(p) == 3 for p in (a, b)) or a == b:
@@ -398,7 +408,7 @@ def _valid_fit_measurement(measured: Any, target: dict[str, Any]) -> bool:
 
 
 def _expected_for_brep_kind(t: dict[str, Any], kind: str) -> Any:
-    if kind == "through_bore":
+    if kind in ("through_bore", "pin_passage"):
         expected = {key: t.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
         if "part" in t:
             expected["part"] = t["part"]

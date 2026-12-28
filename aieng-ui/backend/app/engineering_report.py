@@ -737,6 +737,7 @@ def _cad_review_html(review: dict[str, Any]) -> str:
         kind = item["kind"]
         label = {
             "through_bore": "Through bore",
+            "pin_passage": "Nominal pin passage (one solid)",
             "radial_fit_within": "Local fit (pin/bore only)",
         }.get(kind, kind.replace("_", " "))
         rows.append(

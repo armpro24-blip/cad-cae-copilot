@@ -270,7 +270,7 @@ def _cylindrical_faces(shape):
         exp.Next()
 
 
-def _full_cylinder_band(face, axis, other_ends):
+def _full_cylinder_band(face, axis, other_ends, *, split_rims=False):
     from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_BSplineCurve, GeomAbs_Circle, GeomAbs_Line
     from OCP.TopAbs import TopAbs_EDGE
@@ -291,6 +291,7 @@ def _full_cylinder_band(face, axis, other_ends):
     # boundary there, the whole open band must belong to this face.
     seams = []
     rims = []
+    arcs = [[], []]
     cuts = []
     edges = OCP["TopExp_Explorer"](face, TopAbs_EDGE)
     while edges.More():
@@ -314,6 +315,16 @@ def _full_cylinder_band(face, axis, other_ends):
                 return False
             if low < hi and high > lo:
                 seams.append(edge)
+        elif split_rims:
+            # Valid face, paired seam and no other boundaries: each end must
+            # consist entirely of circular arcs making exactly one turn.
+            if curve.GetType() != GeomAbs_Circle:
+                return False
+            side = int(abs(low - last) < abs(low - first))
+            rim = (first, last)[side]
+            if max(abs(low - rim), abs(high - rim)) > 1e-7:
+                return False
+            arcs[side].append(curve.LastParameter() - curve.FirstParameter())
         elif (curve.GetType() == GeomAbs_Circle and low == high
               and abs(curve.LastParameter() - curve.FirstParameter() - math.tau) <= 1e-12):
             rims.append(low)
@@ -321,6 +332,9 @@ def _full_cylinder_band(face, axis, other_ends):
             tol = OCP["BRep_Tool"].Tolerance_s(edge)
             cuts.append((low - tol, high + tol))
         edges.Next()
+    if split_rims:
+        return (len(seams) == 2 and seams[0].IsSame(seams[1])
+                and all(abs(math.fsum(spans) - math.tau) <= 1e-10 for spans in arcs))
     if len(rims) != 2 or len(seams) != 2 or not seams[0].IsSame(seams[1]):
         return False
 
@@ -332,7 +346,7 @@ def _full_cylinder_band(face, axis, other_ends):
     )
 
 
-def _bore_clear(solid, box, axis, ends, radius):
+def _bore_tool(box, axis, ends, radius):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Vec
 
@@ -340,8 +354,11 @@ def _bore_clear(solid, box, axis, ends, radius):
     # beyond both ends of the solid, not just between the requested rims.
     reach = 2 * math.dist(box[:3], box[3:])
     origin = ends[0].Translated(gp_Vec(axis.Direction()).Multiplied(-reach))
-    tool = BRepPrimAPI_MakeCylinder(gp_Ax2(origin, axis.Direction()), radius, 2 * reach).Shape()
-    return _common_volume(solid, tool) == 0
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(origin, axis.Direction()), radius, 2 * reach).Shape()
+
+
+def _bore_clear(solid, box, axis, ends, radius):
+    return _common_volume(solid, _bore_tool(box, axis, ends, radius)) == 0
 
 
 def _bore_mismatch(solid, box, start, end, diameter):
@@ -380,52 +397,81 @@ def _bore_mismatch(solid, box, start, end, diameter):
             "measured": {"start_mm": a, "end_mm": b, "diameter_mm": 2 * radius}}
 
 
-def _check_through_bore(solids_info, topo_solids, target):
+def _check_bore(solids_info, topo_solids, target):
     from OCP.BRepCheck import BRepCheck_Analyzer
 
+    kind = target["kind"]
     expected = {key: target.get(key) for key in ("start_mm", "end_mm", "diameter_mm")}
     start, end, diameter = expected.values()
     if "part" in target:
         expected["part"] = target["part"]
     if target.keys() - {"kind", "id"} - expected.keys():
-        raise ValueError("unsupported through_bore fields")
+        raise ValueError(f"unsupported {kind} fields")
     if not isinstance(target["id"], str) or not target["id"].strip():
-        raise ValueError("through_bore id must be a nonempty string")
+        raise ValueError(f"{kind} id must be a nonempty string")
     if (not all(isinstance(p, list) and len(p) == 3 for p in (start, end)) or start == end
             or not all(type(v) in (int, float) and math.isfinite(v) for v in (*start, *end, diameter))
             or diameter <= 0):
-        raise ValueError("through_bore requires distinct finite XYZ triples and positive diameter_mm")
+        raise ValueError(f"{kind} requires distinct finite XYZ triples and positive diameter_mm")
     index = 0
     if "part" in target:
         part = target["part"]
         if not isinstance(part, str) or not part.strip():
-            raise ValueError("through_bore part must be a nonempty solid ID")
+            raise ValueError(f"{kind} part must be a nonempty solid ID")
         leaves = [s for s in topo_solids if s.get("id") == part]
         if len(leaves) != 1:
-            raise ValueError("through_bore part must identify exactly one leaf solid")
+            raise ValueError(f"{kind} part must identify exactly one leaf solid")
         index = _match_box_index(leaves[0].get("bounding_box"), solids_info, topo_solids)
         if index is None:
-            raise ValueError("through_bore part has no unique STEP match")
+            raise ValueError(f"{kind} part has no unique STEP match")
     elif len(solids_info) != 1:
-        raise ValueError("through_bore requires exactly one solid")
+        raise ValueError(f"{kind} requires exactly one solid")
     solid, box = solids_info[index]["shape"], solids_info[index]["bbox"]
     if not box or not BRepCheck_Analyzer(solid).IsValid():
-        raise ValueError("through_bore requires a valid bounded solid")
+        raise ValueError(f"{kind} requires a valid bounded solid")
 
+    pin = kind == "pin_passage"
+    match = None
     for face, (axis, ends, radius, bore) in _cylindrical_faces(solid):
-        if not bore or not abs(2 * radius - diameter) <= 1e-6:
+        if not bore or not pin and not abs(2 * radius - diameter) <= 1e-6:
             continue
         a, b = [list(p.Coord()) for p in ends]
         if not any(math.dist(x, start) <= 1e-6 and math.dist(y, end) <= 1e-6
                    for x, y in ((a, b), (b, a))):
             continue
-        if not _full_cylinder_band(face, axis, ends):
+        if not _full_cylinder_band(face, axis, ends, split_rims=pin):
+            continue
+        if pin:
+            if match is not None:
+                raise ValueError("ambiguous pin passage rims")
+            match = axis, ends, radius, a, b
             continue
         clear = _bore_clear(solid, box, axis, ends, radius)
         return {"status": "pass" if clear else "fail",
                 "detail": "full inward through bore" if clear else "bore passage obstructed",
                 "measured": {"start_mm": a, "end_mm": b, "diameter_mm": 2 * radius},
                 "expected": expected}
+    if pin:
+        if match is None:
+            return {"status": "fail", "expected": expected, "measured": None,
+                    "detail": "no full inward cylinder matching both rims"}
+        axis, ends, radius, a, b = match
+        measured = {"start_mm": a, "end_mm": b, "bore_diameter_mm": 2 * radius,
+                    "pin_diameter_mm": diameter}
+        tool = _bore_tool(box, axis, ends, diameter / 2)
+        if not (0 < radius < math.inf and BRepCheck_Analyzer(tool).IsValid() and _volume_of(tool) > 0):
+            raise ValueError("invalid pin or bore geometry")
+        common, volume = _intersection(solid, tool)
+        if not BRepCheck_Analyzer(common).IsValid():
+            raise ValueError("invalid pin intersection")
+        measured["overlap_mm3"] = volume
+        if volume > 0:
+            bounds = _solid_info(common)["bbox"]
+            if bounds:
+                measured["overlap_world_bounds_mm"] = bounds
+        clear = diameter <= 2 * radius and volume == 0
+        return {"status": "pass" if clear else "fail", "expected": expected, "measured": measured,
+                "detail": "nominal centered pin passes selected solid" if clear else "centered pin blocked"}
     try:
         evidence = _bore_mismatch(solid, box, start, end, diameter)
     except Exception:
@@ -578,6 +624,10 @@ def _fingerprint(shape):
 
 @lru_cache()
 def _common_volume(solid_a, solid_b):
+    return _intersection(solid_a, solid_b)[1]
+
+
+def _intersection(solid_a, solid_b):
     # Skipping a cached Boolean must not change later pairs' input tolerances.
     from OCP.TopTools import TopTools_ListOfShape
 
@@ -597,7 +647,7 @@ def _common_volume(solid_a, solid_b):
     vol = _volume_of(common)
     if not math.isfinite(vol) or vol < 0:
         raise RuntimeError("invalid intersection volume")
-    return vol
+    return common, vol
 
 
 def _interference_result(vol):
@@ -989,8 +1039,8 @@ def _check_faces_flush(solid_a, solid_b, tol_dist):
 
 def _run_one(target, solids_info, topo_solids, fields):
     kind = target.get("kind")
-    if kind == "through_bore":
-        return _check_through_bore(solids_info, topo_solids, target)
+    if kind in ("through_bore", "pin_passage"):
+        return _check_bore(solids_info, topo_solids, target)
     required, optional = fields[kind]
     extra = target.keys() - {"kind", "id", *required.split(), *optional.split()}
     if extra:
@@ -1143,7 +1193,7 @@ def _run_targets(targets, solids_info, topo_solids, fields, limit=None, cached=N
         except Exception as exc:
             results[tid] = {"status": "unknown", "detail": f"B-Rep check error: {exc}",
                             "measured": None, "expected": None}
-            if target.get("kind") == "through_bore" and "part" in target:
+            if target.get("kind") in ("through_bore", "pin_passage") and "part" in target:
                 results[tid]["expected"] = {k: target.get(k) for k in ("start_mm", "end_mm", "diameter_mm", "part")}
         if target.get("kind") == "faces_flush_within":
             selectors = {k: target.get(k) for k in ("face_a", "face_b")}
@@ -1180,7 +1230,7 @@ def run_brep_checks(
         step_path: path to the STEP file (e.g. geometry/generated.step).
         targets: list of target specs requiring exact geometry
             (no_interference, coaxial_within, faces_flush_within, clearance_within,
-            radial_fit_within, through_bore). A radial fit selects a local bore and pin with
+            radial_fit_within, through_bore, pin_passage). A radial fit selects a local bore and pin with
             fit_point_mm (world by default, or a world-axis offset from the solid
             box center for fit_point_frame part_a_center or part_b_center).
             min_clearance_mm and optional max_clearance_mm bound
@@ -1224,11 +1274,11 @@ def run_brep_checks(
         }
 
     brep_targets = [
-        dict(t, id=t["id"] if t.get("kind") == "through_bore" and "id" in t
+        dict(t, id=t["id"] if t.get("kind") in ("through_bore", "pin_passage") and "id" in t
              else t.get("id") or f"target_{i:03d}")
         for i, t in enumerate(targets) if isinstance(t, dict) and t.get("kind") in (
             "no_interference", "coaxial_within", "faces_flush_within", "clearance_within", "radial_fit_within",
-            "through_bore",
+            "through_bore", "pin_passage",
         )
     ]
     if not brep_targets and assembly_pair_limit is None and not measure_bounds and motion_criteria is None:

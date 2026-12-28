@@ -1597,7 +1597,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                             "enum": [
                                 "named_part_present", "feature_present", "part_count",
                                 "overall_size", "part_size", "part_center",
-                                "no_floating_parts", "no_deep_overlap", "through_bore",
+                                "no_floating_parts", "no_deep_overlap", "through_bore", "pin_passage",
                                 "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
                                 "radial_fit_within",
                             ],
@@ -1611,7 +1611,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         },
                         "start_mm": _RIM_CENTER,
                         "end_mm": _RIM_CENTER,
-                        "diameter_mm": {"type": "number", "exclusiveMinimum": 0, "description": "through_bore: required nominal hole diameter."},
+                        "diameter_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Nominal hole (through_bore) or pin (pin_passage)."},
                         "part_a": {"type": "string"},
                         "part_b": {"type": "string"},
                         "angle_tolerance_deg": {"type": "number", "description": "coaxial_within (default 1)."},
@@ -1658,7 +1658,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "max": {"type": "integer"},
                         "max_overlap_fraction": {"type": "number", "description": "no_deep_overlap threshold (default 0.5)."},
                     },
-                    "if": {"properties": {"kind": {"const": "through_bore"}}},
+                    "if": {"properties": {"kind": {"enum": ["through_bore", "pin_passage"]}}},
                     "then": {
                         "required": ["start_mm", "end_mm", "diameter_mm"],
                         "properties": {"part": {"pattern": r"\S"}},
