@@ -22,7 +22,7 @@ from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Precision import Precision
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID, TopAbs_WIRE
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
@@ -33,15 +33,17 @@ _VOLUME_EPS = 1e-8
 _CUT_REL_TOL = 100 * _VOLUME_EPS
 
 
-def _solids(shape: TopoDS_Shape):
-    # Don't silently discard loose faces or wires from a mixed compound.
+def _solids(shape: TopoDS_Shape, *, inspection: dict | None = None):
+    # Stop at solids: only standalone vertex occurrences can be excluded.
     if shape.ShapeType() == TopAbs_SOLID:
         yield shape
     elif shape.ShapeType() == TopAbs_COMPOUND:
         children = TopoDS_Iterator(shape)
         while children.More():
-            yield from _solids(children.Value())
+            yield from _solids(children.Value(), inspection=inspection)
             children.Next()
+    elif inspection is not None and shape.ShapeType() == TopAbs_VERTEX:
+        inspection["excluded_vertex_count"] = inspection.get("excluded_vertex_count", 0) + 1
     else:
         raise ValueError("Unsupported non-solid STEP geometry")
 
@@ -55,7 +57,7 @@ def _volume(solid: TopoDS_Shape) -> float:
     return volume
 
 
-def _read(archive: ZipFile, member: str) -> tuple[dict[str, TopoDS_Shape], dict]:
+def _read(archive: ZipFile, member: str, *, exclude_vertices: bool = False) -> tuple[dict[str, TopoDS_Shape], dict]:
     if member not in archive.namelist():
         raise ValueError(f"Missing {member}")
     data = archive.read(member)
@@ -68,14 +70,24 @@ def _read(archive: ZipFile, member: str) -> tuple[dict[str, TopoDS_Shape], dict]
     shape = reader.OneShape()
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape in {member}")
-    solids = {f"body_{i:03d}": solid for i, solid in enumerate(_solids(shape), 1)}
+    info = {"member": member, "sha256": hashlib.sha256(data).hexdigest()}
+    bodies = _solids(shape, inspection=info if exclude_vertices else None)
+    solids = {f"body_{i:03d}": solid for i, solid in enumerate(bodies, 1)}
     if not solids:
         raise ValueError(f"No solids in {member}")
-    return solids, {"member": member, "sha256": hashlib.sha256(data).hexdigest()}
+    return solids, info
+
+
+def _vertex_scope(**members: dict) -> str:
+    counts = [f"{role}={info['excluded_vertex_count']}" for role, info in members.items()
+              if "excluded_vertex_count" in info]
+    if not counts:
+        return ""
+    return f" Solids only; standalone vertices excluded ({', '.join(counts)}). Point preservation not assessed."
 
 
 def _read_single(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
-    solids, info = _read(archive, member)
+    solids, info = _read(archive, member, exclude_vertices=True)
     if len(solids) != 1:
         raise ValueError(f"Expected exactly one solid in {member}")
     solid, = solids.values()
@@ -92,7 +104,7 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
         "generated": "geometry/generated.step",
     }[role]
     with ZipFile(snapshot) as archive:
-        solids, info = _read(archive, member)
+        solids, info = _read(archive, member, exclude_vertices=True)
     assembly = len(solids) > 1
     scope = "one solid"
     if assembly:
@@ -132,7 +144,8 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
             "Measurements depend on kernel tolerances. Face and body IDs are local to this "
             "STEP hash only, not project selections. No revision or design intent inferred."
             + (" Use body IDs with this sha256 in compare_step_to.body_map for source or generated."
-               if assembly and role != "normalized" else "")
+               if assembly and role != "normalized" and "excluded_vertex_count" not in info else "")
+            + _vertex_scope(**{role: info})
         ),
     }, faces
 
@@ -359,10 +372,12 @@ def compare_step_pair(snapshot: Path) -> dict:
         source, source_info = _read_single(archive, "geometry/source.step")
         generated, generated_info = _read_single(archive, "geometry/generated.step")
         edit = _recorded_last_edit(snapshot, archive)
+        exclusions = _vertex_scope(source=source_info, generated=generated_info)
         cuts = _cuts(source, generated, source_info["volume_mm3"], generated_info["volume_mm3"],
-                     archive=archive)
+                     archive=archive, evidence=exclusions)
     result = {"source": source_info, "generated": generated_info,
               **cuts, **_scope("source", "generated")}
+    result["scope"] += exclusions
     if result["added"]["volume_mm3"] and result["removed"]["volume_mm3"]:
         try:
             from ..step_bore import bore_site_difference
@@ -468,23 +483,26 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
     """Compare selected STEP members of two package snapshots."""
     members = {"source": "geometry/source.step", "generated": "geometry/generated.step"}
     with ZipFile(snapshot) as archive:
-        reference, ref_info = _read(archive, members[reference_member])
+        reference, ref_info = _read(archive, members[reference_member], exclude_vertices=body_map is None)
     with ZipFile(delivery) as archive:
-        delivered, delivered_info = _read(archive, members[delivered_member])
+        delivered, delivered_info = _read(archive, members[delivered_member], exclude_vertices=body_map is None)
     result = {
         "reference": {"project_id": project_id, **ref_info},
         "delivered": {"project_id": delivery_id, **delivered_info},
         **_scope("reference", "delivered"),
     }
     if body_map is None:
+        exclusions = _vertex_scope(reference=ref_info, delivered=delivered_info)
         for side, bodies in (("reference", reference), ("delivered", delivered)):
             if len(bodies) != 1:
+                if exclusions:
+                    raise ValueError("Comparisons with standalone vertices require exactly one solid per member")
                 raise ValueError(f"Expected exactly one solid in {result[side]['member']}; "
                                  "use compare_step_to.body_map with both face_query hashes and all body IDs")
             result[side]["volume_mm3"] = _volume(bodies["body_001"])
         before, after = reference["body_001"], delivered["body_001"]
         # Measure before either cut can change operand tolerances.
-        changes = _wall_changes(before, after)
+        changes = exclusions + _wall_changes(before, after)
         result["scope"] += changes
         cuts = _cuts(before, after, result["reference"]["volume_mm3"], result["delivered"]["volume_mm3"],
                      evidence=changes)
@@ -527,7 +545,7 @@ def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after
         context = f"reference {pair['reference']} -> delivered {pair['delivered']}: " if pair else ""
         if archive is not None and isinstance(exc, _InvalidCut):
             try:
-                evidence = _local_evidence(archive)
+                evidence += _local_evidence(archive)
             except Exception:
                 pass  # Preserve the original failure if re-import fails.
         raise ValueError(

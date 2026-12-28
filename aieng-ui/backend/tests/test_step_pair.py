@@ -123,6 +123,48 @@ def test_shifted_equal_volume_and_empty(project):
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
+def test_standalone_vertices_excluded_only_for_inspection(project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Vertex
+    from app.runtime_registry.step_pair import _read
+
+    package, inspect = project
+    points = Compound(children=[Vertex(10, 0, 0), Vertex(20, 0, 0)])
+    _step(package, "source", Compound(children=[points, Box(6, 4, 2)]))
+    _step(package, "generated", Box(6, 4, 2))
+    before = package.read_bytes()
+    faces = inspect(face_query={"step_member": "source"})
+    assert faces["total"] == 6 and faces["volume_mm3"] == pytest.approx(48)
+    assert faces["excluded_vertex_count"] == 2
+    pair = inspect(compare_step_pair=True)
+    assert pair["source"]["excluded_vertex_count"] == 2
+    assert "excluded_vertex_count" not in pair["generated"]
+    assert pair["added"]["volume_mm3"] == pair["removed"]["volume_mm3"] == 0
+    for result in (faces, pair):
+        assert "standalone vertices excluded (source=2)" in result["scope"]
+        assert "Point preservation not assessed" in result["scope"]
+    with ZipFile(package) as archive, pytest.raises(ValueError, match="Unsupported non-solid"):
+        _read(archive, "geometry/source.step")
+    assert package.read_bytes() == before
+
+
+@pytest.mark.parametrize("case", ["points", "edge", "wire"])
+def test_reject_unsupported_step_members(project, case):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Vertex
+
+    package, inspect = project
+    box = Box(6, 4, 2)
+    children = [Vertex(10, 0, 0)]
+    if case != "points":
+        children.extend([box, box.edges()[0] if case == "edge" else box.wires()[0]])
+    _step(package, "source", Compound(children=children))
+    _step(package, "generated", Box(6, 4, 2))
+    reason = "No solids" if case == "points" else "Unsupported non-solid"
+    assert reason in inspect(face_query={"step_member": "source"})["message"]
+    assert reason in inspect(compare_step_pair=True)["message"]
+
+
 @pytest.mark.parametrize("case", ["single", "rotation", "multiple", "size", "depth", "interrupted"])
 def test_inward_wall_sites(project, case):
     pytest.importorskip("build123d")
@@ -299,6 +341,30 @@ def test_pair_separates_recorded_edit_from_step_delta(project, case):
     assert edit["tool"] == "cad.redo" and edit["facts"] == [fact] and edit["facts_omitted"] == 1
     assert edit["certainty"] == "partial" and "not independently verified" in edit["provenance"]
     assert "not necessarily the previous revision" in result["scope"]
+
+
+def test_compare_step_to_excludes_standalone_vertices(tmp_path, project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Vertex
+
+    package, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    ref = _step(package, "source", Compound(children=[Box(6, 4, 2), Vertex(10, 0, 0)]))
+    got = _step(delivery, "source", Box(6, 4, 2))
+    target = dict(project_id=other, reference_member="source")
+    result = inspect(compare_step_to=target)
+    assert result["added"]["volume_mm3"] == result["removed"]["volume_mm3"] == 0
+    assert result["reference"]["excluded_vertex_count"] == 1
+    assert "excluded_vertex_count" not in result["delivered"]
+    assert "standalone vertices excluded (reference=1)" in result["scope"]
+    assert "Point preservation not assessed" in result["scope"]
+    reverse = inspect(project_id=other, compare_step_to=dict(target, project_id=package.parent.name))
+    assert reverse["delivered"]["excluded_vertex_count"] == 1
+    assert "standalone vertices excluded (delivered=1)" in reverse["scope"]
+    mapping = dict(reference_sha256=ref, delivered_sha256=got,
+                   pairs=[dict(reference="body_001", delivered="body_001")])
+    assert "Unsupported non-solid" in inspect(compare_step_to=dict(target, body_map=mapping))["message"]
 
 
 def test_compare_step_to(tmp_path, project):
