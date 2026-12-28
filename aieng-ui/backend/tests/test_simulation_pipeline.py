@@ -322,10 +322,30 @@ def test_pipeline_mesh_recovery(tmp_path: Path, code: str) -> None:
     assert standalone["recovery"] == recovery == result["phase_results"]["generate_mesh"]["recovery"]
     assert "once" in recovery["guidance"]
     assert recovery["reason"] == code
-    assert recovery["attempted"] == {"mesh_size_mm": 3.0}
-    assert 0 < recovery["adjustment"]["mesh_size_mm"] < 3.0
+    assert recovery["attempted"] == {"mesh_size_mm": 3.0, "element_order": 2}
+    assert recovery["tool"] == "cae.generate_mesh"
+    if code == "inverted_elements":
+        assert standalone["jacobian"]["inverted_element_count"] == 1
+        assert recovery["adjustment"] == {"mesh_size_mm": 3.0, "element_order": 1}
+        assert "bending" in recovery["guidance"]
+    else:
+        assert recovery["adjustment"] == {"mesh_size_mm": 1.5, "element_order": 2}
+    assert "both revisions" in recovery["guidance"] and "stop" in recovery["guidance"]
     assert "approval" in recovery["constraints"]
     assert "physics" in recovery["constraints"]
+
+
+def test_pipeline_never_ignores_order_override(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id, _ = _make_project(settings, "explicit-order")
+    with patch("app.simulation_runner._mesh_with_gmsh") as mesh:
+        for tool, order in [("cae.run_simulation_pipeline", 1), ("cae.generate_mesh", 1.5)]:
+            result = client.post("/api/agent/invoke-tool", json={
+                "tool": tool, "input": {"project_id": project_id, "element_order": order},
+            }).json()
+            assert result["code"] == "bad_input" and "element_order" in result["message"]
+        mesh.assert_not_called()
 
 
 def test_pipeline_fails_fast_with_root_cause_on_preprocessing_error(tmp_path: Path) -> None:
@@ -807,7 +827,7 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
     project_id, pkg_path = _make_project(settings, "pipeline-after-edit")
     with zipfile.ZipFile(pkg_path, "a") as zf:
         zf.writestr("simulation/mesh/mesh.inp", "*NODE\n")
-        zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({"target_size_mm": 3.0}))
+        zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({"target_size_mm": 3.0, "element_order": 1}))
         zf.writestr("simulation/runs/run_001/solver_run.json", json.dumps({"state": "completed", "solved": True}))
         zf.writestr("simulation/runs/run_001/outputs/result.frd", "fixture")
 
@@ -845,6 +865,7 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
     assert result["status"] == "ok"
     assert result["mesh_regenerated"] == {"done": True, "reason": "mesh predates the current geometry"}
     assert calls["cae.generate_mesh"]["mesh_size_mm"] == 3.0
+    assert calls["cae.generate_mesh"]["element_order"] == 1
     assert result["run_id"] == "run_002"
     assert result[key] == samples
     assert result["metrics"] == {"load_case_001": {"max_displacement": {"value": 0.29, "unit": "mm"}}}

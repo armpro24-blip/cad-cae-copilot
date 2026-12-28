@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
+
 CHAT_ROLES = {"user", "assistant", "system"}
 APPROVAL_MODES = {"strict", "balanced", "manual"}
 _CONNECT_TIMEOUT_S = 30.0
@@ -69,20 +71,23 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_run ON agent_events(run_id, created_
 def init_db(db_path: Path) -> None:
     """Create tables and indexes if they do not exist."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = _conn(db_path)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript(_DB_INIT_SQL)
-        _ensure_column(conn, "chat_messages", "session_id", "TEXT")
-        _ensure_column(conn, "chat_sessions", "approval_mode", "TEXT NOT NULL DEFAULT 'balanced'")
-        _ensure_column(conn, "chat_sessions", "context_summary_json", "TEXT")
-        _ensure_column(conn, "chat_sessions", "context_summary_updated_at", "TEXT")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(session_id, created_at, id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_events_project_session ON agent_events(project_id, session_id, created_at, id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_events_run ON agent_events(run_id, created_at, id)")
-        conn.commit()
-    finally:
-        conn.close()
+    # Switching a new file to WAL fails at once, ignoring busy_timeout, when
+    # another process is doing the same.
+    with FileLock(f"{db_path}.lock", timeout=_CONNECT_TIMEOUT_S):
+        conn = _conn(db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(_DB_INIT_SQL)
+            _ensure_column(conn, "chat_messages", "session_id", "TEXT")
+            _ensure_column(conn, "chat_sessions", "approval_mode", "TEXT NOT NULL DEFAULT 'balanced'")
+            _ensure_column(conn, "chat_sessions", "context_summary_json", "TEXT")
+            _ensure_column(conn, "chat_sessions", "context_summary_updated_at", "TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(session_id, created_at, id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_events_project_session ON agent_events(project_id, session_id, created_at, id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_events_run ON agent_events(run_id, created_at, id)")
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def _conn(db_path: Path) -> sqlite3.Connection:

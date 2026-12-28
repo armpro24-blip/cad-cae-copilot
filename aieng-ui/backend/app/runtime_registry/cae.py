@@ -913,6 +913,50 @@ def _selector_rebind_preview(
     }
 
 
+_LINEAR_LIMIT = "Coarse linear tetrahedra can be too stiff and underpredict bending deflection and stress."
+
+
+def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
+    """Check the final deck against the actual validated Gmsh export, not just its provenance."""
+    import hashlib
+    import zipfile
+
+    from aieng.simulation import GEOMETRY_STEP_MEMBERS
+    from ..simulation_runner import CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH, _filter_mesh_to_solid
+
+    with zipfile.ZipFile(package) as zf:
+        if MESH_METADATA_PATH not in zf.namelist():
+            return None
+        meta = json.loads(zf.read(MESH_METADATA_PATH))
+        if meta.get("generator") != "gmsh" or "mesh_sha256" not in meta:
+            return None  # Legacy or external mesh: no validation evidence.
+        mesh = zf.read(CANONICAL_MESH_INP_PATH)
+        step = next((name for name in GEOMETRY_STEP_MEMBERS if name in zf.namelist() and zf.getinfo(name).file_size), None)
+        if (not step or hashlib.sha256(zf.read(step)).hexdigest() != meta.get("step_sha256")
+                or hashlib.sha256(mesh).hexdigest() != meta["mesh_sha256"]):
+            raise ValueError("Geometry or mesh differs from the checked mesh inputs.")
+        deck = zf.read(f"simulation/runs/{run_id}/solver_input.inp")
+
+    quality = meta["quality"]
+    jacobian = quality["jacobian"]
+    if (quality["verdict"] not in ("ok", "warning") or jacobian["inverted_element_count"]
+            or not jacobian["min_scaled_jacobian"] > 0):
+        raise ValueError("Mesh quality or Jacobian check failed.")
+    order = meta["element_order"]
+    expected = {1: "C3D4", 2: "C3D10"}[order]
+    nodes, blocks = _filter_mesh_to_solid(mesh.decode())
+    if (not nodes or not blocks or meta["element_type"] != expected
+            or any(t != expected or not rows for t, rows in blocks)
+            or (nodes, blocks) != _filter_mesh_to_solid(deck.decode())):
+        raise ValueError(f"Deck nodes, {expected} type or solid connectivity do not match the checked mesh.")
+    return {
+        "element_type": expected, "element_order": order, "target_size_mm": meta["target_size_mm"],
+        "element_count": meta["element_count"], "connectivity_verified": True,
+        "quality_verdict": quality["verdict"], "accuracy": meta.get("accuracy"),
+        **({"limitation": _LINEAR_LIMIT} if order == 1 else {}),
+    }
+
+
 def _deck_checks(zf, member: str, data: bytes | None = None):
     """Share generated input checks between preflight and launch."""
     import hashlib
@@ -3359,6 +3403,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         return result
 
     def _tool_cae_generate_solver_input(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        import shutil
+        import tempfile
+
         from .. import aieng_bridge
         from pathlib import Path as _Path
 
@@ -3450,34 +3497,63 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # Honesty gate: a load/BC face that resolved to ZERO mesh nodes would
         # otherwise yield a deck referencing an undefined NSET — a cryptic ccx
         # abort, or worse a silently dropped load. Block here with the exact
-        # @face pointers so the caller can re-pick the face or remesh finer.
+        # @face pointers and distinguish mesh discrepancies from missing picks.
         empty_faces = (source_deck_synthesis or {}).get("empty_nset_faces") or {}
         empty_faces = {k: v for k, v in empty_faces.items() if k}
         if empty_faces:
+            diagnostics = source_deck_synthesis.get("binding_diagnostics") or {}
+            methods = source_deck_synthesis.get("binding_methods") or {}
+            details = []
+            for name, faces in empty_faces.items():
+                detail = f"{name} -> {', '.join(faces) or '(no face)'}"
+                for issue in diagnostics.get(name, []):
+                    detail += (
+                        f" (@face:{issue['face_id']} area mismatch: CAD {issue['cad_area_mm2']:.5f} mm²,"
+                        f" mesh {issue['mesh_area_mm2']:.5f} mm², {issue['relative_error_percent']:+.2f}%"
+                        f" vs {issue['tolerance_percent']:g}% tolerance)"
+                    )
+                if methods.get(name) == "ambiguous_surface":
+                    detail += " (ambiguous surface match)"
+                details.append(detail)
+            guidance = (
+                "Check the mesh and rerun cae.generate_mesh with finer or quadratic elements for "
+                "area mismatches. Inspect any other unresolved bindings against the topology. "
+                "Independently verify the resulting face sets before applying loads."
+                if diagnostics else
+                "Check the face pointers against the topology and inspect mesh coverage before retrying."
+            )
             return {
                 "ok": False,
                 "tool": "cae.generate_solver_input",
                 "status": "error",
                 "code": "unbound_setup_faces",
-                "message": (
-                    "These load/boundary-condition face bindings resolved to zero "
-                    "mesh nodes, so the solver input cannot be built: "
-                    + "; ".join(f"{name} -> {', '.join(faces) or '(no face)'}" for name, faces in empty_faces.items())
-                    + ". The @face pointer may be wrong, or the mesh is too coarse "
-                    "to land a node on that face — re-pick the face (aieng.agent_context) "
-                    "or re-run cae.generate_mesh with a smaller mesh_size_mm."
-                ),
+                "message": "Cannot build solver input. Unbound face sets: " + "; ".join(details) + ". " + guidance,
+                "binding_diagnostics": diagnostics,
                 "empty_nset_faces": empty_faces,
                 "source_deck_synthesis": source_deck_synthesis,
             }
 
         try:
-            result = aieng_bridge.generate_solver_input(
-                package_path,
-                aieng_root=active_settings.aieng_root,
-                run_id=run_id,
-                overwrite=overwrite,
-            )
+            # The bridge writes the run before returning. Publish only after
+            # validation, so a separate prepare/run cannot select a rejected deck.
+            with tempfile.TemporaryDirectory(dir=package_path.parent) as tmp:
+                staged = _Path(tmp) / package_path.name
+                shutil.copyfile(package_path, staged)
+                result = aieng_bridge.generate_solver_input(
+                    staged,
+                    aieng_root=active_settings.aieng_root,
+                    run_id=run_id,
+                    overwrite=overwrite,
+                )
+                try:
+                    validation = _validate_mesh_reuse(staged, run_id)
+                except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                    return {
+                        "ok": False, "tool": "cae.generate_solver_input", "status": "error",
+                        "code": "mesh_validation_failed", "solver_execution_performed": False,
+                        "message": f"Stop: deck not published. Could not verify mesh reuse: {exc}",
+                    }
+                staged.replace(package_path)
         except ValueError as exc:
             return {
                 "ok": False,
@@ -3488,7 +3564,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "missing_items": getattr(exc, "missing_items", []),
                 "source_deck_synthesis": source_deck_synthesis,
             }
-        except RuntimeError as exc:
+        except (RuntimeError, OSError) as exc:
             return {
                 "ok": False,
                 "tool": "cae.generate_solver_input",
@@ -3501,6 +3577,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         return {
             "ok": True,
             "tool": "cae.generate_solver_input",
+            "mesh_validation": validation,
             "status": "completed",
             "package_path": str(package_path),
             "out_path": result.get("out_path"),
@@ -4281,9 +4358,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         order_raw = inp.get("element_order", inp.get("elementOrder"))
         element_order = simulation_runner.DEFAULT_ELEMENT_ORDER
         if order_raw is not None:
-            try:
-                element_order = int(order_raw)
-            except (TypeError, ValueError):
+            if isinstance(order_raw, bool) or order_raw not in (1, 2, "1", "2"):
                 return {
                     "ok": False,
                     "tool": "cae.generate_mesh",
@@ -4291,14 +4366,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "code": "bad_input",
                     "message": f"element_order must be 1 or 2, got {order_raw!r}.",
                 }
-            if element_order not in (1, 2):
-                return {
-                    "ok": False,
-                    "tool": "cae.generate_mesh",
-                    "status": "error",
-                    "code": "bad_input",
-                    "message": f"element_order must be 1 or 2, got {order_raw!r}.",
-                }
+            element_order = int(order_raw)
 
         result = simulation_runner.generate_mesh_for_package(
             package_path, mesh_size_mm=mesh_size_mm, element_order=element_order
@@ -4317,7 +4385,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "node_count": result.get("node_count"),
             "element_count": result.get("element_count"),
             "element_type": result.get("element_type"),
-            "element_order": result.get("element_order"),
+            "element_order": element_order,
+            **({"limitation": _LINEAR_LIMIT} if element_order == 1 else {}),
+            **({"jacobian": result["jacobian"]} if "jacobian" in result else {}),
             "target_size_mm": result.get("target_size_mm"),
             "quality_verdict": result.get("quality_verdict"),
             "quality": result.get("quality"),
@@ -4332,13 +4402,26 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         size = result.get("target_size_mm") or mesh_size_mm
         if (not ok and result.get("code") in ("empty_mesh", "inverted_elements")
                 and isinstance(size, (int, float)) and math.isfinite(size) and size / 2 > 0):
+            linear = result["code"] == "inverted_elements" and element_order == 2
+            reason = (
+                "If only checking repeatability and an order change is approved, linear tetrahedra "
+                "avoid curved midside folds. " + _LINEAR_LIMIT
+                if linear else "Refine only if features look under-resolved and cost permits."
+            )
             response["recovery"] = {
                 "reason": result["code"],
-                "attempted": {"mesh_size_mm": size},
-                "adjustment": {"mesh_size_mm": size / 2},
+                "attempted": {"mesh_size_mm": size, "element_order": element_order},
+                "tool": "cae.generate_mesh",
+                "adjustment": {"mesh_size_mm": size if linear else size / 2,
+                               "element_order": 1 if linear else element_order},
                 "guidance": (
-                    "If features look under-resolved and cost permits, consider a finer mesh once. "
-                    "If already tried, stop and inspect geometry instead of repeatedly halving."
+                    f"{reason} Justify the adjustment and try cae.generate_mesh once within budget, "
+                    "not another pipeline run. If already adjusted or any check fails, stop; "
+                    "never use an older mesh. Use the same size and order on both revisions, "
+                    "rechecking the baseline if needed. Require positive Jacobians and ok/warning "
+                    "quality. Reuse directly with cae.generate_solver_input under a fresh run_id. "
+                    "Before cae.run_solver require mesh_validation matching the requested size, order, "
+                    "element type and verified connectivity. Report accuracy limitations."
                 ),
                 "constraints": _RECOVERY_CONSTRAINTS,
             }
@@ -4811,7 +4894,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _compact_phases(phase_results: dict[str, Any]) -> dict[str, Any]:
         """Each stage's verdict and warnings, without its full payload."""
-        keep = ("ok", "status", "code", "message", "warnings", "element_count", "rebound_from_selector")
+        keep = ("ok", "status", "code", "message", "warnings", "element_count", "rebound_from_selector",
+                "mesh_validation")
         return {
             phase: {k: v for k, v in out.items() if k in keep and v not in (None, [], {}, "")}
             for phase, out in phase_results.items()
@@ -4956,6 +5040,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "tool": "cae.run_simulation_pipeline",
             }
 
+        if "element_order" in inp or "elementOrder" in inp:
+            return {
+                "status": "error", "ok": False, "code": "bad_input",
+                "tool": "cae.run_simulation_pipeline",
+                "message": "Set element_order on cae.generate_mesh, then reuse the checked mesh "
+                           "with cae.generate_solver_input. The pipeline does not accept an order override.",
+            }
         requested_run_id: str | None = inp.get("runId") or inp.get("run_id")
         load_case_id: str = inp.get("loadCaseId") or inp.get("load_case_id") or "load_case_001"
         task_description = str(inp.get("task_description") or "").strip()
@@ -5054,22 +5145,25 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         mesh_required = mesh_size_raw is not None
         mesh_reason = "mesh_size_mm given" if mesh_required else None
         previous_mesh_size: float | None = None
-        if not mesh_required:
-            try:
-                with _zipfile.ZipFile(package_path, "r") as zf:
-                    names = set(zf.namelist())
-                    if "simulation/mesh/mesh.inp" not in names:
-                        mesh_required, mesh_reason = True, "no mesh yet"
-                    elif "simulation/mesh/mesh_metadata.json" in names:
-                        meta = json.loads(zf.read("simulation/mesh/mesh_metadata.json"))
-                        previous_mesh_size = meta.get("target_size_mm")
-            except Exception:
-                mesh_required, mesh_reason = True, "existing mesh unreadable"
-            if not mesh_required and _stale_mesh_revisions(package_path) is not None:
-                mesh_required, mesh_reason = True, "mesh predates the current geometry"
+        previous_order = None
+        try:
+            with _zipfile.ZipFile(package_path, "r") as zf:
+                names = set(zf.namelist())
+                if "simulation/mesh/mesh.inp" not in names:
+                    mesh_required, mesh_reason = True, mesh_reason or "no mesh yet"
+                elif "simulation/mesh/mesh_metadata.json" in names:
+                    meta = json.loads(zf.read("simulation/mesh/mesh_metadata.json"))
+                    previous_mesh_size = meta.get("target_size_mm")
+                    previous_order = meta.get("element_order")
+        except Exception:
+            mesh_required, mesh_reason = True, "existing mesh unreadable"
+        if not mesh_required and _stale_mesh_revisions(package_path) is not None:
+            mesh_required, mesh_reason = True, "mesh predates the current geometry"
 
         if mesh_required:
             mesh_inp: dict[str, Any] = {"project_id": project_id}
+            if previous_order is not None:
+                mesh_inp["element_order"] = previous_order
             if mesh_size_raw is None and isinstance(previous_mesh_size, (int, float)):
                 mesh_inp["mesh_size_mm"] = float(previous_mesh_size)  # keep the chosen resolution
             if mesh_size_raw is not None:

@@ -1156,6 +1156,12 @@ def test_mesh_quality_quadratic_edge_collapse(tmp_path: Path, scale: float) -> N
         generated = sr.generate_mesh_for_package(pkg, mesh_size_mm=1)
     assert generated["quality_verdict"] == "warning"
     assert generated["quality"]["findings"] == q["findings"]
+    # A mixed export cannot be accepted as C3D10. The diagnostic reader must
+    # still handle such meshes already present in imported packages.
+    assert generated["code"] == "mesh_validation_failed"
+    with zipfile.ZipFile(pkg, "a") as archive:
+        assert sr.CANONICAL_MESH_INP_PATH not in archive.namelist()
+        archive.writestr(sr.CANONICAL_MESH_INP_PATH, deck)
     persisted = sr.get_mesh_quality_diagnostics(pkg)
     assert persisted["overall_verdict"] == "warning"
     assert persisted["unsupported_element_types"] == ["C3D10M"]
