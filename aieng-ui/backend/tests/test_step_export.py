@@ -71,6 +71,29 @@ def test_source_and_current(packaged, edited, tmp_path):
     assert target.read_bytes() == original and package.read_bytes() == before
 
 
+@pytest.mark.parametrize("with_solid", [True, False])
+def test_original_step_with_standalone_points(packaged, tmp_path, with_solid):
+    package, inp = packaged
+    parts = [cad.Vertex(10, 0, 0), cad.Vertex(20, 0, 0)]
+    if with_solid:
+        parts.append(cad.Box(4, 5, 6))
+    step = tmp_path / "points.step"
+    cad.export_step(cad.Compound(children=parts), str(step))
+    original = step.read_bytes()
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.step", original)
+    before = package.read_bytes()
+    result = runtime.invoke_tool("cad.export_step", dict(inp, step_member="source"))
+    assert package.read_bytes() == before
+    if not with_solid:
+        assert result["code"] == "source_unavailable"
+        assert not (package.parent / "exports" / inp["output_path"]).exists()
+        return
+    assert result["preserved_vertex_count"] == 2 and "excluded_vertex_count" not in result
+    assert Path(result["path"]).read_bytes() == original
+    assert result["sha256"] == hashlib.sha256(original).hexdigest()
+
+
 @pytest.mark.parametrize("case", ["missing", "duplicate", "case_alias", "invalid", "empty"])
 def test_source_refuses_bad_member(packaged, case):
     package, inp = packaged
