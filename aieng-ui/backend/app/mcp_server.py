@@ -47,7 +47,7 @@ from typing import Any
 import anyio
 import anyio.to_thread
 from .mcp_sdk_compat import ArgModelBase, Context, FastMCP, FuncMetadata, Image
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import ConfigDict
 
 from . import mcp_approval
@@ -1006,7 +1006,8 @@ def _build_mcp_server(
                     and required_topic is not None
                     and required_topic not in read_guide_topics
                 ):
-                    return _coerce_result(_guide_required_result(name_, required_topic, read_guide_topics)), args
+                    text = _coerce_result(_guide_required_result(name_, required_topic, read_guide_topics))
+                    return CallToolResult(content=[TextContent(type="text", text=text)], isError=True), args
 
                 # Inspection-only mode blocks ANY mutating tool, not only the
                 # approval-gated ones. CAD authoring/edit tools are
