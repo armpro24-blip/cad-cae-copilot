@@ -704,6 +704,19 @@ thumbnail (LLMs read ratios far more reliably than 3D renders):
 - `gaps[]` / `floating_parts` — `status:floating` flags a detached part (usually a
   coordinate typo); `touching` means parts connect as intended.
 
+### Measured STEP change list
+
+After exporting, run this in the installed workbench environment:
+
+```sh
+python -m app.step_change_list ORIGINAL.step EDITED.step
+```
+
+This creates `EDITED.changes.md` beside the edited STEP and refuses to overwrite
+it. Use exports in the same coordinate system. The list covers matched
+axis-aligned diameters and counterbore depths in mm. An empty list does
+not establish that the models are identical.
+
 ### Fast parametric edits — `cad.edit_parameter` (approved modeling plan)
 
 For pure dimensional tweaks of an existing model, prefer `cad.edit_parameter`

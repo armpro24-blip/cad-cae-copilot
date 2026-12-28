@@ -1,0 +1,119 @@
+import subprocess
+import sys
+
+import pytest
+
+pytest.importorskip("build123d")
+from build123d import Box, Compound, Cone, Cylinder, Pos, Rot, export_step
+from build123d.topology import SkipClean
+
+
+def run(original, edited):
+    return subprocess.run(
+        [sys.executable, "-m", "app.step_change_list", original, edited],
+        capture_output=True, timeout=60,
+    )
+
+
+def compare(tmp_path, before, after):
+    original = tmp_path / "source.step"
+    edited = tmp_path / "new part.step"
+    export_step(before, original)
+    export_step(after, edited)
+    result = run(original, edited)
+    assert result.returncode == 0, result.stderr
+    return (tmp_path / "new part.changes.md").read_text(encoding="utf-8")
+
+
+def plate(radius=2, depth=3):
+    part = Box(50, 20, 10)
+    for x in (-15, 0, 15):
+        part -= Pos(x, 2, 0) * Cylinder(radius if x == 15 else 2, 12)
+        d = depth if x == 15 else 3
+        part -= Pos(x, 2, 5 - d / 2) * Cylinder(5, d)
+    return part
+
+
+def test_one_pilot_among_counterbored_peers(tmp_path):
+    report = compare(tmp_path, plate(), plate(3))
+    assert report.count("\n- ") == 1
+    assert "Z axis at X=15.0000, Y=2.0000, Z=[-5.0000, 2.0000]" in report
+    assert "inward diameter 4.0000 → 6.0000 mm" in report
+
+
+def chamfered(r, opening=5):
+    part = Box(20, 20, 12) - Cylinder(r, 14)
+    return part - Pos(0, 0, 4) * Cone(opening - 4, opening, 4)
+
+
+def test_fixed_opening_and_one_moving_limit(tmp_path):
+    origin = Pos(-1e-6, 0, 0)
+    report = compare(tmp_path, origin * chamfered(3.5), origin * chamfered(4))
+    assert "Z axis at X=0.0000, Y=0.0000" in report
+    assert "original Z=[-6.0000, 4.5000], edited Z=[-6.0000, 5.0000]" in report
+    assert "inward diameter 7.0000 → 8.0000 mm" in report
+
+
+def test_changed_opening_is_not_a_match(tmp_path):
+    report = compare(tmp_path, chamfered(3.5), chamfered(4, 5.25))
+    assert "No supported changes measured" in report
+
+
+def test_two_seams_to_one_wall(tmp_path):
+    part = Box(20, 20, 10)
+    with SkipClean():
+        for y in (-5, 5):
+            part -= Cylinder(2, 12) & (Pos(0, y, 0) * Box(20, 10, 20))
+    report = compare(tmp_path, part, Box(20, 20, 10) - Cylinder(3, 12))
+    assert report.count("\n- ") == 1
+    assert "Z=[-5.0000, 5.0000]: inward diameter 4.0000 → 6.0000 mm" in report
+
+
+def test_half_walls_on_separate_solids_are_not_a_match(tmp_path):
+    parts = [Pos(0, y, 0) * Box(20, 10, 10) - Cylinder(2, 12) for y in (-5, 5)]
+    report = compare(tmp_path, Compound(children=parts), Box(20, 20, 10) - Cylinder(3, 12))
+    assert "No supported changes measured" in report
+
+
+def test_counterbore_depth(tmp_path):
+    report = compare(tmp_path, plate(), plate(depth=4))
+    assert "mouth Z=5.0000, original Z=[2.0000, 5.0000], edited Z=[1.0000, 5.0000]" in report
+    assert "counterbore depth (diameter 10.0000) 3.0000 → 4.0000 mm" in report
+
+
+def test_stacked_washers_are_not_a_counterbore(tmp_path):
+    def washers(d):
+        return Compound(children=[
+            Pos(0, 0, d / 2) * (Cylinder(8, d) - Cylinder(5, d)),
+            Pos(0, 0, 5 + d / 2) * (Cylinder(8, 10 - d) - Cylinder(2, 10 - d)),
+        ])
+
+    assert "No supported changes measured" in compare(tmp_path, washers(3), washers(4))
+
+
+def test_outer_x_and_exclusive_output(tmp_path):
+    def shaft(r):
+        return Pos(8, 3, 7) * Rot(0, 90, 0) * Cylinder(r, 10)
+
+    report = compare(tmp_path, shaft(7), shaft(5))
+    assert "X axis at Y=3.0000, Z=7.0000, X=[3.0000, 13.0000]" in report
+    assert "outer diameter 14.0000 → 10.0000 mm" in report
+    result = run(tmp_path / "new part.step", tmp_path / "new part.step")
+    assert result.returncode != 0
+    assert (tmp_path / "new part.changes.md").read_text(encoding="utf-8") == report
+
+
+@pytest.mark.parametrize("after", [Cylinder(3.0000001, 10), Box(6, 6, 10)])
+def test_noise_or_unsupported(tmp_path, after):
+    report = compare(tmp_path, Cylinder(3, 10), after)
+    assert "Partial" in report and "No supported changes measured" in report
+    assert "\n- " not in report
+
+
+def test_invalid_step(tmp_path):
+    original = tmp_path / "original.step"
+    edited = tmp_path / "edited.step"
+    export_step(Box(2, 3, 4), original)
+    edited.write_bytes(b"not STEP")
+    assert run(original, edited).returncode != 0
+    assert not edited.with_suffix(".changes.md").exists()
