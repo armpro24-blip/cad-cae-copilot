@@ -139,6 +139,10 @@ class DeckGenerationError(Exception):
 class MissingSetupError(DeckGenerationError):
     """Raised when required setup artifacts are absent."""
 
+    def __init__(self, message: str, *, missing_items: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.missing_items = missing_items or []
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -491,7 +495,8 @@ def generate_solver_input_package(
 
     if missing:
         raise MissingSetupError(
-            f"Cannot generate solver input: missing required setup: {', '.join(missing)}"
+            f"Cannot generate solver input: missing required setup: {', '.join(missing)}",
+            missing_items=missing,
         )
 
     # --- deck assembly -------------------------------------------------------

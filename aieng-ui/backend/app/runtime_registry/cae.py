@@ -3568,7 +3568,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "status": "error",
                 "code": "missing_setup",
                 "message": str(exc),
-                "missing_items": getattr(exc, "missing_items", []),
+                # The bridge wraps MissingSetupError in ValueError.
+                "missing_items": getattr(exc, "missing_items", getattr(exc.__cause__, "missing_items", [])),
                 "source_deck_synthesis": source_deck_synthesis,
             }
         except (RuntimeError, OSError) as exc:
