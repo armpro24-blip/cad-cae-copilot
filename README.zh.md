@@ -54,6 +54,8 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 最新的预发布版本是 [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6)，还不含浏览器工作台。按上面的方法安装的是当前源码，已经包含。
 
+试过自己的零件了？[告诉我们哪里没达到预期](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上保密模型或图纸。
+
 ## 可以让它做什么
 
 | | 比如这样说 |
