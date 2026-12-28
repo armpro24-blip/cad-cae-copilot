@@ -49,10 +49,25 @@ jobs:
                   "--with", f"aieng-format @ {repo}#subdirectory=aieng",
                   "--with", "cad-ccx==2.23.0", "aieng-workbench-mcp"]
           log(f"Cold doctor: {repo}")
-          doctor = subprocess.run(["uvx", *args, "--doctor"], stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, text=True)
-          print(doctor.stdout, flush=True)
-          log(f"Doctor exit {doctor.returncode}")
+          def diagnose():
+              result = subprocess.run(["uvx", *args, "--doctor"], stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True)
+              print(result.stdout, flush=True)
+              log(f"Doctor exit {result.returncode}")
+              return result
+
+          doctor = diagnose()
+          server_env = {"BROWSER": "true"}
+          if doctor.returncode and "libGLU.so.1: cannot open shared object file" in doctor.stdout:
+              log("Missing GLU; extracting Ubuntu GLU and OpenGL runtime locally")
+              run(["apt", "download", "libglu1-mesa", "libopengl0"])
+              for package in root.glob("*.deb"):
+                  run(["dpkg-deb", "-x", str(package), "runtime"])
+              lib = next((root / "runtime").rglob("libGLU.so.1")).parent
+              server_env["LD_LIBRARY_PATH"] = str(lib)
+              os.environ.update(server_env)
+              log("Retrying doctor with temporary libraries")
+              doctor = diagnose()
           doctor.check_returncode()
           for check in ("tools", "analysis_stack", "solver"):
               if not re.search(r"\[OK\]\s+" + check + r"\b", doctor.stdout):
@@ -62,19 +77,29 @@ jobs:
 
           name = "aieng-workbench"
           config = Path(".mcp.json")
-          server = {"command": "uvx", "args": args + ["--approval-mode", "client",
+          server = {"command": "uvx", "env": server_env, "args": args + ["--approval-mode", "client",
                                                        "--data-dir", str(root / "data")]}
           config.write_text(json.dumps({"mcpServers": {name: server}}))
           log("Wrote project .mcp.json (Claude approval pending); probing directly via SDK")
 
           async def probe():
               entry = json.loads(config.read_text())["mcpServers"][name]
-              params = StdioServerParameters(**entry, env=dict(os.environ))
+              params = StdioServerParameters(**entry)
               async with stdio_client(params) as streams, ClientSession(*streams) as client:
                   info = await client.initialize()
                   log(f"MCP initialized: {info.serverInfo.name} {info.serverInfo.version}")
-                  result = await client.call_tool("aieng.open_workbench", {})
-                  log(f"aieng.open_workbench isError={result.isError}")
+                  names = []
+                  cursor = None
+                  while True:
+                      tools = await client.list_tools(cursor=cursor)
+                      names.extend(tool.name for tool in tools.tools)
+                      cursor = tools.nextCursor
+                      if not cursor:
+                          break
+                  log(f"Discovered {len(names)} tools; open matches: {[n for n in names if 'open' in n]}")
+                  tool = next(n for n in names if n.replace(".", "_") == "aieng_open_workbench")
+                  result = await client.call_tool(tool, {})
+                  log(f"{tool} isError={result.isError}")
                   body = "\n".join(c.text for c in result.content if c.type == "text")
                   if result.isError:
                       sys.exit(re.sub(r"https?://\S+", "[URL omitted]", body))
