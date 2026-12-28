@@ -1074,6 +1074,10 @@ def _build_mcp_server(
                             read_guide_topics.add("package")
                     elif value.get("mode") == "topic" and value.get("topic") in agent_guides.TOPIC_SECTIONS:
                         read_guide_topics.add(value["topic"])
+                if isinstance(value, dict):
+                    from .mcp_reply import without_repeats
+
+                    value = without_repeats(value)
                 return _finalize_result(value)
 
             def _execute(args: dict[str, Any], scoped: bool) -> Any:
