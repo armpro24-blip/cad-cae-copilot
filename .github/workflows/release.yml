@@ -130,6 +130,55 @@ jobs:
           python -m build --outdir dist/aieng-format ./aieng
           python -m build --outdir dist/aieng-workbench-mcp ./aieng-ui/backend
 
+      - name: Verify browser workbench in backend sdist and wheel
+        run: |
+          python - <<'PY'
+          import tarfile, zipfile
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          class EntryScripts(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.paths = []
+
+              def handle_starttag(self, tag, attrs):
+                  src = dict(attrs).get("src") or ""
+                  if tag == "script" and src.startswith("/app/") and src.endswith(".js"):
+                      self.paths.append(src.removeprefix("/app/"))
+
+          def verify(path, root, open_member):
+              def read(name):
+                  member = root + "app/data/workbench/" + name
+                  try:
+                      stream = open_member(member)
+                  except KeyError:
+                      raise SystemExit(f"{path}: missing {member}") from None
+                  if not stream or not (data := stream.read().strip()):
+                      raise SystemExit(f"{path}: empty {member}")
+                  return data
+
+              scripts = EntryScripts()
+              scripts.feed(read("index.html").decode("utf-8"))
+              if not scripts.paths:
+                  raise SystemExit(f"{path}: no /app/ entry JavaScript in workbench index.html")
+              for script in scripts.paths:
+                  read(script)
+
+          dist = Path("dist/aieng-workbench-mcp")
+          for pattern in ("*.tar.gz", "*.whl"):
+              paths = list(dist.glob(pattern))
+              if len(paths) != 1:
+                  raise SystemExit(f"Expected one {pattern} in {dist}, found {paths}")
+              path = paths[0]
+              if path.suffix == ".whl":
+                  with zipfile.ZipFile(path) as wheel:
+                      verify(path, "", wheel.open)
+              else:
+                  with tarfile.open(path) as sdist:
+                      verify(path, path.name.removesuffix(".tar.gz") + "/", sdist.extractfile)
+          PY
+
       - name: twine check
         run: python -m twine check dist/*/*
 
