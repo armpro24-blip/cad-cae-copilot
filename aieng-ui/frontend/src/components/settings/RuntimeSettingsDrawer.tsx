@@ -245,6 +245,14 @@ export function RuntimeSettingsDrawer({
         </div>
 
         <div className="drawer-body">
+          <a
+            className="summary-note"
+            href="https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Report a task on your own part (public GitHub issue)
+          </a>
           <LanguageSetting />
 
           <LlmProviderSettings

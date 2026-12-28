@@ -1,0 +1,28 @@
+name: Try it on your part
+description: Tell us where a CAD or simulation task went differently than expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** Describe the task in words. Leave out confidential geometry, files, screenshots, names and credentials.
+  - type: textarea
+    id: request
+    attributes:
+      label: What did you ask the agent to do?
+      placeholder: Enlarge one mounting hole from 6 to 8 mm.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened?
+      placeholder: All four mounting holes changed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: Only the selected hole should change.
+    validations:
+      required: true

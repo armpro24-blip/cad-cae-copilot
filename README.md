@@ -54,6 +54,8 @@ Check the largest downward deflection at the free end. Expect about 2.30 mm at 1
 
 The latest pre-release is [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6). It does not include the browser workbench. The install above tracks the current source and does.
 
+Tried your own part? [Report what went wrong](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml) in a public GitHub issue. Leave out confidential geometry.
+
 ## What you can ask for
 
 | | Say, for example |
