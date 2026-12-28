@@ -1603,11 +1603,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_list_projects,
         read_only=True,
         description=(
-            "List all projects available in this workbench instance. Returns id, "
-            "name, status, last-modified, and (for agent-built geometry) named_parts "
-            "+ part_count for each project. Call this first if you don't know which "
-            "project_id to use; use aieng.find_projects_by_part to locate a project "
-            "by a part label."
+            "Find project_id by name, status, modification time and agent-built part labels/counts. For "
+            "labels also use aieng.find_projects_by_part."
         ),
         input_schema=_schema("aieng.list_projects"),
     )
@@ -1630,9 +1627,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.create_project",
         _tool_aieng_create_project,
         description=(
-            "Create an empty project for a new model or file import. Returns id, name and status. "
-            "Pass id as project_id. Unless covered by quickstart, read aieng_guide with "
-            "topic='package' before aieng_convert or topic='cad' before modeling."
+            "Create empty project, use id as project_id. Unless quickstart covers it read package "
+            "before aieng_convert or cad before modeling."
         ),
         input_schema=_schema("aieng.create_project"),
     )
@@ -1676,9 +1672,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_find_projects_by_part,
         read_only=True,
         description=(
-            "Find projects whose geometry contains a named part matching the query "
-            "(case-insensitive substring on part labels). Use this to locate a model "
-            "by content, e.g. find which project holds the 'optimus' parts."
+            "Find projects by case-insensitive substring of part labels."
         ),
         input_schema=_schema("aieng.find_projects_by_part"),
     )
@@ -1835,12 +1829,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.apply_shape_ir_patch",
         _tool_aieng_apply_shape_ir_patch,
         description=(
-            "[APPROVAL REQUIRED] Apply a surgical patch to a project's Shape IR "
-            "(set_parameter / move_control_point / add_node / remove_node / replace_node / "
-            "connect / disconnect / change_representation_backend). Atomic + validated: invalid "
-            "patches are rejected without overwriting. On success the package is recompiled through "
-            "runtime routing and verification/object-registry are refreshed. Use dry_run to preview. "
-            "For imported STEP without Shape IR, use cad.get_source to check for an append base instead."
+            "[APPROVAL REQUIRED] Atomically validate Shape IR patch before overwrite, recompile and "
+            "refresh verification/object registry. Preview via dry_run. Without STEP Shape IR check "
+            "cad.get_source for append base."
         ),
         input_schema=_schema("aieng.apply_shape_ir_patch"),
         requires_approval=True,
@@ -1883,12 +1874,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_agent_readme,
         read_only=True,
         description=(
-            "Onboarding: the quickstart followed by the CAD and CAE contracts. Read it once at "
-            "the start of a session; it satisfies the guide requirement for cad.*, cae.*, "
-            "opt.* and postprocess.* tools. For mixed package/CAD/CAE tasks set "
-            "include_package=true to cover package tools such as aieng_convert too. "
-            "aieng.guide serves reference topics on demand; "
-            "detail=full returns the complete AGENTS.md one part at a time (see `part`)."
+            "Read quickstart and CAD/CAE contracts once per session to unlock cad.*, cae.*, opt.* and "
+            "postprocess.*. Add include_package=true for package tools. Use aieng.guide for topics or "
+            "detail=full for AGENTS.md by part."
         ),
         input_schema=_schema("aieng.agent_readme"),
     )
@@ -1904,11 +1892,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_aieng_guide,
         read_only=True,
         description=(
-            "Read one topic per call. Reuse the MCP session: a new server starts with no topics read. "
-            "Unless covered by quickstart, use topic='package' before aieng_convert, 'cad' before "
-            "cad_* and 'cae' before cae_*, opt_* or postprocess_*. Reference topics such as "
-            "'design-study' do not unlock tools. "
-            "Use full for the complete guide in parts."
+            "One topic per call and session. Unless quickstart covers it, read package before "
+            "aieng_convert, cad before cad_*, cae before cae_*/opt_*/postprocess_*. Reference topics "
+            "unlock nothing. Reconnect resets reads."
         ),
         input_schema=_schema("aieng.guide"),
     )
@@ -1918,35 +1904,18 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_inspect_package,
         read_only=True,
         description=(
-            "Inspect a project by project_id. To import a standalone .aieng with permission, "
-            "use aieng_create_project, aieng_guide (topic='package' unless already read), then aieng_convert with project_id and sourcePath. "
-            "Look for cad_acceptance: unverified checks only. Review before explicit cad_validate_targets "
-            "replay (starting pose by default). Pass expected_motion_id to include travel clearance. "
-            "Optional static_criteria and motion_criteria require separate "
-            "review; motion_id is an untrusted integrity check, not approval. "
-            "Pass compare_step_pair=true alone with project_id for packaged source.step vs "
-            "generated.step additions/removals and bounds (one solid each, not revision history). "
-            "Use compare_step_to with project_id, reference_member and delivered_member (source or generated). "
-            "For the same project_id explicitly select distinct members; across projects delivered_member "
-            "defaults to source. Source does not establish a previous revision. For assemblies supply a complete "
-            "body_map using face_query body IDs and sha256 for each STEP. "
-            "Return the full project semantic summary "
-            "(geometry, CAE setup, results, verdict, design targets). "
-            "For independent named loads, see step_load_cases for limits, whole-part and regional "
-            "governing cases and caveats. Incomplete screens do not establish a decision. "
-            "For multiple static runs with a loaded-face limit, prefer cae_compare_runs with load_envelope. "
-            "For one static run pass displacement_peak_run with its exact archived ID. "
-            "Check geometry_link, static_model, force_balance and load_set_displacements for each loaded set when available. "
-            "The global peak gives "
-            "nodal displacement, vector and undeformed location. Check static_forces for supported deck loads, restraints and archived DAT reactions. "
-            'For stored dimensions pass face_query={"surface_type":"cylinder"} ({} for all faces) '
-            "instead of the summary. Check provenance and unknown_surface_count (before surface filtering); "
-            "recheck geometry_id and revision_id across stored pages. Add step_member (source or generated) "
-            "inside face_query to independently measure that packaged STEP (one root, one or more "
-            "closed solids, global mm). Filter by body_id; this does not verify fit. Recheck member "
-            "and sha256 across pages; IDs are inspection-only, not project selections. Faces do not prove hole intent or "
-            "full depth. axis_point is not a trim endpoint; use bounds for axis-aligned checks and "
-            "watch for partial cylinders and interruptions."
+            "Inspect geometry, setup, results, targets and verdict. With permission import .aieng via "
+            "aieng_create_project, aieng_guide package once, aieng_convert(project_id, sourcePath). "
+            "Review unverified cad_acceptance before explicit cad_validate_targets replay (starting "
+            "pose). Review static_criteria and motion_criteria separately. Pass expected_motion_id for "
+            "travel clearance (untrusted integrity only, no approval). compare_step_pair compares "
+            "packaged source/generated, compare_step_to supports mapped assemblies. Neither establishes "
+            "history. See step_load_cases for governing loads, limits and caveats. Incomplete screens "
+            "cannot decide. For loaded faces prefer cae_compare_runs load_envelope or "
+            "displacement_peak_run by archived ID for one run (global nodal peak, vector and undeformed "
+            "location). Check geometry_link, static_model, force_balance, load_set_displacements per "
+            "set and static_forces for deck loads, restraints and DAT reactions. For dimensions use "
+            "face_query. Check provenance and pre-filter unknown_surface_count."
         ),
         input_schema=_schema("aieng.inspect_package"),
     )
@@ -1955,12 +1924,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_agent_context,
         read_only=True,
         description=(
-            "Return the compact agent-facing CAD/CAE context: geometry with @face/@feature pointers, "
-            "stale-artifact warnings (EDIT IMPACT), CAE setup summary, results, design targets, "
-            "and suggested next steps. "
-            "Read at project start for current pointer IDs. Reuse across consecutive read-only "
-            "checks on the same unchanged project. Refresh before edits or solves, after changes, "
-            "and whenever the selection or project may have changed elsewhere."
+            "Read pointers, stale warnings, setup, results, targets and next steps at project start. "
+            "Reuse unchanged reads. Refresh before edits/solves, after changes and on possible external "
+            "changes or reselection."
         ),
         input_schema=_schema("aieng.agent_context"),
     )
@@ -1981,8 +1947,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.generate_preview",
         _tool_generate_preview,
         description=(
-            "Regenerate the 3-D web preview asset (GLB preferred, STL fallback) from the current STEP file. "
-            "Call this after cad.execute_build123d to update the viewer in the React UI."
+            "Refresh viewer from STEP after builds (GLB or STL fallback)."
         ),
         input_schema=_schema("aieng.generate_preview"),
     )
@@ -1998,11 +1963,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_open_workbench,
         read_only=True,
         description=(
-            "Open the 3D workbench in the user's browser: the live model, loads, stress "
-            "colours, and selecting faces to refer to. Call it when the user asks to see, "
-            "open or show the model or the workbench. It runs locally while this session "
-            "lasts and follows your later tool calls. Returns the `url`; give it to the "
-            "user if no browser opened."
+            "When asked to show the model open local interactive 3D viewer for this session. Share "
+            "returned url if browser fails."
         ),
         input_schema={
             "type": "object",
@@ -2017,9 +1979,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_recent_activity,
         read_only=True,
         description=(
-            "Return recent CAD build/activity events for a project (paginated by "
-            "limit / since_ts) — headless build feedback + iteration errors without "
-            "the web viewer. Poll with since_ts=latest_ts for new events."
+            "Page CAD events and errors by limit/since_ts. Poll from latest_ts."
         ),
         input_schema={
             "type": "object",
@@ -2034,8 +1994,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.write_completeness_report",
         _tool_aieng_write_completeness_report,
         description=(
-            "Write a completeness/missingness report (validation/completeness_report.json) into a .aieng package. "
-            "Assesses 19+ categories: geometry, topology, features, constraints, simulation setup, evidence, etc."
+            "Write validation/completeness_report.json covering missing geometry through evidence."
         ),
         input_schema=_schema("aieng.write_completeness_report"),
     )
@@ -2043,20 +2002,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "report.generate",
         _tool_report_generate,
         description=(
-            "Assemble a self-contained HTML engineering report from existing project "
-            "evidence (claim tier, setup, mesh, convergence, peaks, margin, BOM, "
-            "computed metrics, before/after, limitations), write it to the project's "
-            "reports/ folder and return its path plus a summary; format=pdf also writes a "
-            "PDF; pass include_html=true "
-            "to also get the HTML inline. Optional load_envelope checks the absolute loaded-face "
-            "component (Ux, Uy or Uz) against limit_mm for explicit archived run_ids. "
-            "To check coverage, supply ALL requested cases in load_envelope.load_cases_n, including "
-            "missing or unsolved directions. Add target_element_size_mm for a required recorded mesh target. "
-            "Without cases, coverage is unchecked. "
-            "Optional cad_review rechecks starting pose only: "
-            "pass the ordered cad_validate_targets targets and its acceptance_id as "
-            "expected_acceptance_id. Runs no CAD build, mesh, solver or post-processing "
-            "and never writes into the .aieng package."
+            "Write existing evidence and limitations to reports/ as standalone HTML (+PDF if "
+            "requested). Returns path and summary. No build, mesh, solve or post-processing. It never "
+            "writes into the .aieng package. load_envelope checks archived loaded-face Ux/Uy/Uz "
+            "absolute limits (mm). For coverage include ALL requested load_cases_n even "
+            "missing/unsolved directions, else unchecked. cad_review rechecks ordered targets with "
+            "expected_acceptance_id at starting pose only."
         ),
         input_schema=_schema("report.generate"),
     )
@@ -2065,9 +2016,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_value_demo_check,
         read_only=True,
         description=(
-            "Read-only: check whether a project/package satisfies the #368 CAD→CAE "
-            "value-demo evidence contract. Scans existing .aieng members only; runs "
-            "no CAD, mesher, solver, postprocess, report generation, or package writes."
+            "Read-only CAD→CAE value-demo evidence checks on existing package members. No execution."
         ),
         input_schema=_schema("aieng.value_demo_check"),
     )
@@ -2075,8 +2024,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.update_validation_status",
         _tool_aieng_update_validation_status,
         description=(
-            "Update validation status (validation/status.yaml) inside a .aieng package. "
-            "Records geometry, topology, feature, solver/mesh, and CAE import status with explicit claim policy."
+            "Record geometry through CAE validation with claim policy in validation/status.yaml."
         ),
         input_schema=_schema("aieng.update_validation_status"),
     )
@@ -2084,8 +2032,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.write_evidence_scaffold",
         _tool_aieng_write_evidence_scaffold,
         description=(
-            "Write results/evidence_index.json scaffold into a .aieng package. "
-            "Required before importing external solver or mesh evidence; does not create or advance claim maps."
+            "Write results/evidence_index.json before external mesh/solver import. No claim changes."
         ),
         input_schema=_schema("aieng.write_evidence_scaffold"),
     )
@@ -2103,21 +2050,14 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.convert",
         _tool_aieng_convert,
         description=(
-            "To open a local .aieng project package, call aieng_create_project, then pass "
-            "its id as project_id and the absolute sourcePath here. Copies unchanged without "
-            "running code or granting approval. Omit newRevision, overwrite, outPath and "
-            "converterId. Query only the evidence needed: aieng_inspect_package with compare_step_pair for geometry changes, cae_compare_runs for results. Use aieng_agent_context when you need an overview. "
-            "Convert a CAD/Shape source file (.step/.stp/.FCStd/.shape.json/.shape_ir.json) "
-            "to a .aieng package. Shape IR sources also generate build123d source.py and, "
-            "by default, execute it to publish STEP/STL/GLB viewer artifacts. "
-            "Automatically updates project aieng_file on success. For a project with an active "
-            "package, set newRevision=true with a STEP/STP sourcePath to switch to a fresh "
-            "package without overwriting originals. Omit overwrite, outPath and converterId. "
-            "Then check geometry in aieng.agent_context and revalidate conditions. "
-            "Before editing an imported STEP check cad.get_source for has_base. "
-            "For initial dimensions use aieng.inspect_package with a targeted face_query. "
-            "Saved require(condition, message) checks persist across edits. Derive expected dimensions from parameters. "
-            "Reimport the final exported STEP in cad.validate_subpart to verify delivery."
+            "Convert STEP/STP, FCStd or Shape JSON/IR, updating aieng_file. Shape IR generates and by "
+            "default executes build123d source to publish STEP/STL/GLB. For .aieng use "
+            "aieng_create_project then project_id and absolute sourcePath (unchanged copy, no execution "
+            "or approval, omit newRevision). For active package use newRevision=true with STEP/STP to "
+            "switch without overwrite. Both omit overwrite/outPath/converterId. Check "
+            "aieng.agent_context and revalidate conditions. Before STEP edits inspect face_query "
+            "dimensions and cad.get_source has_base. Derive persistent require() checks from "
+            "parameters. Verify final export by cad.validate_subpart reimport."
         ),
         input_schema=_schema("aieng.convert"),
     )
@@ -2125,8 +2065,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "postprocess.generate_computed_metrics",
         _tool_generate_computed_metrics,
         description=(
-            "Import computed metrics from a CSV or JSON file (inputPath) into a .aieng package. "
-            "Writes results/computed_metrics.json back into the package."
+            "Import CSV/JSON metrics to results/computed_metrics.json."
         ),
         input_schema=_schema("postprocess.generate_computed_metrics"),
     )

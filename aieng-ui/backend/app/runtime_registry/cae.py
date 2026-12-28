@@ -4637,10 +4637,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.map_results",
         _tool_cae_map_results,
         description=(
-            "Map CAE results (stress/displacement clusters + scalar extrema) back to "
-            "topology entities, object_registry objects, and source_ir_node where "
-            "resolvable. Writes analysis/cae_result_map.json; reports unmapped regions "
-            "honestly. Read-only analysis (no solver/mesher)."
+            "Map stress/displacement clusters and extrema to topology, registry and source_ir_node in "
+            "analysis/cae_result_map.json. Reports gaps without solving."
         ),
         input_schema=_schema("cae.map_results"),
     )
@@ -4649,21 +4647,11 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.author_load_case",
         _tool_cae_author_load_case,
         description=(
-            "Record a load case as a REQUIREMENT, in the same engineering language "
-            "cae.setup_static accepts: material, where the part is held, what load it "
-            "carries, and what it must survive (acceptance criteria). This is the physics "
-            "counterpart to cad.author_brief — write it BEFORE meshing or solving. "
-            "Two things make it more than a note: every phrase is resolved against the "
-            "current geometry AT AUTHORING TIME, so ambiguous wording is caught while it is "
-            "still cheap to reword (nothing is stored if it cannot be pinned down); and it is "
-            "executable via cae.apply_load_case, so the requirement and what was actually "
-            "solved cannot drift apart. Acceptance criteria replace this case's targets in "
-            "task/design_targets.yaml when supplied: min_safety_factor, max_stress_mpa, "
-            "max_displacement_mm, max_mass_kg, or loaded_face_nodal_displacement: "
-            "{component: 'Uz', max_abs_mm: 0.25} for the maximum absolute global nodal "
-            "Ux, Uy or Uz on each loaded face separately (no automatic verdict; older "
-            "validators reject these nodal targets). Re-author "
-            "the same name. Records a requirement — it does not mesh, solve, or claim compliance."
+            "Before meshing record a named requirement using cae.setup_static terms. Unresolved faces "
+            "block storage. Re-author same name to update. Supplied acceptance replaces case targets in "
+            "task/design_targets.yaml. loaded_face_nodal_displacement limits absolute global nodal "
+            "components per loaded face separately (no automatic verdict, older validators reject). "
+            "Apply via cae.apply_load_case. No solve or compliance claim."
         ),
         input_schema=_schema("cae.author_load_case"),
     )
@@ -4672,12 +4660,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.apply_load_case",
         _tool_cae_apply_load_case,
         description=(
-            "Materialise a recorded load case into the CAE setup — the requirement becomes "
-            "the analysis. Takes the name of a case authored with cae.author_load_case (or "
-            "the only one if there is just one) and writes solver settings, material, "
-            "constraints and loads exactly as cae.setup_static would, echoing back which "
-            "faces it bound and the acceptance criteria that came with the case. Refuses to "
-            "pick for you when several cases exist and none is named."
+            "Write cae.setup_static setup from recorded requirement, returning face bindings and "
+            "criteria. Name required for multiple cases."
         ),
         input_schema=_schema("cae.apply_load_case"),
     )
@@ -4686,23 +4670,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.setup_static",
         _tool_cae_setup_static,
         description=(
-            "For natural frequencies use analysis_type: modal, num_modes (default 10), "
-            "material with density, fix and no load. Setup alone saves no acceptance limits. "
-            "To carry limits forward, use cae.author_load_case (including loaded_face_nodal_displacement "
-            "for nodal component limits), then cae.apply_load_case instead. "
-            "Say where the part is held and where the load acts in the words an engineer "
-            "already uses: fix: \"bottom\" / \"bolt holes\" / \"base_plate bottom\" / an @face: "
-            "pointer, and load: {at: \"rib_main top\", force_n: 500, direction: \"-Z\"} — or a LIST of such "
-            "forces acting together (forces on the same faces are summed into their resultant). "
-            "It looks the material up in the library (or takes explicit properties), resolves "
-            "each phrase to real topology faces, writes solver settings + material + "
-            "constraints + loads in the exact shapes the deck generator reads, and echoes back "
-            "what it actually bound (face, surface type, area, normal, owning part) so a "
-            "mis-pick is visible immediately. Ambiguous wording is REFUSED with the candidate "
-            "faces listed — never guessed. A zero force is refused too, because it would solve "
-            "an unloaded model and report zero stress. Authoring only: no mesh, no solver, no "
-            "claim advanced. Use cae.apply_setup_patch directly for anything this does not cover "
-            "(multi-load cases, thermal BCs, custom DOF ranges)."
+            "Write static or modal setup and inspect returned face bindings (type, area, normal, "
+            "owner). Rejects ambiguity with candidates and refuses zero force. For frequencies use "
+            "analysis_type modal, num_modes (default 10), material with density, fix and no load. No "
+            "mesh, solve, limits or claim. To preserve limits including loaded_face_nodal_displacement "
+            "use cae.author_load_case then cae.apply_load_case instead. For thermal BCs or custom DOFs "
+            "use cae.apply_setup_patch."
         ),
         input_schema=_schema("cae.setup_static"),
     )
@@ -4711,21 +4684,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.apply_setup_patch",
         _tool_cae_apply_setup_patch,
         description=(
-            "Apply a controlled patch to CAE setup artifacts inside a .aieng package. "
-            "Accepts a preferred 'patches' array plus legacy 'patch' compatibility. "
-            "Supports create_file, replace_json, merge_object, append_array_item, delete_file. "
-            "Use this to assemble a minimal linear_static setup: solver settings, "
-            "materials, boundary conditions, loads, and the face-to-NSET mapping "
-            "(simulation/cae_mapping.json). Load/BC targets must be NSET names; "
-            "bind NSETs to faces with cae_mapping.json. Writes only to allowed setup paths; "
-            "rejects results/ and path traversal. "
-            "For transient thermal strain, set simulation/solver_settings.json analysis_type "
-            "to thermal_structural with reference_temperature (initial °C) and thermal_cycle: "
-            "{time_step_s: dt, temperatures_c: {NSET: [[0, initial], [seconds, degC], ...]}}. "
-            "Use linear ramps, shared end time and knots on the dt grid (max 100 increments). "
-            "Prescribe DOF 11 at the initial temperature on each named set. Other temperature "
-            "sets stay at the reference. Include density_kg_m3, specific_heat_j_kg_k, "
-            "thermal_conductivity_w_mk, thermal_expansion_per_k and elastic properties."
+            "Patch allowed linear_static setup paths only (no results or traversal). For transient "
+            "strain set simulation/solver_settings.json analysis_type thermal_structural with "
+            "reference_temperature (initial °C), "
+            "thermal_cycle:{time_step_s:dt,temperatures_c:{NSET:[[0,initial],[seconds,degC],...]}}. "
+            "Linear ramps, common end, knots on dt grid, ≤100 increments. Prescribe initial DOF 11 "
+            "temperature per named set, others stay at reference. Include density_kg_m3, "
+            "specific_heat_j_kg_k, thermal_conductivity_w_mk, thermal_expansion_per_k and elastic "
+            "properties."
         ),
         input_schema=_schema("cae.apply_setup_patch"),
     )
@@ -4733,12 +4699,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.extract_solver_results",
         _tool_cae_extract_solver_results,
         description=(
-            "Parse a CalculiX FRD result file and write computed_metrics.json "
-            "(max displacement, max von Mises stress) into a .aieng package. "
-            "For verified package linear static runs, metrics.load_set_displacements "
-            "gives signed global Ux/Uy/Uz nodal minima/maxima (mm) per LOAD set, not continuous bounds. "
-            "Verified steady thermal-structural runs give the same per temperature BC set "
-            "in metrics.boundary_set_displacements."
+            "Save FRD displacement and von Mises peaks to computed_metrics.json. Verified static "
+            "load_set_displacements or steady thermal-structural boundary_set_displacements: signed "
+            "global nodal Ux/Uy/Uz extrema (mm) per LOAD/temperature set, no continuous bounds."
         ),
         input_schema=_schema("cae.extract_solver_results"),
     )
@@ -4746,39 +4709,23 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.compare_runs",
         _tool_cae_compare_runs,
         description=(
-            "Read-only. Use load_envelope with project_id only (no package path) for a static loaded-face "
-            "absolute displacement limit (Ux/Uy/Uz, mm) across all archived FE runs or explicit run_ids. "
-            "For multiple static runs, prefer this single read for loaded faces, equilibrium and each measured run's "
-            "geometry_link and static_model when available. "
-            "Set load_envelope.redistribute_force_n (e.g. [0,0,-90]) with two independent same-mesh run_ids "
-            "to predict all nonnegative two-face load shares by default. Set min_share_fraction only with an "
-            "explicit engineering guarantee that EACH face carries at least that fraction of the total. "
-            "Never infer it from runs. Endpoints are predictions, not solves. "
-            "A verified nodal breach fails; pass needs whole-face bounds within the limit on every requested "
-            "loaded face. Otherwise report insufficient_evidence. Report scope, missing cases, exclusions and limitations. "
-            "Never omit adverse current results. Envelope status alone cannot establish overall acceptance, "
-            "safety or convergence. Without load_envelope compare before/after runs. "
-            "With project_id alone and no package runs, "
-            "can compare untrusted multi-load recipe history (trial/save/replay), not current validation. "
-            "Matched history includes decision_markdown, a one-page review of limits and load sensitivity. "
-            "For standard runs, current means the second run selected. Check geometry_relation "
-            "against active_geometry_revision and requires_revalidation before citing results. "
-            "Metrics come from each run's own FRD. For supported static runs compare "
-            "force_balance.applied_n (net XYZ force in N), reactions and load_set_displacements "
-            "(signed nodal Ux/Uy/Uz extrema per LOAD set in mm). Check each static_model for "
-            "deck properties, support and load node bounds, mesh bounds and estimated mesh_mass_g "
-            "under the N-mm-s convention. Match force_balance.load_sets_n (XYZ nodal sums in N) "
-            "to those bounds. If unavailable, check load_sets_reason. Optional force_balance."
-            "uniform_face_loads_n gives XYZ sums in N per LOAD set when separate CLOAD rows "
-            "are consistent with equivalent uniform face traction, even at shared nodes. "
-            "This does not prove original CAD face binding or load source. "
-            "recorded_target_element_size_mm is the archived target, not measured mesh size. "
-            "Check each geometry_link: matched links STEP bytes to archived static or modal inputs and outputs. "
-            "With project_id and no explicit package path, matching_snapshot identifies an indexed "
-            "snapshot STEP matching an older run, not the current geometry. "
-            "Check matches_current_step separately. The mesh hash is recorded only. "
-            "Unverified means incomplete evidence. A mismatch blocks comparison. "
-            "Runs no solver and writes nothing."
+            "Read-only before/after by FRD. Current means second selected run: check geometry_relation, "
+            "active_geometry_revision and requires_revalidation. Without package runs project_id alone "
+            "may compare untrusted multi-load recipe history (decision_markdown), never current "
+            "validation. Prefer load_envelope for static loaded-face absolute Ux/Uy/Uz limits (mm), "
+            "project_id only. redistribute_force_n predicts shares from two independent same-mesh runs. "
+            "Set min_share_fraction only with explicit engineering guarantee per face, never infer. "
+            "Predictions are not solves. Verified nodal breach fails. Pass needs whole-face bounds on "
+            "every requested face, else insufficient_evidence. Report scope, gaps, exclusions, "
+            "limitations and all adverse current results. No overall acceptance, safety or convergence "
+            "implied. Check static_model deck, support/load/mesh bounds and estimated mesh_mass_g "
+            "(N-mm-s). Compare force_balance applied_n, reactions and load_sets_n (XYZ N) to bounds or "
+            "check load_sets_reason. uniform_face_loads_n indicates consistent CLOAD rows even at "
+            "shared nodes, no CAD binding/source proof. load_set_displacements: signed nodal extrema "
+            "per LOAD set (mm). recorded_target_element_size_mm is a target. geometry_link matched "
+            "links STEP bytes to archived static/modal I/O. matching_snapshot can identify older STEP: "
+            "check matches_current_step separately. Mesh hash recorded only. Unverified means "
+            "incomplete, mismatch blocks comparison."
         ),
         input_schema=_schema("cae.compare_runs"),
         read_only=True,
@@ -4787,10 +4734,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.extract_field_regions",
         _tool_cae_extract_field_regions,
         description=(
-            "Extract high-magnitude spatial clusters from a CalculiX FRD result file. "
-            "Partitions nodal stress or displacement fields into ≤ N clusters, "
-            "reporting centroid, peak magnitude, and node count per cluster. "
-            "Writes results/field_regions.json into the .aieng package."
+            "Write up to N high FRD stress/displacement clusters (centroid, peak, count) to "
+            "results/field_regions.json."
         ),
         input_schema=_schema("cae.extract_field_regions"),
     )
@@ -4799,13 +4744,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_cae_prepare_solver_run,
         read_only=True,
         description=(
-            "Inspect a .aieng package and return a reviewable solver run preflight plan. "
-            "Checks for mesh, solver settings, load case, and input deck presence. "
-            "setup_description reflects current geometry. references_reverified checks "
-            "recorded surface type and planar direction, not whether area or position "
-            "is unchanged or the deck is current. "
-            "No solver is executed. The response includes recommended_next_calls so the "
-            "agent knows exactly which cae.* tool to invoke next. Call this before cae.run_solver."
+            "Preflight before cae.run_solver: mesh, settings, case and deck presence plus "
+            "recommended_next_calls. setup_description uses current geometry. references_reverified "
+            "checks surface type and planar direction only, no area, position or deck freshness check. "
+            "No solve."
         ),
         input_schema=_schema("cae.prepare_solver_run"),
     )
@@ -4813,13 +4755,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.generate_solver_input",
         _tool_cae_generate_solver_input,
         description=(
-            "Generate a runnable CalculiX solver input deck from existing .aieng setup artifacts. "
-            "Preserves mesh from a previously imported source deck and assembles materials, BCs, loads, and step. "
-            "Supports linear static only. Refuses with explicit missing_items if mesh or setup is absent. "
-            "Typical input: {project_id, run_id: 'run_001', overwrite: false}. "
-            "To retry a failed run with identical input, supply retry_from_run_id and a fresh run_id. "
-            "Verifies the deck, geometry, mesh and setup; never overwrites, copies results or solves. "
-            "Call cae.prepare_solver_run for the new run before requesting approval to solve."
+            "Generate linear static CalculiX deck preserving imported mesh or return missing_items. "
+            "Retry identical failed input with retry_from_run_id and fresh run_id: verifies deck, "
+            "geometry, mesh and setup without overwriting, copying results or solving. Call "
+            "cae.prepare_solver_run before solve approval."
         ),
         input_schema=_schema("cae.generate_solver_input"),
     )
@@ -4828,15 +4767,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_cae_run_solver,
         requires_approval=True,
         description=(
-            "[APPROVAL REQUIRED] Execute an external CalculiX solver run on an existing input deck. "
-            "Copies the .inp into a temp directory, runs ccx with a timeout, "
-            "captures stdout/stderr, and writes solver_run.json, solver_log.txt, "
-            "and result.frd back into the .aieng package. "
-            "Always call cae.prepare_solver_run first to verify the input deck is ready. "
-            "After completion call cae.extract_solver_results to parse the FRD output. "
-            "For a fresh run, protect existing results with overwrite: false (defaults to true). "
-            "Example: {project_id, run_id: 'run_001', load_case_id: 'load_case_001', "
-            "input_deck_path: 'simulation/runs/run_001/solver_input.inp', overwrite: false}."
+            "[APPROVAL REQUIRED] Always call cae.prepare_solver_run first. Runs external ccx on "
+            "temporary deck with timeout, saves solver_run.json, solver_log.txt and result.frd in "
+            "package. Protect results with overwrite=false (default true). Then call "
+            "cae.extract_solver_results."
         ),
         input_schema=_schema("cae.run_solver"),
     )
@@ -4844,12 +4778,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.generate_mesh",
         _tool_cae_generate_mesh,
         description=(
-            "Mesh the project's STEP geometry in-process with Gmsh and persist the FE mesh "
-            "(simulation/mesh/mesh.inp + simulation/mesh/mesh_metadata.json) into the .aieng package, "
-            "satisfying the has_mesh preflight and lighting up mesh preview/quality/convergence. "
-            "Produces ONLY the mesh — it does not bind loads/BCs, assemble a solver deck, or run a "
-            "solver. Degrades honestly when Gmsh is unavailable or the package has no STEP. "
-            "Typical input: {project_id, mesh_size_mm: 2.5}."
+            "Persist Gmsh STEP mesh and metadata to simulation/mesh/ for preview, quality and has_mesh. "
+            "No BC/load binding, deck or solve."
         ),
         input_schema=_schema("cae.generate_mesh"),
     )
@@ -4864,10 +4794,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.write_mesh_handoff",
         _tool_cae_write_mesh_handoff,
         description=(
-            "Write a mesh handoff contract (simulation/mesh_handoff_contract.json) into a .aieng package. "
-            "Reads topology_map.json and simulation/setup.yaml to produce a structured handoff spec "
-            "for external Gmsh execution. Does not run a mesher. "
-            "Typical input: {project_id, handoff_id: 'mesh_handoff_001', overwrite: false}."
+            "Write simulation/mesh_handoff_contract.json for external Gmsh from topology and "
+            "setup.yaml. No meshing."
         ),
         input_schema=_schema("cae.write_mesh_handoff"),
     )
@@ -4875,9 +4803,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.import_solver_evidence",
         _tool_cae_import_solver_evidence,
         description=(
-            "Import an external solver result file as evidence into a .aieng package. "
-            "Scans the result file for known numeric observations (max von Mises, max displacement, etc.) "
-            "and appends them to results/evidence_index.json. Does not auto-advance claim status."
+            "Append numeric external solver observations to results/evidence_index.json without "
+            "advancing claims."
         ),
         input_schema=_schema("cae.import_solver_evidence"),
     )
@@ -5326,24 +5253,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         requires_approval=True,
         read_only=False,
         description=(
-            "[APPROVAL REQUIRED] Run the full CAE simulation pipeline in one call: "
-            "optionally derive the FEA setup with AI preprocessing, generate the FE mesh, "
-            "assemble the CalculiX solver deck, run the solver, extract results, and refresh "
-            "the result summary. With a setup from cae.setup_static this is the whole analysis: "
-            "{project_id, mesh_size_mm} the first time, {project_id} after any CAD edit. It "
-            "re-meshes when the mesh is missing or predates the geometry (at the previous size), "
-            "solves into a NEW run (the next free run_NNN, never overwriting one), and returns "
-            "metrics and a mesh accuracy band. acceptance_verdict requires a successful comparison "
-            "against saved project criteria. Its absence gives no pass/fail decision. "
-            "change_since_previous_run requires a successful comparison with an earlier run. "
-            "Verified linear static runs include load_set_displacements: signed global "
-            "Ux/Uy/Uz nodal extrema per LOAD set in mm, not continuous bounds. "
-            "Verified steady thermal-structural runs include boundary_set_displacements "
-            "with the same extrema per temperature BC set. "
-            "For heating and cooling use cae.apply_setup_patch with thermal_cycle. Compare "
-            "thermal_cycle.samples by time_s and signed axis in sets, allowing for datum motion. "
-            "Missing samples cannot establish a fit. Peaks are sampled in space and time. "
-            "Pass task_description only to derive the setup with AI preprocessing (needs an API key)."
+            "[APPROVAL REQUIRED] After cae.setup_static pass mesh_size_mm initially, then project_id "
+            "alone after edits. Rebuilds missing/stale mesh at prior size, generates deck, solves new "
+            "run_NNN without overwrite, extracts metrics, refreshes summary and reports mesh accuracy. "
+            "Only pass task_description for AI setup (API key). acceptance_verdict requires successful "
+            "saved-criteria comparison, absence gives no decision. change_since_previous_run requires "
+            "prior comparison. Verified static load_set_displacements and steady thermal-structural "
+            "boundary_set_displacements give signed global nodal Ux/Uy/Uz extrema (mm) per "
+            "LOAD/temperature set, no continuous bounds. For heating/cooling use cae.apply_setup_patch "
+            "thermal_cycle. Compare samples by time_s and signed axis per set accounting for datum "
+            "motion. Peaks sampled in space/time, missing samples cannot establish fit."
         ),
         input_schema=_schema("cae.run_simulation_pipeline"),
     )
@@ -5509,23 +5428,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         requires_approval=True,
         read_only=False,
         description=(
-            "[APPROVAL REQUIRED] STEP in, verdict out: analyse an existing part in ONE call. "
-            "For planar frictionless assembly contact give step_path, mesh_size_mm and contact "
-            "(per-solid materials and prescribed motions). Returns C3D4 joint engagement, gaps, pressure "
-            "and reactions. Optional bonded_pairs and bolt_preload. No force fallback. "
-            "Ordinary force solves can tie touching solids through shared mesh nodes. "
-            "For an ordinary static solve give the absolute path plus the same engineering words cae.setup_static "
-            "takes (material, fix: \"bottom\" / \"bolt holes\" / \"-X\", load: {at, force_n, direction} or a list "
-            "of them acting together). Alternatively replace load with load_cases (independent named "
-            "loads), expected_cases, regions, allowable_mpa and displacement_limit_mm for a regional "
-            "single-mesh screen, never a pass or permission to thin. The project keeps the last setup. "
-            "It creates a project (or uses project_id), imports the STEP, binds the setup, meshes with "
-            "quadratic tets, solves with CalculiX and returns metrics, the mesh accuracy band, the "
-            "stress-peak singularity check, the credibility of the result, what it bound, and `imported`: "
-            "the part's size in mm, its bodies and the length unit the file declared. Ambiguous "
-            "words stop at the setup step with the candidate faces, like cae.setup_static; the project "
-            "stays, so cae.setup_static and cae.run_simulation_pipeline can continue from there, or "
-            "call it again with that project_id: the same STEP is reused, a different one is refused."
+            "[APPROVAL REQUIRED] Import absolute STEP into new or specified project, mesh and solve "
+            "with CalculiX. Returns dimensions (mm), bodies, declared unit, bindings, metrics, "
+            "accuracy, singularity and credibility checks. For planar frictionless assembly use "
+            "mesh_size_mm and contact (per-solid materials/motions, optional bonded_pairs and "
+            "bolt_preload): C3D4 engagement, gaps, pressure and reactions. No force fallback. Ordinary "
+            "static loads (cae.setup_static syntax, quadratic tets) may tie touching solids via shared "
+            "nodes. Replace load with load_cases for independent regional single-mesh screening only, "
+            "never pass or permission to thin. Last setup persists. Ambiguity stops with face "
+            "candidates: continue with cae.setup_static and cae.run_simulation_pipeline or reuse "
+            "project_id with same STEP only."
         ),
         input_schema=_schema("cae.analyze_step"),
     )
@@ -5533,22 +5445,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.mesh_convergence",
         _tool_cae_mesh_convergence,
         description=(
-            "[APPROVAL REQUIRED] Mesh-convergence study — answers 'can I trust this "
-            "stress/deflection, or is it mesh noise?'. Solves the project's CURRENT static "
-            "geometry at each requested mesh size (3+ progressively finer sizes recommended) "
-            "and reports, per metric, the apparent order of convergence, the "
-            "Richardson-extrapolated mesh-independent value, and the Grid Convergence Index "
-            "(ASME V&V-20 discretization uncertainty) with a converged / not-converged "
-            "verdict + asymptotic-range check. Saves a report in the package. "
-            "Unresolved stress may trigger up to two local solves within the six-solve budget. "
-            "Set auto_local=false to use only requested sizes. Check local_probe and stress_diagnosis before suggesting "
-            "reinforcement. Check region_strength for mapped face margins and proposed actions. "
-            "Re-solve every changed design. "
-            "Set auto_order=true for displacement alone: choose the first "
-            "order from geometry, loading and cost, then refine, stop or switch from "
-            "linear to quadratic. The report explains the choice. Up to six solves "
-            "total. The GCI is discretization uncertainty for these metrics on this "
-            "geometry only — not model validity or certification."
+            "[APPROVAL REQUIRED] Solve current static geometry at progressively finer sizes (recommend "
+            "3+), save per-metric order, Richardson estimate, GCI, convergence and asymptotic checks. "
+            "Six solves max including up to two local stress probes unless auto_local=false. Inspect "
+            "local_probe, stress_diagnosis and region_strength before reinforcement. Re-solve changes. "
+            "Displacement-only auto_order selects order by geometry/load/cost then refines, stops or "
+            "switches to quadratic. GCI covers discretization here only, no validation or "
+            "certification."
         ),
         input_schema=_schema("cae.mesh_convergence"),
         requires_approval=True,
