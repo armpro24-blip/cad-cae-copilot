@@ -566,16 +566,12 @@ def _parse_inp_nodes(inp_path: Path) -> dict[int, tuple[float, float, float]]:
     in_node_section = False
     for line in inp_path.read_text(errors="replace").splitlines():
         stripped = line.strip()
-        upper = stripped.upper()
         if not stripped or stripped.startswith("**"):
             continue
-        if upper.startswith("*NODE") and upper.split(",", 1)[0].strip() == "*NODE":
-            in_node_section = True
-            continue
-        if stripped.startswith("*"):
-            in_node_section = False
-        if in_node_section:
-            parts = [p.strip() for p in stripped.split(",")]
+        if stripped[0] == "*":
+            in_node_section = stripped.split(",", 1)[0].strip().upper() == "*NODE"
+        elif in_node_section:
+            parts = stripped.split(",")
             if len(parts) >= 4:
                 try:
                     nid = int(parts[0])
@@ -628,11 +624,10 @@ def _parse_inp_elements(inp_path: Path) -> list[dict[str, Any]]:
         stripped = line.strip()
         if not stripped or stripped.startswith("**"):
             continue
-        upper = stripped.upper()
-        if stripped.startswith("*"):
+        if stripped[0] == "*":
             pending = ""
             current_type = None
-            if upper.split(",", 1)[0].strip() != "*ELEMENT":
+            if stripped.split(",", 1)[0].strip().upper() != "*ELEMENT":
                 continue
             for token in stripped.split(","):
                 key_value = token.strip().split("=", 1)
@@ -880,10 +875,11 @@ _POOR_ASPECT_RATIO = 10.0
 _LOW_DET_RATIO = 0.1
 
 
-def _quadratic_findings(
-    nodes: dict[int, tuple[float, float, float]], elements: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Sample signed C3D10 det(J) relative to the absolute corner determinant."""
+def _quadratic_findings(element_ids: list[Any], points: Any) -> list[dict[str, Any]]:
+    """Sample signed C3D10 det(J) relative to the absolute corner determinant.
+
+    ``points`` holds the node coordinates, shaped (elements, 10, 3).
+    """
     import numpy as np
 
     # CalculiX INP order, not Gmsh type 11 (last two edges reversed).
@@ -900,9 +896,8 @@ def _quadratic_findings(
         for bary in samples
     ])
     findings: dict[str, dict[str, Any]] = {}
-    for start in range(0, len(elements), 4096):
-        batch = elements[start:start + 4096]
-        xyz = np.array([[nodes[n] for n in e["nodes"]] for e in batch], dtype=float)
+    for start in range(0, len(points), 4096):
+        xyz = points[start:start + 4096]
         offsets = xyz - xyz[:, :1]
         reference = np.abs(np.linalg.det(offsets[:, 1:4]))
         # (elements, samples, 3, 3); degenerate corner tets already failed.
@@ -910,7 +905,7 @@ def _quadratic_findings(
         minima = det.min(axis=1) / reference
         for k in np.flatnonzero(minima < _LOW_DET_RATIO):
             ratio = float(minima[k])
-            eid = batch[k]["id"]
+            eid = element_ids[start + k]
             severity = "error" if ratio <= 0 else "warning"
             if severity not in findings:
                 findings[severity] = {
@@ -938,37 +933,24 @@ def _quadratic_findings(
     return [findings[s] for s in ("error", "warning") if s in findings]
 
 
-def _tet_aspect_and_volume_ratio(
-    pts: list[tuple[float, float, float]],
-) -> tuple[float, float]:
-    """Return (edge aspect ratio, normalized volume ratio) for a 4-node tet.
+def _tet_aspects_and_volume_ratios(corners: Any) -> tuple[Any, Any]:
+    """(edge aspect ratios, normalized volume ratios) of tets, ``corners`` shaped (n, 4, 3).
 
     For a tetrahedron all six corner-pair distances are edges, so
     ``max_edge / min_edge`` is a clean aspect metric. The volume ratio
     ``vol / mean_edge**3`` is ~0.117 for a regular tet and → 0 for a flat one.
     """
-    import itertools
-    import math
+    import numpy as np
 
-    edges = [
-        math.dist(pts[i], pts[j]) for i, j in itertools.combinations(range(4), 2)
-    ]
-    min_edge, max_edge = min(edges), max(edges)
-    aspect = (max_edge / min_edge) if min_edge > 0 else float("inf")
-
-    (ax, ay, az), (bx, by, bz), (cx, cy, cz), (dx, dy, dz) = pts
-    u = (bx - ax, by - ay, bz - az)
-    v = (cx - ax, cy - ay, cz - az)
-    w = (dx - ax, dy - ay, dz - az)
-    cross = (
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
+    first, second = np.triu_indices(4, 1)
+    edges = np.linalg.norm(corners[:, first] - corners[:, second], axis=2)
+    shortest, mean = edges.min(axis=1), edges.mean(axis=1)
+    u, v, w = np.moveaxis(corners[:, 1:] - corners[:, :1], 1, 0)
+    volume = np.abs(np.einsum("ij,ij->i", np.cross(u, v), w)) / 6
+    return (
+        np.divide(edges.max(axis=1), shortest, out=np.full(len(edges), np.inf), where=shortest > 0),
+        np.divide(volume, mean ** 3, out=np.zeros(len(edges)), where=mean > 0),
     )
-    vol = abs(cross[0] * w[0] + cross[1] * w[1] + cross[2] * w[2]) / 6.0
-    mean_edge = sum(edges) / 6.0
-    vol_ratio = (vol / (mean_edge ** 3)) if mean_edge > 0 else 0.0
-    return aspect, vol_ratio
 
 
 def compute_mesh_quality(
@@ -982,6 +964,8 @@ def compute_mesh_quality(
     Corner shape checks are augmented by sampled quadratic Jacobians for C3D10.
     Nonpositive samples fail; small positive samples warn.
     """
+    import numpy as np
+
     tets = [e for e in elements if str(e.get("type")) in _TET_TYPES]
     others = [e for e in elements if str(e.get("type")) not in _TET_TYPES]
     unsupported_types = sorted({str(e.get("type")) for e in others})
@@ -1024,39 +1008,40 @@ def compute_mesh_quality(
         })
         return base
 
-    aspects: list[float] = []
-    degenerate_ids: list[int] = []
-    poor_ids: list[int] = []
-    broken_ids: list[int] = []
-    worst_id: int | None = None
-    worst_aspect = -1.0
-    quadratic = []
-
-    for elem in tets:
-        node_ids = elem.get("nodes") or []
-        width = _TET_TYPES[elem["type"]]
-        if len(node_ids) != width or any(nodes.get(n) is None for n in node_ids):
-            broken_ids.append(elem.get("id"))
+    ids = [e.get("id") for e in tets]
+    corners = np.full((len(tets), 4, 3), np.nan)
+    usable = np.zeros(len(tets), dtype=bool)
+    curved_rows, curved = np.empty(0, dtype=int), np.empty((0, 10, 3))
+    node_ids = np.fromiter(nodes, dtype=np.int64, count=len(nodes))
+    order = node_ids.argsort()
+    node_ids = node_ids[order]
+    coordinates = np.array(list(nodes.values()), dtype=float)[order]
+    for name, width in _TET_TYPES.items():
+        rows = np.array([i for i, e in enumerate(tets)
+                         if e["type"] == name and len(e.get("nodes") or ()) == width], dtype=int)
+        if not len(rows) or not nodes:
             continue
-        pts = [nodes[n] for n in node_ids]
-        if width == 10 and (len(set(node_ids)) != width or not all(
-            math.isfinite(x) for p in pts for x in p
-        )):
-            broken_ids.append(elem.get("id"))
-            continue
-        aspect, vol_ratio = _tet_aspect_and_volume_ratio(pts[:4])
-        aspects.append(aspect)
-        if vol_ratio < _DEGENERATE_VOL_RATIO:
-            degenerate_ids.append(elem.get("id"))
-        elif vol_ratio < _POOR_VOL_RATIO or aspect > _POOR_ASPECT_RATIO:
-            poor_ids.append(elem.get("id"))
-        if width == 10 and vol_ratio >= _DEGENERATE_VOL_RATIO:
-            quadratic.append(elem)
-        if aspect > worst_aspect:
-            worst_aspect = aspect
-            worst_id = elem.get("id")
+        used = np.array([tets[i]["nodes"] for i in rows])
+        found = np.searchsorted(node_ids, used).clip(max=len(nodes) - 1)
+        points = coordinates[found]
+        valid = (node_ids[found] == used).all(axis=1) & np.isfinite(points).all(axis=(1, 2))
+        if width == 10:
+            valid &= (np.diff(np.sort(used, axis=1), axis=1) > 0).all(axis=1)
+            curved_rows, curved = rows[valid], points[valid]
+        corners[rows], usable[rows] = points[:, :4], valid
 
-    jacobian_findings = _quadratic_findings(nodes, quadratic) if quadratic else []
+    aspects, volume_ratios = _tet_aspects_and_volume_ratios(corners[usable])
+    usable_rows = np.flatnonzero(usable)
+    flat = volume_ratios < _DEGENERATE_VOL_RATIO
+    poor = ~flat & ((volume_ratios < _POOR_VOL_RATIO) | (aspects > _POOR_ASPECT_RATIO))
+    broken_ids = [ids[i] for i in np.flatnonzero(~usable)]
+    degenerate_ids = [ids[i] for i in usable_rows[flat]]
+    poor_ids = [ids[i] for i in usable_rows[poor]]
+    worst_id = ids[usable_rows[aspects.argmax()]] if len(aspects) else None
+
+    solid = ~np.isin(curved_rows, usable_rows[flat])
+    jacobian_findings = _quadratic_findings(
+        [ids[i] for i in curved_rows[solid]], curved[solid])
     if degenerate_ids or broken_ids or any(f["severity"] == "error" for f in jacobian_findings):
         verdict = "fail"
     elif poor_ids or jacobian_findings:
@@ -1099,7 +1084,7 @@ def compute_mesh_quality(
                 "poor_volume_ratio": _POOR_VOL_RATIO,
                 "poor_aspect_ratio": _POOR_ASPECT_RATIO,
             },
-            "max_aspect_ratio": round(max(aspects), 4) if aspects else None,
+            "max_aspect_ratio": round(float(aspects.max()), 4) if len(aspects) else None,
             "worst_element_id": worst_id,
             "message": (
                 "Sliver or high-aspect tetrahedra detected; treat solver results as "
@@ -1121,8 +1106,8 @@ def compute_mesh_quality(
         "degenerate_element_ids": degenerate_ids[:50],
         "poor_element_ids": poor_ids[:50],
         "broken_element_ids": broken_ids[:50],
-        "max_aspect_ratio": round(max(aspects), 4) if aspects else None,
-        "mean_aspect_ratio": round(sum(aspects) / len(aspects), 4) if aspects else None,
+        "max_aspect_ratio": round(float(aspects.max()), 4) if len(aspects) else None,
+        "mean_aspect_ratio": round(float(aspects.mean()), 4) if len(aspects) else None,
         "worst_element_id": worst_id,
         "findings": findings,
     })
@@ -1875,8 +1860,8 @@ def _filter_mesh_to_solid(mesh_text: str) -> tuple[list[str], list[tuple[str, li
 
     for raw in mesh_text.splitlines():
         stripped = raw.strip()
-        upper = stripped.upper()
-        if upper.startswith("*"):
+        if stripped.startswith("*"):
+            upper = stripped.upper()
             head = upper.split(",")[0].split()[0]  # robust to comma/space attachment
             if head == "*NODE" and not any(
                 kw in upper for kw in ("FILE", "PRINT", "OUTPUT")
@@ -1892,7 +1877,7 @@ def _filter_mesh_to_solid(mesh_text: str) -> tuple[list[str], list[tuple[str, li
             else:
                 section = None  # any other keyword ends the mesh copy
             continue
-        if not stripped or stripped.startswith("**"):
+        if not stripped:
             continue
         if section == "node":
             node_lines.append(raw)
@@ -1925,7 +1910,9 @@ def build_source_deck_from_mesh(
     generator's mesh-section extractor — so a verbatim mesh left ``EALL``
     undefined. A clean, canonical, solid-only deck sidesteps both.
     """
-    node_lines, solid_blocks = _filter_mesh_to_solid(mesh_text)
+    from aieng.simulation.parse_once import parse_once
+
+    node_lines, solid_blocks = parse_once(_filter_mesh_to_solid, mesh_text)
 
     lines: list[str] = ["*NODE", *node_lines]
     for element_type, data_lines in solid_blocks:
@@ -3258,19 +3245,19 @@ class _FaceNodeResolver:
 
 def _planar_mesh_area(triangles, nodes) -> float:
     """Include quadratic hole edges: corner chords underestimate the cutouts."""
-    from aieng.simulation.surface_loads import Facet, _t6_nodal_integrals, facet_area
+    import numpy as np
+    from aieng.simulation.surface_loads import Facet, facet_area, quadratic_faces_area
 
     area = 0.0
+    quadratic = []
     for tri in triangles:
-        corners = tuple(tri[:3])
-        if not all(c in nodes for c in corners):
-            continue
-        mids = tuple(tri[3:]) if len(tri) == 6 and all(c in nodes for c in tri[3:]) else ()
-        # Surface elements have no opposite vertex. Orientation is immaterial
-        # for scalar area; the shape functions sum to one.
-        facet = Facet(0, 0, corners, mids, corners[0])
-        area += sum(_t6_nodal_integrals(facet, nodes).values()) if mids else facet_area(facet, nodes)
-    return area
+        if len(tri) == 6 and all(n in nodes for n in tri):
+            quadratic.append([nodes[n] for n in tri])
+        elif all(n in nodes for n in tri[:3]):
+            # Surface elements have no opposite vertex. Orientation is
+            # immaterial for scalar area.
+            area += facet_area(Facet(0, 0, tuple(tri[:3]), (), tri[0]), nodes)
+    return area + quadratic_faces_area(np.array(quadratic, dtype=float)) if quadratic else area
 
 
 #: Relative tolerance for "these coplanar mesh surfaces add up to the face".

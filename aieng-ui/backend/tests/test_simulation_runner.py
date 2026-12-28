@@ -1174,6 +1174,29 @@ def test_mesh_quality_quadratic_edge_collapse(tmp_path: Path, scale: float) -> N
     assert sr.compute_mesh_quality(nodes, elements)["broken_element_ids"] == [17]
 
 
+def test_mesh_quality_names_each_element_whatever_the_order_of_types_and_nodes() -> None:
+    from app.simulation_runner import compute_mesh_quality
+
+    nodes = {40: (0., 0., 1.), 7: (0., 0., 0.), 30: (0., 1., 0.), 2: (1., 0., 0.),
+             9: (1., 1., 0.), 5: (float("nan"), 0., 0.),
+             11: (.5, 0., 0.), 12: (.5, .5, 0.), 13: (0., .5, 0.),
+             14: (0., 0., .5), 15: (.5, 0., .5), 16: (0., .5, .5)}
+    curved = [7, 2, 30, 40, 11, 12, 13, 14, 15, 16]
+    q = compute_mesh_quality(nodes, [
+        {"id": 90, "type": "C3D4", "nodes": [7, 2, 30, 99]},
+        {"id": 80, "type": "C3D10", "nodes": curved},
+        {"id": 70, "type": "C3D4", "nodes": [7, 2, 30, 9]},
+        {"id": 60, "type": "C3D10", "nodes": curved[:9]},
+        {"id": 50, "type": "C3D4", "nodes": [7, 2, 30, 5]},
+        {"id": 20, "type": "C3D4", "nodes": [7, 2, 30, 40]},
+    ])
+    assert q["broken_element_ids"] == [90, 60, 50]
+    assert q["degenerate_element_ids"] == [70]
+    assert q["max_aspect_ratio"] == pytest.approx(2 ** .5, abs=1e-4)
+    assert {f["code"] for f in q["findings"]} == {
+        "broken_element_connectivity", "degenerate_tetrahedra"}
+
+
 @pytest.mark.parametrize("tail", ["", ",10,11", ",9", ",99", ",invalid"])
 def test_mesh_quality_invalid_quadratic_connectivity(tmp_path: Path, tail: str) -> None:
     from app import simulation_runner as sr

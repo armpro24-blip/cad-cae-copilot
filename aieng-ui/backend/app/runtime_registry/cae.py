@@ -924,6 +924,7 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
     import zipfile
 
     from aieng.simulation import GEOMETRY_STEP_MEMBERS
+    from aieng.simulation.parse_once import parse_once
     from ..simulation_runner import CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH, _filter_mesh_to_solid
 
     with zipfile.ZipFile(package) as zf:
@@ -946,7 +947,7 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
         raise ValueError("Mesh quality or Jacobian check failed.")
     order = meta["element_order"]
     expected = {1: "C3D4", 2: "C3D10"}[order]
-    nodes, blocks = _filter_mesh_to_solid(mesh.decode())
+    nodes, blocks = parse_once(_filter_mesh_to_solid, mesh.decode())
     if (not nodes or not blocks or meta["element_type"] != expected
             or any(t != expected or not rows for t, rows in blocks)
             or (nodes, blocks) != _filter_mesh_to_solid(deck.decode())):
