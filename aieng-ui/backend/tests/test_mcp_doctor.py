@@ -89,7 +89,8 @@ def test_a_missing_mesher_fails_and_a_missing_renderer_only_warns(tmp_path) -> N
                            missing_modules=["gmsh", "PIL"])
     stack = next(c for c in no_mesher["checks"] if c["name"] == "analysis_stack")
     assert stack["status"] == "fail" and no_mesher["overall"] == "fail"
-    assert "gmsh" in stack["detail"] and "PIL" in stack["detail"] and stack["fix"]
+    assert "gmsh" in stack["detail"] and "PIL" in stack["detail"]
+    assert "[full]" in stack["fix"]
 
     no_renderer = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
                              missing_modules=["matplotlib"])
@@ -126,3 +127,4 @@ def test_a_module_that_is_installed_but_fails_to_load_is_reported_with_its_reaso
     stack = next(c for c in report["checks"] if c["name"] == "analysis_stack")
     assert stack["status"] == "fail"
     assert "libGLU.so.1" in stack["detail"], stack
+    assert "libglu1-mesa" in stack["fix"] and "[full]" not in stack["fix"]

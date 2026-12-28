@@ -152,12 +152,18 @@ def _check_analysis_stack(missing_modules: dict[str, str] | list[str] | None) ->
     lost = "; ".join(
         f"{m} ({why}): {ANALYSIS_MODULES.get(m, 'unknown')}" for m, why in missing_modules.items()
     )
+    fix = _INSTALL_HINT
+    if "libGLU.so.1: cannot open shared object file" in missing_modules.get("gmsh", ""):
+        fix = (
+            "Ask the system administrator to provide the GLU runtime "
+            "(libglu1-mesa on Ubuntu or Debian), then rerun --doctor."
+        )
     return {
         "name": "analysis_stack",
         # No mesher means no analysis at all; a missing thumbnail only degrades CAD.
         "status": "fail" if "gmsh" in missing_modules else "warn",
         "detail": f"cannot import {', '.join(missing_modules)} ({lost})",
-        "fix": _INSTALL_HINT,
+        "fix": fix,
     }
 
 

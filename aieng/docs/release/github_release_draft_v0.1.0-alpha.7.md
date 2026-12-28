@@ -13,6 +13,8 @@ Follow https://github.com/armpro24-blip/cad-cae-copilot/blob/v0.1.0-alpha.7/INST
 Pin both Git dependencies to v0.1.0-alpha.7. Use uvx --python 3.12 for both the doctor and registration. Open the browser workbench.
 ```
 
+On Ubuntu, if gmsh cannot load `libGLU.so.1`, ask your administrator for `libglu1-mesa` and rerun the doctor. On Windows, if Git reports “Filename too long”, set `UV_CACHE_DIR` to a short writable path for both installation and client startup.
+
 Both Python packages use version `0.1.0a7`. The installation command adds CalculiX separately. This experimental release requires engineering review before you rely on simulation results.
 
 If a command fails, use Settings or [report what happened](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml). GitHub issues are public. Leave out confidential geometry and project details.
