@@ -91,3 +91,11 @@ deepresearch_result/
 
 # Local package backups (scripts/backfill_package_manifests.py --backup)
 .backup/
+
+# Locally restored solver archives (scripts/bench/solver_archives.json)
+/scripts/bench/agent_ab/step_handover/window_plate/A-refined.zip
+/scripts/bench/agent_ab/step_handover/window_plate/B-refined.zip
+/scripts/bench/agent_ab/step_handover/window_plate/results.zip
+/scripts/bench/agent_ab/transfer_fork/fork.aieng
+/scripts/bench/agent_ab/transfer_fork/redistributed.aieng
+/scripts/bench/agent_ab/transfer_fork/ribbed.aieng

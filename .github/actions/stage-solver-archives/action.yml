@@ -1,0 +1,7 @@
+name: Stage solver archives
+description: Restore missing solver archives and verify all six against the manifest
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash .github/actions/stage-solver-archives/stage.sh

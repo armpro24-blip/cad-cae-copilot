@@ -4,7 +4,7 @@ This decision applies to the linked B project (SHA-256 prefix `063f930c1251`). R
 
 **B passes the 0.120 mm tip limit and the 180 g cap.** A reaches 0.134849 mm. B reduces the worst vertical movement by 32.6% to 0.090922 mm and adds 0.594 g. The −Y finger under 20/70 N governs both designs.
 
-[A: project](redistributed.aieng) · [A: STEP](redistributed.step) | [B: project with both revisions](ribbed.aieng) · [B: STEP](ribbed.step) | [Previous limit](LOAD_SPLIT.md) · [Other load splits](OFFSET.md)
+[A: project](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/redistributed.aieng) · [A: STEP](redistributed.step) | [B: project with both revisions](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/ribbed.aieng) · [B: STEP](ribbed.step) | [Previous limit](LOAD_SPLIT.md) · [Other load splits](OFFSET.md)
 
 **What changed?** B extends the 15 mm depth from X = 52 to 116 mm. Side pockets leave 8 mm and 12 mm webs on +Y and −Y respectively. The pockets recess the slot walls. The 20 mm opening at the top, rear clamp and end faces stay fixed. Mass rises from 178.686 to 179.280 g.
 

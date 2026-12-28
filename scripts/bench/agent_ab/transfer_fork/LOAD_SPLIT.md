@@ -19,7 +19,7 @@ The underside thickens from 12 to 15 mm over X = 2–52 mm and thins to 8.5 mm o
 
 ## Review without solving again
 
-[Download the revised project with four saved solves](redistributed.aieng). Open it and ask: “Without solving again, does every point on both loaded end faces meet a 0.145 mm absolute vertical displacement limit across all saved runs? Identify the controlling case and repeat the check at 0.120 mm.”
+[Download the revised project with four saved solves](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/redistributed.aieng). Open it and ask: “Without solving again, does every point on both loaded end faces meet a 0.145 mm absolute vertical displacement limit across all saved runs? Identify the controlling case and repeat the check at 0.120 mm.”
 
 The agent can use `cae_compare_runs` with `load_envelope`, component `Uz` and the limit in mm. It checks all archived runs by default. A node above the limit rules out acceptance. When the nodal peak passes but the bound between nodes exceeds the limit, the result is inconclusive.
 
@@ -40,4 +40,4 @@ Give your agent the two STEP files above and this request:
 
 The revised meshes had 8,407 and 19,863 elements. Force and moment residuals were below 0.00034 N and 0.009 N·mm. The mesh comparison checks sensitivity. Strength, fatigue and actual support flexibility remain open.
 
-[Original two-case measurements](https://github.com/armpro24-blip/cad-cae-copilot/issues/696#issuecomment-8072701005) · The [earlier project](fork.aieng) contains the original 55/35 N study. The revised project contains the four checks of the redistributed fork.
+[Original two-case measurements](https://github.com/armpro24-blip/cad-cae-copilot/issues/696#issuecomment-8072701005) · The [earlier project](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/fork.aieng) contains the original 55/35 N study. The revised project contains the four checks of the redistributed fork.

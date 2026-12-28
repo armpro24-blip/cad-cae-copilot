@@ -2,7 +2,7 @@
 
 **Keep the 12 mm revision for the specified static deflection and mass limits.** The 5 mm blank exceeded the displacement limit at both tips. This decision covers the specified loads. Strength, fatigue and reserve under higher loads remain open.
 
-[Editable project and three archived runs](fork.aieng) · [Revised STEP](fork.step)
+[Editable project and three archived runs](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/fork.aieng) · [Revised STEP](fork.step)
 
 ## What changed
 

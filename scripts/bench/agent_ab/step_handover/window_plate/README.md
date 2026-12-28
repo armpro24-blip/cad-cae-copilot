@@ -12,13 +12,13 @@ B saves 10.692 g, but its nominal displacement crosses the 0.20 mm limit when th
 
 **Open the projects:** [A.aieng](A.aieng) · [B.aieng](B.aieng)
 
-**Check the evidence:** [A and B at 4 mm](results.zip) · [A at 2.3 mm](A-refined.zip) · [B at 2.3 mm](B-refined.zip). Extract each archive into a separate folder to avoid overwriting results.
+**Check the evidence:** [A and B at 4 mm](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/results.zip) · [A at 2.3 mm](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/A-refined.zip) · [B at 2.3 mm](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/B-refined.zip). Extract each archive into a separate folder to avoid overwriting results.
 
 **In the workbench:** Upload each project separately. These packages contain the proposed loads and geometry. The archived results stay in the ZIP files. Ask your agent:
 
 > Inspect both imported plans without solving. Compare the STEP fingerprints, geometry, material, supports, forces, mass and limits with this page. Flag any mismatch. Which requirements still need the displacement fields?
 
-**Replay the archived checks:** From the repository root with the backend development dependencies installed, run:
+**Replay the archived checks:** [Restore the solver archives](../../../README.md). From the repository root with the backend development dependencies installed, run:
 
 ```sh
 python -m pytest -q -o "pythonpath=. ../../aieng/src" aieng-ui/backend/tests/test_window_plate_handoff.py -k archived

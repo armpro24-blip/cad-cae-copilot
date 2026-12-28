@@ -1,0 +1,35 @@
+{
+  "commit": "747f62234f737b713839fce2e3c0dc3395be15cb",
+  "archives": [
+    {
+      "path": "scripts/bench/agent_ab/step_handover/window_plate/A-refined.zip",
+      "size": 6002479,
+      "sha256": "f3a5485a89056fa5aa225ab567b30d46244c61ae288cd5c5a61241a05085d70d"
+    },
+    {
+      "path": "scripts/bench/agent_ab/step_handover/window_plate/B-refined.zip",
+      "size": 5414130,
+      "sha256": "ecbd8c663f9c6f63d85b883d7de245963b71c5903c8af877c316993ee8c05f13"
+    },
+    {
+      "path": "scripts/bench/agent_ab/step_handover/window_plate/results.zip",
+      "size": 2167684,
+      "sha256": "037450c8d2448b531a07495429bfed825a3e73aa94bbff64712446d877da0746"
+    },
+    {
+      "path": "scripts/bench/agent_ab/transfer_fork/fork.aieng",
+      "size": 11307912,
+      "sha256": "fcc58ef4af2af8e9a9a83cebd8dd653d727e3b767f1fa7872b9a9f35974ec247"
+    },
+    {
+      "path": "scripts/bench/agent_ab/transfer_fork/redistributed.aieng",
+      "size": 14177162,
+      "sha256": "bdd7b21c305fcb472cad0823eeb34e84583ab81c0e4c89652ed2b5982c1ca8c9"
+    },
+    {
+      "path": "scripts/bench/agent_ab/transfer_fork/ribbed.aieng",
+      "size": 26201516,
+      "sha256": "063f930c1251777d4123ac451e1e93e29d735f7836398381882022dfe7b72df1"
+    }
+  ]
+}

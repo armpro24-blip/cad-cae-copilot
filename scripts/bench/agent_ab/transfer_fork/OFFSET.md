@@ -2,7 +2,7 @@
 
 **Keep the I-section fork for 90 N under the specified linear static model. Reject unrestricted sharing at 100 N.** Both tip faces must stay within 0.120 mm of vertical movement everywhere. At 90 N the worst split leaves just 0.002371 mm of displacement margin.
 
-[Reopen the project](ribbed.aieng) · [Design, material and clamp](REDESIGN.md)
+[Reopen the project](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/ribbed.aieng) · [Design, material and clamp](REDESIGN.md)
 
 ## Why the controlling finger changed
 
