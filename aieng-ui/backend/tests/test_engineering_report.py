@@ -886,6 +886,92 @@ def test_report_required_load_cases(tmp_path: Path) -> None:
     assert failed["case_coverage"]["status"] == "incomplete"
 
 
+def _write_face_archive(package: Path, run: str) -> None:
+    # One quadratic tetrahedron, uniform traction on the z=0 face.
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, 0, 0),
+             (.5, .5, 0), (0, .5, 0), (0, 0, .5), (.5, 0, .5), (0, .5, .5)]
+    deck = "*NODE\n" + "".join(f"{i},{x},{y},{z}\n" for i, (x, y, z) in enumerate(nodes, 1))
+    deck += """*ELEMENT,TYPE=C3D10,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10
+*NSET,NSET=BASE
+1,2,4,5,8,9
+*NSET,NSET=LOAD_001
+1,2,3,5,6,7
+*BOUNDARY
+BASE,1,3,0
+*STEP
+*STATIC
+*CLOAD
+5,3,-1
+6,3,-1
+7,3,-1
+*END STEP
+"""
+
+    def rows(values):
+        return "".join(f" -1{i:10d}{x:12.5E}{y:12.5E}{z:12.5E}\n"
+                       for i, (x, y, z) in enumerate(values, 1)) + " -3\n"
+
+    frd = "    2C                        10     1\n" + rows(nodes)
+    frd += "    3C 1 1\n -1 1 6 0 1\n -2 1 2 3 4 5 6 7 8 9 10\n -3\n"
+    header = "  100CL  101 1.000000000          10                     0    1           1\n"
+    frd += header + " -4  DISP        3    1\n -5  D1\n -5  D2\n -5  D3\n"
+    frd += rows((0, 0, -.2 * y) for _, y, _ in nodes)
+    frd += header + " -4  FORC        3    1\n -5  F1\n -5  F2\n -5  F3\n"
+    frd += rows([(0, 1, 1), (0, 0, 1), (0, 0, 0), (0, -1, 1),
+                 (0, 0, -1), (0, 0, -1), (0, 0, -1)] + [(0, 0, 0)] * 3) + " 9999\n"
+    prefix = f"simulation/runs/{run}/"
+    artifacts = {"solver_input.inp": deck, "outputs/result.frd": frd}
+    hashes = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in artifacts.items()}
+    records = {
+        "manifest.json": {"units": {"length": "mm", "force": "N", "stress": "MPa"}},
+        "state/revalidation_status.json": {
+            "current_geometry_revision": 1, "last_validated_geometry_revision": 1,
+            "requires_revalidation": False, "geometry_modified": False, "validated_by_run_id": run},
+        "simulation/cae_mapping.json": {"mappings": [
+            {"cae_entity": "LOAD_001", "cae_target_id": "load", "face_ids": ["face_001"],
+             "mapping_status": "mapped"}]},
+        "geometry/topology_map.json": {"entities": [
+            {"type": "face", "id": "face_001", "bounding_box": [0, 0, 0, 1, 1, 0]}]},
+        prefix + "deck_provenance.json": {
+            "run_id": run, "geometry_revision": 1, "solver_input": prefix + "solver_input.inp",
+            "setup_bindings": {"load": ["face_001"]}, "setup_nsets": {"LOAD_001": ["load"]},
+            "geometry_link": {"step_sha256": hashlib.sha256(b"step").hexdigest(),
+                              "mesh_sha256": hashlib.sha256(b"mesh").hexdigest(),
+                              "solver_input_sha256": hashes["solver_input.inp"]}},
+        prefix + "solver_run.json": {
+            "run_id": run, "solver": "CalculiX", "analysis_type": "static", "return_code": 0,
+            "state": "completed", "solved": True, "input_files": [prefix + "solver_input.inp"],
+            "output_files": [prefix + "outputs/result.frd"], "artifact_sha256": hashes},
+    }
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("geometry/source.step", "step")
+        for key, value in records.items():
+            archive.writestr(key, json.dumps(value))
+        for key, value in artifacts.items():
+            archive.writestr(prefix + key, value)
+
+
+@pytest.mark.parametrize("run", ["run_001", "tubecheck", "A-" + "z" * 62])
+def test_archived_face_run_ids(tmp_path: Path, run: str) -> None:
+    from app.runtime import invoke_tool
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, package = _make_project(settings)
+    _write_face_archive(package, run)
+    request = {"component": "Uz", "limit_mm": .3, "run_ids": [run]}
+    args = {"project_id": project_id, "load_envelope": request}
+    review = invoke_tool("cae.compare_runs", args)
+    assert review["status"] == "pass", review
+    assert review["governing"]["run_id"] == run
+    report = invoke_tool("report.generate", args)["summary"]["load_envelope"]
+    for result in (review, report):
+        assert result["runs"][0]["faces"][0]["sampled_max"] == .2
+    missing = invoke_tool("cae.compare_runs", {**args, "load_envelope": {**request, "run_ids": ["refined"]}})
+    assert missing["status"] == "insufficient_evidence" and not missing["runs"][0]["faces"]
+
+
 def test_report_rejects_invalid_load_envelopes(tmp_path: Path) -> None:
     from app.runtime import invoke_tool
 
@@ -895,6 +981,10 @@ def test_report_rejects_invalid_load_envelopes(tmp_path: Path) -> None:
     _write_report_package(package)
     base = {"component": "Uz", "limit_mm": .1, "run_ids": ["run_001"]}
     case = {"face_001": [1, 0, 0]}
+    for ids in ([""], ["../run"], ["a\\b"], ["a b"], ["a\n"], ["é"], ["a" * 65], [1], ["a", "a"]):
+        args = {"project_id": project_id, "load_envelope": {**base, "run_ids": ids}}
+        assert invoke_tool("cae.compare_runs", args)["code"] == "invalid_input", ids
+        assert invoke_tool("report.generate", args)["status"] == "error", ids
     for request in (
         None, {"component": "Uz", "limit_mm": .1},
         {**base, "run_ids": None}, {**base, "run_ids": []}, {**base, "component": "magnitude"},
