@@ -50,6 +50,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from aieng.replace_file import replace_file
 from aieng.zip_copy import read_raw, write_raw
 from .. import FORMAT_VERSION
@@ -432,25 +434,22 @@ def _cluster_nodes(
     node_ids: set[int],
     threshold: float,
 ) -> list[list[int]]:
-    """Group nodes into spatial clusters using distance-threshold BFS."""
-    unvisited = set(node_ids)
+    """Group nodes so that each one is within ``threshold`` of another in its group."""
+    ids = sorted(node_ids)
+    points = np.array([coords[nid] for nid in ids], dtype=float).reshape(-1, 3)
+    unvisited = np.arange(len(ids))
     clusters: list[list[int]] = []
 
-    while unvisited:
-        seed = unvisited.pop()
-        cluster = [seed]
-        queue = [seed]
+    while unvisited.size:
+        queue, unvisited = [int(unvisited[0])], unvisited[1:]
+        cluster: list[int] = []
         while queue:
-            current = queue.pop(0)
-            cx, cy, cz = coords[current]
-            # Nearest-neighbour scan (O(n²) but fine for small meshes)
-            for nid in list(unvisited):
-                nx, ny, nz = coords[nid]
-                dist = math.sqrt((cx - nx) ** 2 + (cy - ny) ** 2 + (cz - nz) ** 2)
-                if dist <= threshold:
-                    unvisited.remove(nid)
-                    cluster.append(nid)
-                    queue.append(nid)
+            current = queue.pop()
+            cluster.append(ids[current])
+            if unvisited.size:
+                near = np.sqrt(((points[unvisited] - points[current]) ** 2).sum(axis=1)) <= threshold
+                queue.extend(unvisited[near].tolist())
+                unvisited = unvisited[~near]
         clusters.append(cluster)
 
     # Sort by size descending
