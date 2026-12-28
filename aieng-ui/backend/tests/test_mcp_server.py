@@ -38,6 +38,18 @@ def mcp_server_with_experimental():
     return _build_mcp_server(experimental_tools=True)
 
 
+def test_default_mcp_tool_definition_budget(monkeypatch) -> None:
+    import asyncio
+
+    for setting in ("COMPACT_SURFACE", "EXPERIMENTAL_TOOLS", "REQUIRE_GUIDES", "APPROVAL_MODE"):
+        monkeypatch.delenv(f"AIENG_MCP_{setting}", raising=False)
+    tools = asyncio.run(_build_mcp_server().list_tools())
+    definitions = [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools]
+    # Default JSON spacing also bounds compact serialization.
+    chars = len(json.dumps(definitions, ensure_ascii=False))
+    assert chars <= 150_000, f"{len(tools)} default MCP tools use {chars:,} characters"
+
+
 def _tool_dict(mcp) -> dict[str, Any]:
     return dict(mcp._tool_manager._tools)
 

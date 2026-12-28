@@ -66,8 +66,8 @@ class _MultiDraft(_Input):
     fix: Literal["left", "right", "front", "back"] | _FaceRegion
     mesh_size_mm: float = Field(ge=1)
     max_mass_g: float | None = Field(
-        default=None, gt=0, description="Inclusive maximum mass in grams. Preview measures current STEP solid "
-        "volume (mm³) with material density (kg/m³); a failed mass check fails the overall verdict.")
+        default=None, gt=0, description="Inclusive maximum in grams from STEP volume (mm³) and "
+                                        "density (kg/m³). Exceeding it fails the verdict.")
     loads: list[_FaceLoad] = Field(min_length=2, description="Simultaneous uniform forces on distinct vertical rectangles.")
 
 
@@ -79,9 +79,10 @@ class _Request(_Input):
     replay_thickness_mm: float | None = Field(
         default=None, gt=0, description="Saved multi-load preview/replay only: expected new Z thickness with fixed top.")
     total_solver_budget: int | None = Field(
-        default=None, ge=0, description="Project lifetime ceiling including failed launches. Required for scoped "
-        "studies. Separate multi-load allowance starts at first budgeted launch; then required for every "
-        "multi-load trial/replay across drafts and revisions. Obtain explicit authorization before raising it.")
+        default=None, ge=0, description="Project lifetime cap incl. failed launches. Required for "
+                                        "scoped studies. Separate multi-load cap required across "
+                                        "drafts/revisions from first budgeted launch. Get explicit "
+                                        "permission to raise.")
 
 
 class _Preview(_Request):
@@ -2297,40 +2298,38 @@ def register_recipe_tools(rt, settings, setup) -> None:
 
     rt.register_tool("cae.export_recipe", handler(_Export), requires_approval=True,
                      input_schema=get_schema("cae.export_recipe"),
-                     description="Preview without draft or total_solver_budget (solver_budget=1), review before approved export. "
-                     "Export saved multi-load inspection intent (2-32 loads) and current geometry-only OCC STEP "
-                     "to a new .aieng in project exports. Repeat explicit replay_thickness_mm if used. "
-                     "Optional evidence_run_id includes raw retained deck, FRD and DAT. Review STEP and raw solver metadata "
-                     "before sharing: it may identify users or machines. No automatic sharing or approval transfer. "
-                     "After fresh project upload use cae.preview_recipe with imported=true. " + _EVIDENCE_COMPATIBILITY)
+                     description="Review preview (solver_budget=1, omit draft and total_solver_budget) "
+                                 "before approved export. Save multi-load intent (2–32 loads) and "
+                                 "geometry-only OCC STEP in a new exports/ package. Repeat replay_thickness_mm if used. "
+                                 "evidence_run_id adds raw deck/FRD/DAT. Review "
+                                 "STEP and metadata for user/machine identifiers before sharing. No "
+                                 "automatic sharing or approval transfer. Fresh upload: preview "
+                                 "imported=true. " + _EVIDENCE_COMPATIBILITY)
     rt.register_tool("cae.preview_recipe", handler(_Preview), read_only=True,
                      input_schema=_Preview.model_json_schema(),
-                     description="Draft with my agent when no preset fits. Preview static uniform traction. "
-                     "Use draft.loads instead of load_at/force_n/direction/checks for simultaneous loads with "
-                     "per-face absolute nodal component limits. For multi-load inspection without solver tools "
-                     "or execution token, use solver_budget=0 and omit total_solver_budget. "
-                     "Inspection counts local budgeted multi-load slots, including failed launches. "
-                     "Imported or explicit drafts may show unverified mesh sensitivity from recent budgeted trials. "
-                     "It does not establish an authorized ceiling. "
-                     "Requires geometry-only OCC STEP import or "
-                     "verified workbench generated STEP (isolated OCC IDs, not live pointers), and "
-                     "full-height vertical rectangular fix/load faces. With loads, draft.fix may instead specify "
-                     "outward normal and point_mm (global XYZ strictly inside one face) to disambiguate support. "
-                     "Optional draft.max_mass_g checks mass at preview without solving and counts toward the verdict. "
-                     "Without saved intent, zero-budget inspection without draft, import or thickness can "
-                     "show a matching unsaved multi-load trial (pending_trial=true). "
-                     "Multi-load preview may include previous_trial or previous_replay: "
-                     "unverified history, not a current result. "
-                     "For saved replay with a fixed top, "
-                     "pass replay_thickness_mm on both preview and run or cae.export_recipe. "
-                     "After upload use imported=true, solver_budget=0 to inspect intent and remeasure any unverified historical fields. "
-                     "Optional minimum areas (fix sums patches), then loaded_face_abs_uz_bound_mm and "
-                     "peak_ip_mises_mpa with exclusion_mm from fixed trims; or area then max_displacement_mm. "
-                     "Scoped pair requires total_solver_budget including all prior project scoped attempts. "
-                     "Multi-load has a separate project total_solver_budget starting at first budgeted launch. "
-                     "Omit it for read-only history or export preparation. "
-                     "Use draft.local_hotspot=seed_plus_two or competing_peaks and solver_budget=3 for local sensitivity. "
-                     "two_bottom = both lowest planar patches, highest_top = unique highest plane. Omit draft for saved recipe. No writes or solve.")
+                     description="Preview static uniform traction without writes or solves. Draft with "
+                                 "my agent if no preset fits. Requires geometry-only OCC STEP import or "
+                                 "verified generated STEP (isolated OCC IDs), full-height vertical "
+                                 "rectangular support/load faces. For simultaneous loads use "
+                                 "draft.loads instead of load_at/force_n/direction/checks with per-face "
+                                 "absolute nodal limits. Then draft.fix may use outward normal and "
+                                 "global point_mm strictly inside one face. max_mass_g affects verdict "
+                                 "at preview. For multi-load inspection use solver_budget=0 without "
+                                 "total_solver_budget, solver tools or execution token. Local slots "
+                                 "include failed launches. Recent budgeted mesh sensitivity and "
+                                 "previous_trial/previous_replay are unverified history, never "
+                                 "authorization or current results. Without saved intent omit "
+                                 "draft/import/thickness for matching pending_trial. Omit draft for "
+                                 "saved replay. Repeat replay_thickness_mm on preview and run/export "
+                                 "for fixed top. After upload inspect with imported=true and zero "
+                                 "budget, remeasure historical fields. Optional minimum areas (fix sums "
+                                 "patches), then loaded_face_abs_uz_bound_mm and peak_ip_mises_mpa with "
+                                 "exclusion_mm from fixed trims, or area then max_displacement_mm. "
+                                 "Scoped pair requires total_solver_budget including prior project "
+                                 "attempts. Multi-load has separate total from first budgeted launch. "
+                                 "Omit for read-only history/export. For seed_plus_two or "
+                                 "competing_peaks local_hotspot use solver_budget=3. two_bottom selects "
+                                 "both lowest patches, highest_top the unique highest plane.")
     rt.register_tool("cae.run_recipe", handler(_Run), requires_approval=True,
                      input_schema=_Run.model_json_schema(),
                      description="Trial on isolated geometry with preview token and draft, or replay with fresh "

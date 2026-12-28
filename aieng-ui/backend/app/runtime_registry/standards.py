@@ -100,7 +100,7 @@ def register_standards_tools(rt: Any, active_settings: Any, app_context: Any, _s
         "list_standard_parts",
         _tool_list_standard_parts,
         read_only=True,
-        description="List available standard part categories and types (fasteners, bearings, shafts, profiles, holes).",
+        description="Browse standard part categories and types.",
         input_schema=_schema("list_standard_parts"),
     )
 
@@ -160,7 +160,7 @@ def register_standards_tools(rt: Any, active_settings: Any, app_context: Any, _s
         requires_approval=True,
         read_only=False,
         destructive=False,
-        description="[APPROVAL REQUIRED] Assign a material to a named part in the current project. Updates graph/feature_graph.json.",
+        description="[APPROVAL REQUIRED] Update named part material in feature graph.",
         input_schema=_schema("set_part_material"),
     )
 

@@ -28,7 +28,7 @@ def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
         "properties": {
             "project_id": {
                 "type": "string",
-                "description": "Workbench project ID (UUID-style).",
+                "description": "Project UUID-style ID.",
             },
         },
         "additionalProperties": True,
@@ -43,10 +43,8 @@ _CHECK_MARGIN = {
     "type": "boolean",
     "default": False,
     "description": (
-        "Authorize one extra solve of the nominal winner on the same mesh at 110% load "
-        "rotated 5 degrees. Supply stress_limit or displacement_limit. For DOE leave one "
-        "budget slot after screening and convergence. Failed or unknown checks block "
-        "recommendation and application. This is a sensitivity test."
+        "Authorize one same-mesh winner solve (+10% load rotated 5°). Require stress or displacement "
+        "limit and free DOE slot. Failure/unknown blocks recommendation and application."
     ),
 }
 
@@ -55,10 +53,8 @@ _VERIFY_CONVERGENCE = {
     "type": "boolean",
     "default": False,
     "description": (
-        "Verify only the screening winner against each supplied stress or displacement "
-        "limit. Requires at least one limit. Up to three additional refinement solves "
-        "(90000 elements per refinement). Withhold recommendation and application "
-        "unless each constrained metric passes the mesh convergence and margin checks."
+        "Winner only, ≥1 stress/displacement limit. Up to 3 extra refinements (90000 elements each). "
+        "Require convergence and margin on all limits to recommend or apply."
     ),
 }
 
@@ -66,8 +62,7 @@ _VERIFY_CONVERGENCE = {
 _CNC_ACCESS = {
     "type": ["object", "null"],
     "description": (
-        "Optional sampled CNC access screen before meshing. Only clear candidates may "
-        "solve or win; clear is not proof of manufacturability. Null disables screening."
+        "Only sampled-clear candidates solve/win. No manufacturing proof. Null disables."
     ),
     "required": ["tool_diameter_mm", "directions"],
     "additionalProperties": False,
@@ -91,9 +86,8 @@ _SUPPORT_PROPERTIES = {
     "type": {
         "type": "string", "enum": ["fixed", "sliding", "symmetry", "hinge"],
         "description": (
-            "sliding: free to move along the face, held normal to it (on a cylinder: free to turn and "
-            "slide along the axis). symmetry: cut plane of a half model; give the load that acts on the "
-            "modelled half. hinge: a bore on a pin, free to turn, held radially and along the axis."
+            "Sliding restrains normal only. Symmetry: cut plane, apply half-model load. Hinge: bore "
+            "free to turn, held radially and axially."
         ),
     },
 }
@@ -103,54 +97,51 @@ _LOAD_PROPERTIES = {
     "force_n": {
         "type": "number",
         "description": (
-            "TOTAL force in newtons across the named face(s) — not per node. "
-            "0 is refused: it would solve an unloaded model."
+            "Nonzero total N across faces, never per node."
         ),
     },
     "direction": {
         "description": (
-            "Vector like [0, 0, -1], or a word: \"-Z\" / \"down\" / \"向下\". Defaults to -Z. "
-            "For torque: the axis it turns about (right-hand rule), required."
+            "Vector or direction word (down/向下, default -Z). Torque requires right-hand axis."
         ),
     },
     "type": {
         "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "bearing"],
         "description": (
-            "Needed for gravity and bearing; otherwise the keys tell. bearing: a pin or shaft pressing "
-            "force_n onto a cylindrical face, on the side it pushes against. gravity: self-weight of the "
-            "whole part, or any steady acceleration."
+            "Required for bearing (pin force_n against cylinder) or gravity (whole-part acceleration), "
+            "else inferred."
         ),
     },
     "torque_n_m": {"type": "number", "description": "Total torque in N·m on the face(s)."},
     "pressure_mpa": {"type": "number", "description": "Normal pressure; positive pushes into the face."},
     "point_mm": {
         "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
-        "description": "With force_n: the force acts at this point (model coordinates) and reaches the "
-                       "face(s) as force plus moment. The point does not follow later edits.",
+        "description": "Remote force adds moment. Model coordinates fixed through edits.",
     },
     "acceleration_g": {
         "type": "number",
-        "description": "Gravity in multiples of 9.80665 m/s² (default 1). direction is the way the part is "
-                       "pulled, which is opposite to the way a machine accelerates it.",
+        "description": "Multiples of 9.80665 m/s² (default 1), opposite machine acceleration.",
     },
 }
 
 
 _RIM_CENTER = {
     "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
-    "description": "through_bore: required rim center in finite world XYZ mm. Centers must be distinct; either order.",
+    "description": "Distinct world rim centers, finite XYZ mm either order.",
 }
 
 _FIT_POINT_PROPERTIES = {
     "fit_point_mm": {
         "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
-        "description": "radial_fit_within: required finite [x,y,z] mm in fit_point_frame. The point must lie strictly inside both cylinder envelopes and their shared axial span.",
+        "description": "Required finite XYZ mm in fit_point_frame strictly inside both cylinders and "
+                       "shared axial span.",
     },
     "fit_point_frame": {
         "type": "string",
         "enum": ["world", "part_a_center", "part_b_center"],
         "default": "world",
-        "description": "radial_fit_within: world uses absolute coordinates. Part frames offset from the selected exact solid's current axis-aligned bounding box center along world axes, without rotation.",
+        "description": "World absolute or world-axis offset from current solid's axis-aligned box "
+                       "center.",
     },
 }
 
@@ -184,7 +175,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Create a new empty project and return its id, name, and status. Use this when the user wants to start modeling from scratch and no suitable project exists yet.",
+        "description": "Empty project for modeling or import.",
     },
     "aieng.agent_readme": {
         "type": "object",
@@ -201,7 +192,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "part": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "For the full guide only: which part to return (default 1). Part 1 contains both contracts; the response gives parts_total and the next_call.",
+                "description": "Full guide part (default 1, both contracts). Follow next_call to "
+                               "parts_total.",
             },
         },
         "additionalProperties": False,
@@ -219,7 +211,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "part": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "For the full guide only: which part to return (default 1). Part 1 contains both contracts; the response gives parts_total and the next_call.",
+                "description": "Full guide part (default 1, both contracts). Follow next_call to "
+                               "parts_total.",
             },
         },
         "additionalProperties": False,
@@ -242,12 +235,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "patch": {
                 "type": "object",
                 "description": (
-                    "Shape IR patch: {operations: [...]}. Each op has 'op' (set_parameter | "
-                    "move_control_point | add_node | remove_node | replace_node | connect | "
-                    "disconnect | change_representation_backend) plus its fields (target, "
-                    "parameter, path, value/delta, node, connection, value) and optional 'reason'. "
-                    "Applied atomically against geometry/shape_ir.json; on success the package is "
-                    "recompiled through runtime routing."
+                    "operations list: op (set_parameter, move_control_point, add_node, remove_node, "
+                    "replace_node, connect, disconnect, change_representation_backend), relevant "
+                    "target/parameter/path/value/delta/node/connection and optional reason."
                 ),
             },
             "dry_run": {
@@ -266,37 +256,31 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "problem": {
                 "type": "object",
                 "description": (
-                    "Topology optimization problem: grid {nelx, nely}, volfrac, penalty, rmin, "
-                    "max_iters, bcs {preset: cantilever|mbb_beam, OR supports/loads cell lists}, "
-                    "optional design_space_node. For optimizer=precomputed, pass a 2D 'density' "
-                    "grid. Omit problem (or set auto_derive) to derive it from the CAE setup."
+                    "grid:{nelx,nely}, volfrac, penalty, rmin, max_iters, bcs (preset "
+                    "cantilever/mbb_beam or supports/loads cells), optional design_space_node. "
+                    "Precomputed: 2D density grid."
                 ),
             },
             "auto_derive": {
                 "type": "boolean",
                 "description": (
-                    "Derive supports/loads/design-space from the project's CAE setup + geometry "
-                    "(via opt.derive_problem_from_cae) before solving. Implied when problem is omitted; "
-                    "any provided problem fields override the derived ones."
+                    "Derive CAE problem when enabled or problem omitted. Explicit fields override "
+                    "derived values."
                 ),
             },
             "design_space_node": {
                 "type": "string",
                 "description": (
-                    "Body to optimize when deriving (default: the largest single solid). Pass "
-                    "'whole_model' for the envelope spanning every body — needed when the load "
-                    "enters through a different part than the one being optimized. A refusal "
-                    "lists the valid names in design_space_candidates."
+                    "Default largest solid. Use whole_model for cross-part loads. See "
+                    "design_space_candidates on refusal."
                 ),
             },
             "dimension": {
                 "type": "string",
                 "enum": ["2d", "3d"],
                 "description": (
-                    "Problem dimension for auto_derive (default 2d). 3d uses the experimental "
-                    "structured-voxel simp_3d optimizer and a full-3D derivation (no projection); "
-                    "if BCs can't be safely mapped it returns status=needs_user_input. Implied 3d "
-                    "when optimizer=simp_3d."
+                    "Experimental simp_3d implies unprojected 3D voxels. Unsafe BC mapping returns "
+                    "needs_user_input."
                 ),
             },
             "optimizer": {
@@ -309,8 +293,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
         "description": (
-            "Run topology optimization (built-in self-contained 2D SIMP, compliance "
-            "minimization). Writes analysis/topology_optimization.json. No external solver."
+            "Save SIMP result in analysis/topology_optimization.json."
         ),
     },
     "opt.cae_evaluate_candidate": {
@@ -344,17 +327,19 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "auto_local": {
                 "type": "boolean",
                 "default": True,
-                "description": "Allow up to two local solves for unresolved stress within the six-solve budget. Disable to solve only the requested grids in a standard study.",
+                "description": "Disable local stress probes to solve requested grids only.",
             },
             "auto_order": {
                 "type": "boolean",
                 "default": False,
-                "description": "Displacement only. Use 3 to 6 mesh sizes. Choose the initial tetrahedron order from geometry, loading and cost before solving. Refine, stop or switch once from linear to quadratic. At most 6 solves total and 90000 tetrahedra per solve.",
+                "description": "Displacement only, 3–6 sizes, ≤6 solves of ≤90000 tets, one "
+                               "linear-to-quadratic switch.",
             },
             "mesh_sizes": {
                 "type": "array",
                 "items": {"type": "number"},
-                "description": "Gmsh target element sizes (mm) to solve at — 3+ progressively finer (smaller) sizes recommended for a Grid Convergence Index; 2-6 allowed. Omit to study the current mesh: its size becomes the finest level, with two coarser ones at a ratio of sqrt(2).",
+                "description": "2–6 Gmsh sizes mm. Omit for current finest plus two coarser levels at "
+                               "√2 ratio.",
             },
             "metrics": {
                 "type": "array",
@@ -367,16 +352,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
         "description": (
-            "[APPROVAL REQUIRED] Mesh-convergence study: solve the project's current static "
-            "geometry at each mesh size and report, per metric, the apparent order of "
-            "convergence, the Richardson-extrapolated mesh-independent value, and the Grid "
-            "Convergence Index (ASME V&V-20 discretization uncertainty) with a converged / "
-            "not-converged verdict. Saves a report in the package. Stress studies may "
-            "compare local peak and surrounding stress changes separately from the global GCI. "
-            "Inspect local_probe, stress_diagnosis and region_strength before suggesting changes. "
-            "Map editable faces with role analysis_region and supply explicit material limits. "
-            "The GCI is discretization uncertainty for these "
-            "metrics on this geometry only - not model validity or certification."
+            "[APPROVAL REQUIRED] Static mesh study. Distinguish local stress probes from global GCI. "
+            "Map editable analysis_region faces and give material limits."
         ),
     },
     "opt.sizing_sweep": {
@@ -389,7 +366,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "verify_edits": {
                 "type": "boolean",
                 "default": False,
-                "description": "Review mass-reduction edits against the baseline. Supply density, mesh_size_mm, stress_limit, displacement_limit and cnc_access. Leave apply_winner, verify_convergence and refine_boundary off. Never promotes a design.",
+                "description": "Require density, mesh_size_mm, stress_limit, displacement_limit and "
+                               "cnc_access. Disable apply_winner, verify_convergence and "
+                               "refine_boundary. No promotion.",
             },
             "project_id": {"type": "string"},
             "featureId": {"type": "string", "description": "Feature id carrying the editable parameter (from cad.list_editable_parameters / feature_graph)."},
@@ -420,18 +399,18 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "safety_factor": {"type": "number", "description": "Divides stress_limit to set the allowable stress (default 1.0)."},
             "displacement_limit": {"type": "number", "description": "Optional max-displacement constraint (mm)."},
             "mesh_size_mm": {"type": "number", "description": "Gmsh target element size (mm); defaults to the CAE setup value, else a size scaled to the part (about 60,000 elements, never below 2.5 mm)."},
-            "density": {"type": "number", "description": "Optional material density in kg/m^3 (e.g. 2700 for Al6061-T6) -> mass in kg; omitted -> mass ranks by solid volume in mm^3 (equivalent for one material)."},
+            "density": {"type": "number", "description": "Density kg/m³ for mass kg, else rank by volume mm³ (same "
+                                                         "material)."},
             "timeout": {"type": "integer", "description": "Per-variant solver timeout in seconds (default 180)."},
-            "apply_winner": {"type": "boolean", "default": False, "description": "If true, apply the recommended value to the baseline through the audited cad.edit_parameter path (still one approval; reports regression_diff). Only a safe_to_apply recommendation is applied. Default false = recommend-only."},
-            "refine_boundary": {"type": "boolean", "default": False, "description": "If true, spend ONE extra solve at the interpolated constraint boundary (boundary_estimate, rounded toward the feasible side) between the recommended value and its infeasible neighbour. The extra variant is ranked like any other: it is recommended only if it actually solves feasible."},
+            "apply_winner": {"type": "boolean", "default": False, "description": "Apply only safe_to_apply via audited cad.edit_parameter "
+                                                                                 "under same approval. Default recommend only."},
+            "refine_boundary": {"type": "boolean", "default": False, "description": "Spend one extra solve at interpolated boundary toward "
+                                                                                    "feasible side. Rank normally, recommend only if solved "
+                                                                                    "feasible."},
         },
         "additionalProperties": False,
         "description": (
-            "[APPROVAL REQUIRED] Parametric sizing sweep: vary ONE editable dimension across values "
-            "or a {min,max,steps/step} range, solve eligible variants with the real static solver "
-            "(Gmsh + CalculiX), and rank by objective subject to a stress/displacement constraint. "
-            "Baseline is never modified unless apply_winner=true, in which case the winning value "
-            "is applied through the approval-gated cad.edit_parameter path."
+            "[APPROVAL REQUIRED] Single-dimension static sizing. Only apply_winner changes baseline."
         ),
     },
 
@@ -478,9 +457,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["full_factorial", "lhs"],
                 "default": "full_factorial",
-                "description": "Design-point generation strategy. full_factorial enumerates the Cartesian product of each parameter's values (must fit inside budget). lhs draws a Latin hypercube of exactly `budget` points over each parameter's range {min, max} (one point per stratum in every parameter; steps/step unused; an explicit values list is refused for lhs).",
+                "description": "Factorial: all combinations must fit budget. LHS: budget stratified "
+                               "draws over min/max, no explicit values, ignores step/steps.",
             },
-            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "full_factorial: maximum number of design points; lhs: the number of points drawn. With verify_convergence, reserve three of 64 runs and screen at most 61 points."},
+            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "Factorial cap or LHS count. For convergence reserve 3 of 64, "
+                                                                                                     "screen ≤61."},
             "objective": {"type": "string", "enum": ["min_mass", "min_displacement", "min_stress"], "default": "min_mass"},
             "stress_limit": {"type": "number"},
             "safety_factor": {"type": "number", "default": 1.0},
@@ -492,11 +473,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
         "description": (
-            "[APPROVAL REQUIRED] Multi-parameter DOE sizing study: jointly vary 2+ editable "
-            "parameters, solve eligible design points with the real static solver (Gmsh + CalculiX), "
-            "and rank by objective subject to stress/displacement constraints. Baseline is never "
-            "modified; recommendation is applied through approval-gated cad.edit_parameter. "
-            "Budget capped at 64 solver executions."
+            "[APPROVAL REQUIRED] Multi-parameter DOE. Apply separately via approved cad.edit_parameter."
         ),
     },
 
@@ -512,14 +489,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "volfrac": {"type": "number", "description": "Target volume fraction (default 0.5; 0.3 for 3d)."},
             "penalty": {"type": "number", "description": "SIMP penalization exponent (default 3.0)."},
             "rmin": {"type": "number", "description": "Sensitivity filter radius in cells (default 1.5)."},
-            "max_iters": {"type": "integer", "description": "Optimizer iteration cap (default 200, 2d and 3d). The result reports converged / final_change / max_iters_reached, so a truncated run is visible."},
-            "design_space_node": {"type": "string", "description": "Body to optimize (default: the largest single solid). Pass 'whole_model' for the envelope spanning every body — needed when the load enters through a different part. A refusal lists the valid names in design_space_candidates."},
+            "max_iters": {"type": "integer", "description": "Iteration cap (200). Check converged, final_change and "
+                                                            "max_iters_reached."},
+            "design_space_node": {"type": "string", "description": "Default largest solid. Use whole_model for cross-part loads. "
+                                                                   "See design_space_candidates on refusal."},
         },
         "additionalProperties": True,
         "description": (
-            "Derive a topology-optimization problem (grid + supports + loads + design space) from "
-            "the project's CAE setup + geometry. dimension=2d (default) projects to a plane; 3d "
-            "keeps the full 3D layout. Read-only; returns problem + derivation (or needs_user_input)."
+            "Read-only CAE grid derivation: planar 2D or full 3D. May return needs_user_input."
         ),
     },
     "opt.writeback_to_shape_ir": {
@@ -531,30 +508,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["contour", "voxels", "surface", "smooth_mesh", "marching_cubes"],
                 "description": (
-                    "Geometry for the optimized body. 2D: 'contour' (default) = smooth "
-                    "marching-squares boundary, extruded; 'voxels' = blocky cells. 3D: "
-                    "'surface'/'smooth_mesh'/'marching_cubes' (default) = smooth marching-cubes "
-                    "mesh proxy (a smooth_mesh_proxy node); 'voxels' = blocky voxel union. 3D "
-                    "outputs are mesh / lossy / preview-only / not production CAD (no B-Rep)."
+                    "2D contour extrudes marching squares. 3D surface/smooth_mesh/marching_cubes gives "
+                    "smooth_mesh_proxy. Voxels use block cells. All 3D lossy mesh previews, no "
+                    "production B-Rep."
                 ),
             },
             "boundary": {
                 "type": "string",
                 "enum": ["spline", "polygon"],
                 "description": (
-                    "For method=contour, how boundary loops are interpreted: 'spline' "
-                    "(default) = closed periodic spline (CAD-friendly curve / clean NURBS "
-                    "edge in B-Rep, densified smooth polygon in mesh); 'polygon' = straight "
-                    "segments."
+                    "Contour loops: periodic spline (smooth polygon on mesh) or straight polygon."
                 ),
             },
             "representation": {
                 "type": "string",
                 "description": (
-                    "Compile target for the optimized body. Default brep_build123d -> "
-                    "analytic faces an engineer can pick / export to STEP / feed back into "
-                    "CAD/CAE; manifold_mesh -> watertight mesh (also the auto-fallback if "
-                    "the B-Rep build fails to execute)."
+                    "brep_build123d for selectable STEP faces. manifold_mesh for watertight mesh, also "
+                    "automatic fallback on execution failure."
                 ),
             },
             "cell_size": {
@@ -568,8 +538,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
         "description": (
-            "Author the topology-optimization result back into geometry/shape_ir.json as one "
-            "density_voxels node and recompile. Run opt.run_topology_optimization first."
+            "Recompile density_voxels after optimization."
         ),
     },
     "opt.topology_to_sizing": {
@@ -894,9 +863,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"project_id": {"type": "string"}},
         "additionalProperties": True,
         "description": (
-            "Map CAE results (computed_metrics + field_regions) back to topology "
-            "entities, object_registry objects, and source_ir_node. Writes "
-            "analysis/cae_result_map.json. Read-only analysis (no solver)."
+            "Map computed_metrics and field_regions without solving."
         ),
     },
     "aieng.find_projects_by_part": {
@@ -945,50 +912,43 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "description": (
-                "Compare the primary project's reference_member to delivered_member for added/removed volumes "
-                "and bounds in global mm without alignment. For the same project_id, explicitly select source "
-                "and generated in either order. Only across projects does delivered_member default to source. "
-                "Source does not establish a previous revision. One solid each unless "
-                "body_map supplied: use face_query.step_member on each selected member "
-                "for both sha256 values and pair every local body_id exactly once on each side. "
-                "Exclusive of all other inspection options."
+                "Exclusive. Compare reference_member to delivered_member volumes and bounds (global mm, "
+                "no alignment). Same project: specify distinct members. Across projects delivered "
+                "defaults to source. One solid each unless body_map: use both face_query.step_member "
+                "hashes and pair every local body_id once per side."
             ),
         },
         "compare_step_pair": {
             "type": "boolean", "enum": [True],
             "description": (
-                "Compare geometry/source.step to geometry/generated.step (one solid each): "
-                "SHA256, volumes and added/removed XYZ bounds in mm. Exclusive of face_query and displacement_peak_run."
+                "Compare source/generated STEP hashes, volumes and added/removed XYZ bounds (mm). One "
+                "solid each, exclusive."
             ),
         },
         "displacement_peak_run": {
             "type": "string",
             "description": (
-                "Exact directory ID under simulation/runs from summary members (e.g. run_001), "
-                "not a path. Returns peak evidence from that run's single static DISP field "
-                "in outputs/result.frd, including ties, plus static_forces evidence when available. Cannot combine with face_query."
+                "Exact simulation/runs ID only. Single static FRD DISP peak including ties and "
+                "available static_forces. Excludes face_query."
             ),
         },
         "face_query": {
             "type": "object",
             "description": (
-                "Omit for full inspection. Use {} to page through all stored faces or "
-                '{"surface_type":"cylinder"} for cylinders. Follow next_offset until null; '
-                "recheck geometry_id and revision_id for stored faces or member and sha256 for STEP. "
-                "Cylinders do not prove "
-                "hole intent or full depth. axis_point is not a trim endpoint; use bounding_box "
-                "for axis-aligned checks and watch for partial or interrupted cylinders."
+                "{} for all stored faces or filter surface_type. Follow next_offset to null, recheck "
+                "geometry_id/revision_id or STEP member/sha256. Cylinders cannot prove hole "
+                "intent/depth. Use bounding_box for axial checks, not axis_point. Watch "
+                "partial/interrupted cylinders."
             ),
             "additionalProperties": False,
             "properties": {
                 "step_member": {
                     "type": "string", "enum": ["source", "normalized", "generated"],
                     "description": (
-                        "Instead of stored faces, independently read geometry/source.step, geometry/normalized.step or "
-                        "geometry/generated.step (one root, one or more closed solids, global mm). "
-                        "Import topology uses normalized. On a byte mismatch warning, measure source and normalized "
-                        "separately; withhold project acceptance if measurements conflict pending clarification. "
-                        "Filter by body_id. IDs are inspection-only, not project selections. No fit check."
+                        "Measure packaged STEP (one root, closed solids, global mm). Import uses "
+                        "normalized. On byte mismatch measure source and normalized separately. "
+                        "Withhold acceptance pending clarification if conflicting. body_id for "
+                        "inspection only. No fit check."
                     ),
                 },
                 "surface_type": {
@@ -1084,11 +1044,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
         "description": (
-            "Engineering report export. Assembles existing project/package evidence "
-            "into self-contained HTML, writes it to the project's reports/ folder "
-            "(never into the .aieng package) and returns the path plus a summary, "
-            "without running CAD builds, meshers, solvers or post-processing tools. "
-            "Optional cad_review rechecks explicit CAD targets at the starting pose only."
+            "Export existing evidence without modifying package."
         ),
     },
     "aieng.value_demo_check": {
@@ -1105,9 +1061,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
         "description": (
-            "Read-only issue #368 value-demo evidence checker. Accepts project_id "
-            "or package_path and reports pass/warn/fail evidence checks without "
-            "running CAD, meshing, solver, post-processing, report generation, or writes."
+            "Existing evidence only. Reports pass/warn/fail."
         ),
     },
     "aieng.update_validation_status": {
@@ -1137,10 +1091,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "boolean",
                 "default": False,
                 "description": (
-                    "For a project with an active package, import a STEP/STP sourcePath (even a "
-                    "same-name file) as a new active revision without overwriting originals. "
-                    "Omit outPath, overwrite and custom converter options. Then check geometry "
-                    "in aieng.agent_context and revalidate conditions."
+                    "Activate new STEP/STP revision even for same filename. Preserve originals."
                 ),
             },
             "executeShapeIr": {
@@ -1188,61 +1139,39 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "pattern": "^(0|[1-9][0-9]*)$",
                 "description": (
-                    "Optional revision_id from cad.get_source for replace or append. "
-                    "Omit for a new model. On stale_revision, reread cad.get_source and review the edit."
+                    "For edits only, pass cad.get_source revision_id. Reread on stale_revision."
                 ),
             },
             "name": {
                 "type": "string",
                 "description": (
-                    "Optional human-recognizable project name (e.g. 'Optimus + Bumblebee'). "
-                    "Set this so the project is findable in list_projects instead of staying "
-                    "the default 'STEP workbench project'. If omitted, a placeholder-named "
-                    "project is auto-named from its part labels."
+                    "Name for list_projects. Placeholder may auto-name from part labels."
                 ),
             },
             "code": {
                 "type": "string",
                 "description": (
-                    "Full build123d Python script. Must bind the final model to a "
-                    "variable named `result`. Do NOT include export calls — the runner "
-                    "adds them. To name parts so you can reference them later, set "
-                    "`.label` on shapes and combine with Compound, e.g. "
-                    "`fl = Cylinder(3, 30); fl.label = 'motor_pod_FL'; "
-                    "result = Compound(children=[body, fl])` — labels appear as named "
-                    "parts in topology_map and feature_graph. "
-                    "For persistent concentric + flush mates, after labeling shapes use "
-                    "`washer = mate_concentric_flush(washer, plate, moving_radius=BORE_R, "
-                    "fixed_radius=HOLE_R, moving_normal=(0,0,-1), fixed_normal=(0,0,1))` "
-                    "then `result = Compound(children=[plate, washer])`. Returns a moved copy. "
-                    "Each radius must select one cylindrical face by default. Directional selection "
-                    "requires exactly two cylindrical faces of the requested radius on every rebuild. Use "
-                    "fixed_axis_side='+X' or moving_axis_side='-X' (+X/-X/+Y/-Y/+Z/-Z) to select "
-                    "the unique extreme axis along that world direction projected into the seat plane "
-                    "before mating. Ties and directions along the axis fail. The selected cylinder "
-                    "must share a seat edge; use the same seat radius to reference its rim. Each outward "
-                    "normal (defaults shown, world coordinates before mating) selects planes perpendicular "
-                    "to that axis. Optionally add moving_seat_radius=FLANGE_R and/or fixed_seat_radius=RIM_R "
-                    "to require a shared edge with that cylinder. Exactly one plane per part must remain. "
-                    "Use UPPER_SNAKE_CASE dimensions and hole positions "
-                    "for cad.edit_parameter to rebuild both constraints. No fit or collision check. "
-                    "Also set `.color = Color(r, g, b)` (RGB in 0..1) on each part — "
-                    "colors render in the multi-view thumbnail AND travel through to "
-                    "the GLB that the UI viewer shows, so a user looking at the model "
-                    "sees the colors you assigned. "
-                    "In mode=append, the previous model is available as `previous_result`."
+                    "Bind result, no exports. Use .label, .color=Color(r,g,b) (0..1, thumbnail and GLB) "
+                    "and Compound(children=[plate,washer]) for named parts. For persistent mates label "
+                    "first: "
+                    "washer=mate_concentric_flush(washer,plate,moving_radius=BORE_R,fixed_radius=HOLE_R,moving_normal=(0,0,-1),fixed_normal=(0,0,1)). "
+                    "Returns moved copy. Use UPPER_SNAKE_CASE dimensions/positions for "
+                    "cad.edit_parameter. Each radius selects one cylinder, or exactly two every rebuild "
+                    "with fixed_axis_side or moving_axis_side (±X/Y/Z, e.g. '+X'). Select unique "
+                    "extreme axis along world direction projected onto seat plane before mating. Ties "
+                    "and axial directions fail. Selected cylinder must share seat edge. World outward "
+                    "normals (defaults shown) select perpendicular planes before mating. "
+                    "moving_seat_radius/fixed_seat_radius require shared edge with unique cylinder of "
+                    "that radius (same for bore rim). Require one plane per part. No fit/collision "
+                    "test."
                 ),
             },
             "mode": {
                 "type": "string",
                 "enum": ["replace", "append"],
                 "description": (
-                    "replace (default): the script defines the whole model. "
-                    "append: requires cad.get_source has_base=true. The existing model "
-                    "(including an imported STEP) is available as `previous_result`. "
-                    "Assign the edited model to `result`, e.g. `result = previous_result - cutter` "
-                    "or `result = Compound(children=[previous_result, new_part])`. "
-                    "Do not replace an imported base first."
+                    "Replace defines whole model. Append requires cad.get_source has_base=true: "
+                    "result=previous_result-cutter. Never replace imported STEP base first."
                 ),
             },
             "write_files": {
@@ -1253,12 +1182,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["auto", "organic", "mechanical"],
                 "description": (
-                    "Gates the feature-graph heuristics (default auto). "
-                    "'mechanical' runs bolt-pattern + base-plate detection; "
-                    "'organic' skips them (use for characters/vehicles/products, "
-                    "where those heuristics mislabel limb cylinders as mounting holes). "
-                    "'auto' infers from part labels and whether the organic helpers "
-                    "(lofted_stack/capsule/…) are used."
+                    "Mechanical detects bolt patterns/base plates. Organic skips these to avoid false "
+                    "holes. Auto uses labels/helpers."
                 ),
             },
             "timeout": {
@@ -1270,24 +1195,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "thumbnail": {
                 "type": "boolean",
                 "description": (
-                    "Return a rendered PNG so you can visually verify the geometry "
-                    "(default true). The image is a 2x2 contact sheet with four "
-                    "labelled views: front, side, top, iso — each catches problems "
-                    "the others hide (alignment in front, depth in side, layout in "
-                    "top, overall form in iso). Per-part `.color` values applied to "
-                    "build123d shapes are honored. The MCP client receives this as an "
-                    "image content block. Set false to skip rendering."
+                    "PNG front/side/top/iso sheet with part colors. Inspect all four for alignment. "
+                    "False skips rendering."
                 ),
             },
             "response_detail": {
                 "type": "string",
                 "enum": ["full", "compact"],
                 "description": (
-                    "Response verbosity. full (default) returns the full geometry_report "
-                    "and thumbnail unless thumbnail=false. compact returns a one-line "
-                    "geometry_report summary, omits the feature graph and keeps the thumbnail "
-                    "(pass thumbnail=false to skip it); "
-                    "use compact for iterative MCP loops to reduce tokens."
+                    "Full report or compact one-line summary without graph. Both keep image unless "
+                    "thumbnail=false."
                 ),
             },
         },
@@ -1356,23 +1273,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 # defect — it would refuse a padded URL the tool then accepts.
                 "pattern": r"^\s*[Hh][Tt][Tt][Pp][Ss]?://",
                 "description": (
-                    "http:// or https:// URL of a reference image "
-                    "(jpg/png/webp). Fetched server-side, downscaled to fit "
-                    "800x800, and stored as geometry/reference.png in the "
-                    ".aieng package. Other schemes are refused, as is a host "
-                    "that resolves to a loopback/private/link-local address — "
-                    "use image_path for a file on this host. Pass exactly one "
-                    "of image_url / image_path."
+                    "Server fetches HTTP(S) jpg/png/webp. No loopback/private/link-local hosts. For "
+                    "local files use image_path. Exactly one source."
                 ),
             },
             "image_path": {
                 "type": "string",
                 "description": (
-                    "Local file path to a reference image, when it is on the "
-                    "workbench host (e.g. /tmp/optimus_ref.jpg). Pass exactly "
-                    "one of image_url / image_path — giving both is refused "
-                    "rather than resolved by precedence. Either source is "
-                    "capped at 25 MB and 80 megapixels."
+                    "Host file instead of URL. Both sources limited to 25 MB and 80 megapixels."
                 ),
             },
             "description": {
@@ -1391,10 +1299,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "query": {
                 "type": "string",
                 "description": (
-                    "Free-text image search, e.g. 'Boeing 747 side view' or "
-                    "'Eames lounge chair'. Searched against Wikimedia Commons; "
-                    "the best-ranked raster match is fetched and attached as "
-                    "the project's reference image."
+                    "Commons search terms, e.g. '747 side view'."
                 ),
             },
             "source": {
@@ -1419,21 +1324,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["auto", "engineering", "geometry"],
                 "description": (
-                    "auto (default): geometry sanity + engineering audit when the "
-                    "model has canonically-labelled engineering features (rib/"
-                    "base_plate/mounting_hole/...). engineering: force the "
-                    "manufacturing audit. geometry: only basic sanity checks "
-                    "(component counts, floating components)."
+                    "Auto audits canonical engineering labels. Force engineering for manufacturing "
+                    "checks or geometry for sanity only."
                 ),
             },
             "process": {
                 "type": "string",
                 "enum": ["cnc", "sheet_metal", "fdm", "sla"],
                 "description": (
-                    "Target manufacturing process rule pack. cnc (default) uses "
-                    "3mm wall / 2mm corner / standard drill checks. sheet_metal "
-                    "uses 2mm / 0.5mm / standard drills. fdm and sla relax wall "
-                    "and corner limits and skip standard-hole checking."
+                    "Process thresholds. Only CNC and sheet metal check standard drills."
                 ),
             },
             "min_wall_mm": {
@@ -1510,10 +1409,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
         "description": (
-            "Read-only 1D tolerance stack-up: given an ordered chain of dimensions "
-            "with tolerances, compute worst-case (arithmetic) and statistical RSS "
-            "min/max. Reports controlling contributors and honesty notes about "
-            "independence and the +/- 3-sigma assumption. No geometry mutation, no solver."
+            "Ordered dimension chain with worst-case and statistical bounds."
         ),
     },
 
@@ -1524,12 +1420,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "code": {
                 "type": "string",
                 "description": (
-                    "A build123d fragment to run in isolation. Assign the final shape to "
-                    "`result` to validate it; leave no result variable to inspect instead "
-                    "(e.g. import_step and print face information). No export calls. "
-                    "High-level helpers are available. Returns stdout up to 12,000 characters "
-                    "on success or failure, with stdout_truncated and stdout_chars (full "
-                    "length) when truncated; this is not a subprocess memory bound."
+                    "Isolated build123d, helpers available, no exports. Assign result for validation, "
+                    "omit for inspection only. stdout capped at 12000 chars even on failure "
+                    "(stdout_truncated, stdout_chars), no memory bound implied."
                 ),
             },
             "timeout": {
@@ -1541,24 +1434,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {
                 "type": "string",
                 "description": (
-                    "Optional. Supply for imported_step(sha256) in your fragment to load the "
-                    "original packaged STEP, not the current edited model. See cad.get_source for the digest."
+                    "For original imported_step(sha256) only. Get digest via cad.get_source."
                 ),
             },
         },
         "additionalProperties": False,
         "description": (
-            "Read-only: execute a build123d fragment in an isolated subprocess (no "
-            "package write, no project mutation) and return stdout. If execution leaves "
-            "no result variable, mode=inspect skips export and makes no validity claim. "
-            "Errors remain errors. With result, report whether it builds into a "
-            "usable solid — build success or the exact error, a non-empty-solid check, "
-            "solid/face counts, per-part + total volume/area, and the union bounding "
-            "box. Use it to verify a sub-structure (a sketch->solid, a boolean, one "
-            "sub-assembly) BEFORE committing it via cad.execute_build123d or "
-            "cad.replace_part, instead of one-shotting a whole complex model. "
-            "'valid' means it builds into a non-empty solid — NOT a manifold/watertight "
-            "or manufacturability guarantee."
+            "Inspect build123d stdout or test nonempty solid without project writes."
         ),
     },
 
@@ -1690,7 +1572,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "expected_acceptance_id": {
                 "type": "string",
-                "description": "Prior acceptance_id (64 lowercase SHA-256 hex digits). Must match exactly; use the same ordered targets.",
+                "description": "Match prior acceptance_id exactly (64 lowercase hex, same target "
+                               "order).",
             },
             "targets": {
                 "type": "array",
@@ -1708,14 +1591,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                 "no_interference", "coaxial_within", "faces_flush_within", "clearance_within",
                                 "radial_fit_within",
                             ],
-                            "description": "The last five require part_a and part_b for exact checks. radial_fit_within accepts either order and requires fit_point_mm and min_clearance_mm.",
+                            "description": "Last five require both parts. Radial: either order, "
+                                           "fit_point_mm and min_clearance_mm required.",
                         },
                         "id": {
                             "type": "string",
-                            "description": "Label only, not evidence. For report_generate cad_review or "
-                                           "cad_save_acceptance, omit or choose a unique, stable, nonblank ID "
-                                           "before validation (e.g. shaft_fit; max 128 characters, letters, "
-                                           "numbers, spaces or _ . ( ) + - only).",
+                            "description": "Label only. For report/save omit or preselect unique stable "
+                                           "nonblank ID ≤128 chars (letters, digits, spaces, _.()+-).",
                         },
                         "start_mm": _RIM_CENTER,
                         "end_mm": _RIM_CENTER,
@@ -1726,41 +1608,41 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "face_a": {
                             "type": "string",
                             "description": (
-                                "faces_flush_within: omit both selectors for the best facing pair. "
-                                "Use max_z or min_x for the outermost plane, :N for zero-based inward "
-                                "height rank (max_z:1), or @ for location (max_z@-30,0). "
-                                "Coordinates are world mm in XYZ order excluding the normal axis."
+                                "Flush: omit both for best pair. Extreme max_z, inward rank max_z:1 "
+                                "(zero-based) or max_z@-30,0 (world mm, XYZ omit normal)."
                             ),
                         },
                         "face_b": {
                             "type": "string",
                             "description": (
-                                "As face_a. Use @ on both or neither. Pair max_z@-30,0 with min_z@-30,0 "
-                                "(same point and axis, opposite outward normals: max positive, min negative). "
-                                "Projection must be strictly inside exactly one trimmed planar face per side "
-                                "or the result is unknown, without fallback."
+                                "As face_a. Pair @ on same point/axis with opposite normals "
+                                "(+max/-min). Must project strictly inside one trimmed plane each or "
+                                "unknown."
                             ),
                         },
                         "min_plane_distance_mm": {
                             "type": "number", "minimum": 0,
                             "description": (
-                                "faces_flush_within: inclusive minimum signed gap between opposing planar "
-                                "faces with overlapping projections. Requires face_a, face_b and explicit "
-                                "tolerance_mm as inclusive maximum. Both bounds must be finite and nonnegative. "
-                                "Check no_interference separately."
+                                "Flush signed gap for opposing overlapping planes. Require both "
+                                "selectors and tolerance_mm max. Bounds finite ≥0 inclusive. Also check "
+                                "no_interference."
                             ),
                         },
                         **_FIT_POINT_PROPERTIES,
                         "min_clearance_mm": {
                             "type": "number",
-                            "description": "clearance_within: minimum whole-solid distance (zero for touching parts). radial_fit_within: required finite nonnegative lower bound on local signed clearance (bore radius minus pin radius minus axis offset).",
+                            "description": "Whole-solid distance (touch=0) or required finite radial "
+                                           "minimum ≥0 (bore−pin−offset).",
                         },
-                        "max_clearance_mm": {"type": "number", "description": "clearance_within: upper bound on whole-solid distance. radial_fit_within: optional upper bound on the widest gap (bore radius minus pin radius plus axis offset), at least min_clearance_mm."},
-                        "part": {"type": "string", "description": "through_bore: optional exact, case-sensitive current leaf solid ID (omit only for a single solid). For named_part_present / part_size / part_center: named part."},
-                        "feature_type": {"type": "string", "description": "Feature type for feature_present (e.g. mounting_hole_pattern, fillet)."},
+                        "max_clearance_mm": {"type": "number", "description": "Whole-solid max distance or widest radial gap cap ≥minimum "
+                                                                              "(bore−pin+offset)."},
+                        "part": {"type": "string", "description": "Bore: exact case-sensitive leaf solid ID unless single "
+                                                                  "solid. Name for presence/size/center."},
+                        "feature_type": {"type": "string", "description": "Feature type, e.g. fillet."},
                         "size_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,z] expected size."},
                         "center_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,z] expected center."},
-                        "tolerance_mm": {"type": "number", "description": "Size/position tolerance (default 1mm). radial_fit_within: optional finite nonnegative maximum axis offset; no default limit."},
+                        "tolerance_mm": {"type": "number", "description": "Size/position default 1 mm. Radial: optional finite axis "
+                                                                          "offset cap ≥0."},
                         "count": {"type": "integer"},
                         "min": {"type": "integer"},
                         "max": {"type": "integer"},
@@ -1774,19 +1656,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     },
                     "additionalProperties": True,
                 },
-                "description": "Geometry targets to verify (the modeling brief's promises).",
+                "description": "Brief geometry checks.",
             },
         },
         "additionalProperties": False,
         "description": (
-            "Read-only deterministic geometry target validator (#291): check the exact "
-            "geometric promises of a build against its topology + feature graph — named parts "
-            "present, feature present, part count, overall/part bbox size + center within "
-            "tolerance, no floating parts, no deep bbox overlap. Each target returns pass / "
-            "fail / unknown (unknown = data absent, never guessed) with measured vs expected. "
-            "radial_fit_within checks one unambiguous local full parallel pin/bore cylinder "
-            "pair, not assembly interference or whole-solid clearance. "
-            "Not a GD&T solver; mutates nothing."
+            "Geometry checks only. Unknown means missing or ambiguous evidence. Local radial fit needs "
+            "a unique full parallel pin/bore pair and cannot rule out interference."
         ),
     },
 
@@ -1804,9 +1680,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
                 "additionalProperties": False,
                 "description": (
-                    "With permission, read another local project via cad.get_brief and review which checks "
-                    "apply. Reuse copies all targets in order into a variant with no brief and matching "
-                    "units and coordinate convention. Specify new requirements separately and revalidate."
+                    "Copies every source check in order into a variant without a brief. Match units and "
+                    "coordinates."
                 ),
             },
             "request": {"type": "string", "description": "The user's modeling request (recorded verbatim)."},
@@ -1844,14 +1719,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
         "description": (
-            "Author the pre-code CAD brief + validation-target list (#290): declare units, "
-            "model type, parts, and key dimensions BEFORE cad.execute_build123d. Stored as a "
-            "project sidecar; auto-derives validation_targets from what you declare — "
-            "named_part_present and part_count always, part_size/overall_size from the "
-            "sizes you give, and no_floating_parts for any multi-body model that is not "
-            "organic — that cad.validate_targets then checks "
-            "the built model against — closing the plan→build→verify loop. A brief is a plan, "
-            "not a guarantee."
+            "Derives part presence/count, supplied sizes and no_floating_parts for nonorganic "
+            "multi-body models."
         ),
     },
     "cad.get_brief": _project_id_schema(),
@@ -1871,12 +1740,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
         "description": (
-            "Read-only diagnostic snapshot + repair verdict (#293): composes design_review "
-            "(critique + symmetry + modeling fidelity + fix targets), structural geometry "
-            "checks (no floating / no deep overlap), and the CAD brief's validation_targets "
-            "into ONE snapshot with risk triggers, a ready / needs_repair verdict, and a "
-            "prioritized repair_actions list. Repair-loop contract: for a high-risk build, fix "
-            "every blocking issue and re-diagnose until 'ready' before presenting. Mutates nothing."
+            "Read-only repair priorities from design review, geometry and brief."
         ),
     },
 
@@ -1940,16 +1804,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Explicit hole feature IDs to populate. Required unless auto_select_holes is true. "
-                    "Each ID must match a feature in graph/feature_graph.json that carries hole_metadata."
+                    "Graph IDs with hole_metadata required unless auto_select_holes."
                 ),
             },
             "auto_select_holes": {
                 "type": "boolean",
                 "default": False,
                 "description": (
-                    "When true, select every feature in the feature graph that carries hole_metadata. "
-                    "Equivalent to passing all such feature IDs in hole_feature_ids."
+                    "Select all features with hole_metadata."
                 ),
             },
             "material": {
@@ -2033,7 +1895,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "proposal_id": {
                 "type": "string",
-                "description": "Optional proposal_id from cad.propose_edit_parameter. If supplied, it must resolve to a persisted proposal whose target, new value, and old/current value still match the live model.",
+                "description": "Saved proposal must match live target, current value and requested "
+                               "change.",
             },
             "confirmScopeRisk": {
                 "type": "boolean",
@@ -2046,12 +1909,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "timeout": {"type": "integer", "minimum": 1, "maximum": 600},
             "thumbnail": {
                 "type": "boolean",
-                "description": "Return a rendered PNG thumbnail. Defaults to true in full responses and false in compact responses.",
+                "description": "PNG default on for full, off for compact.",
             },
             "response_detail": {
                 "type": "string",
                 "enum": ["full", "compact"],
-                "description": "full (default) returns the full geometry_report and feature graph; compact returns a one-line geometry summary without the feature graph. The thumbnail is included either way unless thumbnail=false.",
+                "description": "Full: report + graph. Compact: one-line summary. Thumbnail controlled "
+                               "separately.",
             },
         },
         "additionalProperties": True,
@@ -2094,12 +1958,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "timeout": {"type": "integer", "minimum": 1, "maximum": 600},
             "thumbnail": {
                 "type": "boolean",
-                "description": "Return a rendered PNG thumbnail. Defaults to true in full responses and false in compact responses.",
+                "description": "PNG default on for full, off for compact.",
             },
             "response_detail": {
                 "type": "string",
                 "enum": ["full", "compact"],
-                "description": "full (default) returns the full geometry_report and feature graph; compact returns a one-line geometry summary without the feature graph. The thumbnail is included either way unless thumbnail=false.",
+                "description": "Full: report + graph. Compact: one-line summary. Thumbnail controlled "
+                               "separately.",
             },
         },
         "additionalProperties": True,
@@ -2141,21 +2006,19 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "code": {
                 "type": "string",
                 "description": (
-                    "Replacement build123d code. Must reassign `result` to the new "
-                    "part and set its .label (normally back to the same name). "
-                    "Omit export calls. The high-level helpers (lofted_stack, capsule, "
-                    "etc.) are available."
+                    "Assign new result and .label (normally same). Helpers available, omit exports."
                 ),
             },
             "timeout": {"type": "integer", "minimum": 1, "maximum": 600},
             "thumbnail": {
                 "type": "boolean",
-                "description": "Return a rendered PNG thumbnail. Defaults to true in full responses and false in compact responses.",
+                "description": "PNG default on for full, off for compact.",
             },
             "response_detail": {
                 "type": "string",
                 "enum": ["full", "compact"],
-                "description": "full (default) returns the full geometry_report and feature graph; compact returns a one-line geometry summary without the feature graph. The thumbnail is included either way unless thumbnail=false.",
+                "description": "Full: report + graph. Compact: one-line summary. Thumbnail controlled "
+                               "separately.",
             },
         },
         "additionalProperties": True,
@@ -2166,16 +2029,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Apply incremental patches to the project's CAE setup artifacts "
-            "(solver settings, materials, boundary conditions, loads, and the face-to-NSET mapping). "
-            "Each patch specifies an action_type and a target path within the package. "
-            "For a linear-static solve: create simulation/solver_settings.json "
-            "({solver: CalculiX, analysis_type: linear_static}), set materials in "
-            "simulation/cae_imports/parsed_materials.json, and write boundary conditions/loads "
-            "to simulation/setup.yaml (preferred) or simulation/cae_imports/parsed_boundary_conditions.json "
-            "and simulation/cae_imports/parsed_loads.json. Load/BC targets must be NSET names such as "
-            "'FIXED_BASE' or 'LOAD_TOP', not @face: pointers. Bind those NSETs to actual faces by "
-            "writing simulation/cae_mapping.json, then call cae.generate_solver_input."
+            "Under simulation/ write solver_settings.json (CalculiX, linear_static), "
+            "cae_imports/parsed_materials.json and setup.yaml for BCs/loads or "
+            "cae_imports/parsed_boundary_conditions.json and parsed_loads.json. Bind NSETs via "
+            "cae_mapping.json before cae.generate_solver_input."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2185,32 +2042,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "items": {
                     "type": "object",
                     "description": (
-                        "A single patch operation. Required fields: "
-                        "action_type (create_file|replace_json|merge_object|append_array_item|delete_file), "
-                        "path (allowed target file path in the package, e.g. "
-                        "'simulation/cae_imports/parsed_materials.json'), and value "
-                        "(payload, content, or value are accepted aliases: payload/content for "
-                        "create_file; value/content/payload for JSON operations; delete_file takes none "
-                        "and removes the member, e.g. a stale simulation/setup.yaml, which outranks "
-                        "simulation/cae_imports/ at deck generation). "
-                        "Example material patch: "
-                        '{"action_type": "merge_object", '
-                        '"path": "simulation/cae_imports/parsed_materials.json", '
-                        '"content": {"materials": [{"name": "aluminum_6061", '
-                        '"density_kg_m3": 2700, "youngs_modulus_pa": 69e9, '
-                        '"poisson_ratio": 0.33, "yield_strength_pa": 276e6}]}}. '
-                        "Example boundary-condition patch (target is an NSET name): "
-                        '{"action_type": "create_file", '
-                        '"path": "simulation/cae_imports/parsed_boundary_conditions.json", '
-                        '"content": {"boundary_conditions": [{"id": "bc_001", "type": "fixed", '
-                        '"target": "FIXED_BASE", "dof_start": 1, "dof_end": 3, "value": 0}]}}. '
-                        "Example face-to-NSET mapping patch: "
-                        '{"action_type": "create_file", '
-                        '"path": "simulation/cae_mapping.json", '
-                        '"content": {"schema_version": "0.1", "mappings": [{"cae_entity": "FIXED_BASE", '
-                        '"maps_to": {"role": "fixed_support", "target_pointers": ["@face:face_003"]}, '
-                        '"face_ids": ["face_003"]}]}}. '
-                        "Use NSET names for load/BC targets; @face: pointers belong only inside cae_mapping.json."
+                        "Require action_type and allowed package path. create_file takes "
+                        "payload/content. replace_json, merge_object and append_array_item take "
+                        "value/content/payload. delete_file removes member without value "
+                        "(simulation/setup.yaml overrides cae_imports). Example content for "
+                        "simulation/cae_imports/parsed_materials.json: "
+                        "{materials:[{name:'Al',density_kg_m3:2700,youngs_modulus_pa:69e9,poisson_ratio:0.33,yield_strength_pa:276e6}]}. "
+                        "Target NSET names for loads/BCs. Use @face: only in "
+                        "simulation/cae_mapping.json mappings: "
+                        "{cae_entity:'BASE',maps_to:{role:'fixed_support',target_pointers:['@face:face_003']},face_ids:['face_003']}."
                     ),
                 },
                 "description": (
@@ -2221,9 +2061,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "patch": {
                 "type": "object",
                 "description": (
-                    "Legacy compatibility input. Either one CAE setup patch object, or "
-                    "a map of operation-name keys to patch objects. Prefer 'patches'. "
-                    "Either 'patches' or 'patch' must be provided."
+                    "Legacy single patch or operation map. Supply patches (preferred) or patch."
                 ),
             },
         },
@@ -2233,10 +2071,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Inspect a .aieng package and return a reviewable solver-run preflight plan. "
-            "Checks mesh, solver settings, load case, input deck, and CalculiX availability. "
-            "No solver is executed. The response includes recommended_next_calls so an "
-            "external agent knows exactly which cae.* tool to call next."
+            "Check CalculiX availability and package prerequisites without execution."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2253,8 +2088,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Generate a runnable CalculiX linear-static solver input deck from existing "
-            ".aieng setup artifacts. Typical input: {project_id, run_id: 'run_001', overwrite: false}."
+            "Assemble static deck. Protect prior runs with overwrite=false."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2271,9 +2105,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "input_deck_path"],
         "description": (
-            "[APPROVAL REQUIRED] Execute an external CalculiX solver run on an existing input deck. "
-            "Typical input: {project_id, run_id: 'run_001', load_case_id: 'load_case_001', "
-            "input_deck_path: 'simulation/runs/run_001/solver_input.inp', overwrite: false, timeout_seconds: 120}."
+            "[APPROVAL REQUIRED] Run existing CalculiX deck. Use overwrite=false for fresh runs."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2293,13 +2125,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "name", "material", "fix"],
         "description": (
-            "Record a load case as a requirement, in engineering language, before meshing or "
-            "solving. Phrases are resolved against the current geometry at authoring time and "
-            "nothing is stored if they cannot be pinned to faces. Acceptance criteria go into "
-            "the package's task/design_targets.yaml for the normal pass/fail comparison. "
-            "Example: {project_id, name: \"motor_thrust\", material: \"Al6061-T6\", "
-            "fix: \"底面\", load: {at: \"rib_main top\", force_n: 500, direction: \"-Z\"}, "
-            "acceptance: {min_safety_factor: 2}}."
+            "Save resolved requirement before solve. Example acceptance: {min_safety_factor:2}."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2327,10 +2153,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "acceptance": {
                 "type": "object",
                 "description": (
-                    "What the part must survive. Supported: min_safety_factor, max_stress_mpa, "
-                    "max_displacement_mm, max_mass_kg, loaded_face_nodal_displacement. "
-                    "Nonempty acceptance replaces this case's packaged targets. "
-                    "The nodal criterion has no automatic verdict."
+                    "Nonempty criteria replace case targets. No automatic nodal verdict."
                 ),
                 "properties": {
                     "min_safety_factor": {"type": "number"},
@@ -2340,10 +2163,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "loaded_face_nodal_displacement": {
                         "type": "object",
                         "description": (
-                            "Requires a face load. Limit the maximum absolute global displacement "
-                            "component at nodes on each loaded face separately, in mm. Requirement "
-                            "only; neither global magnitude nor a continuous whole-face bound. "
-                            "Older package validators reject this optional target."
+                            "Requires face load. Per-face absolute global nodal component cap (mm), no "
+                            "continuous bound or vector magnitude. Older validators reject."
                         ),
                         "required": ["component", "max_abs_mm"],
                         "properties": {
@@ -2358,7 +2179,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
-                    "Default \"static\". Constrained on purpose: it was free text, so \"fatigue\" was accepted, silently aliased to static, emitted as a *STATIC step and returned stamped executed_solver_result while the package still said \"fatigue\". Deck generation now refuses an unrecognized value; this enum refuses it one step earlier, at the interface."
+                    "Default static. Unsupported analyses are refused."
                 ),
             },
             "mesh_size_mm": {"type": "number", "exclusiveMinimum": 0},
@@ -2369,8 +2190,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Materialise a recorded load case into the CAE setup. Pass `name`, or omit it when "
-            "only one case exists; several cases with no name is refused rather than guessed."
+            "Bind named case or sole case to setup."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2382,37 +2202,24 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "material", "fix"],
         "description": (
-            "Author a static or modal CAE setup in one engineering-language call. Replaces "
-            "hand-writing four JSON patches: it resolves the material from the library, "
-            "resolves 'where it is held' and 'where the load acts' from ordinary engineering "
-            "words to real topology faces, writes every setup artifact in the shape the deck "
-            "generator reads, and echoes back what it bound. Ambiguous wording and a zero "
-            "force are refused, never guessed. Example: "
-            "{project_id, material: \"Al6061-T6\", fix: \"bottom\", "
-            "load: {at: \"rib_main top\", force_n: 500, direction: \"-Z\"}}."
+            "Resolve support/load phrases to topology and save setup, e.g. fix:'bottom', "
+            "load:{at:'rib_main top',force_n:500,direction:'-Z'}."
         ),
         "properties": {
             "project_id": {"type": "string"},
             "material": {
                 "description": (
-                    "Library material name (e.g. \"Al6061-T6\" — see aieng.list_materials), or "
-                    "an explicit property object {name, youngs_modulus_pa (or youngs_modulus_mpa), "
-                    "poisson_ratio, density_kg_m3, yield_strength_pa (or yield_strength_mpa)}. "
-                    "The canonical {elastic: {youngs_modulus (MPa), poisson_ratio}} form is also read. "
-                    "A dict with no recognised modulus is refused (material_incomplete)."
+                    "Library name (Al6061-T6) or "
+                    "{name,youngs_modulus_pa,poisson_ratio,density_kg_m3,yield_strength_pa}. Also "
+                    "accepts _mpa variants and elastic:{youngs_modulus (MPa),poisson_ratio}. Modulus "
+                    "required."
                 ),
                 "type": ["string", "object"],
             },
             "fix": {
                 "description": (
-                    "Where the part is held. Engineering words: \"bottom\", \"top\", \"left\", "
-                    "\"+X\", \"largest flat face\", \"bolt holes\" (Chinese aliases work too: "
-                    "\"底面\", \"螺栓孔\"), optionally scoped to a part name (\"base_plate bottom\"), "
-                    "\"outermost top\" / \"largest top\" when the outermost and the largest "
-                    "top-facing faces differ, or an explicit \"@face:face_005\" pointer. A list "
-                    "binds several faces. Words alone mean fully fixed; for another support, or several "
-                    "different ones, pass {at, type} or a list of them, e.g. "
-                    "[{at: \"left\", type: \"symmetry\"}, {at: \"bolt holes\", type: \"fixed\"}]."
+                    "Fully fixed face(s): bottom, +X, bolt holes, 底面, 螺栓孔, base_plate bottom, outermost "
+                    "or largest top, @face:face_005. Or {at:'left',type:'symmetry'}. Lists accepted."
                 ),
                 "type": ["string", "array", "object"],
                 "properties": _SUPPORT_PROPERTIES,
@@ -2422,13 +2229,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 # One force, or a list acting together in this one load case.
                 "type": ["object", "array"],
                 "description": (
-                    "Where the load acts and how big it is: {at, force_n, direction}, or a LIST of "
-                    "them acting together (e.g. axial + lateral on a column). Forces on the same "
-                    "faces are summed into their resultant. Other loads use other keys: torque "
-                    "{at, torque_n_m, direction}, pressure {at, pressure_mpa}, a force acting away from the "
-                    "part {at, force_n, direction, point_mm}, a pin load {type: \"bearing\", at, force_n, "
-                    "direction}, self-weight {type: \"gravity\"}. Another load case is another setup "
-                    "and run. Omit for an unloaded analysis type."
+                    "Single or simultaneous list, same-face forces sum. Use at with force_n/direction "
+                    "(optional remote point_mm or type bearing), torque_n_m/direction or pressure_mpa, "
+                    "or {type:'gravity'}. Separate cases need separate runs. Omit if unloaded."
                 ),
                 "properties": _LOAD_PROPERTIES,
                 "items": {"type": "object", "properties": _LOAD_PROPERTIES},
@@ -2438,8 +2241,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
-                    "Default \"static\". For modal or frequency, supply material density and "
-                    "supports (fix), omit load and optionally set num_modes. Use cae.apply_setup_patch for thermal."
+                    "Static default. Modal/frequency needs density and fix without load. Thermal via "
+                    "cae.apply_setup_patch."
                 ),
             },
             "num_modes": {
@@ -2458,29 +2261,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Mesh the project's STEP geometry in-process with Gmsh and persist the FE mesh "
-            "(simulation/mesh/mesh.inp + simulation/mesh/mesh_metadata.json) into the .aieng package. "
-            "Produces only the mesh — does not bind loads/BCs, assemble a solver deck, or run a solver. "
-            "Emits QUADRATIC tetrahedra (C3D10) by default: linear tets shear-lock in bending and "
-            "under-predict stress (measured 48% of the analytical root stress on the reference "
-            "cantilever). The response and metadata carry an `accuracy` block (band "
-            "reliable/marginal/unreliable + elements across the thinnest extent) — read it before "
-            "quoting a stress. Typical input: {project_id, mesh_size_mm: 2.5}."
+            "Gmsh STEP mesh only. Default quadratic C3D10. Linear tets shear-lock in bending and "
+            "underestimate stress. Check accuracy band and elements across thinnest extent before "
+            "citing stress."
         ),
         "properties": {
             "project_id": {"type": "string"},
             "mesh_size_mm": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Target element size (mm). Defaults to the package's configured size, else a size scaled to the part: about 60,000 elements, never below 2.5 mm. The response's size_basis says which.",
+                "description": "Target mm. Defaults to configured size or ~60000 elements with 2.5 mm "
+                               "floor. See size_basis.",
             },
             "element_order": {
                 "type": "integer",
                 "enum": [1, 2],
                 "description": (
-                    "FE element order: 2 = quadratic C3D10 (default, accurate in bending), "
-                    "1 = linear C3D4 (cheaper/coarser; the accuracy block will then report "
-                    "the result as untrustworthy for bending)."
+                    "2 quadratic C3D10 or cheaper 1 linear C3D4 (unreliable in bending)."
                 ),
             },
         },
@@ -2489,10 +2286,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "cae.mesh_diagnostics": {
         "type": "object",
         "description": (
-            "Read-only tetrahedral quality and CAE set coverage for the current project mesh. "
-            "With run_id, inspect only that archived solver_input.inp for element quality "
-            "(including sampled C3D10 Jacobians), not current set coverage or run validation. "
-            "No fallback, solver execution, writes or claim advancement."
+            "Current tet quality/set coverage or archived deck quality only (sampled C3D10 Jacobians). "
+            "No fallback or validation."
         ),
         "properties": {
             "run_id": {
@@ -2516,8 +2311,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Write a mesh handoff contract (simulation/mesh_handoff_contract.json) into a .aieng package. "
-            "Typical input: {project_id, handoff_id: 'mesh_handoff_001', overwrite: false}."
+            "External Gmsh handoff only."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2530,9 +2324,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id", "result_file"],
         "description": (
-            "Import an external solver result file as evidence into a .aieng package. "
-            "Scans the file for known numeric observations and appends them to results/evidence_index.json. "
-            "Does not auto-advance claim status."
+            "Import external observations without claim changes."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2550,12 +2342,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Parse a CalculiX FRD result file and write computed_metrics.json into a .aieng package. "
-            "frd_path is OPTIONAL: omit it and the package's own newest solver output "
-            "(simulation/runs/*/outputs/*.frd, narrowed by run_id when given) is used and "
-            "reported back as frd_source=package. Pass frd_path only for an externally "
-            "produced .frd. "
-            "Pass package_path/project_id and frd_path."
+            "Defaults to newest package FRD filtered by run_id. Set frd_path only for external FRD."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2563,10 +2350,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "run_id": {
                 "type": "string",
                 "description": (
-                    "Read THIS run's result (e.g. 'run_002'). Without it the "
-                    "package's newest .frd is used, which after a re-solve is a "
-                    "different run than you may mean. A named run that has no "
-                    "result is refused rather than answered with another run's."
+                    "Pin run or fail. Omission selects newest package FRD, possibly a re-solve."
                 ),
             },
             "load_case_id": {"type": "string", "description": "Load case id, default load_case_001."},
@@ -2579,9 +2363,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "aieng.write_evidence_scaffold": {
         "type": "object",
         "description": (
-            "Write a results/evidence_index.json scaffold into a .aieng package. "
-            "Required before importing external solver or mesh evidence; creates and "
-            "advances no claim map."
+            "Prepare external evidence index without claims."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2594,13 +2376,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Read-only load_envelope review or, by default, before/after comparison of two solver runs. "
-            "Each side's numbers are re-derived from THAT run's own "
-            "simulation/runs/<run_id>/outputs/*.frd, not from the shared "
-            "results/computed_metrics.json (which holds only the latest extraction), "
-            "and each is reported with the geometry revision its deck was built for. "
-            "Defaults to the oldest and newest runs that have a result. Runs nothing "
-            "and writes nothing."
+            "Compare archived runs by deck geometry revision (default oldest/newest with results) or "
+            "review envelope."
         ),
         "properties": {
             "project_id": {"type": "string"},
@@ -2622,9 +2399,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "load_envelope": {
                 "type": "object",
                 "description": (
-                    "Use with project_id only, no path or comparison options. Check absolute displacement over static loaded "
-                    "FE faces. Defaults to all archived runs unless redistribute_force_n is set. "
-                    "Report scope, exclusions and limitations."
+                    "Exclusive project_id, no path. Static loaded faces, all archived runs unless "
+                    "redistributing."
                 ),
                 "required": ["component", "limit_mm"],
                 "properties": {
@@ -2638,9 +2414,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "type": "array", "minItems": 3, "maxItems": 3,
                         "items": {"type": "number"},
                         "description": (
-                            "By default predict all nonnegative shares between two loaded faces for a signed total "
-                            "[Fx, Fy, Fz] in N, exactly one nonzero global component (e.g. [0, 0, -90]). "
-                            "Requires two distinct run_ids with independent splits on the same mesh. No new solves."
+                            "Predict all nonnegative shares of global XYZ N (one nonzero axis) from two "
+                            "independent same-mesh run IDs."
                         ),
                     },
                     "min_share_fraction": {
@@ -2675,11 +2450,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "frd_path": {
                 "type": "string",
                 "description": (
-                    "Optional FRD source: an absolute filesystem path or a "
-                    "package-relative member path (e.g. "
-                    "'simulation/runs/run_001/outputs/result.frd'). When "
-                    "omitted, the newest simulation/runs/*.frd inside the "
-                    "package is used."
+                    "Absolute or package-relative FRD. Defaults to newest package result."
                 ),
             },
             "max_clusters": {"type": "integer", "minimum": 1, "maximum": 64},
@@ -2699,7 +2470,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "after a CAD edit, or to set up a first analysis."
         ),
         "properties": {
-            "project_id": {"type": "string", "description": "Workbench project ID (UUID-style)."},
+            "project_id": {"type": "string", "description": "Project UUID-style ID."},
             "task_description": {
                 "type": "string",
                 "description": (
@@ -2745,9 +2516,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["step_path"],
         "description": (
-            "[APPROVAL REQUIRED] Analyse an existing STEP part in one call: import, static setup "
-            "from engineering words, mesh, CalculiX solve, results. Supply material, fix and either load "
-            "or load_cases. For planar contact supply contact and mesh_size_mm instead."
+            "[APPROVAL REQUIRED] Supply material, fix and load or load_cases. For contact supply "
+            "contact and mesh_size_mm instead."
         ),
         "properties": {
             "step_path": {"type": "string", "description": "Absolute path of the .step/.stp file to analyse."},
@@ -2829,24 +2599,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "[APPROVAL REQUIRED] Run the full CAE simulation pipeline in one call: "
-            "optional AI preprocessing, mesh generation, solver deck assembly, CalculiX "
-            "execution, result extraction, and summary refresh. Pass task_description to "
-            "auto-derive the setup; omit it when simulation/setup.yaml already exists."
+            "[APPROVAL REQUIRED] Mesh through results. Omit task_description for existing "
+            "simulation/setup.yaml."
         ),
         "properties": {
-            "project_id": {"type": "string", "description": "Workbench project ID (UUID-style)."},
+            "project_id": {"type": "string", "description": "Project UUID-style ID."},
             "task_description": {
                 "type": "string",
                 "description": (
-                    "Natural-language load case and support description. When provided, "
-                    "ai_preprocessing.run_ai_preprocessing is invoked first to write "
-                    "simulation/setup.yaml and simulation/cae_mapping.json."
+                    "AI load/support instructions. Writes setup.yaml and cae_mapping.json first."
                 ),
             },
             "material_hint": {"type": "string", "description": "Optional material hint for AI preprocessing."},
             "mesh_hint": {"type": "string", "enum": ["coarse", "medium", "fine"], "description": "Optional mesh hint for AI preprocessing."},
-            "mesh_size_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Target element size (mm). Triggers mesh generation."},
+            "mesh_size_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Target mm. Even the same size forces remeshing. Omit to reuse a current mesh."},
             "run_id": {"type": "string", "description": "Solver run id; default: the next free run_NNN, so an earlier run is never reused."},
             "load_case_id": {"type": "string", "description": "Load case id, default load_case_001."},
             "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Solver timeout in seconds (default 180)."},
@@ -2938,7 +2704,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "List available standard part categories and types (fasteners, bearings, shafts, profiles, holes).",
+        "description": "Browse standard part categories and types.",
     },
     "get_standard_part_specs": {
         "type": "object",
@@ -3010,7 +2776,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Assign a material to a named part in the current project. Updates graph/feature_graph.json.",
+        "description": "Update named part material in feature graph.",
     },
     "generate_bom": {
         "type": "object",
@@ -3020,7 +2786,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "format": {
                 "type": "string",
                 "enum": ["json", "markdown", "csv", "xlsx"],
-                "description": "Output format. Structured `items` are always returned; markdown adds a table string, csv adds an ERP-style line-item CSV (result.csv), json adds a serialized ERP line-item document (result.json), and xlsx adds a base64-encoded minimal workbook (result.xlsx_base64).",
+                "description": "Always items, plus table, ERP csv/json or base64 workbook "
+                               "(xlsx_base64).",
             },
         },
         "additionalProperties": False,
@@ -3047,8 +2814,8 @@ _static_fields = {
         "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": True, "items": _face_id,
     },
     "load_cases_n": {
-        "description": "Separate cases. Each maps topology face IDs to simultaneous nonzero total "
-                       "[Fx,Fy,Fz] N in global axes, uniformly distributed over each face.",
+        "description": "Per case map face IDs to simultaneous nonzero global total XYZ N, uniform per "
+                       "face.",
         "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": True,
         "items": {
             "type": "object", "minProperties": 1, "maxProperties": 64, "propertyNames": _face_id,
@@ -3102,10 +2869,10 @@ TOOL_SCHEMAS["cad.save_acceptance"] = {
         "project_id": _validation["project_id"],
         "motion_criteria": {
             "type": "object", "additionalProperties": False,
-            "description": "Unverified requirement: one continuous rigid rotation from stored pose (0) "
-                           "to signed travel_deg, right-hand rule about the given global axis. Use finite "
-                           "numbers. Partition all exact current leaf solid IDs into disjoint moving and "
-                           "fixed sets. No positive-volume interference between any bodies at any point.",
+            "description": "Unverified continuous right-hand rotation from 0 to finite signed "
+                           "travel_deg about global axis. Use finite numbers. Partition all current "
+                           "leaf solid IDs into moving/fixed. No positive-volume interference "
+                           "throughout.",
             "required": list(_motion_fields), "properties": _motion_fields,
         },
         "static_criteria": {

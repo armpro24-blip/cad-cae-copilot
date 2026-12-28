@@ -175,13 +175,10 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "opt.run_topology_optimization",
         _tool_opt_run_topology_optimization,
         description=(
-            "Run topology optimization on a project's design space using the built-in "
-            "self-contained 2D SIMP (compliance minimization, sparse numpy/scipy — no external "
-            "solver). Writes analysis/topology_optimization.json (optimizer provenance, "
-            "objective history, achieved volume fraction, density grid, honest 2D/coarse "
-            "limitations). Optimizer is pluggable; optimizer=precomputed accepts a density grid. "
-            "Set auto_derive=true (or omit problem) to derive supports/loads/design-space from "
-            "the project's CAE setup + geometry instead of a preset."
+            "Run local SIMP (default 2D) compliance minimization or accept precomputed density. Saves "
+            "coarse grid, history, volume, provenance and limitations in "
+            "analysis/topology_optimization.json. auto_derive or omit problem for project CAE and "
+            "geometry."
         ),
         input_schema=_schema("opt.run_topology_optimization"),
     )
@@ -191,13 +188,9 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_opt_derive_problem_from_cae,
         read_only=True,
         description=(
-            "Derive a 2D topology-optimization problem (grid + supports + loads + design "
-            "space) from a project's CAE setup (simulation/setup.yaml supports/loads) + "
-            "geometry (topology_map faces + design-space bbox). Read-only — returns the "
-            "problem + a 'derivation' block (projection plane, frame, source BC links, "
-            "warnings). 3D supports/loads are projected onto the plane of the two largest "
-            "design-space dimensions; out-of-plane components are dropped (plane-stress). "
-            "Inspect this, then pass it to opt.run_topology_optimization."
+            "Read-only. In 2D, project setup.yaml loads/supports onto two largest design-space "
+            "dimensions. Drops out-of-plane components. Review frame, BC links and warnings before "
+            "opt.run_topology_optimization."
         ),
         input_schema=_schema("opt.derive_problem_from_cae"),
     )
@@ -358,13 +351,9 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "opt.writeback_to_shape_ir",
         _tool_opt_writeback_to_shape_ir,
         description=(
-            "Author the project's topology-optimization result (analysis/"
-            "topology_optimization.json) back into geometry/shape_ir.json as one "
-            "density_voxels node, then recompile through runtime routing. The optimized "
-            "density field becomes re-compilable, viewable geometry (default representation "
-            "manifold_mesh -> watertight voxel mesh; brep_build123d also supported) with "
-            "topology + verification + object_registry, linked to its design_space_node. "
-            "Run opt.run_topology_optimization first."
+            "Write opt.run_topology_optimization density to geometry/shape_ir.json as density_voxels "
+            "linked to design_space_node. Recompile with topology, verification and registry. Default "
+            "manifold_mesh, also brep_build123d."
         ),
         input_schema=_schema("opt.writeback_to_shape_ir"),
     )
@@ -1040,21 +1029,14 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "opt.sizing_sweep",
         _tool_opt_sizing_sweep,
         description=(
-            "[APPROVAL REQUIRED] Parametric sizing sweep that CLOSES the optimize→verify "
-            "loop on static FEA: vary ONE editable dimension (an UPPER_SNAKE_CASE constant, "
-            "see cad.list_editable_parameters) across explicit values OR a {min,max,steps/step} "
-            "range, solve eligible variants with the real static solver (Gmsh + CalculiX), and rank "
-            "by objective (min_mass / min_displacement / min_stress) subject to a stress "
-            "(yield / safety-factor) + optional displacement constraint. Range values are "
-            "clamped to the parameter's declared min/max. The baseline is NEVER modified unless "
-            "apply_winner=true, in which case the winning value is applied through the audited "
-            "cad.edit_parameter path and the regression_diff is reported. A variant that fails "
-            "to build or solve is reported honestly (solver_executed=false) and never recommended. "
-            "Optional cnc_access requires a clear sampled screen before solving. "
-            "For proposed mass reductions use verify_edits=true to check protected faces, CNC access, "
-            "stress and displacement against the baseline. This mode never applies an edit. "
-            "Use verify_convergence separately for winner-only checks. "
-            "Set check_margin=true to authorize one winner sensitivity solve (+10%, 5 degrees)."
+            "[APPROVAL REQUIRED] Sweep one cad.list_editable_parameters dimension with Gmsh/CalculiX. "
+            "Clamp ranges to declared bounds. Rank eligible solves by objective under yield/safety "
+            "factor and optional displacement limits. Never recommend failed builds/solves. Only "
+            "apply_winner changes baseline (audited cad.edit_parameter, regression_diff). cnc_access "
+            "requires clear sampled screen before solve. For mass reductions verify_edits checks "
+            "protected faces, CNC access, stress and displacement vs baseline without applying. Use "
+            "verify_convergence separately for winner only. check_margin authorizes one extra "
+            "sensitivity solve."
         ),
         input_schema=_schema("opt.sizing_sweep"),
         requires_approval=True,
@@ -1100,15 +1082,11 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "opt.doe_sizing_study",
         _tool_opt_doe_sizing_study,
         description=(
-            "[APPROVAL REQUIRED] Multi-parameter DOE sizing study: jointly vary 2+ editable "
-            "parameters (each by explicit values or a {min,max,steps/step} range), generate a "
-            "full-factorial or Latin-hypercube design within the budget cap, solve eligible design "
-            "points with the real static solver (Gmsh + CalculiX), and rank by objective subject "
-            "to stress/displacement constraints. The baseline is never modified; the recommended "
-            "design point is applied through approval-gated cad.edit_parameter. Budget is capped "
-            "at 64 solver executions. Optional cnc_access requires a clear sampled screen before solving. "
-            "Set verify_convergence to check the winner against specified limits before recommendation. "
-            "Set check_margin=true to authorize one winner sensitivity solve (+10%, 5 degrees)."
+            "[APPROVAL REQUIRED] Rank static Gmsh/CalculiX solves varying 2+ dimensions by full "
+            "factorial or Latin hypercube under stress/displacement limits. Max 64 solves. cnc_access "
+            "requires clear sampled screen first. verify_convergence checks winner before "
+            "recommendation. check_margin authorizes one extra solve. Baseline unchanged: apply "
+            "separately via approved cad.edit_parameter."
         ),
         input_schema=_schema("opt.doe_sizing_study"),
         requires_approval=True,

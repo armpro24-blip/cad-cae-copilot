@@ -76,14 +76,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.plan_build123d_skill"),
         description=(
-            "Read-only CAD skill planner. Use this before cad.execute_build123d for common "
-            "create-new parts — mechanical (flange, mounting plate, L-bracket, enclosure, "
-            "bushing) and organic starters (aircraft, vehicle/car, wheel, built from the "
-            "fuselage_profile/naca_airfoil/wheel/rounded_box primitives). It interprets the "
-            "request, records assumptions, and returns a parameterized build123d execute_input "
-            "(UPPER_SNAKE_CASE constants, named parts) for the agent to review and then pass to "
-            "cad.execute_build123d after the modeling plan is explicitly confirmed. It does not mutate the "
-            "package and does not bypass Autopilot."
+            "Read-only starter planner for mechanical and organic parts. Review assumptions and "
+            "parameterized execute_input before cad.execute_build123d. Requires explicit modeling plan "
+            "confirmation. No Autopilot bypass."
         ),
     )
 
@@ -113,43 +108,16 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.execute_build123d"),
         description=(
-            "Execute caller-supplied build123d Python code under an explicitly approved modeling plan. "
-            "Reuse that approval only for the same project and scope. If missing or changed, "
-            "obtain interactive plan approval before executing. "
-            "For replace or append based on existing geometry, pass cad.get_source's revision_id "
-            "as expected_revision_id. On stale_revision, reread cad.get_source and reconsider the edit. "
-            "Omitting expected_revision_id skips this check. "
-            "The agent writes the full build123d script and this tool runs it in a sandboxed subprocess — "
-            "no LLM API key needed. "
-            "Saved require() checks run again on every edit. Keep design limits fixed, derive "
-            "expected dimensions and volumes from editable parameters, and check one-off targets outside the script. "
-            f"{_SHAPE_COMPARISON_HINT} "
-            "Code contract: bind the final model to a variable named `result`; omit all export calls "
-            "(the runner adds export_step/export_stl/export_gltf automatically). "
-            "Name parts by setting `.label` on shapes and combining with `Compound(children=[...])` — "
-            "labels become named parts in topology_map/feature_graph you can reference later. "
-            "For persistent concentric + flush assembly mates use the pre-bound mate_concentric_flush "
-            "in source (see code schema); cad.edit_parameter rebuilds it from faces. For paired bores "
-            "(exactly two matching cylindrical faces required on every rebuild), "
-            "use fixed_axis_side='+X' or moving_axis_side='-X' for a unique world extremum in the "
-            "seat plane; ties, axial directions and missing seat contact fail. For stepped parts "
-            "set moving_seat_radius or fixed_seat_radius to the radius of a unique cylinder sharing "
-            "an edge with the intended seat, e.g. a flange's outer radius. Assembly IR "
-            "metadata alone does not move parts. "
-            "Color parts by setting `.color = Color(r, g, b)` (RGB 0..1) — colors render in both "
-            "the agent thumbnail AND the GLB the UI viewer displays. "
-            "The runner also accepts legacy `Compound([...])` and preserves child labels. "
-            "For incremental edits including imported STEP, check cad.get_source for has_base=true. "
-            "Use mode='append' and assign the edited previous_result to result (e.g. result = previous_result - cutter). "
-            "Returns a 2x2 contact-sheet image (front/side/top/iso views) so you can visually verify "
-            "alignment from multiple angles — inspect all four views, alignment problems hide in iso. "
-            "Also returns named_parts (all named parts now in the model), parts_added (what this step "
-            "introduced), mode, and used_base — so you get text-side feedback even if the image isn't rendered. "
-            "For iterative loops, pass response_detail='compact' to return a one-line geometry summary "
-            "and suppress the thumbnail unless thumbnail=true. Identical source re-runs may return cache_hit=true "
-            "without re-running build123d. "
-            "Writes source.py, generated.step, preview.stl/.glb, topology_map.json, and feature_graph.json "
-            "into the .aieng package; sets project status to viewer_ready_glb."
+            "Run sandboxed build123d only after interactive approval of the modeling plan for this "
+            "project and scope. Renew missing or changed approval. On existing geometry pass "
+            "cad.get_source revision_id as expected_revision_id (omission skips guard). On "
+            "stale_revision reread and reconsider. Saved require() checks rerun on edits: fix design "
+            f"limits, derive dimensions/volumes from parameters, check one-offs externally. {_SHAPE_COMPARISON_HINT} Bind "
+            "result, omit exports. Use mate_concentric_flush in code: Assembly IR alone cannot move "
+            "parts. With has_base append edits to previous_result. Inspect all four thumbnail views for "
+            "alignment. Returns named_parts, parts_added, mode and used_base. cache_hit may skip "
+            "execution. Writes package source, STEP, STL/GLB, topology and feature graph "
+            "(viewer_ready_glb)."
         ),
     )
 
@@ -167,14 +135,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.get_source"),
         description=(
-            "Read-only: return the project's accumulated build123d source code plus a "
-            "state summary {source, named_parts, has_base, revision_id}. "
-            "Pass revision_id (a decimal string, including '0') as expected_revision_id to "
-            "cad.execute_build123d; omit it when revision_id is null (no base). "
-            "Call this before cad.execute_build123d "
-            "to decide replace vs append, see which named parts already exist, and avoid "
-            "re-adding prior logic. has_base=true enables append even on an imported STEP: "
-            "edit previous_result directly, without copying the returned source into your code."
+            "Read source, named_parts, has_base and revision_id before cad.execute_build123d. Pass "
+            "decimal revision_id including '0' as expected_revision_id unless null. With has_base "
+            "append to previous_result even for imported STEP without repeating source."
         ),
     )
 
@@ -274,15 +237,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.list_editable_parameters"),
         description=(
-            "Read-only: list the CAD parameters that can be edited fast and deterministically "
-            "via cad.edit_parameter (the 'point' half of point-and-shoot editing). Reads the "
-            "project's feature graph and returns, per parameter, its featureId / parameterName / "
-            "editable constant (cad_parameter_name) / current value / min-max range, plus a "
-            "`scope`: 'local' (one named part — the safe local edit), 'global' (a shared "
-            "constant — editing ripples across parts) or 'unscoped'. Use this to answer 'what "
-            "can I change here?' and to pick a precise cad.edit_parameter target before editing. "
-            "An empty list does not rule out geometric edits: for imported STEP check cad.get_source "
-            "for an append base (previous_result)."
+            "Read cad.edit_parameter targets, constants, values, ranges and scope: local (one part), "
+            "global (shared), unscoped. If empty on imported STEP check cad.get_source for "
+            "previous_result append base."
         ),
     )
 
@@ -300,18 +257,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.critique"),
         description=(
-            "Run a deterministic engineering critique of the project geometry. Walks the "
-            "feature graph + topology bounding boxes and checks them against process-aware "
-            "manufacturing rule packs: cnc (default 3mm wall / 2mm corner / standard drills), "
-            "sheet_metal (2mm / 0.5mm / standard drills), fdm (1.2mm / 1mm / no standard-hole "
-            "check), sla (0.8mm / 0.4mm / no standard-hole check). Each finding reports the "
-            "rule pack and thresholds used. Also detects floating components and missing "
-            "mounting interfaces on plate-like parts. Returns structured findings (severity, "
-            "category, rule, affected feature, observation, suggested fix) plus a "
-            "fail_first_objections list of the top blocking issues. Call after "
-            "cad.execute_build123d for engineering parts (brackets, housings, fixtures) "
-            "to catch manufacturability problems before user review or FEA setup. "
-            "Read-only — does not modify the package."
+            "Read-only manufacturing check after build, before review/FEA. Flags floating parts, "
+            "missing plate mounts and process violations with thresholds, fixes and "
+            "fail_first_objections. Wall/corner mm: CNC 3/2, sheet 2/0.5 (also standard drills), FDM "
+            "1.2/1, SLA 0.8/0.4."
         ),
     )
 
@@ -329,18 +278,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.design_review"),
         description=(
-            "Read-only self-review that synthesizes the deterministic critique, structural "
-            "geometry signals, and editable parameters into ONE prioritized, actionable list "
-            "so you can self-correct before presenting a result — not just fix what the user "
-            "points out. On top of cad.critique it adds the left/right symmetry checks critique "
-            "lacks (broken / missing mirror pairs from the geometry report) and, for each "
-            "fixable finding, binds the concrete cad.edit_parameter target (featureId / "
-            "parameterName / current value / allowed range) you would edit. Returns a merged "
-            "verdict, a severity-ranked `actions` list (findings with a fast parameter fix), and "
-            "a recommendation. Changes NOTHING — applying a fix still goes through the "
-            "approved modeling-plan cad.edit_parameter / cad.execute_build123d path. "
-            "response_detail='compact' returns actions + summary only; 'full' (default) also "
-            "returns every finding. Call after building/editing an engineering part."
+            "After build/edit review critique and mirror symmetry. Returns verdict, recommendation and "
+            "severity-ranked actions with editable targets and ranges. Read-only. Fixes require "
+            "approved modeling plan via cad.edit_parameter or cad.execute_build123d."
         ),
     )
 
@@ -354,11 +294,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_cad_export_step,
         destructive=True,
         description=(
-            "Export the current project geometry. Supply a .step or .stp filename, or an absolute "
-            "path directly in the project's exports/ folder. Only set overwrite=true with explicit "
-            "permission to replace an existing export. Returns path, geometry_id and bytes. "
-            "For nonmutating readback use cad.validate_subpart with build123d.import_step on the "
-            "returned path, print measurements and leave result unassigned. Do not re-convert into this project."
+            "Export STEP to project exports/. Overwrite only with explicit permission. Check returned "
+            "path via cad.validate_subpart build123d.import_step, print measurements without result. "
+            "Never re-convert into this project."
         ),
         input_schema=_schema("cad.export_step"),
     )
@@ -379,10 +317,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cad.generate_drawing",
         _tool_cad_generate_drawing,
         description=(
-            "Make a workshop drawing of the current geometry as PDF and DXF: three views, overall and step "
-            "dimensions, hole callouts with positions, title block. Written to the project's drawings/ folder. "
-            "Later changes to the model update it automatically. Tell the user what `not_dimensioned` lists. "
-            "No GD&T."
+            "Write auto-updating PDF/DXF three-view workshop drawing with dimensions and hole positions "
+            "to drawings/. Disclose not_dimensioned. No GD&T."
         ),
         input_schema=_schema("cad.generate_drawing"),
     )
@@ -410,11 +346,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.tolerance_stackup"),
         description=(
-            "Read-only 1D tolerance stack-up analysis. Pass an ordered list of contributors "
-            "(each with name, nominal, plus, minus, and optional distribution) and get back "
-            "worst-case arithmetic min/max, statistical RSS sigma and confidence-band min/max, "
-            "the controlling contributors for each method, and explicit honesty notes about "
-            "independence and the +/- 3-sigma assumption. No solver, no geometry mutation."
+            "Read-only 1D stack: worst-case bounds, RSS sigma, confidence bounds and controlling "
+            "contributors. Review independence and ±3σ assumptions."
         ),
     )
 
@@ -429,27 +362,14 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_subpart"),
         description=(
-            "Use aieng.inspect_package with face_query for stored dimensions. "
-            "Use require(condition, message) in saved builds for persistent design rules. Check one-off values here. "
-            "Use this tool for ambiguous evidence and final STEP readback. "
-            "For a preview from the original import, pass project_id and use the imported_step(sha256) "
-            "call from cad.get_source in your own code. This loads the original STEP, not later edits; "
-            "no saved code runs automatically. "
-            "Read-only: execute a build123d fragment in an isolated subprocess (no package "
-            "write, no project mutation). Returns stdout up to 12,000 characters, with "
-            "stdout_truncated and stdout_chars (full length) when truncated. If execution "
-            "leaves no result variable, mode=inspect skips export and makes no validity "
-            "claim; use import_step on the path from cad.export_step and print measurements "
-            "to stdout to verify changed and preserved features. "
-            f"{_SHAPE_COMPARISON_HINT} "
-            "Errors remain "
-            "errors. With result, reports whether it builds into a usable solid — "
-            "build success or the exact error, a non-empty-solid check, solid/face counts, "
-            "per-part + total volume/area, and the union bounding box. Use it to verify a "
-            "sub-structure (a sketch->solid, a boolean, one sub-assembly) BEFORE committing it "
-            "via cad.execute_build123d or cad.replace_part, instead of one-shotting a whole "
-            "complex model. 'valid' means it builds into a non-empty solid — NOT a "
-            "manifold/watertight or manufacturability guarantee."
+            "Read-only sandbox: test build123d fragments before committing, check one-offs and verify "
+            "final STEP. For stored dimensions use aieng.inspect_package face_query. Keep persistent "
+            "rules in saved require(condition,message). Preview original import via project_id and "
+            "cad.get_source imported_step(sha256), excluding edits and automatic saved code. For "
+            "readback import_step on cad.export_step path, print changed and preserved measurements "
+            f"without result. {_SHAPE_COMPARISON_HINT} With result returns build/error, solid/face counts, per-part and "
+            "total area/volume and union bounds. Valid means nonempty solid only, no manifold or "
+            "manufacturing guarantee."
         ),
     )
 
@@ -464,14 +384,12 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         requires_approval=True,
         input_schema=_schema("cad.save_acceptance"),
         description=(
-            "With explicit permission save a separate .aieng copy in exports/ with unverified CAD checks. "
-            "Includes original package source and metadata; review before sharing. Pass exact reviewed "
-            "cad_validate_targets input targets (ordered, only kind-specific fields, unique IDs, 64 KiB "
-            "record limit) and its acceptance_id as expected_acceptance_id. Not approval or a verdict. "
-            "After edits revalidate first; set replace_existing=true only with permission to replace "
-            "previous checks in the new copy. Resupply any stored static_criteria and motion_criteria. "
-            "Both are optional unverified requirements outside acceptance_id. Save computes motion_id "
-            "for integrity only. Discover via aieng_inspect_package after import."
+            "With explicit permission export a separate .aieng with unverified checks and original "
+            "source/metadata. Review before sharing. Repeat reviewed ordered cad_validate_targets "
+            "inputs (kind-specific fields, unique IDs, 64 KiB) and acceptance_id as "
+            "expected_acceptance_id. No approval/verdict. Revalidate edits first. replace_existing "
+            "requires permission. Resupply saved static_criteria and motion_criteria (outside ID). "
+            "motion_id checks integrity only. Inspect after import."
         ),
     )
 
@@ -489,43 +407,24 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_targets"),
         description=(
-            "Read-only geometry checks on builds and STEP imports. through_bore checks one solid "
-            "for a straight, full, continuous cylindrical through hole. Supply distinct rim centers "
-            "start_mm and end_mm (finite world XYZ, either order) and positive diameter_mm. "
-            "Optional part selects an exact, case-sensitive current leaf solid ID, never a name or index. "
-            "Other solids (including shafts) are ignored. Missing or ambiguous matches and multi-solid "
-            "models without part return unknown. Nominal CAD comparison only (1e-6 mm). For exact pair checks "
-            "(no_interference, coaxial_within, faces_flush_within, clearance_within, radial_fit_within), "
-            "supply both part_a and part_b. Get solid IDs from aieng_inspect_package → "
-            "topology.entities (type solid). Match by location before use. "
-            "faces_flush_within defaults to the best facing pair. Set face_a and face_b by "
-            "extreme, height rank (:N) or location (max_z@-30,0 and min_z@-30,0). "
-            "With both selectors, optionally specify an inclusive gap range on opposing planar faces with "
-            "overlapping projections via min_plane_distance_mm and explicit tolerance_mm (maximum). "
-            "Check no_interference separately. "
-            "coaxial_within checks the best cylinder pair only. clearance_within measures whole-solid "
-            "distance. radial_fit_within requires fit_point_mm and min_clearance_mm for one local "
-            "parallel pin/bore pair (either order); tolerance_mm optionally caps axis offset. "
-            "fit_point_frame defaults to world (absolute). Use part_a_center or part_b_center "
-            "for a world-axis offset from that solid's current axis-aligned bounding box center. "
-            "Optional max_clearance_mm caps the widest radial gap. See measured.min_radial_clearance_mm and measured.max_radial_clearance_mm. Also checks features, "
-            "part count, size, position and bounding-box overlap. Each target returns "
-            "pass / fail / unknown with measurements. Not a GD&T solver. "
-            "geometry_id identifies topology; acceptance_id also covers the feature graph, "
-            "current STEP bytes or absence, and ordered targets. It identifies inputs even "
-            "on failure, not approval. It excludes prose, CAE and unlisted requirements. "
-            "For handoff, pass the prior acceptance_id as expected_acceptance_id with the "
-            "same ordered targets (explicit or from the CAD brief). Default: starting pose only. "
-            "For a fresh STEP import, first validate explicit targets, then repeat with the same "
-            "ordered targets, expected_acceptance_id and preview_motion (same object as save_acceptance "
-            "motion_criteria). Adds travel_clearance for moving vs clearance bodies only; unknown is "
-            "not a pass. Saves nothing, returns no motion_id. Never combine with expected_motion_id "
-            "or bypass invalid checks or saved motion. "
-            "After reviewing saved motion_criteria, pass motion_id as expected_motion_id with "
-            "explicit saved targets and expected_acceptance_id to add travel_clearance over the "
-            "continuous rotation for moving vs clearance bodies only, not general interference "
-            "or motion approval. On mismatch, stop and review; "
-            "never retry without the ID or substitute a new one."
+            "Read-only build/STEP checks: features, count, size, pose, overlap and exact pairs (part_a "
+            "and part_b). Match solid IDs by location via aieng_inspect_package topology.entities. "
+            "through_bore tests a continuous straight cylindrical hole in one solid only (others "
+            "ignored, ambiguous selection unknown, nominal 1e-6 mm). coaxial_within tests best pair. "
+            "faces_flush_within: min_plane_distance_mm needs explicit selectors and tolerance_mm. Check "
+            "interference separately. radial_fit_within needs fit_point_mm and min_clearance_mm in "
+            "either part order and measures local min/max radial gaps. Returns pass/fail/unknown per "
+            "target, not GD&T. geometry_id covers topology. acceptance_id adds feature graph, STEP "
+            "bytes/absence and ordered targets even on failure, excludes prose/CAE/other requirements "
+            "and grants no approval. For handoff repeat identical ordered targets (explicit or brief) "
+            "with prior expected_acceptance_id. Default starting pose only. On fresh STEP validate "
+            "explicit targets first, then repeat with ID and preview_motion (save_acceptance "
+            "motion_criteria). Saves nothing, no motion_id. Never combine with expected_motion_id or "
+            "bypass invalid checks or saved motion. For reviewed saved motion pass motion_id as "
+            "expected_motion_id with explicit saved targets and expected_acceptance_id. Both add "
+            "continuous travel_clearance only for moving vs clearance bodies. Unknown never passes. No "
+            "general interference or motion approval. On mismatch stop and review, never drop or "
+            "replace IDs."
         ),
     )
 
@@ -544,14 +443,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.author_brief"),
         description=(
-            "Author the pre-code CAD brief + validation-target list: declare units, model type, "
-            "parts, and key dimensions BEFORE building. Stored as a project sidecar; auto-derives "
-            "validation_targets that cad.validate_targets checks the built model against — the "
-            "plan→build→verify loop. Planning artifact only; no geometry, no guarantee. "
-            "For a local variant without a brief, get permission to read the source with cad.get_brief. "
-            "Review whether all checks apply before passing its project_id and targets_id in "
-            "reuse_targets_from. Match units and coordinate convention. Only checks carry over, "
-            "not approvals. Specify new requirements separately and revalidate the variant."
+            "Before building save sidecar brief and derive cad.validate_targets checks, no geometry or "
+            "guarantee. For variants get permission to read cad.get_brief. Review all checks, units and "
+            "coordinates before reuse_targets_from. Approvals never transfer. Add new requirements and "
+            "revalidate."
         ),
     )
 
@@ -569,8 +464,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.get_brief"),
         description=(
-            "Read-only: return the project's authored CAD brief and targets_id (digest of ordered "
-            "validation_targets, units and coordinate convention) for cad.author_brief reuse, or not_found."
+            "Read brief and targets_id (ordered checks, units and coordinates digest) or not_found."
         ),
     )
 
@@ -588,12 +482,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.diagnose"),
         description=(
-            "Read-only diagnostic snapshot + repair verdict: composes design_review (critique + "
-            "symmetry + modeling fidelity + fix targets), structural geometry checks, and the CAD "
-            "brief's validation_targets into one snapshot with risk triggers, a ready / "
-            "needs_repair verdict, and prioritized repair_actions. Repair-loop contract: for a "
-            "high-risk build, fix every blocking issue and re-diagnose until 'ready' before "
-            "presenting the result. Mutates nothing."
+            "Read-only diagnosis combines design review, structural checks and brief targets into risk "
+            "triggers and prioritized repair_actions. For high risk fix all blockers and repeat until "
+            "ready before presenting."
         ),
     )
 
@@ -683,13 +574,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.set_reference_image"),
         description=(
-            "Attach a reference image (real-world photo, drawing, or render) to a project so "
-            "subsequent cad.execute_build123d thumbnails include it in a right-hand column for "
-            "side-by-side comparison. Pass image_url (HTTP/HTTPS) or image_path (local file). "
-            "The image is downscaled to 800x800 max and stored as geometry/reference.png in the "
-            ".aieng package — set once, used by every future build. Use this when the user names "
-            "a real product/character/vehicle and supplies a picture, or when you want the agent "
-            "to calibrate proportions against an actual reference instead of memory."
+            "Attach local or HTTP(S) image for side-by-side reference in all future build thumbnails. "
+            "Stores geometry/reference.png (max 800×800)."
         ),
     )
 
@@ -708,14 +594,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.search_reference_image"),
         description=(
-            "Search Wikimedia Commons for a reference image matching a free-text query "
-            "(e.g. 'Boeing 747 side view') and attach the best raster match to the project "
-            "as its reference image — a convenience wrapper around cad.set_reference_image "
-            "for when the user names a real product/character/vehicle but supplies no picture. "
-            "Returns the matched page_url so the source and its license can be verified. "
-            "Degrades gracefully: status='no_results' means proceed without a reference. "
-            "Like cad.set_reference_image, the image is stored as geometry/reference.png and "
-            "every future cad.execute_build123d thumbnail tiles it for side-by-side calibration."
+            "Without supplied image search Wikimedia Commons and attach best raster via "
+            "cad.set_reference_image for future thumbnails. Verify source and license at page_url. On "
+            "no_results proceed without image."
         ),
     )
 
@@ -736,9 +617,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.get_named_part_bbox"),
         description=(
-            "Read-only: get a solid's bounding box and center by exact name or solid ID. "
-            "For imported STEP, read the current solid IDs from aieng_inspect_package "
-            "under topology.entities (type solid)."
+            "Read box and center by exact name or solid ID (STEP: aieng_inspect_package "
+            "topology.entities)."
         ),
     )
 
@@ -758,13 +638,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.insert_fasteners"),
         description=(
-            "Insert semantic standard-part fasteners for selected hole features. "
-            "Matches hole diameter to the metric clearance-hole catalog, chooses screw length "
-            "from the mating stack thickness, and appends screw/nut standard_part features plus "
-            "a fastener_insertion_report to the .aieng package. Pass explicit hole_feature_ids "
-            "or set auto_select_holes=true to populate every feature that carries hole_metadata. "
-            "Does not rebuild CAD geometry or claim B-Rep fastener solids exist — it records "
-            "semantic placement for downstream BOM and assembly CAE."
+            "Add semantic metric screws/nuts sized by clearance holes and stack thickness, plus "
+            "insertion report for BOM/CAE. Select hole_feature_ids or auto_select_holes for all "
+            "hole_metadata. No rebuild or B-Rep solids."
         ),
     )
 
@@ -795,9 +671,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.refine"),
         description=(
-            "Refine the existing build123d model within an explicitly approved modeling plan. "
-            "Reads geometry/source.py, asks Claude to edit the code, re-executes it, and writes updated "
-            "geometry/topology/preview artifacts back into the .aieng package."
+            "Within explicitly approved modeling plan Claude edits source.py. Rebuilds and writes "
+            "geometry/topology/preview."
         ),
     )
 
@@ -826,12 +701,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=False,
         input_schema=_schema("cad.propose_edit_parameter"),
         description=(
-            "Build a structured, reviewable parametric edit proposal for user review before "
-            "mutating CAD. Returns target feature/parameter, old/new values, unit, scope, "
-            "protected-feature risks, design-target impacts, and an in-memory geometry preview "
-            "(regression/critique diffs) without writing the CAD package. The proposal is "
-            "persisted for review; the edit is applied only by a separate approved "
-            "cad.edit_parameter call with the returned proposal_id."
+            "Save proposal with values, scope, risks, target impacts and in-memory regression/critique "
+            "preview. CAD unchanged until separate approved cad.edit_parameter with proposal_id."
         ),
     )
 
@@ -870,16 +741,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.edit_parameter"),
         description=(
-            "Apply an approved parametric edit to a CAD model feature. "
-            "The encompassing modeling plan must already be explicitly approved. "
-            "Pass cad.get_source's revision_id as expected_revision_id to guard against stale edits. "
-            "On stale_revision, reread cad.get_source and reconsider the edit. "
-            "Records a pre-edit package snapshot (restore point), performs a fast deterministic "
-            "text replacement in geometry/source.py (no LLM round-trip), re-executes build123d, "
-            "and marks downstream CAE evidence stale. The feature graph must carry editable "
-            "parameters (UPPER_SNAKE_CASE constants). Pass proposal_id from "
-            "cad.propose_edit_parameter to link the accepted edit to its proposal; stale or "
-            "mismatched proposals are rejected before any rebuild/write."
+            "Requires explicitly approved modeling plan. Pass cad.get_source revision_id as "
+            "expected_revision_id. On stale_revision reread and reconsider. Snapshots package, replaces "
+            "editable UPPER_SNAKE_CASE constant, rebuilds and marks CAE stale. Optional "
+            "cad.propose_edit_parameter proposal_id must match and be current before writes."
         ),
     )
 
@@ -903,10 +768,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.edit_parameters"),
         description=(
-            "Apply two or more related numeric dimensions on one feature and scope in one rebuild. "
-            "Requires explicit approval of the entire group and modeling plan. Pass the current "
-            "decimal revision_id. Returns edits with previous/new values, can_undo and "
-            "affected_parts detected by the geometry regression diff."
+            "Requires explicit group and modeling plan approval. Rebuild ≥2 dimensions on one "
+            "feature/scope at current decimal revision_id. Returns changes, can_undo and "
+            "affected_parts."
         ),
     )
 
@@ -930,10 +794,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.remove_part"),
         description=(
-            "Remove a named part from the model by its build123d label. "
-            "Appends a filter step to geometry/source.py (keeping the script "
-            "self-consistent) and re-executes — no LLM. Returns a regression_diff "
-            "confirming only that part was dropped. The encompassing modeling plan must already be approved."
+            "Requires approved modeling plan. Append label filter to source, rebuild and verify only "
+            "intended removal via regression_diff."
         ),
     )
 
@@ -966,12 +828,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=False,
         input_schema=_schema("cad.replace_part"),
         description=(
-            "Move or replace a named build123d part. Supply one per call: "
-            "translation_mm=[dx,dy,dz] or rotation={pivot_mm:[x,y,z], axis:[x,y,z], angle_deg:number} "
-            "(right-hand). Both apply in world coordinates to the current pose of a unique top-level "
-            "leaf (single part or child of an untransformed compound). Or supply code to replace it "
-            "(reassign `result` to the new part and set result.label). "
-            "Rebuilds the model and returns a regression_diff. The encompassing modeling plan must already be approved."
+            "Requires approved modeling plan. Move unique top-level leaf (single or untransformed "
+            "compound child) from current pose via world translation_mm or right-hand rotation, or "
+            "replace with code assigning result and result.label. Choose one. Rebuilds and returns "
+            "regression_diff."
         ),
     )
 
@@ -990,11 +850,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.list_snapshots"),
         description=(
-            "Read-only: list the recent CAD snapshots (undo timeline). A snapshot is "
-            "recorded automatically after every successful cad.execute_build123d / "
-            "edit_parameter / replace_part / remove_part. Returns tiny metadata only "
-            "(snapshot_id, created_at, tool_name, part_count, named_parts) — never "
-            "package bytes. Pair with cad.restore_snapshot to roll back."
+            "Recent automatic CAD snapshot metadata after successful builds, edits, replacements and "
+            "removals. Roll back via cad.restore_snapshot."
         ),
     )
 
@@ -1011,9 +868,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         requires_approval=False,
         input_schema=_schema("cad.undo"),
         description=(
-            "Reverse only the latest reversible CAD edit in the authorized project. "
-            "Pass the current decimal revision_id as expected_revision_id. Set redo=true "
-            "to reapply an undone edit. Retained analysis needs revalidation."
+            "Undo latest reversible CAD edit in authorized project at current decimal "
+            "expected_revision_id. Redo via redo=true. Revalidate retained analysis."
         ),
     )
 
@@ -1031,10 +887,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         requires_approval=True,
         input_schema=_schema("cad.restore_snapshot"),
         description=(
-            "[APPROVAL REQUIRED] Roll the project back to an earlier CAD snapshot by "
-            "snapshot_id (from cad.list_snapshots). Saves the current package first, "
-            "restores CAD only and republishes the preview. Current CAE setup and "
-            "solver runs are retained but require revalidation."
+            "[APPROVAL REQUIRED] Save current package then restore CAD snapshot and preview. Revalidate "
+            "retained CAE setup and runs."
         ),
     )
 
