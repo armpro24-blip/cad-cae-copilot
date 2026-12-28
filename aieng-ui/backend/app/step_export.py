@@ -52,7 +52,9 @@ def _source_step(settings: Settings, pid: str) -> tuple[bytes, dict]:
 
     with _validated_snapshot(settings, pid) as archive:
         # Validate the solid(s), but publish original bytes, not a CAD round trip.
-        _, identity = _read(archive, "geometry/source.step")
+        _, identity = _read(archive, "geometry/source.step", exclude_vertices=True)
+        if count := identity.pop("excluded_vertex_count", 0):
+            identity["preserved_vertex_count"] = count
         return archive.read(identity["member"]), identity
 
 
