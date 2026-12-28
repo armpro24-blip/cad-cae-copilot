@@ -1,5 +1,6 @@
 """Mesh area is evidence for a binding, not permission to guess."""
 import json
+import math
 import zipfile
 
 import pytest
@@ -103,4 +104,83 @@ def test_solver_input_distinguishes_area_error_from_other_unbound_sets(tmp_path)
     assert "@face:base area mismatch" in message and "+2.04%" in message
     assert "OTHER -> @face:missing" in message
     assert "cae.generate_mesh" in message and "verify" in message
+    assert "refine_area_mismatches" not in message and "Stop" in message
     assert "re-pick" not in message
+
+
+def test_refinement_matches_rounded_identity_only_when_unique():
+    gmsh = pytest.importorskip("gmsh")
+    gmsh.initialize()
+    try:
+        occ = gmsh.model.occ
+        occ.addBox(0, 0, 0, 1.23454, 1, 1)
+        occ.synchronize()
+        face = dict(BASE, bounding_box=[0, 0, 0, 1.2345, 1, 0], area=1.2345)
+        sr._refine_face_boundaries(gmsh, [face], 1)
+
+        # A second plane passes even the tight check. Neither may win.
+        occ.addBox(0, 0, -1.000003, 1.2345, 1, 1)
+        occ.synchronize()
+        with pytest.raises(ValueError, match="No unique exterior STEP face"):
+            sr._refine_face_boundaries(gmsh, [face], 1)
+    finally:
+        gmsh.finalize()
+
+
+@pytest.mark.parametrize("size", [1, 2])
+def test_local_area_recovery_on_perforated_plate(tmp_path, size):
+    gmsh = pytest.importorskip("gmsh")
+    from app import runtime
+    from app.main import create_app
+    from _api_support import _make_patch_settings
+
+    create_app(_make_patch_settings(tmp_path))
+    step = tmp_path / "plate.step"
+    gmsh.initialize()
+    try:
+        occ = gmsh.model.occ
+        plate = occ.addBox(-2.5, -2.5, 0, 5, 5, 2)
+        hole = occ.addCylinder(0, 0, 0, 0, 0, 2, 2)
+        occ.cut([(3, plate)], [(3, hole)])
+        occ.synchronize()
+        gmsh.write(str(step))
+    finally:
+        gmsh.finalize()
+
+    package = tmp_path / "plate.aieng"
+    base = dict(BASE, bounding_box=[-2.5, -2.5, 0, 2.5, 2.5, 0], area=25 - 4 * math.pi)
+    mapping = {"mappings": [{"cae_entity": "BASE", "face_ids": ["base"], "maps_to": {"feature_id": "f1"}}]}
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"schema_version": "0.1"}))
+        archive.write(step, "geometry/normalized.step")
+        archive.writestr("geometry/topology_map.json", json.dumps({"entities": [base]}))
+        archive.writestr("simulation/cae_mapping.json", json.dumps(mapping))
+
+    path = {"package_path": str(package)}
+    args = dict(path, mesh_size_mm=size, element_order=1)
+    first = runtime.invoke_tool("cae.generate_mesh", args)
+    assert first["ok"] and "area_refinement" not in first
+    error = runtime.invoke_tool("cae.generate_solver_input", path)
+    assert error["code"] == "unbound_setup_faces" and "refine_area_mismatches" in error["message"]
+    token = error["source_deck_synthesis"]["input_hash"]
+    assert token in error["message"]
+    assert error["source_deck_synthesis"]["area_adjustment"] == {
+        "mesh_size_mm": size, "element_order": 1, "refine_area_mismatches": token,
+    }
+    saved = package.read_bytes()
+    for invalid in (False, None, "stale"):
+        bad = runtime.invoke_tool("cae.generate_mesh", dict(args, refine_area_mismatches=invalid))
+        assert bad["code"] == "bad_input" and package.read_bytes() == saved
+
+    retry = dict(args, refine_area_mismatches=token)
+    result = runtime.invoke_tool("cae.generate_mesh", retry)
+    assert result["ok"] and result["element_type"] == "C3D4" and result["target_size_mm"] == size
+    assert result["area_refinement"] == {"face_ids": ["base"], "target_size_mm": size / 4, "input_hash": token}
+    if size == 1:
+        assert sr.ensure_source_deck_from_mesh(package)["binding_methods"] == {"BASE": "mesh_surface"}
+    else:
+        blocked = runtime.invoke_tool("cae.generate_solver_input", path)
+        assert blocked["code"] == "unbound_setup_faces"
+        assert "Stop" in blocked["message"] and "refine_area_mismatches" not in blocked["message"]
+        assert "area_adjustment" not in blocked["source_deck_synthesis"]
+    assert runtime.invoke_tool("cae.generate_mesh", retry)["code"] == "bad_input"
