@@ -22,6 +22,9 @@ from OCP.TopTools import TopTools_IndexedMapOfShape
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
 _VOLUME_EPS = 1e-8
+# Allow one ppm for accumulated face integration and Boolean trimming error
+# across four volumes. Scale by input volumes, not a possibly cancelling net.
+_CUT_REL_TOL = 100 * _VOLUME_EPS
 
 
 def _solids(shape: TopoDS_Shape):
@@ -173,7 +176,8 @@ def compare_step_pair(snapshot: Path) -> dict:
         generated, generated_info = _read_single(archive, "geometry/generated.step")
         edit = _recorded_last_edit(snapshot, archive)
     result = {"source": source_info, "generated": generated_info,
-              **_cuts(source, generated), **_scope("source", "generated")}
+              **_cuts(source, generated, source_info["volume_mm3"], generated_info["volume_mm3"]),
+              **_scope("source", "generated")}
     if edit:
         result["recorded_last_edit"] = edit
         result["scope"] += (
@@ -203,7 +207,8 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
                 raise ValueError(f"Expected exactly one solid in {result[side]['member']}; "
                                  "use compare_step_to.body_map with both face_query hashes and all body IDs")
             result[side]["volume_mm3"] = _volume(bodies["body_001"])
-        return {**result, **_cuts(reference["body_001"], delivered["body_001"])}
+        return {**result, **_cuts(reference["body_001"], delivered["body_001"],
+                                  result["reference"]["volume_mm3"], result["delivered"]["volume_mm3"])}
 
     pairs = body_map["pairs"]
     for side, bodies in (("reference", reference), ("delivered", delivered)):
@@ -216,15 +221,34 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
     result["body_pairs"] = []
     for pair in pairs:
         before, after = reference[pair["reference"]], delivered[pair["delivered"]]
+        before_volume, after_volume = _volume(before), _volume(after)
         result["body_pairs"].append({
-            **pair, "reference_volume_mm3": _volume(before), "delivered_volume_mm3": _volume(after),
-            **_cuts(before, after),
+            **pair, "reference_volume_mm3": before_volume, "delivered_volume_mm3": after_volume,
+            **_cuts(before, after, before_volume, after_volume, pair),
         })
     return result
 
 
-def _cuts(before: TopoDS_Shape, after: TopoDS_Shape) -> dict:
-    return {"added": _difference(after, before), "removed": _difference(before, after)}
+def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after_volume: float,
+          pair: dict | None = None) -> dict:
+    net = after_volume - before_volume
+    try:
+        added = _difference(after, before)
+        removed = _difference(before, after)
+        gain, loss = added["volume_mm3"], removed["volume_mm3"]
+        if not (0 <= gain <= after_volume * (1 + _CUT_REL_TOL)
+                and 0 <= loss <= before_volume * (1 + _CUT_REL_TOL)
+                and abs((gain - loss) - net) <= _CUT_REL_TOL * max(before_volume, after_volume)):
+            raise ValueError("Inconsistent OCC Boolean difference volumes")
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else "OCC Boolean difference failed"
+        context = f"reference {pair['reference']} -> delivered {pair['delivered']}: " if pair else ""
+        raise ValueError(
+            f"{context}{reason}. Net change only: before={before_volume:.12g} mm3, "
+            f"after={after_volume:.12g} mm3, net={net:+.12g} mm3; "
+            "added and removed volumes and locations unknown."
+        ) from exc
+    return {"added": added, "removed": removed}
 
 
 def _scope(left: str, right: str) -> dict:
