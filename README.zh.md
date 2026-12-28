@@ -29,6 +29,8 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
 
+上面的命令跟随 `main` 更新。如需固定版本，请按 [alpha.7 安装说明](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 操作，该版本已包含浏览器工作台。
+
 **2. 重启助手，提一个需求。**
 
 ```text
@@ -51,8 +53,6 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 </details>
 
 **3. 说“打开工作台”**，就能在浏览器里看模型、点选零件。页面随助手的操作更新，助手会话结束后停止。
-
-最新的预发布版本是 [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6)，还不含浏览器工作台。按上面的方法安装的是当前源码，已经包含。
 
 试过自己的零件了？[告诉我们哪里没达到预期](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上保密模型或图纸。
 

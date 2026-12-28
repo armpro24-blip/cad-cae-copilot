@@ -29,6 +29,8 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 It installs the server and the CalculiX solver, connects them to your agent, and asks before anything that needs administrator rights. You can also follow [INSTALL.md](INSTALL.md) by hand.
 
+The command above tracks `main`. For a fixed version with the browser workbench, use the [alpha.7 install instructions](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7).
+
 **2. Restart the agent and ask for something.**
 
 ```text
@@ -51,8 +53,6 @@ Check the largest downward deflection at the free end. Expect about 2.30 mm at 1
 </details>
 
 **3. Say "open the workbench"** to see the model in your browser and point at parts of it. The page follows the agent's work and stops when the agent session ends.
-
-The latest pre-release is [v0.1.0-alpha.6](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.6). It does not include the browser workbench. The install above tracks the current source and does.
 
 Tried your own part? [Report what went wrong](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml) in a public GitHub issue. Leave out confidential geometry.
 
