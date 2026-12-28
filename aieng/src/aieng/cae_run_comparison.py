@@ -388,6 +388,7 @@ def _extract_run_metrics(package: Path, run: dict, staged: Path) -> dict:
         # not as "mm" and "MPa" of a normalised eigenvector.
         analysis_type=run.get("analysis_type"),
         run_package=package,
+        _retain_peaks=True,
         _compare_static_balance=(
             run["analysis_type"] == "static"
             and run["frd_member"] == f"{RUNS_PREFIX}{run['run_id']}/outputs/result.frd"
@@ -395,7 +396,7 @@ def _extract_run_metrics(package: Path, run: dict, staged: Path) -> dict:
     )
 
 
-def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
+def _run_metrics(package: Path, run: dict, staged: Path, *, for_comparison: bool = False) -> dict:
     cache = _report_metrics.get()
     if cache is None or not isinstance(run["analysis_type"], (str, type(None))):
         metrics = _extract_run_metrics(package, run, staged)
@@ -407,6 +408,11 @@ def _run_metrics(package: Path, run: dict, staged: Path) -> dict:
             cache[key] = _extract_run_metrics(package, run, staged)
         # Geometry promotion and downstream annotations are caller-specific.
         metrics = deepcopy(cache[key])
+    # Case evidence compares entire metric dictionaries with persisted metrics.
+    if not for_comparison:
+        for case in metrics["load_cases"]:
+            for entry in case["metrics"].values():
+                entry.pop("_peak", None)
     if "_face_bounds" in metrics and run["geometry_link"]["status"] == "matched":
         metrics["load_set_displacement_bounds"] = metrics.pop("_face_bounds")
     return metrics
@@ -518,10 +524,26 @@ def _compare_one(
         row["reason"] = f"unit changed between runs: {before_unit} -> {after_unit}"
         return row
 
+    if metric in ("max_displacement", "max_von_mises_stress"):
+        left = before_entry if isinstance(before_entry, dict) else {}
+        right = after_entry if isinstance(after_entry, dict) else {}
+        if left.get("basis") != right.get("basis"):
+            row["status"] = "incomparable"
+            row["reason"] = "nodal peak basis changed between runs"
+            return row
+        if "_peak" in left and "_peak" in right:
+            before = row["before"] = left["_peak"]
+            after = row["after"] = right["_peak"]
+        elif before == after:
+            row["reason"] = "rounded peaks match; change is unknown at retained FRD precision"
+            return row
+        else:
+            row["reason"] = "comparing rounded peaks; retained precision unavailable"
+
     row["status"] = "compared"
     row["delta"] = after - before
     if before == 0.0:
-        row["reason"] = "baseline is zero; percent change is undefined"
+        row["reason"] = ("rounded " if row["reason"] else "") + "baseline is zero; percent change is undefined"
     else:
         row["percent_change"] = (after - before) / abs(before) * 100.0
     return row
@@ -838,7 +860,7 @@ def compare_runs(
                 }
             for role, run in (("baseline", baseline), ("current", current)):
                 staged = _stage_frd(zf, run["frd_member"], tmpdir)
-                metrics = _run_metrics(package, run, staged)
+                metrics = _run_metrics(package, run, staged, for_comparison=True)
                 if run["analysis_type"] == "modal" and run["geometry_link"]["status"] == "matched":
                     if model := _modal_model(zf, run["run_id"]):
                         metrics["modal_model"] = model

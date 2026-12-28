@@ -329,13 +329,28 @@ def _stage_cad_restore(package: Path, snapshot: Path, staged: Path, tool: str = 
             affected_artifacts=["results/*", "simulation/mesh/*", "simulation/runs/*", "cae/*", "analysis/field_regions.json"],
         )
         changes[state_path] = json.dumps(state, indent=2).encode()
-        replaced = _CAD_MEMBERS | _INVALIDATED | changes.keys()
+        from aieng.cae_result_summary import (
+            POSTPROCESSING_SUMMARY_PATH, RESULT_SUMMARY_PATH,
+            generate_cae_result_summary, generate_postprocessing_markdown,
+        )
+
+        views = names & {RESULT_SUMMARY_PATH, POSTPROCESSING_SUMMARY_PATH}
+        replaced = _CAD_MEMBERS | _INVALIDATED | changes.keys() | views
         with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as out:
             for item in live.infolist():
                 if item.filename not in replaced:
                     copy_member(out, item, live)
             for name, data in changes.items():
                 out.writestr(name, data)
+        # Refresh only existing derived views, not solver evidence or the catalog.
+        if views:
+            summary = generate_cae_result_summary(staged)
+            summary["source"]["package_path"] = "."
+            with zipfile.ZipFile(staged, "a", zipfile.ZIP_DEFLATED) as out:
+                if RESULT_SUMMARY_PATH in views:
+                    out.writestr(RESULT_SUMMARY_PATH, json.dumps(summary, indent=2))
+                if POSTPROCESSING_SUMMARY_PATH in views:
+                    out.writestr(POSTPROCESSING_SUMMARY_PATH, generate_postprocessing_markdown(summary, {}))
         return state["current_geometry_revision"]
 
 
