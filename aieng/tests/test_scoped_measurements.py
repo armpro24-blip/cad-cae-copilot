@@ -5,7 +5,20 @@ import zipfile
 import numpy as np
 import pytest
 
-from aieng.simulation.scoped_measurements import SolvedProject, measure_verified_static
+from aieng.simulation.scoped_measurements import SolvedProject, _load_set_bounds, measure_verified_static
+
+
+def test_load_magnitude_bounds_use_coincident_vectors():
+    elements = [(1, "C3D10", list(range(1, 11)))]
+    values = {1: (3, -4, 0), 2: (0, 0, 0), 3: (0, 0, 5),
+              5: (3, -4, 0), 6: (0, 0, 0), 7: (0, 0, 0)}
+    result = _load_set_bounds(elements, {"LOAD": list(values)}, ["LOAD"], values)
+    face = result["sets"]["LOAD"]
+    assert face["bernstein_upper_bound"] == {"Ux": 4.5, "Uy": 6, "Uz": 5}
+    # Edge 1-2 interpolates (3,-4,0)*(1+t-2t²), peaking at t=1/4.
+    interval = face["euclidean_magnitude_mm"]
+    assert interval == {"nodal_lower_bound": 5, "bernstein_upper_bound": 7.5}
+    assert interval["nodal_lower_bound"] < 5 * 1.125 < interval["bernstein_upper_bound"]
 
 
 def package(
