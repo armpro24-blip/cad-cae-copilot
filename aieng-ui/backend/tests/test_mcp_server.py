@@ -2156,7 +2156,7 @@ def test_cad_tools_default_to_compact_over_mcp(monkeypatch) -> None:
         return {"status": "ok"}
 
     assert {"cad.execute_build123d", "cad.edit_parameter", "cad.replace_part",
-            "cad.remove_part"} == set(ms._COMPACT_BY_DEFAULT_TOOLS)
+            "cad.remove_part", "cad.list_editable_parameters"} == set(ms._COMPACT_BY_DEFAULT_TOOLS)
     # A probe stands in for the CAD tools, which the modeling-plan gate would stop.
     _rt.register_tool("cae.compact_probe", _probe, description="probe")
     monkeypatch.setattr(ms, "_COMPACT_BY_DEFAULT_TOOLS", frozenset({"cae.compact_probe"}))
