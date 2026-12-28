@@ -47,6 +47,42 @@ def _make_project(settings: Settings, name: str) -> tuple[str, Path]:
     return project_id, pkg_path
 
 
+@pytest.mark.parametrize(("modulus", "missing"), [
+    (None, ["materials", "boundary_conditions", "loads"]),
+    (210000, ["boundary_conditions", "loads"]),
+    ("invalid", []),
+])
+def test_generate_solver_input_missing_items(
+    tmp_path: Path, modulus: int | str | None, missing: list[str]
+) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg = _make_project(settings, "missing-setup")
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/mesh/mesh.inp", (
+            "*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n*ELEMENT,TYPE=C3D4\n1,1,2,3,4\n"
+        ))
+        if modulus is not None:
+            zf.writestr("simulation/setup.yaml", json.dumps({
+                "materials": {"steel": {"youngs_modulus_mpa": modulus}},
+            }))
+
+    result = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id})
+
+    assert result["ok"] is False
+    assert result["status"] == "error"
+    assert result["code"] == "missing_setup", result
+    if missing:
+        assert result["message"] == f"Cannot generate solver input: missing required setup: {', '.join(missing)}"
+    else:
+        assert "invalid elastic.youngs_modulus" in result["message"]
+    assert result["missing_items"] == missing
+    with zipfile.ZipFile(pkg) as zf:
+        assert "simulation/runs/run_001/solver_input.inp" not in zf.namelist()
+
+
 def _fake_invoke_tool(
     real_invoke: Any,
     ok: bool = True,
