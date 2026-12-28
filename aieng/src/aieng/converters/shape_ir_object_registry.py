@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 
 from .shape_ir import _node_id, _node_kind, _shape_nodes
@@ -206,7 +207,7 @@ def write_shape_ir_object_registry(package_path: str | Path) -> dict[str, Any]:
         ):
             for item in src.infolist():
                 if item.filename != SHAPE_IR_OBJECT_REGISTRY_PATH:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(SHAPE_IR_OBJECT_REGISTRY_PATH, data)
         replace_file(tmp, package_path)
     except Exception:

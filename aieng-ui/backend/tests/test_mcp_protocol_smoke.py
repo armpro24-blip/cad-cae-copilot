@@ -151,7 +151,7 @@ def test_inproc_mcp_handshake_lists_tools_and_reads_readme() -> None:
             assert not missing, f"tools/list missing canonical tools: {missing}"
 
             result = await client.call_tool("aieng_agent_readme", {})
-            assert not getattr(result, "isError", False), "agent_readme call errored"
+            assert not result.model_dump(by_alias=True)["isError"], "agent_readme call errored"
             text = "".join(getattr(block, "text", "") for block in result.content)
             assert "First three calls" in text or "aieng Workbench" in text, (
                 "agent_readme returned no recognizable onboarding content"
@@ -171,7 +171,9 @@ def test_mixed_quickstart_is_session_local_and_preserves_approval(monkeypatch) -
 
     async def call(client, name, **args):
         result = await client.call_tool(name, args)
-        return json.loads(result.content[0].text)
+        body = json.loads(result.content[0].text)
+        assert result.model_dump(by_alias=True)["isError"] is (body.get("code") == "guide_required"), body
+        return body
 
     async def run():
         package = {"project_id": "unused", "sourcePath": "unused.step"}
@@ -186,7 +188,15 @@ def test_mixed_quickstart_is_session_local_and_preserves_approval(monkeypatch) -
             assert mixed["mode"] == "quickstart"
             assert mixed["include_package"] is True
             blocked = await call(client, "aieng_list_projects")
+            assert blocked["status"] == "error" and blocked["code"] == "guide_required"
+            assert blocked["tool"] == "aieng.list_projects"
+            assert blocked["required_topic"] == "design-study"
             assert blocked["read_topics"] == ["cad", "cae", "package"]
+            assert "not executed" in blocked["message"]
+            next_call = blocked["next_call"]
+            assert next_call == {"tool": "aieng_guide", "input": {"topic": "design-study"}}
+            assert (await call(client, next_call["tool"], **next_call["input"]))["topic"] == "design-study"
+            assert "projects" in await call(client, "aieng_list_projects")
             assert mixed["registry"]["registry_hash"].startswith("sha256:")
             for name, args in (
                 ("aieng_convert", package),
@@ -196,6 +206,7 @@ def test_mixed_quickstart_is_session_local_and_preserves_approval(monkeypatch) -
                 assert (await call(client, name, **args))["code"] == "approval_blocked"
 
         async with _connected_client(ms._build_mcp_server()) as client:
+            assert (await call(client, "aieng_list_projects"))["code"] == "guide_required"
             blocked = await call(client, "aieng_convert", **package)
             assert blocked["code"] == "guide_required"
             assert blocked["read_topics"] == []

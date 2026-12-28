@@ -295,7 +295,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         destructive=True,
         description=(
             "Export current STEP (default) or source (exact geometry/source.step + SHA256) to project "
-            "exports/. Overwrite only with explicit permission. Check returned "
+            "exports/. include_changes: new current only, measured source → generated .changes.md. "
+            "Overwrite only with explicit permission. Check returned "
             "path via cad.validate_subpart build123d.import_step, print measurements without result. "
             "Never re-convert into this project."
         ),

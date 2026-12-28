@@ -4,7 +4,7 @@ import json
 import zipfile
 
 from aieng.cli import main
-from aieng.package import create_package
+from aieng.package import build_manifest, create_package
 from aieng.validate import validate_package
 
 
@@ -19,7 +19,27 @@ def test_validate_fresh_phase0_package_reports_passes_and_warnings(tmp_path):
     assert "PASS manifest.json exists" in rendered
     assert "PASS format_version = 0.1.0" in rendered
     assert "PASS units are present" in rendered
+    assert "PASS geometry/ exists" in rendered
     assert "WARN geometry/source.step missing" in rendered
+
+
+def test_validate_directories_from_zip_member_paths(tmp_path):
+    package_path = tmp_path / "nested.aieng"
+    with zipfile.ZipFile(package_path, "w") as package:
+        package.writestr("manifest.json", json.dumps(build_manifest("nested").to_dict()))
+        package.writestr("geometry/source.step", b"")
+        package.writestr("task/cae_load_cases.json", "{}")
+        package.writestr("ai/patches/example.json", "{}")
+        package.writestr("graph_backup/example.json", "{}")
+
+    report = validate_package(package_path)
+    lines = report.render().splitlines()
+
+    assert report.ok, report.render()
+    for directory in ("geometry/", "task/", "ai/", "ai/patches/"):
+        assert f"PASS {directory} exists" in lines
+        assert f"WARN {directory} missing" not in lines
+    assert "WARN graph/ missing" in lines
 
 
 def test_validate_missing_manifest_fails(tmp_path):
@@ -64,6 +84,7 @@ def test_validate_manifest_resource_paths_must_exist(tmp_path):
     }
     with zipfile.ZipFile(package_path, "w") as package:
         package.writestr("manifest.json", json.dumps(manifest))
+        package.writestr("geometry/other.step", b"")
 
     report = validate_package(package_path)
 

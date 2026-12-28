@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 
 
 def _read_member(pkg: Path, name: str) -> bytes | None:
@@ -41,7 +42,7 @@ def _overlay_member(pkg: Path, name: str, data: bytes) -> None:
         with zipfile.ZipFile(pkg, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename != name:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(name, data)
         replace_file(tmp, pkg)
     except Exception:

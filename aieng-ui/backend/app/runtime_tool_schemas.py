@@ -951,6 +951,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "inspection only. No fit check."
                     ),
                 },
+                "measure_lands": {
+                    "type": "boolean",
+                    "description": "Requires step_member. Plane single-circle inner rims: XYZ, diameter, minimum gap to other face boundaries.",
+                },
                 "surface_type": {
                     "type": "string", "minLength": 1,
                     "description": "Exact surface type, e.g. plane or cylinder.",
@@ -985,6 +989,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "output_path": {"type": "string"},
             "step_member": {"type": "string", "enum": ["current", "source"], "default": "current"},
+            "include_changes": {"type": "boolean", "default": False},
             "overwrite": {"type": "boolean", "default": False},
         },
         "additionalProperties": False,

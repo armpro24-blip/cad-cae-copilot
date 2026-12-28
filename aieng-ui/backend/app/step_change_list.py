@@ -2,52 +2,22 @@
 
 import argparse
 import math
+import zipfile
 from collections import defaultdict
 from io import BytesIO
+from itertools import combinations
 from pathlib import Path
 
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
 
-from aieng.geometry.backend import _build_entities_ocp
-
 from .cylinder_changes import _walls, cylinder_changes
 from .runtime_registry.step_pair import _solids, _volume
+from .step_bore import _sites, bore_site_difference, solid_faces
 
 
-def _join_halves(faces: dict) -> None:
-    """Reconstruct a wall only from two semicylinders sharing both seams."""
-    groups = defaultdict(list)
-    for face in faces.values():
-        if (not face.get("bounding_box") or not face.get("cylinder_facing")
-                or not math.isclose(face.get("sweep_radians", 0), math.pi, abs_tol=1e-6)):
-            continue
-        axis = [round(abs(v), 5) for v in face["axis"]]
-        if sorted(axis) != [0, 0, 1]:
-            continue
-        i = axis.index(1)
-        center = tuple(round(v, 4) for j, v in enumerate(face["axis_point"]) if j != i)
-        box = face["bounding_box"]
-        low, high = round(box[i], 4), round(box[i + 3], 4)
-        expected = math.pi * face["radius"] * (high - low)
-        if math.isclose(face.get("area", 0), expected, abs_tol=1e-5):
-            groups[face["body_id"], face.get("cylinder_facing"), i, center,
-                   face["radius"], low, high].append(face)
-    for halves in groups.values():
-        if len(halves) != 2:
-            continue
-        a, b = halves
-        if len(set(a.get("edge_ids", ())).intersection(b.get("edge_ids", ()))) != 2:
-            continue
-        a["bounding_box"] = [(min if j < 3 else max)(u, v) for j, (u, v) in
-                             enumerate(zip(a["bounding_box"], b["bounding_box"]))]
-        a["area"] += b["area"]
-        a["sweep_radians"] = math.tau
-        del faces[b["id"]]
-
-
-def _faces(path: Path) -> dict:
+def _faces(path: Path | zipfile.Path) -> dict:
     reader = STEPControl_Reader()
     if reader.ReadStream("part.step", BytesIO(path.read_bytes())) != IFSelect_RetDone:
         raise ValueError(f"Invalid STEP: {path}")
@@ -58,21 +28,12 @@ def _faces(path: Path) -> dict:
     shape = reader.OneShape()
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape: {path}")
-    faces = {}
-    for i, solid in enumerate(_solids(shape)):
+    solids = list(_solids(shape))
+    for solid in solids:
         _volume(solid)
-        for face in _build_entities_ocp(solid):
-            if face["type"] != "face":
-                continue
-            # Compare world sites across all occurrences, never STEP traversal order.
-            face["id"] = f'{i}:{face["id"]}'
-            face["body_id"] = i
-            if "radius" in face:
-                face["radius"] = round(2 * face["radius"], 4) / 2
-            faces[face["id"]] = face
+    faces = solid_faces(solids)
     if not faces:
         raise ValueError(f"No solid faces in {path}")
-    _join_halves(faces)
     return faces
 
 
@@ -113,9 +74,176 @@ def _chamfers(faces: dict, sites: dict, other: dict) -> dict:
     return found
 
 
+def _seats(faces: dict, sites: dict) -> dict:
+    """Match each end independently: the cylinder limit moves with seat depth."""
+    found = defaultdict(list)
+    for site, wall in sites.items():
+        if len(site) != 4 or site[0] != "inward":
+            continue
+        _, line, low, high = site
+        i, center = line
+        r = wall["radius"]
+        # Keep more precision than the site keys for non-45-degree intersections.
+        box = wall["bounding_box"]
+        length = round(box[i+3], 6) - round(box[i], 6)
+        if not math.isclose(wall.get("area", 0), math.tau * r * length, abs_tol=1e-4):
+            continue
+        transverse = [j for j in range(3) if j != i]
+        for n in wall.get("adjacent_entity_ids", ()):
+            cone = faces.get(f'{wall["body_id"]}:{n}')
+            if not cone or cone.get("surface_type") != "cone" or not cone.get("bounding_box"):
+                continue
+            box = [round(v, 6) for v in cone["bounding_box"]]
+            start, end = box[i], box[i+3]
+            if round(start, 4) == high:
+                side, mouth = "+", end
+            elif round(end, 4) == low:
+                side, mouth = "-", start
+            else:
+                continue
+            depth = end - start
+            j = transverse[0]
+            outer = (box[j+3] - box[j]) / 2
+            if depth <= 0 or outer <= r or any(
+                abs(box[j] - (c - outer)) > 1e-4 or abs(box[j+3] - (c + outer)) > 1e-4
+                for j, c in zip(transverse, center)
+            ):
+                continue
+            area = math.pi * (r + outer) * math.hypot(depth, outer - r)
+            if not math.isclose(cone.get("area", 0), area, abs_tol=1e-4):
+                continue
+            # A cone blending two cylindrical steps has no planar mouth.
+            neighbors = (faces.get(f'{cone["body_id"]}:{k}') for k in cone.get("adjacent_entity_ids", ()))
+            # STEP bounds can be symmetrically padded even for an aligned plane.
+            normal = [0, 0, 0]
+            normal[i] = 1 if side == "+" else -1
+            if any(f and f.get("surface_type") == "plane" and (bounds := f.get("bounding_box"))
+                   and f.get("normal") and math.dist(f["normal"], normal) < 1e-6
+                   and round((bounds[i] + bounds[i+3]) / 2, 4) == round(mouth, 4)
+                   for f in neighbors):
+                angle = 2 * math.degrees(math.atan2(outer - r, depth))
+                found[line, r, side, round(mouth, 4)].append(
+                    (round(2 * outer, 4), round(angle, 4), round(depth, 4)))
+    return {key: values[0] for key, values in found.items() if len(values) == 1}
+
+
+def _outer_frame(faces: dict):
+    boxes = [tuple(round(x, 4) for x in f["bounding_box"]) for f in faces.values()]
+    bounds = tuple((min if j < 3 else max)(column) for j, column in enumerate(zip(*boxes)))
+    # Interior planes (e.g. at the mouth) can change with the slot.
+    planes = sorted(box for f, box in zip(faces.values(), boxes)
+                    if f["surface_type"] == "plane" and any(
+                        box[j] == box[j+3] and box[j] in (bounds[j], bounds[j+3]) for j in range(3)))
+    return (bounds, planes) if len(planes) >= 2 else None
+
+
+def _slot_ends(faces: dict):
+    groups = defaultdict(list)
+    for f in faces.values():
+        if (f.get("cylinder_facing") != "inward"
+                or not math.isclose(f["sweep_radians"], math.pi, abs_tol=1e-6)):
+            continue
+        axis = [round(abs(v), 5) for v in f["axis"]]
+        if sorted(axis) != [0, 0, 1]:
+            continue
+        i = axis.index(1)
+        box = f["bounding_box"]
+        low, high = round(box[i], 4), round(box[i+3], 4)
+        r = f["radius"]
+        if r > 0 and high > low and math.isclose(f["area"], math.pi * r * (high-low), abs_tol=1e-5):
+            center = tuple(round(v, 4) for j, v in enumerate(f["axis_point"]) if j != i)
+            groups[i, 2*r, low, high].append((center, f))
+    return groups
+
+
+def _connected(faces, i, r, low, high, a, b, distance):
+    start, left = a
+    end, right = b
+    shared = set(left["adjacent_entity_ids"]).intersection(right["adjacent_entity_ids"])
+    dx, dy = ((v-u) / distance for u, v in zip(start, end))
+    # Both tangent rectangles must actually border both ends, facing inward.
+    sides = set()
+    for n in shared:
+        plane = faces.get(f"0:{n}")
+        if (not plane or plane["surface_type"] != "plane" or not plane.get("normal")
+                or not math.isclose(plane["area"], distance * (high-low), abs_tol=1e-5)):
+            continue
+        for sign in (-1, 1):
+            normal = [-sign*dy, sign*dx]
+            lo = [min(u, v)-r*w for u, v, w in zip(start, end, normal)]
+            hi = [max(u, v)-r*w for u, v, w in zip(start, end, normal)]
+            normal.insert(i, 0)
+            lo.insert(i, low)
+            hi.insert(i, high)
+            if (math.dist(normal, plane["normal"]) < 1e-6
+                    and math.dist(lo + hi, plane["bounding_box"]) < 1e-5):
+                sides.add(sign)
+    return len(sides) == 2
+
+
+def _slots(before: dict, after: dict):
+    for faces in (before, after):
+        if (len(faces) > 1024 or {f["body_id"] for f in faces.values()} != {0}
+                or any(not f.get("bounding_box") for f in faces.values())):
+            return
+    groups = _slot_ends(after)
+    if not groups or not (frame := _outer_frame(before)) or frame != _outer_frame(after):
+        return
+    missing = _sites(before) - _sites(after)
+    matches = defaultdict(list)
+    for (i, width, low, high), ends in groups.items():
+        for a, b in combinations(sorted(ends, key=lambda e: e[0]), 2):
+            center = tuple(round((u+v)/2, 4) for u, v in zip(a[0], b[0]))
+            site = i, width, low, high, center
+            distance = math.dist(a[0], b[0])
+            if (site in missing and distance > 0
+                    and _connected(after, i, width/2, low, high, a, b, distance)):
+                matches[site].append((a[0], b[0], distance))
+    for (i, diameter, low, high, center), pairs in matches.items():
+        if len(pairs) != 1:
+            continue
+        start, end, distance = pairs[0]
+        axis = "XYZ"[i]
+        axes = "XYZ".replace(axis, "")
+        direction = ", ".join(f"{k}={(v-u)/distance:+z.4f}" for k, u, v in zip(axes, start, end))
+        ends = " and ".join(f"({u:z.4f}, {v:z.4f})" for u, v in (start, end))
+        x, y = center
+        yield (f"- {axis} axis at {axes[0]}={x:z.4f}, {axes[1]}={y:z.4f}, "
+               f"{axis}=[{low:z.4f}, {high:z.4f}]: inward diameter {diameter:.4f} → "
+               f"centered obround slot width {diameter:.4f}, overall length {diameter+distance:.4f}, "
+               f"end center separation {distance:.4f} mm, {axes} end centers {ends}, "
+               f"unit direction ({direction}).")
+
+
 def _measurements(before: dict, after: dict):
+    yield from _slots(before, after)
+    site = bore_site_difference(before, after)
+    if site:
+        axis = site["axis"]
+        low, high = site["axial_span_mm"]
+        original, edited, offset = (
+            ", ".join(f"{k}={v:{fmt}}" for k, v in site[field].items())
+            for field, fmt in (("original_mm", "z.4f"), ("edited_mm", "z.4f"), ("offset_mm", "+z.4f"))
+        )
+        yield (f'- {axis} axis inward wall sites, {axis}=[{low:z.4f}, {high:z.4f}], '
+               f'diameter {site["diameter_mm"]:.4f}: original {original} → edited {edited}; '
+               f'offset {offset}, distance {site["distance_mm"]:.4f} mm. '
+               'Site difference only; identity, edit history and through status unknown.')
     original, original_stacks = _walls(before)
     sites, stacks = _walls(after)
+    old_seats, new_seats = _seats(before, original), _seats(after, sites)
+    for key in old_seats.keys() & new_seats.keys():
+        if old_seats[key] == new_seats[key]:
+            continue
+        (i, (x, y)), _, side, mouth = key
+        axis = "XYZ"[i]
+        a, b = "XYZ".replace(axis, "")
+        d0, angle0, depth0 = old_seats[key]
+        d1, angle1, depth1 = new_seats[key]
+        yield (f"- {axis} axis at {a}={x:z.4f}, {b}={y:z.4f}, {side}{axis} end, "
+               f"mouth {axis}={mouth:z.4f}: conical seat mouth diameter {d0:.4f} → {d1:.4f} mm, "
+               f"included angle {angle0:.4f}° → {angle1:.4f}°, "
+               f"axial depth {depth0:.4f} → {depth1:.4f} mm")
     locations = {face["id"]: site for site, face in sites.items() if len(site) == 4}
     facts = cylinder_changes("model", before, after)
     old = _chamfers(before, original, sites)
@@ -157,6 +285,18 @@ def _measurements(before: dict, after: dict):
             yield f'- {where}, {span}: {measure} {fact["before"]:.4f} → {fact["after"]:.4f} mm'
 
 
+def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -> str:
+    """Render the measured changes between two STEP files or archive members."""
+    rows = sorted(_measurements(_faces(original), _faces(edited)))
+    report = (
+        "# Measured STEP changes\n\n"
+        "Partial comparison in STEP coordinates (mm), original → edited. "
+        "Matched axis-aligned walls only; other changes are unmeasured. "
+        "These dimensions do not establish edit history, fit or travel.\n\n"
+    )
+    return report + "\n".join(rows or ["No supported changes measured."]) + "\n"
+
+
 def main() -> None:
     """Compare two STEP files and exclusively create the edited file's sidecar."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -165,15 +305,9 @@ def main() -> None:
     args = parser.parse_args()
     try:
         output = args.edited.with_suffix(".changes.md")
-        rows = sorted(_measurements(_faces(args.original), _faces(args.edited)))
-        report = (
-            "# Measured STEP changes\n\n"
-            "Partial comparison in STEP coordinates (mm), original → edited. "
-            "Only matched axis-aligned cylindrical walls are listed. "
-            "Other changes are unmeasured.\n\n"
-        )
+        report = render_changes(args.original, args.edited)
         with output.open("x", encoding="utf-8") as stream:
-            stream.write(report + "\n".join(rows or ["No supported changes measured."]) + "\n")
+            stream.write(report)
     except Exception as exc:
         parser.error(str(exc))
     print(output)

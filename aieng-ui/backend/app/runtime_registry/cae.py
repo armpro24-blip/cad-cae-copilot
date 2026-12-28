@@ -1241,6 +1241,7 @@ def _retry_solver_input(path: Path, inp: dict[str, Any]) -> dict[str, Any]:
                     staged, members, manifest, out, text,
                     provenance_path=dg.DECK_PROVENANCE_PATH_TEMPLATE.format(run_id=dest),
                     provenance=deck,
+                    source_path=path,
                 )
                 zf.close()
                 replace_file(staged, path)

@@ -119,14 +119,13 @@ def generate_preprocessing_summary(package_path: str | Path) -> dict[str, Any]:
     if not has_cae_mapping:
         missing_items.append("cae_mapping")
 
-    # Conservative readiness check
-    ready_for_solver = (
-        has_materials
-        and has_loads
-        and has_boundary_conditions
-        and has_mesh
-        and (has_solver_settings or bool(load_cases))
-    )
+    solver_gaps = [
+        item for item in missing_items
+        if item in {"materials", "loads", "boundary_conditions", "mesh"}
+    ]
+    if not has_solver_settings and not load_cases:
+        solver_gaps.append("solver_settings or load_cases")
+    ready_for_solver = not solver_gaps
 
     setup_files = [p for p in _SETUP_ARTIFACT_PATHS if p in names]
     if load_cases:
@@ -142,7 +141,7 @@ def generate_preprocessing_summary(package_path: str | Path) -> dict[str, Any]:
 
     llm = _build_llm_summary(
         has_archive=has_archive,
-        ready_for_solver=ready_for_solver,
+        has_load_cases=bool(load_cases),
         has_materials=has_materials,
         has_loads=has_loads,
         has_boundary_conditions=has_boundary_conditions,
@@ -150,7 +149,7 @@ def generate_preprocessing_summary(package_path: str | Path) -> dict[str, Any]:
         has_mesh=has_mesh,
         has_solver_settings=has_solver_settings,
         has_cae_mapping=has_cae_mapping,
-        missing_items=missing_items,
+        solver_gaps=solver_gaps,
     )
 
     return {
@@ -216,7 +215,7 @@ def _normalize_load_cases(load_cases: list[dict[str, Any]]) -> list[dict[str, An
 def _build_llm_summary(
     *,
     has_archive: bool,
-    ready_for_solver: bool,
+    has_load_cases: bool,
     has_materials: bool,
     has_loads: bool,
     has_boundary_conditions: bool,
@@ -224,7 +223,7 @@ def _build_llm_summary(
     has_mesh: bool,
     has_solver_settings: bool,
     has_cae_mapping: bool,
-    missing_items: list[str],
+    solver_gaps: list[str],
 ) -> dict[str, Any]:
     """Build the honest LLM-oriented summary block."""
     present = [k for k, v in {
@@ -234,15 +233,16 @@ def _build_llm_summary(
         "constraints": has_constraints,
         "mesh": has_mesh,
         "solver_settings": has_solver_settings,
+        "load_cases": has_load_cases,
         "cae_mapping": has_cae_mapping,
     }.items() if v]
 
     if has_archive:
         one_line = "Archived FRD results are available for review."
-    elif ready_for_solver:
+    elif not solver_gaps:
         one_line = "CAE pre-processing setup appears complete; package may be ready for external solver execution."
     elif present:
-        one_line = f"Partial CAE pre-processing setup detected ({', '.join(present)}); missing: {', '.join(missing_items)}."
+        one_line = f"Partial CAE pre-processing setup detected ({', '.join(present)}); missing: {', '.join(solver_gaps)}."
     else:
         one_line = "No CAE pre-processing setup artifacts detected; package is CAD-only."
 
@@ -259,14 +259,16 @@ def _build_llm_summary(
         key_findings.append("Mesh file(s) present.")
     if has_solver_settings:
         key_findings.append("Solver settings present.")
+    if has_load_cases:
+        key_findings.append("Legacy simulation load cases present.")
     if has_cae_mapping:
         key_findings.append("CAD-to-CAE mapping present.")
     if not present:
         key_findings.append("No CAE setup artifacts found.")
 
     risks: list[str] = []
-    if missing_items:
-        risks.append(f"Missing setup items may prevent solver execution: {', '.join(missing_items)}.")
+    if solver_gaps:
+        risks.append(f"Missing setup items may prevent solver execution: {', '.join(solver_gaps)}.")
     if has_mesh and not has_materials:
         risks.append("Mesh present but no material definitions; solver may fail.")
     if has_mesh and not has_boundary_conditions:
@@ -277,10 +279,10 @@ def _build_llm_summary(
     recommended_next_actions: list[str] = []
     if has_archive:
         recommended_next_actions.append(ARCHIVE_REVIEW)
-    if missing_items:
-        recommended_next_actions.append(f"Add missing setup artifacts: {', '.join(missing_items)}.")
-    if ready_for_solver and not has_archive:
-        recommended_next_actions.append("Export to external solver and execute simulation.")
+    if solver_gaps:
+        recommended_next_actions.append(f"Add missing setup artifacts: {', '.join(solver_gaps)}.")
+    elif not has_archive:
+        recommended_next_actions.append("Validate the setup before you execute simulation runs with an external solver.")
     if not present:
         recommended_next_actions.append("Import CAE setup (materials, loads, BCs) or define simulation intent.")
 
@@ -317,16 +319,18 @@ def generate_preprocessing_markdown(summary: dict[str, Any]) -> str:
     lines.append(f"- **Materials:** {'present' if status.get('has_materials') else 'missing'}")
     lines.append(f"- **Loads:** {'present' if status.get('has_loads') else 'missing'}")
     lines.append(f"- **Boundary conditions:** {'present' if status.get('has_boundary_conditions') else 'missing'}")
-    lines.append(f"- **Constraints:** {'present' if status.get('has_constraints') else 'missing'}")
+    lines.append(f"- **Graph constraints (optional):** {'present' if status.get('has_constraints') else 'missing'}")
     lines.append(f"- **Mesh:** {'present' if status.get('has_mesh') else 'missing'}")
     lines.append(f"- **Solver settings:** {'present' if status.get('has_solver_settings') else 'missing'}")
-    lines.append(f"- **Load cases:** {'present' if status.get('has_load_cases') else 'missing'}")
-    lines.append(f"- **CAE mapping:** {'present' if status.get('has_cae_mapping') else 'missing'}")
-    lines.append(f"- **Ready for solver:** {'yes' if status.get('ready_for_solver') else 'no'}")
+    lines.append(f"- **Legacy simulation load cases:** {'present' if status.get('has_load_cases') else 'missing'}")
+    lines.append(f"- **CAE mapping (optional):** {'present' if status.get('has_cae_mapping') else 'missing'}")
+    lines.append(f"- **Ready for solver:** {'yes' if status.get('ready_for_solver') else 'no'} (artifact presence only)")
     lines.append("")
 
     if status.get("missing_items"):
-        lines.append("## Missing items")
+        lines.append("## Missing items (inventory only)")
+        lines.append("")
+        lines.append("The solver check accepts either solver settings or legacy simulation load cases.")
         lines.append("")
         for item in status["missing_items"]:
             lines.append(f"- {item}")

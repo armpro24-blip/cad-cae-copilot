@@ -87,14 +87,14 @@ async def _exercise(root: Path) -> None:
             async with ClientSession(read, write, elicitation_callback=elicit) as client:
                 await client.initialize()
 
-                async def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+                async def call(name: str, arguments: dict[str, Any], *, expect_error: bool = False) -> dict[str, Any]:
                     result = await client.call_tool(name, arguments)
                     text = "".join(getattr(block, "text", "") for block in result.content)
                     is_error = result.model_dump(by_alias=True)["isError"]
                     transcript.write(json.dumps({"tool": name, "input": arguments, "text": text,
                                                  "isError": is_error}) + "\n")
                     transcript.flush()
-                    assert not is_error, text
+                    assert is_error is expect_error, text
                     body = json.loads(text)
                     print(json.dumps({"tool": name, "response": body}), flush=True)
                     return body
@@ -106,7 +106,7 @@ async def _exercise(root: Path) -> None:
                         "summary": "Single steel cantilever, 200 x 20 x 20 mm; clamp left, 100 N -Z right.",
                         "steps": ["Build labelled beam", "Bind static setup", "Mesh 4 mm", "Solve CalculiX"],
                         "assumptions": ["Linear elastic E=210000 MPa, nu=0.3; no target thresholds."]}
-                blocked = await call("cad_confirm_modeling_plan", plan)
+                blocked = await call("cad_confirm_modeling_plan", plan, expect_error=True)
                 assert blocked["code"] == "guide_required", blocked
                 assert approvals == []
                 await call("aieng_agent_readme", {})

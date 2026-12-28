@@ -194,9 +194,12 @@ def _stored_faces(package: Path) -> tuple[dict, list]:
 def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]:
     from ..project_io import require_project_package
 
-    fields = {"step_member", "surface_type", "body_id", "offset", "limit"}
+    fields = {"step_member", "surface_type", "body_id", "offset", "limit", "measure_lands"}
     if not isinstance(query, dict) or query.keys() - fields:
-        raise HTTPException(422, "face_query must be an object with only step_member, surface_type, body_id, offset, limit")
+        raise HTTPException(422, f"face_query must be an object with only {', '.join(sorted(fields))}")
+    if "measure_lands" in query and ("step_member" not in query or type(query["measure_lands"]) is not bool):
+        raise HTTPException(422, "face_query.measure_lands must be boolean and requires step_member")
+    land_faces = {} if query.get("measure_lands") else None
     if "step_member" in query and query["step_member"] not in ("source", "normalized", "generated"):
         raise HTTPException(422, "face_query.step_member must be source, normalized or generated")
     for key in ("surface_type", "body_id"):
@@ -212,14 +215,14 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
     package = require_project_package(settings, project_id)
     if "step_member" in query:
         try:
-            from .step_pair import read_step_faces
+            from .step_pair import measure_lands, read_step_faces
         except ImportError as exc:
             raise HTTPException(422, "STEP inspection requires the backend CAD extra (OCP)") from exc
         try:
             with TemporaryDirectory() as tmp:
                 snapshot = Path(tmp) / "snapshot.aieng"
                 _copy_valid_package(package, snapshot)
-                info, entities = read_step_faces(snapshot, query["step_member"])
+                info, entities = read_step_faces(snapshot, query["step_member"], land_faces)
                 if query["step_member"] != "generated":
                     with ZipFile(snapshot) as archive:
                         info.update(_import_warnings(archive))
@@ -245,6 +248,17 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
         if offset <= total < offset + limit:
             faces.append({key: entity[key] for key in _FACE_FIELDS if key in entity})
         total += 1
+    if land_faces is not None:
+        try:
+            measure_lands(faces, land_faces)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(422, "Cannot measure STEP lands") from exc
+        info["scope"] += (
+            " Lands: single-edge full circular inner rims on returned planes only; minimum in-plane "
+            "gap to any other boundary on that face, not wall thickness or fit."
+        )
     return {
         **info,
         "unknown_surface_count": unknown,
@@ -779,7 +793,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "source_type": "aieng", "out_path": str(destination), "package_sha256": package_sha256,
             "cad_recovery": {"scope": "project_local", "can_undo": False, "can_redo": False},
             "message": (
-                "Copied unchanged. package_sha256 identifies the exact archive bytes. "
+                "Copied unchanged. Package structure validation passed at import only for the "
+                "exact archive bytes identified by package_sha256. Warnings may remain; "
+                "this is not engineering approval. "
                 "Undo and redo history and sidecars stay with the sender. "
                 "For prior edits, request the original workbench project. An embedded source STEP "
                 "does not establish the previous revision. Inspect with aieng_inspect_package "

@@ -34,6 +34,68 @@ def _step(package, role, shape):
     return hashlib.sha256(data).hexdigest()
 
 
+def test_step_lands(project):
+    pytest.importorskip("build123d")
+    from build123d import Bezier, Cylinder, Face, Polyline, Pos, Wire, extrude
+
+    package, inspect = project
+    # Quadratic spline reaches y=8 at x=0, inside the y=10 envelope.
+    sides = Polyline((-10, 10), (-10, -10), (10, -10), (10, 10))
+    top = Bezier((10, 10), (0, 6), (-10, 10))
+    plate = extrude(Face(Wire([*sides.edges(), top])), amount=2)
+    for x, y in [(0, 5), (4, 0), (7, 0)]:
+        plate -= Pos(x, y, 1) * Cylinder(1, 4)
+    _step(package, "source", plate)
+    before = package.read_bytes()
+    query = dict(step_member="source")
+    default = inspect(face_query=query)
+    assert default == inspect(face_query=dict(query, measure_lands=False))
+    assert all("lands" not in face for face in default["faces"])
+    result = inspect(face_query=dict(query, measure_lands=True))
+    assert package.read_bytes() == before
+    assert "not wall thickness or fit" in result["scope"]
+    opened = []
+    for face in result["faces"]:
+        if face["surface_type"] != "plane":
+            assert "lands" not in face
+        elif face["lands"]:
+            z = face["bounding_box"][2]
+            opened.append(z)
+            lands = sorted(face["lands"], key=lambda item: item["center_xyz_mm"][0])
+            assert len(lands) == 3
+            for land, (x, y, gap) in zip(lands, [(0, 5, 2), (4, 0, 1), (7, 0, 1)]):
+                assert land["center_xyz_mm"] == pytest.approx([x, y, z], abs=1e-5)
+                assert land["diameter_mm"] == pytest.approx(2)
+                assert land["min_land_mm"] == pytest.approx(gap)
+    assert sorted(opened) == pytest.approx([0, 2], abs=1e-5)
+
+
+def test_land_errors(project, monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    _step(package, "source", Box(10, 10, 2) - Cylinder(1, 4))
+    for invalid in [dict(measure_lands=True), dict(step_member="source", measure_lands=1)]:
+        assert "measure_lands" in inspect(face_query=invalid)["message"]
+
+    query = dict(step_member="source", measure_lands=True)
+    original = step_pair.BRepExtrema_DistShapeShape
+    calls = 0
+
+    def fail_second(*args):
+        nonlocal calls
+        calls += 1
+        return original() if calls == 2 else original(*args)
+
+    monkeypatch.setattr(step_pair, "BRepExtrema_DistShapeShape", fail_second)
+    error = inspect(face_query=query)
+    assert "Incomplete land distance" in error["message"] and "faces" not in error
+    monkeypatch.setattr(step_pair, "_LAND_BUDGET", 1)
+    assert "budget exceeded" in inspect(face_query=query)["message"]
+
+
 def test_shifted_equal_volume_and_empty(project):
     pytest.importorskip("build123d")
     from build123d import Box, Pos
@@ -59,6 +121,36 @@ def test_shifted_equal_volume_and_empty(project):
         _step(package, role, box)
     result = inspect(compare_step_pair=True)
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+
+
+@pytest.mark.parametrize("case", ["single", "rotation", "multiple", "size", "depth", "interrupted"])
+def test_inward_wall_sites(project, case):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder, Pos, Rot
+
+    def part(edited):
+        x = 3 if edited else (-3 if case == "rotation" else 1)
+        radius = 3 if edited and case == "size" else 2
+        depth = 4 if edited and case == "depth" else 5
+        stock = Box(30, 20, 10) - Pos(x, 0, 5 - depth / 2) * Cylinder(radius, depth)
+        if case == "interrupted":
+            stock -= Pos(0, 0, 2) * Rot(0, 90, 0) * Cylinder(1, 32)
+        if case != "rotation":
+            stock -= Pos(-10 if edited and case == "multiple" else -8, 0, 2.5) * Cylinder(2, 5)
+        return stock
+
+    package, inspect = project
+    _step(package, "source", part(False))
+    _step(package, "generated", part(True))
+    result = inspect(compare_step_pair=True)
+    if case == "single":
+        assert result["bore_site_difference"] == dict(
+            axis="Z", diameter_mm=4, axial_span_mm=[0, 5],
+            original_mm={"X": 1, "Y": 0}, edited_mm={"X": 3, "Y": 0},
+            offset_mm={"X": 2, "Y": 0}, distance_mm=2,
+        )
+    else:
+        assert "bore_site_difference" not in result
 
 
 def test_curved_step_pair(project):
@@ -95,6 +187,70 @@ def test_unreliable_cuts_report_only_net_change(project, monkeypatch, cuts):
     assert "before=48 mm3, after=24 mm3, net=-24 mm3" in error["message"]
     assert "added and removed volumes and locations unknown" in error["message"]
     assert "added" not in error and "removed" not in error
+    assert "Local OCC" not in error["message"]
+
+
+@pytest.mark.parametrize("case", ["mixed", "invalid_check", "failed_direction", "bounded"])
+def test_invalid_cut_local_evidence(project, monkeypatch, case):
+    pytest.importorskip("build123d")
+    from build123d import Box, Pos
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    _step(package, "source", Box(6, 4, 2))  # x = [-3, 3]
+    _step(package, "generated", Pos(2, 0, 0) * Box(6, 4, 2))
+    builder = BRep_Builder()
+    invalid, shell, mixed = TopoDS_Solid(), TopoDS_Shell(), TopoDS_Compound()
+    builder.MakeSolid(invalid)
+    builder.MakeShell(shell)
+    builder.Add(invalid, shell)
+    builder.MakeCompound(mixed)
+    builder.Add(mixed, invalid)
+    # Partial inclusion, shared material, then one candidate exclusive to each side.
+    for x in ([4] * 12 if case == "bounded" else [4.5, 0, 4, -3]):
+        builder.Add(mixed, BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 1, 1, 1).Solid())
+
+    class BadCut:
+        def IsDone(self):
+            return True
+
+        def Shape(self):
+            return mixed
+
+    cut, boolean = step_pair.BRepAlgoAPI_Cut, step_pair._boolean
+    monkeypatch.setattr(step_pair, "BRepAlgoAPI_Cut", lambda *args: BadCut() if args else cut())
+    directions = 0
+
+    def inject(op, left, right):
+        nonlocal directions
+        if isinstance(op, cut) and step_pair._volume(left) > 40:
+            directions += 1
+            if case == "failed_direction" and directions == 1:
+                raise RuntimeError("no candidates")
+            return mixed
+        if case == "invalid_check" and isinstance(op, cut):
+            return invalid
+        return boolean(op, left, right)
+
+    monkeypatch.setattr(step_pair, "_boolean", inject)
+    error = inspect(compare_step_pair=True)
+    message = error["message"]
+    assert directions == 2
+    assert error["status"] == "error" and message.startswith("422:")
+    assert "net=+0 mm3; added and removed volumes and locations unknown." in message
+    if case == "invalid_check":
+        assert "Local OCC" not in message
+        return
+    assert "incomplete, may overlap; do not sum; no approval" in message
+    assert message.count("XYZ mm") == {"mixed": 2, "failed_direction": 1, "bounded": 3}[case]
+    if case != "failed_direction":
+        assert "added 1 mm3 XYZ mm [4,0,0] to [5,1,1]" in message
+    if case != "bounded":
+        assert "removed 1 mm3 XYZ mm [-3,0,0] to [-2,1,1]" in message
 
 
 @pytest.mark.parametrize("case", ["current", "missing", "invalid", "stale", "gap", "duplicate", "malformed", "oversize"])
@@ -166,6 +322,8 @@ def test_compare_step_to(tmp_path, project):
     before = package.read_bytes(), delivery.read_bytes()
     same = inspect(compare_step_to=dict(target, reference_member="source"))
     assert same["added"] == same["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+    assert "not proof of identity" in same["scope"]
+    assert "wall changes" not in same["scope"]
     changed = inspect(compare_step_to=target)
     assert inspect(compare_step_to=dict(target, delivered_member="source")) == changed
     for role, project_id, member, sha in (("reference", pid, "generated", generated),
@@ -188,6 +346,46 @@ def test_compare_step_to(tmp_path, project):
     with pytest.warns(UserWarning, match="Duplicate"):
         _step(delivery, "source", box)
     assert "duplicate" in inspect(compare_step_to=target)["message"]
+
+
+def test_compare_step_to_wall_changes(tmp_path, project, monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder
+    from app import step_bore
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    box = Box(20, 20, 5)
+    _step(package, "source", box)
+    _step(package, "generated", box - Cylinder(2, 8))
+    _step(delivery, "source", box)
+    _step(delivery, "generated", box - Cylinder(3, 8))
+    target = dict(project_id=other, reference_member="generated", delivered_member="generated")
+    result = inspect(compare_step_to=target)
+    assert result["removed"]["volume_mm3"] == pytest.approx(25 * math.pi)
+    assert "Partial measured wall changes" in result["scope"]
+    assert "reference (original) → delivered (edited)" in result["scope"]
+    assert "inward diameter 4.0000 → 6.0000 mm" in result["scope"]
+    assert "no preservation, fit or approval" in result["scope"]
+
+    def fail(*args):
+        raise RuntimeError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(step_bore, "solid_faces", fail)
+        fallback = inspect(compare_step_to=target)
+        assert fallback["removed"] == result["removed"]
+        assert "wall changes" not in fallback["scope"]
+
+    monkeypatch.setattr(step_pair, "_difference", fail)
+    reverse = dict(target, project_id=package.parent.name)
+    error = inspect(project_id=other, compare_step_to=reverse)
+    assert error["status"] == "error" and error["message"].startswith("422: OCC Boolean difference failed")
+    assert "added and removed volumes and locations unknown" in error["message"]
+    assert "inward diameter 6.0000 → 4.0000 mm" in error["message"]
+    assert "no preservation, fit or approval" in error["message"]
 
 
 @pytest.mark.parametrize("role", ["source", "generated"])

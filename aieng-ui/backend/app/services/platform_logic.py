@@ -778,7 +778,11 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
                     "messages": [
                         {
                             "level": "WARN",
-                            "text": "Provider summary unavailable; limited ZIP inspection only, no validation performed.",
+                            "text": (
+                                "Provider summary unavailable; limited ZIP inspection only. "
+                                "No validation was performed during this inspection. "
+                                "For current status, run aieng_validate and check validation_ok."
+                            ),
                         },
                         *[
                             {"level": "WARN", "text": f"{member_name} missing"}

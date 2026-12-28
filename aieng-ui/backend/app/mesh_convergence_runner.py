@@ -308,6 +308,7 @@ def run_mesh_convergence(
         solves = [evaluate_value(s) for s in clean_sizes]
     solved = [s for s in solves if s.get("solver_executed")]
 
+    missing_finest = []
     for metric in ([] if auto_order else metric_names):
         levels = [
             {
@@ -325,6 +326,15 @@ def run_mesh_convergence(
             safety_factor=safety_factor,
             converged_gci_percent=converged_gci_percent,
         )
+
+        # The analyzer drops unusable values and may pass on coarser grids alone.
+        rep = convergence[metric]
+        if rep["converged"] is True and not any(
+            level["size"] == clean_sizes[-1] for level in rep["levels"]
+        ):
+            missing_finest.append(metric)
+            rep.update(converged=None, verdict="indeterminate",
+                       message=f"No usable {metric} on the finest attempted mesh ({clean_sizes[-1]:g} mm).")
 
     diagnosis = None
     # Production always supplies the key, even when inspection failed. Legacy
@@ -396,6 +406,11 @@ def run_mesh_convergence(
             _attach_strength(pkg, report, snapshot)
         if diagnosis["withhold_reinforcement"]:
             report["next_step"] = diagnosis["guidance"]
+    if missing_finest:
+        report["next_step"] = (
+            f"Retry the finest mesh ({clean_sizes[-1]:g} mm) and verify results for "
+            + ", ".join(missing_finest) + "."
+        )
     if auto_order:
         last = trace[-1]
         reason = last["reason"].replace("_", " ")

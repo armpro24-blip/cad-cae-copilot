@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from .model_identity import model_snapshot
 from .package_inspection import PackageReadCache
 
@@ -282,7 +283,9 @@ def build_brep_digest(
             parts.append(f"radius={float(face['radius_mm']):.2f}mm")
         if face.get("roles"):
             parts.append("roles=" + ",".join(face["roles"]))
-        parts.append(f"label=\"{entity_index.get(face['id'], {}).get('label', face['id'])}\"")
+        # Other labels only repeat the type, roles and normal printed above.
+        if face.get("standard_part"):
+            parts.append(f"label=\"{entity_index.get(face['id'], {}).get('label', face['id'])}\"")
         lines.append("  ".join(parts))
 
     if inferred_adj:
@@ -836,7 +839,7 @@ def _write_members_atomic(package_path: Path, files: dict[str, bytes]) -> None:
         with zipfile.ZipFile(package_path, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in files:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, content in files.items():
                 dst.writestr(name, content)
         replace_file(tmp, package_path)

@@ -3384,6 +3384,34 @@ def _geometry_report_for_response(report: dict[str, Any], response_detail: str) 
     return report
 
 
+def _drop_edit_repeats(result: dict[str, Any]) -> dict[str, Any]:
+    """Return a compact edit response that states each verdict and count once.
+
+    ``last_edit_diff`` is stored with the verdicts the response also carries, and
+    ``geometry_verification`` holds the counts of ``topology_change``. Only equal
+    values go, so a survival check of the referenced faces stays.
+    """
+    if result.get("response_detail") != "compact":
+        return result
+    out = dict(result)
+    verification = result.get("geometry_verification")
+    if isinstance(verification, dict):
+        change = verification.get("topology_change") or {}
+        repeats = set()
+        if change and change == result.get("topology_change"):
+            repeats.add("topology_change")
+        if verification.get("face_edge_survival") == change.get("entity_id_changes"):
+            repeats.add("face_edge_survival")
+        out["geometry_verification"] = {k: v for k, v in verification.items() if k not in repeats}
+    diff = result.get("last_edit_diff")
+    if isinstance(diff, dict):
+        shown = ("regression_diff", "critique_diff", "geometry_verification")
+        out["last_edit_diff"] = {
+            k: v for k, v in diff.items() if not (k in shown and v == result.get(k))
+        }
+    return out
+
+
 _BUILD123D_CACHE_FORMAT_VERSION = "4"
 def _parse_cache_env(key: str, default: int) -> int:
     try:
@@ -11258,7 +11286,7 @@ def _apply_parameter_edits(
     adjustments = _helper_adjustments_from_mesh_meta(mesh_meta)
     if adjustments:
         result["helper_adjustments"] = adjustments
-    return result
+    return _drop_edit_repeats(result)
 
 
 def _cad_parameter_values_equal(left: Any, right: Any) -> bool:
@@ -11537,7 +11565,7 @@ def _rebuild_after_part_edit(
     adjustments = _helper_adjustments_from_mesh_meta(mesh_meta)
     if adjustments:
         result["helper_adjustments"] = adjustments
-    return result
+    return _drop_edit_repeats(result)
 
 
 def _read_source_and_state(

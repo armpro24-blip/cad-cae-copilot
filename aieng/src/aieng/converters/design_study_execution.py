@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 from aieng.converters.design_study import (
     DESIGN_STUDY_PROBLEM_PATH,
@@ -392,7 +393,7 @@ def _finish(package_path: Path, iters_doc: dict[str, Any], problem_status: str,
         ):
             for item in src.infolist():
                 if item.filename not in members:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in members.items():
                 dst.writestr(name, data)
         replace_file(tmp, package_path)

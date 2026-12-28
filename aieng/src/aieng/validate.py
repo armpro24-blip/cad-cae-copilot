@@ -231,7 +231,7 @@ def _validate_zip_members(package: zipfile.ZipFile, names: set[str]) -> Iterable
     converter_sourced = source_mode == "converter"
 
     for directory in PACKAGE_DIRECTORIES:
-        if directory in names:
+        if any(name.startswith(directory) for name in names):
             messages.append(ValidationMessage(Level.PASS, f"{directory} exists"))
         else:
             messages.append(ValidationMessage(Level.WARN, f"{directory} missing"))

@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 
 from .shape_ir import _node_id, _shape_nodes, resolve_representation
@@ -382,7 +383,7 @@ def write_patch_report(package_path: str | Path, report: dict[str, Any]) -> None
         ):
             for item in src.infolist():
                 if item.filename != PATCH_REPORT_PATH:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(PATCH_REPORT_PATH, data)
         replace_file(tmp, package_path)
     except Exception:

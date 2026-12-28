@@ -978,10 +978,14 @@ def test_archive_summary_distinguishes_provider_limits_from_failures(tmp_path: P
     summary = package_summary(settings, pid)
     assert summary["summary_error"] is None
     assert summary["summary_mode"] == "zip_fallback"
+    assert summary["validation"]["status"] == "degraded"
     assert summary["validation"]["report_ok"] is None
     messages = summary["validation"]["messages"]
-    assert len(messages) == 1 and "no validation" in messages[0]["text"]
-    assert "missing" not in messages[0]["text"]
+    assert len(messages) == 1
+    warning = messages[0]["text"]
+    assert "No validation was performed during this inspection" in warning
+    assert "aieng_validate" in warning and "validation_ok" in warning
+    assert "missing" not in warning
 
     def fail(self, *, package_path):
         raise RuntimeError("unexpected provider failure")

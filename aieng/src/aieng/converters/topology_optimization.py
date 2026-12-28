@@ -43,6 +43,7 @@ from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import MatrixRankWarning, spsolve
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 from aieng.cae_setup_view import load_cae_setup
 from aieng.simulation.cae_mapping_writer import mapping_target_id
@@ -1271,7 +1272,7 @@ def _replace_members(package_path: Path, members: dict[str, bytes]) -> None:
         ):
             for item in src.infolist():
                 if item.filename not in members:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in members.items():
                 dst.writestr(name, data)
         replace_file(tmp, package_path)
