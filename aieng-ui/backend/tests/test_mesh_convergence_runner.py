@@ -94,6 +94,41 @@ def test_failed_solve_is_dropped_from_analysis(fake_project) -> None:
     assert report["convergence"]["max_von_mises_stress"]["verdict"] == "two_grid_relative_change_only"
 
 
+@pytest.mark.parametrize("finest", [None, {"max_displacement": 2.0}])
+def test_finest_evidence_required_per_metric(valid_project, finest) -> None:
+    stress = "max_von_mises_stress"
+    table = {h: {stress: 10 + h**2, "max_displacement": 2.0} for h in (1, 0.5, 0.25)}
+    table[0.125] = finest
+    report = run_mesh_convergence(
+        None, "proj1", mesh_sizes=list(table), evaluate_value=_evaluator(table),
+    )
+    with zipfile.ZipFile(valid_project) as zf:
+        saved = json.loads(zf.read(MESH_CONVERGENCE_REPORT_PATH))
+    assert saved["overall_verdict"] == report["overall_verdict"]
+    for result in (report, saved):
+        assert result["overall_verdict"] == "indeterminate"
+        assert result["verdicts"][stress] == "indeterminate"
+        analysis = result["convergence"][stress]
+        assert analysis["converged"] is None
+        assert analysis["level_count"] == 3
+        assert "finest" in analysis["message"].lower()
+        assert "0.125" in result["next_step"]
+        assert result["convergence"]["max_displacement"]["converged"] is (
+            None if finest is None else True
+        )
+
+
+@pytest.mark.parametrize("failed, expected", [(2, "converged"), (0.25, "not_converged")])
+def test_coarse_failure_or_existing_nonpass(fake_project, failed, expected) -> None:
+    table = {h: {"max_displacement": 3 + h**2} for h in (2, 1, 0.5, 0.25)}
+    table[failed] = None
+    report = run_mesh_convergence(
+        None, "proj1", mesh_sizes=list(table), metrics=["max_displacement"],
+        evaluate_value=_evaluator(table),
+    )
+    assert report["overall_verdict"] == expected
+
+
 def test_requires_two_sizes(fake_project) -> None:
     r = run_mesh_convergence(None, "proj1", mesh_sizes=[1.0], evaluate_value=_evaluator({}))
     assert r["status"] == "error" and r["code"] == "bad_input"
