@@ -1,4 +1,4 @@
-"""Download or export the same current STEP used by drawings and simulation."""
+"""Download current STEP or export a packaged current or original STEP."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from .project_io import compute_topology_hash, get_project, project_dir, resolve_project_path
+from .project_io import compute_topology_hash, get_project, project_dir, require_project_package, resolve_project_path
 from .simulation_runner import GEOMETRY_STEP_MEMBERS
 
 
@@ -30,6 +30,19 @@ def current_step(settings: Settings, project_id: str) -> tuple[bytes, str | None
                     topology = json.loads(zf.read(key)) if key in names else None
                     return zf.read(member), compute_topology_hash(topology)
     raise NoGeometry("The project has no STEP geometry to export.")
+
+
+def _source_step(settings: Settings, pid: str) -> tuple[bytes, dict]:
+    from .runtime_registry.aieng import _copy_valid_package
+    from .runtime_registry.step_pair import _read
+
+    with tempfile.TemporaryDirectory() as work:
+        snapshot = Path(work) / "snapshot.aieng"
+        _copy_valid_package(require_project_package(settings, pid), snapshot)
+        with zipfile.ZipFile(snapshot) as archive:
+            # Validate the solid(s), but publish original bytes, not a CAD round trip.
+            _, identity = _read(archive, "geometry/source.step")
+            return archive.read(identity["member"]), identity
 
 
 def _destination(settings: Settings, pid: str, output: str) -> Path:
@@ -62,9 +75,20 @@ def _destination(settings: Settings, pid: str, output: str) -> Path:
 def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
     """Publish a STEP copy without modifying the project package or source."""
     pid = str(inp.get("project_id") or "")
+    member = inp.get("step_member", "current")
+    if member not in ("current", "source"):
+        return {"status": "error", "code": "invalid_step_member", "message": "Use step_member current or source."}
     try:
         target = _destination(settings, pid, str(inp.get("output_path") or ""))
-        content, geometry_id = current_step(settings, pid)
+        if member == "source":
+            try:
+                content, identity = _source_step(settings, pid)
+            except Exception as exc:
+                return {"status": "error", "code": "source_unavailable",
+                        "message": f"Cannot export geometry/source.step: {exc}"}
+        else:
+            content, geometry_id = current_step(settings, pid)
+            identity = {"geometry_id": geometry_id}
         target.parent.mkdir(exist_ok=True)
         if inp.get("overwrite") is True:
             # Replace the directory entry atomically; never truncate through a link.
@@ -83,4 +107,4 @@ def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "code": "invalid_output_path", "message": str(exc)}
     except (OSError, zipfile.BadZipFile) as exc:
         return {"status": "error", "code": "export_failed", "message": str(exc)}
-    return {"status": "completed", "path": str(target), "geometry_id": geometry_id, "bytes": len(content)}
+    return {"status": "completed", "path": str(target), **identity, "bytes": len(content)}
