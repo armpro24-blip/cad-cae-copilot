@@ -56,6 +56,7 @@ from aieng.replace_file import replace_file
 from aieng.zip_copy import read_raw, write_raw
 from .. import FORMAT_VERSION
 from ..schema_versions import FIELD_REGIONS_SCHEMA
+from .parse_once import parse_once
 
 FIELD_REGIONS_PATH = "results/field_regions.json"
 
@@ -257,7 +258,7 @@ def _compute_node_values(
             if nid not in coords:
                 continue
             tensor = stress_tensor_from_frd(components, vals)
-            if tensor is None or any(v is None for v in tensor):
+            if tensor is None or None in tensor:
                 continue
             node_values[nid] = von_mises(tensor)
 
@@ -318,7 +319,10 @@ def _extract_node_coords_from_frd(frd_path: Path) -> dict[int, tuple[float, floa
         text = frd_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
+    return dict(parse_once(_parse_node_coords, text))
 
+
+def _parse_node_coords(text: str) -> dict[int, tuple[float, float, float]]:
     from .frd_result_extractor import _detect_frd_layout
 
     lines = text.splitlines()

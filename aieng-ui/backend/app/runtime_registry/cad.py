@@ -287,15 +287,19 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
     def _tool_cad_export_step(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from ..step_export import export_step
 
-        return export_step(active_settings, inp)
+        result = export_step(active_settings, inp)
+        if inp.get("step_member") == "undo":
+            result["drawing"] = None  # Suppress the runtime's live drawing refresh, even on rejection.
+        return result
 
     rt.register_tool(
         "cad.export_step",
         _tool_cad_export_step,
         destructive=True,
         description=(
-            "Export current STEP (default) or source (exact geometry/source.step + SHA256) to project "
-            "exports/. include_changes: new current only, measured source → generated .changes.md. "
+            "STEP to exports/: current (default), source (original + SHA256), undo (one undo without "
+            "applying; live expected_revision_id required, no overwrite). "
+            "include_changes: new current only, measured source → generated .changes.md. "
             "Overwrite only with explicit permission. Check returned "
             "path via cad.validate_subpart build123d.import_step, print measurements without result. "
             "Never re-convert into this project."

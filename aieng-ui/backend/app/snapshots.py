@@ -22,7 +22,9 @@ import hashlib
 import json
 import re
 import shutil
+import stat
 import tempfile
+from contextlib import contextmanager
 from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member
 import zipfile
@@ -433,7 +435,7 @@ def record_undo(settings: Any, project_id: str, before: dict[str, Any] | None) -
         return
 
 
-def _history(directory: Path, project_id: str, package: Path) -> tuple[Path, bool]:
+def _history_target(directory: Path, project_id: str, package: Path) -> tuple[Path, bool, str]:
     entry = json.loads((directory / "undo.json").read_text(encoding="utf-8"))
     sid = entry["snapshot_id"]
     if not (_SNAPSHOT_ID_RE.fullmatch(sid) and entry["project_id"] == project_id
@@ -442,10 +444,58 @@ def _history(directory: Path, project_id: str, package: Path) -> tuple[Path, boo
         raise ValueError("No matching reversible edit")
     target = directory / f"{sid}.aieng"
     rows = _read_manifest(directory / _MANIFEST_NAME)
-    if (sum(row.get("snapshot_id") == sid for row in rows) != 1
-            or target.is_symlink() or entry["sha256"] != _backup_digest(target)):
+    if sum(row.get("snapshot_id") == sid for row in rows) != 1 or target.is_symlink():
         raise ValueError("Missing or damaged undo snapshot")
-    return target, entry["redo"]
+    return target, entry["redo"], entry["sha256"]
+
+
+def _history(directory: Path, project_id: str, package: Path) -> tuple[Path, bool]:
+    target, redo, digest = _history_target(directory, project_id, package)
+    if digest != _backup_digest(target):
+        raise ValueError("Missing or damaged undo snapshot")
+    return target, redo
+
+
+def _local_history_file(path: Path) -> None:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("Expected a project-local history file")
+
+
+@contextmanager
+def undo_geometry(settings: Any, project_id: str, expected: str):
+    """Keep the live package locked through export of a verified one-undo CAD member."""
+    from .project_io import get_project, require_project_package
+    from .runtime_registry.aieng import _copy_valid_package
+
+    package = require_project_package(settings, project_id)
+    directory = _snapshots_dir(settings, project_id)
+    with FileLock(str(package) + ".lock", timeout=30), tempfile.TemporaryDirectory() as work:
+        original = package.stat()
+        if expected != _revision(package):
+            raise ValueError("Refresh the current revision")
+        if directory.resolve() != directory.parent.resolve() / directory.name:
+            raise ValueError("Expected project-local snapshots")
+        _local_history_file(directory / "undo.json")
+        _local_history_file(directory / _MANIFEST_NAME)
+        target, redo, digest = _history_target(directory, project_id, package)
+        if redo:
+            raise ValueError("Only redo is available")
+        _local_history_file(target)
+        # Verify the exact private copy we read, not a path subsequently reopened.
+        snapshot = Path(work) / "undo.aieng"
+        if _copy_valid_package(target, snapshot, hash_package=True) != digest:
+            raise ValueError("Damaged undo snapshot")
+        with zipfile.ZipFile(snapshot) as archive:
+            changes, topology, _ = _snapshot_cad_members(archive)
+            member = "geometry/generated.step" if "geometry/generated.step" in changes else "geometry/normalized.step"
+            current = package.stat()
+            if (get_project(settings, project_id)["id"] != project_id
+                    or require_project_package(settings, project_id) != package
+                    or current.st_ino != original.st_ino or current.st_mtime_ns != original.st_mtime_ns):
+                raise ValueError("Project changed during export")
+            yield archive, member, topology
 
 
 def history_flags(settings: Any, project_id: str) -> dict[str, bool]:

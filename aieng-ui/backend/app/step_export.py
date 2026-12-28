@@ -1,7 +1,8 @@
-"""Download current STEP or export a packaged current or original STEP."""
+"""Download current STEP or export current, original or one-undo geometry."""
 from __future__ import annotations
 
 import json
+import re
 import stat
 import tempfile
 import zipfile
@@ -47,15 +48,14 @@ def _validated_snapshot(settings: Settings, pid: str):
             yield archive
 
 
-def _source_step(settings: Settings, pid: str) -> tuple[bytes, dict]:
+def _verified_step(archive: zipfile.ZipFile, member: str) -> tuple[bytes, dict]:
     from .runtime_registry.step_pair import _read
 
-    with _validated_snapshot(settings, pid) as archive:
-        # Validate the solid(s), but publish original bytes, not a CAD round trip.
-        _, identity = _read(archive, "geometry/source.step", exclude_vertices=True)
-        if count := identity.pop("excluded_vertex_count", 0):
-            identity["preserved_vertex_count"] = count
-        return archive.read(identity["member"]), identity
+    # Validate the solid(s), but publish original bytes, not a CAD round trip.
+    _, identity = _read(archive, member, exclude_vertices=True)
+    if count := identity.pop("excluded_vertex_count", 0):
+        identity["preserved_vertex_count"] = count
+    return archive.read(member), identity
 
 
 def _measured_step(settings: Settings, pid: str) -> tuple[bytes, str | None, str]:
@@ -97,10 +97,23 @@ def _destination(settings: Settings, pid: str, output: str) -> Path:
 
 def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
     """Publish a STEP copy without modifying the project package or source."""
+    with ExitStack() as stack:
+        return _export_step(settings, inp, stack)
+
+
+def _export_step(settings: Settings, inp: dict[str, Any], stack: ExitStack) -> dict[str, Any]:
     pid = str(inp.get("project_id") or "")
     member = inp.get("step_member", "current")
-    if member not in ("current", "source"):
-        return {"status": "error", "code": "invalid_step_member", "message": "Use step_member current or source."}
+    if member not in ("current", "source", "undo"):
+        return {"status": "error", "code": "invalid_step_member", "message": "Use current, source or undo."}
+    expected = inp.get("expected_revision_id")
+    if member == "undo":
+        if (not isinstance(inp.get("project_id"), str) or not isinstance(expected, str)
+                or not re.fullmatch(r"0|[1-9][0-9]*", expected) or inp.get("overwrite", False) is not False
+                or inp.keys() - {"project_id", "output_path", "step_member", "expected_revision_id",
+                                 "include_changes", "overwrite"}):
+            return {"status": "error", "code": "invalid_request",
+                    "message": "Undo export requires canonical live expected_revision_id and a new filename only."}
     changes = inp.get("include_changes", False)
     overwrite = inp.get("overwrite") is True
     if not isinstance(changes, bool) or (changes and (member != "current" or overwrite)):
@@ -125,9 +138,20 @@ def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
                 return {"status": "error", "code": "changes_unavailable",
                         "message": f"Cannot compare geometry/source.step and geometry/generated.step: {exc}"}
             identity = {"geometry_id": geometry_id, "change_list_path": str(companion)}
+        elif member == "undo":
+            from .snapshots import undo_geometry
+
+            try:
+                archive, name, topology = stack.enter_context(undo_geometry(settings, pid, expected))
+                content, identity = _verified_step(archive, name)
+                identity.update(step_member="undo", live_revision_id=expected,
+                                geometry_id=compute_topology_hash(topology))
+            except Exception as exc:
+                return {"status": "error", "code": "undo_unavailable", "message": f"Cannot export undo STEP: {exc}"}
         elif member == "source":
             try:
-                content, identity = _source_step(settings, pid)
+                with _validated_snapshot(settings, pid) as archive:
+                    content, identity = _verified_step(archive, "geometry/source.step")
             except Exception as exc:
                 return {"status": "error", "code": "source_unavailable",
                         "message": f"Cannot export geometry/source.step: {exc}"}
@@ -141,14 +165,15 @@ def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
                 staged = Path(work) / "model.step"
                 staged.write_bytes(content)
                 staged.replace(target)
-        elif changes:
+        elif changes or member == "undo":
             with ExitStack() as rollback:
                 with target.open("xb") as stream:
                     rollback.callback(target.unlink, missing_ok=True)
-                    with companion.open("x", encoding="utf-8") as markdown:
-                        rollback.callback(companion.unlink, missing_ok=True)
-                        stream.write(content)
-                        markdown.write(report)
+                    stream.write(content)
+                    if changes:
+                        with companion.open("x", encoding="utf-8") as markdown:
+                            rollback.callback(companion.unlink, missing_ok=True)
+                            markdown.write(report)
                 rollback.pop_all()
         else:
             with target.open("xb") as stream:
