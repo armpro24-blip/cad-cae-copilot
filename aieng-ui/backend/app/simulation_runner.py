@@ -135,15 +135,22 @@ def _read_mesh_inp_member(package_path: Path) -> tuple[bytes | None, str | None]
     return None, None
 
 
-def _extract_step(package_path: Path, work_dir: Path) -> Path | None:
-    """Extract the geometry STEP file to work_dir. Returns path or None."""
+def _step_bytes(package_path: Path) -> bytes | None:
     for candidate in GEOMETRY_STEP_MEMBERS:
         raw = _read_member(package_path, candidate)
         if raw:
-            out = work_dir / "model.step"
-            out.write_bytes(raw)
-            return out
+            return raw
     return None
+
+
+def _extract_step(package_path: Path, work_dir: Path) -> Path | None:
+    """Extract the geometry STEP file to work_dir. Returns path or None."""
+    raw = _step_bytes(package_path)
+    if not raw:
+        return None
+    out = work_dir / "model.step"
+    out.write_bytes(raw)
+    return out
 
 
 def _write_results_to_package(
@@ -292,6 +299,46 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["error"] = str(exc) or type(exc).__name__
 
 
+class _InvalidRefinement(ValueError):
+    pass
+
+
+def _refine_face_boundaries(gmsh, faces: list[dict], size: float) -> None:
+    # Match the actual STEP faces after fragmentation, never a mesh ELSET or
+    # a guessed Gmsh tag. Include trims: their chords determine planar area.
+    model = gmsh.model
+
+    def matches_identity(tag: int, face: dict) -> bool:
+        area = model.occ.getMass(2, tag)
+        bounds = model.getBoundingBox(2, tag)
+        # cad_generation records the entire face identity at four decimals.
+        # Round only OCC values so full-precision records retain their precision.
+        return (
+            math.isclose(area, face["area"], rel_tol=1e-6)
+            and all(abs(x - y) <= 1e-5 for x, y in zip(bounds, face["bounding_box"], strict=True))
+        ) or (
+            round(area, 4) == face["area"]
+            and [round(x, 4) for x in bounds] == face["bounding_box"]
+        )
+
+    tags = []
+    for face in faces:
+        matches = [
+            tag for _, tag in model.getEntities(2)
+            if model.getType(2, tag) == "Plane" and matches_identity(tag, face)
+        ]
+        if (len(matches) != 1 or matches[0] in tags
+                or len(model.getAdjacencies(2, matches[0])[0]) != 1):
+            raise _InvalidRefinement(f"No unique exterior STEP face for @face:{face['id']}.")
+        tags.extend(matches)
+    field = model.mesh.field
+    local = field.add("Constant")
+    field.setNumbers(local, "SurfacesList", tags)
+    field.setNumber(local, "IncludeBoundary", 1)
+    field.setNumber(local, "VIn", size / 4)
+    field.setAsBackgroundMesh(local)
+
+
 def _mesh_with_gmsh(
     step_path: Path,
     work_dir: Path,
@@ -303,6 +350,7 @@ def _mesh_with_gmsh(
     sizing_patch: _SizingPatch | None = None,
     solve_mesh: _SolveMesh | None = None,
     local_grid: LocalGrid | None = None,
+    refine_faces: list[dict] | None = None,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -380,10 +428,12 @@ def _mesh_with_gmsh(
                 install_field(gmsh.model.mesh.field, local, mesh_size_mm)
         if local_grid:
             local_grid.configure(gmsh, volumes, mesh_size_mm)
+        if refine_faces:
+            _refine_face_boundaries(gmsh, refine_faces, mesh_size_mm)
         gmsh.model.mesh.generate(3)
         if local_grid:
             local_grid.check_count(_volume_element_count(gmsh))
-        elif not _volume_element_count(gmsh):
+        elif not refine_faces and not _volume_element_count(gmsh):
             # Frontal-Delaunay can return zero tetrahedra with no error at all
             # (measured on a 1018-face STEP part). Delaunay sometimes succeeds
             # where it fails, and when it does not, it names the bad surface.
@@ -405,7 +455,7 @@ def _mesh_with_gmsh(
             _check_volume_coverage(gmsh, volumes)
         elif solve_mesh is not None or quality_out is None or sizing_patch is not None:
             raise ValueError("No solid elements in mesh")
-        if not local_grid and int(element_order) >= 2 and quality["inverted_element_count"]:
+        if not local_grid and not refine_faces and int(element_order) >= 2 and quality["inverted_element_count"]:
             # Preserve the fragmented OCC model and physical tags, not the mesh.
             # Moving midsides to chords would change holes and shared interfaces.
             retry = {
@@ -1450,11 +1500,58 @@ def assess_mesh_accuracy(
     return result
 
 
+def _refinement_basis(package: Path, mesh: bytes, step_hash: str) -> tuple[float, int]:
+    meta = json.loads(_read_member(package, MESH_METADATA_PATH) or b"{}")
+    order = meta.get("element_order")
+    if (type(order) is not int or order not in (1, 2)
+            or meta.get("generator") != "gmsh" or meta.get("step_sha256") != step_hash
+            or meta.get("geometry_revision") != _package_geometry_revision(package)
+            or meta.get("mesh_sha256") != hashlib.sha256(mesh).hexdigest()
+            or meta.get("element_type") != ("C3D4" if order == 1 else "C3D10")
+            or "area_refinement" in meta):
+        raise ValueError("Require current, unadjusted Gmsh mesh.")
+    return _positive_mesh_size_mm(meta["target_size_mm"]), order
+
+
+def _area_mismatch_faces(package: Path, work: Path, token: str, step_hash: str,
+                         size: float, order: int) -> list[dict]:
+    def read(name: str) -> bytes | None:
+        return _read_member(package, name)
+
+    mesh = read(CANONICAL_MESH_INP_PATH)
+    if (not mesh or token != source_deck_input_hash(read)
+            or _refinement_basis(package, mesh, step_hash) != (size, order)):
+        raise ValueError("Require matching input_hash, size and order.")
+
+    topology = json.loads(read(_TOPOLOGY_PATH))
+    mapping = json.loads(read(_CAE_MAPPING_PATH))
+    prior = work / "prior.inp"
+    prior.write_bytes(mesh)
+    diagnostics = {}
+    methods = {}
+    sets = _build_nsets(_parse_inp_nodes(prior), topology, mapping, mesh.decode(),
+                        methods=methods, diagnostics=diagnostics)
+    return _refinement_targets(topology, sets, methods, diagnostics)
+
+
+def _refinement_targets(topology: dict, sets: dict, methods: dict, diagnostics: dict) -> list[dict]:
+    issues = [issue for group in diagnostics.values() for issue in group]
+    ids = {issue["face_id"] for issue in issues}
+    entities = topology.get("entities") or topology.get("faces") or []
+    faces = [f for f in entities if f.get("type") == "face" and f.get("id") in ids]
+    if (not 1 <= len(ids) <= 4 or len(faces) != len(ids)
+            or any(not nodes and methods.get(name) != "area_mismatch" for name, nodes in sets.items())
+            or any(issue["candidate_count"] != 1 for issue in issues)):
+        raise ValueError("Require one to four unambiguous area mismatches; inspect unresolved bindings.")
+    return faces
+
+
 def generate_mesh_for_package(
     package_path: Path,
     *,
     mesh_size_mm: float | None = None,
     element_order: int = DEFAULT_ELEMENT_ORDER,
+    refine_area_mismatches: str | None = None,
 ) -> dict[str, Any]:
     """Mesh the package's STEP geometry with Gmsh and persist the FE mesh.
 
@@ -1468,6 +1565,8 @@ def generate_mesh_for_package(
     conditions/loads, assemble a solver deck, or run a solver. Those remain the
     job of the setup/deck/solver tools. Mesh size is taken from the ``mesh_size_mm``
     argument, then setup.yaml, solver settings, prior results, or automatic sizing.
+    Pass the current source-deck input hash as refine_area_mismatches for one
+    local adjustment at unchanged base size and order; recheck bindings afterward.
 
     Returns a status dict. Degrades honestly: ``tools_unavailable`` when Gmsh is
     not importable, ``no_geometry`` when the package has no STEP, ``mesh_failed``
@@ -1515,10 +1614,25 @@ def generate_mesh_for_package(
         diagnosis: dict[str, Any] = {}
         try:
             step_sha256 = hashlib.sha256(step_path.read_bytes()).hexdigest()
+            refinement = {}
+            options = {}
+            if refine_area_mismatches is not None:
+                try:
+                    faces = _area_mismatch_faces(package_path, work, refine_area_mismatches,
+                                                 step_sha256, size, order)
+                except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                    raise _InvalidRefinement(str(exc)) from exc
+                options["refine_faces"] = faces
+                refinement["area_refinement"] = {
+                    "face_ids": [f["id"] for f in faces], "target_size_mm": size / 4,
+                    "input_hash": refine_area_mismatches,
+                }
             mesh_inp = _mesh_with_gmsh(
                 step_path, work, size, element_order=order, quality_out=jacobian,
-                mesh_diagnosis=diagnosis,
+                mesh_diagnosis=diagnosis, **options,
             )
+        except _InvalidRefinement as exc:
+            return {"status": "error", "code": "bad_input", "message": str(exc)}
         except InvertedElementsError as exc:
             return {"status": "mesh_failed", "code": "inverted_elements",
                     "message": str(exc), "target_size_mm": size, "jacobian": exc.quality}
@@ -1616,6 +1730,7 @@ def generate_mesh_for_package(
         "generator": "gmsh",
         "step_sha256": step_sha256,
         "mesh_sha256": hashlib.sha256(mesh_bytes).hexdigest(),
+        **refinement,
         "element_type": element_type,
         "element_order": order,
         "node_count": node_count,
@@ -1639,6 +1754,7 @@ def generate_mesh_for_package(
 
     return {
         "status": "success",
+        **refinement,
         "node_count": node_count,
         "element_count": element_count,
         "element_type": element_type,
@@ -2679,8 +2795,20 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
     }
     empty_nset_faces = {name: entity_faces.get(name, []) for name in empty_nsets}
 
+    adjustment = {}
+    if diagnostics and mesh_path == CANONICAL_MESH_INP_PATH:
+        try:
+            _refinement_targets(topology, nsets, binding_methods, diagnostics)
+            step = _step_bytes(package_path)
+            if step:
+                size, order = _refinement_basis(package_path, mesh_bytes, hashlib.sha256(step).hexdigest())
+                adjustment = {"mesh_size_mm": size, "element_order": order, "refine_area_mismatches": input_hash}
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            pass  # Keep the binding failure visible without offering an invalid adjustment.
+
     return {
         "created": not unchanged,
+        **({"area_adjustment": adjustment} if adjustment else {}),
         "status": "exists" if unchanged else "synthesized",
         **({"reason": "up_to_date"} if unchanged else {}),
         "source_deck_path": SOURCE_SOLVER_DECK_PATH,
@@ -3185,8 +3313,8 @@ def _area_consistent(
         "message": (
             f"CAD area {target:.5f} mm²; {len(group)} coplanar mesh surface(s) total "
             f"{total:.5f} mm² ({error_percent:+.2f}%). No combination matches within "
-            f"{100 * _AREA_MATCH_RTOL:g}%. Check mesh resolution, refine or use quadratic "
-            "elements, then independently verify the face sets before applying loads."
+            f"{100 * _AREA_MATCH_RTOL:g}%. Check mesh resolution and independently verify "
+            "the face sets before applying loads."
         ),
     }
 
