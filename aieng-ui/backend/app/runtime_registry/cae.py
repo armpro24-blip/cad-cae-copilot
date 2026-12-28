@@ -3515,13 +3515,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 if methods.get(name) == "ambiguous_surface":
                     detail += " (ambiguous surface match)"
                 details.append(detail)
-            guidance = (
-                "Check the mesh and rerun cae.generate_mesh with finer or quadratic elements for "
-                "area mismatches. Inspect any other unresolved bindings against the topology. "
-                "Independently verify the resulting face sets before applying loads."
-                if diagnostics else
-                "Check the face pointers against the topology and inspect mesh coverage before retrying."
-            )
+            guidance = "Check the face pointers against the topology and inspect mesh coverage."
+            if diagnostics:
+                adjustment = source_deck_synthesis.get("area_adjustment")
+                guidance = (
+                    f"Within budget try cae.generate_mesh once with {json.dumps(adjustment)}. "
+                    "Quarter size on these faces and trims may change volume counts. Check quality, "
+                    "then rerun cae.generate_solver_input under a fresh run_id; stop on failure."
+                    if adjustment else
+                    "Stop. Do not retry cae.generate_mesh; inspect unresolved bindings and mesh provenance."
+                ) + " Independently verify the face sets before applying loads."
             return {
                 "ok": False,
                 "tool": "cae.generate_solver_input",
@@ -4368,8 +4371,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 }
             element_order = int(order_raw)
 
+        options = {}
+        if "refine_area_mismatches" in inp:
+            token = inp["refine_area_mismatches"]
+            if (not isinstance(token, str) or not token or type(mesh_size_raw) not in (int, float)
+                    or type(order_raw) is not int):
+                return {"ok": False, "tool": "cae.generate_mesh", "status": "error", "code": "bad_input",
+                        "message": "Pass the current input_hash, numeric mesh_size_mm and integer element_order."}
+            options["refine_area_mismatches"] = token
         result = simulation_runner.generate_mesh_for_package(
-            package_path, mesh_size_mm=mesh_size_mm, element_order=element_order
+            package_path, mesh_size_mm=mesh_size_mm, element_order=element_order, **options
         )
         status = result.get("status")
         ok = status == "success"
@@ -4386,6 +4397,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "element_count": result.get("element_count"),
             "element_type": result.get("element_type"),
             "element_order": element_order,
+            **({"area_refinement": result["area_refinement"]} if "area_refinement" in result else {}),
             **({"limitation": _LINEAR_LIMIT} if element_order == 1 else {}),
             **({"jacobian": result["jacobian"]} if "jacobian" in result else {}),
             "target_size_mm": result.get("target_size_mm"),
@@ -4400,7 +4412,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "artifacts": artifacts,
         }
         size = result.get("target_size_mm") or mesh_size_mm
-        if (not ok and result.get("code") in ("empty_mesh", "inverted_elements")
+        if (not options and not ok and result.get("code") in ("empty_mesh", "inverted_elements")
                 and isinstance(size, (int, float)) and math.isfinite(size) and size / 2 > 0):
             linear = result["code"] == "inverted_elements" and element_order == 2
             reason = (
