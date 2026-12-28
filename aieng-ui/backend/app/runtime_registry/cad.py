@@ -250,6 +250,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         for entry in parameters:
             key = json.dumps(
                 {k: v for k, v in entry.items() if k not in per_feature}, sort_keys=True, default=str)
+            key = key.replace(f"'{entry['feature_name']}'", "")  # the scope texts name the feature
             if key in groups:
                 groups[key].setdefault("also_sets", []).append(entry["feature_name"])
             else:
