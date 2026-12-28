@@ -19,6 +19,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Literal
 
+from . import warm_python
 from .process_limits import MemoryCapExceeded, run_limited
 
 
@@ -1269,6 +1270,7 @@ def run_brep_checks(
                 # Native CAD libraries can alter Windows' inherited environment.
                 env=dict(os.environ),
                 stdin=subprocess.DEVNULL,
+                popen=warm_python.checks.popen,
             )
         except MemoryCapExceeded as exc:
             return {
