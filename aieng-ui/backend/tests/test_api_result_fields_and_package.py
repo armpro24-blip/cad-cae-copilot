@@ -800,7 +800,7 @@ def test_inspect_package_historical_solve(tmp_path: Path, case: str) -> None:
     from app import runtime
 
     settings = _make_patch_settings(tmp_path)
-    create_app(settings)
+    client = TestClient(create_app(settings))
     project = save_project(settings, {**default_project("history"), "aieng_file": "part.aieng"})
     pkg = project_dir(settings, project["id"]) / "part.aieng"
     status = record_solver_validation_status(None, run_id="run_001")
@@ -823,15 +823,42 @@ def test_inspect_package_historical_solve(tmp_path: Path, case: str) -> None:
         archive.writestr("simulation/runs/run_001/solver_run.json", '{"state":"completed","solved":true}')
         archive.writestr("simulation/runs/run_001/deck_provenance.json", '{"geometry_revision":0}')
         archive.writestr("task/design_targets.yaml", json.dumps({
-            "targets": [{"id": "deflection", "metric": "max_displacement", "operator": "<=", "value": 1}],
+            "targets": [
+                {"id": "deflection", "metric": "max_displacement", "operator": "<=", "value": 1},
+                {"id": "strict", "metric": "max_displacement", "operator": "<=", "value": 0.1},
+            ],
         }))
         if case != "missing":
             archive.writestr("state/revalidation_status.json", "{" if case == "malformed" else json.dumps(status))
 
     before = pkg.read_bytes()
     summary = runtime.invoke_tool("aieng.inspect_package", {"project_id": project["id"]})
+    base = f"/api/projects/{project['id']}"
+    direct = client.get(f"{base}/cae-result-summary")
+    review = client.get(f"{base}/cae-review-report")
+    assert direct.status_code == review.status_code == 200
     assert pkg.read_bytes() == before
     result = summary["cae"]["result_summary"]
+    report = review.json()
+    comparisons = result["design_target_comparisons"]
+    if case == "clean":
+        assert comparisons["summary"]["fail"] == 1
+    else:
+        assert all(item["met"] == "unknown" for item in result["targets"]["items"])
+        assert comparisons["summary"]["pass"] == comparisons["summary"]["fail"] == 0
+        assert comparisons["summary"]["unknown"] == 2
+        assert all(item["status"] == "unknown" for item in comparisons["items"])
+    for response in (direct.json(), report["source_summaries"]["result"]):
+        for key in ("targets", "computed_values", "revalidation_status"):
+            assert response.get(key) == result.get(key)
+        for key in ("items", "summary"):
+            assert response["design_target_comparisons"][key] == comparisons[key]
+    assert report["source_summaries"]["revalidation_status"] == result.get("revalidation_status")
+    assert report["sections"]["design_targets"]["summary"] == comparisons["summary"]
+    expected = result.get("revalidation_status", {}).get("requires_revalidation")
+    assert report["sections"]["stale_evidence"]["requires_revalidation"] is expected
+    label = {True: "yes", False: "no", None: "unknown"}[expected]
+    assert f"Requires revalidation: {label}" in report["markdown"]
     assert result["status"]["solved"] is True
     assert result["result_contract"]["claim_tier"] == "executed_solver_result"
     assert result["computed_values"]["max_displacement"]["value"] == 0.25
