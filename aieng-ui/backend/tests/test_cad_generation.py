@@ -871,6 +871,32 @@ def test_render_mesh_thumbnail_draws_near_faces_over_far_ones_in_every_view() ->
     assert green(iso) > 2000 and red(iso) > 200
 
 
+def test_binary_and_ascii_stl_read_alike_and_a_cut_file_is_refused() -> None:
+    import struct
+
+    import numpy as np
+
+    from app.cad_generation import _load_stl_triangles
+
+    # A right triangle facing +Y, and one with no area, which has no normal.
+    facets = [[(0, 0, 0), (0, 0, 2.5), (4, 0, 0)], [(1, 1, 1)] * 3]
+    ascii_stl = "solid t\n" + "".join(
+        "facet normal 0 0 0\nouter loop\n"
+        + "".join("vertex %g %g %g\n" % point for point in facet) + "endloop\nendfacet\n"
+        for facet in facets
+    ) + "endsolid t\n"
+    # Some exporters start the binary header with "solid" too.
+    binary = b"solid".ljust(80, b" ") + struct.pack("<I", 2) + b"".join(
+        struct.pack("<12fH", 0, 0, 0, *(value for point in facet for value in point), 0) for facet in facets
+    )
+
+    for stl in (ascii_stl.encode(), binary):
+        triangles, normals = _load_stl_triangles(stl)
+        np.testing.assert_array_equal(triangles, facets)
+        np.testing.assert_array_equal(normals, [[0, 1, 0], [0, 0, 0]])
+    assert _load_stl_triangles(binary[:-1]) == (None, None)
+
+
 def test_render_mesh_thumbnail_empty_bytes_returns_none() -> None:
     from app.cad_generation import render_mesh_thumbnail
 
