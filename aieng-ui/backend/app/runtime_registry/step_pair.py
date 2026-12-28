@@ -141,6 +141,8 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
         faces.extend(extracted)
     return {
         **info,
+        # _read rejects invalid roots before selecting solids or filtering faces.
+        "brep_validity": {"status": "pass", "method": "OCP BRepCheck_Analyzer", "scope": "whole transferred STEP root"},
         "provenance": {"extraction_backend": "occ", "extraction_mode": "parsed_from_step", "real_step_parsing": True},
         "scope": (
             f"Independent packaged STEP readback, {scope} in imported XYZ (mm, mm^2). "
