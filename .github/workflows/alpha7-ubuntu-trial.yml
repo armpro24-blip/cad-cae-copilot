@@ -1,0 +1,93 @@
+name: Alpha 7 Ubuntu install trial
+on:
+  push:
+    branches: [pira/alpha7-ubuntu-trial]
+permissions: {}
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install, register and open without solving
+        shell: python
+        run: |
+          import asyncio
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          start = time.monotonic()
+          def log(message):
+              print(f"[+{time.monotonic() - start:.1f}s] {message}", flush=True)
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "alpha7"
+          root.mkdir()
+          os.chdir(root)
+          os.environ.clear()
+          os.environ.update(HOME=str(root), PATH=f"{root}/venv/bin:/usr/local/bin:/usr/bin:/bin",
+                            BROWSER="true", GIT_TERMINAL_PROMPT="0")
+          run = subprocess.check_call
+          log("Preparing private uv and MCP client")
+          run([sys.executable, "-m", "venv", "venv"])
+          run(["python", "-m", "pip", "install", "-q", "uv", "mcp>=1,<2"])
+          run(["uv", "--version"])
+          run(["uvx", "--version"])
+          sys.path.insert(0, str(next(Path("venv/lib").glob("python*/site-packages"))))
+          import httpx
+          from mcp import ClientSession, StdioServerParameters
+          from mcp.client.stdio import stdio_client
+
+          repo = "git+https://github.com/armpro24-blip/cad-cae-copilot.git@2297316d6a41c36c7889a899ed8933ec3dea9ed4"
+          args = ["--python", "3.12",
+                  "--from", f"aieng-workbench-mcp[full] @ {repo}#subdirectory=aieng-ui/backend",
+                  "--with", f"aieng-format @ {repo}#subdirectory=aieng",
+                  "--with", "cad-ccx==2.23.0", "aieng-workbench-mcp"]
+          log(f"Cold doctor: {repo}")
+          doctor = subprocess.run(["uvx", *args, "--doctor"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+          print(doctor.stdout, flush=True)
+          log(f"Doctor exit {doctor.returncode}")
+          doctor.check_returncode()
+          for check in ("tools", "analysis_stack", "solver"):
+              if not re.search(r"\[OK\]\s+" + check + r"\b", doctor.stdout):
+                  sys.exit(f"Missing OK for {check}")
+          if "[FAIL]" in doctor.stdout:
+              sys.exit("Doctor reported failure")
+
+          name = "aieng-workbench"
+          config = Path(".mcp.json")
+          server = {"command": "uvx", "args": args + ["--approval-mode", "client",
+                                                       "--data-dir", str(root / "data")]}
+          config.write_text(json.dumps({"mcpServers": {name: server}}))
+          log("Wrote project .mcp.json (Claude approval pending); probing directly via SDK")
+
+          async def probe():
+              entry = json.loads(config.read_text())["mcpServers"][name]
+              params = StdioServerParameters(**entry, env=dict(os.environ))
+              async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                  info = await client.initialize()
+                  log(f"MCP initialized: {info.serverInfo.name} {info.serverInfo.version}")
+                  result = await client.call_tool("aieng.open_workbench", {})
+                  log(f"aieng.open_workbench isError={result.isError}")
+                  body = "\n".join(c.text for c in result.content if c.type == "text")
+                  if result.isError:
+                      sys.exit(re.sub(r"https?://\S+", "[URL omitted]", body))
+                  match = re.search(r"""http://(?:localhost|127\.0\.0\.1|\[::1\]):\d+(?:/[^\s"'<>)]*)?""", body)
+                  if not match:
+                      sys.exit("No loopback workbench URL in MCP text")
+                  url = match.group()
+                  async with httpx.AsyncClient(trust_env=False) as http:
+                      response = await http.get(url)
+                      mime = response.headers.get("content-type", "")
+                      log(f"GET {urlsplit(url).hostname}: HTTP {response.status_code}, {mime}, {len(response.content)} bytes")
+                      if response.status_code != 200 or "text/html" not in mime or not response.content:
+                          sys.exit("Expected a nonempty HTML page")
+
+          asyncio.run(probe())
+          log("Session closed")
