@@ -43,7 +43,7 @@ jobs:
           from mcp import ClientSession, StdioServerParameters
           from mcp.client.stdio import stdio_client
 
-          repo = "git+https://github.com/armpro24-blip/cad-cae-copilot.git@2297316d6a41c36c7889a899ed8933ec3dea9ed4"
+          repo = "git+https://github.com/armpro24-blip/cad-cae-copilot.git@a307b7f34ada22fa648ff3dc4cebe463509eb866"
           args = ["--python", "3.12",
                   "--from", f"aieng-workbench-mcp[full] @ {repo}#subdirectory=aieng-ui/backend",
                   "--with", f"aieng-format @ {repo}#subdirectory=aieng",
@@ -59,6 +59,8 @@ jobs:
           doctor = diagnose()
           server_env = {"BROWSER": "true"}
           if doctor.returncode and "libGLU.so.1: cannot open shared object file" in doctor.stdout:
+              if "libglu1-mesa" not in doctor.stdout:
+                  sys.exit("Missing actionable GLU advice")
               log("Missing GLU; extracting Ubuntu GLU and OpenGL runtime locally")
               run(["apt", "download", "libglu1-mesa", "libopengl0"])
               for package in root.glob("*.deb"):
