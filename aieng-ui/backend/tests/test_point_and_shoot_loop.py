@@ -143,6 +143,37 @@ def test_the_listing_still_carries_the_keys_the_frontend_reads(settings) -> None
     assert entry["parameterName"] == entry["parameter_name"]
 
 
+def test_the_compact_listing_names_a_shared_constant_once_and_still_edits_it(settings) -> None:
+    project_id = _new_project(settings, "shared-constant")
+    cad_generation.execute_build123d_code(settings, project_id, {"timeout": 180, "code": (
+        "from build123d import *\n"
+        "PIN_R = 3.0\n"
+        "pins = []\n"
+        "for i in range(3):\n"
+        "    pin = Pos(20 * i, 0, 0) * Cylinder(PIN_R, 10)\n"
+        "    pin.label = f'pin_{i}'\n"
+        "    pins.append(pin)\n"
+        "result = Compound(children=pins)\n"
+    )})
+    listed = runtime.invoke_tool(
+        "cad.list_editable_parameters", {"project_id": project_id, "response_detail": "compact"})
+
+    (entry,) = listed["parameters"]
+    assert {entry["feature_name"], *entry["also_sets"]} == {"pin_0", "pin_1", "pin_2"}
+    assert (entry["cad_parameter_name"], entry["current_value"]) == ("PIN_R", 3.0)
+    assert entry["scope_risk"]["confirmation_field"] == "confirmScopeRisk"
+
+    edited = runtime.invoke_tool("cad.edit_parameter", {
+        "project_id": project_id, "featureId": entry["featureId"],
+        "parameterName": entry["parameterName"], "newValue": 4.0,
+        "confirmScopeRisk": True, "response_detail": "compact",
+    })
+    named, others = sorted(
+        edited["regression_diff"]["changed"], key=lambda record: not record["expected"])
+    assert named["part"] == entry["feature_name"]
+    assert sorted(others["parts"]) == sorted(entry["also_sets"])
+
+
 class TestTheShapeIrPatchHandler:
     """The MCP handler, not the converter #521 covered."""
 

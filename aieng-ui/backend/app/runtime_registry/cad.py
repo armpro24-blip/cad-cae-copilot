@@ -223,6 +223,13 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "approved modeling plan explicitly authorizes the edit and accepts its risk "
                 "to multiple parts or unscoped geometry."
             )
+        if inp.get("response_detail") == "compact":
+            parameters = _once_per_constant(parameters)
+            if any("also_sets" in entry for entry in parameters):
+                message += (
+                    " Each constant is listed once: editing it changes the feature named and "
+                    "every part in also_sets."
+                )
         return {
             "status": "ok",
             "project_id": project_id,
@@ -230,6 +237,25 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "summary": summary,
             "message": message,
         }
+
+    def _once_per_constant(parameters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Merge entries that differ only in the feature carrying the constant.
+
+        One radius used by 40 pins was listed 40 times. Any of the features edits
+        the same constant, so the first one's id serves for all.
+        """
+        per_feature = ("feature_id", "featureId", "feature_name")
+        aliases = ("feature_id", "parameter_name")  # featureId / parameterName stay
+        groups: dict[str, dict[str, Any]] = {}
+        for entry in parameters:
+            key = json.dumps(
+                {k: v for k, v in entry.items() if k not in per_feature}, sort_keys=True, default=str)
+            if key in groups:
+                groups[key].setdefault("also_sets", []).append(entry["feature_name"])
+            else:
+                groups[key] = {
+                    k: v for k, v in entry.items() if k not in aliases and v is not None}
+        return list(groups.values())
 
     rt.register_tool(
         "cad.list_editable_parameters",
