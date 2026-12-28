@@ -319,7 +319,7 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         if result is None:
             raise HTTPException(status_code=503, detail="aieng summarizer unavailable")
         enrich_project_result(active_settings, project_id, package_path, result)
-        if "revalidation_status" not in result:
+        if "revalidation_status" not in result and not result["status"].get("solved"):
             result["revalidation_status"] = _build_revalidation_response(
                 _read_revalidation_status(package_path)
             )
@@ -389,9 +389,9 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         if preprocessing is None and simulation_run is None and result is None:
             raise HTTPException(status_code=503, detail="aieng CAE summarizers unavailable")
         enrich_project_result(active_settings, project_id, package_path, result)
-        revalidation = (result or {}).get("revalidation_status") or _build_revalidation_response(
-            _read_revalidation_status(package_path)
-        )
+        revalidation = (result or {}).get("revalidation_status")
+        if revalidation is None and (result is None or not result["status"].get("solved")):
+            revalidation = _build_revalidation_response(_read_revalidation_status(package_path))
         return build_cae_review_report(
             package_path=package_path,
             project_id=project_id,

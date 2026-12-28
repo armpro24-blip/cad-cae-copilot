@@ -569,7 +569,7 @@ export type CaeReviewReport = {
       limitations: string[];
     };
     stale_evidence: {
-      requires_revalidation: boolean;
+      requires_revalidation: boolean | null;
       reason?: string | null;
       triggering_tool?: string | null;
       domains: string[];

@@ -484,6 +484,8 @@ def build_cae_review_report(
     requires_revalidation = bool(
         isinstance(revalidation_status, dict) and revalidation_status.get("requires_revalidation")
     )
+    if result_status.get("solved") and revalidation_status is None:
+        requires_revalidation = None
     missing_items = _list_at(pre_status, "missing_items")
     setup_warnings = _list_at(pre_status, "warnings")
     result_warnings = _list_at(result_status, "warnings")
@@ -778,21 +780,19 @@ def enrich_project_result(
         and isinstance(status["requires_revalidation"], bool)
         and type(status["current_geometry_revision"]) is int and status["current_geometry_revision"] >= 0
     ):
-        if result["status"].get("solved"):
-            result["result_contract"]["qualifications"].append(
-                "Revalidation status unavailable; a completed solve does not establish current validity."
-            )
-            result["design_target_comparisons_scope"] = "Archived scalar metrics only; not current acceptance."
-        return
-    stale = needs_revalidation(status)
-    result["revalidation_status"] = _build_revalidation_response(status)
-    result["revalidation_status"]["requires_revalidation"] = stale
-    if not stale:
-        return
+        if not result["status"].get("solved"):
+            return
+        notice = "Revalidation status unavailable; a completed solve does not establish current validity."
+        result["design_target_comparisons_scope"] = "Archived scalar metrics only; not current acceptance."
+    else:
+        stale = needs_revalidation(status)
+        result["revalidation_status"] = _build_revalidation_response(status)
+        result["revalidation_status"]["requires_revalidation"] = stale
+        if not stale:
+            return
+        notice = "Solver results are historical; revalidate the current geometry and setup before relying on them."
 
-    # Setup edits leave the deck's geometry revision unchanged. The core
-    # geometry check alone can therefore still yield passing scalar targets.
-    notice = "Solver results are historical; revalidate the current geometry and setup before relying on them."
+    # A matching deck revision alone cannot establish that the setup is current.
     result["result_contract"]["qualifications"].append(notice)
     for target in result["targets"]["items"]:
         target.update(met="unknown", actual_value=None, source=None)
