@@ -18,6 +18,7 @@ import math
 import re
 import shutil
 import tempfile
+from aieng.zip_copy import copy_member
 import zipfile
 from collections.abc import Iterator
 from datetime import datetime
@@ -1407,8 +1408,7 @@ def write_computed_metrics_package(
             out.writestr("manifest.json", manifest_bytes)
             with zipfile.ZipFile(package_path) as original:
                 for info in members:
-                    with original.open(info) as src, out.open(info, "w") as dst:
-                        shutil.copyfileobj(src, dst)
+                    copy_member(out, info, original)
             out.writestr(METRICS_PATH, metrics_bytes)
         shutil.move(str(tmp_path), package_path)
     finally:

@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import uuid
+from aieng.zip_copy import copy_member, read_raw, write_raw
 import zipfile
 
 from aieng.results.cae_catalog import CAE_CATALOG_PATH, read_evidence_view
@@ -196,7 +197,7 @@ def write_artifacts_to_package(
             if info.filename in seen or info.filename in sources or info.filename == "manifest.json":
                 continue
             seen.add(info.filename)
-            data = b"" if info.is_dir() else package.read(info.filename)
+            data = read_raw(package, info)
             existing_members.append((info, data))
 
     manifest_json = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -207,7 +208,7 @@ def write_artifacts_to_package(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data in existing_members:
-                out_package.writestr(info, data)
+                write_raw(out_package, info, data)
             out_package.writestr("manifest.json", manifest_json)
             for name, source in sources.items():
                 out_package.writestr(name, source.read_bytes())
@@ -265,7 +266,7 @@ def write_json_artifact_to_package(
             if info.filename in seen or info.filename == artifact_path or info.filename == "manifest.json":
                 continue
             seen.add(info.filename)
-            data_bytes = b"" if info.is_dir() else package.read(info.filename)
+            data_bytes = read_raw(package, info)
             existing_members.append((info, data_bytes))
 
     manifest_json = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -276,7 +277,7 @@ def write_json_artifact_to_package(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data_bytes in existing_members:
-                out_package.writestr(info, data_bytes)
+                write_raw(out_package, info, data_bytes)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(artifact_path, payload)
         temp_path.replace(path)  # shutil.move may fall back to a non-atomic copy on Windows
@@ -1244,7 +1245,7 @@ def annotate_cae_mapping_face_character(package_path: str | Path) -> dict[str, A
                 for item in src.infolist():
                     if item.filename == "simulation/cae_mapping.json":
                         continue
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
                 dst.writestr("simulation/cae_mapping.json", payload)
             shutil.move(str(tmp_path), pkg)
         finally:
@@ -2112,7 +2113,7 @@ def _write_modified_step_into_package(
     dest = f"geometry/modified_{safe_feature}_{safe_param}.step"
 
     with zipfile.ZipFile(package_path, "r") as zf:
-        members = [(info, b"" if info.is_dir() else zf.read(info.filename)) for info in zf.infolist() if info.filename != dest]
+        members = [(info, read_raw(zf, info)) for info in zf.infolist() if info.filename != dest]
         manifest = json.loads(zf.read("manifest.json")) if "manifest.json" in zf.namelist() else {"resources": {}}
 
     resources = manifest.setdefault("resources", {})
@@ -2131,7 +2132,7 @@ def _write_modified_step_into_package(
                 if info.filename in seen or info.filename == "manifest.json":
                     continue
                 seen.add(info.filename)
-                out_zf.writestr(info, data)
+                write_raw(out_zf, info, data)
             if "geometry/" not in seen:
                 out_zf.writestr("geometry/", b"")
             out_zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
@@ -2158,7 +2159,7 @@ def _write_revalidation_status_dict(package_path: Path, status: dict[str, Any]) 
     """Atomically write a pre-built revalidation status dict into the package."""
     with zipfile.ZipFile(package_path, "r") as zf:
         members = [
-            (info, b"" if info.is_dir() else zf.read(info.filename))
+            (info, read_raw(zf, info))
             for info in zf.infolist()
             if info.filename != REVALIDATION_STATUS_PATH
         ]
@@ -2171,7 +2172,7 @@ def _write_revalidation_status_dict(package_path: Path, status: dict[str, Any]) 
                 if info.filename in seen:
                     continue
                 seen.add(info.filename)
-                out_zf.writestr(info, data)
+                write_raw(out_zf, info, data)
             if "state/" not in seen:
                 out_zf.writestr("state/", b"")
             out_zf.writestr(
@@ -2290,7 +2291,7 @@ def _append_audit_event_to_package(
     new_jsonl = _serialize_audit_events_jsonl(existing) + _serialize_audit_events_jsonl([event])
     with zipfile.ZipFile(package_path, "r") as zf:
         members = [
-            (info, b"" if info.is_dir() else zf.read(info.filename))
+            (info, read_raw(zf, info))
             for info in zf.infolist()
             if info.filename != AUDIT_EVENTS_PATH
         ]
@@ -2303,7 +2304,7 @@ def _append_audit_event_to_package(
                 if info.filename in seen:
                     continue
                 seen.add(info.filename)
-                out_zf.writestr(info, data)
+                write_raw(out_zf, info, data)
             if "audit/" not in seen:
                 out_zf.writestr("audit/", b"")
             out_zf.writestr(AUDIT_EVENTS_PATH, new_jsonl.encode("utf-8"))
@@ -2401,7 +2402,7 @@ def _write_claim_proposal_to_package(
 
     with zipfile.ZipFile(package_path, "r") as zf:
         members = [
-            (info, b"" if info.is_dir() else zf.read(info.filename))
+            (info, read_raw(zf, info))
             for info in zf.infolist()
             if info.filename != internal_path
         ]
@@ -2414,7 +2415,7 @@ def _write_claim_proposal_to_package(
                 if info.filename in seen:
                     continue
                 seen.add(info.filename)
-                out_zf.writestr(info, d)
+                write_raw(out_zf, info, d)
             if "claims/" not in seen:
                 out_zf.writestr("claims/", b"")
             if f"{CLAIM_PROPOSALS_DIR}/" not in seen:
@@ -2532,7 +2533,7 @@ def _write_mesh_into_package_atomic(
     writes a new ZIP, and moves it over the original.
     """
     with zipfile.ZipFile(package_path, "r") as zf:
-        members = [(info, b"" if info.is_dir() else zf.read(info.filename)) for info in zf.infolist() if info.filename != internal_path]
+        members = [(info, read_raw(zf, info)) for info in zf.infolist() if info.filename != internal_path]
         manifest = json.loads(zf.read("manifest.json")) if "manifest.json" in zf.namelist() else {"resources": {}}
 
     resources = manifest.setdefault("resources", {})
@@ -2551,7 +2552,7 @@ def _write_mesh_into_package_atomic(
                 if info.filename in seen or info.filename == "manifest.json":
                     continue
                 seen.add(info.filename)
-                out_zf.writestr(info, data)
+                write_raw(out_zf, info, data)
             if "simulation/" not in seen:
                 out_zf.writestr("simulation/", b"")
             if "simulation/mesh/" not in seen:

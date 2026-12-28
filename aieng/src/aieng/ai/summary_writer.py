@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from aieng.zip_copy import read_raw, write_raw
 from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.validation.status_writer import read_external_solver_evidence
 
@@ -166,7 +167,7 @@ def _read_existing_members(package: zipfile.ZipFile) -> list[tuple[zipfile.ZipIn
         if info.filename in skip or info.filename in seen:
             continue
         seen.add(info.filename)
-        data = b"" if info.is_dir() else package.read(info.filename)
+        data = read_raw(package, info)
         members.append((info, data))
     return members
 
@@ -1382,7 +1383,7 @@ def _rewrite_package_with_summaries(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data in existing_members:
-                out_package.writestr(info, data)
+                write_raw(out_package, info, data)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(README_FOR_AI_PATH, readme_bytes)
             out_package.writestr(AI_SUMMARY_PATH, summary_bytes)
