@@ -1924,18 +1924,20 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_inspect_package,
         read_only=True,
         description=(
-            "Inspect geometry, setup, results, targets and verdict. With permission import .aieng via "
-            "aieng_create_project, aieng_guide package once, aieng_convert(project_id, sourcePath). "
-            "Review unverified cad_acceptance before explicit cad_validate_targets replay (starting "
-            "pose). Review static_criteria and motion_criteria separately. Pass expected_motion_id for "
-            "travel clearance (untrusted integrity only, no approval). compare_step_pair compares "
-            "packaged source/generated, compare_step_to supports mapped assemblies. Neither establishes "
-            "history. See step_load_cases for governing loads, limits and caveats. Incomplete screens "
-            "cannot decide. For loaded faces prefer cae_compare_runs load_envelope or "
-            "displacement_peak_run by archived ID for one run (global nodal peak, vector and undeformed "
-            "location). Check geometry_link, static_model, force_balance, load_set_displacements per "
-            "set and static_forces for deck loads, restraints and DAT reactions. For dimensions use "
-            "face_query. Check provenance and pre-filter unknown_surface_count."
+            "Inspect setup, geometry and results. With permission import each .aieng: aieng_create_project, "
+            "aieng_guide package once, aieng_convert(project_id, sourcePath). Compare projects: "
+            "project_id=original, compare_step_to={project_id:edited, reference_member:source} for STEP "
+            "changes and nominal mass when available. Map assemblies via body_map. compare_step_pair "
+            "compares source/generated. Neither proves history. For archived runs read "
+            "cae.simulation_run_summary. cae.solver_status with execution_scope=aieng_core covers core only. "
+            "Check revision and geometry_link before using results. For loaded faces use cae_compare_runs "
+            "load_envelope. displacement_peak_run gives global nodal vector peak and undeformed location by "
+            "run ID. Check static_model, force_balance, load_set_displacements per set and static_forces for "
+            "deck loads, restraints and DAT reactions. Review unverified cad_acceptance before explicit "
+            "cad_validate_targets replay (starting pose). Separate static_criteria and motion_criteria. Pass "
+            "expected_motion_id for travel clearance (untrusted integrity only, no approval). See "
+            "step_load_cases for governing loads, limits and caveats. Incomplete screens cannot decide. For "
+            "dimensions use face_query. Check provenance and pre-filter unknown_surface_count."
         ),
         input_schema=_schema("aieng.inspect_package"),
     )
