@@ -793,7 +793,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "source_type": "aieng", "out_path": str(destination), "package_sha256": package_sha256,
             "cad_recovery": {"scope": "project_local", "can_undo": False, "can_redo": False},
             "message": (
-                "Copied unchanged. package_sha256 identifies the exact archive bytes. "
+                "Copied unchanged. Package structure validation passed at import only for the "
+                "exact archive bytes identified by package_sha256. Warnings may remain; "
+                "this is not engineering approval. "
                 "Undo and redo history and sidecars stay with the sender. "
                 "For prior edits, request the original workbench project. An embedded source STEP "
                 "does not establish the previous revision. Inspect with aieng_inspect_package "
