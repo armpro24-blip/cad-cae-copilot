@@ -226,7 +226,7 @@ def test_agent_context_brep_uses_current_topology_read_only(tmp_path: Path) -> N
         assert (block["face_count"], block["edge_count"]) == (1, 1)
         assert "1 faces, 1 explicit edges" in block["digest"]
         assert "@face:F1" in block["digest"]
-        assert block["entity_index_sample"]["E1"]["pointer"] == "@edge:E1"
+        assert block["pointer_syntax"]["edge"] == "@edge:<edge_id>"
 
 
 @pytest.mark.parametrize("case", ["fresh", "single", "authored", "cae", "invalid", "saved"])

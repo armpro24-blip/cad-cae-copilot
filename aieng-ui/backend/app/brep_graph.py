@@ -282,7 +282,9 @@ def build_brep_digest(
             parts.append(f"radius={float(face['radius_mm']):.2f}mm")
         if face.get("roles"):
             parts.append("roles=" + ",".join(face["roles"]))
-        parts.append(f"label=\"{entity_index.get(face['id'], {}).get('label', face['id'])}\"")
+        # Other labels only repeat the type, roles and normal printed above.
+        if face.get("standard_part"):
+            parts.append(f"label=\"{entity_index.get(face['id'], {}).get('label', face['id'])}\"")
         lines.append("  ".join(parts))
 
     if inferred_adj:
