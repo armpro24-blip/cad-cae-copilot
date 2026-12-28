@@ -145,6 +145,7 @@ def _required_guide_topic(tool_name: str) -> str | None:
 # graph that cad.list_editable_parameters serves on demand.
 _COMPACT_BY_DEFAULT_TOOLS = frozenset({
     "cad.execute_build123d", "cad.edit_parameter", "cad.replace_part", "cad.remove_part",
+    "cad.list_editable_parameters",
 })
 
 

@@ -3361,7 +3361,8 @@ def _drop_edit_repeats(result: dict[str, Any]) -> dict[str, Any]:
 
     ``last_edit_diff`` is stored with the verdicts the response also carries, and
     ``geometry_verification`` holds the counts of ``topology_change``. Only equal
-    values go, so a survival check of the referenced faces stays.
+    values go, so a survival check of the referenced faces stays. Parts that
+    changed alike share one ``changed`` record, with their names in ``parts``.
     """
     if result.get("response_detail") != "compact":
         return result
@@ -3381,6 +3382,29 @@ def _drop_edit_repeats(result: dict[str, Any]) -> dict[str, Any]:
         out["last_edit_diff"] = {
             k: v for k, v in diff.items() if not (k in shown and v == result.get(k))
         }
+    regression = result.get("regression_diff")
+    if isinstance(regression, dict) and regression.get("changed"):
+        out["regression_diff"] = _group_changed_parts(regression)
+        collateral = regression.get("collateral_parts")
+        if collateral and isinstance(diff, dict) and diff.get("unexpected_parts") == collateral:
+            out["last_edit_diff"].pop("unexpected_parts")
+    return out
+
+
+def _group_changed_parts(regression: dict[str, Any]) -> dict[str, Any]:
+    """Name parts that changed by the same amounts together, and collateral parts once."""
+    groups: dict[str, tuple[list[str], dict[str, Any]]] = {}
+    for record in regression["changed"]:
+        amounts = {k: v for k, v in record.items() if k != "part"}
+        groups.setdefault(json.dumps(amounts, sort_keys=True), ([], amounts))[0].append(record["part"])
+    out = {**regression, "changed": [
+        {"part": parts[0], **amounts} if len(parts) == 1 else {"parts": parts, **amounts}
+        for parts, amounts in groups.values()
+    ]}
+    collateral = regression.get("collateral_parts") or []
+    if len(collateral) > 1:
+        out["headline"] = str(regression.get("headline", "")).replace(
+            f": {', '.join(collateral)}.", " (see collateral_parts).")
     return out
 
 

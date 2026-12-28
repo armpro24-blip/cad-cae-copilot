@@ -1756,7 +1756,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
 
     # ── CAD source readback (read-only) ──────────────────────────────────────
     "cad.get_source": _project_id_schema(),
-    "cad.list_editable_parameters": _project_id_schema(),
+    "cad.list_editable_parameters": _project_id_schema({"properties": {
+        "response_detail": {
+            "type": "string",
+            "enum": ["full", "compact"],
+            "description": "compact lists each constant once, with the other parts it sets in also_sets.",
+        },
+    }}),
 
     # ── Snapshots / undo (list read-only, restore approval-gated) ────────────
     "cad.list_snapshots": {
