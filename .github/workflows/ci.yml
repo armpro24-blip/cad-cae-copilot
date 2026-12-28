@@ -53,6 +53,8 @@ jobs:
           cache: pip
           cache-dependency-path: aieng-ui/backend/pyproject.toml
 
+      - uses: ./.github/actions/stage-solver-archives
+
       - name: Install backend (with dev extras)
         # Installs the full backend incl. build123d/OCP so the CAD-generation
         # tests can run; pytest + httpx come from the [dev] extra.
@@ -120,6 +122,8 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: aieng-ui/backend/pyproject.toml
+
+      - uses: ./.github/actions/stage-solver-archives
 
       - name: Install backend pinned to mcp ${{ matrix.mcp-major }}.x
         run: |

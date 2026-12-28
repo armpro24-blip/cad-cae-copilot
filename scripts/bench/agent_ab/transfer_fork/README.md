@@ -2,7 +2,9 @@
 
 **Keep the 12 mm fork for static review.** The 5 mm blank exceeded the 0.23 mm tip limit on both sides. Thickening it downward preserved the top and the slot. The revised fork weighs 174.96 g against a 180 g limit.
 
-[Revision decision](DECISION.md) | [Editable project and three solves](fork.aieng) · [Final STEP](fork.step)
+[Revision decision](DECISION.md) | [Editable project and three solves](https://github.com/armpro24-blip/cad-cae-copilot/releases/download/benchmark-assets-1/fork.aieng) · [Final STEP](fork.step)
+
+[Restore solver archives for local replay](../../README.md)
 
 **Follow-up:** [Would the fork pass if the same 90 N shifted to the other finger?](LOAD_SPLIT.md) Try the revised STEP with a tighter tip limit.
 

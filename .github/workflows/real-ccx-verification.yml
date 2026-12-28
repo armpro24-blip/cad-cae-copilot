@@ -9,6 +9,10 @@ on:
       - "**/pyproject.toml"
       - "aieng-ui/backend/uv.lock"
       - ".github/workflows/real-ccx-verification.yml"
+      - ".github/actions/stage-solver-archives/**"
+      - "scripts/bench/solver_archives.json"
+      - "scripts/restore_solver_archives.py"
+      - "scripts/bench/agent_ab/transfer_fork/**"
       - "scripts/run_real_ccx_verification_gate.py"
       - "aieng/src/aieng/nafems_verification.py"
       - "aieng/tests/test_nafems_verification.py"
@@ -68,6 +72,10 @@ on:
       - "**/pyproject.toml"
       - "aieng-ui/backend/uv.lock"
       - ".github/workflows/real-ccx-verification.yml"
+      - ".github/actions/stage-solver-archives/**"
+      - "scripts/bench/solver_archives.json"
+      - "scripts/restore_solver_archives.py"
+      - "scripts/bench/agent_ab/transfer_fork/**"
       - "scripts/run_real_ccx_verification_gate.py"
       - "aieng/src/aieng/nafems_verification.py"
       - "aieng/tests/test_nafems_verification.py"
@@ -175,6 +183,10 @@ jobs:
           suite="$(python scripts/run_real_ccx_verification_gate.py --print-ci-suite)"
           echo "suite=$suite" >> "$GITHUB_OUTPUT"
 
+      - name: Stage solver archives
+        if: steps.scope.outputs.suite != 'mcp-diagnostic'
+        run: bash .github/actions/stage-solver-archives/stage.sh
+
       - name: Install Python verification stack
         env:
           VERIFICATION_SUITE: ${{ steps.scope.outputs.suite }}
@@ -202,4 +214,5 @@ jobs:
       - name: CAD-stack tool tests (conformance ratchet + load-case requirements)
         if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
         run: |
+          python scripts/restore_solver_archives.py --check
           pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py -q -rs
