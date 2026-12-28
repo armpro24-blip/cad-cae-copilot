@@ -17,12 +17,12 @@ from aieng.results.cae_catalog import CAE_CATALOG_PATH, read_evidence_view
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import yaml
 from fastapi import HTTPException
 
-from .cae_setup_intent import unit_face_normal
+from .cae_setup_intent import face_signature, unit_face_normal
 from .config import (
     AIENG_EXT,
     PROJECT_ID,
@@ -1001,9 +1001,67 @@ def _setup_changed(path: str, before: bytes | None, after: bytes | None) -> bool
     return True
 
 
+def _remapped_face_patches(
+    members: dict[str, bytes], original: dict[str, bytes | None],
+) -> list[dict[str, Any]]:
+    """Retarget setup evidence only for explicit single-face changes in this batch."""
+    mapping = "simulation/cae_mapping.json"
+    if {mapping, _PARSED_SUPPORTS, _PARSED_LOADS}.isdisjoint(original):
+        return []
+
+    def document(raw: bytes | None) -> dict[str, Any]:
+        try:
+            doc = json.loads(raw or b"{}")
+        except ValueError:
+            return {}  # No prior binding evidence in a malformed legacy document.
+        return doc if isinstance(doc, dict) else {}
+
+    def sets(raw: bytes | None) -> dict[str, list[str]]:
+        doc = document(raw)
+        return {row["cae_entity"]: row.get("face_ids") or [] for row in doc.get("mappings") or []
+                if isinstance(row, dict) and row.get("cae_entity")}
+
+    def faces(target: Any, nsets: dict[str, list[str]]) -> list[str]:
+        if not isinstance(target, str):
+            return []
+        if target.startswith("@face:"):
+            return [target.removeprefix("@face:")]
+        return nsets.get(target, [])
+
+    current = sets(members.get(mapping))
+    prior = sets(original.get(mapping)) if mapping in original else current
+    topology = document(members.get("geometry/topology_map.json"))
+    updates = []
+    for path, key in ((_PARSED_SUPPORTS, "boundary_conditions"), (_PARSED_LOADS, "loads")):
+        if path not in members or (mapping not in original and path not in original):
+            continue
+        doc = document(members[path])
+        before = document(original[path]) if path in original else doc
+        old = {i["id"]: i for i in before.get(key) or [] if isinstance(i, dict) and i.get("id")}
+        for index, item in enumerate(doc.get(key) or []):
+            if not isinstance(item, dict) or "target_signature" not in item:
+                continue
+            previous = old.get(item.get("id"))
+            if not previous:
+                continue
+            target = item.get("target")
+            selected = faces(target, current)
+            if len(selected) != 1 or selected == faces(previous.get("target"), prior):
+                continue
+            fid = selected[0]
+            updated = dict(item, target_signature=face_signature(topology, fid), target_selector=f"@face:{fid}")
+            updated.pop("target_selectors", None)
+            if updated != item:
+                updates.append({"path": path, "action_type": "replace_json",
+                                "pointer": f"/{key}/{index}", "value": updated})
+    return updates
+
+
 def _apply_patches_to_package(
     package_path: Path,
     patches: list[dict[str, Any]],
+    *,
+    fresh_face_selections: bool = False,
 ) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     """
     Apply all patches atomically to the package; returns (changed_paths, warning_msgs, artifact_diffs).
@@ -1023,9 +1081,20 @@ def _apply_patches_to_package(
     artifact_diffs: list[dict[str, Any]] = []
 
     original = {patch["path"]: members.get(patch["path"]) for patch in patches}
-    for patch in patches:
+
+    # Derive the evidence from the final batch, then use the same validation,
+    # diff reporting and atomic write as the explicit operations.
+    def operations() -> Iterator[dict[str, Any]]:
+        yield from patches
+        # setup_static has already resolved each phrase against current geometry.
+        # A moved face can still have exactly the previous signature.
+        if not fresh_face_selections:
+            yield from _remapped_face_patches(members, original)
+
+    for patch in operations():
         path: str = patch.get("path", "")
         existing_bytes: bytes | None = members.get(path)
+        original.setdefault(path, existing_bytes)
         if (patch.get("action_type") or patch.get("operation")) == "delete_file":
             # Absent already is the requested end state, not an error.
             if members.pop(path, None) is not None:
