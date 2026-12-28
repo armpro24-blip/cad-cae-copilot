@@ -778,7 +778,7 @@ def enrich_project_result(
         and isinstance(status["requires_revalidation"], bool)
         and type(status["current_geometry_revision"]) is int and status["current_geometry_revision"] >= 0
     ):
-        if result["status"]["solved"]:
+        if result["status"].get("solved"):
             result["result_contract"]["qualifications"].append(
                 "Revalidation status unavailable; a completed solve does not establish current validity."
             )
