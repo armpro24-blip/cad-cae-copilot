@@ -54,11 +54,12 @@ To choose a particular `ccx`, set the server's `AIENG_CCX_CMD`; see
 
 ## 4. Fetch and check the MCP server
 
-The server runs straight from this repository with `uvx`; nothing is cloned.
+Use Python 3.12 for both the doctor and the registered server. This avoids
+CAD dependency resolution failures on Python 3.14.
 The full server command, used again in step 5:
 
 ```text
-uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+uvx --python 3.12 --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 This tracks `main`. To pin a release, add `@<tag>` after both `.git`, for
@@ -73,7 +74,7 @@ browser workbench, which brings its own Node.js. Doing it here keeps the client'
 first start from timing out:
 
 ```bash
-uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --doctor
+uvx --python 3.12 --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --doctor
 ```
 
 Required result:
@@ -88,7 +89,7 @@ missing; its `-> fix:` line says how to add it.
 **Claude Code** (user scope works in every project):
 
 ```bash
-claude mcp add aieng-workbench --scope user -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+claude mcp add aieng-workbench --scope user -- uvx --python 3.12 --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 With `--scope project` instead, the server is written to `.mcp.json` and stays
@@ -97,7 +98,7 @@ With `--scope project` instead, the server is written to `.mcp.json` and stays
 **Codex:**
 
 ```bash
-codex mcp add aieng-workbench -- uvx --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
+codex mcp add aieng-workbench -- uvx --python 3.12 --from "aieng-workbench-mcp[full] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" --with cad-ccx==2.23.0 aieng-workbench-mcp --approval-mode client --data-dir ~/.aieng-workbench
 ```
 
 **Cursor, VS Code, other clients:** add a stdio server named `aieng-workbench`
@@ -123,7 +124,7 @@ starts. Tell the user:
    side is vertical and about 0.58 mm when the 20 mm side is.
 
 3. Say "open the workbench" to see the model in the browser. The agent calls
-   `aieng.open_workbench`. The page runs on this computer, follows the agent's
+   `aieng_open_workbench`. The page runs on this computer, follows the agent's
    work, and stops when the agent session ends.
 
 ## If something fails
@@ -132,11 +133,12 @@ starts. Tell the user:
 |---|---|
 | The client shows no `aieng` tools | The client was not restarted, the project-scope server was not approved, or the first start timed out: run the step 4 doctor, then restart. |
 | The doctor reports `[FAIL] solver` | The command lacks `--with cad-ccx==2.23.0`, or `AIENG_CCX_CMD` names a command the server cannot find: remove it or use an absolute path. |
-| The doctor reports `[FAIL] analysis_stack` | The server was installed without the `[full]` (or `[cad]`) extra: use the command from step 4 exactly. |
+| Git reports `Filename too long` on Windows | Set `UV_CACHE_DIR` to a short, writable directory for both the installation shell and the agent client. Retry step 4. |
+| gmsh cannot load `libGLU.so.1` on Linux | Ask the administrator to install the GLU runtime (`libglu1-mesa` on Ubuntu or Debian). Rerun step 4. |
+| The doctor reports missing Python modules in `analysis_stack` | Check that the step 4 command includes the `[full]` extra. |
 | The solver exits immediately with no output on Windows | `AIENG_CCX_CMD` points at a conda environment's `ccx.exe`: remove it, or use `<absolute path to conda> run -n <env> ccx`. |
 | The doctor reports `[WARN] workbench` | The build could not reach `registry.npmjs.org`. Allow it, then run the step 4 doctor with `--refresh` after `uvx`. |
 | The browser says "Not connected" | The agent session that served the page has ended. Ask the agent to open the workbench again. |
-| `uvx` fails to resolve build123d / OCP | Add `--python 3.12` after `uvx` (the CAD kernel ships wheels for Python 3.10-3.12). |
 
 ## Working on the code
 
