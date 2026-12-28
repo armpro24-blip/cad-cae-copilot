@@ -39,3 +39,16 @@ it("highlights only the selected side of a thin plate", () => {
   const heights = new THREE.Box3().setFromObject(highlight);
   expect([heights.min.y, heights.max.y].map((value) => value.toFixed(3))).toEqual(["0.008", "0.008"]);
 });
+
+it("tells two faces with the same centre apart", () => {
+  const face = (id: string, size: number) => ({
+    id, body_id: "b", center: [0, 0, 0], bounding_box: [-size / 2, -size / 2, 0, size / 2, size / 2, 0], area_mm2: size * size,
+  });
+  // One solid as OCCT writes it: Y-up metres, one piece per face, in another order than the topology.
+  const solid = new THREE.Group();
+  const [small, large] = [10, 80].map((size) =>
+    new THREE.Mesh(new THREE.PlaneGeometry(size / 1000, size / 1000).rotateX(-Math.PI / 2)));
+  solid.add(small, large);
+  const maps = buildFaceIdentityMaps(solid, { faces: { f1: face("f1", 80), f2: face("f2", 10) } } as unknown as BrepGraphSnapshot, frame)!;
+  expect([small, large].map((piece) => maps.primitiveToFace.get(piece)?.pointer)).toEqual(["@face:f2", "@face:f1"]);
+});

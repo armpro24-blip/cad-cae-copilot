@@ -33,11 +33,11 @@ export function ModelBrowser({ brep, planStatus, setup, regions, selection, onSe
           type="button"
           className={`wb-tree-item is-${item.kind ?? "face"}`}
           aria-pressed={selected.has(item.pointer)}
-          title={item.detail}
+          title={item.kind ? item.detail : `${item.detail} · ${item.pointer}`}
           onClick={(event) => onSelect(item, event.shiftKey || event.ctrlKey || event.metaKey)}
         >
           <Icon aria-hidden />
-          <span className="wb-ellipsis" data-i18n-skip={item.kind === "load" || item.kind === "support" ? undefined : true}>{item.label}</span>
+          <span className="wb-ellipsis" data-i18n-skip={item.kind === "part" || item.kind === "hotspot" || undefined}>{item.label}</span>
           <small className="wb-ellipsis">{item.brief}</small>
         </button>
       </div>

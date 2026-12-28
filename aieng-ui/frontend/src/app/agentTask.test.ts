@@ -28,6 +28,23 @@ it("names a solid only when a group holds exactly its faces", () => {
   ]);
 });
 
+it("names faces by shape, largest first", () => {
+  const face = (id: string, surface_type: string, area_mm2: number, more = {}) => ({ id, surface_type, area_mm2, body_id: "b", ...more });
+  const faces = [
+    face("f1", "cylinder", 50, { radius_mm: 4.25 }), face("f2", "plane", 900, { normal: [0, 0, -1] }),
+    face("f3", "plane", 400, { normal: [0.6, 0, 0.8] }), face("f4", "bspline", 60), face("f5", "sdf_surface", 10),
+  ];
+  const [part] = partNodes(parseBrepGraphSnapshot({ entities: { faces } }));
+  expect(part.faces.map((item) => [item.label, item.pointer])).toEqual([
+    ["Plane −Z", "@face:f2"], ["Plane", "@face:f3"], ["Curved face", "@face:f4"], ["Cylinder Ø8.5", "@face:f1"], ["f5", "@face:f5"],
+  ]);
+});
+
+it("shows the size of a load that came without a label", () => {
+  const [load] = setupItems({ available: true, loads: [{ id: "load_001", type: "force", value_n: 100, direction: [0, 0, -1] }] });
+  expect(load.label).toBe("100 N −Z");
+});
+
 it("does not name a solid after a guess that it is hollow", () => {
   const guessed = parseBrepGraphSnapshot({
     entities: { faces: [{ id: "f1", body_id: "body_1" }] },

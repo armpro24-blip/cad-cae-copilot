@@ -11,6 +11,7 @@ from typing import Any
 from app import aieng_bridge
 from app.design_review import read_design_review
 from app.package_inspection import enrich_project_result, inspection_plan
+from app.providers.build123d_preview import export_face_glb
 
 
 def sync_main_symbols() -> None:
@@ -402,6 +403,7 @@ def _step_to_stl_via_build123d(step_path: Path, stl_path: Path) -> dict[str, Any
             "provider": "build123d",
             "object_count": 1,
             "stl_path": str(stl_path),
+            "glb_path": export_face_glb(shape, stl_path.with_suffix(".glb")),
         }
     except Exception as exc:
         return {"status": "error", "code": "build123d_step_export_failed", "message": f"{type(exc).__name__}: {exc}"}
@@ -535,7 +537,10 @@ def convert_asset(settings: Settings, project_id: str) -> dict[str, Any]:
             "preview_info": preview_info,
             "message": project["last_error"],
         }
-    glb_attempt = convert_stl_to_glb(stl_path, glb_path)
+    if preview_result.get("glb_path"):
+        glb_attempt = {"ok": True, "glb_path": str(glb_path), "glb_size": glb_path.stat().st_size}
+    else:
+        glb_attempt = convert_stl_to_glb(stl_path, glb_path)
 
     if glb_attempt.get("ok"):
         asset_path = glb_path

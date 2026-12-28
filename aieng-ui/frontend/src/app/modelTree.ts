@@ -16,11 +16,24 @@ export function directionLabel(vector: number[] | null | undefined): string | nu
 
 const quantity = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
+/** What an engineer would call the face; its id stays in the pointer. */
+function faceLabel(face: BrepFaceEntity, normal: string | null): string {
+  switch (face.surface_type) {
+    case "plane": return normal && !normal.startsWith("[") ? `Plane ${normal}` : "Plane";
+    case "cylinder": return face.radius_mm ? `Cylinder Ø${quantity(face.radius_mm * 2)}` : "Cylinder";
+    case "cone": return "Cone";
+    case "torus": return "Torus";
+    case "sphere": return "Sphere";
+    case "bspline": case "bezier": case "freeform": case "surface_of_revolution": case "surface_of_extrusion": return "Curved face";
+    default: return face.id;
+  }
+}
+
 export function faceItem(face: BrepFaceEntity): PickedFace {
   const normal = face.surface_type === "plane" ? directionLabel(face.normal) : null;
   return {
     pointer: face.pointer ?? `@face:${face.id}`,
-    label: face.id,
+    label: faceLabel(face, normal),
     surface_type: face.surface_type ?? "unknown",
     roles: face.roles ?? [],
     brief: face.area_mm2 ? `${quantity(face.area_mm2)} mm²` : undefined,
@@ -62,7 +75,7 @@ export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
         brief: `${ids.length} faces`,
         detail: `${ids.length} faces`,
       },
-      faces: faces.map(faceItem).sort((a, b) => a.label.localeCompare(b.label)),
+      faces: [...faces].sort((a, b) => (b.area_mm2 ?? 0) - (a.area_mm2 ?? 0) || a.id.localeCompare(b.id)).map(faceItem),
     };
   });
 }
@@ -70,10 +83,11 @@ export function partNodes(brep: BrepGraphSnapshot | null): PartNode[] {
 const STANDARD_GRAVITY_MM_S2 = 9806.65;
 
 /** Size and kind of a stored load, e.g. "500 N" or "torque 25 N·m". */
-function loadLabel(load: Record<string, unknown>): string {
+function loadLabel(load: object): string {
+  const values = load as Record<string, unknown>;
   const size = (key: string, unit: string, scale = 1) =>
-    typeof load[key] === "number" ? `${Number(((load[key] as number) / scale).toPrecision(4))} ${unit}` : null;
-  const type = String(load.type ?? "load").replace("_", " ");
+    typeof values[key] === "number" ? `${Number(((values[key] as number) / scale).toPrecision(4))} ${unit}` : null;
+  const type = String(values.type ?? "load").replace("_", " ");
   const special = {
     torque: size("torque_n_m", "N·m"),
     pressure: size("pressure_mpa", "MPa"),
@@ -81,7 +95,7 @@ function loadLabel(load: Record<string, unknown>): string {
     "remote force": size("total_force_n", "N"),
     bearing: size("total_force_n", "N"),
   }[type];
-  return special ? `${type} ${special}` : (typeof load.value_n === "number" ? `${quantity(load.value_n)} N` : type);
+  return special ? `${type} ${special}` : (typeof values.value_n === "number" ? `${quantity(values.value_n)} N` : type);
 }
 
 /** Named by what they do; the id stays in the detail, where the agent task needs it. */
@@ -99,7 +113,7 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
     return {
       kind: "load",
       pointer: load.id ?? `load ${index + 1}`,
-      label: [load.label ?? load.type ?? "load", directionLabel(load.direction)].filter(Boolean).join(" "),
+      label: [load.label ?? loadLabel(load), directionLabel(load.direction)].filter(Boolean).join(" "),
       surface_type: load.type ?? "load",
       roles: [],
       faceIds: load.face_ids ?? [],

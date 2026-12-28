@@ -5,6 +5,21 @@ from pathlib import Path
 from typing import Any
 
 
+def export_face_glb(shape: Any, glb_path: Path) -> str | None:
+    """Write a GLB with one primitive per B-Rep face, as agent-built models have.
+
+    The viewer can then tell which face was clicked. An STL converted to GLB is
+    one merged mesh. Returns None when nothing was written.
+    """
+    from build123d import export_gltf
+
+    try:
+        written = export_gltf(shape, str(glb_path), binary=True)
+    except Exception:  # The caller still has the STL to show.
+        written = False
+    return str(glb_path) if written else None
+
+
 class Build123dPreviewProvider:
     """Default CAD preview provider backed by build123d/OCP.
 
@@ -122,6 +137,7 @@ class Build123dPreviewProvider:
                         "message": "build123d has no export_stl API.",
                     }
                 method(str(stl_path))
+            glb_path = export_face_glb(shape, stl_path.with_suffix(".glb"))
         except Exception as exc:
             return {
                 "status": "error",
@@ -134,6 +150,7 @@ class Build123dPreviewProvider:
             "provider": self.provider,
             "object_count": 1,
             "stl_path": str(stl_path),
+            "glb_path": glb_path,
         }
 
     @staticmethod

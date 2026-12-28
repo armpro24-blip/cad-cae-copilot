@@ -400,9 +400,9 @@ reads "Solve again to know", because its comparison describes the earlier shape.
   ([`runGeometry.ts`](aieng-ui/frontend/src/app/runGeometry.ts)). No matching
   snapshot reads "not recorded"; a neighbouring one is never substituted. It opens
   on the latest run against the last one that solved another geometry revision.
-- **Imported STEP previews** are written by trimesh (Z-up, mm, one merged mesh),
-  unlike build123d previews (Y-up, metres, one primitive per face).
-  `inGlbFrame` aligns them on load; picking then goes by the hit point.
+- **Imported STEP previews** hold one primitive per face (Y-up, metres), like build123d
+  previews, so a click names its face. Projects imported before that have one merged
+  trimesh mesh (Z-up, mm); `inGlbFrame` aligns it and picking goes by the hit point.
 
 **Editable Parameter Explorer (discovery surface).** The "point" half of
 point-and-shoot: the editable-parameter index (`build_parameter_index` +
