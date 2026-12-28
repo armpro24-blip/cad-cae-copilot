@@ -8,6 +8,7 @@ consistent split below the same run is exact to 0.001 %.
 """
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from aieng.simulation import deck_generator as dg
@@ -179,6 +180,8 @@ def test_a_curved_quadratic_face_is_integrated_on_its_real_geometry() -> None:
         bulged[mid] = (x, y, -0.3)
     (facet,) = facets
     integrals = sl._t6_nodal_integrals(facet, bulged)
+    faces = np.array([[bulged[n] for n in (1, 2, 3, 5, 6, 7)]] * 2, dtype=float)
+    assert sl.quadratic_faces_area(faces) == pytest.approx(2 * sum(integrals.values()))
 
     # Reference: integrate |J| by brute-force subdivision of the parent triangle.
     def position(xi: float, eta: float) -> tuple[float, float, float]:

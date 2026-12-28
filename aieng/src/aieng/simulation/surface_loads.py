@@ -263,6 +263,29 @@ _DUNAVANT7: tuple[tuple[tuple[float, float, float], float], ...] = (
 )
 
 
+# dL/dξ, dL/dη for L1 = 1 - ξ - η, L2 = ξ, L3 = η
+_DL = ((-1.0, -1.0), (1.0, 0.0), (0.0, 1.0))
+_T6_EDGES = ((0, 1), (1, 2), (2, 0))
+
+
+def _t6_shape(lam: Vec) -> tuple[list[float], list[tuple[float, float]]]:
+    """Shape values and their (ξ, η) derivatives of the 6-node face at ``lam``."""
+    shape = [lam[k] * (2 * lam[k] - 1) for k in range(3)]
+    shape += [4 * lam[i] * lam[j] for i, j in _T6_EDGES]
+    grads = [
+        ((4 * lam[k] - 1) * _DL[k][0], (4 * lam[k] - 1) * _DL[k][1]) for k in range(3)
+    ] + [
+        (4 * (lam[j] * _DL[i][0] + lam[i] * _DL[j][0]),
+         4 * (lam[j] * _DL[i][1] + lam[i] * _DL[j][1]))
+        for i, j in _T6_EDGES
+    ]
+    return shape, grads
+
+
+_T6_RULE = tuple((*_t6_shape(lam), weight) for lam, weight in _DUNAVANT7)
+_T3_RULE = tuple((list(lam), list(_DL), weight) for lam, weight in _DUNAVANT7)
+
+
 def _quadrature(facet: Facet, nodes: dict[int, Vec]) -> Iterator[tuple[tuple[int, ...], list[float], Vec, Vec]]:
     """``(node ids, shape values, point, normal * dA)`` at each quadrature point.
 
@@ -273,28 +296,22 @@ def _quadrature(facet: Facet, nodes: dict[int, Vec]) -> Iterator[tuple[tuple[int
     ids = facet.corners + facet.midsides  # mids on edges 12, 23, 31
     xyz = [nodes[n] for n in ids]
     outward = outward_normal(facet, nodes)
-    # dL/dξ, dL/dη for L1 = 1 - ξ - η, L2 = ξ, L3 = η
-    dl = ((-1.0, -1.0), (1.0, 0.0), (0.0, 1.0))
-    edges = ((0, 1), (1, 2), (2, 0))
-    for lam, weight in _DUNAVANT7:
-        if facet.midsides:
-            shape = [lam[k] * (2 * lam[k] - 1) for k in range(3)]
-            shape += [4 * lam[i] * lam[j] for i, j in edges]
-            grads = [
-                ((4 * lam[k] - 1) * dl[k][0], (4 * lam[k] - 1) * dl[k][1]) for k in range(3)
-            ] + [
-                (4 * (lam[j] * dl[i][0] + lam[i] * dl[j][0]),
-                 4 * (lam[j] * dl[i][1] + lam[i] * dl[j][1]))
-                for i, j in edges
-            ]
-        else:
-            shape, grads = list(lam), list(dl)
+    for shape, grads, weight in _T6_RULE if facet.midsides else _T3_RULE:
         point = tuple(sum(s * p[c] for s, p in zip(shape, xyz)) for c in range(3))
         dx_dxi = tuple(sum(g[0] * p[c] for g, p in zip(grads, xyz)) for c in range(3))
         dx_deta = tuple(sum(g[1] * p[c] for g, p in zip(grads, xyz)) for c in range(3))
         area = _cross(dx_dxi, dx_deta)  # type: ignore[arg-type]
         side = 0.5 * weight * (1.0 if sum(a * b for a, b in zip(area, outward)) >= 0 else -1.0)
         yield ids, shape, point, tuple(side * a for a in area)  # type: ignore[misc]
+
+
+def quadratic_faces_area(xyz: np.ndarray) -> float:
+    """Area of 6-node faces, ``xyz`` shaped (faces, 6, 3), on their curved geometry."""
+    grads = np.array([rule[1] for rule in _T6_RULE])  # (points, 6, 2)
+    weights = np.array([rule[2] for rule in _T6_RULE])
+    tangents = np.einsum("qna,fnc->afqc", grads, xyz)
+    normals = np.cross(tangents[0], tangents[1])
+    return float(0.5 * (np.linalg.norm(normals, axis=2) @ weights).sum())
 
 
 def _t6_nodal_integrals(facet: Facet, nodes: dict[int, Vec]) -> dict[int, float]:
