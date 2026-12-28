@@ -2,7 +2,9 @@
 
 import argparse
 import math
+from collections import defaultdict
 from io import BytesIO
+from itertools import combinations
 from pathlib import Path
 
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -11,7 +13,7 @@ from OCP.STEPControl import STEPControl_Reader
 
 from .cylinder_changes import _walls, cylinder_changes
 from .runtime_registry.step_pair import _solids, _volume
-from .step_bore import bore_site_difference, solid_faces
+from .step_bore import _sites, bore_site_difference, solid_faces
 
 
 def _faces(path: Path) -> dict:
@@ -71,7 +73,96 @@ def _chamfers(faces: dict, sites: dict, other: dict) -> dict:
     return found
 
 
+def _outer_frame(faces: dict):
+    boxes = [tuple(round(x, 4) for x in f["bounding_box"]) for f in faces.values()]
+    bounds = tuple((min if j < 3 else max)(column) for j, column in enumerate(zip(*boxes)))
+    # Interior planes (e.g. at the mouth) can change with the slot.
+    planes = sorted(box for f, box in zip(faces.values(), boxes)
+                    if f["surface_type"] == "plane" and any(
+                        box[j] == box[j+3] and box[j] in (bounds[j], bounds[j+3]) for j in range(3)))
+    return (bounds, planes) if len(planes) >= 2 else None
+
+
+def _slot_ends(faces: dict):
+    groups = defaultdict(list)
+    for f in faces.values():
+        if (f.get("cylinder_facing") != "inward"
+                or not math.isclose(f["sweep_radians"], math.pi, abs_tol=1e-6)):
+            continue
+        axis = [round(abs(v), 5) for v in f["axis"]]
+        if sorted(axis) != [0, 0, 1]:
+            continue
+        i = axis.index(1)
+        box = f["bounding_box"]
+        low, high = round(box[i], 4), round(box[i+3], 4)
+        r = f["radius"]
+        if r > 0 and high > low and math.isclose(f["area"], math.pi * r * (high-low), abs_tol=1e-5):
+            center = tuple(round(v, 4) for j, v in enumerate(f["axis_point"]) if j != i)
+            groups[i, 2*r, low, high].append((center, f))
+    return groups
+
+
+def _connected(faces, i, r, low, high, a, b, distance):
+    start, left = a
+    end, right = b
+    shared = set(left["adjacent_entity_ids"]).intersection(right["adjacent_entity_ids"])
+    dx, dy = ((v-u) / distance for u, v in zip(start, end))
+    # Both tangent rectangles must actually border both ends, facing inward.
+    sides = set()
+    for n in shared:
+        plane = faces.get(f"0:{n}")
+        if (not plane or plane["surface_type"] != "plane" or not plane.get("normal")
+                or not math.isclose(plane["area"], distance * (high-low), abs_tol=1e-5)):
+            continue
+        for sign in (-1, 1):
+            normal = [-sign*dy, sign*dx]
+            lo = [min(u, v)-r*w for u, v, w in zip(start, end, normal)]
+            hi = [max(u, v)-r*w for u, v, w in zip(start, end, normal)]
+            normal.insert(i, 0)
+            lo.insert(i, low)
+            hi.insert(i, high)
+            if (math.dist(normal, plane["normal"]) < 1e-6
+                    and math.dist(lo + hi, plane["bounding_box"]) < 1e-5):
+                sides.add(sign)
+    return len(sides) == 2
+
+
+def _slots(before: dict, after: dict):
+    for faces in (before, after):
+        if (len(faces) > 1024 or {f["body_id"] for f in faces.values()} != {0}
+                or any(not f.get("bounding_box") for f in faces.values())):
+            return
+    groups = _slot_ends(after)
+    if not groups or not (frame := _outer_frame(before)) or frame != _outer_frame(after):
+        return
+    missing = _sites(before) - _sites(after)
+    matches = defaultdict(list)
+    for (i, width, low, high), ends in groups.items():
+        for a, b in combinations(sorted(ends, key=lambda e: e[0]), 2):
+            center = tuple(round((u+v)/2, 4) for u, v in zip(a[0], b[0]))
+            site = i, width, low, high, center
+            distance = math.dist(a[0], b[0])
+            if (site in missing and distance > 0
+                    and _connected(after, i, width/2, low, high, a, b, distance)):
+                matches[site].append((a[0], b[0], distance))
+    for (i, diameter, low, high, center), pairs in matches.items():
+        if len(pairs) != 1:
+            continue
+        start, end, distance = pairs[0]
+        axis = "XYZ"[i]
+        axes = "XYZ".replace(axis, "")
+        direction = ", ".join(f"{k}={(v-u)/distance:+z.4f}" for k, u, v in zip(axes, start, end))
+        ends = " and ".join(f"({u:z.4f}, {v:z.4f})" for u, v in (start, end))
+        x, y = center
+        yield (f"- {axis} axis at {axes[0]}={x:z.4f}, {axes[1]}={y:z.4f}, "
+               f"{axis}=[{low:z.4f}, {high:z.4f}]: inward diameter {diameter:.4f} → "
+               f"centered obround slot width {diameter:.4f}, overall length {diameter+distance:.4f}, "
+               f"end center separation {distance:.4f} mm, {axes} end centers {ends}, "
+               f"unit direction ({direction}).")
+
+
 def _measurements(before: dict, after: dict):
+    yield from _slots(before, after)
     site = bore_site_difference(before, after)
     if site:
         axis = site["axis"]
@@ -139,8 +230,8 @@ def main() -> None:
         report = (
             "# Measured STEP changes\n\n"
             "Partial comparison in STEP coordinates (mm), original → edited. "
-            "Only matched axis-aligned cylindrical walls are listed. "
-            "Other changes are unmeasured.\n\n"
+            "Matched axis-aligned walls only; other changes are unmeasured. "
+            "These dimensions do not establish edit history, fit or travel.\n\n"
         )
         with output.open("x", encoding="utf-8") as stream:
             stream.write(report + "\n".join(rows or ["No supported changes measured."]) + "\n")

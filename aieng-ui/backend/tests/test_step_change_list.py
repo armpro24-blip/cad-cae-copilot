@@ -86,6 +86,51 @@ def test_body_translation_is_not_a_site_difference(tmp_path):
     assert "No supported changes measured" in compare(tmp_path, part, Pos(1, 0, 0) * part)
 
 
+def slot():
+    return Box(8, 4, 12) + Pos(4, 0, 0) * Cylinder(2, 12) + Pos(-4, 0, 0) * Cylinder(2, 12)
+
+
+def test_centered_slot_across_x_axis(tmp_path):
+    part = Box(30, 20, 10)
+    loc = Pos(1, 2, 3) * Rot(0, 90, 0)
+    report = compare(tmp_path, loc * (part - Cylinder(2, 12)), loc * (part - slot()))
+    assert report.count("\n- ") == 1
+    assert "X axis at Y=2.0000, Z=3.0000, X=[-4.0000, 6.0000]" in report
+    assert "inward diameter 4.0000 → centered obround slot width 4.0000" in report
+    assert "overall length 12.0000, end center separation 8.0000 mm" in report
+    assert "YZ end centers (2.0000, -1.0000) and (2.0000, 7.0000)" in report
+    assert "unit direction (Y=+0.0000, Z=+1.0000)" in report
+
+
+@pytest.mark.parametrize("case", ["offset", "diameter", "span", "interrupted side",
+                                  "partial end", "partial bore", "shifted frame", "assembly"])
+def test_not_a_centered_slot(tmp_path, case):
+    from app.step_change_list import _faces, _measurements
+
+    part = Box(30, 20, 10)
+    before = part - Cylinder(2, 12)
+    after = part - slot()
+    if case == "offset":
+        after = part - Pos(1, 0, 0) * slot()
+    elif case == "diameter":
+        before = part - Cylinder(3, 12)
+    elif case == "span":
+        before = part - Pos(0, 0, 3) * Cylinder(2, 12)
+    elif case == "interrupted side":
+        after -= Pos(0, 2, 0) * Cylinder(1, 12)
+    elif case == "partial end":
+        after -= Pos(6, 0, 0) * Rot(0, 90, 0) * Cylinder(1, 6)
+    elif case == "partial bore":
+        before -= Pos(2, 0, 0) * Rot(0, 90, 0) * Cylinder(1, 6)
+    elif case == "shifted frame":
+        after = Pos(1, 0, 0) * part - slot()
+    elif case == "assembly":
+        after = Compound(children=[after, Pos(25, 0, 0) * Box(2, 2, 2)])
+    export_step(before, tmp_path / "before.step")
+    export_step(after, tmp_path / "after.step")
+    assert not list(_measurements(_faces(tmp_path / "before.step"), _faces(tmp_path / "after.step")))
+
+
 def test_half_walls_on_separate_solids_are_not_a_match(tmp_path):
     parts = [Pos(0, y, 0) * Box(20, 10, 10) - Cylinder(2, 12) for y in (-5, 5)]
     report = compare(tmp_path, Compound(children=parts), Box(20, 20, 10) - Cylinder(3, 12))
