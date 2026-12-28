@@ -95,11 +95,74 @@ def test_source_refuses_bad_member(packaged, case):
 def test_step_member_schema_and_validation(packaged):
     package, inp = packaged
     schema = TOOL_SCHEMAS["cad.export_step"]
+    assert "include_changes" not in schema["required"]
+    assert schema["properties"]["include_changes"] == dict(type="boolean", default=False)
     assert "step_member" not in schema["required"]
     assert schema["properties"]["step_member"] == dict(type="string", enum=["current", "source"], default="current")
     for bad in (None, "", False, [], "generated", "geometry/source.step"):
         assert runtime.invoke_tool("cad.export_step", dict(inp, step_member=bad))["code"] == "invalid_step_member"
     assert not (package.parent / "exports" / inp["output_path"]).exists()
+
+
+@pytest.mark.parametrize("options", [dict(include_changes="true"), dict(step_member="source"), dict(overwrite=True)])
+def test_invalid_change_options(packaged, options):
+    package, inp = packaged
+    result = runtime.invoke_tool("cad.export_step", {**inp, "include_changes": True, **options})
+    assert result["code"] == "invalid_include_changes"
+    assert not list((package.parent / "exports").glob("out.*"))
+
+
+@pytest.mark.parametrize("missing", ["source", "generated", "case_alias"])
+def test_changes_require_valid_pair(packaged, missing):
+    package, inp = packaged
+    with zipfile.ZipFile(package, "a") as archive:
+        step = archive.read("geometry/normalized.step")
+        for member in ("source", "generated"):
+            if member != missing:
+                archive.writestr(f"geometry/{member}.step", step)
+        if missing == "case_alias":
+            archive.writestr("geometry/SOURCE.step", step)
+    result = runtime.invoke_tool("cad.export_step", dict(inp, include_changes=True))
+    assert result["code"] == "changes_unavailable"
+    assert not list((package.parent / "exports").glob("out.*"))
+
+
+def test_measured_export_and_collisions(packaged, tmp_path):
+    from aieng.geometry.backend import MockGeometryBackend
+
+    package, inp = packaged
+    topology = MockGeometryBackend().extract_topology(b"")
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/topology_map.json", json.dumps(topology))
+        for member, radius in (("source", 2), ("generated", 3)):
+            step = tmp_path / f"{member}.step"
+            cad.export_step(cad.Cylinder(radius, 10), str(step))
+            archive.write(step, f"geometry/{member}.step")
+    before = package.read_bytes()
+    options = dict(inp, output_path="part.v2.stp", include_changes=True)
+    result = runtime.invoke_tool("cad.export_step", options)
+    assert result["status"] == "completed", result
+    assert result["geometry_id"] == compute_topology_hash(topology)
+    target = Path(result["path"])
+    companion = target.with_suffix(".changes.md")
+    assert Path(result["change_list_path"]) == companion
+    report = companion.read_text(encoding="utf-8")
+    assert "outer diameter 4.0000 → 6.0000 mm" in report
+    for member in ("current", "source"):
+        overwrite = dict(options, include_changes=False, overwrite=True, step_member=member)
+        assert runtime.invoke_tool("cad.export_step", overwrite)["code"] == "file_exists"
+    assert target.read_bytes() == step.read_bytes()
+    assert companion.read_text(encoding="utf-8") == report
+    assert package.read_bytes() == before
+
+    for name in ("taken.step", "notes.changes.md"):
+        existing = target.parent / name
+        existing.write_bytes(b"keep")
+        output = name.split(".")[0] + ".step"
+        assert runtime.invoke_tool("cad.export_step", dict(options, output_path=output))["code"] == "file_exists"
+        assert existing.read_bytes() == b"keep"
+    assert not (target.parent / "taken.changes.md").exists()
+    assert not (target.parent / "notes.step").exists()
 
 
 def test_empty_project(project):

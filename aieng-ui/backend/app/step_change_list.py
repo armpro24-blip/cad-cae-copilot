@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import zipfile
 from collections import defaultdict
 from io import BytesIO
 from itertools import combinations
@@ -16,7 +17,7 @@ from .runtime_registry.step_pair import _solids, _volume
 from .step_bore import _sites, bore_site_difference, solid_faces
 
 
-def _faces(path: Path) -> dict:
+def _faces(path: Path | zipfile.Path) -> dict:
     reader = STEPControl_Reader()
     if reader.ReadStream("part.step", BytesIO(path.read_bytes())) != IFSelect_RetDone:
         raise ValueError(f"Invalid STEP: {path}")
@@ -218,6 +219,18 @@ def _measurements(before: dict, after: dict):
             yield f'- {where}, {span}: {measure} {fact["before"]:.4f} → {fact["after"]:.4f} mm'
 
 
+def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -> str:
+    """Render the measured changes between two STEP files or archive members."""
+    rows = sorted(_measurements(_faces(original), _faces(edited)))
+    report = (
+        "# Measured STEP changes\n\n"
+        "Partial comparison in STEP coordinates (mm), original → edited. "
+        "Matched axis-aligned walls only; other changes are unmeasured. "
+        "These dimensions do not establish edit history, fit or travel.\n\n"
+    )
+    return report + "\n".join(rows or ["No supported changes measured."]) + "\n"
+
+
 def main() -> None:
     """Compare two STEP files and exclusively create the edited file's sidecar."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -226,15 +239,9 @@ def main() -> None:
     args = parser.parse_args()
     try:
         output = args.edited.with_suffix(".changes.md")
-        rows = sorted(_measurements(_faces(args.original), _faces(args.edited)))
-        report = (
-            "# Measured STEP changes\n\n"
-            "Partial comparison in STEP coordinates (mm), original → edited. "
-            "Matched axis-aligned walls only; other changes are unmeasured. "
-            "These dimensions do not establish edit history, fit or travel.\n\n"
-        )
+        report = render_changes(args.original, args.edited)
         with output.open("x", encoding="utf-8") as stream:
-            stream.write(report + "\n".join(rows or ["No supported changes measured."]) + "\n")
+            stream.write(report)
     except Exception as exc:
         parser.error(str(exc))
     print(output)
