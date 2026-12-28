@@ -10499,7 +10499,7 @@ def serve_cad_preview(settings: Any, project_id: str) -> tuple[bytes, str]:
                 stl, glb = step.with_suffix(".stl"), step.with_suffix(".glb")
                 step.write_bytes(source)
                 result = _step_to_stl_via_build123d(step, stl)
-                if result["status"] == "ok" and convert_stl_to_glb(stl, glb)["ok"]:
+                if result["status"] == "ok" and (result.get("glb_path") or convert_stl_to_glb(stl, glb)["ok"]):
                     return glb.read_bytes(), "glb"
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

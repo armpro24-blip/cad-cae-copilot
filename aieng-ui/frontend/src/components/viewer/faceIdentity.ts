@@ -1,158 +1,123 @@
 import * as THREE from "three";
 
-import type { BrepFaceEntity, BrepGraphSnapshot, PickedFace } from "../../appTypes";
+import type { BrepGraphSnapshot, PickedFace } from "../../appTypes";
 import { displayToModelPoint, type DisplayTransform } from "./coordinateFrames";
 
-// Associate each displayed mesh primitive with its B-Rep face. OCCT emits one
-// glTF primitive per face and one glTF node per solid, but the GLB's primitive
-// order does NOT match topology_map's face order, so we match by geometry. The
-// match is **body-scoped and injective**: primitives are grouped by their solid
-// node, each group is matched to its B-Rep body, then the K primitives are
-// assigned 1:1 to that body's K faces (greedy by ascending centroid distance).
-// This prevents a distant face from "claiming" many primitives — the failure
-// mode of a naive global-nearest match, which made several faces of one part
-// highlight/select as a single merged surface. Falls back to global-nearest for
-// packages without body_id or when primitive/face counts don't line up.
-// Returns null if nothing matches or the mesh is not split by face.
+/** Extent and area of a face or a mesh piece, in model millimetres. */
+type Shape = { box: number[]; area: number | null };
+type Face = Shape & { id: string };
+type Piece = Shape & { node: THREE.Mesh };
+
+// Squared distance between extents plus area difference, both in mm². Centres alone
+// confuse concentric and mirrored faces.
+function mismatch(a: Shape, b: Shape): number {
+  let sum = a.area !== null && b.area !== null ? Math.abs(a.area - b.area) : 0;
+  for (let i = 0; i < 6; i++) sum += (a.box[i] - b.box[i]) ** 2;
+  return sum;
+}
+
+function union(shapes: Shape[]): Shape {
+  const at = (i: number) => shapes.map((shape) => shape.box[i]).reduce((a, b) => (i < 3 ? Math.min(a, b) : Math.max(a, b)));
+  return { box: [0, 1, 2, 3, 4, 5].map(at), area: null };
+}
+
+function measure(node: THREE.Mesh, transform: DisplayTransform): Shape {
+  const { index, attributes: { position } } = node.geometry as THREE.BufferGeometry;
+  const points = Array.from({ length: position.count }, (_, i) =>
+    displayToModelPoint(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(node.matrixWorld), transform));
+  const box = new THREE.Box3().setFromPoints(points);
+  const triangle = new THREE.Triangle();
+  const count = index ? index.count : position.count;
+  let area = 0;
+  for (let i = 0; i + 2 < count; i += 3) {
+    const [a, b, c] = [i, i + 1, i + 2].map((k) => points[index ? index.getX(k) : k]);
+    area += triangle.set(a, b, c).getArea();
+  }
+  return { box: [...box.min.toArray(), ...box.max.toArray()], area };
+}
+
+/** Pair pieces with candidates one to one: each round, a contested candidate goes to its closest piece. */
+function pairUp<P extends Shape, C extends Shape>(pieces: P[], candidates: C[], pair: (piece: P, candidate: C) => void) {
+  const free = new Set(candidates);
+  let open = pieces;
+  while (open.length && free.size) {
+    const claims = new Map<C, { piece: P; cost: number }>();
+    for (const piece of open) {
+      let best: C | null = null;
+      let cost = Infinity;
+      for (const candidate of free) {
+        const value = mismatch(piece, candidate);
+        if (value < cost) { cost = value; best = candidate; }
+      }
+      if (!best) return;
+      const claim = claims.get(best);
+      if (!claim || cost < claim.cost) claims.set(best, { piece, cost });
+    }
+    const placed = new Set<P>();
+    for (const [candidate, { piece }] of claims) {
+      pair(piece, candidate);
+      placed.add(piece);
+      free.delete(candidate);
+    }
+    open = open.filter((piece) => !placed.has(piece));
+  }
+}
+
+/**
+ * Which displayed mesh piece is which B-Rep face. A GLB holds one primitive per face and
+ * one node per solid, but not in the order of the topology map, so they are matched by shape:
+ * solids first (touching solids can share an identical face), then the faces of each solid.
+ * Returns null when the mesh is not split by face, as in projects imported before previews were.
+ */
 export function buildFaceIdentityMaps(
   object: THREE.Object3D,
   snapshot: BrepGraphSnapshot,
   transform: DisplayTransform,
 ): { primitiveToFace: Map<THREE.Object3D, PickedFace>; faceToPrimitives: Map<string, THREE.Mesh[]> } | null {
-  const faceCenter = (f: BrepFaceEntity): THREE.Vector3 | null => {
-    if (f.center && f.center.length === 3) return new THREE.Vector3(f.center[0], f.center[1], f.center[2]);
-    if (f.bounding_box && f.bounding_box.length === 6) {
-      const b = f.bounding_box;
-      return new THREE.Vector3((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2);
-    }
-    return null;
-  };
-
-  type FaceRec = { id: string; c: THREE.Vector3 };
-  const allFaces: FaceRec[] = [];
-  const facesByBody = new Map<string, FaceRec[]>();
-  let haveBodyIds = true;
-  for (const id in snapshot.faces) {
-    const f = snapshot.faces[id];
-    const c = faceCenter(f);
-    if (!c) continue;
-    const rec: FaceRec = { id, c };
-    allFaces.push(rec);
-    if (!f.body_id) haveBodyIds = false;
-    const key = f.body_id ?? "__nobody__";
-    const arr = facesByBody.get(key);
-    if (arr) arr.push(rec); else facesByBody.set(key, [rec]);
+  const facesByBody = new Map<string, Face[]>();
+  for (const [id, face] of Object.entries(snapshot.faces)) {
+    const center = face.center?.length === 3 ? face.center : null;
+    const box = face.bounding_box?.length === 6 ? face.bounding_box : center && [...center, ...center];
+    if (!box) continue;
+    const body = face.body_id ?? "";
+    facesByBody.set(body, [...(facesByBody.get(body) ?? []), { id, box, area: face.area_mm2 ?? null }]);
   }
-  if (allFaces.length === 0) return null;
+  const faces = [...facesByBody.values()].flat();
 
-  // Collect displayed primitives: vertex centroid (model frame) + owning solid.
-  // GLTFLoader wraps each multi-primitive glTF mesh in its own Group (and a
-  // single-primitive mesh sits under its node Object3D), so a primitive's
-  // immediate parent uniquely identifies its solid — even though the scene
-  // nests every solid under one root wrapper node.
-  type Prim = { node: THREE.Mesh; c: THREE.Vector3 };
-  const groups = new Map<THREE.Object3D, Prim[]>();
-  const v = new THREE.Vector3();
+  // GLTFLoader puts the primitives of one solid under one parent.
+  const piecesBySolid = new Map<THREE.Object3D, Piece[]>();
   object.updateMatrixWorld(true);
   object.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
-    const pos = (node.geometry as THREE.BufferGeometry).attributes.position;
-    if (!pos || pos.count === 0) return;
-    let sx = 0, sy = 0, sz = 0;
-    for (let i = 0; i < pos.count; i++) {
-      v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(node.matrixWorld);
-      sx += v.x; sy += v.y; sz += v.z;
-    }
-    const c = displayToModelPoint(new THREE.Vector3(sx / pos.count, sy / pos.count, sz / pos.count), transform);
-    const key = node.parent ?? node;
-    const arr = groups.get(key);
-    if (arr) arr.push({ node, c }); else groups.set(key, [{ node, c }]);
+    if (!(node instanceof THREE.Mesh) || !node.geometry.attributes.position?.count) return;
+    const solid = node.parent ?? node;
+    piecesBySolid.set(solid, [...(piecesBySolid.get(solid) ?? []), { node, ...measure(node, transform) }]);
   });
-  if (groups.size === 0) return null;
-  // Fewer pieces than faces: the mesh is merged (an imported STEP is one piece),
-  // so a piece does not say which face was hit. The hit point does.
-  if ([...groups.values()].flat().length < allFaces.length) return null;
+  const pieces = [...piecesBySolid.values()].flat();
+  // Fewer pieces than faces: the mesh is merged, so a piece does not say which face was hit. The hit point does.
+  if (!faces.length || pieces.length < faces.length) return null;
 
   const primitiveToFace = new Map<THREE.Object3D, PickedFace>();
   const faceToPrimitives = new Map<string, THREE.Mesh[]>();
-  const bind = (node: THREE.Mesh, faceId: string) => {
-    const f = snapshot.faces[faceId];
-    const pointer = f?.pointer ?? `@face:${faceId}`;
-    primitiveToFace.set(node, {
-      pointer,
-      label: pointer,
-      surface_type: f?.surface_type || "unknown",
-      roles: f?.roles ?? [],
+  const bind = ({ node }: Piece, { id }: Face) => {
+    const face = snapshot.faces[id];
+    const pointer = face.pointer ?? `@face:${id}`;
+    primitiveToFace.set(node, { pointer, label: pointer, surface_type: face.surface_type || "unknown", roles: face.roles ?? [] });
+    faceToPrimitives.set(id, [...(faceToPrimitives.get(id) ?? []), node]);
+  };
+
+  const solids = [...piecesBySolid.values()].map((items) => ({ items, ...union(items) }));
+  const bodies = [...facesByBody.values()].map((items) => ({ items, ...union(items) }));
+  const left = new Set(solids);
+  for (const count of new Set(bodies.map((body) => body.items.length))) {
+    const sameCount = (group: { items: unknown[] }) => group.items.length === count;
+    pairUp(solids.filter(sameCount), bodies.filter(sameCount), (solid, body) => {
+      left.delete(solid);
+      pairUp(solid.items, body.items, bind);
     });
-    const arr = faceToPrimitives.get(faceId);
-    if (arr) arr.push(node); else faceToPrimitives.set(faceId, [node]);
-  };
-
-  // Greedy injective assignment of primitives → faces by ascending distance.
-  const assignInjective = (prims: Prim[], faces: FaceRec[]) => {
-    const pairs: Array<{ p: number; f: number; d: number }> = [];
-    for (let i = 0; i < prims.length; i++) {
-      for (let k = 0; k < faces.length; k++) {
-        pairs.push({ p: i, f: k, d: prims[i].c.distanceToSquared(faces[k].c) });
-      }
-    }
-    pairs.sort((a, b) => a.d - b.d);
-    const usedP = new Set<number>();
-    const usedF = new Set<number>();
-    for (const pr of pairs) {
-      if (usedP.has(pr.p) || usedF.has(pr.f)) continue;
-      usedP.add(pr.p); usedF.add(pr.f);
-      bind(prims[pr.p].node, faces[pr.f].id);
-    }
-  };
-
-  const globalNearest = (prims: Prim[]) => {
-    for (const pr of prims) {
-      let bestId: string | null = null;
-      let bestD = Infinity;
-      for (const fc of allFaces) {
-        const d = pr.c.distanceToSquared(fc.c);
-        if (d < bestD) { bestD = d; bestId = fc.id; }
-      }
-      if (bestId) bind(pr.node, bestId);
-    }
-  };
-
-  // Without per-face body ids (older packages) the only option is the legacy
-  // global-nearest match — kept so those packages don't regress.
-  const canScope = haveBodyIds && facesByBody.size > 1 && !facesByBody.has("__nobody__");
-  if (!canScope) {
-    globalNearest([...groups.values()].flat());
-    return primitiveToFace.size > 0 ? { primitiveToFace, faceToPrimitives } : null;
   }
-
-  // Match each primitive-group (a solid) to a B-Rep body, preferring equal face
-  // count and nearest centroid; greedy + injective over all equal-count pairs.
-  const centroidOf = (recs: { c: THREE.Vector3 }[]): THREE.Vector3 => {
-    const s = new THREE.Vector3();
-    for (const r of recs) s.add(r.c);
-    return s.multiplyScalar(1 / Math.max(recs.length, 1));
-  };
-  const groupList = [...groups.values()].map((prims) => ({ prims, c: centroidOf(prims) }));
-  const bodyList = [...facesByBody.values()].map((faces) => ({ faces, c: centroidOf(faces) }));
-  const bodyPairs: Array<{ g: number; b: number; d: number }> = [];
-  for (let g = 0; g < groupList.length; g++) {
-    for (let b = 0; b < bodyList.length; b++) {
-      if (groupList[g].prims.length !== bodyList[b].faces.length) continue;
-      bodyPairs.push({ g, b, d: groupList[g].c.distanceToSquared(bodyList[b].c) });
-    }
+  // Older packages without solids, or a solid whose faces were merged: the closest face, however often.
+  for (const solid of left) {
+    for (const piece of solid.items) pairUp([piece], faces, bind);
   }
-  bodyPairs.sort((a, b) => a.d - b.d);
-  const usedG = new Set<number>();
-  const usedB = new Set<number>();
-  for (const pr of bodyPairs) {
-    if (usedG.has(pr.g) || usedB.has(pr.b)) continue;
-    usedG.add(pr.g); usedB.add(pr.b);
-    assignInjective(groupList[pr.g].prims, bodyList[pr.b].faces);
-  }
-  // Groups with no equal-count body (e.g. GLB merged some primitives) fall back.
-  for (let g = 0; g < groupList.length; g++) {
-    if (!usedG.has(g)) globalNearest(groupList[g].prims);
-  }
-  return primitiveToFace.size > 0 ? { primitiveToFace, faceToPrimitives } : null;
+  return { primitiveToFace, faceToPrimitives };
 }

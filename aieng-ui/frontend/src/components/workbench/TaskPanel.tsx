@@ -74,7 +74,7 @@ export function TaskPanel({
           <ul className="wb-chips">
             {selection.map((item) => (
               <li key={item.pointer} title={item.detail}>
-                <span className="wb-ellipsis" data-i18n-skip={item.kind === "load" || item.kind === "support" ? undefined : true}>{item.label}</span>
+                <span className="wb-ellipsis" data-i18n-skip={item.kind === "part" || item.kind === "hotspot" || undefined}>{item.label}</span>
                 <small className="wb-ellipsis">{item.brief}</small>
                 <button type="button" className="wb-icon-button" aria-label={`Remove ${item.label}`} onClick={() => onSelect(item, true)}>
                   <X aria-hidden />

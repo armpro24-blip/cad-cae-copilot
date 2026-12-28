@@ -27,7 +27,8 @@ const KIND: Record<NonNullable<PickedFace["kind"]>, string> = {
 /** The text handed to the connected agent: goal, exact objects, units, load case and limits. */
 export function agentTaskText(task: AgentTask): string {
   const objects = task.selection.map((item) => {
-    const name = item.label === item.pointer || `@face:${item.label}` === item.pointer ? "" : ` ${item.label}`;
+    // A face is described by its detail.
+    const name = item.label === item.pointer || item.pointer.startsWith("@face:") ? "" : ` ${item.label}`;
     return `- ${item.kind ? KIND[item.kind] : "face"}${name} ${item.pointer}${item.detail ? ` (${item.detail})` : ""}`;
   });
   const scope = task.selection.length ? CHANGE_SCOPES[task.scope] : CHANGE_SCOPES.model;

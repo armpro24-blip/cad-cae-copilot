@@ -1361,7 +1361,10 @@ def test_cad_preview_renders_import_without_publishing_or_using_stale_viewer(tmp
     assert response.status_code == 200 and response.headers["content-type"] == "model/gltf-binary"
     mesh = tmp_path / "preview.glb"
     mesh.write_bytes(response.content)
-    assert trimesh.load_scene(mesh).extents == pytest.approx((10, 20, 30))
+    scene = trimesh.load_scene(mesh)
+    # Y-up metres and one piece per face: the frame and split of an agent-built model.
+    assert scene.extents == pytest.approx((0.010, 0.030, 0.020))
+    assert len(scene.geometry) == 6
     assert stale.read_bytes() == _FAKE_STL and package.read_bytes() == before
 
 
