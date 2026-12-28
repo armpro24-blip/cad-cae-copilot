@@ -348,6 +348,76 @@ def test_compare_step_to(tmp_path, project):
     assert "duplicate" in inspect(compare_step_to=target)["message"]
 
 
+@pytest.mark.parametrize("density, expected_kg, percent", [
+    (2e-9, 0.001, -50),
+    (6e-9, 0.003, 50),  # Less volume but more mass.
+    (3.9999999e-9, 0.00199999995, 0),
+    *[(bad, None, None) for bad in (0, -1, math.inf, "missing",
+                                    "duplicate", "import", "parts", "multiple", "units",
+                                    "summary", "override", "normalized", "old", "topology")],
+])
+def test_compare_step_to_nominal_mass(tmp_path, project, density, expected_kg, percent):
+    pytest.importorskip("build123d")
+    from build123d import Box
+    from aieng.simulation.cae_setup_writer import authored_setup_document
+
+    reference, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    for package, width, role, rho in ((reference, 10, "source", 2e-9),
+                                      (delivery, 5, "generated", density)):
+        _step(package, role, Box(width, 10, 10))
+        mat = dict(name=role, density=2e-9 if isinstance(rho, str) else rho)
+        if rho == "missing":
+            del mat["density"]
+        doc = authored_setup_document("materials", [mat], authored_by="cae.setup_static")
+        if rho == "parts":
+            doc["part_materials"] = {"part": role}
+        if rho == "multiple":
+            doc["materials"].append(dict(mat, name="other"))
+        if rho == "import":
+            doc.update(parser=dict(format="calculix", scope="phase_10a_minimal_cards"),
+                       source_file="simulation/cae_imports/source_solver_deck.inp")
+        record = json.dumps(doc)
+        if rho == "duplicate":
+            record = record.replace('"density":', '"density": 1, "density":')
+        with ZipFile(package, "a") as z:
+            solid = dict(id="body_001", type="solid", volume=1 if rho == "topology" else width * 100,
+                         bounding_box=[-width / 2, -5, -5, width / 2, 5, 5])
+            topology = dict(format_version="0.1.0", entities=[solid])
+            if role == "source":
+                topology["metadata"] = dict(source_geometry="geometry/normalized.step", real_step_parsing=True)
+                z.writestr("geometry/normalized.step", b"other" if density == "normalized" else z.read("geometry/source.step"))
+            z.writestr("geometry/topology_map.json", json.dumps(topology))
+            settings = dict(solver="CalculiX", analysis_type="static")
+            if rho == "units":
+                settings["units"] = "SI"
+            z.writestr("simulation/solver_settings.json", json.dumps(settings))
+            z.writestr("simulation/cae_imports/parsed_materials.json", record)
+            if rho == "summary":
+                z.writestr("simulation/preprocessing_summary.json", '{"artifacts":{"materials":[]}}')
+            if rho == "override":
+                z.writestr("graph/feature_graph.json", '{"format_version":"0.1.0","features":[]}')
+                z.writestr("simulation/setup.yaml", "materials: {other: {youngs_modulus_mpa: 70000, "
+                           "poisson_ratio: 0.3, density_kg_m3: 2700, yield_strength_mpa: 200}}")
+
+    if density == "old":
+        _step(reference, "generated", Box(9, 10, 10))
+    result = inspect(compare_step_to=dict(project_id=other, reference_member="source", delivered_member="generated"))
+    assert "removed" in result, result
+    assert result["removed"]["volume_mm3"] == pytest.approx(500)
+    if expected_kg is None:
+        assert "nominal_mass" not in result
+        return
+    mass = result["nominal_mass"]
+    assert mass["reference"]["mass_kg"] == pytest.approx(0.002)
+    assert mass["delivered"] == dict(material="generated", density_tonne_mm3=density,
+                                      mass_kg=pytest.approx(expected_kg))
+    assert mass["change_kg"] == pytest.approx(percent * 0.002 / 100)
+    assert mass["change_percent"] == pytest.approx(percent)
+    assert "parsed_materials.json" in mass["scope"] and "acceptance" in mass["scope"]
+
+
 def test_compare_step_to_wall_changes(tmp_path, project, monkeypatch):
     pytest.importorskip("build123d")
     from build123d import Box, Cylinder

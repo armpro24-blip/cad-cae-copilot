@@ -386,6 +386,82 @@ def compare_step_pair(snapshot: Path) -> dict:
     return result
 
 
+_MATERIALS = "simulation/cae_imports/parsed_materials.json"
+
+
+def _nominal_mass(snapshot: Path, step: dict) -> dict | None:
+    from aieng.simulation.cae_setup_writer import authored_setup_document
+    from ..cad_generation import _assembly_step
+    from ..step_load_cases import _unique_object
+
+    with ZipFile(snapshot) as archive:
+        def read(member: str, mib: int = 1) -> dict:
+            if archive.getinfo(member).file_size > mib * 1024**2:
+                raise ValueError("Oversized mass evidence")
+            return json.loads(archive.read(member), object_pairs_hook=_unique_object)
+
+        doc = read(_MATERIALS)
+        materials = doc["materials"]
+        if (not isinstance(materials, list) or len(materials) != 1
+                or doc != authored_setup_document("materials", materials, authored_by="cae.setup_static")
+                or "simulation/setup.yaml" in archive.namelist()):
+            return None  # No imports, part assignments or competing setup.
+        material = materials[0]
+        name, density = material["name"], material["density"]
+        if (not isinstance(name, str) or not name.strip() or len(name) > 256
+                or set(material) - {"name", "density", "elastic", "yield_strength"}
+                or type(density) not in (int, float) or not math.isfinite(density) or density <= 0):
+            return None
+        settings = read("simulation/solver_settings.json")
+        if (settings["solver"] != "CalculiX" or settings["analysis_type"] != "static"
+                or set(settings) - {"solver", "analysis_type", "mesh_size_mm"}
+                or read("manifest.json")["units"] != {"length": "mm", "mass": "kg", "force": "N", "stress": "MPa"}):
+            return None
+        summary = "simulation/preprocessing_summary.json"
+        if summary in archive.namelist() and read(summary)["artifacts"]["materials"] != materials:
+            return None
+
+        topology = read("geometry/topology_map.json", 16)
+        current = _assembly_step(archive, topology)
+        if not current or hashlib.sha256(current).hexdigest() != step["sha256"]:
+            return None
+        # Topology stores rounded volumes. Use only as a consistency check.
+        volume, = [e["volume"] for e in topology["entities"] if e["type"] == "solid"]
+        if (type(volume) not in (int, float) or volume <= 0
+                or not math.isclose(volume, step["volume_mm3"], rel_tol=_CUT_REL_TOL, abs_tol=5e-5)):
+            return None
+
+    mass = step["volume_mm3"] * density * 1000
+    if not math.isfinite(mass) or mass <= 0:
+        return None
+    return {"material": name, "density_tonne_mm3": density, "mass_kg": mass}
+
+
+def _mass_comparison(snapshot: Path, delivery: Path, result: dict) -> dict | None:
+    try:
+        before = _nominal_mass(snapshot, result["reference"])
+        after = _nominal_mass(delivery, result["delivered"])
+        if not before or not after:
+            return None
+        a, b = before["mass_kg"], after["mass_kg"]
+        change = 0.0 if math.isclose(a, b, rel_tol=_CUT_REL_TOL) else b - a
+        percent = change / a * 100
+        if not math.isfinite(percent):
+            return None
+    except Exception:
+        return None  # Optional package evidence must not invalidate successful cuts.
+    return {
+        "reference": before, "delivered": after,
+        "change_kg": change, "change_percent": percent,
+        "scope": (
+            f"Nominal only: each current STEP OCC volume (mm^3) × uniform cae.setup_static "
+            f"density (tonne/mm^3) from {_MATERIALS} × 1000 kg/tonne. Delivered minus reference, "
+            f"percent of reference; relative differences <= {_CUT_REL_TOL:g} reported as zero. "
+            "Not actual weight or an acceptance assessment."
+        ),
+    }
+
+
 def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
                     delivery: Path, delivery_id: str, body_map: dict | None = None,
                     *, delivered_member: str = "source") -> dict:
@@ -412,6 +488,8 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
         result["scope"] += changes
         cuts = _cuts(before, after, result["reference"]["volume_mm3"], result["delivered"]["volume_mm3"],
                      evidence=changes)
+        if mass := _mass_comparison(snapshot, delivery, result):
+            result["nominal_mass"] = mass
         return {**result, **cuts}
 
     pairs = body_map["pairs"]
