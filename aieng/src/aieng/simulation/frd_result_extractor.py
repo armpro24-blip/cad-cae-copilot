@@ -422,7 +422,7 @@ def _extract_step_metrics(
         retain_vm = retain_peaks and not stress_dataset.get("invalid_block")
         for vals in node_data.values():
             tensor = stress_tensor_from_frd(components, vals)
-            if tensor is None or any(v is None for v in tensor):
+            if tensor is None or None in tensor:
                 retain_vm = False
                 continue
             vm = von_mises(tensor)
