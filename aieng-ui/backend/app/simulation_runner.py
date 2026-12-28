@@ -2105,6 +2105,34 @@ class FaceOwnerMismatch(ValueError):
     """A load or support would transfer to an unverified solid."""
 
 
+def _surviving_replacement(
+    package: Path, topology: dict[str, Any], face_ids: set[str], previous: str, candidate: str,
+) -> bool:
+    """Veto an old signature matching a different face preserved by this edit."""
+    from .project_io import compute_topology_hash
+
+    try:
+        report = json.loads(_read_member(package, "diagnostics/topology_id_stability.json") or "{}")
+        diff = json.loads(_read_member(package, "state/last_edit_diff.json") or "{}")
+    except ValueError:
+        return False
+    if not isinstance(report, dict) or not isinstance(diff, dict) or report.get("applied") is not True:
+        return False
+    fresh, retired = report.get("fresh_ids"), report.get("retired_ids")
+    if not all(isinstance(ids, list) and all(isinstance(fid, str) for fid in ids) for ids in (fresh, retired)):
+        return False
+    # Stability reports are not revision-stamped. Require both the retirement
+    # and a matching current edit before using one as negative evidence.
+    return (
+        previous in retired and face_ids.isdisjoint(retired)
+        and candidate not in fresh and face_ids.issuperset(fresh)
+        and report.get("preserved") == len(face_ids) - len(fresh)
+        and diff.get("tool") not in ("cad.undo", "cad.redo")
+        and diff.get("to_revision_id") == str(_package_geometry_revision(package))
+        and diff.get("to_geometry_id") == compute_topology_hash(topology)
+    )
+
+
 def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     """Make agent-authored CAE setup runnable without a hand-written mapping (#376).
 
@@ -2186,16 +2214,17 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     bcs_changed = False
     loads_changed = False
 
+    def _mapped_faces(target: Any) -> list[str]:
+        if isinstance(target, str) and target:
+            for mapping in mappings:
+                if mapping.get("cae_entity") == target:
+                    return [str(f) for f in (mapping.get("face_ids") or [])]
+        return []
+
     def _entity_still_bound(target: Any) -> bool:
         """Is `target` an NSET name whose mapped faces are all still in topology?"""
-        if not isinstance(target, str) or not target:
-            return False
-        for mapping in mappings:
-            if mapping.get("cae_entity") != target:
-                continue
-            faces = [str(f) for f in (mapping.get("face_ids") or [])]
-            return bool(faces) and all(f in face_ids for f in faces)
-        return False
+        faces = _mapped_faces(target)
+        return bool(faces) and face_ids.issuperset(faces)
 
     def _phrases_disagree(item: dict[str, Any]) -> bool:
         """A resultant summed from several phrases whose words no longer agree.
@@ -2263,9 +2292,16 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             # recorded at authoring time. Measured 2026-11-05: an agent bound the
             # load by pointer because "top" picked the plate, the thickness edit
             # retired the id, and the one-call re-analysis was refused until it
-            # re-authored the setup. A unique match is unambiguous; anything
-            # else refuses.
-            return match_face_signature(topology, item.get("target_signature")), "signature"
+            # re-authored the setup. Older setups didn't check uniqueness at
+            # selection, so also check whether the candidate already existed.
+            candidate = match_face_signature(topology, item.get("target_signature"))
+            if candidate:
+                target = item.get("target")
+                pointer = _face_ref_from_target(target, face_ids)
+                old = [pointer] if pointer else _mapped_faces(target)
+                if len(old) == 1 and _surviving_replacement(package_path, topology, face_ids, old[0], candidate):
+                    return None, "signature"
+            return candidate, "signature"
         recovered = [str(f) for f in (hit.get("face_ids") or []) if str(f) in face_ids]
         if len(recovered) == 1:
             # One face for a GROUP is the count changing (two holes became one),
@@ -2340,11 +2376,8 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         fid = _face_ref_from_target(item.get("target"), face_ids)
         if fid is not None:
             return [fid] if fid in face_ids else []
-        if _entity_still_bound(item.get("target")):
-            for mapping in mappings:
-                if mapping.get("cae_entity") == item.get("target"):
-                    return [str(f) for f in (mapping.get("face_ids") or [])]
-        return []
+        faces = _mapped_faces(item.get("target"))
+        return faces if face_ids.issuperset(faces) else []
 
     def _interchangeable_siblings(item: dict[str, Any]) -> list[dict[str, Any]]:
         """Entries resolved from the same phrase with the same physics as `item`."""
@@ -2402,15 +2435,23 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         target_id = str(item.get("id") or "")
         previous_face: str | None = None
         for mapping in mappings:
-            if mapping.get("cae_entity") in pinned:
-                # A refused resultant still names this set; moving it would
-                # carry that force to the face another item recovered.
-                continue
             same_entity = previous and mapping.get("cae_entity") == previous
             same_target = target_id and str(
                 (mapping.get("maps_to") or {}).get("cae_target_id") or ""
             ) == target_id
             if not (same_entity or same_target):
+                continue
+            holder = pinned.get(mapping.get("cae_entity"))
+            if holder is not None:
+                # When the recorded owner leaves a shared set, its remaining
+                # user must still be able to retarget it by ID after a repick.
+                if same_target and holder.get("id"):
+                    mapping["maps_to"].update(
+                        cae_target_id=holder["id"],
+                        role="fixed_support" if holder in (bcs or []) else "load_application",
+                    )
+                    mapping.pop("cae_type", None)  # Recompute from the new role.
+                    moved.append(mapping["cae_entity"])
                 continue
             if [str(f) for f in mapping.get("face_ids") or []] == [fid]:
                 continue
@@ -2483,10 +2524,13 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
 
     bindings = [i for i in [*(bcs or []), *(loads or [])] if isinstance(i, dict)]
 
-    # The sets of resultants a rebind will refuse stay where they are, even when
-    # they are shared with an item that does recover.
-    pinned = {str(i.get("target")) for i in bindings if _face_ref_from_target(i.get("target"), face_ids) not in face_ids
-              and not _entity_still_bound(i.get("target")) and _phrases_disagree(i)}
+    # Don't let a recoverable selector move a shared NSET out from under a
+    # refused pick. The selector can get its own set; the pick stays unbound.
+    pinned = {
+        str(i.get("target")): i for i in bindings
+        if _face_ref_from_target(i.get("target"), face_ids) is None
+        and not _entity_still_bound(i.get("target")) and _reresolve(i)[0] is None
+    }
     for item in (bcs or []):
         if isinstance(item, dict) and _bind(item, "bc"):
             bcs_changed = True
@@ -2746,12 +2790,12 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
             prior_marker = json.loads(marker_raw)
         except json.JSONDecodeError:
             prior_marker = {}
-        # Older markers call both ties and area mismatches ambiguous. Recheck
-        # those (including mixed sets) so the empty-set gate also runs on retries.
+        # A cached source deck doesn't carry the empty-set errors. Recheck
+        # missing faces as well as ambiguous surfaces and area mismatches.
         prior_methods = prior_marker.get("binding_methods") or {}
         current = prior_marker.get("input_hash") == input_hash
         recheck = current and any(
-            method in ("ambiguous_surface", "area_mismatch", "mixed")
+            method in ("missing_face", "ambiguous_surface", "area_mismatch", "mixed")
             for method in prior_methods.values()
         )
         if current and not recheck:
