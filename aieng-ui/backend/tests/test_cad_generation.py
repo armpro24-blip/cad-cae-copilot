@@ -844,6 +844,8 @@ def test_render_mesh_thumbnail_draws_near_faces_over_far_ones_in_every_view() ->
     import io
 
     import numpy as np
+
+    pytest.importorskip("matplotlib")  # brings Pillow
     from PIL import Image
 
     from app import cad_generation
