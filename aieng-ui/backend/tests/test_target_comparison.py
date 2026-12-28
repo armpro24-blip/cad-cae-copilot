@@ -68,6 +68,125 @@ def _client_project(
     return client, project_id, pkg_path
 
 
+@pytest.mark.parametrize("variant", [
+    "at_limit", "over", "stale", "tampered", "other_case", "force", "support", "material", "ambiguous",
+])
+def test_archived_nodal_context(tmp_path, variant, monkeypatch):
+    from unittest.mock import Mock
+    from aieng.simulation import deck_generator as dg, load_envelope
+    from app.agent_context import build_agent_context
+    from app.cae_load_cases import acceptance_to_design_targets
+
+    # Give the small published post deck/FRD pair synthetic current-format provenance.
+    source = _WORKSPACE_ROOT / "scripts/bench/agent_ab/step_handover/package_audit/post.aieng"
+    with zipfile.ZipFile(source) as archive:
+        files = {path: archive.read(path) for path in archive.namelist()}
+        setup_hash = dg._setup_sha256(archive)
+    prefix = "simulation/runs/run_002/"
+    frd = prefix + "outputs/result.frd"
+
+    def digest(path):
+        return hashlib.sha256(files[path]).hexdigest()
+
+    def update(path, **values):
+        files[path] = json.dumps({**json.loads(files[path]), **values}).encode()
+
+    # This old export lacks RF. Balance 80 N at z=48 with four synthetic
+    # reactions at the base corners (y=+/-6), including the 3840 N mm couple.
+    deck = prefix + "solver_input.inp"
+    files[deck] = files[deck].replace(b"*NODE FILE\nU\n", b"*NODE FILE\nU,RF\n")
+    field = files[frd].decode().split("    1PSTEP", 1)[1].split(" -3\n", 1)[0].splitlines(True)
+    header = ("    1PSTEP" + "".join(field[:7])).replace("DISP", "FORC").replace(" D", " F")
+    rows = []
+    for line in field[7:]:
+        node = int(line[3:13])
+        y = -20 if node in (1, 3, 5, 7) else 0
+        z = {1: -160, 3: 160, 5: -160, 7: 160}.get(node, 0)
+        rows.append(f"{line[:13]}{0:12.5E}{y:12.5E}{z:12.5E}\n")
+    files[frd] = files[frd].replace(b" 9999\n", (header + "".join(rows) + " -3\n 9999\n").encode())
+    mesh = digest("simulation/mesh/mesh.inp")
+    update(dg.MESH_METADATA_PATH, mesh_sha256=mesh, step_sha256=digest("geometry/normalized.step"))
+    update(dg.SYNTH_MARKER_PATH, mesh_sha256=mesh, source_deck_sha256=digest(dg.SOURCE_DECK_PATH),
+           input_hash=dg.source_deck_input_hash(files.get))
+    update(prefix + "deck_provenance.json", setup_sha256=setup_hash,
+           geometry_link=dg._geometry_link(files, files[prefix + "solver_input.inp"].decode()))
+    update(prefix + "solver_run.json", artifact_sha256={
+        path: digest(prefix + path) for path in ("solver_input.inp", "outputs/result.frd", "outputs/result.dat")})
+    update("results/computed_metrics.json", force_balance={"status": "balanced"})
+    # LOAD_001 nodes 183 and 186 tie for the largest absolute D2 in the DISP block.
+    limit = 0.025 if variant == "over" else 0.0253804
+    case = dict(name="load_case_001", analysis_type="static", material="Al6061-T6", fix="-Z",
+                load=dict(at="+Z", force_n=80, direction=[0, 1, 0]), mesh_size_mm=4,
+                resolved_when_authored=dict(fix=dict(face_pointers=["@face:face_005"]),
+                                            load=dict(face_pointers=["@face:face_006"])),
+                acceptance=dict(loaded_face_nodal_displacement=dict(component="Uy", max_abs_mm=limit)))
+    files["task/design_targets.yaml"] = json.dumps(acceptance_to_design_targets(case))
+    if variant == "stale":
+        update(dg.REVALIDATION_STATUS_PATH, requires_revalidation=True)
+    elif variant == "tampered":
+        files[frd] += b"\n"
+    elif variant == "other_case":
+        case["name"] = "other"
+    elif variant == "force":
+        case["load"]["force_n"] = 81
+    elif variant == "support":
+        case["fix"] = "+Z"
+    elif variant == "material":
+        case["material"] = dict(youngs_modulus_mpa=70000, poisson_ratio=0.33, density_kg_m3=2700)
+    files["task/cae_load_cases.json"] = json.dumps(dict(
+        format_version="0.1", load_cases=[case, case] if variant == "ambiguous" else [case]))
+    client, pid, package = _client_project(tmp_path)
+    with zipfile.ZipFile(package, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+    review = Mock(wraps=load_envelope.review_load_envelope)
+    monkeypatch.setattr(load_envelope, "review_load_envelope", review)
+    settings = client.app.state.settings
+    context = build_agent_context(settings, pid)
+    item, = context["target_comparison"]["items"]
+    assert item["status"] == "not_evaluated" and item["actual"]["value"] is None
+    if variant not in ("at_limit", "over"):
+        assert "archived_nodal_comparison" not in item
+        return
+    comparison = item["archived_nodal_comparison"]
+    face, = comparison["faces"]
+    assert face["node"] in (183, 186)
+    assert face["face_id"] == "face_006" and face["max_abs_mm"] == 0.0253804
+    assert face["within_limit"] == (variant == "at_limit")
+    assert comparison["within_limit"] == (variant == "at_limit")
+    assert (comparison["run_id"], comparison["component"], comparison["limit_mm"]) == ("run_002", "Uy", limit)
+    assert "Mesh mismatch" in item["notes"]
+    if variant != "at_limit":
+        return
+
+    face["node"] = -1
+    repeat, = build_agent_context(settings, pid)["target_comparison"]["items"]
+    assert repeat["archived_nodal_comparison"]["faces"][0]["node"] in (183, 186)
+    assert review.call_count == 1
+
+    from app import materials_bridge
+    from app.static_target_evidence import static_target_evidence
+
+    targets = json.loads(files["task/design_targets.yaml"])["targets"]
+    metrics = json.loads(files["results/computed_metrics.json"])
+    assert not static_target_evidence(package, [dict(targets[0], value=1)], metrics)[1]
+    assert not static_target_evidence(package, targets, dict(metrics, metrics_source={}))[1]
+    with monkeypatch.context() as patch:
+        properties = materials_bridge.get_material_details("Al6061-T6")["properties"]
+        patch.setattr(materials_bridge, "get_material_details",
+                      lambda name: {"properties": dict(properties, youngs_modulus_mpa=70000)})
+        assert not build_agent_context(settings, pid)["target_comparison"]["items"][0].get("archived_nodal_comparison")
+
+    size = package.stat().st_size
+    files[frd] = files[frd].replace(b"2.53804E-02", b"2.53805E-02")
+    with zipfile.ZipFile(package, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+    assert package.stat().st_size == size
+    changed, = build_agent_context(settings, pid)["target_comparison"]["items"]
+    assert "archived_nodal_comparison" not in changed
+
+
 def _metrics(stress: float = 187.4, displacement: float = 0.82) -> dict[str, Any]:
     return {
         "schema_version": "0.1",
