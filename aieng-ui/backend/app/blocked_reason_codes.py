@@ -49,7 +49,7 @@ _CODE_DETAILS: dict[str, dict[str, str]] = {
     MISSING_MESH: {
         "label": "Missing mesh",
         "description": "No mesh deck was found in the package.",
-        "recommended_action": "Write a mesh handoff contract, import a meshed CalculiX deck, or generate a mesh artifact.",
+        "recommended_action": "Run cae.generate_mesh, or import a meshed CalculiX deck when the package has no STEP geometry.",
     },
     MESH_UNVERIFIED: {
         "label": "Unverified mesh",

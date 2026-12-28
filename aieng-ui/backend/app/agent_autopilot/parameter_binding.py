@@ -21,6 +21,7 @@ reason and (for ambiguous) the candidate list.
 
 from __future__ import annotations
 
+import ast
 import re
 from typing import Any
 
@@ -87,11 +88,44 @@ def scopes_from_source(source_code: Any, constant_names: Any) -> dict[str, str]:
         const_to_labels = _constants_to_part_labels(text, names)
     except Exception:  # noqa: BLE001
         return {}
-    return {
+    scopes = {
         const: ("global" if len(labels or ()) > 1 else "local")
         for const, labels in const_to_labels.items()
         if labels
     }
+    return scopes | dict.fromkeys(_constants_behind_computed_labels(text, names), "global")
+
+
+def _constants_behind_computed_labels(source_code: str, names: set[str]) -> set[str]:
+    """Constants that build parts whose label is computed, e.g. ``f"pin_{i}"`` in a loop.
+
+    One such statement can build many parts, and their names never appear in the
+    source, so the constants it uses count as shared.
+    """
+    try:
+        statements = [n for n in ast.walk(ast.parse(source_code)) if isinstance(n, (ast.Assign, ast.Expr))]
+    except SyntaxError:
+        return set()
+
+    def computed(value: ast.expr) -> bool:
+        return not isinstance(value, ast.Constant)
+
+    variables = {
+        target.value.id
+        for node in statements if isinstance(node, ast.Assign) and computed(node.value)
+        for target in node.targets
+        if isinstance(target, ast.Attribute) and target.attr == "label" and isinstance(target.value, ast.Name)
+    }
+    found: set[str] = set()
+    for node in statements:
+        builds = isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in variables for target in node.targets)
+        labels = any(
+            isinstance(part, ast.keyword) and part.arg == "label" and computed(part.value)
+            for part in ast.walk(node))
+        if builds or labels:
+            found |= {part.id for part in ast.walk(node) if isinstance(part, ast.Name)} & names
+    return found
 
 
 def shared_part_constants(features: list[dict[str, Any]]) -> set[str]:

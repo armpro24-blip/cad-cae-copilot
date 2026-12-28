@@ -471,6 +471,25 @@ def test_prepare_solver_run_no_solver_subprocess(tmp_path: Path) -> None:
     mock_popen.assert_not_called()
 
 
+def test_missing_mesh_recommends_meshing_the_step_the_package_has(tmp_path: Path) -> None:
+    from app import runtime
+    from app.main import create_app, default_project, project_dir, save_project
+
+    settings = _make_patch_settings(tmp_path)
+    create_app(settings)
+    project = save_project(settings, default_project("preflight-step"))
+    package = project_dir(settings, project["id"]) / "preflight.aieng"
+    _make_preflight_package(package, mesh=False)
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/generated.step", "ISO-10303-21;")
+    save_project(settings, {**project, "aieng_file": "preflight.aieng"})
+
+    result = runtime.invoke_tool("cae.prepare_solver_run", {"project_id": project["id"]})
+    (mesh,) = [call for call in result["recommended_next_calls"]
+               if "missing_mesh" in call.get("resolves_blocked_reason_codes", [])]
+    assert (mesh["tool"], mesh["input"]) == ("cae.generate_mesh", {"project_id": project["id"]})
+
+
 def test_prepare_solver_run_recommended_next_calls(tmp_path: Path, monkeypatch) -> None:
     """cae.prepare_solver_run returns actionable next-call recommendations for missing artifacts."""
     # ccx resolution auto-discovers a sibling conda env, so a configured dev

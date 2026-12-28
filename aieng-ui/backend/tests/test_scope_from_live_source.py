@@ -22,6 +22,8 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from app.agent_autopilot.parameter_binding import build_parameter_index, scopes_from_source
 from app.cad_generation import _constant_is_shared_in_source
 
@@ -105,6 +107,44 @@ def test_scopes_from_source_degrades_quietly() -> None:
     assert scopes_from_source("", {"X"}) == {}
     assert scopes_from_source(_SOURCE, set()) == {}
     assert scopes_from_source(None, {"PLATE_THICKNESS"}) == {}
+
+
+_LOOP = """
+for i in range(4):
+    p = Pos(20 * i, 0, PLATE) * Cylinder(PIN_R, 30)
+    p.label = f"pin_{i}"
+    parts.append(p)
+"""
+_HELPER = """
+def pin(x, name):
+    p = Pos(x, 0, PLATE) * Cylinder(PIN_R, 30)
+    p.label = name
+    return p
+"""
+_KEYWORD = """
+for i in range(4):
+    parts.append(
+        boss(2 * PIN_R, 30, label=f"pin_{i}").moved(Location((20 * i, 0, PLATE)))
+    )
+"""
+
+
+@pytest.mark.parametrize("pins", [_LOOP, _HELPER, _KEYWORD])
+def test_a_constant_that_builds_computed_labels_is_shared(pins: str, tmp_path: Path) -> None:
+    """The pins' names are computed, so the text never shows that PLATE moves them."""
+    source = """from build123d import *
+PLATE = 8.0
+PLATE_W = 160.0
+PIN_R = 4.0
+parts = []
+base = Box(240, PLATE_W, PLATE)
+base.label = "base_plate"
+""" + pins
+    assert scopes_from_source(source, {"PLATE", "PLATE_W", "PIN_R"}) == {
+        "PLATE": "global", "PLATE_W": "local", "PIN_R": "global"}
+    package = _package(tmp_path, source)
+    assert _constant_is_shared_in_source(package, "PLATE")
+    assert not _constant_is_shared_in_source(package, "PLATE_W")
 
 
 # ── the edit gate ────────────────────────────────────────────────────────────
