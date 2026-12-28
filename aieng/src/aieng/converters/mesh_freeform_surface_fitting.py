@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.converters.mesh_region_segmentation import (
     MESH_REGION_GRAPH_PATH,
@@ -443,7 +444,7 @@ def write_freeform_surface_fit(package_path: str | Path) -> dict[str, Any]:
                     dst.writestr(item, src.read(item.filename))
             for name, data in members.items():
                 dst.writestr(name, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

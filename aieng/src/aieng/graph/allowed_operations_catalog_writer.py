@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION, __version__
 
 ALLOWED_OPERATIONS_CATALOG_PATH = "graph/allowed_operations_catalog.json"
@@ -266,7 +266,7 @@ def _rewrite_package_with_catalog(
                 out.writestr(info, data)
             out.writestr("manifest.json", manifest_json)
             out.writestr(ALLOWED_OPERATIONS_CATALOG_PATH, catalog_json)
-        shutil.move(str(tmp_path), path)
+        replace_file(tmp_path, path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()

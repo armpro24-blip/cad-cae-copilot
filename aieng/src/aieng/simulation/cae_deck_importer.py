@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 
 NUMERIC_TYPES = (int, float)
@@ -478,7 +478,7 @@ def _rewrite_package_with_cae_imports(
             out_package.writestr(CAE_PARSED_LOADS_PATH, loads_json)
             out_package.writestr(CAE_MAPPING_PATH, mapping_json)
 
-        shutil.move(str(temp_path), package_file)
+        replace_file(temp_path, package_file)
     finally:
         if temp_path.exists():
             temp_path.unlink()

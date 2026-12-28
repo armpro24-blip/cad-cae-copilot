@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.geometry.topology_extractor import TOPOLOGY_MAP_PATH
 
@@ -220,7 +220,7 @@ def _rewrite_package_with_aag(
                 out_package.writestr(info, data)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(AAG_PATH, aag_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

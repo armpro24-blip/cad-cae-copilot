@@ -16,8 +16,8 @@ from __future__ import annotations
 import json
 import math
 import re
-import shutil
 import tempfile
+from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member
 import zipfile
 from collections.abc import Iterator
@@ -1423,7 +1423,7 @@ def write_computed_metrics_package(
                 for info in members:
                     copy_member(out, info, original)
             out.writestr(METRICS_PATH, metrics_bytes)
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()

@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from .schema_versions import CAE_SIMULATION_RUN_SUMMARY_SCHEMA
 from .simulation.solver_warnings import run_warnings
 
@@ -552,7 +552,7 @@ def _rewrite_package_with_summary(
                 json.dumps(summary, indent=2, sort_keys=True) + "\n",
             )
             out_package.writestr(SIMULATION_RUN_MARKDOWN_PATH, markdown.encode("utf-8"))
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

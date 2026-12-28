@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -86,7 +86,7 @@ def write_evidence_report_package(
                 out.writestr(VALIDATION_DIR, b"")
             out.writestr("manifest.json", manifest_json)
             out.writestr(EVIDENCE_REPORT_PATH, report_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 from fastapi import HTTPException
 
@@ -538,7 +539,7 @@ def _write_both_to_package(package_path: Path, files: dict[str, bytes]) -> None:
                     dst.writestr(item, src.read(item.filename))
             for archive_path, content_bytes in files.items():
                 dst.writestr(archive_path, content_bytes)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

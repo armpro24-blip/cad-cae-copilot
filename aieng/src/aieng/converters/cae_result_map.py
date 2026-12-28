@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 
@@ -357,7 +358,7 @@ def write_cae_result_map(package_path: str | Path) -> dict[str, Any]:
                 if item.filename != CAE_RESULT_MAP_PATH:
                     copy_member(dst, item, src)
             dst.writestr(CAE_RESULT_MAP_PATH, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

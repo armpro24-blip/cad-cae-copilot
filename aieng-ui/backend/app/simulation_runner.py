@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from aieng.replace_file import replace_file
 from aieng.zip_copy import copy_member
 import zipfile
 from collections.abc import Callable, Generator
@@ -179,7 +180,7 @@ def _write_results_to_package(
                     copy_member(dst, item, src)
             for archive_path, content_bytes in files.items():
                 dst.writestr(archive_path, content_bytes)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -1253,7 +1254,7 @@ def _write_members_to_package(package_path: Path, files: dict[str, bytes]) -> No
                     copy_member(dst, item, src)
             for archive_path, content_bytes in files.items():
                 dst.writestr(archive_path, content_bytes)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

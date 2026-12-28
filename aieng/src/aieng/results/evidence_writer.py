@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng.zip_copy import read_raw, write_raw
@@ -97,7 +97,7 @@ def write_evidence_scaffold_package(
                 zf.writestr(RESULTS_DIR, b"")
             zf.writestr("manifest.json", manifest_json)
             zf.writestr(EVIDENCE_INDEX_PATH, evidence_json)
-        shutil.move(str(temp), path)
+        replace_file(temp, path)
     finally:
         if temp.exists():
             temp.unlink()
@@ -362,7 +362,7 @@ def _rewrite_with_updates(
                     zf.writestr(info.filename, updates[info.filename])
                 else:
                     write_raw(zf, info, data)
-        shutil.move(str(temp), path)
+        replace_file(temp, path)
     finally:
         if temp.exists():
             temp.unlink()

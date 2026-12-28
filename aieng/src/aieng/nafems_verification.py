@@ -35,6 +35,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.cae_verification import VERIFICATION_SCHEMA, _claim_policy
 from aieng.simulation.dat_result_extractor import extract_dat_metrics
@@ -824,7 +825,7 @@ def write_nafems_vv_report(
                 zf.writestr(verification_dir, b"")
             zf.writestr("manifest.json", manifest_bytes)
             zf.writestr(report_path, report_bytes)
-        shutil.move(str(tmp_path), path)
+        replace_file(tmp_path, path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()

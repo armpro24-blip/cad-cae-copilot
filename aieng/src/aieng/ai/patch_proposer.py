@@ -2,12 +2,12 @@
 
 import json
 import re
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 FEATURE_GRAPH_PATH = "graph/feature_graph.json"
@@ -479,7 +479,7 @@ def _rewrite_package_with_patch(
                 out_package.writestr(info, data)
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(patch_path, patch_json)
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

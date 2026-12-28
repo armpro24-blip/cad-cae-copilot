@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import json
 import math
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from ..schema_versions import FRD_COMPUTED_METRICS_SCHEMA
 
 METRICS_PATH = "results/computed_metrics.json"
@@ -320,7 +320,7 @@ def write_dat_metrics_package(
             for info, data in members:
                 out.writestr(info, data)
             out.writestr(METRICS_PATH, metrics_bytes)
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()

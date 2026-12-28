@@ -31,6 +31,8 @@ _OBJ_HEADER = (
     "# reconstructed / mesh-derived / lossy — NOT production CAD"
 )
 
+from aieng.replace_file import replace_file
+
 
 def mesh_to_obj(vertices: Any, faces: Any, *, object_name: str = "topology_result") -> str:
     """Serialize a triangle (or polygon) mesh to Wavefront OBJ text.
@@ -114,7 +116,7 @@ def write_topology_result_mesh_obj(package_path: str | Path) -> dict[str, Any]:
                 if item.filename != TOPOLOGY_RESULT_MESH_OBJ_PATH:
                     dst.writestr(item, src.read(item.filename))
             dst.writestr(TOPOLOGY_RESULT_MESH_OBJ_PATH, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception as exc:  # noqa: BLE001
         tmp.unlink(missing_ok=True)
         return {"ok": False, "reason": f"write_failed: {type(exc).__name__}: {exc}"}

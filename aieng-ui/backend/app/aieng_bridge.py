@@ -17,6 +17,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
+
 
 _REFRESH_ARTIFACTS = [
     {"path": "results/result_summary.json", "kind": "cae_result_summary", "role": "llm_readable_postprocessing_summary"},
@@ -193,7 +195,7 @@ def refresh_solver_handoff(package_path: str | Path, *, aieng_root: str | Path) 
                 original.st_ino, original.st_mtime_ns, original.st_size
             ):
                 raise RuntimeError("package changed during handoff refresh")
-            staged.replace(pkg)
+            replace_file(staged, pkg)
     finally:
         if injected and candidate in sys.path:
             sys.path.remove(candidate)
@@ -1188,7 +1190,7 @@ def _remove_claim_map_written_by_scaffold(package_path: Path) -> None:
                     out_zf.writestr("manifest.json", manifest_bytes)
                 else:
                     out_zf.writestr(info, data)
-        shutil.move(str(tmp_path), package_path)
+        replace_file(tmp_path, package_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()

@@ -6,13 +6,13 @@ It does NOT execute any external tools itself.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -177,7 +177,7 @@ def record_trace_package(
                 zf.writestr(PROVENANCE_DIR, b"")
             zf.writestr("manifest.json", manifest_json)
             zf.writestr(TOOL_TRACE_PATH, trace_json)
-        shutil.move(str(temp), path)
+        replace_file(temp, path)
     finally:
         if temp.exists():
             temp.unlink()

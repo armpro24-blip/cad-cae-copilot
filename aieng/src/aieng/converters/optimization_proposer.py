@@ -26,6 +26,7 @@ from pathlib import Path
 from random import Random
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng.converters.optimization_sampler import (
     SAMPLE_CANDIDATES_DIR,
     _denormalise_variable_value,
@@ -79,7 +80,7 @@ def _replace_members(package_path: Path, members: dict[str, bytes]) -> None:
                     dst.writestr(item, src.read(item.filename))
             for name, data in members.items():
                 dst.writestr(name, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

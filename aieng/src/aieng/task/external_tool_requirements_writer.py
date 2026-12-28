@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -74,7 +74,7 @@ def write_external_tool_requirements_package(
                 zf.writestr(TASK_DIR, b"")
             zf.writestr("manifest.json", manifest_json)
             zf.writestr(EXTERNAL_TOOL_REQUIREMENTS_PATH, requirements_json)
-        shutil.move(str(temp), path)
+        replace_file(temp, path)
     finally:
         if temp.exists():
             temp.unlink()

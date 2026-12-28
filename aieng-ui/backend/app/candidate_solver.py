@@ -22,6 +22,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
+
 
 def _read_member(pkg: Path, name: str) -> bytes | None:
     try:
@@ -41,7 +43,7 @@ def _overlay_member(pkg: Path, name: str, data: bytes) -> None:
                 if item.filename != name:
                     dst.writestr(item, src.read(item.filename))
             dst.writestr(name, data)
-        tmp.replace(pkg)
+        replace_file(tmp, pkg)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

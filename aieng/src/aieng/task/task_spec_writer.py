@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -76,7 +76,7 @@ def write_task_spec_package(
                 zf.writestr(TASK_DIR, b"")
             zf.writestr("manifest.json", manifest_json)
             zf.writestr(TASK_SPEC_PATH, spec_yaml.encode())
-        shutil.move(str(temp), path)
+        replace_file(temp, path)
     finally:
         if temp.exists():
             temp.unlink()

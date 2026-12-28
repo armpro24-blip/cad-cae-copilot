@@ -50,7 +50,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import shutil
 import sys
 import tempfile
 import zipfile
@@ -59,6 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -2095,7 +2095,7 @@ def _rewrite_package(
                     provenance_path,
                     (json.dumps(provenance, indent=2, sort_keys=True) + "\n").encode(),
                 )
-        shutil.move(str(temp_path), path)
+        replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

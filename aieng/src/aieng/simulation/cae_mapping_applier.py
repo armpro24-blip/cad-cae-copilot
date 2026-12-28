@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 import yaml
 
 CAE_MAPPING_PATH = "simulation/cae_mapping.json"
@@ -329,7 +329,7 @@ def _rewrite_package_with_cae_mapping(
             out_package.writestr("manifest.json", manifest_json)
             out_package.writestr(CAE_MAPPING_PATH, mapping_json)
 
-        shutil.move(str(temp_path), package_file)
+        replace_file(temp_path, package_file)
     finally:
         if temp_path.exists():
             temp_path.unlink()

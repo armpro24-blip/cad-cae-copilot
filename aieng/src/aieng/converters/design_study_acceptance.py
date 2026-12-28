@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.converters.design_study import DESIGN_STUDY_PROBLEM_PATH
 from aieng.converters.design_study_execution import (
@@ -288,7 +289,7 @@ def _rewrite_package_members(package_path: Path, members: dict[str, bytes]) -> N
                     dst.writestr(item, src.read(item.filename))
             for name, data in members.items():
                 dst.writestr(name, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

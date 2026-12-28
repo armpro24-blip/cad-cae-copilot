@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.replace_file import replace_file
 from aieng import FORMAT_VERSION
 from aieng.converters.mesh_freeform_face_trimming_readiness import TRIMMING_READINESS_PATH
 from aieng.converters.mesh_freeform_surface_fitting import FREEFORM_SURFACE_FIT_PATH
@@ -545,7 +546,7 @@ def write_segmentation_quality(package_path: str | Path) -> tuple[dict[str, Any]
                     dst.writestr(item, src.read(item.filename))
             for name, data in members.items():
                 dst.writestr(name, data)
-        tmp.replace(package_path)
+        replace_file(tmp, package_path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
