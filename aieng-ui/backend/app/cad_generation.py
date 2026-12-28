@@ -9,6 +9,7 @@ into the project's .aieng package.
 from __future__ import annotations
 
 import ast
+import contextvars
 import copy
 import hashlib
 import importlib.metadata as importlib_metadata
@@ -30,6 +31,7 @@ from aieng.zip_copy import copy_member, read_raw, write_raw
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1902,68 +1904,34 @@ def _check_code_contract(code: str) -> str | None:
 
 
 def _load_stl_triangles(stl_bytes: bytes) -> tuple[Any, Any] | tuple[None, None]:
-    """Best-effort STL loader returning (triangles, normals) as numpy arrays.
+    """Best-effort STL loader returning (triangles, unit normals) as numpy arrays.
 
-    Prefers trimesh when installed, but falls back to a tiny local ASCII/binary
-    STL parser so thumbnail rendering still works in minimal environments.
+    Reads the two STL layouts directly: importing trimesh for it cost the first
+    build of every server 1.3 s.
     """
-    import struct
-
     import numpy as np
 
-    try:
-        import io
-        import trimesh
-
-        mesh = trimesh.load(io.BytesIO(stl_bytes), file_type="stl", force="mesh")
-        if mesh.is_empty or len(mesh.faces) == 0:
-            return None, None
-        verts = np.asarray(mesh.vertices)
-        triangles = verts[np.asarray(mesh.faces)]
-        normals = np.asarray(mesh.face_normals)
-        return triangles, normals
-    except Exception:
-        pass
-
+    triangles = None
     stripped = stl_bytes.lstrip()
     if stripped[:5].lower() == b"solid" and b"facet" in stripped:
         text = stl_bytes.decode("utf-8", errors="ignore")
-        vertex_matches = re.findall(
+        vertices = re.findall(
             r"vertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)",
             text,
         )
-        if len(vertex_matches) >= 3 and len(vertex_matches) % 3 == 0:
-            verts = np.asarray([[float(x), float(y), float(z)] for x, y, z in vertex_matches], dtype=float)
-            triangles = verts.reshape((-1, 3, 3))
-            edge1 = triangles[:, 1] - triangles[:, 0]
-            edge2 = triangles[:, 2] - triangles[:, 0]
-            normals = np.cross(edge1, edge2)
-            norms = np.linalg.norm(normals, axis=1, keepdims=True)
-            normals = normals / np.where(norms == 0, 1.0, norms)
-            return triangles, normals
+        if len(vertices) >= 3 and len(vertices) % 3 == 0:
+            triangles = np.asarray(vertices, dtype=float).reshape((-1, 3, 3))
+    if triangles is None and len(stl_bytes) >= 84:
+        count = int.from_bytes(stl_bytes[80:84], "little")
+        if 0 < count <= (len(stl_bytes) - 84) // 50:
+            facet = np.dtype([("normal", "<f4", 3), ("vertices", "<f4", (3, 3)), ("attribute", "<u2")])
+            triangles = np.frombuffer(stl_bytes, facet, count, 84)["vertices"].astype(float)
+    if triangles is None:
+        return None, None
 
-    if len(stl_bytes) >= 84:
-        tri_count = struct.unpack("<I", stl_bytes[80:84])[0]
-        expected = 84 + tri_count * 50
-        if tri_count > 0 and expected <= len(stl_bytes):
-            triangles: list[list[list[float]]] = []
-            normals: list[list[float]] = []
-            offset = 84
-            for _ in range(tri_count):
-                nx, ny, nz = struct.unpack("<3f", stl_bytes[offset:offset + 12])
-                offset += 12
-                tri = []
-                for _ in range(3):
-                    vx, vy, vz = struct.unpack("<3f", stl_bytes[offset:offset + 12])
-                    offset += 12
-                    tri.append([vx, vy, vz])
-                offset += 2  # attribute byte count
-                triangles.append(tri)
-                normals.append([nx, ny, nz])
-            if triangles:
-                return np.asarray(triangles, dtype=float), np.asarray(normals, dtype=float)
-
-    return None, None
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    return triangles, normals / np.where(lengths == 0, 1.0, lengths)
 
 
 def _encode_rgb_png(width: int, height: int, pixels: bytes) -> bytes:
@@ -3906,6 +3874,9 @@ def _finish_execute_build123d_response(
         _compute_geometry_report(topo, preferred_parts=parts_added)
         if parts_added else geometry_report_full
     )
+    assembly_feedback = (
+        _start_assembly_feedback(settings, project_id, topo, step_bytes) if written else None
+    )
     result: dict[str, Any] = {
         "status": "ok",
         "schema_version": "0.1",
@@ -3930,7 +3901,6 @@ def _finish_execute_build123d_response(
         "written_artifacts": written,
         **({"warnings": handoff_warnings} if written and handoff_warnings else {}),
         **({"last_edit_diff": edit_diff} if written else {}),
-        **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
         "preview_format": "glb" if glb_bytes else "stl",
@@ -3952,6 +3922,8 @@ def _finish_execute_build123d_response(
         )
         if thumb:
             result["thumbnail_png_base64"] = thumb
+    if assembly_feedback:
+        result.update(assembly_feedback())
     return result
 
 
@@ -6522,6 +6494,17 @@ def _assembly_feedback(
     }}
 
 
+def _start_assembly_feedback(*args: Any) -> Callable[[], dict[str, Any]]:
+    """Run ``_assembly_feedback`` beside the caller; call the result to collect it.
+
+    The check waits on its own process, long enough to draw the picture meanwhile.
+    """
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(contextvars.copy_context().run, _assembly_feedback, *args)
+    pool.shutdown(wait=False)
+    return future.result
+
+
 def _assembly_checks(
     project_id: str, topo: dict[str, Any], fg: dict[str, Any], step_bytes: bytes | None,
     brief_targets: list[dict[str, Any]], max_pairs: int | str, inp: dict[str, Any],
@@ -8953,6 +8936,9 @@ def execute_build123d_code(
         if parts_added else geometry_report_full
     )
 
+    assembly_feedback = (
+        _start_assembly_feedback(settings, project_id, topo, step_bytes) if written else None
+    )
     result: dict[str, Any] = {
         "status": "ok",
         "schema_version": "0.1",
@@ -8977,7 +8963,6 @@ def execute_build123d_code(
         "written_artifacts": written,
         **({"warnings": handoff_warnings} if written and handoff_warnings else {}),
         **({"last_edit_diff": edit_diff} if written else {}),
-        **(_assembly_feedback(settings, project_id, topo, step_bytes) if written else {}),
         "write_files": write_files,
         "preview_url": f"/api/projects/{project_id}/cad-preview",
         "preview_format": "glb" if glb_bytes else "stl",
@@ -9016,6 +9001,8 @@ def execute_build123d_code(
         )
         if thumb:
             result["thumbnail_png_base64"] = thumb
+    if assembly_feedback:
+        result.update(assembly_feedback())
 
     return result
 
@@ -11223,6 +11210,7 @@ def _apply_parameter_edits(
         pass
     _publish_preview_to_viewer(settings, project_id, project, glb_bytes, stl_bytes)
 
+    assembly_feedback = _start_assembly_feedback(settings, project_id, topo, step_bytes)
     # 7. Render thumbnail so the caller can verify visually
     thumb = None
     if _should_render_thumbnail(thumbnail, response_detail):
@@ -11263,7 +11251,7 @@ def _apply_parameter_edits(
         "editable_parameters": _editable_parameters_brief(feature_graph),
         "topology_changed": topology_change["topology_changed"],
         "topology_change": topology_change,
-        **_assembly_feedback(settings, project_id, topo, step_bytes),
+        **assembly_feedback(),
         "geometry_verification": geometry_verification,
         "scope_risk": scope_risk,
         "confirm_scope_risk": confirm_scope_risk,
@@ -11528,6 +11516,7 @@ def _rebuild_after_part_edit(
     response_detail = _normalize_response_detail(response_detail)
     # mesh_meta is returned explicitly by _execute_build123d_cached.
     mesh_meta = cached_result.get("mesh_meta")
+    assembly_feedback = _start_assembly_feedback(settings, project_id, topo, step_bytes)
     thumb = None
     if _should_render_thumbnail(thumbnail, response_detail):
         thumb = render_mesh_thumbnail(
@@ -11545,7 +11534,7 @@ def _rebuild_after_part_edit(
         "schema_version": "0.1",
         "project_id": project_id,
         "response_detail": response_detail,
-        **_assembly_feedback(settings, project_id, topo, step_bytes),
+        **assembly_feedback(),
         "action": action,
         "label": label,
         "named_parts": named_parts,
