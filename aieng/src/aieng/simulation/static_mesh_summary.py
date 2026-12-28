@@ -3,14 +3,21 @@ from __future__ import annotations
 
 import numpy as np
 
+from .parse_once import parse_once
 from .surface_loads import Vec, _TET_TYPES
 
 DEGENERATE_VOL_RATIO = 1e-4
 
 
 def _check_coverage(deck: str, node_count: int, element_count: int) -> None:
+    if parse_once(_count_records, deck) != (node_count, element_count):
+        raise ValueError("Incomplete mesh or duplicate nodes")
+
+
+def _count_records(deck: str) -> tuple[int, int]:
     # parse_mesh overwrites duplicate nodes and skips malformed or unsupported
     # records. Count logical records without parsing the numbers a second time.
+    node_count = element_count = 0
     section = ""
     pending = False
     for raw in deck.splitlines():
@@ -31,7 +38,7 @@ def _check_coverage(deck: str, node_count: int, element_count: int) -> None:
             if section in {"*NODE", "*ELEMENT"} and any(p.startswith(("INPUT=", "SYSTEM=")) for p in params):
                 raise ValueError("Unsupported mesh source or coordinates")
         elif section == "*NODE":
-            node_count -= 1
+            node_count += 1
             if line.count(",") != 3:
                 raise ValueError("Invalid node record")
         elif section == "*ELEMENT":
@@ -39,9 +46,10 @@ def _check_coverage(deck: str, node_count: int, element_count: int) -> None:
             if any(not field.strip() for field in line.removesuffix(",").split(",")):
                 raise ValueError("Incomplete element connectivity")
             if not pending:
-                element_count -= 1
-    if pending or node_count or element_count:
+                element_count += 1
+    if pending:
         raise ValueError("Incomplete mesh or duplicate nodes")
+    return node_count, element_count
 
 
 def mesh_summary(

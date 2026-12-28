@@ -13,6 +13,7 @@ FRD + material yield and calls these per node.
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from typing import Any
 
 
@@ -65,6 +66,18 @@ def canonical_field_name(field_name: str) -> str:
     return _FIELD_ALIASES.get(key, key)
 
 
+@lru_cache(maxsize=32)
+def _stress_columns(components: tuple[str, ...]) -> tuple[int, ...] | None:
+    """Column of each canonical component: ``()`` when none is named, ``None`` when some are missing."""
+    names = [str(c or "").strip().upper() for c in components]
+    if not any(names):
+        return ()
+    position = {_STRESS_NAME_ALIASES.get(n, n): i for i, n in enumerate(names)}
+    if not all(c in position for c in STRESS_COMPONENT_ORDER):
+        return None
+    return tuple(position[c] for c in STRESS_COMPONENT_ORDER)
+
+
 def stress_tensor_from_frd(
     components: list[str] | tuple[str, ...] | None, values: list[float | None]
 ) -> tuple[float | None, ...] | None:
@@ -75,17 +88,13 @@ def stress_tensor_from_frd(
     are present but do not name all six components, ``None`` is returned rather
     than guessing which column is which.
     """
-    names = [str(c or "").strip().upper() for c in (components or [])]
-    if not any(names):
-        return tuple(values[:6]) if len(values) >= 6 else None
-    position = {_STRESS_NAME_ALIASES.get(n, n): i for i, n in enumerate(names)}
-    if not all(c in position for c in STRESS_COMPONENT_ORDER):
+    columns = _stress_columns(tuple(components or ()))
+    if columns is None:
         return None
-    out: list[float | None] = []
-    for comp in STRESS_COMPONENT_ORDER:
-        i = position[comp]
-        out.append(values[i] if i < len(values) else None)
-    return tuple(out)
+    if not columns:
+        return tuple(values[:6]) if len(values) >= 6 else None
+    count = len(values)
+    return tuple([values[i] if i < count else None for i in columns])
 
 
 def von_mises(tensor: tuple[float, ...]) -> float:
