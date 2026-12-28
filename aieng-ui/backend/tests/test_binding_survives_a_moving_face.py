@@ -283,6 +283,79 @@ def test_owner_conflict_cannot_publish_a_deck(
         assert pkg.read_bytes() == before
 
 
+@pytest.mark.parametrize("role,normalized", [("load", True), ("fix", False)])
+def test_deleting_one_of_two_matching_pads_requires_reselection(
+    tmp_path: Path, role: str, normalized: bool,
+) -> None:
+    from app import runtime
+
+    topology = _topology("face_012", 37.0)
+    topology["entities"].append(dict(topology["entities"][-1], id="face_013", centroid=[30., 0., 37.]))
+    bottom, pad = "@face:face_005", "@face:face_012"
+    pkg = _setup_static(tmp_path, pad if role == "fix" else bottom, pad if role == "load" else bottom, topology)
+    if normalized:
+        normalize_cae_bindings(pkg)
+    topology["entities"].pop(-2)
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology))
+    _replace_member(pkg, "simulation/mesh/mesh.inp", "*NODE\n1,0,0,0\n2,30,0,37\n")
+    for run in ("run_001", "run_002"):
+        result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(pkg), "run_id": run})
+        assert result["code"] == "unbound_setup_faces", result
+        assert pad in result["message"]
+        with zipfile.ZipFile(pkg) as zf:
+            assert f"simulation/runs/{run}/solver_input.inp" not in zf.namelist()
+
+    _patch_setup(pkg, {"action_type": "replace_json",
+                       "path": ("simulation/cae_imports/parsed_loads.json" if role == "load"
+                                else "simulation/cae_imports/parsed_boundary_conditions.json"),
+                       "pointer": "/loads/0/target" if role == "load" else "/boundary_conditions/0/target",
+                       "value": "@face:face_013"})
+    assert normalize_cae_bindings(pkg)["rebound_from_selector"] == []
+    assert any(m["face_ids"] == ["face_013"] for m in _mapping(pkg))
+
+
+@pytest.mark.parametrize("explicit", ["load", "fix"])
+def test_outermost_can_move_without_taking_a_shared_explicit_pick(tmp_path: Path, explicit: str) -> None:
+    from app import runtime
+
+    topology = _topology("face_012", 37.0)
+    top = topology["entities"][-1]
+    top["center"] = top["centroid"]
+    topology["entities"].append(dict(top, id="face_013", center=[30., 0., 20.], centroid=[30., 0., 20.]))
+    for face in topology["entities"][2:]:
+        x, y, z = face["centroid"]
+        face["bounding_box"] = [x - 9, y - 10, z, x + 9, y + 10, z]
+    outer, pad = "rib_main outermost top", "@face:face_012"
+    pkg = _setup_static(tmp_path, pad if explicit == "fix" else outer, pad if explicit == "load" else outer, topology)
+    normalize_cae_bindings(pkg)
+    assert [m["face_ids"] for m in _mapping(pkg)] == [["face_012"]]
+    topology["entities"].pop(-2)
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology))
+
+    [recovered] = normalize_cae_bindings(pkg)["rebound_from_selector"]
+    assert (recovered["selector"], recovered["face_id"]) == (outer, "face_013")
+    by_set = {m["cae_entity"]: m["face_ids"] for m in _mapping(pkg)}
+    with zipfile.ZipFile(pkg) as zf:
+        [bc] = json.loads(zf.read("simulation/cae_imports/parsed_boundary_conditions.json"))["boundary_conditions"]
+    for item in (bc, _loads(pkg)[0]):
+        assert by_set[item["target"]] == (["face_012"] if item["target_selector"] == pad else ["face_013"])
+
+    _replace_member(pkg, "simulation/mesh/mesh.inp", "*NODE\n1,0,0,0\n2,30,0,20\n")
+    result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(pkg), "run_id": "run_001"})
+    assert result["code"] == "unbound_setup_faces" and pad in result["message"]
+    section = "loads" if explicit == "load" else "boundary_conditions"
+    _patch_setup(pkg, {"action_type": "replace_json", "path": f"simulation/cae_imports/parsed_{section}.json",
+                       "pointer": f"/{section}/0/target", "value": "@face:face_005"})
+    for run in ("run_002", "run_003"):
+        result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(pkg), "run_id": run})
+        assert result["status"] == "completed", result
+        with zipfile.ZipFile(pkg) as zf:
+            assert zf.read(f"simulation/runs/{run}/solver_input.inp")
+    by_id = {m["maps_to"]["cae_target_id"]: m["face_ids"] for m in _mapping(pkg)}
+    assert by_id == {"load_001": ["face_005" if explicit == "load" else "face_013"],
+                     "bc_001": ["face_005" if explicit == "fix" else "face_013"]}
+
+
 def test_owner_is_a_veto_not_a_tie_breaker(tmp_path: Path) -> None:
     pkg = _setup_static(tmp_path, "@face:face_005", "@face:face_012")
     topology = _topology("face_022", 49.0)
@@ -877,6 +950,34 @@ def _pointer_package(path: Path, topology: dict, signature: dict | None) -> Path
         for name, data in members.items():
             zf.writestr(name, data)
     return pkg
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_saved_pointer_respects_only_current_survivor_evidence(tmp_path: Path, stale: bool) -> None:
+    from app.last_edit_diff import compute_last_edit_diff
+    from app.topology_identity import stabilize_topology_face_ids
+
+    before = _topology("face_012", 37.0)
+    for face in before["entities"][2:]:
+        z = face["centroid"][2]
+        face["bounding_box"] = [0., 0., z, 18., 20., z]
+    before["entities"].append(dict(before["entities"][-1], id="face_013", centroid=[39., 10., 37.],
+                                   bounding_box=[30., 0., 37., 48., 20., 37.]))
+    after = {"entities": [dict(e) for e in before["entities"] if e["id"] != "face_012"]}
+    after["entities"][-1]["id"] = "face_012"  # raw enumeration, before stabilization
+    report = stabilize_topology_face_ids(before, after)
+    assert report["retired_ids"] == ["face_012"]
+    diff = compute_last_edit_diff(before, after, tool="cad.execute_build123d", from_revision_id=0, to_revision_id=1)
+    if stale:
+        # A different edit moved a lone rib. Same IDs, different geometry.
+        after = _topology("face_013", 49.0)
+    pkg = _pointer_package(tmp_path / "saved.aieng", after, RIB_TOP_SIGNATURE)
+    _replace_member(pkg, "diagnostics/topology_id_stability.json", json.dumps(report))
+    _replace_member(pkg, "state/last_edit_diff.json", json.dumps(diff))
+    _replace_member(pkg, "state/revalidation_status.json", json.dumps({"current_geometry_revision": 1}))
+    normalize_cae_bindings(pkg)
+    assert next(m for m in _mapping(pkg) if m["cae_entity"] == "LOAD_001")["face_ids"] == [
+        "face_013" if stale else "face_012"]
 
 
 def test_a_pointer_bound_face_is_recovered_by_its_character(tmp_path: Path) -> None:

@@ -222,6 +222,10 @@ def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | N
         signature["normal"] = [round(float(c), 4) for c in normal]
     if isinstance(face.get("radius"), (int, float)):
         signature["radius"] = round(float(face["radius"]), 4)
+    # A surviving twin can become unique when the selected face is deleted.
+    # Keep the owner veto but never offer an ambiguous signature for recovery.
+    if match_face_signature(topology, signature) != str(face_id):
+        return face_owner(topology, face) or None
     return signature
 
 
