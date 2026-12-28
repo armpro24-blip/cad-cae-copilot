@@ -97,6 +97,29 @@ def test_an_authored_document_satisfies_its_schema(key, schema_name, items) -> N
                 jsonschema.validate({**doc, key: [dict(record, target_selector=invalid)]}, schema)
 
 
+@pytest.mark.parametrize("key,physics", [
+    ("loads", {"value_n": 500, "direction": [0, 0, -1]}),
+    ("boundary_conditions", {"dof_start": 1, "dof_end": 3, "value": 0}),
+])
+def test_face_signature_ownership_is_optional_and_strict(key, physics) -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    validator = jsonschema.Draft202012Validator(_schema(f"parsed_cae_{key}"))
+    record = {"id": "entry", "target": "@face:face_012", **physics}
+    doc = authored_setup_document(key, [record], authored_by="cae.setup_static")
+    geometry = {"surface_type": "plane", "area": 100, "normal": [0, 0, 1]}
+    owner = {"body_id": "body_001", "body_name": "mount"}
+    for signature in (None, geometry, owner, {**geometry, **owner},
+                      {"body_id": "body_001"}, {"body_name": "mount"}):
+        doc[key][0]["target_signature"] = signature
+        validator.validate(doc)
+
+    for field, invalid in (("body_id", ""), ("body_name", ""), ("body_id", 1),
+                           ("body_name", None), ("unknown", "mount")):
+        doc[key][0]["target_signature"] = {**geometry, **owner, field: invalid}
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate(doc)
+
+
 def test_a_deck_shaped_load_is_equally_valid() -> None:
     """Both forms describe the same load; neither is a lossy stand-in."""
     jsonschema = pytest.importorskip("jsonschema")

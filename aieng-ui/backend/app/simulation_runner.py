@@ -2101,6 +2101,10 @@ def _synthesize_setup_from_parsed(package_path: Path) -> dict[str, Any] | None:
         return None
 
 
+class FaceOwnerMismatch(ValueError):
+    """A load or support would transfer to an unverified solid."""
+
+
 def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     """Make agent-authored CAE setup runnable without a hand-written mapping (#376).
 
@@ -2134,6 +2138,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     topo_raw = _read_member(package_path, _TOPOLOGY_PATH)
     topology: dict[str, Any] = json.loads(topo_raw) if topo_raw else {}
     face_ids = _topology_face_ids(topology)
+    faces_by_id = {str(e.get("id")): e for e in (topology.get("entities") or []) if isinstance(e, dict)}
 
     loads_raw = _read_member(package_path, _PARSED_LOADS_PATH)
     parsed_loads: dict[str, Any] = json.loads(loads_raw) if loads_raw else {}
@@ -2318,6 +2323,12 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         retired = sorted(
             (s for s in siblings if not _held_faces(s)), key=lambda s: str(s.get("id") or "")
         )
+        # Membership was already resolved by the full selector. Pair the
+        # interchangeable entries within each solid, not across solids when
+        # the order of the new face IDs changes. Leave legacy ordering alone.
+        if all((s.get("target_signature") or {}).get("body_id") for s in retired):
+            retired.sort(key=lambda s: s["target_signature"]["body_id"])
+            free.sort(key=lambda f: str(faces_by_id.get(f, {}).get("body_id") or ""))
         try:
             index = retired.index(item)
         except ValueError:
@@ -2470,10 +2481,11 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         item["target"] = entity
         return True
 
+    bindings = [i for i in [*(bcs or []), *(loads or [])] if isinstance(i, dict)]
+
     # The sets of resultants a rebind will refuse stay where they are, even when
     # they are shared with an item that does recover.
-    pinned = {str(i.get("target")) for i in [*(bcs or []), *(loads or [])]
-              if isinstance(i, dict) and _face_ref_from_target(i.get("target"), face_ids) not in face_ids
+    pinned = {str(i.get("target")) for i in bindings if _face_ref_from_target(i.get("target"), face_ids) not in face_ids
               and not _entity_still_bound(i.get("target")) and _phrases_disagree(i)}
     for item in (bcs or []):
         if isinstance(item, dict) and _bind(item, "bc"):
@@ -2482,11 +2494,27 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         if isinstance(item, dict) and _bind(item, "load"):
             loads_changed = True
 
+    # Check the final assignment before writing anything, including for shared
+    # sets and reused face IDs. Ownership is a veto, never a tie-breaker.
+    from .cae_setup_intent import face_owner, follow_surface
+
+    for item in bindings:
+        signature = item.get("target_signature")
+        if not isinstance(signature, dict):
+            continue
+        owner = {k: signature[k] for k in ("body_id", "body_name") if k in signature}
+        if not owner:  # Legacy signatures carry no ownership evidence.
+            continue
+        for fid in _held_faces(item):
+            current = face_owner(topology, faces_by_id.get(fid, {}))
+            if any(current.get(k) != v for k, v in owner.items()):
+                raise FaceOwnerMismatch(
+                    f"{item.get('id')}: cannot verify @face:{fid} belongs to the original solid "
+                    f"{owner}. Select the intended face again with cae.setup_static."
+                )
+
     # A sliding, symmetry or hinge support follows its face, which an edit may
     # have tilted or moved.
-    from .cae_setup_intent import follow_surface
-
-    faces_by_id = {str(e.get("id")): e for e in (topology.get("entities") or []) if isinstance(e, dict)}
     for item in (bcs or []):
         if isinstance(item, dict) and "surface" in item:
             held = _held_faces(item)

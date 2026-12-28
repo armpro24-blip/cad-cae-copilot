@@ -1961,7 +1961,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 patches.append({"action_type": "create_file", "path": mapping_path, "content": mapping})
 
         patch_result = _tool_cae_apply_setup_patch(
-            {"package_path": package_path, "project_id": project_id, "patches": patches}, _ctx
+            {"package_path": package_path, "project_id": project_id, "patches": patches}, _ctx,
+            fresh_face_selections=True,
         )
         if patch_result.get("status") != "ok":
             return {
@@ -2071,7 +2072,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             ),
         }
 
-    def _tool_cae_apply_setup_patch(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+    def _tool_cae_apply_setup_patch(
+        inp: dict[str, Any], _ctx: dict[str, Any], *, fresh_face_selections: bool = False,
+    ) -> dict[str, Any]:
         from .. import aieng_bridge
         from pathlib import Path as _Path
 
@@ -2193,7 +2196,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
         try:
             changed_paths, apply_warnings, artifact_diffs = _apply_patches_to_package(
-                _Path(package_path), patches
+                _Path(package_path), patches, fresh_face_selections=fresh_face_selections,
             )
         except ValueError as exc:
             return {"status": "error", "code": "patch_error", "message": str(exc)}
@@ -3481,6 +3484,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             from .. import simulation_runner
 
             source_deck_synthesis = simulation_runner.ensure_source_deck_from_mesh(package_path)
+        except simulation_runner.FaceOwnerMismatch as exc:
+            return {
+                "ok": False,
+                "tool": "cae.generate_solver_input",
+                "status": "error",
+                "code": "unbound_setup_faces",
+                "message": str(exc),
+            }
         except simulation_runner.PartMaterialError as exc:
             return {
                 "ok": False,

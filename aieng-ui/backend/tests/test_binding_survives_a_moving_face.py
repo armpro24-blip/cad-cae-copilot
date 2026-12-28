@@ -217,8 +217,7 @@ def test_an_ambiguous_selector_refuses_rather_than_picking(tmp_path: Path) -> No
     assert next(m for m in _mapping(pkg) if m["cae_entity"] == "LOAD_001")["face_ids"] == ["face_012"]
 
 
-def test_setup_static_records_the_words_it_resolved(tmp_path: Path) -> None:
-    """The whole recovery rests on the phrase being kept, so pin that it is."""
+def _setup_static(tmp_path: Path, fix: str, at: str, topology: dict | None = None) -> Path:
     from app.main import create_app, default_project, project_dir, save_project
     from app import runtime
     from tests._api_support import _make_patch_settings
@@ -230,24 +229,182 @@ def test_setup_static_records_the_words_it_resolved(tmp_path: Path) -> None:
     pkg = project_dir(settings, pid) / "b.aieng"
     with zipfile.ZipFile(pkg, "w") as zf:
         zf.writestr("manifest.json", json.dumps({"model_id": "bracket"}))
-        zf.writestr("geometry/topology_map.json", json.dumps(_topology("face_012", 37.0)))
+        zf.writestr("geometry/topology_map.json", json.dumps(topology or _topology("face_012", 37.0)))
     project["aieng_file"] = "b.aieng"
     save_project(settings, project)
 
     result = runtime.invoke_tool("cae.setup_static", {
         "project_id": pid,
         "material": "Al6061-T6",
-        "fix": "base_plate bottom",
-        "load": {"at": "rib_main top", "force_n": 500, "direction": "-Z"},
+        "fix": fix,
+        "load": {"at": at, "force_n": 500, "direction": "-Z"},
     })
     assert result["status"] == "ok", result
+    return pkg
 
+
+def test_setup_static_records_the_words_it_resolved(tmp_path: Path) -> None:
+    pkg = _setup_static(tmp_path, "base_plate bottom", "rib_main top")
     assert _loads(pkg)[0]["target_selector"] == "rib_main top"
     with zipfile.ZipFile(pkg) as zf:
         bcs = json.loads(
             zf.read("simulation/cae_imports/parsed_boundary_conditions.json")
         )["boundary_conditions"]
     assert bcs[0]["target_selector"] == "base_plate bottom"
+
+
+@pytest.mark.parametrize("role,selector,new_face,body_id,name,normalized", [
+    ("load", "@face:face_012", "face_022", "body_003", "spare", False),
+    ("fix", "@face:face_012", "face_022", "body_003", "spare", True),
+    ("load", "rib_main top", "face_022", "body_003", "rib_main", True),
+    ("load", "@face:face_012", "face_022", "body_002", "", False),
+    ("fix", "@face:face_012", "face_012", "body_002", "spare", False),
+    ("load", "@face:face_012", "face_012", "body_002", "spare", True),
+])
+def test_owner_conflict_cannot_publish_a_deck(
+    tmp_path: Path, role: str, selector: str, new_face: str, body_id: str, name: str, normalized: bool,
+) -> None:
+    from app import runtime
+
+    bottom = "@face:face_005"
+    pkg = _setup_static(tmp_path, selector if role == "fix" else bottom, selector if role == "load" else bottom)
+    if normalized:
+        normalize_cae_bindings(pkg)
+    topology = _topology(new_face, 49.0)
+    topology["entities"][1].update(id=body_id, name=name)
+    topology["entities"][-1]["body_id"] = body_id
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology))
+    _replace_member(pkg, "simulation/mesh/mesh.inp", "*NODE\n1,0,0,0\n2,0,0,49\n")
+    before = pkg.read_bytes()
+    for run in ("run_001", "run_002"):
+        result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(pkg), "run_id": run})
+        assert result["code"] == "unbound_setup_faces", result
+        assert "original solid" in result["message"] and "rib_main" in result["message"]
+        assert pkg.read_bytes() == before
+
+
+def test_owner_is_a_veto_not_a_tie_breaker(tmp_path: Path) -> None:
+    pkg = _setup_static(tmp_path, "@face:face_005", "@face:face_012")
+    topology = _topology("face_022", 49.0)
+    twin = dict(topology["entities"][-1], id="face_023", body_id="body_001")
+    topology["entities"].append(twin)
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology))
+    assert normalize_cae_bindings(pkg)["rebound_from_selector"] == []
+
+    topology["entities"].pop()
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology))
+    [binding] = normalize_cae_bindings(pkg)["rebound_from_selector"]
+    assert (binding["face_id"], binding["matched_by"]) == ("face_022", "signature")
+
+
+def test_mapping_tag_cannot_override_the_original_selection(tmp_path: Path) -> None:
+    from app.simulation_runner import FaceOwnerMismatch
+
+    pkg = _setup_static(tmp_path, "@face:face_005", "@face:face_012")
+    normalize_cae_bindings(pkg)
+    rows = _mapping(pkg)
+    load = next(m for m in rows if m["cae_entity"] == "LOAD_001")
+    load.update(face_ids=["face_006"], mapping_method="user_provided")
+    load.pop("face_signatures", None)
+    _replace_member(pkg, "simulation/cae_mapping.json", json.dumps({"mappings": rows}))
+    with pytest.raises(FaceOwnerMismatch):
+        normalize_cae_bindings(pkg)
+
+
+def _patch_setup(pkg: Path, patch: dict) -> None:
+    from app import runtime
+
+    result = runtime.invoke_tool("cae.apply_setup_patch", {
+        "package_path": str(pkg), "patches": [{"path": "simulation/cae_mapping.json", **patch}],
+    })
+    assert result["status"] == "ok", result
+
+
+def test_preexisting_nset_does_not_authorize_later_owner_change(tmp_path: Path) -> None:
+    from app.simulation_runner import FaceOwnerMismatch
+
+    pkg = _setup_static(tmp_path, "@face:face_005", "@face:face_012")
+    _patch_setup(pkg, {"action_type": "create_file", "content": {"mappings": [
+        {"cae_entity": "PREEXISTING", "mapping_method": "user_provided", "face_ids": ["face_012"],
+         "maps_to": {"cae_target_id": "load_001", "role": "load_application"}},
+    ]}})
+    normalize_cae_bindings(pkg)
+    assert _loads(pkg)[0]["target"] == "PREEXISTING"
+    edited = _topology("face_012", 49.0)
+    edited["entities"][1]["name"] = "spare"
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(edited))
+    _patch_setup(pkg, {"action_type": "replace_json", "pointer": "/mappings/0/face_ids",
+                       "value": ["face_012"]})
+    with pytest.raises(FaceOwnerMismatch):
+        normalize_cae_bindings(pkg)
+
+
+@pytest.mark.parametrize("role", ["load", "fix"])
+def test_reauthoring_after_a_move_keeps_the_phrase_for_a_resize(tmp_path: Path, role: str) -> None:
+    from app import runtime
+
+    fix, at = ("base_plate bottom", "rib_main top") if role == "load" else ("rib_main top", "base_plate bottom")
+    pkg = _setup_static(tmp_path, fix, at)
+    normalize_cae_bindings(pkg)
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(_topology("face_022", 49.0)))
+    result = runtime.invoke_tool("cae.setup_static", {
+        "package_path": str(pkg), "material": "Al6061-T6", "fix": fix,
+        "load": {"at": at, "force_n": 500, "direction": "-Z"},
+    })
+    assert result["status"] == "ok", result
+    assert normalize_cae_bindings(pkg)["rebound_from_selector"] == []
+
+    resized = _topology("face_032", 61.0)
+    resized["entities"][-1]["area"] = 480.0
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(resized))
+    [binding] = normalize_cae_bindings(pkg)["rebound_from_selector"]
+    assert (binding["previous_face"], binding["face_id"], binding["selector"]) == (
+        "@face:face_022", "face_032", "rib_main top")
+
+
+@pytest.mark.parametrize("role", ["load", "fix", "pointer"])
+def test_patch_remap_replaces_old_owner_and_selector(tmp_path: Path, role: str) -> None:
+    pkg = _setup_static(tmp_path, "rib_main top" if role == "fix" else "base_plate bottom",
+                        "base_plate bottom" if role == "fix" else "rib_main top")
+    normalize_cae_bindings(pkg)
+    index = next(i for i, row in enumerate(_mapping(pkg)) if row["face_ids"] == ["face_012"])
+    if role == "pointer":
+        _patch_setup(pkg, {"action_type": "replace_json", "path": "simulation/cae_imports/parsed_loads.json",
+                           "pointer": "/loads/0/target", "value": "@face:face_006"})
+    else:
+        _patch_setup(pkg, {"action_type": "replace_json", "pointer": f"/mappings/{index}/face_ids",
+                           "value": ["face_006"]})
+    assert normalize_cae_bindings(pkg)["rebound_from_selector"] == []
+    edited = _topology("face_012", 37.0)
+    edited["entities"][3]["id"] = "face_023"
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(edited))
+    [binding] = normalize_cae_bindings(pkg)["rebound_from_selector"]
+    assert binding["face_id"] == "face_023"
+    assert _mapping(pkg)[index]["face_ids"] == ["face_023"]
+
+
+@pytest.mark.parametrize("plate", ["face_021", "face_023"])
+def test_outer_group_follows_owners_not_face_order(tmp_path: Path, plate: str) -> None:
+    from app.simulation_runner import FaceOwnerMismatch
+
+    edited = _topology("face_012", 12.0)
+    for face in edited["entities"][2:]:
+        face["center"] = face["centroid"]
+    pkg = _setup_static(tmp_path, "both outermost top faces", "@face:face_005", edited)
+    normalize_cae_bindings(pkg)
+    edited["entities"][-1]["id"] = "face_022"
+    edited["entities"][3]["id"] = plate
+    edited["entities"][1]["name"] = "spare"
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(edited))
+    with pytest.raises(FaceOwnerMismatch):
+        normalize_cae_bindings(pkg)
+
+    edited["entities"][1]["name"] = "rib_main"
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(edited))
+    rebound = normalize_cae_bindings(pkg)["rebound_from_selector"]
+    assert {r["previous_face"]: r["face_id"] for r in rebound} == {
+        "@face:face_006": plate, "@face:face_012": "face_022",
+    }
 
 
 def test_a_rebind_is_reported_as_a_top_level_warning() -> None:

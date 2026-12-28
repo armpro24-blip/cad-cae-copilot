@@ -191,6 +191,17 @@ def _position(face: dict[str, Any], axis: int, sign: float) -> float | None:
         return None
 
 
+def face_owner(topology: dict[str, Any], face: dict[str, Any]) -> dict[str, str]:
+    """Return all available solid identity fields; neither overrides the other."""
+    if not face.get("body_id"):
+        return {}
+    body_id = str(face["body_id"])
+    owner = {"body_id": body_id}
+    if name := _body_names(topology).get(body_id):
+        owner["body_name"] = name
+    return owner
+
+
 def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | None:
     """The character of a face, recorded so a binding can find it after an edit.
 
@@ -199,9 +210,13 @@ def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | N
     absent — it is exactly what such an edit changes.
     """
     face = next((f for f in _faces(topology) if str(f.get("id")) == str(face_id)), None)
-    if face is None or not _area(face):
+    if face is None:
         return None
-    signature: dict[str, Any] = {"surface_type": face.get("surface_type"), "area": round(_area(face), 3)}
+    signature: dict[str, Any] = face_owner(topology, face)
+    if not _area(face):
+        # Ownership alone can veto a transfer, never identify a replacement.
+        return signature or None
+    signature.update(surface_type=face.get("surface_type"), area=round(_area(face), 3))
     normal = face.get("normal")
     if isinstance(normal, list) and len(normal) == 3:
         signature["normal"] = [round(float(c), 4) for c in normal]
@@ -213,7 +228,7 @@ def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | N
 def match_face_signature(
     topology: dict[str, Any], signature: Any, *, tolerance: float = 0.01,
 ) -> str | None:
-    """The ONE face with this character, or None when there is none or several.
+    """The ONE geometric candidate, before the binding's ownership check.
 
     Area and radius match within `tolerance` (relative); the normal within
     ~0.8 degrees. Two look-alike faces (four identical bolt holes) refuse rather

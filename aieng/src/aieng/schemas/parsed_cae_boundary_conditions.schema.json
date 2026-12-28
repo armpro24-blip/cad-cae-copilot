@@ -71,9 +71,11 @@
             "minLength": 1
           },
           "target_signature": {
-            "$comment": "The CHARACTER of the target face when it was bound: surface type, normal, area and radius, never position. Deck-time binding falls back to it when the face id retired and no phrase re-resolves (an explicit `@face:` pointer), and accepts only a face that alone matches it within tolerance; several look-alike faces refuse. Null when the face recorded no area.",
+            "$comment": "Face character at binding, never position. Geometric recovery requires area and a unique match. Recorded solid identity must also match; without area, ownership alone can veto a transfer but cannot identify a replacement. Legacy signatures may omit ownership or be null.",
             "type": ["object", "null"],
             "properties": {
+              "body_id": {"type": "string", "minLength": 1},
+              "body_name": {"type": "string", "minLength": 1},
               "surface_type": {"type": ["string", "null"]},
               "area": {"type": "number"},
               "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
