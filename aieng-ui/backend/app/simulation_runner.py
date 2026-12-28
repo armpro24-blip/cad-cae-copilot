@@ -1498,7 +1498,9 @@ def generate_mesh_for_package(
     if not math.isfinite(size) or size <= 0:
         return {"status": "error", "code": "bad_input",
                 "message": f"mesh_size_mm must be positive and finite, got {size}"}
-    order = 2 if int(element_order or DEFAULT_ELEMENT_ORDER) >= 2 else 1
+    if isinstance(element_order, bool) or element_order not in (1, 2):
+        return {"status": "error", "code": "bad_input", "message": "element_order must be 1 or 2."}
+    order = element_order
 
     with tempfile.TemporaryDirectory(prefix="aieng_generate_mesh_", ignore_cleanup_errors=True) as tmp_str:
         work = Path(tmp_str)
@@ -1580,6 +1582,15 @@ def generate_mesh_for_package(
                 "for slivers or overlapping faces."),
             "target_size_mm": size,
             "size_basis": size_basis,
+        }
+
+    expected = "C3D10" if order == 2 else "C3D4"
+    if any(e["type"] != expected for e in elements) or quality["verdict"] == "fail":
+        return {
+            "status": "mesh_failed", "code": "mesh_validation_failed",
+            "message": f"Expected only valid {expected} elements. Stop and inspect mesh quality and connectivity.",
+            "target_size_mm": size, "element_order": order, "element_type": element_type,
+            "quality_verdict": quality["verdict"], "quality": quality,
         }
 
     topology: dict[str, Any] | None = None
@@ -2586,6 +2597,8 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
 
     input_hash = source_deck_input_hash(lambda name: _read_member(package_path, name))
     existing_deck = _read_member(package_path, SOURCE_SOLVER_DECK_PATH)
+    prior_methods: dict[str, str] = {}
+    recheck = False
     if existing_deck:
         marker_raw = _read_member(package_path, _SYNTH_MARKER_PATH)
         if not marker_raw:
@@ -2595,14 +2608,22 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
             prior_marker = json.loads(marker_raw)
         except json.JSONDecodeError:
             prior_marker = {}
-        if prior_marker.get("input_hash") == input_hash:
+        # Older markers call both ties and area mismatches ambiguous. Recheck
+        # those (including mixed sets) so the empty-set gate also runs on retries.
+        prior_methods = prior_marker.get("binding_methods") or {}
+        current = prior_marker.get("input_hash") == input_hash
+        recheck = current and any(
+            method in ("ambiguous_surface", "area_mismatch", "mixed")
+            for method in prior_methods.values()
+        )
+        if current and not recheck:
             return {
                 "created": False,
                 "status": "exists",
                 "reason": "up_to_date",
                 "input_hash": input_hash,
                 # A repeat call must still show which sets are approximate.
-                "binding_methods": prior_marker.get("binding_methods") or {},
+                "binding_methods": prior_methods,
                 # ...and a load group that still cannot be re-split by area: the
                 # deck keeps using its authored shares, so the warning must not
                 # vanish just because nothing changed since the last call.
@@ -2622,10 +2643,11 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
         nodes = _parse_inp_nodes(tmp_mesh_path)
 
     binding_methods: dict[str, str] = {}
+    diagnostics: dict[str, list[dict[str, Any]]] = {}
     nsets = (
         _build_nsets(
             nodes, topology, cae_mapping, mesh_bytes.decode(errors="replace"),
-            methods=binding_methods,
+            methods=binding_methods, diagnostics=diagnostics,
         )
         if cae_mapping.get("mappings")
         else {}
@@ -2634,17 +2656,19 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
         mesh_bytes.decode(errors="replace"), setup, nsets, solids
     )
     source_bytes = deck_text.encode()
-    marker = json.dumps({
-        "auto": True,
-        "input_hash": input_hash,
-        "binding_methods": binding_methods,
-        "mesh_sha256": hashlib.sha256(mesh_bytes).hexdigest(),
-        "source_deck_sha256": hashlib.sha256(source_bytes).hexdigest(),
-    }).encode()
-    _write_members_to_package(
-        package_path,
-        {SOURCE_SOLVER_DECK_PATH: source_bytes, _SYNTH_MARKER_PATH: marker},
-    )
+    unchanged = recheck and existing_deck == source_bytes and prior_methods == binding_methods
+    if not unchanged:
+        marker = json.dumps({
+            "auto": True,
+            "input_hash": input_hash,
+            "binding_methods": binding_methods,
+            "mesh_sha256": hashlib.sha256(mesh_bytes).hexdigest(),
+            "source_deck_sha256": hashlib.sha256(source_bytes).hexdigest(),
+        }).encode()
+        _write_members_to_package(
+            package_path,
+            {SOURCE_SOLVER_DECK_PATH: source_bytes, _SYNTH_MARKER_PATH: marker},
+        )
 
     # Map each empty NSET back to the @face pointer(s) it failed to resolve, so a
     # caller can tell the user exactly which load/BC binding caught no mesh nodes
@@ -2656,13 +2680,15 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
     empty_nset_faces = {name: entity_faces.get(name, []) for name in empty_nsets}
 
     return {
-        "created": True,
-        "status": "synthesized",
+        "created": not unchanged,
+        "status": "exists" if unchanged else "synthesized",
+        **({"reason": "up_to_date"} if unchanged else {}),
         "source_deck_path": SOURCE_SOLVER_DECK_PATH,
         "mesh_path": mesh_path,
         "nset_names": [n for n in nsets if nsets[n]],
         "empty_nsets": empty_nsets,
         "empty_nset_faces": empty_nset_faces,
+        "binding_diagnostics": diagnostics,
         # How each set's nodes were found: `mesh_surface` is exact (the nodes of
         # the mesh surfaces the face consists of); `geometric_band` is the
         # tolerance-band fallback and is an approximation.
@@ -2723,13 +2749,14 @@ def compute_set_coverage(
         missing = [fid for fid in face_ids if fid not in face_index]
         node_ids: set[int] = set()
         methods: set[str] = set()
+        diagnostics: list[dict[str, Any]] = []
         for fid in face_ids:
             entity = face_index.get(fid)
             if entity:
-                ids, method = resolver.nodes_for_face(entity)
+                ids, method = resolver.nodes_for_face(entity, diagnostics)
                 node_ids.update(ids)
                 methods.add(method)
-        count = len(node_ids)
+        count = 0 if diagnostics or "ambiguous_surface" in methods else len(node_ids)
         if missing:
             status = "unresolved_face"
         elif count == 0:
@@ -2743,6 +2770,7 @@ def compute_set_coverage(
             "face_ids": face_ids,
             "missing_face_ids": missing,
             "resolved_node_count": count,
+            **({"binding_diagnostics": diagnostics} if diagnostics else {}),
             "binding_method": (
                 methods.pop() if len(methods) == 1 else ("mixed" if methods else None)
             ),
@@ -2979,14 +3007,17 @@ class _FaceNodeResolver:
     def external_names(self, face: dict[str, Any]) -> set[str]:
         """Stable Gmsh surface identities; a tolerance band proves no identity."""
         matched = self._matching_surfaces(face)
-        if not matched or matched == "ambiguous":
+        if not isinstance(matched, list):
             return set()
         return {s["name"] for s in matched if not s["internal"]}
 
-    def nodes_for_face(self, face: dict[str, Any]) -> tuple[list[int], str]:
+    def nodes_for_face(
+        self, face: dict[str, Any], diagnostics: list[dict[str, Any]] | None = None,
+    ) -> tuple[list[int], str]:
         """``(node ids, method)`` for a topology face.
 
         ``mesh_surface``: exactly the nodes of the mesh surfaces the face is.
+        ``area_mismatch``: no coplanar combination passes the area check.
         ``internal_surface`` / ``ambiguous_surface``: a match exists but must
         not be used — the face lies inside the material (a glued interface), or
         more than one combination of coplanar surfaces fits it — so NO nodes
@@ -2996,6 +3027,10 @@ class _FaceNodeResolver:
         ``geometric_band``: no mesh surface matched at all; tolerance band.
         """
         matched = self._matching_surfaces(face)
+        if isinstance(matched, dict):
+            if diagnostics is not None:
+                diagnostics.append({"face_id": face.get("id"), **matched})
+            return [], matched["reason"]
         if matched == "ambiguous":
             return [], "ambiguous_surface"
         if matched:
@@ -3008,9 +3043,8 @@ class _FaceNodeResolver:
             band = [n for n in band if n in self.boundary]
         return band, "geometric_band"
 
-    def _matching_surfaces(self, face: dict[str, Any]) -> list[dict[str, Any]] | str:
-        """Mesh surfaces (internal included) that make up ``face``; ``"ambiguous"``
-        when the match cannot be pinned down; ``[]`` when nothing matches."""
+    def _matching_surfaces(self, face: dict[str, Any]) -> list[dict[str, Any]] | str | dict[str, Any]:
+        """Return surfaces, an ambiguity flag or an area diagnostic. Only [] allows a band."""
         bbox = face.get("bounding_box") or []
         if len(bbox) < 6 or not self.surfaces:
             return []
@@ -3108,14 +3142,16 @@ def _planar_mesh_area(triangles, nodes) -> float:
 _AREA_MATCH_RTOL = 0.005
 
 
-def _area_consistent(group: list[dict[str, Any]], face_area: Any) -> list[dict[str, Any]] | str:
+def _area_consistent(
+    group: list[dict[str, Any]], face_area: Any,
+) -> list[dict[str, Any]] | str | dict[str, Any]:
     """The coplanar surfaces that ARE the face, judged by area.
 
     The plane test cannot tell a ring-shaped face from another solid's flush cap
     sitting in its hole: both lie on the plane inside the ring's box. A face is
     a union of mesh surfaces, so their areas must add up to the face's own
     area. When the whole group is too large, the unique sub-combination that
-    matches is the face; none or several is ambiguous and refused.
+    matches is the face; zero fits is an area mismatch, several are ambiguous.
     """
     try:
         target = float(face_area)
@@ -3136,7 +3172,23 @@ def _area_consistent(group: list[dict[str, Any]], face_area: Any) -> list[dict[s
         for combo in itertools.combinations(group, size)
         if abs(sum(s["area"] for s in combo) - target) <= target * _AREA_MATCH_RTOL
     ]
-    return fits[0] if len(fits) == 1 else "ambiguous"
+    if fits:
+        return fits[0] if len(fits) == 1 else "ambiguous"
+    error_percent = 100 * (total - target) / target
+    return {
+        "reason": "area_mismatch",
+        "candidate_count": len(group),
+        "cad_area_mm2": target,
+        "mesh_area_mm2": total,
+        "relative_error_percent": error_percent,
+        "tolerance_percent": 100 * _AREA_MATCH_RTOL,
+        "message": (
+            f"CAD area {target:.5f} mm²; {len(group)} coplanar mesh surface(s) total "
+            f"{total:.5f} mm² ({error_percent:+.2f}%). No combination matches within "
+            f"{100 * _AREA_MATCH_RTOL:g}%. Check mesh resolution, refine or use quadratic "
+            "elements, then independently verify the face sets before applying loads."
+        ),
+    }
 
 
 def _surface_element_sets(mesh_text: str) -> dict[str, list[tuple[int, ...]]]:
@@ -3199,6 +3251,7 @@ def _build_nsets(
     mesh_text: str | None = None,
     methods: dict[str, str] | None = None,
     original_surfaces: dict[str, set[str]] | None = None,
+    diagnostics: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, list[int]]:
     """Map cae_mapping face IDs to mesh node IDs.
 
@@ -3220,6 +3273,7 @@ def _build_nsets(
             continue
         node_ids: set[int] = set()
         used: set[str] = set()
+        issues: list[dict[str, Any]] = []
         for fid in mapping.get("face_ids") or []:
             entity = face_index.get(fid)
             if original_surfaces is not None:
@@ -3228,12 +3282,15 @@ def _build_nsets(
                 if not expected or not entity or resolver.external_names(entity) != expected:
                     raise ValueError(f"Cannot confirm unchanged CAD binding for face {fid} after remesh")
             if entity:
-                ids, method = resolver.nodes_for_face(entity)
+                ids, method = resolver.nodes_for_face(entity, issues)
                 node_ids.update(ids)
                 used.add(method)
             else:
                 used.add("missing_face")
-        nsets[nset_name] = sorted(node_ids)
+        # A partial set would silently redistribute the load onto the remaining faces.
+        nsets[nset_name] = [] if issues or "ambiguous_surface" in used else sorted(node_ids)
+        if diagnostics is not None and issues:
+            diagnostics[nset_name] = issues
         if methods is not None and used:
             methods[nset_name] = used.pop() if len(used) == 1 else "mixed"
 

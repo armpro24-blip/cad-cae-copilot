@@ -16,6 +16,7 @@ MESH = sr.CANONICAL_MESH_INP_PATH
 @pytest.fixture
 def package(tmp_path: Path, monkeypatch) -> Path:
     def mesh(step_path, work, size, **kwargs):
+        kwargs["quality_out"].update(inverted_element_count=0, min_scaled_jacobian=1.0, element_count=1)
         out = work / "mesh.inp"
         out.write_bytes(
             f"*Heading\r\n {out}\r\n".encode() + b"** " + step_path.read_bytes() +
@@ -44,8 +45,52 @@ def package(tmp_path: Path, monkeypatch) -> Path:
 
 
 def _synthesize(pkg):
-    assert sr.generate_mesh_for_package(pkg, mesh_size_mm=1)["status"] == "success"
+    assert sr.generate_mesh_for_package(pkg, mesh_size_mm=1, element_order=1)["status"] == "success"
     assert sr.ensure_source_deck_from_mesh(pkg)["created"]
+
+
+@pytest.mark.parametrize("replacement", [None, b"C3D10", b"1,1,3,2,4"])
+def test_staged_mesh_reuse(package, replacement, monkeypatch):
+    from unittest.mock import patch
+    from app import runtime, runtime_tool_registry
+    from app.main import create_app
+    from _api_support import _make_patch_settings
+
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["fake"], "stub"))
+    monkeypatch.setattr(runtime_tool_registry, "_resolve_ccx_cmd", lambda: ["fake"])
+    create_app(_make_patch_settings(package.parent))
+    sr._write_members_to_package(package, {
+        dg.SOLVER_SETTINGS_PATH: b'{"analysis_type":"static"}',
+        "geometry/topology_map.json": b'{"entities":[{"type":"face","id":"1"},{"type":"face","id":"4"}]}',
+    })
+    sr.ensure_source_deck_from_mesh(package)
+    dg.generate_solver_input_package(package, run_id="baseline")
+    archived = sr._read_member(package, "simulation/runs/baseline/solver_input.inp")
+    assert archived
+    if replacement:
+        source = sr._read_member(package, dg.SOURCE_DECK_PATH)
+        old = b"C3D4" if replacement == b"C3D10" else b"1,1,2,3,4"
+        assert old in source
+        sr._write_members_to_package(package, {dg.SOURCE_DECK_PATH: source.replace(old, replacement)})
+    result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(package)})
+    assert sr._read_member(package, "simulation/runs/baseline/solver_input.inp") == archived
+    selected = {"package_path": str(package), "run_id": "run_001",
+                "input_deck_path": "simulation/runs/run_001/solver_input.inp"}
+    plan = runtime.invoke_tool("cae.prepare_solver_run", selected)
+    if replacement:
+        assert not result["ok"] and result["code"] == "mesh_validation_failed", result
+        assert "connectivity" in result["message"] and not result["solver_execution_performed"]
+        with patch("subprocess.run", side_effect=AssertionError("unexpected solver launch")) as launch:
+            refusal = runtime.invoke_tool("cae.run_solver", selected)
+            assert (plan["ready_to_run"], launch.call_count) == (False, 0)
+        assert refusal["code"] == "input_deck_not_found" and not refusal["solver_execution_performed"]
+    else:
+        assert result["ok"], result
+        assert plan["ready_to_run"], plan["preflight"]["missing_items"]
+        evidence = result["mesh_validation"]
+        assert evidence["connectivity_verified"] and evidence["element_type"] == "C3D4"
+        assert evidence["element_order"] == evidence["target_size_mm"] == 1
+        assert "bending" in evidence["limitation"]
 
 
 @pytest.mark.parametrize("analysis", ["static", "modal"])
