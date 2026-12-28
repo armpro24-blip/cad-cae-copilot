@@ -5710,7 +5710,13 @@ def _validation_summary(shape):
             "volume": float(solid.volume),
             "area": float(solid.area),
         })
-    return {"entities": bodies, "face_count": len(shape.faces())}
+    try:
+        from OCP.BRepCheck import BRepCheck_Analyzer
+        brep_valid = BRepCheck_Analyzer(shape.wrapped).IsValid()
+    except Exception:
+        # Preserve build measurements if native analysis is unavailable.
+        brep_valid = None
+    return {"entities": bodies, "face_count": len(shape.faces()), "brep_valid": brep_valid}
 
 
 Path(sys.argv[2]).write_text(json.dumps(_validation_summary(result)), encoding="utf-8")
@@ -5738,9 +5744,8 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     solid, a boolean, or one sub-assembly *before* committing it to a complex
     model, instead of one-shotting the whole script and hoping.
 
-    Honesty boundary: ``valid`` means the fragment executed and produced at least
-    one solid with positive volume. It is NOT a manifold / watertight / self-
-    intersection guarantee (full BRep validity via BRepCheck is a follow-up).
+    A native BRepCheck failure vetoes build sanity for the whole preview.
+    Without native evidence, valid reports non-empty build sanity alone.
     If execution leaves no ``result`` variable, return ``mode: inspect`` without
     a validity claim or geometry export. Errors never count as inspections.
     Returned stdout is capped at 12,000 characters, not subprocess capture memory.
@@ -5837,6 +5842,8 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     total_vol = round(sum(vols), 4) if vols else None
     total_area = round(sum(areas), 4) if areas else None
     non_empty = bool(total_vol and total_vol > 1e-9)
+    brep_valid = topo.get("brep_valid")
+    brep_status = "pass" if brep_valid is True else "fail" if brep_valid is False else "unknown"
 
     checks: list[dict[str, Any]] = [
         {"name": "builds", "status": "pass", "detail": "Fragment executed and produced geometry."},
@@ -5859,15 +5866,12 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         },
         {
             "name": "brep_validity",
-            "status": "unknown",
-            "detail": (
-                "Full BRep validity (self-intersection / watertightness via BRepCheck) is not "
-                "verified here â€” 'builds + non-empty solid' is a sanity proxy, not a manifold guarantee."
-            ),
+            "status": brep_status,
+            "detail": f"OCP BRepCheck_Analyzer on the whole normalized preview result: {brep_status}.",
         },
     ]
 
-    valid = non_empty and len(solids) >= 1
+    valid = non_empty and len(solids) >= 1 and brep_valid is not False
     return {
         "status": "ok",
         "valid": valid,
@@ -5890,13 +5894,16 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         "checks": checks,
         **_printed_output(printed),
         "honesty": (
-            "Read-only build-sanity check on an isolated fragment. No project was modified. "
-            "'valid' means it builds into a non-empty solid, NOT that it is manifold/watertight "
-            "or manufacturable."
+            "Read-only preview only. No project was modified or saved geometry validated. "
+            "'valid' requires a non-empty solid and no reported BRep failure; unknown means "
+            "build sanity only. No guarantee of watertightness, freedom from self-intersections "
+            "or manufacturability."
         ),
         "next": (
-            "If valid, commit it via cad.execute_build123d (mode=append) or cad.replace_part "
-            "within your approved modeling plan. For a visual, pass the same code to "
+            "Fix the preview geometry and validate again." if not valid else
+            "Native validity is unknown; verify the preview geometry separately." if brep_valid is not True else
+            "Commit via cad.execute_build123d (mode=append) or cad.replace_part only within "
+            "your approved modeling plan. For a visual, pass the same code to "
             "cad.execute_build123d with write_files=false."
         ),
     }

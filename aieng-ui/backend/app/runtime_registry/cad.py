@@ -374,7 +374,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "cad.get_source imported_step(sha256), excluding edits and automatic saved code. For "
             "readback import_step on cad.export_step path, print changed and preserved measurements "
             f"without result. {_SHAPE_COMPARISON_HINT} With result returns build/error, solid/face counts, per-part and "
-            "total area/volume and union bounds. Valid means nonempty solid only, no manifold or "
+            "total area/volume and union bounds. Valid requires a nonempty solid and no reported "
+            "preview BRepCheck failure. Unknown means build sanity only. No manifold or "
             "manufacturing guarantee."
         ),
     )
