@@ -37,6 +37,7 @@ from filelock import FileLock
 
 from .config import ensure_aieng_on_path
 from .snapshots import before_edit, record_undo
+from . import warm_python
 from .process_limits import MemoryCapExceeded, contain, memory_cap_message, run_limited
 
 if TYPE_CHECKING:
@@ -5600,7 +5601,9 @@ def _execute_build123d_code(
                 timeout=timeout,
                 env=_runner_subprocess_env(),
                 stdin=subprocess.DEVNULL,
+                popen=warm_python.popen,
             )
+            warm_python.prepare(_runner_subprocess_env())
         except (subprocess.TimeoutExpired, MemoryCapExceeded) as exc:
             if stdout_sink is not None:
                 output = exc.stdout or ""
@@ -6839,7 +6842,7 @@ def _execute_build123d_code_streaming(
         out_stl = tmp / "result.stl"
         out_glb = tmp / "result.glb"
 
-        proc = subprocess.Popen(
+        proc = warm_python.popen(
             [
                 sys.executable,
                 str(runner_path),
@@ -6862,17 +6865,23 @@ def _execute_build123d_code_streaming(
         # progress event even when the build finishes in under heartbeat_interval_s.
         try:
             yield {"kind": "heartbeat", "elapsed_s": 0}
-            while proc.poll() is None:
-                elapsed = time.monotonic() - start
-                if elapsed > timeout:
-                    job.close()
-                    proc.kill()
-                    timed_out = True
+            while True:
+                # Returns as soon as the build ends, and drains the pipes meanwhile:
+                # a script that prints more than a pipe holds would otherwise block.
+                try:
+                    stdout, stderr = proc.communicate(timeout=heartbeat_interval_s)
                     break
+                except subprocess.TimeoutExpired:
+                    elapsed = time.monotonic() - start
+                    if elapsed > timeout:
+                        timed_out = True
+                        job.close()
+                        proc.kill()
+                        stdout, stderr = proc.communicate()
+                        break
                 yield {"kind": "heartbeat", "elapsed_s": int(elapsed)}
-                time.sleep(heartbeat_interval_s)
-
-            stdout, stderr = proc.communicate()
+            if not timed_out:
+                warm_python.prepare(_runner_subprocess_env())
             if timed_out:
                 yield {
                     "kind": "error",

@@ -1,0 +1,107 @@
+"""The spare CAD process must be a faster route to the same run, nothing else."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from app import cad_generation as cad
+from app import warm_python
+from app.process_limits import MemoryCapExceeded, run_limited
+
+SCRIPT = """
+import build123d, json, os, sys
+print(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:], "stdin": sys.stdin.read(),
+                  "path0": sys.path[0], "name": __name__, "marked": hasattr(build123d, "marked")}))
+build123d.marked = True
+"""
+
+
+@pytest.fixture
+def env(tmp_path: Path):
+    """An environment whose build123d is an empty stub, so no CAD stack is needed."""
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "build123d.py").write_text("", encoding="utf-8")
+    (tmp_path / "script.py").write_text(SCRIPT, encoding="utf-8")
+    warm_python.discard()
+    yield {**os.environ, "PYTHONPATH": str(stub)}
+    warm_python.discard()
+
+
+def _run(tmp_path: Path, env: dict[str, str], memory_mb: int = 0) -> dict:
+    import json
+
+    done = run_limited(
+        [sys.executable, str(tmp_path / "script.py"), "a b", "ü"], timeout=30, memory_mb=memory_mb,
+        label="probe", capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env,
+        popen=warm_python.popen)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_spare_runs_the_script_like_a_new_process_and_only_once(tmp_path: Path, env) -> None:
+    cold = _run(tmp_path, env)
+    warm_python.prepare(env)
+    spare_pid = warm_python._spare.pid
+    warm = _run(tmp_path, env)
+    warm_python.prepare(env)
+    again = _run(tmp_path, env)
+
+    assert warm["pid"] == spare_pid
+    assert len({cold["pid"], warm["pid"], again["pid"]}) == 3
+    for run in (cold, warm, again):
+        run.pop("pid")
+        assert run == {"argv": ["a b", "ü"], "stdin": "", "path0": str(tmp_path),
+                       "name": "__main__", "marked": False}
+
+
+def test_changed_environment_does_not_use_the_spare(tmp_path: Path, env) -> None:
+    warm_python.prepare(env)
+    spare = warm_python._spare
+    assert _run(tmp_path, {**env, "AIENG_PROBE": "1"})["pid"] != spare.pid
+    assert spare.poll() is not None
+
+
+def test_dead_spare_falls_back_to_a_new_process(tmp_path: Path, env) -> None:
+    warm_python.prepare(env)
+    spare = warm_python._spare
+    spare.kill()
+    spare.wait()
+    assert _run(tmp_path, env)["pid"] != spare.pid
+
+
+def test_spare_exits_when_its_owner_does(tmp_path: Path, env) -> None:
+    code = "import os, app.warm_python as w; w.prepare(dict(os.environ)); print(w._spare.pid, flush=True); os._exit(0)"
+    backend = str(Path(cad.__file__).parents[1])
+    owner_env = {**env, "PYTHONPATH": os.pathsep.join([backend, env["PYTHONPATH"]])}
+    # Reading to the end waits for the spare too if it inherited this pipe.
+    out = subprocess.run([sys.executable, "-c", code], env=owner_env, capture_output=True, text=True,
+                         timeout=30, stdin=subprocess.DEVNULL)
+    pid = int(out.stdout)
+    psutil = pytest.importorskip("psutil")
+    deadline = time.monotonic() + 10
+    while psutil.pid_exists(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not psutil.pid_exists(pid)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object integration")
+def test_memory_cap_applies_to_the_spare(tmp_path: Path, env) -> None:
+    (tmp_path / "script.py").write_text("x = bytearray(256 * 1024 * 1024)", encoding="utf-8")
+    warm_python.prepare(env)
+    with pytest.raises(MemoryCapExceeded):
+        _run(tmp_path, env, memory_mb=128)
+
+
+def test_streaming_build_returns_when_done_and_survives_long_output(monkeypatch) -> None:
+    monkeypatch.setattr(cad, "_build_build123d_runner_script", lambda *_: "print('x' * 300_000)")
+    started = time.monotonic()
+    events = list(cad._execute_build123d_code_streaming("unused", timeout=20, heartbeat_interval_s=15))
+    warm_python.discard()
+    assert events[-1]["kind"] == "result"
+    assert time.monotonic() - started < 10
