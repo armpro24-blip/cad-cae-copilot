@@ -66,6 +66,48 @@ class TestGeneratePreprocessingSummary:
         assert result["status"]["warnings"] == []
         assert "ready for external solver" in result["llm_summary"]["one_line"]
 
+    @pytest.mark.parametrize(("setup", "missing", "gap"), [
+        ("solver_settings.json", None, None),
+        ("load_cases/lc.json", None, None),
+        (None, None, "solver_settings or load_cases"),
+        ("solver_settings.json", "boundary_conditions", "boundary_conditions"),
+        ("solver_settings.json", "loads", "loads"),
+    ])
+    def test_solver_guidance_distinguishes_inventory(
+        self, tmp_path: Path, setup: str | None, missing: str | None, gap: str | None,
+    ) -> None:
+        members = {
+            "task/cae_load_cases.json": b'{"load_cases": [{"name": "Force"}]}',
+            "simulation/mesh/model.vtk": b"mesh",
+        }
+        for item in ("materials", "loads", "boundary_conditions"):
+            if item != missing:
+                members[f"simulation/cae_imports/parsed_{item}.json"] = b"{}"
+        if setup:
+            members[f"simulation/{setup}"] = b"{}"
+
+        summary = generate_preprocessing_summary(_build_package(tmp_path, members))
+        status = summary["status"]
+        assert status["ready_for_solver"] is (gap is None)
+        assert status["has_load_cases"] is (setup == "load_cases/lc.json")
+        inventory = set(status["missing_items"])
+        assert {"constraints", "cae_mapping"} <= inventory
+        assert ("load_cases" in inventory) is (setup != "load_cases/lc.json")
+        assert ("solver_settings" in inventory) is (setup != "solver_settings.json")
+
+        llm = summary["llm_summary"]
+        md = generate_preprocessing_markdown(summary)
+        assert "Missing items (inventory only)" in md
+        guidance = [llm["one_line"], *llm["risks"], *llm["recommended_next_actions"], md.split("## Risks")[1]]
+        for item in inventory:
+            if not gap or item not in gap:
+                assert all(item not in line for line in guidance)
+        if gap:
+            assert gap in llm["one_line"]
+            assert any(gap in risk for risk in llm["risks"])
+            assert any(gap in action for action in llm["recommended_next_actions"])
+            assert gap in md.split("## Risks")[1]
+
     def test_partial_setup_package(self, tmp_path: Path) -> None:
         members = {
             "simulation/cae_imports/parsed_materials.json": json.dumps({"materials": [{"name": "Steel"}]}).encode(),

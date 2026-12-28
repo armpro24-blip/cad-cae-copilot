@@ -10,11 +10,14 @@ from app.package_inspection import build_cae_review_report
 
 
 @pytest.mark.parametrize("archived", [True, False])
-def test_review_prioritizes_archived_results(tmp_path: Path, archived: bool) -> None:
+@pytest.mark.parametrize("missing_load", [False, True])
+def test_review_prioritizes_archived_results(tmp_path: Path, archived: bool, missing_load: bool) -> None:
     package = tmp_path / "mixed.aieng"
     with zipfile.ZipFile(package, "w") as archive:
         archive.writestr("manifest.json", "{}")
         for item in ("materials", "loads", "boundary_conditions"):
+            if missing_load and item == "loads":
+                continue
             archive.writestr(f"simulation/cae_imports/parsed_{item}.json", "{}")
         archive.writestr("simulation/mesh/mesh_metadata.json", "{}")
         archive.writestr("simulation/solver_settings.json", "{}")
@@ -30,8 +33,13 @@ def test_review_prioritizes_archived_results(tmp_path: Path, archived: bool) -> 
         revalidation_status=None,
     )
     markdown = report["markdown"]
+    if missing_load:
+        assert "Add missing setup artifacts: loads." in markdown
+    else:
+        assert "Add missing setup artifacts" not in markdown
     if not archived:
-        assert "execute simulation" in markdown and "run external solver" in markdown
+        if not missing_load:
+            assert "execute simulation" in markdown and "run external solver" in markdown
         assert "Review archived" not in markdown
         return
     for key in ("preprocessing", "simulation_run", "result"):
@@ -41,5 +49,5 @@ def test_review_prioritizes_archived_results(tmp_path: Path, archived: bool) -> 
     assert "Archived FRD results" in report["summary"]
     assert "Archived FRD results" in markdown and "Run IDs: a" in markdown
     assert "Convergence unknown for 1 recorded run" in markdown
-    assert markdown.count("Review archived") == 1 and "Add missing setup artifacts" in markdown
+    assert markdown.count("Review archived") == 1
     assert "execute simulation" not in markdown and "run external solver" not in markdown
