@@ -430,6 +430,8 @@ class TestWriteComputedMetricsPackage:
 
         assert written["schema_version"] == FRD_COMPUTED_METRICS_SCHEMA
         lc = written["load_cases"][0]
+        assert lc == extract_computed_metrics(frd)["load_cases"][0]
+        assert all("_peak" not in entry for entry in lc["metrics"].values())
         assert abs(lc["metrics"]["max_displacement"]["value"] - 5.0) < 1e-4
         # Return value matches written
         assert result["schema_version"] == FRD_COMPUTED_METRICS_SCHEMA

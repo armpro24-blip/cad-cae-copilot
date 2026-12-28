@@ -58,6 +58,7 @@ __all__ = [
 
 RESULT_SUMMARY_PATH = "results/result_summary.json"
 POSTPROCESSING_SUMMARY_PATH = "results/postprocessing_summary.md"
+_STALE_NOTICE = "Historical results only: stale geometry. Re-mesh, regenerate the deck and solve again."
 RESULTS_DIR = "results/"
 FIELD_SUMMARY_DISPLACEMENT_PATH = "results/fields/displacement.summary.json"
 FIELD_SUMMARY_STRESS_PATH = "results/fields/stress.summary.json"
@@ -171,6 +172,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         # Same reader the result map uses, so the two credibility stamps cannot
         # drift apart again.
         solver_evidence = read_solver_evidence(zf)
+        stale = _results_stale(zf, solver_evidence["geometry_stale"])
         design_targets = _read_design_targets(zf, computed_metrics)
 
     # Artifact presence used by the Phase 35 PR 2 design-target evaluator to
@@ -197,9 +199,16 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         mesh_convergence=solver_evidence["mesh_convergence"],
         large_deformation=solver_evidence["large_deformation"],
     )
-    targets = _compare_design_targets(design_targets, computed_values)
+    if stale and solver_evidence["geometry_stale"] is None and (
+        computed_metrics or solver_evidence["solver_executed"] or detection["has_results"]
+    ):
+        result_contract.update(claim_tier="stale_geometry", reason=_STALE_NOTICE)
+    stale = result_contract["claim_tier"] == "stale_geometry"
+    # Retain historical measurements, but never evaluate current targets with them.
+    current_values = {} if stale else computed_values
+    targets = _compare_design_targets(design_targets, current_values)
     design_target_comparisons = _build_design_target_comparisons(
-        design_targets, computed_values, artifact_presence
+        design_targets, None if stale else computed_values, artifact_presence
     )
 
     # Credit a completed solver run: when solver_run.json evidence shows a
@@ -263,7 +272,13 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         one_line = _build_one_line_summary(mode, detection, summary_solver_meta, computed_values, solver_executed)
         recommended_next_actions = _build_recommended_actions(mode, archived, field_files, computed_values)
     key_findings = _build_key_findings(mode, detection, field_files, mesh_files, summary_solver_meta, load_cases, computed_values, solver_executed)
-    risks = _build_risks(mode, detection, computed_values)
+    risks = _build_risks(mode, detection, current_values)
+    if stale:
+        one_line = _STALE_NOTICE
+        warnings.insert(0, one_line)
+        risks.insert(0, one_line)
+        key_findings.insert(0, one_line)
+        recommended_next_actions = ["Re-mesh, regenerate the deck and solve the current revision."]
     if archived:
         key_findings.append(f"Archived run FRD files: {', '.join(archived)}.")
     if field_summaries:
@@ -481,6 +496,10 @@ def generate_postprocessing_markdown(
         "",
     ]
 
+    stale = summary.get("result_contract", {}).get("claim_tier") == "stale_geometry"
+    if stale:
+        lines.extend([f"**{_STALE_NOTICE}**", ""])
+
     if source.get("solver") and source["solver"] != "external_or_unknown":
         lines.append(f"**Solver:** {source['solver']}")
         if source.get("software"):
@@ -577,7 +596,7 @@ def generate_postprocessing_markdown(
             lines.append(f"- {w}")
         lines.append("")
 
-    if targets.get("target_count"):
+    if not stale and targets.get("target_count"):
         lines.append("## Design Targets")
         lines.append("")
         for target in targets.get("items", []):
@@ -695,6 +714,8 @@ def compare_design_targets_for_package(package_path: str | Path) -> dict[str, An
                 )
             computed_metrics = _read_computed_metrics(zf)
             design_targets = _read_design_targets(zf, computed_metrics)
+            completed = [run for run in _read_solver_runs(zf) if _solver_run_completed(run)]
+            stale = _results_stale(zf, _geometry_staleness(zf, completed))
             load_cases = _read_load_cases(zf)
             artifact_presence = {
                 "results/computed_metrics.json": "results/computed_metrics.json" in namelist,
@@ -705,7 +726,7 @@ def compare_design_targets_for_package(package_path: str | Path) -> dict[str, An
 
     load_cases = _merge_load_cases_with_metrics(load_cases, computed_metrics)
     computed_values = _build_computed_values(computed_metrics, load_cases)
-    return _build_design_target_comparisons(design_targets, computed_values, artifact_presence)
+    return _build_design_target_comparisons(design_targets, None if stale else computed_values, artifact_presence)
 
 
 def write_design_target_comparisons_package(
@@ -1629,6 +1650,16 @@ def _read_mesh_accuracy(zf: zipfile.ZipFile) -> tuple[str | None, bool | None]:
     return None, False
 
 
+def _results_stale(zf: zipfile.ZipFile, geometry_stale: bool | None) -> bool:
+    # Solver refresh precedes clearing revalidation. A known deck revision wins.
+    if geometry_stale is not None:
+        return geometry_stale
+    # CAD restore retains analysis even when legacy decks cannot prove their revision.
+    state = _read_json_from_zip(zf, REVALIDATION_STATUS_PATH)
+    return (isinstance(state, dict) and state.get("requires_revalidation") is True
+            and state.get("triggering_tool") in ("cad.undo", "cad.redo", "cad.restore_snapshot"))
+
+
 def _package_geometry_revision(zf: zipfile.ZipFile) -> int:
     """The geometry revision the package is currently at; 0 when none recorded.
 
@@ -2157,7 +2188,7 @@ def _balance_gate(computed_values: dict) -> str | None:
 
 def _build_design_target_comparisons(
     design_targets: dict[str, Any] | None,
-    computed_values: dict[str, Any],
+    computed_values: dict[str, Any] | None,
     artifact_presence: dict[str, bool],
 ) -> dict[str, Any]:
     """Produce the design_target_comparisons block declared by
@@ -2174,6 +2205,7 @@ def _build_design_target_comparisons(
 
     This function never mutates ``claim_map.json`` or any other artifact.
     """
+    # None means withheld historical evidence, not a missing metric.
     empty_summary = {"total": 0, "pass": 0, "fail": 0, "unknown": 0, "not_evaluated": 0}
     if not design_targets or design_targets.get("malformed"):
         return {"present": False, "summary": empty_summary, "items": []}
@@ -2187,7 +2219,9 @@ def _build_design_target_comparisons(
         if not isinstance(raw, dict):
             continue
         normalized = _normalize_design_target(raw)
-        item = _evaluate_design_target(normalized, computed_values, artifact_presence)
+        item = _evaluate_design_target(normalized, computed_values or {}, artifact_presence)
+        if computed_values is None and normalized["target_type"] in _DESIGN_TARGET_QUANTITATIVE_TYPES:
+            item["notes"] = _STALE_NOTICE
         if raw.get("_unverified_case"):
             item.pop("source_artifacts", None)
             item.update(status="unknown", actual={"value": None}, reason_code="load_case_evidence_required",
@@ -2201,7 +2235,7 @@ def _build_design_target_comparisons(
         "unknown": 0,
         "not_evaluated": 0,
     }
-    gate = _balance_gate(computed_values)
+    gate = _balance_gate(computed_values or {})
     for it in items:
         if gate and it.get("status") == "pass":
             it.update(status=gate, notes="Static force balance precludes acceptance.")

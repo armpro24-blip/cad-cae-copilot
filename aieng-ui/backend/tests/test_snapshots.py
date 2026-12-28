@@ -139,6 +139,69 @@ def recovery_project(tmp_path: Path):
     return settings, pid, package
 
 
+@pytest.mark.parametrize("attributed", [True, False])
+def test_undo_marks_stored_and_live_results_historical(recovery_project, attributed):
+    from app import snapshots
+    from app.cad_generation import _replace_member
+    from aieng.cae_result_summary import (
+        compare_design_targets_for_package, generate_cae_result_summary,
+        generate_postprocessing_markdown, write_design_target_comparisons_package,
+    )
+
+    settings, pid, package = recovery_project
+    metrics = {
+        "metrics_source": {"run_id": "run_002"} if attributed else {},
+        "load_cases": [{"id": "lc1", "metrics": {"max_displacement": {"value": 0.25, "unit": "mm"}}}],
+    }
+    _replace_member(package, "results/computed_metrics.json", json.dumps(metrics).encode())
+    with zipfile.ZipFile(package, "a") as archive:
+        # A fresh solve can refresh summaries before clearing the previous undo marker.
+        archive.writestr("state/revalidation_status.json", json.dumps({
+            "current_geometry_revision": 5, "requires_revalidation": attributed, "triggering_tool": "cad.undo",
+        }))
+        archive.writestr("task/design_targets.yaml", json.dumps({"targets": [{
+            "target_id": "limit", "target_type": "maximum_displacement", "unit": "mm",
+            "comparator": "<=", "threshold": 1,
+        }]}))
+    current = generate_cae_result_summary(package)
+    assert current["result_contract"]["claim_tier"] == "executed_solver_result"
+    assert current["targets"]["items"][0]["met"] is True
+    assert current["design_target_comparisons"]["items"][0]["status"] == "pass"
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("results/result_summary.json", json.dumps(current))
+        archive.writestr("results/postprocessing_summary.md", generate_postprocessing_markdown(current, {}))
+    assert compare_design_targets_for_package(package)["summary"]["pass"] == 1
+    write_design_target_comparisons_package(package)
+    with zipfile.ZipFile(package) as archive:
+        written = json.loads(archive.read("results/result_summary.json"))
+        assert written["design_target_comparisons"]["summary"]["pass"] == 1
+    snapshots.record_undo(settings, pid, snapshots.list_snapshots(settings, pid)["snapshots"][0])
+    result = snapshots.undo(settings, pid, {"expected_revision_id": "5"})
+    assert result["status"] == "ok", result
+    with zipfile.ZipFile(package) as archive:
+        stored = json.loads(archive.read("results/result_summary.json"))
+        markdown = archive.read("results/postprocessing_summary.md").decode()
+        assert json.loads(archive.read("results/computed_metrics.json")) == metrics
+        assert archive.read("simulation/runs/run_002/outputs/result.frd") == b"run_002"
+    live = generate_cae_result_summary(package)
+    comparison = compare_design_targets_for_package(package)
+    assert comparison["summary"]["unknown"] == 1
+    assert "stale" in comparison["items"][0]["notes"].lower()
+    write_design_target_comparisons_package(package)
+    with zipfile.ZipFile(package) as archive:
+        rewritten = json.loads(archive.read("results/result_summary.json"))
+    for summary in (live, stored, rewritten):
+        assert summary["result_contract"]["claim_tier"] == "stale_geometry"
+        assert summary["status"]["solved"] is True
+        assert "historical" in summary["llm_summary"]["one_line"].lower()
+        assert "stale" in summary["status"]["warnings"][0].lower()
+        assert summary["targets"]["items"][0]["met"] == "unknown"
+        assert summary["design_target_comparisons"]["items"][0]["status"] == "unknown"
+    for text in (markdown, generate_postprocessing_markdown(live, {})):
+        assert text.lower().index("historical") < text.index("0.25")
+        assert "met=True" not in text
+
+
 def test_restore_preserves_current_analysis(recovery_project) -> None:
     from app import snapshots
     from app.project_io import validate_cae_topology_references
