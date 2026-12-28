@@ -1,4 +1,5 @@
 """STEP export through the runtime tool and binary project route."""
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 from app import runtime
 from app.app_factory import create_app
 from app.config import Settings
-from app.project_io import compute_topology_hash, get_project, resolve_project_path
+from aieng.package import create_package
+from app.project_io import compute_topology_hash, get_project, resolve_project_path, save_project
+from app.runtime_tool_schemas import TOOL_SCHEMAS
 
 cad = pytest.importorskip("build123d")
 
@@ -24,6 +27,79 @@ def project(tmp_path, monkeypatch):
     pid = runtime.invoke_tool("aieng.create_project", {"name": "block"})["id"]
     yield settings, client, pid
     runtime.set_after_write(None)
+
+
+@pytest.fixture
+def packaged(project, tmp_path):
+    settings, _, pid = project
+    root = settings.projects_root / pid
+    package = create_package("block", root / "block.aieng")
+    loose = root / "loose.step"
+    cad.export_step(cad.Box(1, 2, 3), str(loose))
+    save_project(settings, {**get_project(settings, pid), "aieng_file": package.name, "source_step": loose.name})
+    step = tmp_path / "box.step"
+    cad.export_step(cad.Box(4, 5, 6), str(step))
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/normalized.step", step.read_bytes())
+    return package, {"project_id": pid, "output_path": "out.step"}
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_source_and_current(packaged, edited, tmp_path):
+    package, inp = packaged
+    step = tmp_path / "source.step"
+    cad.export_step(cad.Box(7, 8, 9), str(step))
+    original = step.read_bytes()
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.step", original)
+        if edited:
+            cad.export_step(cad.Box(10, 11, 12), str(step))
+            archive.writestr("geometry/generated.step", step.read_bytes())
+        current = archive.read("geometry/generated.step" if edited else "geometry/normalized.step")
+    before = package.read_bytes()
+    result = runtime.invoke_tool("cad.export_step", inp)
+    target = Path(result["path"])
+    assert target.read_bytes() == current
+    assert runtime.invoke_tool("cad.export_step", dict(inp, step_member="current", overwrite=True)) == result
+    source = dict(inp, step_member="source")
+    assert runtime.invoke_tool("cad.export_step", source)["code"] == "file_exists"
+    assert target.read_bytes() == current
+    exported = runtime.invoke_tool("cad.export_step", dict(source, overwrite=True))
+    assert exported["status"] == "completed", exported
+    assert exported["member"] == "geometry/source.step" and exported.get("geometry_id") is None
+    assert exported["sha256"] == hashlib.sha256(original).hexdigest()
+    assert target.read_bytes() == original and package.read_bytes() == before
+
+
+@pytest.mark.parametrize("case", ["missing", "duplicate", "case_alias", "invalid", "empty"])
+def test_source_refuses_bad_member(packaged, case):
+    package, inp = packaged
+    with zipfile.ZipFile(package, "a") as archive:
+        valid = archive.read("geometry/normalized.step")
+        if case in ("duplicate", "case_alias"):
+            archive.writestr("geometry/source.step", valid)
+            if case == "duplicate":
+                with pytest.warns(UserWarning, match="Duplicate"):
+                    archive.writestr("geometry/source.step", valid)
+            else:
+                archive.writestr("geometry/SOURCE.step", valid)
+        elif case != "missing":
+            archive.writestr("geometry/source.step", b"" if case == "empty" else b"not STEP")
+    target = package.parent / "exports" / inp["output_path"]
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(b"keep")
+    result = runtime.invoke_tool("cad.export_step", dict(inp, step_member="source", overwrite=True))
+    assert result["code"] == "source_unavailable" and target.read_bytes() == b"keep"
+
+
+def test_step_member_schema_and_validation(packaged):
+    package, inp = packaged
+    schema = TOOL_SCHEMAS["cad.export_step"]
+    assert "step_member" not in schema["required"]
+    assert schema["properties"]["step_member"] == dict(type="string", enum=["current", "source"], default="current")
+    for bad in (None, "", False, [], "generated", "geometry/source.step"):
+        assert runtime.invoke_tool("cad.export_step", dict(inp, step_member=bad))["code"] == "invalid_step_member"
+    assert not (package.parent / "exports" / inp["output_path"]).exists()
 
 
 def test_empty_project(project):
@@ -89,6 +165,5 @@ def test_imported_step(project, tmp_path):
     reimported = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(path)})
     assert reimported["status"] == "completed", reimported
     assert runtime.invoke_tool("cad.export_step", {**inp, "overwrite": True})["code"] == "invalid_output_path"
-    from app.project_io import get_project, save_project
     save_project(settings, {**get_project(settings, pid), "source_step": None})
     assert runtime.invoke_tool("cad.export_step", {**inp, "overwrite": True})["code"] == "invalid_output_path"

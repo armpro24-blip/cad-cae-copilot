@@ -158,3 +158,24 @@ def test_endpoint_returns_a_refusal_not_a_synthetic_field(tmp_path: Path) -> Non
 
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "field_not_in_load_case"
+
+
+def test_a_replaced_result_is_not_answered_from_the_previous_one(tmp_path: Path) -> None:
+    pkg = _package(tmp_path, "static")
+    before = _extract_frd_field_data(pkg, "ux", _AIENG_ROOT)
+    with zipfile.ZipFile(pkg) as zf:
+        members = {name: zf.read(name) for name in zf.namelist()}
+    frd = next(name for name in members if name.endswith(".frd"))
+    lines = members[frd].decode().split("\n")
+    row = next(i for i, line in enumerate(lines) if line.startswith(" -4") and "DISP" in line)
+    row = next(i for i in range(row, len(lines)) if lines[i].startswith(" -1"))
+    lines[row] = lines[row][:13] + " 9.00000E+01" + lines[row][25:]
+    members[frd] = "\n".join(lines).encode()
+    with zipfile.ZipFile(pkg, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+
+    after = _extract_frd_field_data(pkg, "ux", _AIENG_ROOT)
+
+    assert before["max_value"] < 90.0
+    assert after["max_value"] == 90.0

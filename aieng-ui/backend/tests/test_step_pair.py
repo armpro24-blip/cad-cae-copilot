@@ -61,6 +61,42 @@ def test_shifted_equal_volume_and_empty(project):
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
+def test_curved_step_pair(project):
+    pytest.importorskip("build123d")
+    from build123d import Sphere
+
+    package, inspect = project
+    _step(package, "source", Sphere(2))
+    _step(package, "generated", Sphere(3))
+    result = inspect(compare_step_pair=True)
+    assert result["added"]["volume_mm3"] == pytest.approx(4 * math.pi * (27 - 8) / 3)
+    assert result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+
+
+@pytest.mark.parametrize("cuts", [(8, 24), (25, 49), None], ids=["unbalanced", "oversized", "invalid"])
+def test_unreliable_cuts_report_only_net_change(project, monkeypatch, cuts):
+    pytest.importorskip("build123d")
+    from build123d import Box
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    _step(package, "source", Box(6, 4, 2))
+    _step(package, "generated", Box(3, 4, 2))
+    volumes = iter(cuts or ())
+
+    def faulty_difference(left, right):
+        if cuts is None:
+            raise ValueError("Invalid closed solid volume")
+        return dict(volume_mm3=next(volumes), bounds_xyz_mm={"min": [0] * 3, "max": [4] * 3})
+
+    monkeypatch.setattr(step_pair, "_difference", faulty_difference)
+    error = inspect(compare_step_pair=True)
+    assert error["status"] == "error" and error["message"].startswith("422:")
+    assert "before=48 mm3, after=24 mm3, net=-24 mm3" in error["message"]
+    assert "added and removed volumes and locations unknown" in error["message"]
+    assert "added" not in error and "removed" not in error
+
+
 @pytest.mark.parametrize("case", ["current", "missing", "invalid", "stale", "gap", "duplicate", "malformed", "oversize"])
 def test_pair_separates_recorded_edit_from_step_delta(project, case):
     pytest.importorskip("build123d")
@@ -207,7 +243,7 @@ def test_compare_assembly(tmp_path, project, role, delivered):
     assert before == (package.read_bytes(), delivery.read_bytes())
 
 
-def test_compare_assembly_limit(tmp_path, project):
+def test_compare_assembly_limit(tmp_path, project, monkeypatch):
     pytest.importorskip("build123d")
     from build123d import Box, Compound, Pos
 
@@ -227,6 +263,16 @@ def test_compare_assembly_limit(tmp_path, project):
         assert results[0]["added"]["volume_mm3"] == pytest.approx(width - 1)
         assert all(r["removed"]["volume_mm3"] == 0 for r in results)
         assert all(r["added"]["volume_mm3"] == 0 for r in results[1:])
+
+    from app.runtime_registry import step_pair
+
+    def failed_cut(left, right):
+        raise RuntimeError("OCC failure")
+
+    monkeypatch.setattr(step_pair, "_difference", failed_cut)
+    message = inspect(compare_step_to=target)["message"]
+    assert message.startswith("422:") and "reference body_001 -> delivered body_016" in message
+    assert "before=1 mm3, after=3 mm3, net=+2 mm3" in message
 
 
 def test_compare_step_to_errors(project):
