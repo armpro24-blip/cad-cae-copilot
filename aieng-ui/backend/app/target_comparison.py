@@ -197,7 +197,7 @@ def _enrich_with_mapping(
 
     mapping_by_id = {str(m.get("target_id")): m for m in mapping if isinstance(m, dict)}
     targets_by_id = {str(t.get("target_id") or t.get("id") or ""): t for t in design_targets}
-    verified = static_target_evidence(package_path, design_targets, metrics_doc)
+    verified, archived = static_target_evidence(package_path, design_targets, metrics_doc)
     out = dict(comparisons)
     items: list[dict[str, Any]] = []
     for raw in comparisons.get("items") or []:
@@ -227,6 +227,9 @@ def _enrich_with_mapping(
                         notes=target.get("notes"), target_label=target.get("description"),
                         metric=target.get("metric"))
             reason_code = "nodal_evidence_required"
+            if target_id in archived:
+                item.update(archived[target_id])
+                reason_code = "archived_nodes_only"
         elif verified is not None and target.get("metric") == "total_mass" and any(
             t.get("metric") in NODAL_METRICS.values() and t.get("source") == target.get("source")
             and str(t.get("source")).endswith("(cae.author_load_case)") for t in design_targets

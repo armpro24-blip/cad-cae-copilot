@@ -1,5 +1,6 @@
-"""Reconcile one authored static case with the embedded simultaneous-load intent."""
+"""Review one authored static case, with or without an embedded recipe."""
 
+import hashlib
 import json
 import math
 import tempfile
@@ -9,26 +10,36 @@ from pathlib import Path
 from .cae_load_cases import NODAL_METRICS, target_source
 from .project_io import _RUN_ID_PATTERN, compute_topology_hash
 
+# One immutable entry; concurrent readers can replace it but never mutate a shared result.
+_last_nodal: tuple[bytes, bytes, bytes] | None = None
 
-def static_target_evidence(package: Path, targets: list[dict], metrics: dict | None) -> dict | None:
-    """Return readings by target ID; None means the embedded case path does not apply."""
+
+def static_target_evidence(package: Path, targets: list[dict], metrics: dict | None) -> tuple[dict | None, dict]:
+    """Keep recipe acceptance evidence separate from archive-only comparisons by ID."""
     nodal = [t for t in targets if t.get("metric") in NODAL_METRICS.values()]
     if not nodal:
-        return None
+        return None, {}
+    embedded = True
     try:
         with zipfile.ZipFile(package) as archive:
-            if "engineering_context/multi_load.json" not in archive.namelist():
-                return None
+            embedded = "engineering_context/multi_load.json" in archive.namelist()
             # Bound work before invoking the core readers, including archived runs
             # inspected for ambiguous deck headings.
             if len(nodal) != 1 or not metrics or sum(m.file_size for m in archive.infolist()) > 256 * 1024**2:
-                return {}
-            return _readings(package, archive, targets, metrics, nodal[0])
+                return ({} if embedded else None), {}
+            digest = None
+            if not embedded:
+                # Hash this open archive before review, not a possibly replaced file at the same path.
+                archive.fp.seek(0)
+                digest = hashlib.file_digest(archive.fp, "sha256").digest()
+            readings = _readings(package, archive, targets, metrics, nodal[0], digest)
+            return (readings, {}) if embedded else (None, readings)
     except Exception:  # Optional OCC/core capabilities or malformed package: no claims.
-        return {}
+        return ({} if embedded else None), {}
 
 
-def _readings(package: Path, archive: zipfile.ZipFile, targets: list[dict], metrics: dict, nodal: dict) -> dict:
+def _readings(package: Path, archive: zipfile.ZipFile, targets: list[dict], metrics: dict,
+              nodal: dict, digest: bytes | None) -> dict:
     from aieng import cae_run_comparison as runs
     from aieng.simulation import deck_generator as dg
     from . import cae_recipe as recipe
@@ -66,18 +77,33 @@ def _readings(package: Path, archive: zipfile.ZipFile, targets: list[dict], metr
             and solver["analysis_type"] == "static" and stored["force_balance"]["status"] == "balanced"):
         return {}
 
-    intent = recipe._parse_handoff(archive)
-    draft = intent.draft
-    step, topology = recipe._portable_geometry(archive)
+    if digest is None:
+        intent = recipe._parse_handoff(archive)
+        step, topology = recipe._portable_geometry(archive)
+    else:
+        intent = None
+        step, topology = archive.read(recipe._STEP), archive.read(recipe._TOPOLOGY)
     files = {path: archive.read(path) for path in (
         dg.MESH_METADATA_PATH, dg.SYNTH_MARKER_PATH, dg.SOURCE_DECK_PATH, "simulation/mesh/mesh.inp",
         dg.CAE_MAPPING_PATH, dg.PARSED_MATERIALS_PATH, dg.PARSED_BCS_PATH, dg.PARSED_LOADS_PATH)}
     files.update({recipe._STEP: step, recipe._TOPOLOGY: topology})
     link = dg._geometry_link(files, archive.read(prefix + "solver_input.inp").decode())
-    if not (link and link == deck["geometry_link"] and link["step_sha256"] == intent.step_sha256
+    if not (link and link == deck["geometry_link"]
             and dg.SETUP_PATH not in archive.namelist() and dg._setup_sha256(archive) == deck["setup_sha256"]
-            and mesh["target_size_mm"] == deck["element_size_mm"] == draft.mesh_size_mm
-            and record(dg.SOLVER_SETTINGS_PATH)["mesh_size_mm"] == draft.mesh_size_mm
+            and mesh["target_size_mm"] == deck["element_size_mm"]):
+        return {}
+    settings = record(dg.SOLVER_SETTINGS_PATH)
+    if intent is None:
+        if not (solver["run_id"] == deck["run_id"] == run and frd in solver["output_files"]
+                and solver["input_files"] == [deck["solver_input"]] == [registered["solver_input"]]
+                and settings["analysis_type"] == "static" and settings["solver"] == "CalculiX"):
+            return {}
+        return _archived_nodal(package, digest, targets, nodal, metrics, stored, deck, settings,
+                               record("task/cae_load_cases.json"), record(recipe._TOPOLOGY))
+
+    draft = intent.draft
+    if not (link["step_sha256"] == intent.step_sha256
+            and deck["element_size_mm"] == settings["mesh_size_mm"] == draft.mesh_size_mm
             and all(NODAL_METRICS[load.component] == nodal["metric"] for load in draft.loads)):
         return {}
 
@@ -144,6 +170,98 @@ def _readings(package: Path, archive: zipfile.ZipFile, targets: list[dict], metr
                 + ". Neither is authoritative by default. Confirm the intended load before acceptance.")
         return {key: dict(status="unknown", reason_code="load_intent_conflict", notes=note,
                           actual={"value": None}, load_case_id=name, evidence=common) for key in result}
+    return result
+
+
+def _archived_nodal(package, digest, targets, target, metrics, stored, deck, settings, document, topology):
+    global _last_nodal
+    from aieng.cae_case_evidence import _AXES, _matches_setup
+    from aieng.simulation.load_envelope import review_load_envelope
+    from . import cae_setup_intent as setup, materials_bridge
+
+    case, = document["load_cases"]
+    name = case["name"]
+    criterion = case["acceptance"]["loaded_face_nodal_displacement"]
+    component, limit = criterion["component"], criterion["max_abs_mm"]
+    metric = NODAL_METRICS[component]
+    key = f"{name}__{metric}"
+    sizes = [deck["element_size_mm"], settings["mesh_size_mm"], case.get("mesh_size_mm", settings["mesh_size_mm"])]
+    if not (document["format_version"] == "0.1" and case["analysis_type"] == "static"
+            and name == stored["load_cases"][0]["id"] == target.get("load_case_id", name)
+            and target["id"] == target.get("target_id", key) == key
+            and sum(key in (t.get("id"), t.get("target_id")) for t in targets) == 1
+            and target["metric"] == target.get("target_type", metric) == metric
+            and target["operator"] == target.get("comparator", "<=") == "<=" and target["unit"] == "mm"
+            and target["value"] == target.get("threshold", limit) == limit
+            and all(type(x) in (float, int) and 0 < x < math.inf for x in [*sizes, limit, target["value"]])):
+        return {}
+
+    def pointer(selector, role):
+        hit = setup.resolve_face_intent(topology, selector)
+        face, = hit["face_ids"]
+        pointer = "@face:" + face
+        if hit["status"] != "ok" or case["resolved_when_authored"][role]["face_pointers"] != [pointer]:
+            raise ValueError("Unverified authored face")
+        return pointer
+
+    support, = setup.parse_supports(case["fix"])
+    if support["type"] != "fixed":
+        return {}
+    fix = pointer(support["at"], "fix")
+    loads = []
+    specs = setup.load_specs(case["load"])
+    for i, spec in enumerate(specs):
+        load = setup.parse_load(spec)
+        if load["kind"] != "force" or spec.keys() - {"type", "at", "direction", "force_n"}:
+            return {}
+        direction, = [axis for axis, vector in _AXES.items() if vector == load["direction"]]
+        at = pointer(load["at"], "load" if len(specs) == 1 else f"load[{i}]")
+        loads.append(dict(at=at, direction=direction, force_n=load["size"]))
+    material = case["material"]
+    if isinstance(material, str):
+        material = materials_bridge.get_material_details(material)["properties"]
+    inputs = hashlib.sha256(json.dumps([targets, metrics, material], sort_keys=True).encode()).digest()
+    cached = _last_nodal
+    if cached and cached[:2] == (digest, inputs):
+        return json.loads(cached[2])
+
+    run = stored["metrics_source"]["run_id"]
+    row, = review_load_envelope(package, component=component, limit_mm=limit, run_ids=[run])["runs"]
+    if not row["faces"] or any(row["equilibrium"][k] != v for k, v in stored["force_balance"].items()):
+        return {}
+    if not _matches_setup(
+        dict(material=material, fix=fix, load=loads), deck, topology["entities"],
+        dict(static_model=row["static_model"], force_balance=row["equilibrium"]),
+    ):
+        return {}
+
+    # Envelope status includes a continuous-face bound. This criterion samples nodes only.
+    faces = []
+    for face in row["faces"]:
+        peak = face["sampled_max"]
+        faces.append(dict(face_id=face["face_ids"][0], node=face["node"], max_abs_mm=peak,
+                          within_limit=peak <= limit))
+    worst = max(faces, key=lambda f: f["max_abs_mm"])
+    within = worst["within_limit"]
+    actual, setting, authored = sizes
+    note = (f"{run}: {worst['face_id']} node {worst['node']} governs; max |global {component}| "
+            f"{worst['max_abs_mm']} mm {'<=' if within else '>'} {limit} mm. "
+            "Archived loaded-face nodes only; not a whole-face bound or authored acceptance.")
+    if actual != setting or actual != authored:
+        note += f" Mesh mismatch: run {actual} mm, setting {setting} mm."
+        if "mesh_size_mm" in case:
+            note += f" Authored mesh: {authored} mm."
+    result = {key: dict(notes=note, archived_nodal_comparison=dict(
+        run_id=run, load_case_id=name, component=component, limit_mm=limit, faces=faces,
+        within_limit=within, mesh_size_mm=actual, setting_mesh_size_mm=setting,
+        source_artifact=stored["metrics_source"]["source_files"][0]))}
+    # The envelope reader reopens the package. Discard results if it changed during review.
+    with package.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").digest() != digest:
+            return {}
+    payload = json.dumps(result).encode()
+    if len(payload) <= 64 * 1024:
+        _last_nodal = digest, inputs, payload
     return result
 
 
