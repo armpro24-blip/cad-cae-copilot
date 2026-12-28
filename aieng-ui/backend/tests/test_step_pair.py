@@ -125,6 +125,70 @@ def test_unreliable_cuts_report_only_net_change(project, monkeypatch, cuts):
     assert "before=48 mm3, after=24 mm3, net=-24 mm3" in error["message"]
     assert "added and removed volumes and locations unknown" in error["message"]
     assert "added" not in error and "removed" not in error
+    assert "Local OCC" not in error["message"]
+
+
+@pytest.mark.parametrize("case", ["mixed", "invalid_check", "failed_direction", "bounded"])
+def test_invalid_cut_local_evidence(project, monkeypatch, case):
+    pytest.importorskip("build123d")
+    from build123d import Box, Pos
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    _step(package, "source", Box(6, 4, 2))  # x = [-3, 3]
+    _step(package, "generated", Pos(2, 0, 0) * Box(6, 4, 2))
+    builder = BRep_Builder()
+    invalid, shell, mixed = TopoDS_Solid(), TopoDS_Shell(), TopoDS_Compound()
+    builder.MakeSolid(invalid)
+    builder.MakeShell(shell)
+    builder.Add(invalid, shell)
+    builder.MakeCompound(mixed)
+    builder.Add(mixed, invalid)
+    # Partial inclusion, shared material, then one candidate exclusive to each side.
+    for x in ([4] * 12 if case == "bounded" else [4.5, 0, 4, -3]):
+        builder.Add(mixed, BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 1, 1, 1).Solid())
+
+    class BadCut:
+        def IsDone(self):
+            return True
+
+        def Shape(self):
+            return mixed
+
+    cut, boolean = step_pair.BRepAlgoAPI_Cut, step_pair._boolean
+    monkeypatch.setattr(step_pair, "BRepAlgoAPI_Cut", lambda *args: BadCut() if args else cut())
+    directions = 0
+
+    def inject(op, left, right):
+        nonlocal directions
+        if isinstance(op, cut) and step_pair._volume(left) > 40:
+            directions += 1
+            if case == "failed_direction" and directions == 1:
+                raise RuntimeError("no candidates")
+            return mixed
+        if case == "invalid_check" and isinstance(op, cut):
+            return invalid
+        return boolean(op, left, right)
+
+    monkeypatch.setattr(step_pair, "_boolean", inject)
+    error = inspect(compare_step_pair=True)
+    message = error["message"]
+    assert directions == 2
+    assert error["status"] == "error" and message.startswith("422:")
+    assert "net=+0 mm3; added and removed volumes and locations unknown." in message
+    if case == "invalid_check":
+        assert "Local OCC" not in message
+        return
+    assert "incomplete, may overlap; do not sum; no approval" in message
+    assert message.count("XYZ mm") == {"mixed": 2, "failed_direction": 1, "bounded": 3}[case]
+    if case != "failed_direction":
+        assert "added 1 mm3 XYZ mm [4,0,0] to [5,1,1]" in message
+    if case != "bounded":
+        assert "removed 1 mm3 XYZ mm [-3,0,0] to [-2,1,1]" in message
 
 
 @pytest.mark.parametrize("case", ["current", "missing", "invalid", "stale", "gap", "duplicate", "malformed", "oversize"])

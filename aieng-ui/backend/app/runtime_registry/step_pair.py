@@ -8,7 +8,8 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from OCP.Bnd import Bnd_Box
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRep import BRep_Tool
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
@@ -16,9 +17,9 @@ from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Precision import Precision
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID
-from OCP.TopExp import TopExp
-from OCP.TopTools import TopTools_IndexedMapOfShape
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopExp import TopExp, TopExp_Explorer
+from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
 _VOLUME_EPS = 1e-8
@@ -126,21 +127,100 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
     }, faces
 
 
-def _difference(left: TopoDS_Shape, right: TopoDS_Shape) -> dict:
-    cut = BRepAlgoAPI_Cut(left, right)
-    if not cut.IsDone() or cut.Shape().IsNull() or not BRepCheck_Analyzer(cut.Shape()).IsValid():
-        raise ValueError("OCC Boolean difference failed or produced invalid geometry")
-    solids = list(_solids(cut.Shape()))
-    if not solids:
-        return {"volume_mm3": 0.0, "bounds_xyz_mm": None}
+def _bounds(solids: list[TopoDS_Shape]) -> tuple:
     box = Bnd_Box()
     for solid in solids:
         BRepBndLib.AddOptimal_s(solid, box, False, False)
     bounds = box.Get()
     if box.IsOpen() or not all(map(math.isfinite, bounds)):
         raise ValueError("Invalid solid bounds")
+    return bounds
+
+
+class _InvalidCut(ValueError):
+    pass
+
+
+def _difference(left: TopoDS_Shape, right: TopoDS_Shape) -> dict:
+    cut = BRepAlgoAPI_Cut(left, right)
+    if not cut.IsDone() or cut.Shape().IsNull():
+        raise ValueError("OCC Boolean difference failed or produced invalid geometry")
+    if not BRepCheck_Analyzer(cut.Shape()).IsValid():
+        raise _InvalidCut("OCC Boolean difference failed or produced invalid geometry")
+    solids = list(_solids(cut.Shape()))
+    if not solids:
+        return {"volume_mm3": 0.0, "bounds_xyz_mm": None}
+    bounds = _bounds(solids)
     return {"volume_mm3": math.fsum(map(_volume, solids)),
             "bounds_xyz_mm": {"min": list(bounds[:3]), "max": list(bounds[3:])}}
+
+
+def _boolean(op, left: TopoDS_Shape, right: TopoDS_Shape) -> TopoDS_Shape:
+    args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(left)
+    tools.Append(right)
+    op.SetNonDestructive(True)
+    op.SetArguments(args)
+    op.SetTools(tools)
+    op.Build()
+    if not op.IsDone() or op.Shape().IsNull():
+        raise ValueError("Incomplete Boolean")
+    return op.Shape()
+
+
+def _checked_solids(op, left: TopoDS_Shape, right: TopoDS_Shape) -> list[TopoDS_Shape]:
+    result = _boolean(op, left, right)
+    if not BRepCheck_Analyzer(result).IsValid():
+        raise ValueError("Invalid probe result")
+    return list(_solids(result))
+
+
+def _probe(solid: TopoDS_Shape, material: TopoDS_Shape, opposite: TopoDS_Shape) -> str | None:
+    if not BRepCheck_Analyzer(solid).IsValid():
+        return None
+    shells = TopExp_Explorer(solid, TopAbs_SHELL)
+    while shells.More():
+        if not BRep_Tool.IsClosed_s(shells.Current()):
+            return None
+        shells.Next()
+    volume = _volume(solid)
+    inside = _checked_solids(BRepAlgoAPI_Common(), solid, material)
+    if (abs(math.fsum(map(_volume, inside)) - volume) > _CUT_REL_TOL * volume
+            or _checked_solids(BRepAlgoAPI_Common(), solid, opposite)
+            or _checked_solids(BRepAlgoAPI_Cut(), solid, material)):
+        return None
+    bounds = [f"{v:.9g}" for v in _bounds([solid])]
+    return f"{volume:.9g} mm3 XYZ mm [{','.join(bounds[:3])}] to [{','.join(bounds[3:])}]"
+
+
+def _local_evidence(archive: ZipFile) -> str:
+    # The original cuts may have changed operand tolerances. Start from fresh imports.
+    source, _ = _read_single(archive, "geometry/source.step")
+    generated, _ = _read_single(archive, "geometry/generated.step")
+    regions = []
+    for direction, material, opposite in (("added", generated, source), ("removed", source, generated)):
+        try:
+            cut = _boolean(BRepAlgoAPI_Cut(), material, opposite)
+            candidates = TopExp_Explorer(cut, TopAbs_SOLID)
+            reported = 0
+            for _ in range(8):
+                if not candidates.More() or reported == 3:
+                    break
+                solid = candidates.Current()
+                candidates.Next()
+                try:
+                    region = _probe(solid, material, opposite)
+                except Exception:
+                    continue  # An uncertain region says nothing about its siblings.
+                if region:
+                    regions.append(f"{direction} {region}")
+                    reported += 1
+        except Exception:
+            continue  # Still try the other direction.
+    if not regions:
+        return ""
+    return (" Local OCC checks only (incomplete, may overlap; do not sum; no approval): "
+            + "; ".join(regions))
 
 
 def _recorded_last_edit(snapshot: Path, archive: ZipFile) -> dict | None:
@@ -187,9 +267,10 @@ def compare_step_pair(snapshot: Path) -> dict:
         source, source_info = _read_single(archive, "geometry/source.step")
         generated, generated_info = _read_single(archive, "geometry/generated.step")
         edit = _recorded_last_edit(snapshot, archive)
+        cuts = _cuts(source, generated, source_info["volume_mm3"], generated_info["volume_mm3"],
+                     archive=archive)
     result = {"source": source_info, "generated": generated_info,
-              **_cuts(source, generated, source_info["volume_mm3"], generated_info["volume_mm3"]),
-              **_scope("source", "generated")}
+              **cuts, **_scope("source", "generated")}
     if result["added"]["volume_mm3"] and result["removed"]["volume_mm3"]:
         try:
             site = _bore_difference(source, generated)
@@ -253,7 +334,7 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
 
 
 def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after_volume: float,
-          pair: dict | None = None) -> dict:
+          pair: dict | None = None, *, archive: ZipFile | None = None) -> dict:
     net = after_volume - before_volume
     try:
         added = _difference(after, before)
@@ -266,10 +347,16 @@ def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "OCC Boolean difference failed"
         context = f"reference {pair['reference']} -> delivered {pair['delivered']}: " if pair else ""
+        evidence = ""
+        if archive is not None and isinstance(exc, _InvalidCut):
+            try:
+                evidence = _local_evidence(archive)
+            except Exception:
+                pass  # Preserve the original failure if re-import fails.
         raise ValueError(
             f"{context}{reason}. Net change only: before={before_volume:.12g} mm3, "
             f"after={after_volume:.12g} mm3, net={net:+.12g} mm3; "
-            "added and removed volumes and locations unknown."
+            f"added and removed volumes and locations unknown.{evidence}"
         ) from exc
     return {"added": added, "removed": removed}
 
