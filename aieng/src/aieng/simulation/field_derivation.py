@@ -172,6 +172,45 @@ def derive_displacement_value(
     return None
 
 
+def derive_node_values(
+    field_name: str, columns: Any, *, yield_strength: float | None = None
+) -> tuple[Any, Any]:
+    """One field for many nodes: ``(values, defined)`` arrays.
+
+    ``columns`` holds one row per node, in :data:`STRESS_COMPONENT_ORDER` or
+    ``D1, D2, D3``. Gives what :func:`derive_stress_value` and
+    :func:`derive_displacement_value` give node by node; ``defined`` is false
+    where those return ``None`` for a complete row.
+    """
+    import numpy as np
+
+    name = canonical_field_name(field_name)
+    defined = np.ones(len(columns), dtype=bool)
+    if name in _DISP_AXIS_INDEX:
+        return columns[:, _DISP_AXIS_INDEX[name]], defined
+    if name == "disp_magnitude":
+        return np.sqrt((columns ** 2).sum(axis=1)), defined
+    if name in _STRESS_COMPONENT_INDEX:
+        return columns[:, _STRESS_COMPONENT_INDEX[name]], defined
+    sxx, syy, szz, sxy, syz, szx = columns.T
+    if name in ("s1", "s2", "s3", "tresca", "max_shear"):
+        rows = columns[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3)
+        s3, s2, s1 = np.linalg.eigvalsh(rows).T
+        return {"s1": s1, "s2": s2, "s3": s3, "tresca": s1 - s3, "max_shear": (s1 - s3) / 2.0}[name], defined
+    mises = np.sqrt(0.5 * (
+        (sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2
+        + 6.0 * (sxy ** 2 + syz ** 2 + szx ** 2)
+    ))
+    if name == "von_mises":
+        return mises, defined
+    if name == "safety_factor":
+        if yield_strength is None or yield_strength <= 0:
+            return mises, ~defined
+        defined = ~(mises <= 1e-9)
+        return yield_strength / np.where(defined, mises, 1.0), defined
+    raise ValueError(f"Unknown result field {field_name!r}")
+
+
 def available_fields(
     *, has_stress: bool, has_displacement: bool, has_yield: bool
 ) -> list[dict[str, Any]]:

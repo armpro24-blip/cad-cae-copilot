@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -857,9 +858,14 @@ def package_summary(settings: Settings, project_id: str) -> dict[str, Any]:
             _real_field_cache["disp_magnitude"] = displacement
         elif package_path and package_path.exists() and _resolve_frd_in_package(package_path):
             _has_frd = True
+            try:
+                with zipfile.ZipFile(package_path) as zf:
+                    _frd_raw = zf.read(str(_resolve_frd_in_package(package_path)))
+            except (KeyError, zipfile.BadZipFile):
+                _frd_raw = b""
             for candidate in _SELECTABLE_FIELD_NAMES:
                 try:
-                    real_field = _extract_frd_field_data(package_path, candidate, settings.aieng_root)
+                    real_field = _frd_field_arrays(package_path, candidate, settings.aieng_root, None, _frd_raw)
                 except Exception:
                     real_field = None
                 if real_field is not None:
@@ -1176,44 +1182,107 @@ def _extract_frd_field_data(
     return _extract_frd_bytes(package_path, field_name, aieng_root, load_case_id, frd_bytes)
 
 
-def _extract_frd_bytes(
-    package_path: Path, field_name: str, aieng_root: Path, load_case_id: str | None, frd_bytes: bytes
-) -> dict[str, Any] | None:
+#: The last parsed result: ``(sha256 of the FRD, steps)``. Keyed by content, so
+#: a new or edited result is never answered from an old one.
+_last_frd: tuple[bytes, list[dict[str, Any]]] | None = None
+
+
+def _frd_steps(frd_bytes: bytes) -> list[dict[str, Any]]:
+    """The FRD's steps, each ``{block name: node arrays}``, parsed once per content.
+
+    A block has ``ids`` (ascending, only nodes with coordinates), ``coords``,
+    ``columns`` (six stresses or three displacements) and ``present``, which is
+    false where the file has no number.
+    """
+    global _last_frd
+    import numpy as np
+
+    from aieng.simulation.field_derivation import stress_tensor_from_frd
+    from aieng.simulation.field_region_extractor import _extract_node_coords_from_frd
+    from aieng.simulation.frd_result_extractor import _parse_frd_text, _read_frd_text, _step_groups
+
+    digest = hashlib.sha256(frd_bytes).digest()
+    cached = _last_frd
+    if cached is not None and cached[0] == digest:
+        return cached[1]
+
     with tempfile.NamedTemporaryFile(mode="wb", suffix=".frd", delete=False) as fh:
         fh.write(frd_bytes)
         temp_frd = Path(fh.name)
+    try:
+        groups = _step_groups(_parse_frd_text(_read_frd_text(temp_frd)))
+        coords = _extract_node_coords_from_frd(temp_frd)
+    finally:
+        try:
+            temp_frd.unlink(missing_ok=True)
+        except OSError:
+            pass
 
+    def _block(name: str, field: dict[str, Any]) -> dict[str, Any]:
+        rows: dict[int, Any] = {}
+        components = field.get("components") or []
+        # By component NAME: ccx writes SXY,SYZ,SZX, and reading the last two
+        # positionally as Sxz,Syz corrupts the principals.
+        axes = [components.index(c) if c in components else None for c in ("D1", "D2", "D3")]
+        for nid, vals in field["node_data"].items():
+            if nid not in coords:
+                continue
+            row = (
+                [vals[i] if i is not None and i < len(vals) else None for i in axes]
+                if name == "DISP" else stress_tensor_from_frd(components, vals)
+            )
+            if row is not None:
+                rows[nid] = row
+        ids = sorted(rows)
+        columns = np.array([rows[i] for i in ids], dtype=object).reshape(len(ids), -1)
+        present = columns != None  # noqa: E711 - elementwise
+        return {
+            "ids": ids,
+            "coords": np.array([coords[i] for i in ids], dtype=float),
+            "columns": np.where(present, columns, np.nan).astype(float),
+            "present": present,
+        }
+
+    steps = [
+        {name: _block(name, field) for name, field in group["fields"].items() if name in ("S", "STRESS", "DISP")}
+        for group in groups
+    ] if coords else []
+    _last_frd = (digest, steps)
+    return steps
+
+
+def _extract_frd_bytes(
+    package_path: Path, field_name: str, aieng_root: Path, load_case_id: str | None, frd_bytes: bytes
+) -> dict[str, Any] | None:
+    field = _frd_field_arrays(package_path, field_name, aieng_root, load_case_id, frd_bytes)
+    if field is None:
+        return None
+    return {key: value.tolist() if hasattr(value, "tolist") else value for key, value in field.items()}
+
+
+def _frd_field_arrays(
+    package_path: Path, field_name: str, aieng_root: Path, load_case_id: str | None, frd_bytes: bytes
+) -> dict[str, Any] | None:
+    """:func:`_extract_frd_bytes` before its node arrays become lists."""
+    injected = False
     try:
         aieng_src = aieng_root / "src"
-        injected = False
         if str(aieng_src) not in sys.path:
             sys.path.insert(0, str(aieng_src))
             injected = True
 
-        from aieng.simulation.frd_result_extractor import (
-            _parse_frd_text,
-            _read_frd_text,
-            _step_groups,
-        )
-        from aieng.simulation.field_region_extractor import _extract_node_coords_from_frd
         from aieng.simulation.field_derivation import (
             FIELD_CATALOG,
             canonical_field_name,
-            derive_displacement_value,
-            derive_stress_value,
-            stress_tensor_from_frd,
+            derive_node_values,
         )
 
         # Steps as the FRD declares them (100C headers): a step is not the n-th
         # block of one field. Counting stress blocks served step 2's stress for
         # a request for step 1 whenever step 1 wrote displacements only.
-        steps = _step_groups(_parse_frd_text(_read_frd_text(temp_frd)))
-        coords = _extract_node_coords_from_frd(temp_frd)
-        if not coords:
-            return None
+        steps = _frd_steps(frd_bytes)
 
         warnings: list[str] = []
-        values: dict[int, float] = {}
 
         name = canonical_field_name(field_name)
         meta = FIELD_CATALOG.get(name)
@@ -1223,11 +1292,10 @@ def _extract_frd_bytes(
         unit = meta["unit"]
 
         def _field_of(step: dict[str, Any]) -> dict[str, Any] | None:
-            fields = step["fields"]
             if meta["source"] == "stress":
                 # CalculiX names the stress field "STRESS"; some exports use "S".
-                return fields.get("S") or fields.get("STRESS")
-            return fields.get("DISP")
+                return step.get("S") or step.get("STRESS")
+            return step.get("DISP")
 
         n_steps = max(len(steps), 1)
         step_index = _frd_step_index_from_load_case_id(load_case_id, n_steps)
@@ -1263,86 +1331,46 @@ def _extract_frd_bytes(
                 warnings.append(f"{block_name} field not found in FRD.")
                 return None
 
-        if meta["source"] == "stress":
-            s_field = selected
-            yield_strength: float | None = None
-            if name == "safety_factor":
-                yield_strength = _resolve_material_yield(package_path)
-                if yield_strength is None:
-                    warnings.append(
-                        "Material yield strength unknown — safety-factor field unavailable."
-                    )
-                    return None
-            components = s_field.get("components")
-            for nid, vals in s_field["node_data"].items():
-                if nid not in coords:
-                    continue
-                # By component NAME: ccx writes SXY,SYZ,SZX, and reading the
-                # last two positionally as Sxz,Syz corrupts the principals.
-                tensor = stress_tensor_from_frd(components, vals)
-                if tensor is None:
-                    continue
-                v = derive_stress_value(name, tensor, yield_strength=yield_strength)
-                if v is not None:
-                    values[nid] = v
-        else:  # displacement
-            disp = selected
-            components = disp["components"]
-            idx = {c: next((i for i, cc in enumerate(components) if cc == c), None) for c in ("D1", "D2", "D3")}
-
-            def _comp(vals: list[Any], key: str) -> float | None:
-                i = idx[key]
-                if i is not None and i < len(vals) and vals[i] is not None:
-                    return float(vals[i])
+        yield_strength: float | None = None
+        if name == "safety_factor":
+            yield_strength = _resolve_material_yield(package_path)
+            if yield_strength is None:
+                warnings.append(
+                    "Material yield strength unknown — safety-factor field unavailable."
+                )
                 return None
 
-            vectors: dict[int, tuple[float, float, float]] = {}
-            for nid, vals in disp["node_data"].items():
-                if nid not in coords:
-                    continue
-                d1 = _comp(vals, "D1")
-                d2 = _comp(vals, "D2")
-                d3 = _comp(vals, "D3")
-                v = derive_displacement_value(name, d1, d2, d3)
-                if v is not None:
-                    values[nid] = v
-                if d1 is not None and d2 is not None and d3 is not None:
-                    vectors[nid] = (d1, d2, d3)
-
-        if not values:
+        # One displacement axis needs only its own number; the rest need the row.
+        axis = {"ux": 0, "uy": 1, "uz": 2}.get(name)
+        present = selected["present"]
+        keep = present.all(axis=1) if axis is None else present[:, axis]
+        columns = selected["columns"][keep]
+        node_values, defined = derive_node_values(name, columns, yield_strength=yield_strength)
+        value_list = node_values[defined].tolist()
+        if not value_list:
             warnings.append(f"No valid '{field_name}' values could be extracted from FRD.")
             return None
 
-        # Sort by node_id for stable ordering
-        sorted_ids = sorted(values.keys())
-        value_list = [values[nid] for nid in sorted_ids]
-        coord_list = [list(coords[nid]) for nid in sorted_ids]
         min_val = min(value_list)
         max_val = max(value_list)
 
         result: dict[str, Any] = {
-            "values": value_list,
-            "node_coords": coord_list,
+            "values": node_values[defined],
+            "node_coords": selected["coords"][keep][defined],
             "min_value": min_val,
             "max_value": max_val,
             "unit": unit,
             "warnings": warnings,
         }
         if meta["source"] == "displacement":
-            vector_list = [
-                list(vectors.get(nid, (0.0, 0.0, 0.0))) for nid in sorted_ids
-            ]
-            result["vectors"] = vector_list
+            columns[~present[keep].all(axis=1)] = 0.0
+            result["vectors"] = columns[defined]
         return result
     except FrdFieldNotInStep:
         raise
     except Exception:
         return None
     finally:
-        try:
-            temp_frd.unlink(missing_ok=True)
-        except OSError:
-            pass
         if injected:
             try:
                 sys.path.remove(str(aieng_src))

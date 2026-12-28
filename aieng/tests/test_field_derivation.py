@@ -6,9 +6,11 @@ import math
 import pytest
 
 from aieng.simulation.field_derivation import (
+    FIELD_CATALOG,
     available_fields,
     canonical_field_name,
     derive_displacement_value,
+    derive_node_values,
     derive_stress_value,
     max_shear,
     principal_stresses,
@@ -189,3 +191,22 @@ def test_safety_factor_edges() -> None:
     assert derive_stress_value("safety_factor", hydro, yield_strength=250.0) is None
     assert derive_stress_value("safety_factor", UNIAXIAL, yield_strength=-1.0) is None
     assert derive_stress_value("safety_factor", UNIAXIAL, yield_strength=275.0) == pytest.approx(2.75)
+
+
+def test_many_nodes_at_once_give_the_values_of_one_node_at_a_time() -> None:
+    np = pytest.importorskip("numpy")
+    rows = np.random.default_rng(0).normal(scale=100.0, size=(50, 6))
+    rows[7] = 0.0  # unstressed: has no finite safety factor
+    for name, meta in FIELD_CATALOG.items():
+        stress = meta["source"] == "stress"
+        columns = rows if stress else rows[:, :3]
+        values, defined = derive_node_values(name, columns, yield_strength=276.0)
+        for row, value, known in zip(columns.tolist(), values, defined):
+            expected = (
+                derive_stress_value(name, tuple(row), yield_strength=276.0)
+                if stress else derive_displacement_value(name, *row)
+            )
+            assert known == (expected is not None), name
+            if known:
+                assert value == pytest.approx(expected, rel=1e-12, abs=1e-12), name
+    assert not derive_node_values("safety_factor", rows, yield_strength=None)[1].any()
