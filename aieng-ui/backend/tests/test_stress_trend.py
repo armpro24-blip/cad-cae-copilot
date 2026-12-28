@@ -19,7 +19,7 @@ def study(tmp_path, monkeypatch):
     monkeypatch.setattr(project_io, "get_project", lambda *_: {})
     monkeypatch.setattr(project_io, "resolve_project_path", lambda *_: pkg)
 
-    def run(values=(11, 10.25, 10.0625), causes=(), edit=None, metrics=None):
+    def run(values=(11, 10.25, 10.0625), causes=(), edit=None, metrics=None, expected_disp=True):
         sizes = [2 ** i for i in reversed(range(len(values)))]
         calls = []
 
@@ -42,7 +42,7 @@ def study(tmp_path, monkeypatch):
         monkeypatch.setattr(simulation_runner, "solve_package_static", solve)
         report = run_mesh_convergence(None, "p", mesh_sizes=sizes, metrics=metrics)
         assert calls == sizes
-        assert report["convergence"][DISP]["converged"] is True
+        assert report["convergence"][DISP]["converged"] is expected_disp
         return report
 
     return run
@@ -184,7 +184,8 @@ def test_realized_spacing_required(study):
 
 
 def test_failed_fine_solve_cannot_be_skipped(study):
-    report = study((11, 10.25, 10.0625, 10), edit=lambda h, r: r.update(solver_executed=h != 1))
+    report = study((11, 10.25, 10.0625, 10), edit=lambda h, r: r.update(solver_executed=h != 1),
+                   expected_disp=None)
     assert report["stress_diagnosis"]["classification"] == "inconclusive"
     assert report["overall_verdict"] == "indeterminate"
 
