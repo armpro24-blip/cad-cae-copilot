@@ -151,6 +151,46 @@ def test_observation_when_no_cad_artifact_is_missing(tmp_path: Path) -> None:
 # ── 4: metadata-only must not claim physical correctness ─────────────────────
 
 
+@pytest.mark.parametrize(("members", "mesh", "run"), [
+    ({"simulation/mesh.inp": b"*NODE"}, True, False),
+    ({
+        "simulation/mesh/mesh.inp": b"*NODE",
+        "simulation/cae_imports/source_solver_deck.inp": b"*HEADING",
+        "simulation/cae_imports/.source_deck_synth.json": b"{}",
+        "simulation/solver_settings.json": b"{}",
+    }, True, False),
+    ({"simulation/cae_imports/source_solver_deck.inp": b"*HEADING"}, False, False),
+    ({"simulation/runs/test-A_1/solver_input.inp": b"*HEADING"}, False, True),
+    ({
+        "simulation/mesh/": b"",
+        "simulation/mesh/mesh_metadata.json": b"{}",
+        "simulation/mesh_backup.inp": b"*NODE",
+        "simulation/solver_settings.json": b"{}",
+        "simulation/runs/run_001/other.inp": b"*HEADING",
+        "simulation/runs/../solver_input.inp": b"*HEADING",
+        "simulation/runs//solver_input.inp": b"*HEADING",
+        "simulation/runs/run_001/sub/solver_input.inp": b"*HEADING",
+        "other/solver_input.inp": b"*HEADING",
+    }, False, False),
+    ({
+        "simulation/mesh/mesh.inp": b"",
+        "simulation/runs/run_001/solver_input.inp": b"",
+    }, False, False),
+])
+def test_cae_artifact_presence(tmp_path: Path, members: dict[str, bytes], mesh: bool, run: bool) -> None:
+    settings = _make_settings(tmp_path)
+    project_id, pkg = _make_project(settings, "cad-presence", "p.aieng")
+    _make_minimal_package(pkg, extra_members={"geometry/source.step": b"ISO-10303-21;", **members})
+
+    obs = observe_cad_state(settings, project_id)
+    hints = obs["cae_readiness_hints"]
+    assert hints["mesh_evidence"] is mesh
+    assert hints["solver_input_evidence"] is run
+    assert hints["computed_metrics_evidence"] is False
+    assert ("simulation/mesh" in hints["present_paths"]) is mesh
+    assert obs["claim_advancement"] == "none"
+
+
 def test_exported_geometry_via_step_binary_lifts_evidence(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     project_id, pkg = _make_project(settings, "cad-obs-step", "p.aieng")

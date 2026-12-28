@@ -684,16 +684,24 @@ def observe_cad_state(
                 for key, value in ls_topology.items():
                     topology_references.setdefault(str(key), value)
 
-        # CAE readiness hints — these are surface-level signals only.
-        mesh_evidence = any(name.startswith("simulation/mesh") for name in names)
+        # Presence only: a mesh or imported/synthesized source deck is not a run input.
+        from .project_io import _RUN_ID_PATTERN
+
+        # Inspect ZIP sizes without loading potentially large decks into the cache.
+        archive = zf._archive
+        mesh_evidence = any(
+            path in names and archive.getinfo(path).file_size > 0
+            for path in ("simulation/mesh/mesh.inp", "simulation/mesh.inp")
+        )
         solver_input_evidence = any(
-            name.endswith(".inp") or name == "simulation/solver_settings.json"
+            _RUN_ID_PATTERN.fullmatch(match[1]) and archive.getinfo(name).file_size > 0
             for name in names
+            if (match := re.fullmatch(r"simulation/runs/([^/]+)/solver_input\.inp", name))
         )
         computed_metrics_evidence = "results/computed_metrics.json" in names
-        present_paths: list[str] = []
-        for prefix in ("simulation/mesh", "simulation/runs", "results"):
-            if any(name.startswith(prefix) for name in names):
+        present_paths = ["simulation/mesh"] if mesh_evidence else []
+        for prefix in ("simulation/runs", "results"):
+            if any(name.startswith(prefix + "/") and not name.endswith("/") for name in names):
                 present_paths.append(prefix)
         cae_readiness_hints = {
             "mesh_evidence": mesh_evidence,
