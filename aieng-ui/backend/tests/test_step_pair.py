@@ -696,6 +696,25 @@ def test_compare_step_to_errors(project):
     assert scoped["message"].startswith("403:")
 
 
+def test_invalid_step_root_returns_no_validity_claim(project):
+    pytest.importorskip("build123d")
+    from build123d import Box, Shell
+    from unittest.mock import patch
+
+    package, inspect = project
+    box = Box(1, 2, 3)
+    _step(package, "source", box)
+    _step(package, "generated", Shell(list(box.faces())[:-1]))
+    with patch("app.runtime_registry.step_pair.BRepCheck_Analyzer") as check:
+        check.return_value.IsValid.return_value = False
+        invalid = inspect(face_query={"step_member": "source"})
+    shell = inspect(face_query={"step_member": "generated"})
+    assert "Invalid STEP shape" in invalid["message"]
+    assert "Unsupported non-solid" in shell["message"]
+    for error in (invalid, shell):
+        assert "brep_validity" not in error and "faces" not in error
+
+
 def test_step_faces_ignore_stored_topology(project):
     pytest.importorskip("build123d")
     from build123d import Cylinder
@@ -717,6 +736,9 @@ def test_step_faces_ignore_stored_topology(project):
         assert "geometry_id" not in result and "revision_id" not in result
         assert "not project selections" in result["scope"]
         assert result["provenance"]["real_step_parsing"] is True
+        assert result["brep_validity"] == {
+            "status": "pass", "method": "OCP BRepCheck_Analyzer", "scope": "whole transferred STEP root",
+        }
         face, = result["faces"]
         assert face["radius"] == pytest.approx(radius)
         assert face["id"].startswith(f"step:{role}:")
