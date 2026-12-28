@@ -282,7 +282,7 @@ def _build_llm_summary(
     if solver_gaps:
         recommended_next_actions.append(f"Add missing setup artifacts: {', '.join(solver_gaps)}.")
     elif not has_archive:
-        recommended_next_actions.append("Validate the setup before exporting to an external solver.")
+        recommended_next_actions.append("Validate the setup before you execute simulation runs with an external solver.")
     if not present:
         recommended_next_actions.append("Import CAE setup (materials, loads, BCs) or define simulation intent.")
 
