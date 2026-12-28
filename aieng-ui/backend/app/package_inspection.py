@@ -765,12 +765,43 @@ def enrich_project_result(
     attach_current_target_comparison(
         result, package_path, lambda: target_comparison.compare_package_targets(settings, project_id),
     )
-    if result is not None and "current_target_comparison" in result:
-        status = _read_revalidation_status(package_path)
-        if not isinstance(status, dict):
-            status = {}
-        result["revalidation_status"] = _build_revalidation_response(status)
-        result["revalidation_status"]["requires_revalidation"] = needs_revalidation(status)
+    if result is None:
+        return
+    from aieng.revalidation_status import validate_revalidation_status
+
+    status = _read_revalidation_status(package_path)
+    # The response builder defaults missing evidence to a clean flag. Inspection
+    # must only publish a flag actually supported by the package.
+    if not (
+        isinstance(status, dict) and not validate_revalidation_status(status)
+        and isinstance(status.get("schema_version"), str) and status["schema_version"]
+        and isinstance(status["requires_revalidation"], bool)
+        and type(status["current_geometry_revision"]) is int and status["current_geometry_revision"] >= 0
+    ):
+        if result["status"]["solved"]:
+            result["result_contract"]["qualifications"].append(
+                "Revalidation status unavailable; a completed solve does not establish current validity."
+            )
+            result["design_target_comparisons_scope"] = "Archived scalar metrics only; not current acceptance."
+        return
+    stale = needs_revalidation(status)
+    result["revalidation_status"] = _build_revalidation_response(status)
+    result["revalidation_status"]["requires_revalidation"] = stale
+    if not stale:
+        return
+
+    # Setup edits leave the deck's geometry revision unchanged. The core
+    # geometry check alone can therefore still yield passing scalar targets.
+    notice = "Solver results are historical; revalidate the current geometry and setup before relying on them."
+    result["result_contract"]["qualifications"].append(notice)
+    for target in result["targets"]["items"]:
+        target.update(met="unknown", actual_value=None, source=None)
+    comparisons = result["design_target_comparisons"]
+    for item in comparisons["items"]:
+        if item["status"] in ("pass", "fail"):
+            comparisons["summary"][item["status"]] -= 1
+            comparisons["summary"]["unknown"] += 1
+            item.update(status="unknown", actual={"value": None}, notes=notice)
 
 
 def _generate_cae_result_summary(settings: Settings, package_path: Path) -> dict[str, Any] | None:
