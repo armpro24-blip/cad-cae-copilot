@@ -2458,6 +2458,7 @@ def fragment_runner_without_cad(monkeypatch):
     from app import cad_generation as cad
 
     # PIRA: fixture topology stands in for CAD exports, not real geometry evidence.
+    validation_prefix = cad._VALIDATION_RUNNER_TEMPLATE.partition(cad._RUNNER_PREFIX)[0]
     monkeypatch.setattr(cad, "_RUNNER_TEMPLATE", '''\
 import json, sys
 from pathlib import Path
@@ -2467,7 +2468,7 @@ if not isinstance(result, dict):
 Path(sys.argv[2]).write_text(json.dumps(result), encoding="utf-8")
 Path(sys.argv[1]).write_bytes(b"fixture STEP")
 ''')
-    monkeypatch.setattr(cad, "_VALIDATION_RUNNER_TEMPLATE", cad._RUNNER_TEMPLATE)
+    monkeypatch.setattr(cad, "_VALIDATION_RUNNER_TEMPLATE", validation_prefix + cad._RUNNER_TEMPLATE)
     run = cad.run_limited
     directories = []
 
@@ -2612,17 +2613,19 @@ def test_validate_subpart_bounds_stdout_on_all_outcomes(monkeypatch, outcome, le
     assert all(not directory.exists() for directory in directories)
 
 
-def test_validate_subpart_real_timeout_retains_bounded_stdout(fragment_runner_without_cad) -> None:
+@pytest.mark.parametrize("size", [10, 50_000])
+def test_validate_subpart_real_timeout_retains_bounded_stdout(fragment_runner_without_cad, size) -> None:
     from app.cad_generation import validate_subpart
 
     out = validate_subpart(None, {
-        "code": "print('x' * 50_000, flush=True)\nimport time\ntime.sleep(10)",
+        "code": f"print('x' * {size})\nimport time\ntime.sleep(10)",
         "timeout": 1,
     })
     assert out["status"] == "invalid" and out["code"] == "build_failed"
     assert "mode" not in out and "timed out" in out["checks"][0]["detail"]
-    assert out["stdout"] == "x" * 12_000
-    assert out["stdout_truncated"] is True and out["stdout_chars"] == 50_001
+    assert out["stdout"] == ("x" * size + "\n")[:12_000]
+    if size > 12_000:
+        assert out["stdout_truncated"] is True and out["stdout_chars"] == size + 1
     assert all(not directory.exists() for directory in fragment_runner_without_cad)
 
 

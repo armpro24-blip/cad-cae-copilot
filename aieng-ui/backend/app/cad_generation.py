@@ -5679,7 +5679,11 @@ def _shapelist_volume_hint(error: str) -> str:
 
 # Package topology records selectable groups, not physical bodies. Share the
 # runner's normalization and label recovery, then measure the actual BRep.
-_VALIDATION_RUNNER_TEMPLATE = _RUNNER_PREFIX + """
+_VALIDATION_RUNNER_TEMPLATE = """\
+import sys
+# Flush newline checkpoints before a timeout can kill the validation process.
+sys.stdout.reconfigure(line_buffering=True)
+""" + _RUNNER_PREFIX + """
 def _validation_summary(shape):
     names = {}
     for name, part, _ in _collect_parts(shape):
