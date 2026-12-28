@@ -10598,11 +10598,9 @@ def _constant_is_shared_in_source(pkg_path: Any, constant_name: str) -> bool:
             source_code = zf.read("geometry/source.py").decode("utf-8")
     except Exception:  # noqa: BLE001 - never fail an edit on this check
         return False
-    try:
-        labels = _constants_to_part_labels(source_code, {constant_name}).get(constant_name)
-    except Exception:  # noqa: BLE001
-        return False
-    return len(labels or ()) > 1
+    from .agent_autopilot.parameter_binding import scopes_from_source
+
+    return scopes_from_source(source_code, {constant_name}).get(constant_name) == "global"
 
 
 def _parameter_scope_risk(

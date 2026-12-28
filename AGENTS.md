@@ -746,7 +746,8 @@ Constant→part binding is pure text analysis, so both the listing and the gate
 now recompute it from `geometry/source.py` at read time. The rule only ever
 **widens**: a stored `global`/`unscoped` is untouched, and a stored `local`
 whose constant touches several named parts becomes `global` with a `scope_note`
-naming why. Genuinely single-part parameters are unaffected — and the check is
+naming why. A constant used to build parts whose label is computed (`f"pin_{i}"`
+in a loop) also counts as shared. Genuinely single-part parameters are unaffected — and the check is
 self-healing, so a future binder improvement reaches old projects without
 rebuilding them.
 

@@ -14,6 +14,7 @@ from typing import Any
 
 from aieng.replace_file import replace_file
 from aieng.cae_run_comparison import compare_runs as _compare_runs
+from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.deck_generator import next_run_id, normalize_analysis_type
 from aieng.simulation.parse_once import reuse_parsed_files
@@ -2744,7 +2745,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 args["mesh_size_mm"] = size
             return [{"tool": "cae.generate_mesh", "input": args, "reason": reason,
                      "resolves_blocked_reason_codes": [blocker]}]
-        if not preflight["has_mesh"]:
+        if not preflight["has_mesh"] and preflight["has_step"]:
+            recs.append({
+                "tool": "cae.generate_mesh",
+                "input": {"project_id": project_id},
+                "reason": "No mesh yet. Mesh the package's STEP geometry before generating solver input.",
+                "resolves_blocked_reason_codes": [_blocked_reason_codes.MISSING_MESH],
+            })
+        elif not preflight["has_mesh"]:
             recs.append({
                 "tool": "cae.write_mesh_handoff",
                 "input": {"project_id": project_id, "handoff_id": "mesh_handoff_001"},
@@ -3254,6 +3262,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "mesh_blocker": mesh_blocker,
                 "remesh_size": remesh_size,
                 "has_mesh": has_mesh,
+                "has_step": not set(GEOMETRY_STEP_MEMBERS).isdisjoint(names),
                 "has_solver_settings": has_solver_settings,
                 "has_load_case": has_load_case,
                 "has_input_deck": has_input_deck,
