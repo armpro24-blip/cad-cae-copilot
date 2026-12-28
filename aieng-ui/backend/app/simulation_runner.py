@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import time
 from aieng.replace_file import replace_file
-from aieng.zip_copy import copy_member
+from aieng.zip_copy import FAST_LEVEL, copy_member
 import zipfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
@@ -1248,7 +1248,7 @@ def _write_members_to_package(package_path: Path, files: dict[str, bytes]) -> No
     tmp = package_path.with_suffix(".meshtmp.aieng")
     try:
         with zipfile.ZipFile(package_path, "r") as src, \
-             zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+             zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=FAST_LEVEL) as dst:
             for item in src.infolist():
                 if item.filename not in files:
                     copy_member(dst, item, src)

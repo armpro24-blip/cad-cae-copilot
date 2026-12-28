@@ -9,6 +9,10 @@ import copy
 import struct
 import zipfile
 
+# For writes that add a mesh, deck or result file. On a 29 MB package this took a
+# third of the default level's time and made the package 6 % larger.
+FAST_LEVEL = 4
+
 _LOCAL_HEADER = 30
 _SIZES_FOLLOW_DATA = 0x08
 

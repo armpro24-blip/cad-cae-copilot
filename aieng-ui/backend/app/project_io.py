@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import uuid
 from aieng.replace_file import replace_file
-from aieng.zip_copy import copy_member, read_raw, write_raw
+from aieng.zip_copy import FAST_LEVEL, copy_member, read_raw, write_raw
 import zipfile
 
 from aieng.results.cae_catalog import CAE_CATALOG_PATH, read_evidence_view
@@ -207,7 +207,7 @@ def write_artifacts_to_package(
         temp_path = Path(temp_handle.name)
 
     try:
-        with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
+        with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=FAST_LEVEL) as out_package:
             for info, data in existing_members:
                 write_raw(out_package, info, data)
             out_package.writestr("manifest.json", manifest_json)

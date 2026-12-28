@@ -59,7 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
-from aieng.zip_copy import copy_member
+from aieng.zip_copy import FAST_LEVEL, copy_member
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -2091,7 +2091,7 @@ def _rewrite_package(
     try:
         with (
             zipfile.ZipFile(source_path or path) as source,
-            zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf,
+            zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=FAST_LEVEL) as zf,
         ):
             for info, _ in members:
                 copy_member(zf, source.getinfo(info.filename), source)
