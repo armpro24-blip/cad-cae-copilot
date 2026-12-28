@@ -318,6 +318,10 @@ def parse_frd(frd_path: Path) -> dict[str, dict[str, Any]]:
 
 def _slice_values(line: str, start: int, count: int) -> list[float | None]:
     """Slice up to ``count`` fixed-width 12-char values from ``line[start:]``."""
+    try:
+        return [float(line[pos:pos + 12]) for pos in range(start, start + 12 * count, 12)]
+    except ValueError:
+        pass  # A blank or malformed value: read them one by one.
     values: list[float | None] = []
     pos = start
     while len(values) < count:

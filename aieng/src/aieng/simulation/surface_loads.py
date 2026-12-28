@@ -160,25 +160,29 @@ def free_facets(elements: Iterable[tuple[int, str, list[int]]]) -> list[Facet]:
     interface between two bodies after gmsh's OCC fragment, so a load can never
     land on a surface that is inside the material.
     """
-    seen: dict[frozenset[int], list[Facet]] = {}
-    for eid, etype, conn in elements:
-        corners4 = conn[:4]
-        for number, (a, b, c) in enumerate(_TET_FACE_CORNERS, start=1):
-            opposite = ({0, 1, 2, 3} - {a, b, c}).pop()
-            mids: tuple[int, ...] = ()
-            if etype == "C3D10":
-                mids = tuple(
-                    conn[_TET10_EDGE_MIDSIDE[frozenset(pair)]] for pair in ((a, b), (b, c), (c, a))
-                )
-            facet = Facet(
-                element_id=eid,
-                face_number=number,
-                corners=(corners4[a], corners4[b], corners4[c]),
-                midsides=mids,
-                opposite=corners4[opposite],
+    elements = list(elements)
+    if not elements:
+        return []
+    corners = np.array([conn[:4] for _, _, conn in elements])
+    faces = np.sort(corners[:, _TET_FACE_CORNERS].reshape(-1, 3), axis=1)
+    _, first, counts = np.unique(faces, axis=0, return_index=True, return_counts=True)
+    facets = []
+    for index in np.sort(first[counts == 1]).tolist():
+        eid, etype, conn = elements[index // 4]
+        a, b, c = _TET_FACE_CORNERS[index % 4]
+        mids: tuple[int, ...] = ()
+        if etype == "C3D10":
+            mids = tuple(
+                conn[_TET10_EDGE_MIDSIDE[frozenset(pair)]] for pair in ((a, b), (b, c), (c, a))
             )
-            seen.setdefault(frozenset(facet.corners), []).append(facet)
-    return [group[0] for group in seen.values() if len(group) == 1]
+        facets.append(Facet(
+            element_id=eid,
+            face_number=index % 4 + 1,
+            corners=(conn[a], conn[b], conn[c]),
+            midsides=mids,
+            opposite=conn[6 - a - b - c],
+        ))
+    return facets
 
 
 def facets_within(facets: Iterable[Facet], node_ids: Iterable[int]) -> list[Facet]:

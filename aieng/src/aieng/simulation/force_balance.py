@@ -90,7 +90,7 @@ def _loads_and_supports(deck: str, *, strict_nsets: bool = False):
             continue
         target = fields[0]
         ids = {int(target)} if target.isdigit() else set(sets[target])
-        if not ids or not ids.issubset(nodes):
+        if not ids or not ids <= nodes.keys():
             raise ValueError("missing deck nodes")
         if key == "*BOUNDARY":
             _, start, end, value = fields
