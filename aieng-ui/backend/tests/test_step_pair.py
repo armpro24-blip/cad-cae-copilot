@@ -70,6 +70,30 @@ def test_step_lands(project):
     assert sorted(opened) == pytest.approx([0, 2], abs=1e-5)
 
 
+def test_dense_plate_lands(monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Face, Plane, Pos, Rot, Wire
+    from app.runtime_registry import step_pair
+
+    outer = Wire.make_polygon([(-10, -10), (260, -10), (260, 15), (-10, 15)])
+    holes = [Wire.make_circle(1, Plane((x, 0, 0))) for x in range(0, 220, 10)]
+    slot = Wire.make_polygon([(-1, 4), (1, 4), (2, 5), (2, 7), (1, 8), (-1, 8), (-2, 7), (-2, 5)])
+    face = Face(outer, holes + [Pos(x, 0) * slot for x in range(0, 260, 10)])
+    # Even one side requires 22 * 233 exhaustive checks. Both share the page budget.
+    tilt = Rot(31, 23, 17)
+    sides = {str(z): (tilt * Pos(0, 0, z) * face).wrapped for z in (0, 2)}
+    rows = [dict(id=key, surface_type="plane") for key in sides]
+    step_pair.measure_lands(rows, sides)
+    for row in rows:
+        # Each nearest slot starts 4 mm from the center, leaving 3 mm beyond the rim.
+        assert [land["min_land_mm"] for land in row["lands"]] == pytest.approx([3] * 22)
+
+    # Enough for all edge visits on one side, but not the first exact query.
+    monkeypatch.setattr(step_pair, "_LAND_BUDGET", 234)
+    with pytest.raises(ValueError, match="budget exceeded"):
+        step_pair.measure_lands(rows[:1], sides)
+
+
 def test_land_errors(project, monkeypatch):
     pytest.importorskip("build123d")
     from build123d import Box, Cylinder
