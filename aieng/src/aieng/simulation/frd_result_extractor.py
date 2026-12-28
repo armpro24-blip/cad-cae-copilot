@@ -343,6 +343,8 @@ def _extract_step_metrics(
     stress_dataset: dict[str, Any] | None,
     warnings: list[str],
     temp_dataset: dict[str, Any] | None = None,
+    *,
+    retain_peaks: bool = False,
 ) -> dict[str, Any]:
     """Return scalar metrics for one FRD step, appending any warnings."""
     metrics: dict[str, Any] = {}
@@ -361,6 +363,7 @@ def _extract_step_metrics(
         d3_idx = next((i for i, c in enumerate(components) if c == "D3"), None)
 
         max_disp: float | None = None
+        retain_disp = retain_peaks and not disp_dataset.get("invalid_block")
         for vals in node_data.values():
             if all_idx is not None and all_idx < len(vals) and vals[all_idx] is not None:
                 v: float = abs(float(vals[all_idx]))
@@ -379,7 +382,9 @@ def _extract_step_metrics(
                     + float(vals[d3_idx]) ** 2
                 )
             else:
+                retain_disp = False
                 continue
+            retain_disp = retain_disp and math.isfinite(v)
             if max_disp is None or v > max_disp:
                 max_disp = v
 
@@ -387,6 +392,8 @@ def _extract_step_metrics(
             metrics["max_displacement"] = {
                 "value": round(max_disp, 6), "unit": "mm", "basis": _DISP_BASIS,
             }
+            if retain_disp:
+                metrics["max_displacement"]["_peak"] = max_disp
         else:
             warnings.append(
                 "DISP field present but no valid displacement values could be extracted"
@@ -399,11 +406,14 @@ def _extract_step_metrics(
         node_data = stress_dataset["node_data"]
         components = stress_dataset.get("components")
         max_vm: float | None = None
+        retain_vm = retain_peaks and not stress_dataset.get("invalid_block")
         for vals in node_data.values():
             tensor = stress_tensor_from_frd(components, vals)
             if tensor is None or any(v is None for v in tensor):
+                retain_vm = False
                 continue
             vm = von_mises(tensor)
+            retain_vm = retain_vm and math.isfinite(vm)
             if max_vm is None or vm > max_vm:
                 max_vm = vm
 
@@ -411,6 +421,8 @@ def _extract_step_metrics(
             metrics["max_von_mises_stress"] = {
                 "value": round(max_vm, 4), "unit": "MPa", "basis": _STRESS_BASIS,
             }
+            if retain_vm:
+                metrics["max_von_mises_stress"]["_peak"] = max_vm
         else:
             warnings.append(
                 "S field present but no valid stress tensor values could be extracted"
@@ -1149,6 +1161,7 @@ def extract_computed_metrics(
     static_deck: str | None = None,
     run_package: Path | None = None,
     _compare_static_balance: bool = False,
+    _retain_peaks: bool = False,
 ) -> dict[str, Any]:
     """Extract scalar extrema from a CalculiX FRD file.
 
@@ -1248,7 +1261,7 @@ def extract_computed_metrics(
         # Steady-state heat transfer emits nodal temperature as NDTEMP (some
         # exports use TEMP).
         temp = fields.get("NDTEMP") or fields.get("TEMP")
-        case_metrics = _extract_step_metrics(disp, stress, warnings, temp)
+        case_metrics = _extract_step_metrics(disp, stress, warnings, temp, retain_peaks=_retain_peaks)
         if load_case_ids is not None and frd_step_index < len(load_case_ids):
             case_id = load_case_ids[frd_step_index]
         else:

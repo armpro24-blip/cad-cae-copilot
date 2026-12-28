@@ -139,6 +139,80 @@ def _row(result: dict, metric: str) -> dict:
     return next(row for row in result["comparison"] if row["metric"] == metric)
 
 
+def test_second_case_uses_unrounded_nodal_peaks(tmp_path: Path) -> None:
+    pkg = tmp_path / "two_cases.aieng"
+    first = _make_frd({1: [1, 0, 0]}, {1: [10, 0, 0, 0, 0, 0]})
+    with zipfile.ZipFile(pkg, "w") as zf:
+        for run, scale in (("run_001", 1), ("run_002", 2)):
+            second = _make_frd(
+                {1: [3e-8 * scale, 4e-8 * scale, 0]},
+                {1: [0, 0, 0, 1e-5 * scale, 0, 0]},
+            )
+            zf.writestr(f"simulation/runs/{run}/outputs/result.frd", first + second)
+
+    result = compare_runs(pkg, load_case_id="load_case_002")
+    assert len(result["comparison"]) == 2
+    for metric, unit, peak in (("max_displacement", "mm", 5e-8),
+                               ("max_von_mises_stress", "MPa", 3**0.5 * 1e-5)):
+        row = _row(result, metric)
+        assert row["load_case_id"] == "load_case_002"
+        assert row["unit"] == unit
+        assert row["before"] == pytest.approx(peak)
+        assert row["after"] == pytest.approx(2 * peak)
+        assert row["delta"] == pytest.approx(peak)
+        assert row["percent_change"] == pytest.approx(100)
+
+
+def test_invalid_block_does_not_mix_precisions_or_prove_equality(tmp_path: Path) -> None:
+    pkg = tmp_path / "duplicate.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        _run_members(zf, "run_001", displacement=0.0000121, stress=0.01231, geometry_revision=0)
+        vector = [0.0000122, 0, 0]
+        frd = _make_frd({1: vector}, {1: [0.01232, 0, 0, 0, 0, 0]})
+        duplicate = _node_line(1, vector)
+        zf.writestr("simulation/runs/run_002/outputs/result.frd",
+                    frd.replace(duplicate, duplicate + "\n" + duplicate))
+
+    result = compare_runs(pkg)
+    disp = _row(result, "max_displacement")
+    assert disp["before"] == disp["after"] == 0.000012
+    assert disp["status"] == "unknown"
+    assert disp["delta"] is disp["percent_change"] is None
+    assert "rounded" in disp["reason"]
+    assert _row(result, "max_von_mises_stress")["delta"] == pytest.approx(1e-5)
+
+
+def test_incomplete_stress_node_uses_two_rounded_peaks(tmp_path: Path) -> None:
+    pkg = tmp_path / "partial.aieng"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        _run_members(zf, "run_001", displacement=1, stress=0.01231, geometry_revision=0)
+        frd = _make_frd({1: [1, 0, 0]}, {1: [0.01242, 0, 0, 0, 0, 0], 2: [1]})
+        zf.writestr("simulation/runs/run_002/outputs/result.frd", frd)
+
+    row = _row(compare_runs(pkg), "max_von_mises_stress")
+    assert (row["before"], row["after"]) == (0.0123, 0.0124)
+    assert row["delta"] == pytest.approx(0.0001)
+    assert "rounded" in row["reason"]
+
+
+@pytest.mark.parametrize("key, value", [("unit", "m"), ("basis", "cycle envelope")])
+def test_incompatible_nodal_peaks_are_not_subtracted(tmp_path, monkeypatch, key, value):
+    from aieng import cae_run_comparison as comparison
+
+    extract = comparison.extract_computed_metrics
+
+    def changed_metadata(*args, **kwargs):
+        metrics = extract(*args, **kwargs)
+        if kwargs["run_id"] == "run_002":
+            metrics["load_cases"][0]["metrics"]["max_displacement"][key] = value
+        return metrics
+
+    monkeypatch.setattr(comparison, "extract_computed_metrics", changed_metadata)
+    row = _row(compare_runs(_package(tmp_path / "mixed.aieng")), "max_displacement")
+    assert row["status"] == "incomparable"
+    assert row["delta"] is row["percent_change"] is None
+
+
 def test_each_side_comes_from_its_own_run(tmp_path: Path) -> None:
     """The point of the module: not one shared computed_metrics.json.
 
