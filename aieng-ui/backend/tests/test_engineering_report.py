@@ -571,7 +571,7 @@ def test_report_summary_withholds_reading_on_load_conflict(report_project):
         "status": "unknown", "reason_code": "load_intent_conflict", "actual": {"value": None},
         "notes": "Draft 95 N vs solved 60 N", "evidence": {"run_id": "run_001"},
     }
-    with patch("app.target_comparison.static_target_evidence", return_value={"stress_pass": conflict}):
+    with patch("app.target_comparison.static_target_evidence", return_value=({"stress_pass": conflict}, {})):
         out = runtime.invoke_tool("report.generate", {"project_id": project_id})
     checks = out["summary"]["simulation_checks"]
     row, = checks["items"]
