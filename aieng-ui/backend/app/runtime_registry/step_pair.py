@@ -22,7 +22,10 @@ from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Precision import Precision
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE
+from OCP.TopAbs import (
+    TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_REVERSED,
+    TopAbs_SHELL, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE,
+)
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
@@ -166,6 +169,35 @@ def _land_box(shape: TopoDS_Shape) -> Bnd_Box:
     return box
 
 
+def _rim_circle(boundary):
+    # _read validates the topology. On a closed inner wire, co-circular
+    # arcs must traverse the same way for exactly one turn, in any edge order.
+    spans = []
+    for edge in boundary:
+        curve = BRepAdaptor_Curve(edge)
+        if curve.GetType() != GeomAbs_Circle:
+            return None
+        arc = curve.Circle()
+        span = curve.LastParameter() - curve.FirstParameter()
+        if not (0 < span <= math.tau + Precision.Angular_s() and 0 < arc.Radius() < math.inf):
+            return None
+        direction = arc.Axis().Direction()
+        if edge.Orientation() == TopAbs_REVERSED:
+            direction.Reverse()
+        elif edge.Orientation() != TopAbs_FORWARD:
+            return None
+        if not spans:
+            circle, normal = arc, direction
+        elif not (arc.Location().IsEqual(circle.Location(), Precision.Confusion_s())
+                  and abs(arc.Radius() - circle.Radius()) <= Precision.Confusion_s()
+                  and direction.IsEqual(normal, Precision.Angular_s())):
+            return None
+        spans.append(span)
+    if abs(math.fsum(spans) - math.tau) <= Precision.Angular_s():
+        return circle
+    return None
+
+
 def measure_lands(faces: list[dict], land_faces: dict[str, TopoDS_Face]) -> None:
     """Annotate only the requested page, bounding edge visits and distance calls together."""
     remaining = _LAND_BUDGET
@@ -189,13 +221,14 @@ def measure_lands(faces: list[dict], land_faces: dict[str, TopoDS_Face]) -> None
                 edges.Next()
             if not boundary or outer.IsNull():
                 raise ValueError("Incomplete STEP face boundary")
+            start = len(boundaries)
             boundaries.extend(boundary)
-            if not wire.IsSame(outer) and len(boundary) == 1:
-                curve = BRepAdaptor_Curve(boundary[0])
-                if curve.GetType() == GeomAbs_Circle and math.isclose(
-                    curve.LastParameter() - curve.FirstParameter(), math.tau, abs_tol=Precision.Angular_s()
-                ):
-                    rims.append((boundary[0], curve.Circle()))
+            if not wire.IsSame(outer):
+                if not BRep_Tool.IsClosed_s(wire):
+                    raise ValueError("Incomplete STEP face boundary")
+                circle = _rim_circle(boundary)
+                if circle is not None:
+                    rims.append((range(start, len(boundaries)), circle))
             wires.Next()
 
         row["lands"] = []
@@ -211,7 +244,7 @@ def measure_lands(faces: list[dict], land_faces: dict[str, TopoDS_Face]) -> None
             # no remaining edge can improve an actual trimmed-edge distance.
             candidates = []
             for i, box in enumerate(boxes):
-                if boundaries[i] is rim:
+                if i in rim:
                     continue
                 lower = point.Distance(box)
                 if not math.isfinite(lower) or lower < 0:

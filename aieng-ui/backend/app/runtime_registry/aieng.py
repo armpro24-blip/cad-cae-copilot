@@ -256,7 +256,7 @@ def _inspect_faces(settings: Any, project_id: str, query: Any) -> dict[str, Any]
         except Exception as exc:
             raise HTTPException(422, "Cannot measure STEP lands") from exc
         info["scope"] += (
-            " Lands: single-edge full circular inner rims on returned planes only; minimum in-plane "
+            " Lands: full circular inner rims (one or more circular edges) on returned planes only; minimum in-plane "
             "gap to any other boundary on that face, not wall thickness or fit."
         )
     return {
