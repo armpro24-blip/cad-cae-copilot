@@ -12,6 +12,7 @@ import ast
 import copy
 import hashlib
 import importlib.metadata as importlib_metadata
+import importlib.util as importlib_util
 import json
 import logging
 import math
@@ -8509,11 +8510,11 @@ class Build123dBackend:
         return "build123d"
 
     def can_generate(self) -> bool:
-        try:
-            import build123d  # noqa: F401
-            return True
-        except ImportError:
-            return False
+        # Look, do not import: the build runs in its own process, and loading the
+        # library here made the first build of a session wait for more than 2 s.
+        if "build123d" in sys.modules:
+            return sys.modules["build123d"] is not None
+        return importlib_util.find_spec("build123d") is not None
 
 
 # â”€â”€ caller-supplied code execution (no LLM) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
