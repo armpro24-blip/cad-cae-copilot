@@ -2404,6 +2404,25 @@ def test_validate_subpart_accepts_valid_solid() -> None:
     assert out["bounding_box"] is not None
     # no project artifact is implied by a read-only validation
     assert any(c["name"] == "non_empty_solid" and c["status"] == "pass" for c in out["checks"])
+    check = next(c for c in out["checks"] if c["name"] == "brep_validity")
+    assert check["status"] == "pass"
+    assert "BRepCheck_Analyzer" in check["detail"] and "preview" in check["detail"]
+
+
+def test_validate_subpart_checks_whole_preview_not_just_solids() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    code = """
+from build123d import *
+crossed = Face(Wire.make_polygon([(0, 0), (2, 2), (0, 2), (2, 0)]))
+result = Compound(children=[Box(1, 1, 1), crossed])
+"""
+    out = validate_subpart(None, {"code": code})
+    assert out["total_volume_mm3"] == 1 and out["face_count"] == 7
+    assert next(c for c in out["checks"] if c["name"] == "brep_validity")["status"] == "fail"
+    assert out["valid"] is False
+    assert "commit" not in out["next"].lower()
 
 
 @pytest.mark.parametrize("named", [False, True])

@@ -1,4 +1,5 @@
 """Exact through-bore checks on exported STEP geometry."""
+import math
 import re
 
 import pytest
@@ -81,9 +82,41 @@ def test_pin_scope_and_bad_targets(tmp_path):
     assert [r["status"] for r in results] == ["pass", "fail"] + ["unknown"] * 6, results
 
 
+def test_pin_nominal_contact_roundoff(tmp_path):
+    target = dict(BORE, kind="pin_passage")
+    contact, oversized = check(tmp_path, [drilled()], [
+        dict(target, diameter_mm=4 + 20 * math.ulp(4.0)),
+        dict(target, diameter_mm=4 + 1e-9),
+    ])
+    assert contact["status"] == "pass"
+    assert oversized["status"] == "fail"
+
+
 def test_pin_rejects_open_arc(tmp_path):
     target = dict(BORE, kind="pin_passage", diameter_mm=1)
     result, = check(tmp_path, [drilled(width=5)], [target])
+    assert result["status"] == "fail" and result["measured"] is None
+
+
+def test_pin_split_wall(tmp_path):
+    shape = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    for sign in (1, -1):
+        axis = gp_Ax2(gp_Pnt(-1, 4, 5), gp_Dir(1, 0, 0), gp_Dir(0, 0, sign))
+        half = BRepPrimAPI_MakeCylinder(axis, 2, 12, math.pi).Shape()
+        shape = BRepAlgoAPI_Cut(shape, half).Shape()
+    target = dict(BORE, kind="pin_passage", diameter_mm=3)
+    clear, blocked, air, legacy = check(tmp_path, [shape], [
+        target, dict(target, diameter_mm=5),
+        dict(target, start_mm=[0, 20, 5], end_mm=[10, 20, 5]), BORE])
+    assert clear["status"] == "pass" and clear["measured"]["overlap_mm3"] == 0, clear
+    assert clear["measured"]["bore_diameter_mm"] == pytest.approx(4)
+    assert blocked["status"] == "fail" and blocked["measured"]["overlap_mm3"] == pytest.approx(
+        math.pi * (2.5**2 - 2**2) * 10)
+    assert all(r["status"] == "fail" and r["measured"] is None for r in (air, legacy))
+
+    slot = BRepPrimAPI_MakeBox(gp_Pnt(-1, 3.5, 5), 12, 1, 6).Shape()
+    opened = BRepAlgoAPI_Cut(shape, slot).Shape()
+    result, = check(tmp_path, [opened], [target])
     assert result["status"] == "fail" and result["measured"] is None
 
 

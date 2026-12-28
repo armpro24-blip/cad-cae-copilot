@@ -346,6 +346,37 @@ def _full_cylinder_band(face, axis, other_ends, *, split_rims=False):
     )
 
 
+def _half_wall_sides(face, ends, radius):
+    """Return both axial boundaries of an otherwise uncut half-cylinder."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+    from OCP.TopAbs import TopAbs_EDGE
+
+    sides = []
+    arcs = [[], []]
+    edges = OCP["TopExp_Explorer"](face, TopAbs_EDGE)
+    while edges.More():
+        edge = OCP["TopoDS"].Edge_s(edges.Current())
+        curve = BRepAdaptor_Curve(edge)
+        if curve.GetType() == GeomAbs_Line:
+            if abs(curve.LastParameter() - curve.FirstParameter() - ends[0].Distance(ends[1])) > 1e-7:
+                return None
+            sides.append(edge)
+        elif curve.GetType() == GeomAbs_Circle:
+            circle = curve.Circle()
+            distances = [circle.Location().Distance(p) for p in ends]
+            if min(distances) > 1e-7 or abs(circle.Radius() - radius) > 1e-7:
+                return None
+            arcs[distances.index(min(distances))].append(curve.LastParameter() - curve.FirstParameter())
+        else:
+            return None
+        edges.Next()
+    if (len(sides) == 2 and not sides[0].IsSame(sides[1])
+            and all(abs(math.fsum(spans) - math.pi) <= 1e-10 for spans in arcs)):
+        return sides
+    return None
+
+
 def _bore_tool(box, axis, ends, radius):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Vec
@@ -432,6 +463,7 @@ def _check_bore(solids_info, topo_solids, target):
 
     pin = kind == "pin_passage"
     match = None
+    halves = []
     for face, (axis, ends, radius, bore) in _cylindrical_faces(solid):
         if not bore or not pin and not abs(2 * radius - diameter) <= 1e-6:
             continue
@@ -440,7 +472,20 @@ def _check_bore(solids_info, topo_solids, target):
                    for x, y in ((a, b), (b, a))):
             continue
         if not _full_cylinder_band(face, axis, ends, split_rims=pin):
-            continue
+            sides = _half_wall_sides(face, ends, radius) if pin else None
+            if not sides:
+                continue
+            # Both boundaries must cancel on the original solid. Equal arc
+            # spans alone cannot exclude a slot or disjoint partial walls.
+            paired = any(
+                abs(radius - r) <= 1e-7
+                and all(any(p.Distance(q) <= 1e-7 for q in other_ends) for p in ends)
+                and all(any(e.IsSame(f) and e.Orientation() != f.Orientation() for f in other)
+                        for e in sides)
+                for other, other_ends, r in halves)
+            halves.append((sides, ends, radius))
+            if not paired:
+                continue
         if pin:
             if match is not None:
                 raise ValueError("ambiguous pin passage rims")
@@ -469,7 +514,9 @@ def _check_bore(solids_info, topo_solids, target):
             bounds = _solid_info(common)["bbox"]
             if bounds:
                 measured["overlap_world_bounds_mm"] = bounds
-        clear = diameter <= 2 * radius and volume == 0
+        # STEP round trips can shift nominally equal diameters by a few dozen ulps.
+        roundoff = min(64 * math.ulp(2 * radius), 1e-10)
+        clear = diameter - 2 * radius <= roundoff and volume == 0
         return {"status": "pass" if clear else "fail", "expected": expected, "measured": measured,
                 "detail": "nominal centered pin passes selected solid" if clear else "centered pin blocked"}
     try:
