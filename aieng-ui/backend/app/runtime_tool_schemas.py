@@ -985,6 +985,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "output_path": {"type": "string"},
             "step_member": {"type": "string", "enum": ["current", "source"], "default": "current"},
+            "include_changes": {"type": "boolean", "default": False},
             "overwrite": {"type": "boolean", "default": False},
         },
         "additionalProperties": False,

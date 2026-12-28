@@ -5,6 +5,7 @@ import json
 import stat
 import tempfile
 import zipfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,11 @@ class NoGeometry(ValueError):
     """The project has no packaged STEP model."""
 
 
+def _geometry_id(archive: zipfile.ZipFile) -> str | None:
+    key = "geometry/topology_map.json"
+    return compute_topology_hash(json.loads(archive.read(key)) if key in archive.namelist() else None)
+
+
 def current_step(settings: Settings, project_id: str) -> tuple[bytes, str | None]:
     """Read STEP and topology from one package snapshot, never the loose import."""
     project = get_project(settings, project_id)
@@ -26,23 +32,38 @@ def current_step(settings: Settings, project_id: str) -> tuple[bytes, str | None
             names = set(zf.namelist())
             for member in GEOMETRY_STEP_MEMBERS:
                 if member in names and zf.getinfo(member).file_size:
-                    key = "geometry/topology_map.json"
-                    topology = json.loads(zf.read(key)) if key in names else None
-                    return zf.read(member), compute_topology_hash(topology)
+                    return zf.read(member), _geometry_id(zf)
     raise NoGeometry("The project has no STEP geometry to export.")
 
 
-def _source_step(settings: Settings, pid: str) -> tuple[bytes, dict]:
+@contextmanager
+def _validated_snapshot(settings: Settings, pid: str):
     from .runtime_registry.aieng import _copy_valid_package
-    from .runtime_registry.step_pair import _read
 
     with tempfile.TemporaryDirectory() as work:
         snapshot = Path(work) / "snapshot.aieng"
         _copy_valid_package(require_project_package(settings, pid), snapshot)
         with zipfile.ZipFile(snapshot) as archive:
-            # Validate the solid(s), but publish original bytes, not a CAD round trip.
-            _, identity = _read(archive, "geometry/source.step")
-            return archive.read(identity["member"]), identity
+            yield archive
+
+
+def _source_step(settings: Settings, pid: str) -> tuple[bytes, dict]:
+    from .runtime_registry.step_pair import _read
+
+    with _validated_snapshot(settings, pid) as archive:
+        # Validate the solid(s), but publish original bytes, not a CAD round trip.
+        _, identity = _read(archive, "geometry/source.step")
+        return archive.read(identity["member"]), identity
+
+
+def _measured_step(settings: Settings, pid: str) -> tuple[bytes, str | None, str]:
+    from .step_change_list import render_changes
+
+    with _validated_snapshot(settings, pid) as archive:
+        source = zipfile.Path(archive, "geometry/source.step")
+        generated = zipfile.Path(archive, "geometry/generated.step")
+        report = render_changes(source, generated)
+        return generated.read_bytes(), _geometry_id(archive), report
 
 
 def _destination(settings: Settings, pid: str, output: str) -> Path:
@@ -78,9 +99,31 @@ def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
     member = inp.get("step_member", "current")
     if member not in ("current", "source"):
         return {"status": "error", "code": "invalid_step_member", "message": "Use step_member current or source."}
+    changes = inp.get("include_changes", False)
+    overwrite = inp.get("overwrite") is True
+    if not isinstance(changes, bool) or (changes and (member != "current" or overwrite)):
+        return {"status": "error", "code": "invalid_include_changes",
+                "message": "include_changes must be boolean; true requires current without overwrite."}
     try:
         target = _destination(settings, pid, str(inp.get("output_path") or ""))
-        if member == "source":
+        companion = target.with_suffix(".changes.md")
+        try:
+            companion.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            return {"status": "error", "code": "file_exists",
+                    "message": "A .changes.md companion exists. Choose a new filename."}
+        if changes:
+            if target.exists():
+                return {"status": "error", "code": "file_exists", "message": "Choose a new STEP filename."}
+            try:
+                content, geometry_id, report = _measured_step(settings, pid)
+            except Exception as exc:
+                return {"status": "error", "code": "changes_unavailable",
+                        "message": f"Cannot compare geometry/source.step and geometry/generated.step: {exc}"}
+            identity = {"geometry_id": geometry_id, "change_list_path": str(companion)}
+        elif member == "source":
             try:
                 content, identity = _source_step(settings, pid)
             except Exception as exc:
@@ -90,12 +133,21 @@ def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
             content, geometry_id = current_step(settings, pid)
             identity = {"geometry_id": geometry_id}
         target.parent.mkdir(exist_ok=True)
-        if inp.get("overwrite") is True:
+        if overwrite:
             # Replace the directory entry atomically; never truncate through a link.
             with tempfile.TemporaryDirectory(dir=target.parent) as work:
                 staged = Path(work) / "model.step"
                 staged.write_bytes(content)
                 staged.replace(target)
+        elif changes:
+            with ExitStack() as rollback:
+                with target.open("xb") as stream:
+                    rollback.callback(target.unlink, missing_ok=True)
+                    with companion.open("x", encoding="utf-8") as markdown:
+                        rollback.callback(companion.unlink, missing_ok=True)
+                        stream.write(content)
+                        markdown.write(report)
+                rollback.pop_all()
         else:
             with target.open("xb") as stream:
                 stream.write(content)
