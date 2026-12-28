@@ -4,7 +4,7 @@ import sys
 import pytest
 
 pytest.importorskip("build123d")
-from build123d import Box, Compound, Cone, Cylinder, Pos, Rot, export_step
+from build123d import Box, Compound, Cone, Cylinder, Pos, Rot, Vertex, export_step
 from build123d.topology import SkipClean
 
 
@@ -39,6 +39,30 @@ def test_one_pilot_among_counterbored_peers(tmp_path):
     assert report.count("\n- ") == 1
     assert "Z axis at X=15.0000, Y=2.0000, Z=[-5.0000, 2.0000]" in report
     assert "inward diameter 4.0000 → 6.0000 mm" in report
+
+
+def test_standalone_vertices_excluded_per_side(tmp_path):
+    before = Compound(children=[plate(), Vertex(30, 0, 0), Vertex(40, 0, 0)])
+    after = Compound(children=[plate(3), Vertex(50, 0, 0)])
+    report = compare(tmp_path, before, after)
+    assert "standalone vertices excluded (original=2, edited=1)" in report
+    assert "Point preservation not assessed" in report
+    assert "inward diameter 4.0000 → 6.0000 mm" in report
+
+
+@pytest.mark.parametrize("case", ["points", "edge", "face"])
+def test_reject_unsupported_geometry_with_vertices(tmp_path, case):
+    from app.step_change_list import render_changes
+
+    box = Box(6, 4, 2)
+    children = [Vertex(10, 0, 0)]
+    if case != "points":
+        children.extend([box, box.edges()[0] if case == "edge" else box.faces()[0]])
+    path = tmp_path / "unsupported.step"
+    export_step(Compound(children=children), path)
+    error = "No solid faces" if case == "points" else "Unsupported non-solid"
+    with pytest.raises(ValueError, match=error):
+        render_changes(path, path)
 
 
 def chamfered(r, opening=5):
