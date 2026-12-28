@@ -364,7 +364,8 @@ def _valid_bore_measurement(measured: Any, target: dict[str, Any]) -> bool:
             pin = measured.get("pin_diameter_mm")
             overlap = measured.get("overlap_mm3")
             if not (type(bore) in (int, float) and math.isfinite(bore)
-                    and type(pin) in (int, float) and pin == target.get("diameter_mm") and pin <= bore
+                    and type(pin) in (int, float) and pin == target.get("diameter_mm")
+                    and bore > 0 and pin - bore <= min(64 * math.ulp(bore), 1e-10)
                     and type(overlap) in (int, float) and overlap == 0):
                 return False
             measured = dict(measured, diameter_mm=pin)
