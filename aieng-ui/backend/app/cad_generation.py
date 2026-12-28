@@ -5632,9 +5632,9 @@ def _execute_build123d_code(
                 timeout=timeout,
                 env=_runner_subprocess_env(),
                 stdin=subprocess.DEVNULL,
-                popen=warm_python.popen,
+                popen=warm_python.builds.popen,
             )
-            warm_python.prepare(_runner_subprocess_env())
+            warm_python.builds.prepare(_runner_subprocess_env())
         except (subprocess.TimeoutExpired, MemoryCapExceeded) as exc:
             if stdout_sink is not None:
                 output = exc.stdout or ""
@@ -6479,6 +6479,15 @@ def get_brief(settings: Any, project_id: str, _inp: dict[str, Any] | None = None
     return {**brief, "status": "ok", "project_id": project_id, "targets_id": targets_id}
 
 
+def _expect_assembly_feedback(project: dict[str, Any]) -> None:
+    """Load the check's process while an edited assembly rebuilds.
+
+    Starting it takes about 0.6 s, the check itself about 0.05 s.
+    """
+    if len(project.get("named_parts") or []) > 1:
+        warm_python.checks.prepare(_runner_subprocess_env())
+
+
 def _assembly_feedback(
     settings: Any, project_id: str, topo: dict[str, Any], step_bytes: bytes,
 ) -> dict[str, Any]:
@@ -6877,7 +6886,7 @@ def _execute_build123d_code_streaming(
         out_stl = tmp / "result.stl"
         out_glb = tmp / "result.glb"
 
-        proc = warm_python.popen(
+        proc = warm_python.builds.popen(
             [
                 sys.executable,
                 str(runner_path),
@@ -6916,7 +6925,7 @@ def _execute_build123d_code_streaming(
                         break
                 yield {"kind": "heartbeat", "elapsed_s": int(elapsed)}
             if not timed_out:
-                warm_python.prepare(_runner_subprocess_env())
+                warm_python.builds.prepare(_runner_subprocess_env())
             if timed_out:
                 yield {
                     "kind": "error",
@@ -11133,6 +11142,7 @@ def _apply_parameter_edits(
             "proposal_id": proposal_id,
         }
 
+    _expect_assembly_feedback(project)
     # 3. Preview / build the modified geometry in memory (package not touched)
     preview = _compute_parameter_edit_preview(
         settings, pkg_path, contract, new_value, timeout=timeout, group_edits=changes if grouped else None
@@ -11441,6 +11451,7 @@ def _rebuild_after_part_edit(
             before_fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
             model_kind = before_fg.get("model_kind", "auto")
 
+    _expect_assembly_feedback(project)
     try:
         cached_result = _execute_build123d_cached(
             settings,

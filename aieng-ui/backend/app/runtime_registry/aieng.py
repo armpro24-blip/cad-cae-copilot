@@ -1634,7 +1634,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         name = str(_inp.get("name") or "").strip() or "Untitled project"
         project = save_project(active_settings, default_project(name))
         # A build usually follows, and the agent writes its code meanwhile.
-        warm_python.prepare(_runner_subprocess_env())
+        warm_python.builds.prepare(_runner_subprocess_env())
         return {
             "id": project["id"],
             "name": project["name"],

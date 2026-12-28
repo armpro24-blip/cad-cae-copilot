@@ -34,6 +34,10 @@ script and exits. It is used only when the environment is unchanged, and it exit
 after 10 idle minutes or when the backend does. The timeout and the caps below
 apply to it from the moment it receives the script.
 
+When a parameter edit, or replacing or removing a part, rebuilds a model with several
+parts, a second spare imports the geometry kernel meanwhile for the interference
+check that follows. The same rules apply to it.
+
 ## Execution boundary by mode
 
 | Mode | Process model | Wall-clock timeout | OS resource caps (mem/CPU/file) | Filesystem | Network |
