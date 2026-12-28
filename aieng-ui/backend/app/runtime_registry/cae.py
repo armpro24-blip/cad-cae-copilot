@@ -2295,7 +2295,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return {
                     "status": "error", "code": "invalid_input",
                     "message": "Provide a project_id and load_envelope with component Ux/Uy/Uz, "
-                               "finite positive limit_mm and optionally a nonempty list of unique run_### run_ids. "
+                               "finite positive limit_mm and optionally unique run_ids "
+                               "(1-64 ASCII letters, digits, underscores or hyphens). "
                                "redistribute_force_n requires three numbers and exactly two run_ids. "
                                "min_share_fraction requires redistribution and a finite number in [0, 0.5].",
                 }
