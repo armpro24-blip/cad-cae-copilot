@@ -21,6 +21,7 @@ from typing import Any, TypedDict
 
 import yaml
 
+from aieng.zip_copy import read_raw, write_raw
 from .cae_artifact_detector import (
     CAE_ARTIFACT_PATHS,
     audit_only_paths,
@@ -755,7 +756,7 @@ def write_design_target_comparisons_package(
                 if info.filename == summary_path or info.filename in seen:
                     continue
                 seen.add(info.filename)
-                data = b"" if info.is_dir() else package.read(info.filename)
+                data = read_raw(package, info)
                 members.append((info, data))
     except zipfile.BadZipFile as exc:
         raise ValueError(f"package is not a valid zip archive: {path}") from exc
@@ -778,7 +779,7 @@ def write_design_target_comparisons_package(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data in members:
-                out_package.writestr(info, data)
+                write_raw(out_package, info, data)
             if RESULTS_DIR not in existing_filenames:
                 out_package.writestr(RESULTS_DIR, b"")
             out_package.writestr(
@@ -986,7 +987,7 @@ def _read_existing_members(package: zipfile.ZipFile) -> list[tuple[zipfile.ZipIn
         if info.filename in skip or info.filename in seen:
             continue
         seen.add(info.filename)
-        data = b"" if info.is_dir() else package.read(info.filename)
+        data = read_raw(package, info)
         members.append((info, data))
     return members
 
@@ -1021,7 +1022,7 @@ def _rewrite_package_with_summary(
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data in existing_members:
                 if not field_summaries or info.filename not in field_summaries:
-                    out_package.writestr(info, data)
+                    write_raw(out_package, info, data)
             if RESULTS_DIR not in existing_filenames:
                 out_package.writestr(RESULTS_DIR, b"")
             out_package.writestr("manifest.json", manifest_json)

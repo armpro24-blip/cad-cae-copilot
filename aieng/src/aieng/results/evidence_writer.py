@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from aieng.zip_copy import read_raw, write_raw
 from aieng import FORMAT_VERSION
 
 EVIDENCE_INDEX_PATH = "results/evidence_index.json"
@@ -91,7 +92,7 @@ def write_evidence_scaffold_package(
     try:
         with zipfile.ZipFile(temp, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             for info, data in members:
-                zf.writestr(info, data)
+                write_raw(zf, info, data)
             if RESULTS_DIR not in names:
                 zf.writestr(RESULTS_DIR, b"")
             zf.writestr("manifest.json", manifest_json)
@@ -182,7 +183,7 @@ def _read_members(
         if info.filename in exclude or info.filename in seen:
             continue
         seen.add(info.filename)
-        data = b"" if info.is_dir() else zf.read(info.filename)
+        data = read_raw(zf, info)
         members.append((info, data))
     return members
 
@@ -360,7 +361,7 @@ def _rewrite_with_updates(
                 if info.filename in updates:
                     zf.writestr(info.filename, updates[info.filename])
                 else:
-                    zf.writestr(info, data)
+                    write_raw(zf, info, data)
         shutil.move(str(temp), path)
     finally:
         if temp.exists():

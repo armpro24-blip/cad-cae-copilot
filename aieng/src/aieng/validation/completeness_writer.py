@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aieng.zip_copy import read_raw, write_raw
 from aieng import FORMAT_VERSION
 from aieng.validation.status_writer import reject_duplicate_solver_sources
 
@@ -95,7 +96,7 @@ def write_completeness_report_package(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out:
             for info, data in members:
-                out.writestr(info, data)
+                write_raw(out, info, data)
             if VALIDATION_DIR not in existing_filenames:
                 out.writestr(VALIDATION_DIR, b"")
             out.writestr("manifest.json", manifest_json)
@@ -579,7 +580,7 @@ def _read_members(package: zipfile.ZipFile, exclude: set[str]) -> list[tuple[zip
         if info.filename in exclude or info.filename in seen:
             continue
         seen.add(info.filename)
-        data = b"" if info.is_dir() else package.read(info.filename)
+        data = read_raw(package, info)
         members.append((info, data))
     return members
 

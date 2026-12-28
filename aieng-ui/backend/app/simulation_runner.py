@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from aieng.zip_copy import copy_member
 import zipfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
@@ -175,7 +176,7 @@ def _write_results_to_package(
         with zipfile.ZipFile(package_path, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in files:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for archive_path, content_bytes in files.items():
                 dst.writestr(archive_path, content_bytes)
         tmp.replace(package_path)
@@ -1249,7 +1250,7 @@ def _write_members_to_package(package_path: Path, files: dict[str, bytes]) -> No
              zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in files:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for archive_path, content_bytes in files.items():
                 dst.writestr(archive_path, content_bytes)
         tmp.replace(package_path)

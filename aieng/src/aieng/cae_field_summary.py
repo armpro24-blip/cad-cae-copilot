@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.zip_copy import read_raw, write_raw
 from .schema_versions import FIELD_SUMMARY_SCHEMA
 
 FIELD_REGIONS_PATH = "results/field_regions.json"
@@ -290,7 +291,7 @@ def _read_existing_members(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, b
         if info.filename in skip or info.filename in seen:
             continue
         seen.add(info.filename)
-        members.append((info, b"" if info.is_dir() else zf.read(info.filename)))
+        members.append((info, read_raw(zf, info)))
     return members
 
 
@@ -316,7 +317,7 @@ def _rewrite_package(
     try:
         with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for info, data in members:
-                zf.writestr(info, data)
+                write_raw(zf, info, data)
             if RESULTS_DIR not in existing_filenames:
                 zf.writestr(RESULTS_DIR, b"")
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")

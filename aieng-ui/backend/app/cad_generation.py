@@ -24,6 +24,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from aieng.zip_copy import copy_member, read_raw, write_raw
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -7197,7 +7198,7 @@ def _write_cad_artifacts(
             ):
                 for item in src.infolist():
                     if item.filename not in artifacts and item.filename not in drop:
-                        dst.writestr(item, src.read(item.filename))
+                        copy_member(dst, item, src)
                 for name, data in artifacts.items():
                     dst.writestr(name, data)
             handoff_warnings = _refresh_cad_handoff(tmp, aieng_root)
@@ -7438,7 +7439,7 @@ def _write_last_edit_diff(
             ):
                 for item in src.infolist():
                     if item.filename != _LAST_EDIT_DIFF_MEMBER:
-                        dst.writestr(item, src.read(item.filename))
+                        copy_member(dst, item, src)
                 dst.writestr(_LAST_EDIT_DIFF_MEMBER, data)
             tmp.replace(pkg_path)
         except Exception:
@@ -7735,7 +7736,7 @@ def reconcile_shape_ir_provenance(
             ):
                 for item in src.infolist():
                     if item.filename not in replacements:
-                        dst.writestr(item, src.read(item.filename))
+                        copy_member(dst, item, src)
                 for name, data in replacements.items():
                     dst.writestr(name, data)
             tmp.replace(pkg_path)
@@ -7923,7 +7924,7 @@ def _write_mesh_artifacts(
         ):
             for item in src.infolist():
                 if item.filename not in artifacts:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in artifacts.items():
                 dst.writestr(name, data)
         tmp.replace(pkg_path)
@@ -8039,7 +8040,7 @@ def _replace_member(pkg_path: Path, name: str, data: bytes) -> None:
         ):
             for item in src.infolist():
                 if item.filename != name:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(name, data)
         tmp.replace(pkg_path)
     except Exception:
@@ -8401,7 +8402,7 @@ def make_candidate_recompiler(baseline_package_path: Path) -> Any:
             ):
                 for item in src.infolist():
                     if item.filename != "geometry/shape_ir.json":
-                        dst.writestr(item, src.read(item.filename))
+                        copy_member(dst, item, src)
                 dst.writestr("geometry/shape_ir.json",
                              json.dumps(candidate_shape_ir).encode())
             summary = recompile_shape_ir_package(tmp)
@@ -9340,7 +9341,7 @@ def _mark_cae_mapping_stale(pkg_path: Path) -> None:
                 if item.filename == "simulation/cae_mapping.json":
                     dst.writestr(item, json.dumps(data, indent=2).encode())
                 else:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
         tmp.replace(pkg_path)
     except Exception:
         tmp.unlink(missing_ok=True)
@@ -9669,7 +9670,7 @@ def set_reference_image(
             ):
                 for item in src.infolist():
                     if item.filename not in artifacts:
-                        dst.writestr(item, src.read(item.filename))
+                        copy_member(dst, item, src)
                 for name, data in artifacts.items():
                     dst.writestr(name, data)
             tmp.replace(pkg_path)
@@ -11295,7 +11296,7 @@ def _append_parametric_edit_audit_log(
     try:
         with zipfile.ZipFile(pkg_path, "r") as zf:
             members = [
-                (info, b"" if info.is_dir() else zf.read(info.filename))
+                (info, read_raw(zf, info))
                 for info in zf.infolist()
                 if info.filename != _AUDIT_LOG_MEMBER
             ]
@@ -11331,7 +11332,7 @@ def _append_parametric_edit_audit_log(
                 if info.filename in seen:
                     continue
                 seen.add(info.filename)
-                out_zf.writestr(info, data)
+                write_raw(out_zf, info, data)
             out_zf.writestr(_AUDIT_LOG_MEMBER, new_log)
         shutil.move(str(tmp_path), pkg_path)
     except Exception as exc:

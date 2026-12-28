@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.zip_copy import read_raw, write_raw
 from .cae_simulation_run_summary import ARCHIVE_REVIEW, _archived_run_ids
 from .schema_versions import CAE_PREPROCESSING_SUMMARY_SCHEMA
 
@@ -428,7 +429,7 @@ def _read_existing_members(package: zipfile.ZipFile) -> list[tuple[zipfile.ZipIn
         if info.filename in skip or info.filename in seen:
             continue
         seen.add(info.filename)
-        data = b"" if info.is_dir() else package.read(info.filename)
+        data = read_raw(package, info)
         members.append((info, data))
     return members
 
@@ -456,7 +457,7 @@ def _rewrite_package_with_preprocessing(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as out_package:
             for info, data in existing_members:
-                out_package.writestr(info, data)
+                write_raw(out_package, info, data)
             if SIMULATION_DIR not in existing_filenames:
                 out_package.writestr(SIMULATION_DIR, b"")
             out_package.writestr("manifest.json", manifest_json)

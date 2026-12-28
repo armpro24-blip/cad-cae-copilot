@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import tempfile
+from aieng.zip_copy import copy_member
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -332,7 +333,7 @@ def _stage_cad_restore(package: Path, snapshot: Path, staged: Path, tool: str = 
         with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as out:
             for item in live.infolist():
                 if item.filename not in replaced:
-                    out.writestr(item, live.read(item))
+                    copy_member(out, item, live)
             for name, data in changes.items():
                 out.writestr(name, data)
         return state["current_geometry_revision"]

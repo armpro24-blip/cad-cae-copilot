@@ -51,6 +51,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from aieng.zip_copy import read_raw, write_raw
 from .. import FORMAT_VERSION
 from ..schema_versions import FIELD_REGIONS_SCHEMA
 
@@ -858,7 +859,7 @@ def _write_regions_package(
     try:
         with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             for info, data in members:
-                zf.writestr(info, data)
+                write_raw(zf, info, data)
             zf.writestr("manifest.json", manifest_json)
             zf.writestr(FIELD_REGIONS_PATH, payload_bytes)
         shutil.move(str(temp_path), path)
@@ -886,6 +887,6 @@ def _read_existing_members(
         if info.filename in skip or info.filename in seen:
             continue
         seen.add(info.filename)
-        data = b"" if info.is_dir() else package.read(info.filename)
+        data = read_raw(package, info)
         members.append((info, data))
     return members
