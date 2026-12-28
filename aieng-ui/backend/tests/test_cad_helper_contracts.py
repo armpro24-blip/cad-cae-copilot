@@ -553,7 +553,7 @@ def test_mate_concentric_flush_side_schema() -> None:
     from app.runtime_tool_schemas import TOOL_SCHEMAS
 
     guide = TOOL_SCHEMAS["cad.execute_build123d"]["properties"]["code"]["description"]
-    for term in ("fixed_axis_side", "moving_axis_side", "+X", "-X", "seat plane", "Ties", "exactly two"):
+    for term in ("fixed_axis_side", "moving_axis_side", "±X/Y/Z", "+X", "seat plane", "Ties", "exactly two"):
         assert term in guide
 
 
