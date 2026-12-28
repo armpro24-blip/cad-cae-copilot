@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 
@@ -89,7 +90,7 @@ def contain(proc: subprocess.Popen, memory_mb: int) -> Containment:
 
 def run_limited(
     cmd: list[str], *, timeout: float, memory_mb: int, label: str, capture_output: bool = False,
-    **popen_kwargs: Any,
+    popen: Callable[..., subprocess.Popen] | None = None, **popen_kwargs: Any,
 ) -> subprocess.CompletedProcess:
     """``subprocess.run`` with the process tree contained (see ``contain``).
 
@@ -97,12 +98,13 @@ def run_limited(
     killing the whole tree, and ``MemoryCapExceeded`` when the process failed
     and Windows reported a job memory violation. The violation alone does not
     establish why the child exited; the exception retains its exit code/output.
+    ``popen`` replaces ``subprocess.Popen`` as the way to get the process.
     """
-    if os.name != "nt":
+    if os.name != "nt" and popen is None:
         return subprocess.run(cmd, timeout=timeout, capture_output=capture_output, **popen_kwargs)
     if capture_output:
         popen_kwargs["stdout"] = popen_kwargs["stderr"] = subprocess.PIPE
-    proc = subprocess.Popen(cmd, **popen_kwargs)
+    proc = (popen or subprocess.Popen)(cmd, **popen_kwargs)
     job = contain(proc, memory_mb)
     try:
         try:

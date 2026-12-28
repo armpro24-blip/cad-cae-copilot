@@ -28,6 +28,12 @@ All of them run the code in a **separate Python subprocess** (`sys.executable`
 running a generated runner script in a `tempfile.TemporaryDirectory`). The
 caller's code never runs in the backend/MCP process itself.
 
+After a build123d run, `app/warm_python.py` starts one spare process that imports
+build123d and waits, so the next run skips that start-up time. A spare runs one
+script and exits. It is used only when the environment is unchanged, and it exits
+after 10 idle minutes or when the backend does. The timeout and the caps below
+apply to it from the moment it receives the script.
+
 ## Execution boundary by mode
 
 | Mode | Process model | Wall-clock timeout | OS resource caps (mem/CPU/file) | Filesystem | Network |
