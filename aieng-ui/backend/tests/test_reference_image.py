@@ -360,4 +360,4 @@ def test_the_advertised_schema_carries_the_url_restriction() -> None:
         TOOL_SCHEMAS["cad.set_reference_image"]["properties"][key]["description"]
         for key in ("image_url", "image_path")
     )
-    assert "exactly one" in both, "the schema must still SAY what it cannot express"
+    assert "exactly one" in both.lower(), "the schema must still SAY what it cannot express"
