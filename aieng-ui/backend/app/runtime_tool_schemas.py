@@ -17,12 +17,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from .project_io import _RUN_ID_PATTERN
-
 MAX_BODY_PAIRS = 16
 
 # JSON Schema searches rather than full-matches; Python's $ permits a final LF.
-_ENVELOPE_RUN_ID = {"type": "string", "pattern": _RUN_ID_PATTERN.pattern + r"(?!\n)", "maxLength": 64}
+_ENVELOPE_RUN_ID = {"type": "string", "pattern": r"^[a-zA-Z0-9_-]{1,64}$(?!\n)", "maxLength": 64}
 
 
 def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
