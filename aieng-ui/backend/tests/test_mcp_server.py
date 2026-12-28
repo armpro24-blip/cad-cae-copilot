@@ -105,9 +105,8 @@ def test_mcp_server_registers_runtime_tools(mcp_server) -> None:
 
 
 @pytest.fixture
-def receive_project(tmp_path, monkeypatch):
+def empty_receiver(tmp_path, monkeypatch):
     import asyncio
-    from pathlib import Path
     from app import mcp_server as ms
 
     data = tmp_path / "data"
@@ -120,10 +119,18 @@ def receive_project(tmp_path, monkeypatch):
         return json.loads(_tool_text(asyncio.run(server.call_tool(tool, args))))
 
     pid = call("aieng_create_project", name="Receiver")["id"]
+    return call, data / "projects" / pid
+
+
+@pytest.fixture
+def receive_project(tmp_path, empty_receiver):
+    from pathlib import Path
+
+    call, project = empty_receiver
     source = tmp_path / "received.aieng"
     fork = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
     source.write_bytes(fork.read_bytes())
-    return call, data / "projects" / pid, source
+    return call, project, source
 
 
 def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
@@ -662,6 +669,30 @@ def test_portable_acceptance_invalid_evidence(receive_project):
     assert call("aieng_inspect_package", **args)["cad_acceptance"]["status"] == "invalid"
     assert call("cad_save_acceptance", **replacement)["status"] == "error"
     assert not (project / "exports").exists()
+
+
+def test_import_validation_receipt(empty_receiver, tmp_path) -> None:
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    call, project = empty_receiver
+    source = tmp_path / "incoming.aieng"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+    args = dict(project_id=project.name, sourcePath=str(source))
+    failed = call("aieng_convert", **args)
+    assert failed["status"] == "error" and "package_sha256" not in failed
+    assert "validation passed" not in failed["message"].lower()
+
+    sample = Path(__file__).resolve().parents[3] / "docs/assets/cantilever/beam.aieng"
+    source.write_bytes(sample.read_bytes())
+    result = call("aieng_convert", **args)
+    assert result["status"] == "completed", result
+    assert result["package_sha256"] == hashlib.sha256(sample.read_bytes()).hexdigest()
+    message = result["message"]
+    assert "Package structure validation passed at import" in message
+    assert "only for the exact archive bytes identified by package_sha256" in message
+    assert "Warnings may remain" in message and "not engineering approval" in message
 
 
 def test_receive_project_package(receive_project) -> None:
