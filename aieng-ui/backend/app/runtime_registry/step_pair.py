@@ -153,6 +153,19 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
 _LAND_BUDGET = 4096
 
 
+def _land_box(shape: TopoDS_Shape) -> Bnd_Box:
+    # Bound exact geometry with shape tolerances, not a display tessellation.
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box, False)
+    if shape.ShapeType() == TopAbs_EDGE:
+        # Extrema also considers endpoint vertices, which have their own tolerances.
+        for endpoint in (TopExp.FirstVertex_s(shape), TopExp.LastVertex_s(shape)):
+            BRepBndLib.Add_s(endpoint, box, False)
+    if box.IsVoid() or box.IsOpen() or not all(map(math.isfinite, box.Get())):
+        raise ValueError("Invalid land bounds")
+    return box
+
+
 def measure_lands(faces: list[dict], land_faces: dict[str, TopoDS_Face]) -> None:
     """Annotate only the requested page, bounding edge visits and distance calls together."""
     remaining = _LAND_BUDGET
@@ -176,36 +189,48 @@ def measure_lands(faces: list[dict], land_faces: dict[str, TopoDS_Face]) -> None
                 edges.Next()
             if not boundary or outer.IsNull():
                 raise ValueError("Incomplete STEP face boundary")
-            boundaries.append(boundary)
+            boundaries.extend(boundary)
             if not wire.IsSame(outer) and len(boundary) == 1:
                 curve = BRepAdaptor_Curve(boundary[0])
                 if curve.GetType() == GeomAbs_Circle and math.isclose(
                     curve.LastParameter() - curve.FirstParameter(), math.tau, abs_tol=Precision.Angular_s()
                 ):
-                    rims.append((boundary, curve.Circle()))
+                    rims.append((boundary[0], curve.Circle()))
             wires.Next()
 
         row["lands"] = []
+        if not rims:
+            continue
+        boxes = [_land_box(edge) for edge in boundaries]
         for rim, circle in rims:
             # On a valid plane every competing wire lies outside the inner disk.
-            # Check each trimmed edge separately so a failed edge cannot be skipped.
             center = circle.Location()
             vertex = BRepBuilderAPI_MakeVertex(center).Vertex()
-            nearest = math.inf
-            for boundary in boundaries:
-                if boundary is rim:
+            point = _land_box(vertex)
+            # Only compare cached boxes in the quadratic pass. Stop only when
+            # no remaining edge can improve an actual trimmed-edge distance.
+            candidates = []
+            for i, box in enumerate(boxes):
+                if boundaries[i] is rim:
                     continue
-                for edge in boundary:
-                    remaining -= 1
-                    if remaining < 0:
-                        raise ValueError("Land measurement budget exceeded; request fewer faces")
-                    check = BRepExtrema_DistShapeShape(vertex, edge)
-                    if not check.IsDone() or not check.NbSolution():
-                        raise ValueError("Incomplete land distance check")
-                    distance = check.Value()
-                    if not math.isfinite(distance) or distance < 0:
-                        raise ValueError("Invalid land distance")
-                    nearest = min(nearest, distance)
+                lower = point.Distance(box)
+                if not math.isfinite(lower) or lower < 0:
+                    raise ValueError("Invalid land bounds")
+                candidates.append((lower, i))
+            nearest = math.inf
+            for lower, index in sorted(candidates):
+                if lower > nearest:
+                    break
+                remaining -= 1
+                if remaining < 0:
+                    raise ValueError("Land measurement budget exceeded; request fewer faces")
+                check = BRepExtrema_DistShapeShape(vertex, boundaries[index])
+                if not check.IsDone() or not check.NbSolution():
+                    raise ValueError("Incomplete land distance check")
+                distance = check.Value()
+                if not math.isfinite(distance) or distance < 0:
+                    raise ValueError("Invalid land distance")
+                nearest = min(nearest, distance)
             gap = nearest - circle.Radius()
             if not math.isfinite(gap) or gap < 0:
                 raise ValueError("Invalid land distance")
