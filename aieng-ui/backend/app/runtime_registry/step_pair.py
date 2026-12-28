@@ -16,7 +16,7 @@ from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Precision import Precision
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp
 from OCP.TopTools import TopTools_IndexedMapOfShape
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
@@ -169,6 +169,18 @@ def _recorded_last_edit(snapshot: Path, archive: ZipFile) -> dict | None:
     return {key: edit[key] for key in keys if key in edit}
 
 
+def _bore_difference(source: TopoDS_Shape, generated: TopoDS_Shape) -> dict | None:
+    from ..step_bore import bore_site_difference, solid_faces
+
+    for solid in (source, generated):
+        for kind, limit in ((TopAbs_FACE, 1024), (TopAbs_EDGE, 4096)):
+            items = TopTools_IndexedMapOfShape()
+            TopExp.MapShapes_s(solid, kind, items)
+            if items.Size() > limit:
+                return None
+    return bore_site_difference(solid_faces([source]), solid_faces([generated]))
+
+
 def compare_step_pair(snapshot: Path) -> dict:
     """Measure directed differences in the imported global frame without registration."""
     with ZipFile(snapshot) as archive:
@@ -178,6 +190,17 @@ def compare_step_pair(snapshot: Path) -> dict:
     result = {"source": source_info, "generated": generated_info,
               **_cuts(source, generated, source_info["volume_mm3"], generated_info["volume_mm3"]),
               **_scope("source", "generated")}
+    if result["added"]["volume_mm3"] and result["removed"]["volume_mm3"]:
+        try:
+            site = _bore_difference(source, generated)
+        except Exception:
+            site = None  # Optional face extraction must not invalidate successful cuts.
+        if site:
+            result["bore_site_difference"] = site
+            result["scope"] += (
+                " Inward wall sites only (original = source, edited = generated);"
+                " no feature identity, edit history or through status inferred."
+            )
     if edit:
         result["recorded_last_edit"] = edit
         result["scope"] += (

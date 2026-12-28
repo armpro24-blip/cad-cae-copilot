@@ -2,7 +2,6 @@
 
 import argparse
 import math
-from collections import defaultdict
 from io import BytesIO
 from pathlib import Path
 
@@ -10,41 +9,9 @@ from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
 
-from aieng.geometry.backend import _build_entities_ocp
-
 from .cylinder_changes import _walls, cylinder_changes
 from .runtime_registry.step_pair import _solids, _volume
-
-
-def _join_halves(faces: dict) -> None:
-    """Reconstruct a wall only from two semicylinders sharing both seams."""
-    groups = defaultdict(list)
-    for face in faces.values():
-        if (not face.get("bounding_box") or not face.get("cylinder_facing")
-                or not math.isclose(face.get("sweep_radians", 0), math.pi, abs_tol=1e-6)):
-            continue
-        axis = [round(abs(v), 5) for v in face["axis"]]
-        if sorted(axis) != [0, 0, 1]:
-            continue
-        i = axis.index(1)
-        center = tuple(round(v, 4) for j, v in enumerate(face["axis_point"]) if j != i)
-        box = face["bounding_box"]
-        low, high = round(box[i], 4), round(box[i + 3], 4)
-        expected = math.pi * face["radius"] * (high - low)
-        if math.isclose(face.get("area", 0), expected, abs_tol=1e-5):
-            groups[face["body_id"], face.get("cylinder_facing"), i, center,
-                   face["radius"], low, high].append(face)
-    for halves in groups.values():
-        if len(halves) != 2:
-            continue
-        a, b = halves
-        if len(set(a.get("edge_ids", ())).intersection(b.get("edge_ids", ()))) != 2:
-            continue
-        a["bounding_box"] = [(min if j < 3 else max)(u, v) for j, (u, v) in
-                             enumerate(zip(a["bounding_box"], b["bounding_box"]))]
-        a["area"] += b["area"]
-        a["sweep_radians"] = math.tau
-        del faces[b["id"]]
+from .step_bore import bore_site_difference, solid_faces
 
 
 def _faces(path: Path) -> dict:
@@ -58,21 +25,12 @@ def _faces(path: Path) -> dict:
     shape = reader.OneShape()
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape: {path}")
-    faces = {}
-    for i, solid in enumerate(_solids(shape)):
+    solids = list(_solids(shape))
+    for solid in solids:
         _volume(solid)
-        for face in _build_entities_ocp(solid):
-            if face["type"] != "face":
-                continue
-            # Compare world sites across all occurrences, never STEP traversal order.
-            face["id"] = f'{i}:{face["id"]}'
-            face["body_id"] = i
-            if "radius" in face:
-                face["radius"] = round(2 * face["radius"], 4) / 2
-            faces[face["id"]] = face
+    faces = solid_faces(solids)
     if not faces:
         raise ValueError(f"No solid faces in {path}")
-    _join_halves(faces)
     return faces
 
 
@@ -114,6 +72,18 @@ def _chamfers(faces: dict, sites: dict, other: dict) -> dict:
 
 
 def _measurements(before: dict, after: dict):
+    site = bore_site_difference(before, after)
+    if site:
+        axis = site["axis"]
+        low, high = site["axial_span_mm"]
+        original, edited, offset = (
+            ", ".join(f"{k}={v:{fmt}}" for k, v in site[field].items())
+            for field, fmt in (("original_mm", "z.4f"), ("edited_mm", "z.4f"), ("offset_mm", "+z.4f"))
+        )
+        yield (f'- {axis} axis inward wall sites, {axis}=[{low:z.4f}, {high:z.4f}], '
+               f'diameter {site["diameter_mm"]:.4f}: original {original} → edited {edited}; '
+               f'offset {offset}, distance {site["distance_mm"]:.4f} mm. '
+               'Site difference only; identity, edit history and through status unknown.')
     original, original_stacks = _walls(before)
     sites, stacks = _walls(after)
     locations = {face["id"]: site for site, face in sites.items() if len(site) == 4}

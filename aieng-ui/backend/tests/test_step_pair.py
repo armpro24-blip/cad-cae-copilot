@@ -61,6 +61,36 @@ def test_shifted_equal_volume_and_empty(project):
     assert result["added"] == result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
+@pytest.mark.parametrize("case", ["single", "rotation", "multiple", "size", "depth", "interrupted"])
+def test_inward_wall_sites(project, case):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder, Pos, Rot
+
+    def part(edited):
+        x = 3 if edited else (-3 if case == "rotation" else 1)
+        radius = 3 if edited and case == "size" else 2
+        depth = 4 if edited and case == "depth" else 5
+        stock = Box(30, 20, 10) - Pos(x, 0, 5 - depth / 2) * Cylinder(radius, depth)
+        if case == "interrupted":
+            stock -= Pos(0, 0, 2) * Rot(0, 90, 0) * Cylinder(1, 32)
+        if case != "rotation":
+            stock -= Pos(-10 if edited and case == "multiple" else -8, 0, 2.5) * Cylinder(2, 5)
+        return stock
+
+    package, inspect = project
+    _step(package, "source", part(False))
+    _step(package, "generated", part(True))
+    result = inspect(compare_step_pair=True)
+    if case == "single":
+        assert result["bore_site_difference"] == dict(
+            axis="Z", diameter_mm=4, axial_span_mm=[0, 5],
+            original_mm={"X": 1, "Y": 0}, edited_mm={"X": 3, "Y": 0},
+            offset_mm={"X": 2, "Y": 0}, distance_mm=2,
+        )
+    else:
+        assert "bore_site_difference" not in result
+
+
 def test_curved_step_pair(project):
     pytest.importorskip("build123d")
     from build123d import Sphere

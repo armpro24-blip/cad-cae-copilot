@@ -69,6 +69,23 @@ def test_two_seams_to_one_wall(tmp_path):
     assert "Z=[-5.0000, 5.0000]: inward diameter 4.0000 → 6.0000 mm" in report
 
 
+def test_split_to_full_site_difference(tmp_path):
+    part = Box(20, 20, 10)
+    with SkipClean():
+        for y in (-5, 5):
+            part -= Cylinder(2, 12) & (Pos(0, y, 0) * Box(20, 10, 20))
+    report = compare(tmp_path, part, Box(20, 20, 10) - Pos(-3, 4, 0) * Cylinder(2, 12))
+    assert "Z=[-5.0000, 5.0000], diameter 4.0000" in report
+    assert "original X=0.0000, Y=0.0000 → edited X=-3.0000, Y=4.0000" in report
+    assert "offset X=-3.0000, Y=+4.0000, distance 5.0000 mm" in report
+    assert "identity, edit history and through status unknown" in report
+
+
+def test_body_translation_is_not_a_site_difference(tmp_path):
+    part = Box(20, 20, 10) - Cylinder(2, 12)
+    assert "No supported changes measured" in compare(tmp_path, part, Pos(1, 0, 0) * part)
+
+
 def test_half_walls_on_separate_solids_are_not_a_match(tmp_path):
     parts = [Pos(0, y, 0) * Box(20, 10, 10) - Cylinder(2, 12) for y in (-5, 5)]
     report = compare(tmp_path, Compound(children=parts), Box(20, 20, 10) - Cylinder(3, 12))
