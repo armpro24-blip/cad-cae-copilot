@@ -537,6 +537,16 @@ def test_build123d_backend_cannot_generate_without_build123d() -> None:
         assert backend.can_generate() is False
 
 
+def test_build123d_backend_checks_without_loading_the_library() -> None:
+    from app.cad_generation import Build123dBackend
+
+    found = importlib.util.find_spec("build123d") is not None
+    with patch.dict("sys.modules"):
+        sys.modules.pop("build123d", None)
+        assert Build123dBackend(MagicMock()).can_generate() is found
+        assert "build123d" not in sys.modules
+
+
 # -- _execute_build123d_code ---------------------------------------------------
 
 def test_execute_build123d_code_success(tmp_path: Path) -> None:

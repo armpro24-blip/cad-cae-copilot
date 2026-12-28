@@ -115,3 +115,17 @@ def test_streaming_build_returns_when_done_and_survives_long_output(monkeypatch)
     warm_python.discard()
     assert events[-1]["kind"] == "result"
     assert time.monotonic() - started < 10
+
+
+def test_creating_a_project_prepares_its_first_build(tmp_path: Path, env, monkeypatch) -> None:
+    from _api_support import _make_patch_settings
+    from app import runtime
+    from app.app_factory import create_app
+    from app.cad_generation import _runner_subprocess_env
+
+    monkeypatch.setenv("PYTHONPATH", env["PYTHONPATH"])
+    create_app(_make_patch_settings(tmp_path))
+    assert runtime.invoke_tool("aieng.create_project", {"name": "first"})["status"] == "empty"
+    spare_pid = warm_python._spare.pid
+
+    assert _run(tmp_path, _runner_subprocess_env())["pid"] == spare_pid

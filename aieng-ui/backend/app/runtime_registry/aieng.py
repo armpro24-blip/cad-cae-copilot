@@ -1611,10 +1611,14 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
 
     def _tool_aieng_create_project(_inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Create a new empty project."""
+        from .. import warm_python
+        from ..cad_generation import _runner_subprocess_env
         from ..project_io import default_project, save_project
 
         name = str(_inp.get("name") or "").strip() or "Untitled project"
         project = save_project(active_settings, default_project(name))
+        # A build usually follows, and the agent writes its code meanwhile.
+        warm_python.prepare(_runner_subprocess_env())
         return {
             "id": project["id"],
             "name": project["name"],
