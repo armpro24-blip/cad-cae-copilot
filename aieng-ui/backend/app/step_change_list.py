@@ -13,11 +13,11 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
 
 from .cylinder_changes import _walls, cylinder_changes
-from .runtime_registry.step_pair import _solids, _volume
+from .runtime_registry.step_pair import _solids, _vertex_scope, _volume
 from .step_bore import _sites, bore_site_difference, solid_faces
 
 
-def _faces(path: Path | zipfile.Path) -> dict:
+def _faces(path: Path | zipfile.Path, *, inspection: dict | None = None) -> dict:
     reader = STEPControl_Reader()
     if reader.ReadStream("part.step", BytesIO(path.read_bytes())) != IFSelect_RetDone:
         raise ValueError(f"Invalid STEP: {path}")
@@ -28,7 +28,7 @@ def _faces(path: Path | zipfile.Path) -> dict:
     shape = reader.OneShape()
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape: {path}")
-    solids = list(_solids(shape))
+    solids = list(_solids(shape, inspection=inspection))
     for solid in solids:
         _volume(solid)
     faces = solid_faces(solids)
@@ -287,12 +287,16 @@ def _measurements(before: dict, after: dict):
 
 def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -> str:
     """Render the measured changes between two STEP files or archive members."""
-    rows = sorted(_measurements(_faces(original), _faces(edited)))
+    original_info, edited_info = {}, {}
+    before = _faces(original, inspection=original_info)
+    after = _faces(edited, inspection=edited_info)
+    rows = sorted(_measurements(before, after))
     report = (
         "# Measured STEP changes\n\n"
         "Partial comparison in STEP coordinates (mm), original → edited. "
         "Matched axis-aligned walls only; other changes are unmeasured. "
-        "These dimensions do not establish edit history, fit or travel.\n\n"
+        "These dimensions do not establish edit history, fit or travel."
+        f"{_vertex_scope(original=original_info, edited=edited_info)}\n\n"
     )
     return report + "\n".join(rows or ["No supported changes measured."]) + "\n"
 
