@@ -18,12 +18,12 @@ _IDLE_SECONDS = 600
 # End of input means the owner closed the pipe or died: exit without running.
 _WAIT_THEN_RUN = """\
 import json, os, sys, types
-import build123d
-for name in ("fastener", "bearing", "gear", "thread", "pipe", "flange", "sprocket"):
+for name in ("build123d", *("bd_warehouse." + part for part in (
+        "fastener", "bearing", "gear", "thread", "pipe", "flange", "sprocket"))):
     try:
-        __import__("bd_warehouse." + name)
+        __import__(name)
     except Exception:
-        pass
+        pass  # The script reports a missing module itself, if it needs it.
 line = sys.stdin.readline()
 if not line:
     os._exit(0)

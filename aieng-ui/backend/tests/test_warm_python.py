@@ -75,6 +75,16 @@ def test_dead_spare_falls_back_to_a_new_process(tmp_path: Path, env) -> None:
     assert _run(tmp_path, env)["pid"] != spare.pid
 
 
+def test_failed_import_in_the_spare_does_not_lose_the_script(tmp_path: Path, env) -> None:
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "build123d.py").write_text("raise ImportError('broken install')", encoding="utf-8")
+    env = {**env, "PYTHONPATH": str(broken)}
+    (tmp_path / "script.py").write_text("print('\"ran\"')", encoding="utf-8")
+    warm_python.prepare(env)
+    assert _run(tmp_path, env) == "ran"
+
+
 def test_spare_exits_when_its_owner_does(tmp_path: Path, env) -> None:
     code = "import os, app.warm_python as w; w.prepare(dict(os.environ)); print(w._spare.pid, flush=True); os._exit(0)"
     backend = str(Path(cad.__file__).parents[1])
