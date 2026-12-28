@@ -991,7 +991,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {"type": "string"},
             "output_path": {"type": "string"},
-            "step_member": {"type": "string", "enum": ["current", "source"], "default": "current"},
+            "step_member": {"type": "string", "enum": ["current", "source", "undo"], "default": "current"},
+            "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
             "include_changes": {"type": "boolean", "default": False},
             "overwrite": {"type": "boolean", "default": False},
         },

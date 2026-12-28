@@ -121,7 +121,7 @@ def test_step_member_schema_and_validation(packaged):
     assert "include_changes" not in schema["required"]
     assert schema["properties"]["include_changes"] == dict(type="boolean", default=False)
     assert "step_member" not in schema["required"]
-    assert schema["properties"]["step_member"] == dict(type="string", enum=["current", "source"], default="current")
+    assert schema["properties"]["step_member"] == dict(type="string", enum=["current", "source", "undo"], default="current")
     for bad in (None, "", False, [], "generated", "geometry/source.step"):
         assert runtime.invoke_tool("cad.export_step", dict(inp, step_member=bad))["code"] == "invalid_step_member"
     assert not (package.parent / "exports" / inp["output_path"]).exists()
@@ -224,6 +224,78 @@ def test_current_step_after_edit(project):
     response = client.get(f"/api/projects/{pid}/model.step")
     assert response.headers["content-disposition"].startswith("attachment;")
     assert response.content == path.read_bytes()
+
+    middle = path.read_bytes()
+    edited = runtime.invoke_tool("cad.edit_parameter", {
+        "project_id": pid, "featureId": width["featureId"], "parameterName": width["parameterName"],
+        "newValue": 50, "confirmScopeRisk": True})
+    assert edited["status"] != "error", edited
+    with zipfile.ZipFile(package) as archive:
+        revision = str(json.loads(archive.read("state/revalidation_status.json"))["current_geometry_revision"])
+    undo = dict(inp, step_member="undo", output_path="undo.step", expected_revision_id=revision)
+    root = settings.projects_root / pid
+    history = root / "snapshots"
+
+    def state():
+        return {p: p.read_bytes() for p in [package, root / "metadata.json", *history.iterdir()] if p.is_file()}
+
+    saved = state()
+    for bad in (None, int(revision), "0" + revision, revision + "\n", str(int(revision) - 1)):
+        assert runtime.invoke_tool("cad.export_step", dict(undo, expected_revision_id=bad))["status"] == "error"
+    for options in (dict(overwrite=True), dict(include_changes=True), dict(snapshot_id="snap_0001"),
+                    dict(snapshot_path=str(package)), dict(redo=False)):
+        assert runtime.invoke_tool("cad.export_step", {**undo, **options})["status"] == "error"
+    assert not list(path.parent.glob("undo.*"))
+    exported = runtime.invoke_tool("cad.export_step", undo)
+    assert exported["status"] == "completed", exported
+    assert exported["member"] == "geometry/generated.step" and exported["step_member"] == "undo"
+    assert exported["live_revision_id"] == revision and exported["geometry_id"] == result["geometry_id"]
+    assert exported["sha256"] == hashlib.sha256(middle).hexdigest()
+    assert Path(exported["path"]).read_bytes() == middle
+    assert runtime.invoke_tool("cad.export_step", undo)["code"] == "file_exists"
+    assert state() == saved
+    undone = runtime.invoke_tool("cad.undo", dict(project_id=pid, expected_revision_id=revision))
+    assert undone["status"] == "ok", undone
+    assert client.get(f"/api/projects/{pid}/model.step").content == middle
+    saved = state()
+    redo_only = dict(undo, output_path="redo.step", expected_revision_id=undone["revision_id"])
+    assert runtime.invoke_tool("cad.export_step", redo_only)["code"] == "undo_unavailable"
+    assert not (path.parent / "redo.step").exists() and state() == saved
+
+
+def test_undo_import_requires_verified_history(project, packaged):
+    from aieng.geometry.backend import MockGeometryBackend
+    from app import snapshots
+    from app.cad_generation import _replace_member
+
+    settings, _, pid = project
+    package, inp = packaged
+    source = (package.parent / "loose.step").read_bytes()
+    with zipfile.ZipFile(package, "a") as archive:
+        normalized = archive.read("geometry/normalized.step")
+        archive.writestr("geometry/source.step", source)
+        archive.writestr("geometry/topology_map.json", json.dumps(MockGeometryBackend().extract_topology(b"")))
+    before = snapshots.record_snapshot(settings, pid, "cad.edit_parameter")
+    _replace_member(package, "geometry/normalized.step", source)
+    undo = dict(inp, step_member="undo", expected_revision_id="0")
+    runtime.set_after_write(lambda _: pytest.fail("Undo export must not refresh drawings"))
+
+    def rejected():
+        assert runtime.invoke_tool("cad.export_step", undo)["code"] == "undo_unavailable"
+        assert not (package.parent / "exports" / inp["output_path"]).exists()
+
+    rejected()
+    snapshots.record_undo(settings, pid, before)
+    result = runtime.invoke_tool("cad.export_step", dict(undo, output_path="old.step"))
+    assert result["status"] == "completed", result
+    assert result["member"] == "geometry/normalized.step"
+    assert Path(result["path"]).read_bytes() == normalized != source
+    _replace_member(package, "geometry/normalized.step", normalized)
+    rejected()  # stale CAD despite matching revision
+    _replace_member(package, "geometry/normalized.step", source)
+    snapshot = package.parent / "snapshots" / f"{before['snapshot_id']}.aieng"
+    _replace_member(snapshot, "geometry/normalized.step", source)
+    rejected()  # structurally valid but not the bound backup
 
 
 def test_imported_step(project, tmp_path):
