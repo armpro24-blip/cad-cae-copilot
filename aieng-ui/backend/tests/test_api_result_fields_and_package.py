@@ -794,6 +794,71 @@ def _make_revalidation_pkg(pkg_path: Path) -> None:
         zf.writestr("results/evidence_index.json", json.dumps({"evidence_type": "cae_artifacts", "entries": []}))
 
 
+@pytest.mark.parametrize("case", ["clean", "setup", "revision", "missing", "malformed", "bad_flag", "incomplete"])
+def test_inspect_package_historical_solve(tmp_path: Path, case: str) -> None:
+    from aieng.revalidation_status import record_setup_edit_status, record_solver_validation_status
+    from app import runtime
+
+    settings = _make_patch_settings(tmp_path)
+    create_app(settings)
+    project = save_project(settings, {**default_project("history"), "aieng_file": "part.aieng"})
+    pkg = project_dir(settings, project["id"]) / "part.aieng"
+    status = record_solver_validation_status(None, run_id="run_001")
+    if case == "setup":
+        status = record_setup_edit_status(status, affected_artifacts=["results/computed_metrics.json"])
+    elif case == "revision":
+        status["last_validated_geometry_revision"] = 1
+    elif case == "bad_flag":
+        status["requires_revalidation"] = "false"
+    elif case == "incomplete":
+        del status["claim_advancement"]
+    with zipfile.ZipFile(pkg, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+        archive.writestr("results/computed_metrics.json", json.dumps({
+            "schema_version": "0.1",
+            "metrics_source": {"tool": "frd_parser_v1", "run_id": "run_001"},
+            "force_balance": {"status": "balanced"},
+            "load_cases": [{"id": "static", "metrics": {"max_displacement": {"value": 0.25, "unit": "mm"}}}],
+        }))
+        archive.writestr("simulation/runs/run_001/solver_run.json", '{"state":"completed","solved":true}')
+        archive.writestr("simulation/runs/run_001/deck_provenance.json", '{"geometry_revision":0}')
+        archive.writestr("task/design_targets.yaml", json.dumps({
+            "targets": [{"id": "deflection", "metric": "max_displacement", "operator": "<=", "value": 1}],
+        }))
+        if case != "missing":
+            archive.writestr("state/revalidation_status.json", "{" if case == "malformed" else json.dumps(status))
+
+    before = pkg.read_bytes()
+    summary = runtime.invoke_tool("aieng.inspect_package", {"project_id": project["id"]})
+    assert pkg.read_bytes() == before
+    result = summary["cae"]["result_summary"]
+    assert result["status"]["solved"] is True
+    assert result["result_contract"]["claim_tier"] == "executed_solver_result"
+    assert result["computed_values"]["max_displacement"]["value"] == 0.25
+    if case in ("missing", "malformed", "bad_flag", "incomplete"):
+        assert "revalidation_status" not in result
+        assert "revalidation_status" not in summary["validation"]
+        assert "unavailable" in result["result_contract"]["qualifications"][-1]
+        assert "Archived" in result["design_target_comparisons_scope"]
+        return
+    evidence = result["revalidation_status"]
+    assert summary["validation"]["revalidation_status"] == evidence
+    assert evidence["requires_revalidation"] is (case != "clean")
+    assert evidence["claim_advancement"] == "none"
+    if case == "setup":
+        assert evidence["reason"] == "setup_changed"
+        assert evidence["triggering_tool"] == "cae.apply_setup_patch"
+    if case == "clean":
+        assert evidence["validated_by_run_id"] == "run_001"
+        assert result["design_target_comparisons"]["summary"]["pass"] == 1
+        assert result["targets"]["items"][0]["met"] is True
+        assert not result["result_contract"]["qualifications"]
+    else:
+        assert result["design_target_comparisons"]["summary"]["pass"] == 0
+        assert result["targets"]["items"][0]["met"] == "unknown"
+        assert "historical" in result["result_contract"]["qualifications"][-1]
+
+
 def test_read_revalidation_status_returns_none_when_absent(tmp_path: Path) -> None:
     """_read_revalidation_status returns None when the artifact is not in the package."""
     pkg = tmp_path / "test.aieng"

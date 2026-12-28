@@ -207,6 +207,7 @@ def plate_run(tmp_path_factory):
             artifact_sha256={"solver_input.inp": hashlib.sha256(deck).hexdigest(),
                              "outputs/result.frd": hashlib.sha256(frd).hexdigest()})))
         z.writestr(dg.REVALIDATION_STATUS_PATH, json.dumps(dict(
+            schema_version="0.2", claim_advancement="none",
             current_geometry_revision=2, last_validated_geometry_revision=2,
             geometry_modified=False, requires_revalidation=False, validated_by_run_id=run)))
     path = root / "result.frd"
