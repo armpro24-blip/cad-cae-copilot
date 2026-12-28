@@ -393,6 +393,47 @@ On Linux/macOS, auto-discovery also applies; a `ccx` already on PATH works
 without any variable.
 Set `AIENG_MCP_BLOCK_APPROVAL_TOOLS=1` for planning/inspection-only sessions.
 
+### A faster solver on Windows (optional)
+
+The conda and `cad-ccx` builds factor the matrix on one CPU core. The CalculiX site
+links a Windows build that includes Intel's PARDISO, which uses several cores. On a
+24-core computer, one static analysis with about 69,000 nodes gave:
+
+| Solver | Solve time |
+|---|---|
+| conda, 2.23 | 18.1 s |
+| CalculiX site, 2.24, 4 threads | 4.4 s |
+| CalculiX site, 2.24, 8 threads | 3.9 s |
+
+Displacements were identical and stresses agreed to about 3 parts in 10^12.
+Repeated runs with several threads can differ in the last digits.
+
+1. Download `calculix_2.24_4win.zip` from <https://www.dhondt.de/> and copy
+   `ccx_i8.exe` into a folder of its own, such as `C:\calculix-2.24`. The file is
+   not digitally signed, so scan it first.
+2. Create the `calculix-env` environment shown above if you do not have it. It
+   supplies the Intel MKL library that `ccx_i8.exe` needs.
+3. Save this as `ccx.cmd` beside `ccx_i8.exe`, with the path of your `calculix-env`:
+
+   ```bat
+   @echo off
+   setlocal
+   set "PATH=C:\path\to\envs\calculix-env\Library\bin;%PATH%"
+   set "MKL_INTERFACE_LAYER=ILP64"
+   set "MKL_THREADING_LAYER=INTEL"
+   if not defined OMP_NUM_THREADS set "OMP_NUM_THREADS=8"
+   "%~dp0ccx_i8.exe" %*
+   exit /b %ERRORLEVEL%
+   ```
+
+4. Point the workbench at it, then restart the agent client and the backend:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable("AIENG_CCX_CMD", "C:\calculix-2.24\ccx.cmd", "User")
+   ```
+
+To go back, set the variable to `$null` the same way and restart again.
+
 ### stdio (default; what Claude Code expects)
 
 ```powershell
