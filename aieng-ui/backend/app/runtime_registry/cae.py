@@ -16,6 +16,7 @@ from aieng.replace_file import replace_file
 from aieng.cae_run_comparison import compare_runs as _compare_runs
 from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.deck_generator import next_run_id, normalize_analysis_type
+from aieng.simulation.parse_once import reuse_parsed_files
 
 from .. import blocked_reason_codes as _blocked_reason_codes
 from .. import next_actions as _next_actions
@@ -5032,6 +5033,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             findings["acceptance_verdict"] = verdict
         return findings
 
+    @reuse_parsed_files()
     def _tool_cae_run_simulation_pipeline(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         """Run the full CAE pipeline from setup to results.
 

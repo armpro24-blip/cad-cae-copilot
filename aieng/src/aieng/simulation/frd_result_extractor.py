@@ -28,6 +28,7 @@ from typing import Any
 
 from ..schema_versions import FRD_COMPUTED_METRICS_SCHEMA
 from .field_derivation import stress_tensor_from_frd, von_mises
+from .parse_once import parse_once
 
 METRICS_PATH = "results/computed_metrics.json"
 
@@ -140,6 +141,11 @@ def _parse_frd_text(text: str) -> list[dict[str, Any]]:
       - ``node_data``: dict mapping node ID (int) to list of float | None
       - ``step_index``: sequential dataset index within this field
     """
+    return [{**dataset, "node_data": dict(dataset["node_data"])}
+            for dataset in parse_once(_read_datasets, text)]
+
+
+def _read_datasets(text: str) -> list[dict[str, Any]]:
     lines = text.splitlines()
     datasets: list[dict[str, Any]] = []
     i = 0
@@ -318,8 +324,11 @@ def parse_frd(frd_path: Path) -> dict[str, dict[str, Any]]:
 
 def _slice_values(line: str, start: int, count: int) -> list[float | None]:
     """Slice up to ``count`` fixed-width 12-char values from ``line[start:]``."""
+    # ccx declares a computed total ("ALL") it never writes, so rows end early.
+    end = min(start + 12 * count, len(line))
     try:
-        return [float(line[pos:pos + 12]) for pos in range(start, start + 12 * count, 12)]
+        written = [float(line[pos:pos + 12]) for pos in range(start, end, 12)]
+        return written + [None] * (count - len(written))
     except ValueError:
         pass  # A blank or malformed value: read them one by one.
     values: list[float | None] = []

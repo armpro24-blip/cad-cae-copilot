@@ -35,6 +35,8 @@ from typing import Iterable, Iterator
 
 import numpy as np
 
+from .parse_once import parse_once
+
 #: CalculiX face numbering for tetrahedra (ccx manual, element C3D4/C3D10 face
 #: definitions used by *DLOAD/*SURFACE): face 1 = 1-2-3, 2 = 1-4-2, 3 = 2-4-3,
 #: 4 = 3-4-1 (1-based corner numbers). Mid-side nodes of C3D10 follow the
@@ -51,6 +53,7 @@ _TET10_EDGE_MIDSIDE: dict[frozenset[int], int] = {
 _TET_TYPES = {"C3D4": 4, "C3D10": 10}
 
 Vec = tuple[float, float, float]
+_Mesh = tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[int]]]
 
 #: The element set of the whole part, which gravity acts on.
 WHOLE_PART = "EALL"
@@ -71,7 +74,7 @@ class Facet:
 
 def parse_mesh(
     text: str, *, strict_nsets: bool = False,
-) -> tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[int]]]:
+) -> _Mesh:
     """``(nodes, solid_tets, nsets)`` from CalculiX deck text.
 
     Tolerates gmsh's comma-attached lowercase headers and Abaqus continuation
@@ -79,25 +82,42 @@ def parse_mesh(
     skipped; ``*NSET`` lists are read verbatim (``GENERATE`` ranges expanded).
     Strict mode rejects malformed sets rather than measuring partial regions.
     """
+    try:
+        nodes, elements, nsets = parse_once(_parse_mesh_strict, text)
+    except ValueError:
+        if strict_nsets:
+            raise
+        nodes, elements, nsets = _parse_mesh(text, strict_nsets=False)
+    return dict(nodes), list(elements), {name: list(ids) for name, ids in nsets.items()}
+
+
+def _parse_mesh_strict(text: str) -> _Mesh:
+    return _parse_mesh(text, strict_nsets=True)
+
+
+def _parse_mesh(text: str, *, strict_nsets: bool) -> _Mesh:
     nodes: dict[int, Vec] = {}
     elements: list[tuple[int, str, list[int]]] = []
     nsets: dict[str, list[int]] = {}
     section: str | None = None
     etype = ""
+    element_size = 0
     nset_name = ""
     generate = False
     pending: list[str] = []
 
     def _flush_element(tokens: list[str]) -> None:
         values = [int(t) for t in tokens if t.strip()]
-        if len(values) == _TET_TYPES[etype] + 1:
+        if len(values) == element_size:
             elements.append((values[0], etype, values[1:]))
 
     for raw in text.splitlines():
         line = raw.strip()
-        if not line or line.startswith("**"):
+        if not line:
             continue
-        if line.startswith("*"):
+        if line[0] == "*":
+            if line.startswith("**"):
+                continue
             pending = []
             head = line.upper().replace(" ", "")
             params = {
@@ -112,6 +132,7 @@ def parse_mesh(
             elif keyword == "*ELEMENT":
                 etype = upper_params.get("TYPE", "").upper()
                 section = "element" if etype in _TET_TYPES else None
+                element_size = _TET_TYPES.get(etype, 0) + 1
             elif keyword == "*NSET":
                 nset_name = upper_params.get("NSET", "")
                 generate = "GENERATE" in upper_params
@@ -127,6 +148,15 @@ def parse_mesh(
                 except ValueError:
                     pass
         elif section == "element":
+            if not pending:
+                try:
+                    values = list(map(int, line.split(",")))
+                except ValueError:
+                    pass  # Blank tokens or a continued line: read it below.
+                else:
+                    if len(values) == element_size:
+                        elements.append((values[0], etype, values[1:]))
+                    continue
             pending.extend(t for t in line.split(",") if t.strip())
             if not line.endswith(","):
                 try:
