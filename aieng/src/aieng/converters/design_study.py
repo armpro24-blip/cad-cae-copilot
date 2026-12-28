@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 
 DESIGN_STUDY_PROBLEM_PATH = "analysis/design_study_problem.json"
@@ -292,7 +293,7 @@ def _rewrite_package_members(package_path: Path, members: dict[str, bytes]) -> N
         ):
             for item in src.infolist():
                 if item.filename not in members:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in members.items():
                 dst.writestr(name, data)
         replace_file(tmp, package_path)

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 
 from .shape_ir import _shape_nodes, _node_id, _node_kind, resolve_representation
@@ -274,7 +275,7 @@ def write_shape_ir_verification(package_path: str | Path) -> dict[str, Any]:
         ):
             for item in src.infolist():
                 if item.filename != VERIFICATION_PATH:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(VERIFICATION_PATH, payload)
         replace_file(tmp, package_path)
     except Exception:

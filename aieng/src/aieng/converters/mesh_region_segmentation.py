@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 
 MESH_REGION_GRAPH_PATH = "graph/mesh_region_graph.json"
@@ -384,7 +385,7 @@ def write_mesh_region_graph(package_path: str | Path, *, normal_angle_deg: float
         ):
             for item in src.infolist():
                 if item.filename not in members:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in members.items():
                 dst.writestr(name, data)
         replace_file(tmp, package_path)
