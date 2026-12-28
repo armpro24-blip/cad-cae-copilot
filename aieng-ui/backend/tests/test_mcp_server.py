@@ -183,7 +183,8 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     pair = {**valid, "run_ids": ["run_003", "run_001"]}
     split = {**pair, "redistribute_force_n": [0, 0, -90]}
     for envelope in (
-        valid, pair, split, {**pair, "redistribute_force_n": [12.5, 0, 0]},
+        valid, pair, split, {**valid, "run_ids": ["tubecheck", "run_1"]},
+        {**pair, "redistribute_force_n": [12.5, 0, 0]},
         *({**split, "min_share_fraction": n} for n in (0, 0.2, 0.5)),
     ):
         assert call(envelope)["status"] == "insufficient_evidence"
@@ -204,7 +205,7 @@ def test_compare_runs_load_envelope(tmp_path, monkeypatch) -> None:
     for invalid in (
         None, False, {}, {**valid, "component": "U"}, {**valid, "extra": 0},
         *({**valid, "limit_mm": n} for n in (False, 0, -1, "1", float("inf"), float("nan"), 10**400)),
-        *({**valid, "run_ids": ids} for ids in (None, [], ["run_1"], ["run_001", "run_001"])),
+        *({**valid, "run_ids": ids} for ids in (None, [], ["../run_1"], ["run_001", "run_001"])),
         {**valid, "redistribute_force_n": [0, 0, -90]},
         {**pair, "min_share_fraction": 0},
         *({**split, "min_share_fraction": n} for n in (
