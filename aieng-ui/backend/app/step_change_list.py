@@ -74,6 +74,59 @@ def _chamfers(faces: dict, sites: dict, other: dict) -> dict:
     return found
 
 
+def _seats(faces: dict, sites: dict) -> dict:
+    """Match each end independently: the cylinder limit moves with seat depth."""
+    found = defaultdict(list)
+    for site, wall in sites.items():
+        if len(site) != 4 or site[0] != "inward":
+            continue
+        _, line, low, high = site
+        i, center = line
+        r = wall["radius"]
+        # Keep more precision than the site keys for non-45-degree intersections.
+        box = wall["bounding_box"]
+        length = round(box[i+3], 6) - round(box[i], 6)
+        if not math.isclose(wall.get("area", 0), math.tau * r * length, abs_tol=1e-4):
+            continue
+        transverse = [j for j in range(3) if j != i]
+        for n in wall.get("adjacent_entity_ids", ()):
+            cone = faces.get(f'{wall["body_id"]}:{n}')
+            if not cone or cone.get("surface_type") != "cone" or not cone.get("bounding_box"):
+                continue
+            box = [round(v, 6) for v in cone["bounding_box"]]
+            start, end = box[i], box[i+3]
+            if round(start, 4) == high:
+                side, mouth = "+", end
+            elif round(end, 4) == low:
+                side, mouth = "-", start
+            else:
+                continue
+            depth = end - start
+            j = transverse[0]
+            outer = (box[j+3] - box[j]) / 2
+            if depth <= 0 or outer <= r or any(
+                abs(box[j] - (c - outer)) > 1e-4 or abs(box[j+3] - (c + outer)) > 1e-4
+                for j, c in zip(transverse, center)
+            ):
+                continue
+            area = math.pi * (r + outer) * math.hypot(depth, outer - r)
+            if not math.isclose(cone.get("area", 0), area, abs_tol=1e-4):
+                continue
+            # A cone blending two cylindrical steps has no planar mouth.
+            neighbors = (faces.get(f'{cone["body_id"]}:{k}') for k in cone.get("adjacent_entity_ids", ()))
+            # STEP bounds can be symmetrically padded even for an aligned plane.
+            normal = [0, 0, 0]
+            normal[i] = 1 if side == "+" else -1
+            if any(f and f.get("surface_type") == "plane" and (bounds := f.get("bounding_box"))
+                   and f.get("normal") and math.dist(f["normal"], normal) < 1e-6
+                   and round((bounds[i] + bounds[i+3]) / 2, 4) == round(mouth, 4)
+                   for f in neighbors):
+                angle = 2 * math.degrees(math.atan2(outer - r, depth))
+                found[line, r, side, round(mouth, 4)].append(
+                    (round(2 * outer, 4), round(angle, 4), round(depth, 4)))
+    return {key: values[0] for key, values in found.items() if len(values) == 1}
+
+
 def _outer_frame(faces: dict):
     boxes = [tuple(round(x, 4) for x in f["bounding_box"]) for f in faces.values()]
     bounds = tuple((min if j < 3 else max)(column) for j, column in enumerate(zip(*boxes)))
@@ -178,6 +231,19 @@ def _measurements(before: dict, after: dict):
                'Site difference only; identity, edit history and through status unknown.')
     original, original_stacks = _walls(before)
     sites, stacks = _walls(after)
+    old_seats, new_seats = _seats(before, original), _seats(after, sites)
+    for key in old_seats.keys() & new_seats.keys():
+        if old_seats[key] == new_seats[key]:
+            continue
+        (i, (x, y)), _, side, mouth = key
+        axis = "XYZ"[i]
+        a, b = "XYZ".replace(axis, "")
+        d0, angle0, depth0 = old_seats[key]
+        d1, angle1, depth1 = new_seats[key]
+        yield (f"- {axis} axis at {a}={x:z.4f}, {b}={y:z.4f}, {side}{axis} end, "
+               f"mouth {axis}={mouth:z.4f}: conical seat mouth diameter {d0:.4f} → {d1:.4f} mm, "
+               f"included angle {angle0:.4f}° → {angle1:.4f}°, "
+               f"axial depth {depth0:.4f} → {depth1:.4f} mm")
     locations = {face["id"]: site for site, face in sites.items() if len(site) == 4}
     facts = cylinder_changes("model", before, after)
     old = _chamfers(before, original, sites)
