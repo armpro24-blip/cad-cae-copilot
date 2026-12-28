@@ -322,16 +322,35 @@ def _recorded_last_edit(snapshot: Path, archive: ZipFile) -> dict | None:
     return {key: edit[key] for key in keys if key in edit}
 
 
-def _bore_difference(source: TopoDS_Shape, generated: TopoDS_Shape) -> dict | None:
-    from ..step_bore import bore_site_difference, solid_faces
+def _bounded_faces(before: TopoDS_Shape, after: TopoDS_Shape) -> tuple[dict, dict] | None:
+    from ..step_bore import solid_faces
 
-    for solid in (source, generated):
+    for solid in (before, after):
         for kind, limit in ((TopAbs_FACE, 1024), (TopAbs_EDGE, 4096)):
             items = TopTools_IndexedMapOfShape()
             TopExp.MapShapes_s(solid, kind, items)
             if items.Size() > limit:
                 return None
-    return bore_site_difference(solid_faces([source]), solid_faces([generated]))
+    return solid_faces([before]), solid_faces([after])
+
+
+def _wall_changes(before: TopoDS_Shape, after: TopoDS_Shape) -> str:
+    try:
+        from ..step_change_list import _measurements
+
+        faces = _bounded_faces(before, after)
+        rows = sorted(_measurements(*faces)) if faces else []
+        if not rows:
+            return ""
+        limit = 8
+        return (
+            "\nPartial measured wall changes in STEP XYZ (mm), reference (original) → delivered (edited). "
+            "Matched axis-aligned walls only; no preservation, fit or approval inferred.\n"
+            + "\n".join(rows[:limit])
+            + (f"\n{len(rows) - limit} more omitted." if len(rows) > limit else "")
+        )
+    except Exception:
+        return ""  # Optional measurements must not mask the Boolean outcome.
 
 
 def compare_step_pair(snapshot: Path) -> dict:
@@ -346,7 +365,10 @@ def compare_step_pair(snapshot: Path) -> dict:
               **cuts, **_scope("source", "generated")}
     if result["added"]["volume_mm3"] and result["removed"]["volume_mm3"]:
         try:
-            site = _bore_difference(source, generated)
+            from ..step_bore import bore_site_difference
+
+            faces = _bounded_faces(source, generated)
+            site = bore_site_difference(*faces) if faces else None
         except Exception:
             site = None  # Optional face extraction must not invalidate successful cuts.
         if site:
@@ -384,8 +406,13 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
                 raise ValueError(f"Expected exactly one solid in {result[side]['member']}; "
                                  "use compare_step_to.body_map with both face_query hashes and all body IDs")
             result[side]["volume_mm3"] = _volume(bodies["body_001"])
-        return {**result, **_cuts(reference["body_001"], delivered["body_001"],
-                                  result["reference"]["volume_mm3"], result["delivered"]["volume_mm3"])}
+        before, after = reference["body_001"], delivered["body_001"]
+        # Measure before either cut can change operand tolerances.
+        changes = _wall_changes(before, after)
+        result["scope"] += changes
+        cuts = _cuts(before, after, result["reference"]["volume_mm3"], result["delivered"]["volume_mm3"],
+                     evidence=changes)
+        return {**result, **cuts}
 
     pairs = body_map["pairs"]
     for side, bodies in (("reference", reference), ("delivered", delivered)):
@@ -407,7 +434,7 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
 
 
 def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after_volume: float,
-          pair: dict | None = None, *, archive: ZipFile | None = None) -> dict:
+          pair: dict | None = None, *, archive: ZipFile | None = None, evidence: str = "") -> dict:
     net = after_volume - before_volume
     try:
         added = _difference(after, before)
@@ -420,7 +447,6 @@ def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "OCC Boolean difference failed"
         context = f"reference {pair['reference']} -> delivered {pair['delivered']}: " if pair else ""
-        evidence = ""
         if archive is not None and isinstance(exc, _InvalidCut):
             try:
                 evidence = _local_evidence(archive)

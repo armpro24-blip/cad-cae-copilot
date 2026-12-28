@@ -322,6 +322,8 @@ def test_compare_step_to(tmp_path, project):
     before = package.read_bytes(), delivery.read_bytes()
     same = inspect(compare_step_to=dict(target, reference_member="source"))
     assert same["added"] == same["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+    assert "not proof of identity" in same["scope"]
+    assert "wall changes" not in same["scope"]
     changed = inspect(compare_step_to=target)
     assert inspect(compare_step_to=dict(target, delivered_member="source")) == changed
     for role, project_id, member, sha in (("reference", pid, "generated", generated),
@@ -344,6 +346,46 @@ def test_compare_step_to(tmp_path, project):
     with pytest.warns(UserWarning, match="Duplicate"):
         _step(delivery, "source", box)
     assert "duplicate" in inspect(compare_step_to=target)["message"]
+
+
+def test_compare_step_to_wall_changes(tmp_path, project, monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder
+    from app import step_bore
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    box = Box(20, 20, 5)
+    _step(package, "source", box)
+    _step(package, "generated", box - Cylinder(2, 8))
+    _step(delivery, "source", box)
+    _step(delivery, "generated", box - Cylinder(3, 8))
+    target = dict(project_id=other, reference_member="generated", delivered_member="generated")
+    result = inspect(compare_step_to=target)
+    assert result["removed"]["volume_mm3"] == pytest.approx(25 * math.pi)
+    assert "Partial measured wall changes" in result["scope"]
+    assert "reference (original) → delivered (edited)" in result["scope"]
+    assert "inward diameter 4.0000 → 6.0000 mm" in result["scope"]
+    assert "no preservation, fit or approval" in result["scope"]
+
+    def fail(*args):
+        raise RuntimeError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(step_bore, "solid_faces", fail)
+        fallback = inspect(compare_step_to=target)
+        assert fallback["removed"] == result["removed"]
+        assert "wall changes" not in fallback["scope"]
+
+    monkeypatch.setattr(step_pair, "_difference", fail)
+    reverse = dict(target, project_id=package.parent.name)
+    error = inspect(project_id=other, compare_step_to=reverse)
+    assert error["status"] == "error" and error["message"].startswith("422: OCC Boolean difference failed")
+    assert "added and removed volumes and locations unknown" in error["message"]
+    assert "inward diameter 6.0000 → 4.0000 mm" in error["message"]
+    assert "no preservation, fit or approval" in error["message"]
 
 
 @pytest.mark.parametrize("role", ["source", "generated"])
