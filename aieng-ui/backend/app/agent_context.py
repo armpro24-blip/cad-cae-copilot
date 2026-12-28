@@ -21,6 +21,7 @@ from . import computed_metrics as computed_metrics_module
 from . import design_targets as design_targets_module
 from . import snapshots
 from . import target_comparison as target_comparison_module
+from .agent_context_trim import SHORTENED_NOTE, trim_cae_block
 from .config import Settings, now_iso
 from .cae_payload_profile import compact_cae_block, profile_payload
 from .package_inspection import (
@@ -160,10 +161,7 @@ def build_agent_context(
             "generated_at": now_iso(),
             "project_id": project_id,
             **selection_context(project_dir(settings, project_id), reader),
-            "purpose": (
-                "Give a connected AI agent enough CAD/CAE state to understand the part, "
-                "physics, evidence gaps, target failures, and useful next actions."
-            ),
+            "shortened": SHORTENED_NOTE,
             "project": _project_block(project),
             "package": {
                 "path": project.get("aieng_file"),
@@ -254,6 +252,8 @@ def build_agent_context(
                         )
             except Exception:
                 context["warnings"].append("Invalid packaged load case requirements; confirm them before use.")
+        # Last, because the blocks above read the full record.
+        context["cae"] = compact_cae_block(trim_cae_block(context["cae"]), label="agent_context.cae_block")
         return context
     finally:
         if owns_reader and reader is not None:
@@ -423,8 +423,8 @@ def _brep_graph_block(
             "edge_count": len(entities["edges"]),
             "selection_group_count": len(graph.get("selection_groups") or []),
             "pointer_syntax": graph.get("pointer_syntax") or {"face": "@face:<face_id>", "edge": "@edge:<edge_id>"},
-            "digest": digest,
-            "entity_index_sample": dict(list(index.items())[:12]),
+            # The adjacency pairs are low-confidence box contacts, not needed to pick a face.
+            "digest": digest.partition("\n\nAdjacency examples:")[0],
         }
     except Exception as exc:
         return {"present": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -631,8 +631,6 @@ def _cae_block(
         "fea_setup_draft": summaries.get("fea_setup_draft"),
         "template_fixture": summaries.get("template_fixture"),
     }
-    # B4: profile and compact the CAE block if it grows unexpectedly large.
-    block = compact_cae_block(block, label="agent_context.cae_block")
     return block
 
 
