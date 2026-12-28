@@ -23,7 +23,7 @@ from .frd_result_extractor import _static_model, parse_frd_steps
 from .scoped_measurements import _StaticResults, _require
 from .solver_warnings import run_warnings
 
-_ID = re.compile(r"run_[0-9]{3}")
+_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 _UNKNOWN = "insufficient_evidence"
 _OMITTED = object()
 _ERRORS = (ValueError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError,
@@ -278,7 +278,7 @@ def review_load_envelope(package_path: str | Path, *, component: str, limit_mm: 
     if run_ids is not None:
         _require(isinstance(run_ids, list) and run_ids
                  and all(isinstance(r, str) and _ID.fullmatch(r) for r in run_ids)
-                 and len(run_ids) == len(set(run_ids)), "Expected a nonempty unique list of run_### IDs")
+                 and len(run_ids) == len(set(run_ids)), "Expected a nonempty list of unique safe run IDs")
     redistribute = redistribute_force_n is not _OMITTED
     if min_share_fraction is not _OMITTED:
         _require(redistribute, "min_share_fraction requires redistribute_force_n")

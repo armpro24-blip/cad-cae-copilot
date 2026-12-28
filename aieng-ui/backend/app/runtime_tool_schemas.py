@@ -17,7 +17,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from .project_io import _RUN_ID_PATTERN
+
 MAX_BODY_PAIRS = 16
+
+# JSON Schema searches rather than full-matches; Python's $ permits a final LF.
+_ENVELOPE_RUN_ID = {"type": "string", "pattern": _RUN_ID_PATTERN.pattern + r"(?!\n)", "maxLength": 64}
 
 
 def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1026,7 +1031,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "properties": {
                     "run_ids": {
                         "type": "array", "minItems": 1, "uniqueItems": True,
-                        "items": {"type": "string", "pattern": "^run_[0-9]{3}$"},
+                        "items": _ENVELOPE_RUN_ID,
                     },
                     "component": {"type": "string", "enum": ["Ux", "Uy", "Uz"]},
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
@@ -2418,7 +2423,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
                     "run_ids": {
                         "type": "array", "minItems": 1, "uniqueItems": True,
-                        "items": {"type": "string", "pattern": "^run_[0-9]{3}$", "maxLength": 7},
+                        "items": _ENVELOPE_RUN_ID,
                     },
                     "redistribute_force_n": {
                         "type": "array", "minItems": 3, "maxItems": 3,
