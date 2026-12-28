@@ -9,18 +9,23 @@ from zipfile import ZipFile
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepTools import BRepTools
+from OCP.GeomAbs import GeomAbs_Circle
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Precision import Precision
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID, TopAbs_WIRE
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
-from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
 
 _VOLUME_EPS = 1e-8
 # Allow one ppm for accumulated face integration and Boolean trimming error
@@ -77,7 +82,7 @@ def _read_single(archive: ZipFile, member: str) -> tuple[TopoDS_Shape, dict]:
     return solid, {**info, "volume_mm3": _volume(solid)}
 
 
-def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
+def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face] | None = None) -> tuple[dict, list[dict]]:
     """Measure one packaged STEP independently of the stored topology map."""
     from aieng.geometry.backend import _build_entities_ocp
 
@@ -107,12 +112,17 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
             raise ValueError(f"Incomplete face extraction from {member}")
         prefix = f"step:{role}:{body_id}:" if assembly else f"step:{role}:"
         ids = set()
-        for face in extracted:
+        for index, face in enumerate(extracted, 1):
             if face.get("body_id") != "body_001" or not face.get("id") or face["id"] in ids:
                 raise ValueError(f"Ambiguous face or owner in {member}")
             ids.add(face["id"])
             face["body_id"] = body_id
             face["id"] = prefix + face["id"]
+            if land_faces is not None and face.get("surface_type") == "plane":
+                # _build_entities_ocp assigns IDs by this same one-based TopExp map.
+                if face["id"] != f"{prefix}face_{index:03d}":
+                    raise ValueError("Ambiguous STEP face for land measurement")
+                land_faces[face["id"]] = TopoDS.Face_s(expected.FindKey(index))
         faces.extend(extracted)
     return {
         **info,
@@ -125,6 +135,69 @@ def read_step_faces(snapshot: Path, role: str) -> tuple[dict, list[dict]]:
                if assembly and role != "normalized" else "")
         ),
     }, faces
+
+
+_LAND_BUDGET = 4096
+
+
+def measure_lands(faces: list[dict], land_faces: dict[str, TopoDS_Face]) -> None:
+    """Annotate only the requested page, bounding edge visits and distance calls together."""
+    remaining = _LAND_BUDGET
+    for row in faces:
+        if row.get("surface_type") != "plane":
+            continue
+        face = land_faces[row["id"]]
+        outer = BRepTools.OuterWire_s(face)
+        wires = TopExp_Explorer(face, TopAbs_WIRE)
+        boundaries = []
+        rims = []
+        while wires.More():
+            wire = wires.Current()
+            edges = TopExp_Explorer(wire, TopAbs_EDGE)
+            boundary = []
+            while edges.More():
+                remaining -= 1
+                if remaining < 0:
+                    raise ValueError("Land measurement budget exceeded; request fewer faces")
+                boundary.append(TopoDS.Edge_s(edges.Current()))
+                edges.Next()
+            if not boundary or outer.IsNull():
+                raise ValueError("Incomplete STEP face boundary")
+            boundaries.append(boundary)
+            if not wire.IsSame(outer) and len(boundary) == 1:
+                curve = BRepAdaptor_Curve(boundary[0])
+                if curve.GetType() == GeomAbs_Circle and math.isclose(
+                    curve.LastParameter() - curve.FirstParameter(), math.tau, abs_tol=Precision.Angular_s()
+                ):
+                    rims.append((boundary, curve.Circle()))
+            wires.Next()
+
+        row["lands"] = []
+        for rim, circle in rims:
+            # On a valid plane every competing wire lies outside the inner disk.
+            # Check each trimmed edge separately so a failed edge cannot be skipped.
+            center = circle.Location()
+            vertex = BRepBuilderAPI_MakeVertex(center).Vertex()
+            nearest = math.inf
+            for boundary in boundaries:
+                if boundary is rim:
+                    continue
+                for edge in boundary:
+                    remaining -= 1
+                    if remaining < 0:
+                        raise ValueError("Land measurement budget exceeded; request fewer faces")
+                    check = BRepExtrema_DistShapeShape(vertex, edge)
+                    if not check.IsDone() or not check.NbSolution():
+                        raise ValueError("Incomplete land distance check")
+                    distance = check.Value()
+                    if not math.isfinite(distance) or distance < 0:
+                        raise ValueError("Invalid land distance")
+                    nearest = min(nearest, distance)
+            gap = nearest - circle.Radius()
+            if not math.isfinite(gap) or gap < 0:
+                raise ValueError("Invalid land distance")
+            row["lands"].append(dict(center_xyz_mm=list(center.Coord()), diameter_mm=2 * circle.Radius(),
+                                     min_land_mm=gap))
 
 
 def _bounds(solids: list[TopoDS_Shape]) -> tuple:

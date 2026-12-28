@@ -34,6 +34,68 @@ def _step(package, role, shape):
     return hashlib.sha256(data).hexdigest()
 
 
+def test_step_lands(project):
+    pytest.importorskip("build123d")
+    from build123d import Bezier, Cylinder, Face, Polyline, Pos, Wire, extrude
+
+    package, inspect = project
+    # Quadratic spline reaches y=8 at x=0, inside the y=10 envelope.
+    sides = Polyline((-10, 10), (-10, -10), (10, -10), (10, 10))
+    top = Bezier((10, 10), (0, 6), (-10, 10))
+    plate = extrude(Face(Wire([*sides.edges(), top])), amount=2)
+    for x, y in [(0, 5), (4, 0), (7, 0)]:
+        plate -= Pos(x, y, 1) * Cylinder(1, 4)
+    _step(package, "source", plate)
+    before = package.read_bytes()
+    query = dict(step_member="source")
+    default = inspect(face_query=query)
+    assert default == inspect(face_query=dict(query, measure_lands=False))
+    assert all("lands" not in face for face in default["faces"])
+    result = inspect(face_query=dict(query, measure_lands=True))
+    assert package.read_bytes() == before
+    assert "not wall thickness or fit" in result["scope"]
+    opened = []
+    for face in result["faces"]:
+        if face["surface_type"] != "plane":
+            assert "lands" not in face
+        elif face["lands"]:
+            z = face["bounding_box"][2]
+            opened.append(z)
+            lands = sorted(face["lands"], key=lambda item: item["center_xyz_mm"][0])
+            assert len(lands) == 3
+            for land, (x, y, gap) in zip(lands, [(0, 5, 2), (4, 0, 1), (7, 0, 1)]):
+                assert land["center_xyz_mm"] == pytest.approx([x, y, z], abs=1e-5)
+                assert land["diameter_mm"] == pytest.approx(2)
+                assert land["min_land_mm"] == pytest.approx(gap)
+    assert sorted(opened) == pytest.approx([0, 2], abs=1e-5)
+
+
+def test_land_errors(project, monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    _step(package, "source", Box(10, 10, 2) - Cylinder(1, 4))
+    for invalid in [dict(measure_lands=True), dict(step_member="source", measure_lands=1)]:
+        assert "measure_lands" in inspect(face_query=invalid)["message"]
+
+    query = dict(step_member="source", measure_lands=True)
+    original = step_pair.BRepExtrema_DistShapeShape
+    calls = 0
+
+    def fail_second(*args):
+        nonlocal calls
+        calls += 1
+        return original() if calls == 2 else original(*args)
+
+    monkeypatch.setattr(step_pair, "BRepExtrema_DistShapeShape", fail_second)
+    error = inspect(face_query=query)
+    assert "Incomplete land distance" in error["message"] and "faces" not in error
+    monkeypatch.setattr(step_pair, "_LAND_BUDGET", 1)
+    assert "budget exceeded" in inspect(face_query=query)["message"]
+
+
 def test_shifted_equal_volume_and_empty(project):
     pytest.importorskip("build123d")
     from build123d import Box, Pos
