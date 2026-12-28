@@ -23,10 +23,14 @@ def _require(ok, message):
         raise ValueError(message)
 
 
+def _edge_controls(u):
+    return 2 * u[:, 3:] - (u[:, :3] + u[:, [1, 2, 0]]) / 2
+
+
 def bounds(u):
     """Nodal lower and Bernstein convex-hull upper for |U| on six-node faces."""
     lower = abs(u).max()
-    controls = 2 * u[:, 3:] - (u[:, :3] + u[:, [1, 2, 0]]) / 2
+    controls = _edge_controls(u)
     return lower, max(lower, abs(controls).max())
 
 
@@ -40,8 +44,19 @@ def _load_set_bounds(elements, sets, names, values):
         _require(faces and set().union(*faces) == ids, "incomplete face region")
         u = np.array([[values[i][:3] for i in face] for face in faces], dtype=float)
         with np.errstate(over="raise", invalid="raise"):
-            upper = {axis: float(bounds(u[:, :, j])[1]) for j, axis in enumerate(("Ux", "Uy", "Uz"))}
-        regions[name] = {"facets": len(faces), "bernstein_upper_bound": upper}
+            controls = _edge_controls(u)
+            upper = np.maximum(abs(u).max(axis=(0, 1)), abs(controls).max(axis=(0, 1)))
+            # The norm is convex. Bound it on whole vectors, not separate axis peaks.
+            lower = float(np.hypot.reduce(u, axis=-1).max())
+            edge_max = float(np.hypot.reduce(controls, axis=-1).max())
+        regions[name] = {
+            "facets": len(faces),
+            "bernstein_upper_bound": dict(zip(("Ux", "Uy", "Uz"), upper.tolist())),
+            "euclidean_magnitude_mm": {
+                "nodal_lower_bound": lower,
+                "bernstein_upper_bound": max(lower, edge_max),
+            },
+        }
     return {"unit": "mm", "frame": "global", "reduction": "max_abs",
             "scope": "Archived C3D10 free facets, not current CAD or a convergence check",
             "sets": regions}
