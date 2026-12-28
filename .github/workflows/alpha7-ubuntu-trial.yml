@@ -43,7 +43,7 @@ jobs:
           from mcp import ClientSession, StdioServerParameters
           from mcp.client.stdio import stdio_client
 
-          repo = "git+https://github.com/armpro24-blip/cad-cae-copilot.git@a307b7f34ada22fa648ff3dc4cebe463509eb866"
+          repo = "git+https://github.com/armpro24-blip/cad-cae-copilot.git@f35027b81bcd43498e5de6518ebfb1d86a2fd6bc"
           args = ["--python", "3.12",
                   "--from", f"aieng-workbench-mcp[full] @ {repo}#subdirectory=aieng-ui/backend",
                   "--with", f"aieng-format @ {repo}#subdirectory=aieng",
@@ -99,7 +99,9 @@ jobs:
                       if not cursor:
                           break
                   log(f"Discovered {len(names)} tools; open matches: {[n for n in names if 'open' in n]}")
-                  tool = next(n for n in names if n.replace(".", "_") == "aieng_open_workbench")
+                  tool = "aieng_open_workbench"
+                  if tool not in names:
+                      sys.exit("Documented MCP tool was not found")
                   result = await client.call_tool(tool, {})
                   log(f"{tool} isError={result.isError}")
                   body = "\n".join(c.text for c in result.content if c.type == "text")
