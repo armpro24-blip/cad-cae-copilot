@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 import yaml
 
 from aieng import FORMAT_VERSION
@@ -2054,8 +2055,13 @@ def _rewrite_package(
     *,
     provenance_path: str | None = None,
     provenance: dict[str, Any] | None = None,
+    source_path: Path | None = None,
 ) -> None:
-    """Atomically rewrite the .aieng package with the new solver input deck."""
+    """Atomically rewrite the .aieng package with the new solver input deck.
+
+    ``members`` were read from ``source_path``, which is ``path`` unless the caller
+    writes a candidate beside the package.
+    """
     resources = manifest.setdefault("resources", {})
     simulation_resources = resources.setdefault("simulation", {})
     if not isinstance(simulation_resources, dict):
@@ -2083,9 +2089,12 @@ def _rewrite_package(
         temp_path = Path(fh.name)
 
     try:
-        with zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for info, data in members:
-                zf.writestr(info, data)
+        with (
+            zipfile.ZipFile(source_path or path) as source,
+            zipfile.ZipFile(temp_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf,
+        ):
+            for info, _ in members:
+                copy_member(zf, source.getinfo(info.filename), source)
             if dir_entry not in {m.filename for m, _ in members}:
                 zf.writestr(dir_entry, b"")
             zf.writestr("manifest.json", manifest_json)

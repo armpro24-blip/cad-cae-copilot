@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 from aieng.converters.mesh_brep_face_generation import PARTIAL_BREP_FACES_PATH
 from aieng.converters.mesh_brep_reconstruction import MESH_BREP_PLAN_PATH, PARTIAL_BREP_SURFACES_PATH
@@ -843,7 +844,7 @@ def _replace_members(path: Path, members: dict[str, bytes], *, delete_members: s
         with zipfile.ZipFile(path, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in members and item.filename not in delete_members:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in members.items():
                 dst.writestr(name, data)
         replace_file(tmp, path)

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 from aieng.converters.assembly_cae import ASSEMBLY_CAE_MODEL_PATH, ASSEMBLY_RESULT_MAP_PATH
 from aieng.converters.assembly_interface_resolution import (
@@ -125,7 +126,7 @@ def _replace_members(path: Path, members: dict[str, bytes]) -> None:
         with zipfile.ZipFile(path, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in members:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, data in members.items():
                 dst.writestr(name, data)
         replace_file(tmp, path)

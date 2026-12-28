@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from .model_identity import model_snapshot
 from .package_inspection import PackageReadCache
 
@@ -836,7 +837,7 @@ def _write_members_atomic(package_path: Path, files: dict[str, bytes]) -> None:
         with zipfile.ZipFile(package_path, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in files:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for name, content in files.items():
                 dst.writestr(name, content)
         replace_file(tmp, package_path)

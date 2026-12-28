@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 import yaml
 from fastapi import HTTPException
 
@@ -536,7 +537,7 @@ def _write_both_to_package(package_path: Path, files: dict[str, bytes]) -> None:
         with _zf.ZipFile(package_path, "r") as src, _zf.ZipFile(tmp, "w", _zf.ZIP_DEFLATED) as dst:
             for item in src.infolist():
                 if item.filename not in files:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             for archive_path, content_bytes in files.items():
                 dst.writestr(archive_path, content_bytes)
         replace_file(tmp, package_path)

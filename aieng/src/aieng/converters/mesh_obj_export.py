@@ -32,6 +32,7 @@ _OBJ_HEADER = (
 )
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 
 
 def mesh_to_obj(vertices: Any, faces: Any, *, object_name: str = "topology_result") -> str:
@@ -114,7 +115,7 @@ def write_topology_result_mesh_obj(package_path: str | Path) -> dict[str, Any]:
         ):
             for item in src.infolist():
                 if item.filename != TOPOLOGY_RESULT_MESH_OBJ_PATH:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(TOPOLOGY_RESULT_MESH_OBJ_PATH, data)
         replace_file(tmp, package_path)
     except Exception as exc:  # noqa: BLE001

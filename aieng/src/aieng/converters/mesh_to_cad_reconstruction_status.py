@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from aieng.replace_file import replace_file
+from aieng.zip_copy import copy_member
 from aieng import FORMAT_VERSION
 from aieng.converters.mesh_brep_solidification import (
     MESH_BREP_ROUNDTRIP_PATH,
@@ -480,7 +481,7 @@ def write_mesh_to_cad_reconstruction_status(package_path: str | Path) -> dict[st
         ):
             for item in src.infolist():
                 if item.filename != STATUS_PATH:
-                    dst.writestr(item, src.read(item.filename))
+                    copy_member(dst, item, src)
             dst.writestr(STATUS_PATH, data)
         replace_file(tmp, package_path)
     except Exception:
