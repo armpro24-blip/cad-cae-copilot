@@ -5164,6 +5164,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         mesh_reason = "mesh_size_mm given" if mesh_required else None
         previous_mesh_size: float | None = None
         previous_order = None
+        names: set[str] = set()
         try:
             with _zipfile.ZipFile(package_path, "r") as zf:
                 names = set(zf.namelist())
@@ -5177,6 +5178,23 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             mesh_required, mesh_reason = True, "existing mesh unreadable"
         if not mesh_required and _stale_mesh_revisions(package_path) is not None:
             mesh_required, mesh_reason = True, "mesh predates the current geometry"
+
+        # Meshing takes most of the wait and cannot help an analysis nobody has
+        # set up. Only a package with no setup at all is refused here; the deck
+        # generator still judges a partial one.
+        if names and mesh_required and not task_description and not any(
+            name == "simulation/setup.yaml"
+            or name.startswith(("simulation/cae_imports/parsed_", "simulation/load_cases/"))
+            for name in names
+        ):
+            return {
+                "status": "error",
+                "code": "missing_setup",
+                "message": "Nothing is set up to analyse: no material, support or load is recorded. "
+                           "Run cae.setup_static first; nothing was meshed.",
+                "tool": "cae.run_simulation_pipeline",
+                "phase_results": phase_results,
+            }
 
         if mesh_required:
             mesh_inp: dict[str, Any] = {"project_id": project_id}

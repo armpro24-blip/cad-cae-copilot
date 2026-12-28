@@ -2341,7 +2341,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         """The live faces `item` is bound to right now (empty if retired)."""
         fid = _face_ref_from_target(item.get("target"), face_ids)
         if fid is not None:
-            return [fid]
+            return [fid] if fid in face_ids else []
         if _entity_still_bound(item.get("target")):
             for mapping in mappings:
                 if mapping.get("cae_entity") == item.get("target"):
@@ -2436,16 +2436,21 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             # to do — and re-resolving here would report a rebind that did not
             # happen, on every run after the first.
             return False
-        if fid is not None:
-            # An explicit pointer is authoritative: it was just written by
-            # cae.setup_static or cae.apply_setup_patch.
-            _move_binding(item, fid)
-        else:
-            fid, matched_by = _reresolve(item)
+        # A pointer whose face an edit retired before any deck was written is as
+        # dead as an NSET bound to one, and is recovered the same way.
+        recovered, matched_by = (None, "") if fid in face_ids else _reresolve(item)
+        if recovered is None:
             if fid is None:
                 return False
+            # An explicit pointer is authoritative: it was just written by
+            # cae.setup_static or cae.apply_setup_patch. One that is dead and
+            # unrecoverable is bound as written, so the refusal names its face.
+            _move_binding(item, fid)
+        else:
+            dead_pointer = f"@face:{fid}" if fid else None
+            fid = recovered
             previous = str(item.get("target") or "")
-            previous_face = _move_binding(item, fid, previous)
+            previous_face = _move_binding(item, fid, previous) or dead_pointer
             item["target"] = f"@face:{fid}"
             rebound.append({
                 "id": item.get("id"),
@@ -2481,7 +2486,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     # The sets of resultants a rebind will refuse stay where they are, even when
     # they are shared with an item that does recover.
     pinned = {str(i.get("target")) for i in [*(bcs or []), *(loads or [])]
-              if isinstance(i, dict) and _face_ref_from_target(i.get("target"), face_ids) is None
+              if isinstance(i, dict) and _face_ref_from_target(i.get("target"), face_ids) not in face_ids
               and not _entity_still_bound(i.get("target")) and _phrases_disagree(i)}
     for item in (bcs or []):
         if isinstance(item, dict) and _bind(item, "bc"):

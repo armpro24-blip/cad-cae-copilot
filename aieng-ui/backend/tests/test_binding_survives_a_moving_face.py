@@ -109,6 +109,24 @@ def test_a_moved_face_is_recovered_from_the_words_that_chose_it(tmp_path: Path) 
     assert rebound[0]["previous_face"] == "@face:face_012"
 
 
+@pytest.mark.parametrize(("selector", "face"), [("rib_main top", "face_022"), (None, "face_012")])
+def test_an_edit_before_the_first_deck(tmp_path: Path, selector: str | None, face: str) -> None:
+    """The target is still the pointer setup wrote, and its face is already gone.
+
+    Without the words it stays on the retired face, which deck generation refuses.
+    """
+    pkg = _package(
+        tmp_path / "bracket.aieng", topology=_topology("face_022", 49.0),
+        load_target="@face:face_012", selector=selector, mapping_face="face_012",
+    )
+
+    result = normalize_cae_bindings(pkg)
+
+    assert next(m for m in _mapping(pkg) if m["cae_entity"] == "LOAD_001")["face_ids"] == [face]
+    assert [(r["face_id"], r["previous_face"]) for r in result["rebound_from_selector"]] == (
+        [("face_022", "@face:face_012")] if selector else [])
+
+
 def test_the_recovered_face_is_written_back_to_the_package(tmp_path: Path) -> None:
     """In memory is not enough: the deck reads `cae_mapping.json` off disk.
 
