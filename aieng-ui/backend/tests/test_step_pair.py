@@ -70,6 +70,43 @@ def test_step_lands(project):
     assert sorted(opened) == pytest.approx([0, 2], abs=1e-5)
 
 
+def test_split_circle_lands(monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Edge, Face, Plane, Pos, Rot, Wire
+    from app.runtime_registry import step_pair
+
+    # Opposite circle axes and a seam away from the coordinate axes.
+    flipped = Plane((0, 0, 0), x_dir=(1, 0, 0), z_dir=(0, 0, -1))
+    halves = Wire([Edge.make_circle(1, start_angle=37, end_angle=217),
+                   Edge.make_circle(1, flipped, start_angle=-37, end_angle=143)])
+    angles = [18, 83, 251, 378]
+    thirds = Wire([Edge.make_circle(1, start_angle=a, end_angle=b)
+                   for a, b in zip(angles, angles[1:])])
+    flat = Wire([Edge.make_circle(1, start_angle=0, end_angle=180),
+                 Edge.make_line((-1, 0), (1, 0))])
+    # Four quarter turns total 360 degrees, but on different circles.
+    oval = Wire([Edge.make_circle(r, Plane(center), a, a + 90) for r, center, a in [
+        (2, (-0.5, 0), 0), (1, (-0.5, 1), 90), (2, (0.5, 1), 180), (1, (0.5, 0), 270),
+    ]])
+    outer = Wire.make_polygon([(-10, -10), (15, -10), (15, 10), (-10, 10)])
+    face = Face(outer, [halves, Pos(5, 0) * thirds, Pos(0, 3) * flat, Pos(5, -6) * oval])
+    row = dict(id="plate", surface_type="plane")
+    sides = {"plate": (Rot(31, 0, 0) * face).wrapped}
+    assert step_pair.BRepCheck_Analyzer(sides["plate"]).IsValid()
+    step_pair.measure_lands([row], sides)
+    lands = sorted(row["lands"], key=lambda land: land["center_xyz_mm"][0])
+    assert len(lands) == 2
+    # The flat limits the first rim; the first rim limits the second.
+    for land, x, gap in zip(lands, [0, 5], [2, 3]):
+        assert land["center_xyz_mm"] == pytest.approx([x, 0, 0])
+        assert land["diameter_mm"] == pytest.approx(2)
+        assert land["min_land_mm"] == pytest.approx(gap)
+
+    monkeypatch.setattr(step_pair, "_LAND_BUDGET", 15)  # all edges, no exact checks
+    with pytest.raises(ValueError, match="budget exceeded"):
+        step_pair.measure_lands([row], sides)
+
+
 def test_dense_plate_lands(monkeypatch):
     pytest.importorskip("build123d")
     from build123d import Face, Plane, Pos, Rot, Wire
