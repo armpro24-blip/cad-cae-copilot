@@ -52,6 +52,41 @@ def test_select_only_the_drilled_block(tmp_path):
     assert all(r["status"] == "unknown" for r in unknown), unknown
 
 
+def test_pin_through_split_rim_and_narrow_exit(tmp_path):
+    shape = BRepAlgoAPI_Cut(drilled(length=7), cylinder(radius=1)).Shape()
+    # Open part of the shoulder at x=6, splitting that rim into circular arcs.
+    notch = BRepPrimAPI_MakeBox(gp_Pnt(6, 0, 2), 5, 4, 6).Shape()
+    shape = BRepAlgoAPI_Cut(shape, notch).Shape()
+    target = dict(BORE, kind="pin_passage", end_mm=[6, 4, 5], diameter_mm=2)
+    reverse = dict(target, start_mm=target["end_mm"], end_mm=target["start_mm"], diameter_mm=3)
+    clear, blocked, wrong, air, legacy = check(tmp_path, [shape], [
+        target, reverse, dict(target, end_mm=BORE["end_mm"]),
+        dict(target, start_mm=[0, 20, 5], end_mm=[6, 20, 5]), dict(target, kind="through_bore", diameter_mm=4)])
+    assert clear["status"] == "pass" and clear["measured"]["overlap_mm3"] == 0, clear
+    assert blocked["status"] == "fail", blocked
+    measured = blocked["measured"]
+    assert measured["pin_diameter_mm"] == 3 and measured["bore_diameter_mm"] == 4
+    assert measured["overlap_mm3"] > 0
+    assert measured["overlap_world_bounds_mm"][::3] == pytest.approx([6, 10], abs=1e-6)
+    assert all(r["status"] == "fail" and r["measured"] is None for r in (wrong, air, legacy))
+
+
+def test_pin_scope_and_bad_targets(tmp_path):
+    target = dict(BORE, kind="pin_passage", part="Block")
+    shapes = [drilled(), cylinder(10, radius=1, x=0)]
+    results = check(tmp_path, shapes, [
+        target, dict(target, diameter_mm=4.0000001), dict(BORE, kind="pin_passage"),
+        dict(target, part="missing"), dict(target, diameter_mm=True), dict(target, tolerance_mm=0),
+        dict(target, diameter_mm=0), dict(target, start_mm=target["end_mm"])], [PIN, BLOCK])
+    assert [r["status"] for r in results] == ["pass", "fail"] + ["unknown"] * 6, results
+
+
+def test_pin_rejects_open_arc(tmp_path):
+    target = dict(BORE, kind="pin_passage", diameter_mm=1)
+    result, = check(tmp_path, [drilled(width=5)], [target])
+    assert result["status"] == "fail" and result["measured"] is None
+
+
 def test_wrong_diameter_clear_in_selected_block(tmp_path):
     shapes = [drilled(), cylinder(10, radius=1, x=0)]
     target = dict(BORE, part="Block", diameter_mm=5)

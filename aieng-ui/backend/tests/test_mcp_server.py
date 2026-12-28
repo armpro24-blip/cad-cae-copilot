@@ -399,12 +399,13 @@ def test_flush_interval_acceptance(mcp_server):
 
 
 @pytest.mark.parametrize("scope", [{}, {"part": "sleeve"}])
-def test_portable_acceptance_through_bore(receive_project, scope):
+def test_portable_acceptance_through_bore(tmp_path, empty_receiver, scope):
     from zipfile import ZipFile
     from aieng.package import create_package
 
     b = pytest.importorskip("build123d")
-    call, project, source = receive_project
+    call, project = empty_receiver
+    source = tmp_path / "sleeve.aieng"
     step = source.with_suffix(".step")
     b.export_step(b.Cylinder(10, 10) - b.Cylinder(4, 12), step)
     create_package("sleeve", source, overwrite=True)
@@ -418,6 +419,10 @@ def test_portable_acceptance_through_bore(receive_project, scope):
     args = {"project_id": project.name}
     assert call("aieng_convert", **args, sourcePath=str(source))["status"] == "completed"
     bore = dict(kind="through_bore", id="axis", start_mm=[0, 0, 5], end_mm=[0, 0, -5], diameter_mm=8, **scope)
+    pin = dict(bore, kind="pin_passage", diameter_mm=6)
+    checks = call("cad_validate_targets", **args, targets=[
+        pin, dict(pin, id="blocked", diameter_mm=9), dict(pin, id="wrong", end_mm=[0, 0, -4])])
+    assert [r["status"] for r in checks["targets"]] == ["pass", "fail", "fail"], checks
     reviewed = call("cad_validate_targets", **args, targets=[bore])
     key = reviewed["acceptance_id"]
     for bad in (dict(bore, part=""), dict(bore, part=0), dict(bore, tolerance_mm=1), dict(bore, end_mm=bore["start_mm"]),
