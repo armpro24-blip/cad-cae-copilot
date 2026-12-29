@@ -6,6 +6,7 @@ import type { Notice } from "../../appTypes";
 
 type ExportMenuProps = {
   projectId: string;
+  hasProposal?: boolean;
   packetBusy: boolean;
   onEvidencePacket(): void;
   setNotice(notice: Notice | null): void;
@@ -19,7 +20,7 @@ const FILES: { file: ProjectFile; label: string }[] = [
 ];
 
 /** Files made from the project as it is now. */
-export function ExportMenu({ projectId, packetBusy, onEvidencePacket, setNotice }: ExportMenuProps) {
+export function ExportMenu({ projectId, hasProposal, packetBusy, onEvidencePacket, setNotice }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
   const [making, setMaking] = useState<ProjectFile | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -58,6 +59,11 @@ export function ExportMenu({ projectId, packetBusy, onEvidencePacket, setNotice 
       </button>
       {open && (
         <div className="wb-popover wb-export-menu">
+          {hasProposal && (
+            <div className="wb-note">
+              Exports use the saved model. To export the proposal, ask your agent to save it first.
+            </div>
+          )}
           {FILES.map(({ file, label }) => (
             <button key={file} type="button" className="wb-switcher-item" disabled={making !== null} onClick={() => void download(file)}>
               <span>{making === file ? "Preparing…" : label}</span>

@@ -49,15 +49,24 @@ vi.mock("../components/settings/RuntimeSettingsDrawer", () => ({
 
 test("the unsaved proposal can be collapsed over the unchanged viewer and dismissed", () => {
   const dismissProposal = vi.fn();
-  const app = createMockApp({ proposal: { projectId: "p", url: "/proposal.png" }, dismissProposal });
+  const app = createMockApp({ selectedId: "p", proposal: { projectId: "p", url: "/proposal.png" }, dismissProposal });
   const view = render(<AppChrome app={app} />);
   expect(view.getByRole("img").getAttribute("src")).toBe("/proposal.png");
   expect(view.getByTestId("viewer-pane")).toBeTruthy();
   const summary = view.getByText("Unsaved proposal");
+  const guidance = /Exports use the saved model.*ask your agent to save it first/;
+  fireEvent.click(view.getByText("Export"));
+  expect(view.getByText(guidance)).toBeTruthy();
+  fireEvent.click(view.getByText("Export"));
   fireEvent.click(summary);
   expect(summary.closest("details")?.open).toBe(false);
+  fireEvent.click(view.getByText("Export"));
+  expect(view.getByText(guidance)).toBeTruthy();
   fireEvent.click(view.getByRole("button", { name: "Dismiss proposal" }));
   expect(dismissProposal).toHaveBeenCalledOnce();
+  view.rerender(<AppChrome app={{ ...app, proposal: null }} />);
+  expect(view.getByText("Model (STEP)")).toBeTruthy();
+  expect(view.queryByText(guidance)).toBeNull();
 });
 
 function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]> = {}): Parameters<typeof AppChrome>[0]["app"] {
