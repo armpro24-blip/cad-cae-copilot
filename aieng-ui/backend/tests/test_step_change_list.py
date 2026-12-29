@@ -41,12 +41,34 @@ def test_one_pilot_among_counterbored_peers(tmp_path):
     assert "inward diameter 4.0000 → 6.0000 mm" in report
 
 
+def test_same_hole_change_with_extra_side_cut(tmp_path):
+    from app.step_change_list import render_changes
+
+    original, edited, relieved = (tmp_path / name for name in ("original.step", "edited.step", "relieved.step"))
+    part = plate(3)
+    export_step(plate(), original)
+    export_step(part, edited)
+    export_step(part - Pos(25, 0, 0) * Box(4, 4, 4), relieved)
+    plain = render_changes(original, edited)
+    cut = render_changes(original, relieved)
+    assert "inward diameter 4.0000 → 6.0000 mm" in plain
+    assert plain.split("\n- ")[1:] == cut.split("\n- ")[1:]
+    # The larger pilot removes 35π mm³; the relief removes another 2 × 4 × 4.
+    assert "Net solid volume change (edited minus original): -109.9557 mm³" in plain
+    assert "-141.9557 mm³" in cut
+    assert "cannot establish shape equivalence or locate edits" in cut
+    reverse = render_changes(relieved, edited)
+    assert "+32.0000 mm³" in reverse
+    assert "No supported changes measured on matched walls." in reverse
+
+
 def test_standalone_vertices_excluded_per_side(tmp_path):
     before = Compound(children=[plate(), Vertex(30, 0, 0), Vertex(40, 0, 0)])
     after = Compound(children=[plate(3), Vertex(50, 0, 0)])
     report = compare(tmp_path, before, after)
     assert "standalone vertices excluded (original=2, edited=1)" in report
     assert "Point preservation not assessed" in report
+    assert "-109.9557 mm³" in report
     assert "inward diameter 4.0000 → 6.0000 mm" in report
 
 
@@ -168,7 +190,9 @@ def test_split_to_full_site_difference(tmp_path):
 
 def test_body_translation_is_not_a_site_difference(tmp_path):
     part = Box(20, 20, 10) - Cylinder(2, 12)
-    assert "No supported changes measured" in compare(tmp_path, part, Pos(1, 0, 0) * part)
+    report = compare(tmp_path, part, Pos(1, 0, 0) * part)
+    assert "No supported changes measured" in report
+    assert "+0.0000 mm³" in report
 
 
 def slot():
@@ -219,6 +243,7 @@ def test_not_a_centered_slot(tmp_path, case):
 def test_half_walls_on_separate_solids_are_not_a_match(tmp_path):
     parts = [Pos(0, y, 0) * Box(20, 10, 10) - Cylinder(2, 12) for y in (-5, 5)]
     report = compare(tmp_path, Compound(children=parts), Box(20, 20, 10) - Cylinder(3, 12))
+    assert "volume" not in report
     assert "No supported changes measured" in report
 
 

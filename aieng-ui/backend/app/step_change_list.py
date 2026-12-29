@@ -30,7 +30,9 @@ def _faces(path: Path | zipfile.Path, *, inspection: dict | None = None) -> dict
         raise ValueError(f"Invalid STEP shape: {path}")
     solids = list(_solids(shape, inspection=inspection))
     for solid in solids:
-        _volume(solid)
+        volume = _volume(solid)
+        if inspection is not None and len(solids) == 1:
+            inspection["volume_mm3"] = volume
     faces = solid_faces(solids)
     if not faces:
         raise ValueError(f"No solid faces in {path}")
@@ -294,11 +296,17 @@ def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -
     report = (
         "# Measured STEP changes\n\n"
         "Partial comparison in STEP coordinates (mm), original → edited. "
-        "Matched axis-aligned walls only; other changes are unmeasured. "
+        "Feature measurements cover only matched axis-aligned walls. "
         "These dimensions do not establish edit history, fit or travel."
         f"{_vertex_scope(original=original_info, edited=edited_info)}\n\n"
     )
-    return report + "\n".join(rows or ["No supported changes measured."]) + "\n"
+    if "volume_mm3" in original_info and "volume_mm3" in edited_info:
+        delta = edited_info["volume_mm3"] - original_info["volume_mm3"]
+        report += (
+            f"Net solid volume change (edited minus original): {delta:+z.4f} mm³. "
+            "Net volume change cannot establish shape equivalence or locate edits.\n\n"
+        )
+    return report + "\n".join(rows or ["No supported changes measured on matched walls."]) + "\n"
 
 
 def main() -> None:
