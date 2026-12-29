@@ -9,6 +9,7 @@ import { PointerProvider } from "../components/PointerText";
 import { RuntimeSettingsDrawer } from "../components/settings/RuntimeSettingsDrawer";
 import { ViewerPane } from "../components/ViewerPane";
 import { ChangeNote } from "../components/workbench/ChangeNote";
+import { DesignRestrictions } from "../components/workbench/DesignRestrictions";
 import { ExportMenu } from "../components/workbench/ExportMenu";
 import { Inspector } from "../components/workbench/Inspector";
 import { ModelBrowser } from "../components/workbench/ModelBrowser";
@@ -294,6 +295,10 @@ export function AppChrome({ app }: AppChromeProps) {
                   ) : <p>No proposal image available.</p>}
                 </details>
               </section>
+            )}
+            {inspectorOpen && app.summary && app.summary.project.id === app.selectedId && (
+              <DesignRestrictions key={app.selectedId} regions={app.summary.cae?.protected_regions}
+                features={app.summary.feature_graph?.features} expanded={Boolean(app.designReview)} />
             )}
             {showInspector && <Inspector app={app} outlineShown={Boolean(compareGlb)} onOutline={setCompareGlb} />}
           </div>

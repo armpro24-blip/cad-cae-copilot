@@ -40,6 +40,7 @@ it("opens a solved project without the slow full summary", async () => {
 it.each<[string, Record<string, unknown>]>([
   ["there are no results", { summary: { status: { has_results: false } } }],
   ["a saved review needs its fingerprint check", { "results/design_review.json": found({}) }],
+  ["design restrictions need the feature graph", { "ai/protected_regions.json": found({}) }],
   ["the setup is kept elsewhere", { "simulation/cae_imports/parsed_materials.json": missing }],
   ["a request fails", { "manifest.json": new Error("offline") }],
 ])("uses the full summary when %s", async (_reason, overrides) => {

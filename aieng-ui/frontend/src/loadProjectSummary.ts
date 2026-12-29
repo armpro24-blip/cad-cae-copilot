@@ -24,10 +24,11 @@ async function fastSummary(projectId: string, get: Get): Promise<ProjectSummary 
 
   const artifact = (path: string) =>
     get<ArtifactResponse>(`/api/projects/${projectId}/artifact?path=${encodeURIComponent(path)}`);
-  const [projects, manifest, review, materials, supports, loads, mapping] = await Promise.all([
+  const [projects, manifest, review, regions, materials, supports, loads, mapping] = await Promise.all([
     get<ProjectRecord[]>("/api/projects"),
     artifact("manifest.json"),
     artifact("results/design_review.json"),
+    artifact("ai/protected_regions.json"),
     artifact("simulation/cae_imports/parsed_materials.json"),
     artifact("simulation/cae_imports/parsed_boundary_conditions.json"),
     artifact("simulation/cae_imports/parsed_loads.json"),
@@ -36,6 +37,8 @@ async function fastSummary(projectId: string, get: Get): Promise<ProjectSummary 
   const project = projects.find((item) => item.id === projectId);
   // A saved review is fingerprint-checked by the full endpoint only.
   if (!project || !manifest.exists || review.exists || manifest.text?.includes("design_review")) return null;
+  // Only the full summary pairs validated declarations with the feature graph.
+  if (regions.exists) return null;
   // A setup kept elsewhere (simulation/setup.yaml) is normalised by the full endpoint.
   if (!materials.exists || !supports.exists) return null;
 
