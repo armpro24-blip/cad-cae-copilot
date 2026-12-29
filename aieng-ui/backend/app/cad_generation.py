@@ -2209,6 +2209,8 @@ def render_mesh_thumbnail(
     size: int = 480,
     face_colors: Any = None,
     reference_image_bytes: bytes | None = None,
+    *,
+    projections: dict | None = None,
 ) -> str | None:
     """Render an STL mesh as a multi-view contact sheet PNG (base64, headless).
 
@@ -2230,6 +2232,7 @@ def render_mesh_thumbnail(
             modulated by the same Lambert term so part boundaries stay readable.
         reference_image_bytes: optional encoded image (PNG/JPEG) to display in
             the rightmost column for side-by-side comparison. Decoded via PIL.
+        projections: optional output for the full renderer's final view transforms.
 
     Returns None on any failure — a thumbnail is best-effort and must never break
     the build.
@@ -2357,6 +2360,9 @@ def render_mesh_thumbnail(
 
         buf = io.BytesIO()
         fig.savefig(buf, format="png", facecolor="white")
+        if projections is not None:
+            for (_, _, label), ax in zip(_REVIEW_VIEWS, fig.axes):
+                projections[label] = ax.M, ax.transData.frozen()
         plt.close(fig)
         return base64.b64encode(buf.getvalue()).decode("ascii")
     except Exception:
@@ -5831,18 +5837,18 @@ if (_preview_original is not None and _preview_summary["brep_valid"] is True
 """
 
 
-def _bore_caption(before: dict, after: dict, baseline: str) -> list[str]:
+def _bore_caption(before: dict, after: dict, baseline: str) -> tuple[list[str], str, list] | None:
     from .cylinder_changes import cylinder_changes
 
     changes = [c for c in cylinder_changes("", before, after)
                if c["kind"] == "diameter" and not c.get("surface")]
     if len(changes) != 1 or changes[0]["count"] != 1:
-        return []
+        return None
     change = changes[0]
     face = after[change["face_ids"][0]]
     axis = list(map(abs, face["axis"]))
     if axis.count(0) != 2 or 1 not in axis:
-        return []
+        return None
     i = axis.index(1)
     box = face["bounding_box"]
     # A full sweep alone doesn't rule out a wall interrupted by a cross-cut.
@@ -5854,7 +5860,7 @@ def _bore_caption(before: dict, after: dict, baseline: str) -> list[str]:
             continue
         low, high = wall["bounding_box"][i::3]
         if not math.isclose(wall["area"], math.tau * wall["radius"] * (high - low), abs_tol=0.0001):
-            return []
+            return None
 
     def mm(value):
         return f"{value or 0:.4f}".rstrip("0").rstrip(".")
@@ -5864,10 +5870,10 @@ def _bore_caption(before: dict, after: dict, baseline: str) -> list[str]:
         f"{baseline} STEP to preview: bore diameter {mm(change['before'])} to {mm(change['after'])} mm",
         f"{'XYZ'[i]} axis at {center}; {'XYZ'[i]}={mm(box[i])} to {mm(box[i+3])} mm",
         "One measured wall only; not a fit check or full diff.",
-    ]
+    ], ("side", "front", "top")[i], box
 
 
-def _caption_preview(image: str, lines: list[str]) -> str:
+def _caption_preview(image: str, lines: list[str], view: str, box: list, projections: dict) -> str:
     import base64
     import io
     from PIL import Image, ImageDraw, ImageFont
@@ -5880,6 +5886,19 @@ def _caption_preview(image: str, lines: list[str]) -> str:
     canvas = Image.new("RGB", (mesh.width, mesh.height + 5 * size), "#15283c")
     canvas.paste(mesh, (0, 0))
     draw = ImageDraw.Draw(canvas)
+    if view in projections:
+        from itertools import product
+        from mpl_toolkits.mplot3d import proj3d
+
+        # Frame the whole wall, including depth in the slightly tilted views.
+        matrix, transform = projections[view]
+        corners = product(*zip(box[:3], box[3:]))
+        xs, ys = zip(*(transform.transform(proj3d.proj_transform(*p, matrix)[:2]) for p in corners))
+        for x, dx in ((min(xs), -1), (max(xs), 1)):
+            for y, dy in ((mesh.height - max(ys), -1), (mesh.height - min(ys), 1)):
+                u, v = round(x) + 5 * dx, round(y) + 5 * dy
+                for color, width in (("white", 5), ("#b92332", 3)):
+                    draw.line([(u - 6 * dx, v), (u, v), (u, v - 6 * dy)], fill=color, width=width)
     for n, line in enumerate(lines):
         draw.text((size // 2, mesh.height + (3 * n + 1) * size // 2), line, font=font, fill="white")
     buf = io.BytesIO()
@@ -6132,14 +6151,15 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         ),
     }
     if thumbnail and valid:
-        image = render_mesh_thumbnail(stl)
+        projections = {}
+        image = render_mesh_thumbnail(stl, projections=projections) if compare else render_mesh_thumbnail(stl)
         if image:
             if compare and brep_valid is True and len(solids) == 1 and topo.get("walls"):
                 try:
                     baseline = "Saved" if helper == "generated_step" else "Original"
-                    lines = _bore_caption(*topo["walls"], baseline)
-                    if lines and inputs == _preview_step_inputs(require_project_package(settings, project_id), helpers):
-                        image = _caption_preview(image, lines)
+                    caption = _bore_caption(*topo["walls"], baseline)
+                    if caption and inputs == _preview_step_inputs(require_project_package(settings, project_id), helpers):
+                        image = _caption_preview(image, *caption, projections)
                 except Exception:
                     pass  # Unsupported measurements or rendering must not break validation.
             response["thumbnail_png_base64"] = image

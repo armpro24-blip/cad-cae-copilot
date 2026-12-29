@@ -408,7 +408,9 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
     for label, name in (materials.get("part_materials") or {}).items():
         lines.append(f"material of {label}: {name}")
     for bc in (bcs.get("boundary_conditions") or []):
-        if isinstance(bc, dict):
+        if isinstance(bc, dict) and bc.get("dof_start") == 11:
+            lines.append(f"temperature: {bc.get('value')} (as applied) on {_render(bc.get('target'))}")
+        elif isinstance(bc, dict):
             lines.append(
                 "held ({}, {}): {}".format(
                     bc.get("type", "fixed"),
@@ -573,8 +575,9 @@ def _replace_named_setup_bindings(
 def _refresh_stale_setup_mapping(
     mapping: dict[str, Any], bindings: list[dict[str, Any]], topology: dict[str, Any],
 ) -> bool:
-    """Rebind only a complete set of setup-authored, single-face NSETs."""
+    """Rebind only a complete set of setup-authored, single-face NSETs, adding those of new entries."""
     from ..project_io import compute_topology_hash
+    from aieng.simulation.cae_mapping_writer import METHOD_POINTER, finalize_cae_mapping
 
     rows = mapping.get("mappings")
     if not isinstance(rows, list) or not rows or mapping.get("source_files"):
@@ -597,7 +600,11 @@ def _refresh_stale_setup_mapping(
         row["face_ids"] = [remaining.pop(target)]
         row.pop("face_signatures", None)  # re-annotated after the patch
     if remaining:
-        return False
+        rows += finalize_cae_mapping({"mappings": [
+            {"cae_entity": target.upper(), "face_ids": [face],
+             "maps_to": {"cae_target_id": target,
+                         "role": "fixed_support" if target.startswith("bc_") else "load_application"}}
+            for target, face in remaining.items()]}, method=METHOD_POINTER)["mappings"]
     mapping["topology_hash"] = compute_topology_hash(topology)
     for key in ("stale", "stale_reason", "stale_at", "topology_hash_at_stale"):
         mapping.pop(key, None)
@@ -1729,6 +1736,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             solver_settings["num_modes"] = count
         if inp.get("mesh_size_mm"):
             solver_settings["mesh_size_mm"] = inp["mesh_size_mm"]
+        if inp.get("reference_temperature_c") is not None:
+            solver_settings["reference_temperature"] = inp["reference_temperature_c"]
 
         # ── Material ────────────────────────────────────────────────────────
         material = inp.get("material")
@@ -1737,7 +1746,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             if material_record is None:
                 return _mb.get_material_details(material.strip())
         elif isinstance(material, dict) and material:
-            material_record = dict(material)
+            material_record = _parts.with_library_values(material)
             if modal and material.get("density") is None and material.get("density_kg_m3") is not None:
                 if type(material["density_kg_m3"]) not in (int, float):
                     return {"status": "error", "code": "material_incomplete",
@@ -1777,6 +1786,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             }
         try:
             supports = _intent.parse_supports(fix_intent)
+            _intent.check_thermal(normalize_analysis_type(solver_settings), supports,
+                                  inp.get("load") not in (None, [], {}), inp.get("reference_temperature_c"))
         except _intent.SetupSpecError as exc:
             return exc.refusal()
         for support in supports:
@@ -1785,7 +1796,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return {
                     "status": "needs_user_input",
                     "code": f"fix_{support['hit']['status']}",
-                    "message": f"Could not pin down where the part is held: {support['hit']['reason']}",
+                    "message": (f"Could not pin down where the part is held: {support['hit']['reason']}"
+                                if support["type"] != "temperature" else
+                                f"Could not pin down which face is at {support['temperature_c']:g} °C: "
+                                f"{support['hit']['reason']}"),
                     "candidates": support["hit"].get("candidates") or [],
                     "resolved": {"fix": support["hit"]},
                 }
@@ -1891,7 +1905,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 bc = {"id": f"bc_{len(boundary_conditions) + 1:03d}", "type": support["type"],
                       **face_target(fid, support["at"]),
                       "dof_start": 1, "dof_end": 3, "value": 0}
-                if support["type"] != "fixed":
+                if support["type"] == "temperature":
+                    bc.update(dof_start=11, dof_end=11, value=support["temperature_c"])
+                elif support["type"] != "fixed":
                     _intent.follow_surface(bc, faces_by_id[fid])
                 boundary_conditions.append(bc)
         from aieng.simulation.cae_setup_writer import authored_setup_document
@@ -1913,6 +1929,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 if type(density) not in (int, float) or not math.isfinite(density) or density <= 0:
                     return {"status": "error", "code": "material_incomplete",
                             "message": f"Modal analysis needs positive finite density_kg_m3 for {mat.get('name')}."}
+        needed = {"thermal": ("conductivity",), "thermal_structural": ("conductivity", "expansion")}
+        for name in needed.get(normalize_analysis_type(solver_settings), ()):
+            if lacking := [str(m.get("name")) for m in materials if m.get(name) is None]:
+                key = {"conductivity": "thermal_conductivity_w_mk", "expansion": "thermal_expansion_per_k"}[name]
+                return {"status": "error", "code": "material_incomplete",
+                        "message": f"This analysis needs {key}, which the material library does not hold; missing for "
+                                   f"{', '.join(lacking)}. Add it from a data sheet: material "
+                                   f"{{\"name\": \"{lacking[0]}\", \"{key}\": ...}}."}
         if any(load["kind"] == "gravity" for load in parsed_loads):
             no_density = [str(m.get("name")) for m in materials if m.get("density") is None]
             if no_density:
@@ -2134,7 +2158,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             ),
             *(f"material of {label}: {name}" for label, name in part_materials.items()),
             *(
-                ("fixed (all DOF 1-3): " if support["type"] == "fixed" else f"{support['type']}: ")
+                ("fixed (all DOF 1-3): " if support["type"] == "fixed" else
+                 f"temperature {support['temperature_c']:g} °C: " if support["type"] == "temperature" else
+                 f"{support['type']}: ")
                 + "; ".join(_intent.describe_face(faces_by_id[fid], body_names)
                             for fid in support["hit"]["face_ids"] if fid in faces_by_id)
                 for support in supports
@@ -2181,7 +2207,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             for load in other_loads
         ]
         resolved_fix = [
-            {"type": s["type"], "face_pointers": [f"@face:{f}" for f in s["hit"]["face_ids"]],
+            {"type": s["type"], **({"temperature_c": s["temperature_c"]} if "temperature_c" in s else {}),
+             "face_pointers": [f"@face:{f}" for f in s["hit"]["face_ids"]],
              "why": s["hit"]["reason"], "confidence": s["hit"]["confidence"]}
             for s in supports
         ]
@@ -4930,7 +4957,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "owner). Rejects ambiguity with candidates and refuses zero force. For frequencies use "
             "analysis_type modal, num_modes (default 10), material with density, fix and no load. No "
             "mesh, solve, limits or claim. To preserve limits including loaded_face_nodal_displacement "
-            "use cae.author_load_case then cae.apply_load_case instead. For thermal BCs or custom DOFs "
+            "use cae.author_load_case then cae.apply_load_case instead. For custom DOFs "
             "use cae.apply_setup_patch."
         ),
         input_schema=_schema("cae.setup_static"),
