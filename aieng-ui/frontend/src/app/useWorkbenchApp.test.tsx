@@ -574,6 +574,36 @@ it("shows only the current project's validation proposal without refreshing save
   expect(api.getProject).toHaveBeenCalledTimes(1);
 });
 
+it.each(["stream", "selection"])("recovers a proposal with %s ready first and respects dismissal", async first => {
+  setup();
+  const response = () => Response.json({ proposal_id: "early", updated_at: "v1" });
+  vi.mocked(fetch).mockImplementation(async url => String(url).endsWith("/p1/cad-proposal") ? response() : Response.json({}));
+  const { result } = renderHook(useWorkbenchApp);
+  if (first === "selection") await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  await act(async () => FakeEventSource.current.onmessage?.({ data: JSON.stringify({ type: "connected" }) }));
+  await waitFor(() => expect(result.current.proposal?.url).toContain("/p1/cad-proposal/early"));
+  act(() => result.current.dismissProposal());
+  await act(async () => result.current.refreshProjects("p2"));
+  expect(result.current.proposal).toBeNull();
+  await act(async () => result.current.refreshProjects("p1"));
+  expect(result.current.proposal).toBeNull();
+});
+
+it("does not restore a delayed snapshot over a newer live proposal", async () => {
+  setup();
+  const pending = deferred<Response>();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  vi.mocked(fetch).mockReturnValueOnce(pending.promise);
+  await act(async () => FakeEventSource.current.onmessage?.({ data: JSON.stringify({ type: "connected" }) }));
+  await act(async () => FakeEventSource.current.onmessage?.({
+    data: JSON.stringify({ type: "tool_completed", project_id: "p1", tool: "cad.validate_subpart",
+      status: "ok", write_files: false, proposal_id: "new", updated_at: "v1" }),
+  }));
+  await act(async () => pending.resolve(Response.json({ proposal_id: "old", updated_at: "v1" })));
+  expect(result.current.proposal?.url).toContain("/p1/cad-proposal/new");
+});
+
 it("catches up on a short stream outage without refetching on initial open", async () => {
   setup();
   const { result } = renderHook(useWorkbenchApp);

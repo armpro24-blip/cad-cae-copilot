@@ -208,6 +208,7 @@ export function useWorkbenchApp() {
     dismissProposal,
   } = useAgentActivityStream({
     selectedId,
+    projectVersion: selectedProject?.updated_at,
     geometryVersion,
     activeSessionId: null,
     activeRunId: null,

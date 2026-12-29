@@ -40,15 +40,40 @@ def register_cad_live_routes(
     _sync_main_symbols()
 
     # Keep only recent thumbnails, never image bytes in the global activity feed.
-    proposals: dict[str, tuple[str, float, bytes]] = {}
+    Version = tuple[str, int, int]
+    proposals: dict[str, tuple[str, float, bytes, Version]] = {}
     pending: dict[str, str] = {}
     proposal_lock = threading.Lock()
 
-    @app.get("/api/projects/{project_id}/cad-proposal/{proposal_id}")
-    def cad_proposal(project_id: str, proposal_id: str) -> Response:
+    def project_version(project_id: str) -> Version | None:
+        from ..project_io import resolve_project_path
+
+        try:
+            project = get_project(active_settings, project_id)
+            package = resolve_project_path(active_settings, project_id, project.get("aieng_file"))
+            # A package can be replaced before project metadata is refreshed.
+            stamp = package.stat() if package else None
+            return project["updated_at"], stamp.st_ino if stamp else 0, stamp.st_mtime_ns if stamp else 0
+        except (HTTPException, OSError):
+            return None
+
+    def current_proposal(project_id: str):
         with proposal_lock:
             item = proposals.get(project_id)
-        if not item or item[0] != proposal_id or time.monotonic() >= item[1]:
+        if item and time.monotonic() < item[1] and item[3] == project_version(project_id):
+            return item
+        return None
+
+    @app.get("/api/projects/{project_id}/cad-proposal")
+    def latest_cad_proposal(project_id: str, response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        item = current_proposal(project_id)
+        return {"proposal_id": item[0], "updated_at": item[3][0]} if item else {}
+
+    @app.get("/api/projects/{project_id}/cad-proposal/{proposal_id}")
+    def cad_proposal(project_id: str, proposal_id: str) -> Response:
+        item = current_proposal(project_id)
+        if not item or item[0] != proposal_id:
             raise HTTPException(status_code=404, detail="Proposal unavailable")
         return Response(item[2], media_type="image/png", headers={"Cache-Control": "no-store"})
 
@@ -189,9 +214,6 @@ def register_cad_live_routes(
 
         Body: { "tool": "<tool.name>", "input": { ... } }
         """
-        import time as _time
-        from .. import agent_activity
-
         data = payload or {}
         tool = str(data.get("tool") or "").strip()
         inp = data.get("input") if isinstance(data.get("input"), dict) else {}
@@ -201,11 +223,32 @@ def register_cad_live_routes(
         if tool == "cad.edit_parameters" and not _is_loopback_peer(request):
             raise HTTPException(status_code=403, detail="Grouped edits require a local adapter.")
 
+        return invoke(tool, inp)
+
+    def is_preview(tool: str, inp: dict[str, Any]) -> bool:
+        return (tool == "cad.validate_subpart" and inp.get("thumbnail") is True) or (
+            tool == "cad.execute_build123d" and not inp.get("write_files", True)
+        )
+
+    def invoke_local_tool(tool: str, inp: dict[str, Any]) -> Any:
+        # Before open_workbench there is no HTTP bridge. Keep runtime receipts
+        # and share just the preview lifecycle with the app that will be served.
+        if inp.get("project_id") and is_preview(tool, inp):
+            return invoke(tool, inp, local=True)
+        return _rt.invoke_tool(tool, inp)
+
+    app.state.invoke_local_tool = invoke_local_tool
+
+    def invoke(tool: str, inp: dict[str, Any], *, local: bool = False) -> dict[str, Any]:
+        import time as _time
+        from .. import agent_activity
+
         project_id = inp.get("project_id")
-        visual = tool == "cad.validate_subpart" and inp.get("thumbnail") is True
-        unsaved = visual or (tool == "cad.execute_build123d" and not inp.get("write_files", True))
+        unsaved = is_preview(tool, inp)
+        visual = unsaved and tool == "cad.validate_subpart"
         call_id = f"call_{uuid.uuid4().hex}" if unsaved else f"call_{int(_time.time() * 1000)}"
         scoped = isinstance(project_id, str) and bool(project_id)
+        version = project_version(project_id) if scoped and unsaved else None
         if scoped and (visual or tool == "cad.execute_build123d"):
             with proposal_lock:
                 proposals.pop(project_id, None)
@@ -224,7 +267,7 @@ def register_cad_live_routes(
         })
 
         try:
-            if tool == "cad.execute_build123d":
+            if not local and tool == "cad.execute_build123d":
                 from .. import cad_generation
 
                 def _on_progress(evt: dict[str, Any]) -> None:
@@ -260,11 +303,14 @@ def register_cad_live_routes(
                 # A newer request or saved change supersedes an in-flight preview.
                 if pending.get(project_id) == call_id:
                     pending.pop(project_id)
-                    show_proposal = status == "ok" and (not visual or result.get("valid") is True)
+                    show_proposal = (
+                        status == "ok" and (not visual or result.get("valid") is True)
+                        and version is not None and version == project_version(project_id)
+                    )
                     if show_proposal and result.get("thumbnail_png_base64"):
                         proposal_id = uuid.uuid4().hex
                         image = base64.b64decode(result["thumbnail_png_base64"])
-                        proposals[project_id] = (proposal_id, time.monotonic() + 60, image)
+                        proposals[project_id] = (proposal_id, time.monotonic() + 60, image, version)
                         if len(proposals) > 8:
                             proposals.pop(next(iter(proposals)))
         activity_result = {"code": result.get("code")} if visual else result
@@ -277,7 +323,7 @@ def register_cad_live_routes(
             "preview_url": preview_url,
             "preview_format": preview_format,
             **({"write_files": False} if unsaved else {"topology_summary": result.get("topology_summary")}),
-            **({"proposal_id": proposal_id} if show_proposal else {}),
+            **({"proposal_id": proposal_id, "updated_at": version[0]} if show_proposal else {}),
             "message": activity_result.get("message"),
         })
         if isinstance(result, dict) and status == "error":

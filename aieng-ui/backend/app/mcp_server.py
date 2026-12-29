@@ -1129,7 +1129,7 @@ def _build_mcp_server(
                     except Exception as exc:  # pragma: no cover
                         logger.warning("backend forward error for %s: %s; running in-process", name_, exc)
                 try:
-                    result = _rt.invoke_tool(name_, args)
+                    result = app.state.invoke_local_tool(name_, args)
                 except KeyError as exc:
                     return _coerce_result({"status": "error", "code": "tool_not_found", "message": str(exc)})
                 except Exception as exc:  # pragma: no cover - propagated to client

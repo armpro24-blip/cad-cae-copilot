@@ -265,6 +265,7 @@ export type AgentActivityEvent = {
   preview_url?: string | null;
   write_files?: boolean;
   proposal_id?: string | null;
+  updated_at?: string;
   preview_format?: string | null;
   topology_summary?: { face_count?: number; feature_count?: number } | null;
   source?: string | null;
