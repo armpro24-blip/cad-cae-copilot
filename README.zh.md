@@ -56,6 +56,8 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 确认要保存时，再告诉助手：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
 
+**交给同事复核。** 工程里同时有原始和改后的 STEP 时，选择 **导出 → STEP + 变更清单 (ZIP)**。把压缩包发给同事，里面有已保存的成品 `model.step` 和部分尺寸的对比清单 `model.changes.md`。载荷和仿真结果留在原工程里。装配前还要用模型检查配合：孔口扩大了，里面的台阶仍可能挡住销钉。
+
 <details>
 <summary>进阶练习：延长滑板上的两条槽</summary>
 
