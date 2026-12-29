@@ -3959,7 +3959,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             stem = _Path(input_deck_path_str).stem
             local_inp = work_dir / f"{stem}.inp"
             local_inp.write_bytes(inp_data)
-            from ..simulation_runner import _diagnose_solver_log, _interactive_retry, _solver_log_error_line
+            from ..simulation_runner import (
+                MAX_CRASH_RETRIES, _diagnose_solver_log, _interactive_retry, _solver_log_error_line,
+            )
 
             def launch(timeout: float):
                 return _subprocess.run(
@@ -3982,23 +3984,24 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     stdin=_subprocess.DEVNULL,
                 )
 
-            retry = None
             first_log = ""
             try:
                 proc = launch(timeout_seconds)
-                if not _counted_analysis.get():
+                for _ in range(0 if _counted_analysis.get() else MAX_CRASH_RETRIES):
                     retry = _interactive_retry(
                         proc.returncode, proc.stdout or "", proc.stderr or "", local_inp, inp_data,
                         start_ts + timeout_seconds,
                     )
-                if retry:
-                    first_log = (
+                    if not retry:
+                        break
+                    first_log += (
                         f"=== STDOUT ===\n{proc.stdout}\n=== STDERR ===\n{proc.stderr}\n"
                         f"=== RETURN CODE ===\n{proc.returncode}\n=== RETRY ===\n"
                     )
                     local_inp, remaining, notice = retry
                     work_dir = local_inp.parent
-                    warnings.append(notice)
+                    if notice not in warnings:
+                        warnings.append(notice)
                     proc = launch(remaining)
                 return_code = proc.returncode
                 stdout = proc.stdout or ""
@@ -4059,7 +4062,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             else:
                 analysis_type = "static"
             result_dat = work_dir / f"{stem}.dat"
-            if retry and return_code == 0 and not errors:
+            if first_log and return_code == 0 and not errors:
                 output = result_dat if analysis_type in ("modal", "buckling") else result_frd
                 if not output.is_file() or not output.stat().st_size:
                     errors.append(f"CalculiX retry produced no {output.suffix} result.")

@@ -4216,6 +4216,9 @@ def _run_calculix(
 # One silent crash, two codes: `conda run` reports 0xFFFFFFFF, and a launcher that
 # passes on the native code reports 0xC0000090 (invalid floating-point operation).
 _SILENT_CRASH_CODES = (0xFFFFFFFF, 0xC0000090)
+# The crash comes in bursts in which about half of the starts die, each after about
+# a second (#549), so a single retry often lands in the same burst.
+MAX_CRASH_RETRIES = 4
 
 
 def _interactive_retry(
@@ -4246,7 +4249,7 @@ def _interactive_retry(
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
-    return retry, remaining, f"CalculiX exited silently (code {code}); one retry with the identical deck."
+    return retry, remaining, f"CalculiX exited silently (code {code}); automatic retry with the identical deck."
 
 
 def _run_calculix_with_crash_retry(
@@ -4254,14 +4257,15 @@ def _run_calculix_with_crash_retry(
     work_dir: Path,
     timeout: int = 180,
 ) -> tuple[int, str, Path | None, dict[str, Any] | None]:
-    """``_run_calculix``, re-run ONCE when CalculiX dies without saying why.
+    """``_run_calculix``, re-run when CalculiX dies without saying why.
 
     Measured with ccx 2.23 on Windows: about one run in three of the cantilever
     V&V crashed with return code 0xFFFFFFFF right after printing its size
     estimates — no ``*ERROR``, no FRD — and the identical deck solved on the
     next attempt. A crash with nothing in the log is not evidence about the
-    model or the mesh, so one retry of the same deck is safe: CalculiX is
-    deterministic, and a run that then completes is an ordinary result. A run
+    model or the mesh, so a retry of the same deck is safe: CalculiX is
+    deterministic, and a run that then completes is an ordinary result. The known
+    crash codes get up to ``MAX_CRASH_RETRIES``, any other code one. A run
     in which CalculiX REPORTS an error is never retried. The retry is returned
     (4th element) so the caller can label the result; ``None`` = no retry.
     """
@@ -4270,14 +4274,20 @@ def _run_calculix_with_crash_retry(
         return returncode, log, frd, None
     first_returncode = returncode
     stale_frd = work_dir / f"{inp_path.stem}.frd"
-    if stale_frd.exists():
-        stale_frd.unlink()  # a partial FRD from the crash must not pass as a result
-    returncode, log, frd = _run_calculix(inp_path, work_dir, timeout=timeout)
+    attempts = 1
+    while attempts == 1 or (
+        attempts <= MAX_CRASH_RETRIES and returncode in _SILENT_CRASH_CODES
+        and not frd and not _solver_log_error_line(log)
+    ):
+        if stale_frd.exists():
+            stale_frd.unlink()  # a partial FRD from the crash must not pass as a result
+        returncode, log, frd = _run_calculix(inp_path, work_dir, timeout=timeout)
+        attempts += 1
     return returncode, log, frd, {
-        "attempts": 2,
+        "attempts": attempts,
         "first_returncode": first_returncode,
         "reason": "CalculiX exited without a result and without reporting an error; "
-                  "the same deck was run once more",
+                  "the same deck was run again",
         "succeeded": returncode == 0 and frd is not None,
     }
 
@@ -5007,12 +5017,16 @@ def _run_simulation_core(
         original = deck_inp.read_bytes()
         deadline = time.monotonic() + timeout
         returncode, solver_log, frd_path = _run_calculix(deck_inp, work_dir, timeout=timeout)
-        retry = _interactive_retry(returncode, solver_log, "", deck_inp, original, deadline)
         first_log = ""
-        if retry:
+        retry_deck = deck_inp
+        for _ in range(MAX_CRASH_RETRIES):
+            retry = _interactive_retry(returncode, solver_log, "", retry_deck, original, deadline)
+            if not retry:
+                break
             retry_deck, remaining, notice = retry
-            first_log = f"{solver_log}\n=== RETRY ===\n"
-            deck_warnings.append(notice)
+            first_log += f"{solver_log}\n=== RETRY ===\n"
+            if notice not in deck_warnings:
+                deck_warnings.append(notice)
             try:
                 returncode, solver_log, frd_path = _run_calculix(retry_deck, retry_deck.parent, timeout=remaining)
             except Exception as exc:

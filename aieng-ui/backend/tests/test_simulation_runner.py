@@ -714,7 +714,7 @@ def test_solver_failures_retain_diagnostics(tmp_path, monkeypatch, entrypoint, o
         assert message == expected
 
 
-@pytest.mark.parametrize("second", ["success", "error", "timeout", "no_retry"])
+@pytest.mark.parametrize("second", ["success", "burst", "error", "timeout", "no_retry"])
 def test_interactive_retry(tmp_path, monkeypatch, second):
     import subprocess
     import app.simulation_runner as sr
@@ -731,7 +731,7 @@ def test_interactive_retry(tmp_path, monkeypatch, second):
 
     def launch(deck, work, timeout):
         decks.append(deck.read_bytes())
-        if len(decks) == 1:
+        if len(decks) == 1 or (second == "burst" and len(decks) < 5):
             error = "\n*ERROR: invalid set" if second == "no_retry" else ""
             return 4294967295, f"property cards: 0\n{wrapper}{error}\n", None
         if second == "timeout":
@@ -742,7 +742,8 @@ def test_interactive_retry(tmp_path, monkeypatch, second):
     monkeypatch.setattr(sr, "_run_calculix", launch)
     with patch.object(sr, "_extract_metrics", return_value=_MOCK_FRD_METRICS) as extract:
         end = _parse_sse_events("".join(sr.run_simulation_stream(settings, pid, {"confirmed": True})))[-1]
-    assert extract.call_count == int(second == "success")
+    solved = second in {"success", "burst"}
+    assert extract.call_count == int(solved)
     if second != "timeout":
         with zipfile.ZipFile(package) as zf:
             log = zf.read("simulation/solver_log.txt").decode()
@@ -751,12 +752,12 @@ def test_interactive_retry(tmp_path, monkeypatch, second):
         assert len(decks) == 1 and "*ERROR: invalid set" in log
         assert "invalid set" in str(end["result"]["diagnosis"])
         return
-    assert len(decks) == 2 and decks[0] == decks[1]
+    assert len(decks) == (5 if second == "burst" else 2) and len(set(decks)) == 1
     if second == "timeout":
         assert end["step"] == "error" and "retry" in end["message"] and "timed out" in end["message"]
     else:
-        assert "retry" in str(end["result"]["warnings"])
-        assert end["result"]["status"] == ("success" if second == "success" else "solver_error")
+        assert str(end["result"]["warnings"]).count("retry") == 1
+        assert end["result"]["status"] == ("success" if solved else "solver_error")
 
 
 def test_run_simulation_full_mock(tmp_path: Path) -> None:
