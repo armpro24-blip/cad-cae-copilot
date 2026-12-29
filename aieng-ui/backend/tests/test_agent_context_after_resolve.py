@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from app import mcp_server
 from app.agent_context import _cae_block
+from app.cad_observation import _built_model_has_faces
 
 
 def _block(**impact) -> dict:
@@ -34,7 +37,20 @@ def test_the_flags_stay_while_the_last_solve_is_for_older_geometry() -> None:
     assert block["solver_status"]["mesh_generation"] == "not_run"
 
 
+@pytest.mark.parametrize("names, topology, has_faces", [
+    ({"geometry/source.py"}, {"entities": [{"type": "solid"}, {"type": "face"}]}, True),
+    ({"geometry/source.py"}, {"entities": [{"type": "solid"}]}, False),
+    ({"geometry/source.py"}, None, False),
+    # Imported topology is judged by its own extraction metadata.
+    ({"geometry/source.py"}, {"metadata": {}, "entities": [{"type": "face"}]}, False),
+    (set(), {"entities": [{"type": "face"}]}, False),
+])
+def test_only_the_workbench_build_vouches_for_its_faces(names, topology, has_faces) -> None:
+    assert _built_model_has_faces(names, topology) is has_faces
+
+
 def test_a_built_model_is_not_reported_as_missing_its_faces(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("build123d", reason="the model is built with the real CAD kernel")
     monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path))
     monkeypatch.setattr(mcp_server, "_BACKEND_URL", "")
     server = mcp_server._build_mcp_server()
