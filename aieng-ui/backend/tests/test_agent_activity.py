@@ -226,6 +226,37 @@ def _fake_stream(code, timeout=60):
            "glb_bytes": _FAKE_GLB, "topo": _FAKE_TOPO, "mesh_meta": None}
 
 
+def test_unsaved_build_delivers_only_a_project_scoped_thumbnail(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id = _make_project(settings, "proposal")
+    payload = {"project_id": project_id, "code": "result = Box(10,10,10)", "write_files": False}
+    request = {"tool": "cad.execute_build123d", "input": payload}
+    with (
+        patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
+        patch("app.cad_generation._execute_build123d_code_streaming", side_effect=_fake_stream),
+        patch("app.cad_generation.render_mesh_thumbnail", return_value="aW1hZ2U="),
+    ):
+        result = client.post("/api/agent/invoke-tool", json=request).json()
+        assert result["thumbnail_png_base64"] == "aW1hZ2U="
+        assert not result["preview_url"] and not result["preview_format"]
+        assert result["written_artifacts"] == []
+        events = agent_activity.recent(project_id)
+        assert not any(e["type"] in {"viewer_asset_changed", "project_changed"} for e in events)
+        assert "aW1hZ2U=" not in str(events) and payload["code"] not in str(events)
+        completed = next(e for e in events if e["type"] == "tool_completed")
+        assert completed["write_files"] is False
+        route = f"/api/projects/{project_id}/cad-proposal/{completed['proposal_id']}"
+        image = client.get(route)
+        assert image.content == b"image" and image.headers["cache-control"] == "no-store"
+        assert client.get(route.replace(project_id, "other")).status_code == 404
+
+        payload["thumbnail"] = False
+        cached = client.post("/api/agent/invoke-tool", json=request).json()
+        assert cached["cache_hit"] and not cached["preview_url"] and cached["preview_note"]
+        assert client.get(route).status_code == 404
+
+
 def test_invoke_cad_execute_publishes_build_progress(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))

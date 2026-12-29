@@ -21,6 +21,7 @@ import {
 
 type UseAgentActivityStreamArgs = {
   selectedId: string | null;
+  geometryVersion: string | null;
   activeSessionId: string | null;
   activeRunId?: string | null;
   agentBusy: boolean;
@@ -42,6 +43,7 @@ type UseAgentActivityStreamArgs = {
 
 export function useAgentActivityStream({
   selectedId,
+  geometryVersion,
   activeSessionId,
   activeRunId,
   agentBusy,
@@ -64,6 +66,7 @@ export function useAgentActivityStream({
   const [liveSyncDetail, setLiveSyncDetail] = useState("Connecting to backend activity stream...");
   const [liveSyncLastEventAt, setLiveSyncLastEventAt] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(selectedId);
+  const [proposal, setProposal] = useState<{ projectId: string; url: string | null } | null>(null);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const activeRunIdRef = useRef<string | null | undefined>(activeRunId);
   const onAutopilotRunUpdateRef = useRef(onAutopilotRunUpdate);
@@ -89,7 +92,8 @@ export function useAgentActivityStream({
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
-  }, [selectedId]);
+    setProposal(null);
+  }, [selectedId, geometryVersion]);
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -164,6 +168,23 @@ export function useAgentActivityStream({
       const isProjectChange = event.type === "project_changed" && Boolean(event.project_id);
       const isViewerAssetChange = event.type === "viewer_asset_changed" && Boolean(event.project_id);
       const isForCurrent = !event.project_id || !current || event.project_id === current;
+
+      if (current && event.project_id === current && (isProjectChange || isViewerAssetChange ||
+          (event.tool === "cad.execute_build123d" && event.type === "tool_started"))) {
+        setProposal(null);
+      }
+      if (isBuildDone && event.write_files === false) {
+        if (current && event.project_id === current) {
+          setCadGenerationProgressRef.current(null);
+          setProposal({
+            projectId: current,
+            url: event.proposal_id
+              ? `${api.base}/api/projects/${encodeURIComponent(current)}/cad-proposal/${encodeURIComponent(event.proposal_id)}`
+              : null,
+          });
+        }
+        return;
+      }
 
       if (isForCurrent) {
         setCadGenerationProgressRef.current((prev) => applyAgentActivityEvent(prev, event));
@@ -275,6 +296,7 @@ export function useAgentActivityStream({
 
     };
     source.onerror = () => {
+      setProposal(null);
       disconnected = true;
       setLiveSyncStatus((current) => nextStatusAfterStreamError(current));
       setLiveSyncDetail("Live stream disconnected; browser will auto-reconnect and polling fallback is active.");
@@ -316,6 +338,8 @@ export function useAgentActivityStream({
   }, [agentBusy, cadGenerationProgress, liveSyncStatus, selectedId]);
 
   return {
+    proposal: proposal?.projectId === selectedId ? proposal : null,
+    dismissProposal: () => setProposal(null),
     liveSyncStatus,
     liveSyncDetail,
     liveSyncLastEventAt,
