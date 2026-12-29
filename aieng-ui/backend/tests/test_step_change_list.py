@@ -258,6 +258,38 @@ def test_site_difference_among_resizes(tmp_path, left, right, x, depth, unique):
         assert "inward wall sites" not in report
 
 
+def test_wall_center_sets_on_extension(tmp_path):
+    from app.step_change_list import render_changes
+
+    def sheet(length, y, radius=2):
+        stock = Pos((length - 50) / 2, 0, 0) * Box(length, 20, 4) - Cylinder(2, 6)
+        for x in (15, -15):
+            stock -= Pos(x, y, 0) * Cylinder(radius, 6)
+        return stock
+
+    original, edited = tmp_path / "original.step", tmp_path / "edited.step"
+    before = sheet(50, -2)
+    export_step(before, original)
+    shifted = sheet(60, 3)
+    export_step(shifted, edited)
+    report = render_changes(original, edited)
+    assert report.count("\n- ") == 1
+    assert ("Z axis full inward walls, Z=[-2.0000, 2.0000], diameter 4.0000 mm: "
+            "distinct XY centers in STEP coordinates, original only {(-15.0000, -2.0000), "
+            "(15.0000, -2.0000)}; edited only {(-15.0000, 3.0000), (15.0000, 3.0000)}"
+            in report)
+    assert "offset" not in report
+
+    for control in (sheet(60, -2), Pos(0, 5, 0) * before, sheet(60, -2, 3), sheet(60, 9)):
+        export_step(control, edited)
+        assert "distinct XY centers" not in render_changes(original, edited)
+
+    extra = Pos(50, 0, 0) * Box(5, 5, 5)
+    export_step(Compound([before, extra]), original)
+    export_step(Compound([shifted, extra]), edited)
+    assert "distinct XY centers" not in render_changes(original, edited)
+
+
 def test_one_sided_extension(tmp_path):
     report = compare(tmp_path, Box(20, 20, 10), Pos(0, 0, 2) * Box(20, 20, 14))
     assert report.count("Global solid") == 1
