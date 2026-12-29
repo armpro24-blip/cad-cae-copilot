@@ -1776,6 +1776,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         try:
             load_specs = _intent.load_specs(inp.get("load"))
             parsed_loads: list[dict[str, Any]] = []
+            held = {f for s in supports if s["type"] == "fixed" for f in s["hit"]["face_ids"]}
             for index, spec in enumerate(load_specs):
                 label = "load" if len(load_specs) == 1 else f"load[{index}]"
                 parsed = _intent.parse_load(spec, label)
@@ -1791,6 +1792,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             "resolved": {"fix": supports[0]["hit"], "load": hit},
                         }
                     _intent.check_surfaces(topology, parsed["kind"], hit["face_ids"])
+                    if both := [f"@face:{f}" for f in hit["face_ids"] if f in held]:
+                        # Solved before: 0 mm and 0 MPa, reported as a normal result.
+                        raise _intent.SetupSpecError(
+                            "load_on_fixed_face",
+                            f"{label} acts on {', '.join(both)}, which fix holds completely. That part of the load "
+                            "goes straight into the support and does not strain the part. Choose another face for "
+                            f"the load or the support. fix: {supports[0]['hit']['reason']}; {label}: {hit['reason']}")
                 parsed_loads.append({**parsed, "hit": hit})
         except _intent.SetupSpecError as exc:
             return exc.refusal()

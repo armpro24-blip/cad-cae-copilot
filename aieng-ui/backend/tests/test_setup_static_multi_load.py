@@ -202,6 +202,28 @@ def test_a_bad_entry_is_named_by_its_index(beam) -> None:
     assert out["code"] == "zero_force" and "load[1]" in out["message"]
 
 
+@pytest.mark.parametrize("load", [
+    {"at": "left", "force_n": 100, "direction": "-Z"},
+    {"at": "left", "type": "pressure", "pressure_mpa": 2},
+    [{"at": "right", "force_n": 100, "direction": "-Z"}, {"at": "left", "force_n": 100, "direction": "-Z"}],
+])
+def test_a_load_on_the_fixed_face_is_refused(beam, load) -> None:
+    """It solved to 0 mm and 0 MPa, reported as a normal result."""
+    runtime, project_id, _ = beam
+    out = _setup(runtime, project_id, load)
+    assert out["status"] == "error" and out["code"] == "load_on_fixed_face"
+    assert ("load[1]" if isinstance(load, list) else "load acts on @face:") in out["message"]
+
+
+def test_a_load_on_a_sliding_support_is_allowed(beam) -> None:
+    runtime, project_id, _ = beam
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6",
+        "fix": ["left", {"at": "bottom", "type": "sliding"}],
+        "load": {"at": "bottom", "force_n": 100, "direction": "+X"}})
+    assert out["status"] == "ok", out
+
+
 def test_forces_that_cancel_are_refused(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, [
