@@ -1291,9 +1291,9 @@ on a plate with 40 pins at 3.4 mm: 93 inverted, then 1, then 0.
 
 What remains is judged at the four points where CalculiX evaluates a C3D10. If
 one is not positive, `cae.generate_mesh` tries up to three smaller sizes, each
-0.7 of the last (`smaller_size_retry`, stopping above 100,000 elements), then
-refuses with `code: "inverted_elements"`. The pipeline reports that size as
-`mesh.retried_at_size_mm`. A fold elsewhere in the element is accepted
+0.7 of the last, the later two with finer curves (`smaller_size_retry`, stopping
+above 100,000 elements), then refuses with `code: "inverted_elements"`. The
+pipeline reports that size as `mesh.retried_at_size_mm`. A fold elsewhere in the element is accepted
 with a `folded_c3d10` warning and its `locations_mm`; the pipeline repeats them
 in `mesh.folded_elements`. `folded_element_distance_mm` in `stress_peak` means
 the peak is within one element size of a fold: do not quote it without a finer

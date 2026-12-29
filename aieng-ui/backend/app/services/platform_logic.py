@@ -12,7 +12,7 @@ from typing import Any
 from app import aieng_bridge
 from app.design_review import read_design_review
 from app.package_inspection import enrich_project_result, inspection_plan
-from app.providers.build123d_preview import export_face_glb
+from app.providers.build123d_preview import export_face_glb, select_triangulation
 
 
 def sync_main_symbols() -> None:
@@ -388,6 +388,7 @@ def _step_to_stl_via_build123d(step_path: Path, stl_path: Path) -> dict[str, Any
 
         stl_path.parent.mkdir(parents=True, exist_ok=True)
 
+        select_triangulation(shape)
         # STL export: prefer module-level free function (0.9+), fall back to instance method.
         export_fn = getattr(b123d, "export_stl", None)
         if export_fn is not None:
