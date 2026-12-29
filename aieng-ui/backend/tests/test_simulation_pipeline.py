@@ -928,6 +928,58 @@ def test_pipeline_after_an_edit_remeshes_at_the_previous_size_and_reports_the_ch
     assert calls["cae.compare_runs"] == {"project_id": project_id, "baseline_run": "run_001", "current_run": "run_002"}
 
 
+@pytest.mark.parametrize(("x_after", "singular", "stored_run", "expected"), [
+    (10.0, False, "run_001", "10 mm apart"),
+    (0.5, True, "run_001", "sharp concave edge"),
+    (10.0, False, "run_000", None),  # Regions of another run say nothing about the baseline.
+    (0.5, False, "run_001", None),
+])
+def test_a_stress_change_between_two_places_is_not_credited_to_the_edit(
+    tmp_path: Path, x_after: float, singular: bool, stored_run: str, expected: str | None,
+) -> None:
+    """A hook's peak fell 12 % after a 0.2 mm edit because it had moved to another corner 10 mm away."""
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings, "pipeline-stress-change")
+
+    def regions(x: float, run: str) -> dict[str, Any]:
+        return {"status": "ok", "field": "stress", "source_frd": f"simulation/runs/{run}/outputs/result.frd",
+                "clusters": [{"magnitude": {"value": 0.2}, "peak_location": {"x": x, "y": 0.0, "z": 0.0}}]}
+
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr("simulation/mesh/mesh.inp", "*NODE\n")
+        zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({"target_size_mm": 2.5}))
+        zf.writestr("simulation/runs/run_001/solver_run.json", json.dumps({"state": "completed", "solved": True}))
+        zf.writestr("simulation/runs/run_001/outputs/result.frd", "fixture")
+        zf.writestr("results/field_regions.json", json.dumps(regions(0.0, stored_run)))
+
+    from app import runtime as _rt
+
+    fake = _fake_invoke_tool(_rt.invoke_tool)
+
+    def _solved(tool: str, inp: dict[str, Any]) -> Any:
+        if tool == "cae.run_solver":
+            return {**fake(tool, inp), "extracted_metrics": {"load_cases": [
+                {"id": "load_case_001", "metrics": {"max_von_mises_stress": {"value": 0.2, "unit": "MPa"}}}]}}
+        if tool == "cae.compare_runs":
+            return {"status": "ok", "geometry_changed": True, "comparison": [], "warnings": ["kept"]}
+        if tool == "cae.extract_field_regions":
+            after = regions(x_after, "run_002")
+            after["clusters"][0]["peak_singularity"] = {"singular": singular}
+            return after
+        return fake(tool, inp)
+
+    with (
+        patch("app.runtime.invoke_tool", side_effect=_solved),
+        patch("app.runtime_registry.cae._stale_mesh_revisions", return_value=None),
+    ):
+        result = _rt.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id})
+
+    kept, *added = result["change_since_previous_run"]["warnings"]
+    assert kept == "kept" and len(added) == (expected is not None)
+    assert expected is None or expected in added[0]
+
+
 def test_pipeline_keeps_a_current_mesh(tmp_path: Path) -> None:
     """A mesh built for the current geometry is reused, not regenerated."""
     settings = _make_settings(tmp_path)

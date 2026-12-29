@@ -1276,7 +1276,10 @@ Celik, Ghia, Roache & Freitas (J. Fluids Eng. 130(7):078001, 2008), Table 1:
   peak. Measured on the bracket trial, the max stress before an 8 -> 12 mm edit
   sat at the rib root and after it at a corner of the loaded rib-top face, so a
   max-to-max percentage compares two different places. Read `peak_location`
-  before quoting one.
+  before quoting one. The pipeline warns in
+  `change_since_previous_run.warnings` when the two peaks are more than one
+  element apart, or when the new one is `singular`. On a hook of unchanged shape,
+  mesh sizes of 2.4, 2.5 and 2.6 mm gave peaks of 0.198, 0.211 and 0.195 MPa.
 
 **Inverted elements are repaired or refused at mesh time.** `setOrder(2)`
 curves boundary mid-side nodes onto the CAD surface, and next to small holes
