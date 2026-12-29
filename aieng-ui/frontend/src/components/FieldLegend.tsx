@@ -11,8 +11,7 @@ import { formatFieldValue, legendTicks, resultFieldLabel } from "./viewer/result
 type FieldLegendProps = {
   descriptor: SolverFieldDescriptor | null;
   config?: FieldOverlayConfig | null;
-  /** The model changed after the solve that produced this field. */
-  outdated?: boolean;
+  warning?: string;
   onChange?(config: FieldOverlayConfig | null): void;
 };
 
@@ -30,7 +29,7 @@ function parseNumberInput(raw: string): number | null {
 
 // Interactive color legend for the active result field. Mirrors the mapping
 // applied by `applyFieldColors` so the user sees exactly what the mesh shows.
-export function FieldLegend({ descriptor, config, outdated, onChange }: FieldLegendProps) {
+export function FieldLegend({ descriptor, config, warning, onChange }: FieldLegendProps) {
   if (!descriptor) return null;
   const label = resultFieldLabel(descriptor.field_name);
   const unit = descriptor.unit ?? "";
@@ -54,7 +53,7 @@ export function FieldLegend({ descriptor, config, outdated, onChange }: FieldLeg
   return (
     <div className="viewer-legend">
       <strong>{label} <small>{unit}</small></strong>
-      {outdated && <p className="viewer-legend-warning">Solved before the last model change. Solve again for this shape.</p>}
+      {warning && <p className="viewer-legend-warning">{warning}</p>}
       <div className="viewer-legend-scale">
         <div aria-hidden className="viewer-legend-bar" style={{ background: gradient }}>
           {isIsolating ? (

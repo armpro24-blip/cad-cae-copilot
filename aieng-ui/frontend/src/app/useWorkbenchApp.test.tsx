@@ -177,6 +177,31 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it.each([
+  ["executed_solver_result", "setup_changed", "Setup changed", "analysis setup changed"],
+  ["stale_geometry", "setup_changed", "Outdated: model changed", "last model change"],
+  ["executed_solver_result", "solver_rerun_completed", "Solver result", null],
+] as const)("labels the contour and peaks for %s / %s", async (tier, reason, label, warning) => {
+  setup();
+  const project = await api.getProject("p1");
+  Object.assign(project.cae!.result_summary!, {
+    result_contract: { claim_tier: tier, completed_solver_run_ids: ["run_001"] },
+    revalidation_status: { requires_revalidation: Boolean(warning), reason },
+    computed_values: { max_von_mises_stress: { value: 10, unit: "MPa" } },
+  });
+  vi.mocked(api.getProject).mockResolvedValue(project);
+  const view = render(<TestViewer />);
+  await view.findByText("Adjust");
+  expect(view.getByText(label)).toBeTruthy();
+  expect(view.getByText(warning ? "Past solve" : "Solved")).toBeTruthy();
+  const legend = view.container.querySelector(".viewer-legend-warning");
+  if (warning) expect(legend?.textContent).toContain(warning);
+  else expect(legend).toBeNull();
+  const facts = view.container.querySelector(".wb-status-facts")?.textContent;
+  expect(facts).toContain("Peak stress");
+  expect(facts?.includes("Historical results")).toBe(Boolean(warning));
+});
+
 it("withholds verdicts while switching projects and when the new summary fails", async () => {
   setup();
   const view = render(<TestViewer />);

@@ -21,6 +21,7 @@ import { isEmbedMode } from "./embed";
 import { resolveOnboarding } from "./onboarding";
 import { useBrowserStorageState } from "./useBrowserStorageState";
 import type { useWorkbenchApp } from "./useWorkbenchApp";
+import { staleResult } from "./verdicts";
 
 type AppChromeProps = {
   app: ReturnType<typeof useWorkbenchApp>;
@@ -237,7 +238,7 @@ export function AppChrome({ app }: AppChromeProps) {
             onSelectLoadCase={app.setSelectedLoadCaseId}
             caeSetupOverlay={app.caeSetupOverlay}
             caeResultsAvailable={app.caeResultsAvailable}
-            resultsOutdated={result?.result_contract?.claim_tier === "stale_geometry"}
+            resultWarning={staleResult(result)?.warning}
             fieldRegions={app.fieldRegions}
             meshDiagnostics={app.meshDiagnostics}
             compareGlb={compareGlb}
