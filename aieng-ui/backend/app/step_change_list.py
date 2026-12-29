@@ -183,15 +183,36 @@ def _connected(faces, i, r, low, high, a, b, distance):
     return len(sides) == 2
 
 
-def _slots(before: dict, after: dict):
+def _site_losses(before: dict, after: dict):
     for faces in (before, after):
         if (len(faces) > 1024 or {f["body_id"] for f in faces.values()} != {0}
                 or any(not f.get("bounding_box") for f in faces.values())):
             return
-    groups = _slot_ends(after)
-    if not groups or not (frame := _outer_frame(before)) or frame != _outer_frame(after):
+    old, new = _sites(before), _sites(after)
+    missing = old - new
+    if not missing or not (frame := _outer_frame(before)) or frame != _outer_frame(after):
         return
-    missing = _sites(before) - _sites(after)
+    yield from _slots(after, missing)
+    # Require pure loss: no replacement sites or unaccounted partial cylinders.
+    if new - old or len(missing) > 32:
+        return
+    for faces, sites in ((before, old), (after, new)):
+        if sum(f.get("cylinder_facing") == "inward" for f in faces.values()) != len(sites):
+            return
+    retained = {(i, center) for i, _, _, _, center in new}
+    for i, diameter, low, high, center in missing:
+        if (i, center) in retained:
+            continue
+        axis = "XYZ"[i]
+        a, b = "XYZ".replace(axis, "")
+        x, y = center
+        yield (f"- {axis} axis at {a}={x:z.4f}, {b}={y:z.4f}, "
+               f"original {axis}=[{low:z.4f}, {high:z.4f}]: full inward diameter {diameter:.4f} mm "
+               "not measured at this site in edited STEP; closure and edit history unknown.")
+
+
+def _slots(after: dict, missing: set):
+    groups = _slot_ends(after)
     matches = defaultdict(list)
     for (i, width, low, high), ends in groups.items():
         for a, b in combinations(sorted(ends, key=lambda e: e[0]), 2):
@@ -218,7 +239,7 @@ def _slots(before: dict, after: dict):
 
 
 def _measurements(before: dict, after: dict):
-    yield from _slots(before, after)
+    yield from _site_losses(before, after)
     site = bore_site_difference(before, after)
     if site:
         axis = site["axis"]
@@ -296,7 +317,7 @@ def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -
     report = (
         "# Measured STEP changes\n\n"
         "Partial comparison in STEP coordinates (mm), original → edited. "
-        "Feature measurements cover only matched axis-aligned walls. "
+        "Feature measurements cover only axis-aligned wall sites. "
         "These dimensions do not establish edit history, fit or travel."
         f"{_vertex_scope(original=original_info, edited=edited_info)}\n\n"
     )
