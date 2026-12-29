@@ -1601,7 +1601,9 @@ def test_mcp_call_tool_forwards_all_fields(monkeypatch, approval_mode) -> None:
         description="probe",
         input_schema={
             "type": "object",
-            "properties": {"project_id": {"type": "string"}, "optional": {"type": "string"}},
+            "properties": {
+                "project_id": {"type": "string"}, "optional": {"type": "string"}, "json-only": {"type": "integer"},
+            },
             "required": ["project_id"],
             "additionalProperties": True,
         },
@@ -1619,8 +1621,8 @@ def test_mcp_call_tool_forwards_all_fields(monkeypatch, approval_mode) -> None:
         assert list(params) == (["ctx"] if context else []) + ["project_id", "optional"]
         assert params["project_id"].default is inspect.Parameter.empty
         assert params["optional"].default is None
-        asyncio.run(mcp.call_tool("test_echo_args", {"project_id": "p1", "mode": "append", "custom": 42}))
-        assert captured == {"project_id": "p1", "mode": "append", "custom": 42}
+        asyncio.run(mcp.call_tool("test_echo_args", {"project_id": "p1", "json-only": 42, "_client": 1}))
+        assert captured == {"project_id": "p1", "json-only": 42, "_client": 1}
     finally:
         _rt._REGISTRY.pop("test.echo_args", None)
 
