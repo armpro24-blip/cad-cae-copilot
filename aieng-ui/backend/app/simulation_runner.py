@@ -3930,11 +3930,16 @@ def _run_calculix(
     return result.returncode, log, frd if frd.exists() else None
 
 
+# One silent crash, two codes: `conda run` reports 0xFFFFFFFF, and a launcher that
+# passes on the native code reports 0xC0000090 (invalid floating-point operation).
+_SILENT_CRASH_CODES = (0xFFFFFFFF, 0xC0000090)
+
+
 def _interactive_retry(
     code: int, stdout: str, stderr: str, deck: Path, original: bytes, deadline: float,
 ) -> tuple[Path, float, str] | None:
     """Retry only the silent Windows size-estimate crash, within the original timeout."""
-    if code != 0xFFFFFFFF or deck.with_suffix(".frd").exists():
+    if code not in _SILENT_CRASH_CODES or deck.with_suffix(".frd").exists():
         return None
     if not re.search(r"property cards\s*:|\bestimate[sd]?\b", stdout, re.I):
         return None
