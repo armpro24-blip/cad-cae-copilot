@@ -42,9 +42,17 @@ def _read_solid(path: Path) -> TopoDS_Shape:
     reader.FileUnits(lengths, Units(), Units())
     if lengths.Size() != 1 or not lengths.Value(1).ToCString().strip():
         raise ValueError(f"Expected one STEP length unit: {path.name}")
-    if (reader.NbRootsForTransfer() != 1 or reader.TransferRoots() != 1
-            or not reader.WS().TransferReader().LastCheckList().IsEmpty(False)):
-        raise ValueError(f"Expected one transferable STEP root: {path.name}")
+    roots = reader.NbRootsForTransfer()
+    if roots != 1:
+        raise ValueError(f"Expected one transferable STEP root, found {roots}: {path.name}")
+    if reader.TransferRoots() != 1:
+        raise ValueError(f"STEP root transfer failed: {path.name}. Inspect separately or re-export.")
+    checks = reader.WS().TransferReader().LastCheckList()
+    if not checks.IsEmpty(False):
+        issue = "warnings" if checks.IsEmpty(True) else "failures"
+        raise ValueError(
+            f"STEP transfer reported {issue} for {path.name}. Inspect separately or re-export."
+        )
 
     # Unwrap singleton assemblies only: searching for a solid could drop siblings.
     shape = reader.OneShape()
