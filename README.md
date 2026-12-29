@@ -31,7 +31,17 @@ It installs the server and the CalculiX solver, connects them to your agent, and
 
 The command above tracks `main`. For a fixed version with the browser workbench, use the [alpha.7 install instructions](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7).
 
-**2. Restart your agent in an empty folder.** Paste this to try a STEP edit. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
+**2. Restart your agent and choose a part.**
+
+**Your STEP file:** Put a copy you can share with your agent in an empty folder. Start the agent there and paste:
+
+```text
+Import the only STEP file in this folder into a new project.
+Report the solid count and overall X, Y and Z dimensions in mm.
+Leave the geometry and source file unchanged.
+```
+
+**Sample edit:** Start in an empty folder and paste the prompt below. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
 
 ```text
 If slide.step is missing, download it from
