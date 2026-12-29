@@ -1120,7 +1120,7 @@ def test_build123d_preview_and_write_receipts(project_call):
     assert saved["status"] == "ok", saved
     receipt = saved["receipt"]
     assert receipt["mutated"] is True
-    assert "geometry/generated.step" in [a["path"] for a in receipt["artifacts_written"]]
+    assert "geometry/generated.step" in saved["written_artifacts"] and "artifacts_written" not in receipt
     assert any(a["tool"] == "cad.critique" for a in receipt["next_actions"])
     assert project_call("cad_list_snapshots", project_id=pid)["count"] == 2
 

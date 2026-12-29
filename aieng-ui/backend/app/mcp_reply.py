@@ -39,10 +39,32 @@ def without_repeats(reply: dict[str, Any]) -> dict[str, Any]:
     if isinstance(receipt, dict):
         stated = [v for k, v in reply.items() if k != "receipt" and v]
         out["receipt"] = {k: v for k, v in receipt.items() if v not in stated or isinstance(v, (bool, str))}
+        written = receipt.get("artifacts_written")
+        if written and [a.get("path") for a in written] == reply.get("written_artifacts"):
+            del out["receipt"]["artifacts_written"]
         if isinstance(receipt.get("next_actions"), list):
             out["receipt"]["next_actions"] = _other_actions(
                 receipt["next_actions"], [*(reply.get("next_actions") or []), *(recommended or [])])
+    _state_topology_change_once(out)
     return out
+
+
+def _state_topology_change_once(out: dict[str, Any]) -> None:
+    """Keep the entity kinds whose ids changed, and the risk an edit states twice."""
+    change = out.get("topology_change")
+    if not isinstance(change, dict):
+        return
+    kinds = change.get("entity_id_changes")
+    out["topology_change"] = {k: v for k, v in change.items() if k not in out or v != out[k]}
+    if isinstance(kinds, dict):
+        out["topology_change"]["entity_id_changes"] = {
+            kind: ids for kind, ids in kinds.items() if ids.get("added_count") or ids.get("removed_count")}
+    verification = out.get("geometry_verification")
+    if isinstance(verification, dict):
+        risk = {"stale_reference_risk": change.get("stale_reference_risk"),
+                "topology_preserved": change.get("topology_changed") is False}
+        out["geometry_verification"] = {
+            k: v for k, v in verification.items() if k not in risk or v is not risk[k]}
 
 
 def without_empty(value: Any) -> Any:
