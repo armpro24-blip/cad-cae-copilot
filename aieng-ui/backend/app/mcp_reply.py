@@ -64,8 +64,10 @@ def _shorten_study(out: dict[str, Any]) -> None:
             out["recommended"] = {k: winner[k] for k in ("value", "rank", "metrics") if k in winner}
     elif out.get("tool") == "cae.mesh_convergence" and isinstance(out.get("solves"), list):
         rows = [_short_solve(row, None) for row in out["solves"]]
-        shared = [w for w in (rows[0].get("warnings") or []) if all(w in (r.get("warnings") or []) for r in rows)
-                  ] if len(rows) > 1 else []
+        for row in rows:  # each size was meshed for its own solve, so its age is no question
+            row["warnings"] = [w for w in row.get("warnings") or []
+                               if not w.startswith("The mesh records no geometry revision")]
+        shared = [w for w in rows[0]["warnings"] if all(w in row["warnings"] for row in rows)] if rows[1:] else []
         if shared:
             out["warnings_of_every_solve"] = shared
             for row in rows:

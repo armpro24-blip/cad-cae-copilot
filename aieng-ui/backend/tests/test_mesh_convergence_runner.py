@@ -252,12 +252,3 @@ def test_a_coarse_size_with_more_elements_is_not_compared(fake_project, sizes, c
     if dropped:
         assert report["overall_verdict"] == "indeterminate"
         assert f"mesh_sizes={proposed}" in report["next_step"]
-
-
-def test_a_mesh_made_for_its_solve_is_not_called_out_of_date() -> None:
-    from app.mesh_convergence_runner import _solve_row
-
-    row = _solve_row(6.0, {"warnings": [
-        "The mesh records no geometry revision, so whether it was built for the current geometry cannot be checked.",
-        "folded"]})
-    assert row["warnings"] == ["folded"]

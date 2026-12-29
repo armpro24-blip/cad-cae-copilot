@@ -125,7 +125,9 @@ def test_a_winner_that_no_variant_describes_stays_whole() -> None:
 
 
 def test_a_convergence_reply_states_a_shared_warning_once() -> None:
-    solves = [{"size": s, "warnings": ["renamed material", *extra]} for s, extra in ((8, ["folded"]), (6, []), (4, []))]
+    unread = "The mesh records no geometry revision, so it cannot be checked."
+    solves = [{"size": size, "warnings": [unread, "renamed material", *extra]}
+              for size, extra in ((8, ["folded"]), (6, []), (4, []))]
     level = {"size": 4, "value": 1.0, "element_count": 9.0}
     out = without_repeats({"tool": "cae.mesh_convergence", "solves": solves, "convergence": {
         "max_displacement": {"verdict": "converged", "honesty": {"note": "n"}, "levels": [{**level, "node_count": 20.0}]}}})
