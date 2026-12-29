@@ -724,7 +724,8 @@ cad.edit_parameter { project_id, featureId, parameterName, newValue }   [APPROVA
 - If the new value breaks the build, the package is left untouched and the error
   is returned — the prior geometry is preserved.
 - Constants whose prefix is `GLOBAL_`/`DEFAULT_`/`WALL_`/`FILLET_`/`CHAMFER_` are
-  also surfaced under a synthetic `Global Parameters` feature for shared dims.
+  also surfaced under a synthetic `Global Parameters` feature for shared dims
+  (with exactly one named part, on that part: there is nothing to share them with).
   Any declared constant that matches no part name lands in a `Model Parameters`
   feature (or, if there's exactly one named part, on that part) — so every
   declared constant is editable.
