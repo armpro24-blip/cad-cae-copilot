@@ -335,6 +335,13 @@ def generate_solver_input_package(
             parsed_loads = _read_optional_json(zf, PARSED_LOADS_PATH)
             solver_settings = _read_optional_json(zf, SOLVER_SETTINGS_PATH)
             cae_mapping = _read_optional_json(zf, CAE_MAPPING_PATH)
+            topology = _read_optional_json(zf, "geometry/topology_map.json")
+            part_boxes = {
+                str(e["name"]): e["bounding_box"]
+                for e in (topology.get("entities") or [] if isinstance(topology, dict) else [])
+                if isinstance(e, dict) and e.get("type") == "solid" and e.get("name")
+                and not e.get("assembly") and len(e.get("bounding_box") or []) == 6
+            }
             source_deck_text = (
                 zf.read(SOURCE_DECK_PATH).decode("utf-8", errors="replace")
                 if SOURCE_DECK_PATH in names
@@ -510,6 +517,7 @@ def generate_solver_input_package(
         solver_settings=solver_settings,
         analysis_type=analysis_type,
         warnings=warnings,
+        part_boxes=part_boxes,
     )
 
     # --- write back into package ---------------------------------------------
@@ -1039,7 +1047,11 @@ class _LoadSurfaces:
             self.nodes, elements, self.nsets = _sl.parse_mesh(source_deck_text)
             self.free = _sl.free_facets(elements)
         except Exception:  # noqa: BLE001 - an unparseable mesh keeps the old split
-            self.nodes, self.nsets, self.free = {}, {}, []
+            self.nodes, self.nsets, self.free, elements = {}, {}, [], []
+        # Only a mesh read completely can say which bodies are connected.
+        solids = {_element_type(line) for line in source_deck_text.splitlines() if _keyword_head(line) == "*ELEMENT"}
+        others = {kind for kind in solids if kind.startswith("C3D")} - {"C3D4", "C3D10"}
+        self.elements: list[Any] = [] if others else elements
         self._facets: dict[str, list[Any]] = {}
 
     def facets(self, target: str) -> list[Any]:
@@ -1278,6 +1290,7 @@ def _assemble_deck(
     solver_settings: dict[str, Any] | None,
     warnings: list[str],
     analysis_type: str = "static",
+    part_boxes: dict[str, Any] | None = None,
 ) -> str:
     """Assemble the complete CalculiX deck text."""
     model_id = manifest.get("model_id", "unknown_model")
@@ -1412,6 +1425,8 @@ def _assemble_deck(
             lines += constraint_lines(
                 boundary_conditions, surfaces.nodes, surfaces.nsets,
                 require_held=analysis_type in ("static", "buckling", "thermal_structural"),
+                elements=surfaces.elements,
+                part_boxes=part_boxes,
             )
         except ValueError as exc:
             raise DeckGenerationError(str(exc)) from exc

@@ -93,6 +93,22 @@ def test_import_step_manifest_references_geometry_resources(tmp_path):
     }
 
 
+def test_import_step_infers_distinct_valid_ids_from_output_stems(tmp_path):
+    source = write_fake_step(tmp_path / "input.step")
+    ids = set()
+    for stem in ("连杆 01", "连杆 02", "A B", "A+B", " A", "A", "Rod-1.0_A"):
+        out = tmp_path / f"{stem}.aieng"
+        assert main(["import-step", str(source), "--out", str(out)]) == 0
+        assert validate_package(out).ok
+        model_id = read_manifest(out)["model_id"]
+        if stem in ("A", "Rod-1.0_A"):
+            assert model_id == stem
+        assert model_id not in ids
+        ids.add(model_id)
+        other = import_step_package(source, tmp_path / "other" / out.name)
+        assert read_manifest(other)["model_id"] == model_id
+
+
 def test_validate_passes_after_import_step(tmp_path):
     step_path = write_fake_step(tmp_path / "bracket.step")
     package_path = tmp_path / "bracket_001.aieng"
