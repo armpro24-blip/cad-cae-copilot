@@ -439,22 +439,24 @@ def _cluster_nodes(
     threshold: float,
 ) -> list[list[int]]:
     """Group nodes so that each one is within ``threshold`` of another in its group."""
-    ids = sorted(node_ids)
-    points = np.array([coords[nid] for nid in ids], dtype=float).reshape(-1, 3)
+    from scipy.spatial import cKDTree
+
+    ids = np.array(sorted(node_ids), dtype=int)
+    points = np.array([coords[nid] for nid in ids.tolist()], dtype=float).reshape(-1, 3)
     unvisited = np.arange(len(ids))
     clusters: list[list[int]] = []
 
     while unvisited.size:
-        queue, unvisited = [int(unvisited[0])], unvisited[1:]
-        cluster: list[int] = []
-        while queue:
-            current = queue.pop()
-            cluster.append(ids[current])
-            if unvisited.size:
-                near = np.sqrt(((points[unvisited] - points[current]) ** 2).sum(axis=1)) <= threshold
-                queue.extend(unvisited[near].tolist())
-                unvisited = unvisited[~near]
-        clusters.append(cluster)
+        front, unvisited = unvisited[:1], unvisited[1:]
+        members = [front]
+        # Grow the cluster by whole fronts: every node near the last one joins.
+        while front.size and unvisited.size:
+            distance, _ = cKDTree(points[front]).query(points[unvisited])
+            near = distance <= threshold
+            front, unvisited = unvisited[near], unvisited[~near]
+            members.append(front)
+        # Ascending ids, so nodes that tie for the peak resolve to the lowest id.
+        clusters.append(ids[np.sort(np.concatenate(members))].tolist())
 
     # Sort by size descending
     clusters.sort(key=len, reverse=True)

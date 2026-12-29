@@ -90,6 +90,25 @@ def test_extracts_three_clusters(tmp_path: Path) -> None:
     assert result["cluster_count"] == 3
 
 
+def test_a_region_is_a_chain_of_neighbours_and_a_shared_peak_names_the_lowest_node(tmp_path: Path) -> None:
+    """Neighbours are within 5 mm here (5 % of a 100 mm part), so the first region
+    connects only step by step. Nodes 3 and 5 share its peak."""
+    pkg = _package(tmp_path / "test.aieng")
+    frd = tmp_path / "job.frd"
+    chain = {1: 0, 5: 4, 2: 8, 3: 12, 4: 16}
+    apart = {6: 40, 7: 44}
+    low = {8: 60, 9: 65, 10: 70, 11: 75, 12: 80, 13: 90, 14: 100}
+    coords = {n: (float(x), 0.0, 0.0) for n, x in {**chain, **apart, **low}.items()}
+    stress = {n: 90.0 if n in chain or n in apart else 1.0 for n in coords}
+    stress[3] = stress[5] = 100.0
+    frd.write_text(_make_frd(coords, stress), encoding="utf-8")
+
+    clusters = extract_field_regions_package(pkg, frd, threshold_percentile=60)["clusters"]
+
+    assert [c["node_count"] for c in clusters] == [5, 2]
+    assert clusters[0]["peak_location"]["node_id"] == 3
+
+
 def test_no_field_raises_honestly(tmp_path: Path) -> None:
     pkg = _package(tmp_path / "test.aieng")
     frd = tmp_path / "job.frd"
