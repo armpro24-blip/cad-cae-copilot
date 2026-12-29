@@ -294,11 +294,51 @@ def test_compare_steps_in_one_import(receive_project):
     assert active.read_bytes() == before
 
 
-def test_archived_displacement_peak(receive_project) -> None:
+def test_archived_stress_peak(empty_receiver, mcp_server):
+    from zipfile import ZipFile
+
+    call, project = empty_receiver
+    tool = "aieng_inspect_package"
+    assert "stress_peak_run" in _tool_dict(mcp_server)[tool].parameters["properties"]
+    metadata = project / "metadata.json"
+    package = project / "test.aieng"
+    metadata.write_text(json.dumps(dict(json.loads(metadata.read_text()), aieng_file=package.name)))
+    prefix = "simulation/runs/static/"
+    with ZipFile(package, "w") as archive:
+        archive.writestr("manifest.json", '{"units":{"length":"mm","stress":"MPa"}}')
+        archive.writestr(prefix + "solver_input.inp", "*STEP\n*STATIC\n*END STEP")
+        archive.writestr(prefix + "outputs/result.frd",
+                         "    2C                         2     1\n"
+                         " -1         2 3.00000E+00 4.00000E+00 0.00000E+00\n"
+                         " -1         1 0.00000E+00 0.00000E+00-5.00000E+00\n -3\n"
+                         "  100CL  101 1.000000000           2                     0    1           1\n"
+                         " -4  STRESS      6    1\n -5  SXY\n -5  SYY\n -5  SZZ\n -5  SXX\n -5  SYZ\n -5  SZX\n"
+                         + " -1         1" + " 0.00000E+00" * 6 + "\n"
+                         + " -1         2 2.00000E+00" + " 0.00000E+00" * 5 + "\n -3\n")
+    before = package.read_bytes()
+
+    def inspect(run="static", **args):
+        return call(tool, project_id=project.name, stress_peak_run=run, **args)
+
+    peak = inspect()
+    assert peak["max_von_mises_mpa"] == pytest.approx(12 ** 0.5)
+    assert peak["peak_nodes"] == [{"node_id": 2, "undeformed_global_xyz": [3, 4, 0]}]
+    assert peak["frd_member"] == prefix + "outputs/result.frd"
+    assert peak["geometry_link"]["status"] == "unverified"
+    for run in ("../static", "", "missing"):
+        assert inspect(run)["status"] == "error"
+    for conflict in (dict(face_query={}), dict(compare_step_pair=True), dict(compare_step_to={}),
+                     dict(displacement_peak_run="static")):
+        assert "Cannot combine" in inspect(**conflict)["message"]
+    assert package.read_bytes() == before
+
+
+def test_archived_displacement_peak(empty_receiver, tmp_path) -> None:
     import asyncio
     from pathlib import Path
 
-    call, project, source = receive_project
+    call, project = empty_receiver
+    source = tmp_path / "received.aieng"
     original = (Path(__file__).resolve().parents[3] / "docs/assets/gripper/carrier.aieng").read_bytes()
     source.write_bytes(original)
     received = call("aieng_convert", project_id=project.name, sourcePath=str(source))

@@ -928,6 +928,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "solid each, exclusive."
             ),
         },
+        "stress_peak_run": {
+            "type": "string",
+            "description": "Exclusive. Exact run ID: static FRD nodal von Mises peak (MPa), node and undeformed XYZ (mm).",
+        },
         "displacement_peak_run": {
             "type": "string",
             "description": (
