@@ -563,3 +563,29 @@ def test_guide_cache_invalidates_when_file_mtime_changes(
 
     result1 = agent_guides.full_result()
     assert "updated" in result1["content"]
+
+
+def test_every_tool_in_the_guide_tables_exists() -> None:
+    """`aieng.list_materials` was documented; the registered name is `list_materials`."""
+    import re
+
+    import app.main  # noqa: F401 - registers the tools
+    from app import agent_guides, runtime
+
+    text = agent_guides.canonical_agents_path().read_text(encoding="utf-8")
+    tables = text.split("## Tool taxonomy", 1)[1].split("\n## ", 1)[0]
+    documented = {name for line in tables.splitlines() if line.startswith("| `")
+                  for name in re.findall(r"`([\w.]+)`", line.split("|")[1])}
+    registered = {tool["name"] for tool in runtime.registered_tools_info()}
+
+    assert len(documented) > 40
+    assert documented - registered == set()
+
+
+def test_the_helpers_guide_shows_a_standard_part_that_builds() -> None:
+    from app import agent_guides
+
+    guide = agent_guides.guide_result("cad-helpers")["content"]
+    assert 'fastener.SocketHeadCapScrew("M8-1.25", length=20, simple=True)' in guide
+    fastener = pytest.importorskip("bd_warehouse.fastener")
+    assert fastener.SocketHeadCapScrew("M8-1.25", length=20, simple=True).volume > 0
