@@ -186,8 +186,7 @@ export function useWorkbenchApp() {
   // outgoing edit's live preview URL or format for that package.
   const restoredStep = summary?.project.status === "converted" && !summary.viewer_url &&
     summary.members.includes("geometry/source.step") && summary.members.includes("geometry/normalized.step") &&
-    !summary.members.includes("geometry/preview.stl") &&
-    (summary.members.includes("geometry/preview.glb") ||
+    (summary.members.includes("geometry/preview.glb") || summary.members.includes("geometry/preview.stl") ||
       (!summary.members.includes("geometry/source.py") && !summary.members.includes("geometry/generated.step")));
   const rawViewerUrl = restoredStep ? `/api/projects/${summary.project.id}/cad-preview`
     : cadPreviewUrl ?? summary?.viewer_url ?? fallbackViewerUrl;
@@ -197,7 +196,9 @@ export function useWorkbenchApp() {
     [modelId, rawViewerUrl, viewerVersion],
   );
   const summaryViewerFormat = typeof summary?.viewer?.asset_format === "string" ? summary.viewer.asset_format : null;
-  const effectiveViewerFormat = restoredStep ? "glb" :
+  // cad-preview prefers embedded GLB, then STL, then a GLB made from the imported STEP.
+  const effectiveViewerFormat = restoredStep ?
+    (summary.members.includes("geometry/preview.stl") && !summary.members.includes("geometry/preview.glb") ? "stl" : "glb") :
     (cadPreviewUrl ? cadPreviewFormat : null) ?? resolveAssetFormat(rawViewerUrl, summaryViewerFormat ?? selectedProject?.web_asset_format ?? null);
 
   const {

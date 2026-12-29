@@ -103,7 +103,9 @@ afterEach(() => {
 });
 
 it.each([
-  ["imported STEP", ["geometry/source.step", "geometry/normalized.step"], "/api/projects/p1/cad-preview"],
+  ["imported STEP", ["geometry/source.step", "geometry/normalized.step"], "glb"],
+  ["embedded STL", ["geometry/source.step", "geometry/normalized.step", "geometry/preview.stl"], "stl"],
+  ["both previews", ["geometry/source.step", "geometry/normalized.step", "geometry/preview.stl", "geometry/preview.glb"], "glb"],
   ["no CAD", ["manifest.json"], null],
   ["edited base", ["geometry/source.step", "geometry/normalized.step", "geometry/source.py"], null],
 ] as const)("opens a solved package with %s via the composed summary", async (_, paths, preview) => {
@@ -112,15 +114,15 @@ it.each([
     if (path === "/api/projects") return [{ id: "p1", status: "converted", updated_at: "v1" }];
     if (path.endsWith("/cae-result-summary")) return { status: { has_results: true } };
     if (path.endsWith("/artifact-manifest")) return { artifacts: paths.map(path => ({ path })) };
-    return { exists: !path.includes("design_review"), parsed_json: {} };
+    return { exists: !/design_review|protected_regions/.test(path), parsed_json: {} };
   });
   vi.mocked(api.getProject).mockImplementation(id =>
     loadProjectSummary(id, get as unknown as Parameters<typeof loadProjectSummary>[1]));
   const { result } = renderHook(useWorkbenchApp);
   await waitFor(() => expect(result.current.summary?.summary_mode).toBe("composed"));
   if (preview) {
-    expect(result.current.effectiveViewerUrl).toContain(preview);
-    expect(result.current.effectiveViewerFormat).toBe("glb");
+    expect(result.current.effectiveViewerUrl).toContain("/api/projects/p1/cad-preview");
+    expect(result.current.effectiveViewerFormat).toBe(preview);
   } else {
     expect(result.current.effectiveViewerUrl).toBeNull();
   }
