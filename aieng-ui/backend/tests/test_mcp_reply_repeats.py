@@ -93,6 +93,8 @@ def _solved(value, **changes) -> dict:
         "force_balance": {"status": "balanced", "residual_n": 0.001},
         "mesh_accuracy": {"band": "marginal", "reason": "r", "recommended_action": "a", "element_order": 2,
                           "jacobian": {"inverted_element_count": 0}},
+        "stress_peak": {"value_mpa": 9.0, "location_mm": [1.0, 2.0, 3.0], "causes": ["concave_edge"],
+                        "examined": True, "ambiguous_edge": True},
         **changes,
     }
 
@@ -111,7 +113,8 @@ def test_a_sizing_reply_keeps_what_tells_the_variants_apart() -> None:
     good, bad = out["variants"]
     assert good == {"value": 6.0, "metrics": {"mass": 6.0}, "status": "feasible", "rank": 1,
                     "force_balance": {"status": "balanced"},
-                    "mesh_accuracy": {"band": "marginal", "reason": "r", "recommended_action": "a"}}
+                    "mesh_accuracy": {"band": "marginal", "reason": "r", "recommended_action": "a"},
+                    "stress_peak": {"location_mm": [1.0, 2.0, 3.0], "causes": ["concave_edge"]}}
     assert bad["credibility"] == {"tier": "unverified", "downgrade_reason": "coarse mesh"}
     assert bad["force_balance"] == doubted["force_balance"]
     assert bad["mesh_accuracy"] == doubted["mesh_accuracy"]

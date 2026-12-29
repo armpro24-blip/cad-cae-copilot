@@ -93,6 +93,9 @@ def _short_solve(row: dict[str, Any], overall: dict[str, Any] | None) -> dict[st
             del row["credibility"]
     if (row.get("force_balance") or {}).get("status") == "balanced":
         row["force_balance"] = {"status": "balanced"}
+    peak = row.get("stress_peak")
+    if isinstance(peak, dict) and peak.get("examined"):
+        row["stress_peak"] = {k: peak[k] for k in ("location_mm", "causes") if k in peak}
     mesh = row.get("mesh_accuracy")
     if isinstance(mesh, dict) and not (mesh.get("jacobian") or {}).get("inverted_element_count"):
         row["mesh_accuracy"] = {k: mesh[k] for k in ("band", "reason", "recommended_action") if k in mesh}

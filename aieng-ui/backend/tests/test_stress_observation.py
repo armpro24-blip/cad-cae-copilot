@@ -16,6 +16,13 @@ MESH = """*NODE
 1,1,2,3,4
 """
 
+RESULTANTS = {
+    "bearing": {"direction": [-1, -1, -1], "total_force_n": 20},
+    "torque": {"direction": [0, 0, 1], "torque_n_m": 1},
+    "remote_force": {"direction": [0, 0, -1], "total_force_n": 20, "point_mm": [30, 0, 0]},
+    "gravity": {"direction": [0, 0, -1], "acceleration_mm_s2": 9810, "target": "EALL"},
+}
+
 
 def _frd(case):
     def row(node, *values):
@@ -37,13 +44,13 @@ def _frd(case):
 @pytest.mark.parametrize(("case", "causes"), [
     ("default", None), ("face", []), ("point", ["concentrated_load"]),
     ("clamp", ["restrained_face"]), ("corner", ["concave_edge"]),
-    ("unsupported", None), ("pressure", []),
+    ("unsupported", None), ("pressure", []), ("bearing", []), ("torque", []), ("remote_force", []), ("gravity", []),
     ("line", None), ("wrong_mesh", None), ("multiple", None), ("tie", None), ("no_step_reader", None),
 ])
 def test_solve_observation(tmp_path, monkeypatch, case, causes):
     package = tmp_path / "test.aieng"
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("simulation/setup.yaml", "materials: {steel: {youngs_modulus_mpa: 210000, poisson_ratio: 0.3}}")
+        archive.writestr("simulation/setup.yaml", "materials: {steel: {youngs_modulus_mpa: 210000, poisson_ratio: 0.3, density_kg_m3: 7850}}")
         archive.writestr(runner.GEOMETRY_STEP_MEMBERS[0], b"STEP")
         archive.writestr(runner._PARSED_BCS_PATH, json.dumps({"boundary_conditions": [
             {"target": "FIX", "dof_start": 1, "dof_end": 2},
@@ -54,6 +61,8 @@ def test_solve_observation(tmp_path, monkeypatch, case, causes):
             load["type"] = "moment"
         elif case == "pressure":
             load = {"type": "pressure", "target": "FORCE", "pressure_mpa": 20}
+        elif case in RESULTANTS:
+            load = {"type": case, "id": "l", "target": "FORCE", **RESULTANTS[case]}
         archive.writestr(runner._PARSED_LOADS_PATH, json.dumps({"loads": [load]}))
 
     def solve(deck, work, timeout):
