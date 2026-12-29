@@ -876,6 +876,12 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     ))
     assert measured["mode"] == "inspect", measured
     assert measured["stdout"].strip() == "[(-10.0, 2.0), (10.0, 3.0)]"
+    assert "step_portability" not in json.dumps(measured)
+    preview = call("cad_validate_subpart", code=(
+        f"import build123d as bd\nresult = bd.import_step({exported['path']!r})"
+    ))
+    assert preview["valid"], preview
+    assert any(c["status"] == "warn" and "imported_step" in c["detail"] for c in preview["checks"])
     assert package.read_bytes() == before
     assert source.read_bytes() == original
 

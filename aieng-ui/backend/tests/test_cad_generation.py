@@ -2373,10 +2373,39 @@ def test_validate_subpart_previews_packaged_import(tmp_path: Path) -> None:
     out = validate_subpart(settings, {"project_id": pid, "code": code})
     assert out["valid"], out
     assert out["total_volume_mm3"] == pytest.approx(400 - 4 * math.pi)
+    assert not any(c["name"] == "step_portability" for c in out["checks"])
+    cutter = tmp_path / "cutter.step"
+    bd.export_step(bd.Cylinder(1, 6), str(cutter))
+    mixed = code.replace("Cylinder(1, 6)", f"import_step({str(cutter)!r})")
+    preview = validate_subpart(settings, {"project_id": pid, "code": mixed})
+    assert preview["valid"], preview
+    assert preview["total_volume_mm3"] == out["total_volume_mm3"]
+    warning = next(c for c in preview["checks"] if c["name"] == "step_portability")
+    assert warning["status"] == "warn"
+    assert cutter.name not in warning["detail"]
+    for phrase in ("local path", "not packaged", "combined STEP", "separate solids", "imported_step"):
+        assert phrase in warning["detail"]
     wrong = validate_subpart(settings, {"project_id": pid, "code": code.replace(digest, "0" * 64)})
     assert wrong["status"] == "invalid"
-    assert "missing or changed" in wrong["checks"][0]["detail"]
+    detail = wrong["checks"][0]["detail"]
+    assert "missing or changed" in detail
+    assert "one current packaged STEP" in detail and "does not search import history" in detail
     assert before == {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
+
+
+def test_validate_subpart_ignores_unrelated_step_calls() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    out = validate_subpart(None, {"code": """
+# import_step('ignored.step')
+class Other:
+    def import_step(self):
+        return Box(1, 1, 1)
+result = Other().import_step()
+"""})
+    assert out["valid"], out
+    assert not any(c["name"] == "step_portability" for c in out["checks"])
 
 
 def test_validate_subpart_only_resolves_project_for_import(tmp_path: Path) -> None:
