@@ -1354,8 +1354,10 @@ def _outer_group_warnings(
     for phrase, bound in groups.items():
         hit = resolve_face_intent(topology, phrase)
         if hit["status"] != "ok" or sorted(hit["face_ids"]) != sorted(bound):
+            now = ", ".join(sorted(hit["face_ids"])) if hit["status"] == "ok" else "no clear group"
             warnings.append(
-                f"Bound faces for {phrase!r} no longer match the outermost group. "
+                f"Bound faces for {phrase!r} no longer match the outermost group: the setup holds "
+                f"{', '.join(sorted(bound))}, and the words now pick {now}. "
                 "Review the faces and re-run cae.setup_static."
             )
     return warnings
@@ -1646,7 +1648,7 @@ def validate_cae_topology_references(package_path: str | Path) -> dict[str, Any]
         for warning in _outer_group_warnings(section, topology or {}, by_entity)
     ]
     if group_warnings:
-        result["outer_group_mismatch"] = True
+        result["outer_group_mismatch"] = group_warnings
         result["warnings"].extend(group_warnings)
 
     references_reverified = (

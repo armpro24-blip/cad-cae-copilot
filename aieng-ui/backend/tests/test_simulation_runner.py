@@ -2247,7 +2247,10 @@ def test_outer_group_after_edit(tmp_path, section, selector, levels, valid, reco
     assert result["valid"] is valid, result
     assert result["references_reverified"] is valid, result
     if not valid:
-        assert any(selector in warning for warning in result["warnings"])
+        now = ", ".join(sorted(fid for fid, z in levels.items() if z == max(levels.values())))
+        [warning] = [w for w in result["warnings"] if selector in w]
+        # "both" refuses one face, so that phrase then picks nothing.
+        assert f"holds a, b, and the words now pick {'no clear group' if now == 'a' else now}." in warning
 
 
 def test_an_unsplittable_area_group_keeps_warning_on_a_cached_deck(tmp_path: Path) -> None:
