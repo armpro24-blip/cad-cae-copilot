@@ -2047,6 +2047,16 @@ def test_strict_jacobian_retries_solver_safe_folds_and_preserves_good_mesh(tmp_p
     failed = invoke(strict_jacobian=True)
     assert not failed["ok"] and failed["code"] == "inverted_elements"
     assert failed["jacobian"]["fold_retry"]["attempts"] == 3
+    assert "local_repair_limit" not in failed["jacobian"]
+    assert not failed["artifacts"] and pkg.read_bytes() == good
+
+    monkeypatch.setattr("app.simulation_runner._FOLD_RETRY_MAX_ELEMENTS", 1)
+    failed = invoke(strict_jacobian=True)
+    assert not failed["ok"] and failed["code"] == "inverted_elements"
+    assert failed["jacobian"]["local_repair_limit"] == 1
+    assert "fold_retry" not in failed["jacobian"]
+    assert str(failed["jacobian"]["element_count"]) in failed["message"]
+    assert "larger mesh_size_mm" in failed["message"]
     assert not failed["artifacts"] and pkg.read_bytes() == good
     for options in (dict(element_order=1), dict(element_order=2, refine_area_mismatches="token")):
         rejected = invoke(strict_jacobian=True, **options)
