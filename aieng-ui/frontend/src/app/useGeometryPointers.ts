@@ -7,6 +7,7 @@ import type { PointerToken } from "../components/PointerText";
 import { faceItem } from "./modelTree";
 
 type UseGeometryPointersArgs = {
+  projectId: string | null;
   selectedId: string | null;
   modelKey: string;
   // Changes when the selected project's geometry is rebuilt; triggers a
@@ -22,24 +23,28 @@ export const faceIdsOf = (item: PickedFace): string[] =>
   item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null);
 
 /** The one selection shared by the 3D view, the model browser and the agent task. */
-export function useGeometryPointers({ selectedId, modelKey, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
+export function useGeometryPointers({ projectId, selectedId, modelKey, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
   const viewer = useMemo(() => Symbol(modelKey), [modelKey]);
-  const [picks, setPicks] = useState({ viewer, selection: [] as PickedFace[] });
+  const [picks, setPicks] = useState({ viewer, projectId, touched: false, selection: [] as PickedFace[] });
   const { selection } = picks;
   const [brepSnapshot, setBrepSnapshot] = useState<BrepGraphSnapshot | null>(null);
   const [checkedFor, setCheckedFor] = useState<string | null>(null);
 
   // Reset before rendering children; a recycled face ID is not a surviving pick.
   if (picks.viewer !== viewer) {
-    setPicks({ viewer, selection: [] });
+    // A conversion invalidates our picks; opening another project is not a clear.
+    setPicks({ viewer, projectId, touched: picks.projectId === projectId && picks.touched, selection: [] });
     setBrepSnapshot(null);
     setCheckedFor(null);
   }
 
   const setSelection = useCallback((update: (items: PickedFace[]) => PickedFace[]) => {
     // A pick-face request from the previous viewer can finish after replacement.
-    setPicks(current => current.viewer === viewer
-      ? { viewer, selection: update(current.selection) } : current);
+    setPicks(current => {
+      if (current.viewer !== viewer) return current;
+      const selection = update(current.selection);
+      return selection === current.selection ? current : { ...current, selection, touched: true };
+    });
   }, [viewer]);
 
   useEffect(() => {
@@ -122,6 +127,7 @@ export function useGeometryPointers({ selectedId, modelKey, geometryVersion = nu
 
   return {
     selection, select, clearSelection, highlightedFaceIds, brepSnapshot, pointerContextValue,
+    selectionTouched: picks.touched,
     /** False while the faces of a new geometry are still being read. */
     selectionChecked: checkedFor === `${selectedId}:${geometryVersion}`,
   };
