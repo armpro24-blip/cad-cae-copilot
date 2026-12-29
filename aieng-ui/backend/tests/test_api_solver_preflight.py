@@ -648,12 +648,17 @@ def test_prepare_solver_run_redirects_used_run_to_verified_input(tmp_path, monke
     assert fallback["tool"] == "cae.generate_solver_input" and fallback["input"]["run_id"] == "run_003"
 
 
-@pytest.mark.parametrize("case", ["warned", "normal", "other_mesh", "changed_deck", "used", "missing_quality"])
+@pytest.mark.parametrize("case", [
+    "warned", "normal", "other_mesh", "changed_bytes", "legacy", "bad_hash",
+    "changed_deck", "used", "missing_quality",
+])
 def test_prepare_solver_run_linked_quality(tmp_path, monkeypatch, case):
     from hashlib import sha256
+    from unittest.mock import patch
 
     from app import runtime, runtime_tool_registry, simulation_runner as sr
 
+    monkeypatch.setattr(runtime_tool_registry, "_resolve_ccx_cmd", lambda: None)
     create_app(_make_patch_settings(tmp_path))
     monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["fake"], "stub"))
     pkg = tmp_path / "quality.aieng"
@@ -670,6 +675,10 @@ def test_prepare_solver_run_linked_quality(tmp_path, monkeypatch, case):
     link = dict(hashes, solver_input_sha256=sha256(deck).hexdigest())
     if case == "other_mesh":
         link["mesh_sha256"] = sha256(b"old mesh").hexdigest()
+    elif case == "legacy":
+        del link["mesh_sha256"]
+    elif case == "bad_hash":
+        link["mesh_sha256"] = "z" * 64
     findings = [
         {"code": "near_singular_c3d10", "severity": "warning", "count": 1, "message": "untrusted"},
         {"code": "poor_tetrahedra", "severity": "warning", "count": 1},
@@ -681,7 +690,7 @@ def test_prepare_solver_run_linked_quality(tmp_path, monkeypatch, case):
         del meta["quality"]
     members = {
         "geometry/normalized.step": b"step",
-        sr.CANONICAL_MESH_INP_PATH: mesh,
+        sr.CANONICAL_MESH_INP_PATH: mesh.replace(b"2,1,0,0", b"2,2,0,0") if case == "changed_bytes" else mesh,
         sr.MESH_METADATA_PATH: json.dumps(meta).encode(),
         member: deck + (b"\n" if case == "changed_deck" else b""),
         prefix + "deck_provenance.json": json.dumps({
@@ -691,8 +700,22 @@ def test_prepare_solver_run_linked_quality(tmp_path, monkeypatch, case):
     if case == "used":
         members[prefix + "solver_run.json"] = b"{}"
     sr._write_members_to_package(pkg, members)
-    result = runtime.invoke_tool("cae.prepare_solver_run", {"package_path": str(pkg)})
-    assert result["ready_to_run"] == (case != "used")
+    args = {"package_path": str(pkg), "run_id": "run_001", "input_deck_path": member}
+    before = pkg.read_bytes()
+    result = runtime.invoke_tool("cae.prepare_solver_run", args)
+    stale = case in ("other_mesh", "changed_bytes")
+    assert result["preflight"]["stale_deck"] == stale
+    assert result["ready_to_run"] == (not stale and case != "used")
+    if case == "other_mesh":
+        call, = result["recommended_next_calls"]
+        assert call["tool"] == "cae.generate_solver_input" and call["input"]["run_id"] == "run_002"
+    if case != "used":
+        with patch("subprocess.run") as launch:
+            refusal = runtime.invoke_tool("cae.run_solver", args)
+            launch.assert_not_called()
+        assert refusal["code"] == ("stale_deck" if stale else "solver_not_found")
+        assert not refusal["solver_execution_performed"]
+    assert pkg.read_bytes() == before
     assert result["preflight"]["deck_geometry_revision"] == 0
     assert result["requires_approval"] and not result["solver_execution_performed"]
     warnings = " ".join(result["warnings"])

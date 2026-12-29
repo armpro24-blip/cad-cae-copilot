@@ -962,10 +962,10 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
 
 
 def _linked_quality_advisories(zf, member: str, element_count: int) -> list[str]:
-    """The deck hash passed _deck_checks. Verify its mesh link before citing current findings."""
+    """Deck and mesh hashes passed _deck_checks. Verify metadata and STEP before citing findings."""
     from aieng.cae_run_comparison import _sha256
     from aieng.simulation import GEOMETRY_STEP_MEMBERS
-    from ..simulation_runner import CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH
+    from ..simulation_runner import MESH_METADATA_PATH
     from ..step_load_cases import _unique_object
 
     run = _run_id_from_deck_path(member)
@@ -987,7 +987,7 @@ def _linked_quality_advisories(zf, member: str, element_count: int) -> list[str]
             or meta["mesh_sha256"] != link["mesh_sha256"] or meta["step_sha256"] != link["step_sha256"]):
         return []
     step = next(n for n in GEOMETRY_STEP_MEMBERS if n in names and zf.getinfo(n).file_size)
-    if _sha256(zf, step) != link["step_sha256"] or _sha256(zf, CANONICAL_MESH_INP_PATH) != link["mesh_sha256"]:
+    if _sha256(zf, step) != link["step_sha256"]:
         return []
 
     advice = {
@@ -1009,9 +1009,12 @@ def _linked_quality_advisories(zf, member: str, element_count: int) -> list[str]
 def _deck_checks(zf, member: str, data: bytes | None = None, *, advisories: list[str] | None = None):
     """Share generated input checks between preflight and launch."""
     import hashlib
+    import re
 
+    from aieng.cae_run_comparison import _sha256
     from aieng.simulation.static_mesh_summary import mesh_summary
     from aieng.simulation.surface_loads import parse_mesh
+    from ..simulation_runner import CANONICAL_MESH_INP_PATH
 
     status = _deck_staleness(zf, member)
     try:
@@ -1031,6 +1034,19 @@ def _deck_checks(zf, member: str, data: bytes | None = None, *, advisories: list
             if provenance.get("setup_sha256") and provenance.get("solver_input") == member:
                 return (*status[:2], f"{member} differs from the recorded solver input.", None)
             return (*status, None)
+        # deck_generator links the raw canonical mesh, including for non-static decks.
+        recorded = link.get("mesh_sha256")
+        mesh_verified = False
+        if (not status[2] and isinstance(recorded, str) and re.fullmatch(r"[0-9a-fA-F]{64}", recorded)
+                and zf.namelist().count(CANONICAL_MESH_INP_PATH) == 1):
+            try:
+                current = _sha256(zf, CANONICAL_MESH_INP_PATH)
+            except Exception:  # Unreadable mesh is not evidence of a mismatch.
+                pass
+            else:
+                if current != recorded.lower():
+                    return (*status[:2], f"{member} was generated for a different mesh.", None)
+                mesh_verified = True
         deck = data.decode("utf-8")
         procedures = {
             "*STEP", "*STATIC", "*END STEP", "*FREQUENCY", "*BUCKLE", "*DYNAMIC",
@@ -1051,7 +1067,7 @@ def _deck_checks(zf, member: str, data: bytes | None = None, *, advisories: list
         kind == "C3D4" for _, kind, _ in elements
     ):
         advisories.append(_LINEAR_LIMIT)
-    elif (advisories is not None and not status[2]
+    elif (advisories is not None and mesh_verified
           and (summary["status"] == "computed" or summary.get("reason") == "Non-midpoint C3D10 nodes")
           and all(kind == "C3D10" for _, kind, _ in elements)):
         try:
