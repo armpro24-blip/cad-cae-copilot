@@ -326,7 +326,16 @@ def test_outermost_can_move_without_taking_a_shared_explicit_pick(tmp_path: Path
         x, y, z = face["centroid"]
         face["bounding_box"] = [x - 9, y - 10, z, x + 9, y + 10, z]
     outer, pad = "rib_main outermost top", "@face:face_012"
-    pkg = _setup_static(tmp_path, pad if explicit == "fix" else outer, pad if explicit == "load" else outer, topology)
+    pkg = _setup_static(tmp_path, {"at": pad if explicit == "fix" else outer, "type": "sliding"},
+                        pad if explicit == "load" else outer, topology)
+    # cae.setup_static refuses a load on a clamped face, so record the shared clamp here.
+    bcs = "simulation/cae_imports/parsed_boundary_conditions.json"
+    with zipfile.ZipFile(pkg) as zf:
+        document = json.loads(zf.read(bcs))
+    [clamp] = document["boundary_conditions"]
+    clamp["type"] = "fixed"
+    del clamp["surface"]
+    _replace_member(pkg, bcs, json.dumps(document))
     normalize_cae_bindings(pkg)
     assert [m["face_ids"] for m in _mapping(pkg)] == [["face_012"]]
     topology["entities"].pop(-2)
