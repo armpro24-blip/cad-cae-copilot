@@ -86,7 +86,7 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 **3. 说“打开工作台”。** 助手会话期间，浏览器显示工程中已保存的模型。如果你试了加长槽的示例，预览不会改变工作台中的原件。想看到加长后的槽，可以说：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
 
-试过自己的零件了？[告诉我们哪里没达到预期](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上保密模型或图纸。
+试过自己的零件了？[说说你完成了什么，或卡在哪一步](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上文件或保密信息。
 
 ## 可以让它做什么
 
