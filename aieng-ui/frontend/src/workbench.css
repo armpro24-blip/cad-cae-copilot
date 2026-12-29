@@ -122,14 +122,23 @@
 
 /* Columns */
 .wb .wb-main { display: flex; min-width: 0; min-height: 0; height: auto; padding: 0; gap: 0; }
-.wb .wb-proposal { position: fixed; top: 72px; right: 12px; z-index: 12; max-width: calc(100vw - 24px); padding: 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg-elevated); }
+.wb .wb-proposal { flex: none; padding: 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg-elevated); }
 .wb .wb-proposal button { float: right; }
 .wb .wb-proposal summary { cursor: pointer; font-weight: 600; line-height: 28px; padding-right: 36px; }
 .wb .wb-proposal p { color: var(--text-secondary); font-size: 13px; margin: 4px 0 8px; }
-.wb .wb-proposal img { display: block; width: min(520px, 42vw); max-height: calc(100vh - 200px); object-fit: contain; }
+.wb .wb-proposal img { display: block; width: 100%; max-width: 520px; margin: auto; }
 .wb .wb-browser { width: 240px; flex: none; overflow: auto; padding: 0 0 12px; }
 .wb-side { display: flex; flex-direction: column; min-height: 0; max-width: 340px; flex: none; }
 .wb-side:not(:empty) { width: 340px; }
+
+/* Keep the viewer unobstructed and the inspector reachable below the preview. */
+.wb-side:has(.wb-proposal details[open]) { overflow: auto; }
+.wb-side:has(.wb-proposal details[open]) .wb-inspector { min-height: 100%; }
+@media (min-width: 901px) {
+  .wb-side:has(.wb-proposal details[open]) { width: min(542px, 42vw, 71dvh); max-width: none; }
+  .wb-side:has(.wb-proposal:only-child details:not([open])) { width: 0; }
+  .wb-proposal:only-child:has(details:not([open])) { position: fixed; top: 56px; right: 12px; z-index: 12; }
+}
 
 /* Model browser */
 .wb-browser h2 { display: flex; justify-content: space-between; padding: 14px 12px 4px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
@@ -359,6 +368,7 @@
 @media (max-width: 900px) {
   .wb .wb-browser { display: none; }
   .wb .wb-main { flex-direction: column; }
+  .wb .wb-main:has(.wb-proposal) { max-width: 100vw; }
   .wb .viewer-pane { min-height: 46dvh; }
   .wb-side, .wb-side:not(:empty) { width: auto; max-width: none; max-height: 46dvh; overflow: auto; }
   .wb-status { flex-wrap: wrap; }
