@@ -722,6 +722,7 @@ def test_import_validation_receipt(empty_receiver, tmp_path) -> None:
     source.write_bytes(sample.read_bytes())
     result = call("aieng_convert", **args)
     assert result["status"] == "completed", result
+    assert "imported" not in result
     assert result["package_sha256"] == hashlib.sha256(sample.read_bytes()).hexdigest()
     message = result["message"]
     assert "Package structure validation passed at import" in message

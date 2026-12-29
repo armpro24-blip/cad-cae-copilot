@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 from contextlib import ExitStack
 from pathlib import Path
@@ -115,12 +116,13 @@ def _convergence_scope(analysis: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _has_occ_faces(package_path: str) -> bool:
-    from zipfile import ZipFile
-
     from ..package_inspection import read_package_json
 
     with ZipFile(package_path) as archive:
-        topology = read_package_json(archive, "geometry/topology_map.json")
+        return _contains_occ_faces(read_package_json(archive, "geometry/topology_map.json"))
+
+
+def _contains_occ_faces(topology: Any) -> bool:
     if not isinstance(topology, dict):
         return False
     metadata = topology.get("metadata")
@@ -133,6 +135,31 @@ def _has_occ_faces(package_path: str) -> bool:
         and isinstance(entities, list)
         and any(isinstance(e, dict) and e.get("type") == "face" and e.get("id") for e in entities)
     )
+
+
+def _step_import_summary(package: Path) -> dict[str, Any] | None:
+    from ..package_inspection import read_package_json
+    from ..step_import_summary import imported_summary
+
+    try:
+        with ZipFile(package) as archive:
+            topology = read_package_json(archive, "geometry/topology_map.json")
+            if not _contains_occ_faces(topology):
+                return None
+            # A partial set of boxes can understate the assembly's extent.
+            boxes = [e.get("bounding_box") for e in topology["entities"] if e.get("type") == "solid"]
+            if not boxes:
+                return None
+            for box in boxes:
+                if (not isinstance(box, list) or len(box) != 6
+                        or not all(math.isfinite(v) for v in box)
+                        or any(box[i] > box[i + 3] for i in range(3))):
+                    return None
+            summary = imported_summary(package, archive.read("geometry/source.step"), topology=topology)
+            return summary if all(math.isfinite(v) for v in summary["size_mm"]) else None
+    except Exception:  # Optional evidence must not invalidate a completed import.
+        LOGGER.warning("Could not summarize imported STEP", exc_info=True)
+        return None
 
 
 _FACE_FIELDS = (
@@ -1178,11 +1205,15 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                     # The revision is already active. Leave it usable without a preview.
                     preview_result = {"status": "error", "message": str(exc)}
 
+        step_summary = None
+        if step_enrichment and step_enrichment.get("topology_backend") == "occ":
+            step_summary = _step_import_summary(out_path)
         return {
             "ok": True,
             "tool": "aieng.convert",
             "status": "completed",
             "out_path": result.get("out_path"),
+            **({"imported": step_summary} if step_summary else {}),
             "source_type": result.get("source_type"),
             "converter_id": result.get("converter_id"),
             "step_enrichment": step_enrichment,

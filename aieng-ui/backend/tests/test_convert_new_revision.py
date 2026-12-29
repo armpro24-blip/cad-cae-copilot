@@ -44,6 +44,45 @@ def context(project):
     return runtime.invoke_tool("aieng.agent_context", {"project_id": project["project_id"]})
 
 
+def test_convert_reports_archived_inch_size(project, monkeypatch):
+    from app import aieng_bridge
+
+    source = Path(project["sourcePath"])
+    mm = source.read_bytes()
+    # Keep the exported coordinates but declare each unit to be 25.4 mm.
+    unit = b"LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.)"
+    inch = b"CONVERSION_BASED_UNIT('INCH',#9001) LENGTH_UNIT() NAMED_UNIT(#9002)"
+    records = (b"#9001=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#9003);\n"
+               b"#9002=DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n"
+               b"#9003=(" + unit + b");\n")
+    source.write_bytes(mm.replace(unit, inch).replace(b"DATA;", b"DATA;\n" + records))
+    enrich = aieng_bridge.enrich_imported_package
+
+    def replace_source(*args, **kwargs):
+        result = enrich(*args, **kwargs)
+        source.write_bytes(mm)
+        return result
+
+    monkeypatch.setattr(aieng_bridge, "enrich_imported_package", replace_source)
+    result = convert(**project)
+    assert result["status"] == "completed", result
+    imported = result["imported"]
+    assert imported["declared_length_unit"] == "inch"
+    assert imported["size_mm"] == pytest.approx([254, 508, 762], abs=0.001)
+    assert "converted to mm" in imported["note"]
+
+
+def test_optional_summary_failure_preserves_import(project, monkeypatch):
+    from app import step_import_summary
+
+    def unavailable(*args, **kwargs):
+        raise KeyError("geometry/source.step")
+
+    monkeypatch.setattr(step_import_summary, "imported_summary", unavailable)
+    result = convert(**project)
+    assert result["status"] == "completed" and "imported" not in result
+
+
 def test_truncated_step_cannot_replace_active_package(project_id, tmp_path):
     damaged = tmp_path / "damaged.step"
     damaged.write_bytes(b"ISO-10303-21;")
@@ -51,6 +90,7 @@ def test_truncated_step_cannot_replace_active_package(project_id, tmp_path):
     # Legacy imports still allow placeholder topology, even on CI without OCC.
     initial = convert(**request)
     assert initial["status"] == "completed", initial
+    assert "imported" not in initial
     active = Path(initial["out_path"])
     metadata = active.parent.parent / "metadata.json"
     before = metadata.read_bytes(), active.read_bytes()
@@ -63,7 +103,9 @@ def test_truncated_step_cannot_replace_active_package(project_id, tmp_path):
 def test_same_name_revision_switch_preserves_packages(project, tmp_path):
     import build123d as cad
 
-    original = Path(convert(**project)["out_path"])
+    initial = convert(**project)
+    assert initial["imported"] == {"declared_length_unit": "millimetre", "size_mm": [10, 20, 30], "bodies": 1}
+    original = Path(initial["out_path"])
     before = context(project)
     assert before["revision_id"] == "0" and before["geometry_id"]
     other = tmp_path / "supplier" / "seat.step"
