@@ -20,7 +20,9 @@
 
 **免安装体验：** [回放支架扩孔（英文）](https://armpro24-blip.github.io/cad-cae-copilot/#operations)。在第二句和第三句之间切换，看四个孔从 9 mm 扩到 11 mm。接下来，在示例滑板或自己的 STEP 上只改一个孔。
 
-**1. 让 AI 助手自己安装。** 把这段话粘贴给它：
+**1. 让助手安装。** 要在工作台看到第 3 步的 **Unsaved proposal** 预览图，请用 `main`。[固定版本 alpha.7](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 可以打开和测量 STEP，但工作台不显示这张预览图。
+
+把下面这段话发给助手，安装 `main` 版：
 
 ```text
 Install the CAD/CAE Copilot MCP server by following
@@ -28,8 +30,6 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
-
-上面的命令跟随 `main` 更新。如需固定版本，请按 [alpha.7 安装说明](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 操作，该版本已包含浏览器工作台。
 
 **2. 打开一个零件。** 在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，或准备一份可以与助手共享的 STEP 副本。把文件单独放进空文件夹，在那里重启助手，粘贴：
 
