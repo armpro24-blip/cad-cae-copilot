@@ -1,5 +1,5 @@
 import type { BrepFaceEntity, BrepGraphSnapshot, PickedFace } from "../appTypes";
-import type { CaeSetupOverlayFace, CaeSetupOverlayResponse, FieldRegionsDocument, ProjectSummary } from "../types";
+import type { CaeSetupOverlayConstraint, CaeSetupOverlayFace, CaeSetupOverlayLoad, CaeSetupOverlayResponse, FieldRegionsDocument, ProjectSummary } from "../types";
 
 const AXES = ["X", "Y", "Z"];
 
@@ -100,14 +100,16 @@ function loadLabel(load: object): string {
 
 /** Named by what they do; the id stays in the detail, where the agent task needs it. */
 export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] {
-  const where = (entry: { id?: string; selector?: string | null; face_ids?: string[]; faces?: CaeSetupOverlayFace[] }) => [
-    entry.selector,
+  type Entry = CaeSetupOverlayLoad | CaeSetupOverlayConstraint;
+  const target = (entry: Entry) => entry.selector || entry.target_feature;
+  const where = (entry: Entry) => [
+    target(entry),
     entry.faces?.some((face) => face.stale) ? "face changed" : entry.face_ids?.length ? entry.face_ids.join(", ") : "face not resolved",
     entry.id,
   ].filter(Boolean).join(" · ");
-  const brief = (entry: { selector?: string | null; faces?: CaeSetupOverlayFace[]; face_ids?: string[] }) => [
-    entry.selector,
+  const brief = (entry: Entry) => [
     entry.faces?.some((face) => face.stale) ? "face changed" : entry.face_ids?.length ? null : "face not resolved",
+    target(entry),
   ].filter(Boolean).join(", ") || undefined;
   const loads = (setup?.loads ?? []).map((load, index): PickedFace => {
     return {
