@@ -303,8 +303,27 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["error"] = str(exc) or type(exc).__name__
 
 
-#: The smaller-size retry can triple the element count.
-_SMALLER_SIZE_MAX_ELEMENTS = 100_000
+#: Refining near the folds can multiply the element count.
+_FOLD_RETRY_MAX_ELEMENTS = 100_000
+
+
+def _c3d10_points(gmsh: Any) -> tuple[Any, Any]:
+    """Node coordinates of every C3D10 element, and which elements gmsh calls folded."""
+    import numpy as np
+
+    mesh = gmsh.model.mesh
+    tags, conn = mesh.getElementsByType(11)
+    ids, xyz, _ = mesh.getNodes()
+    order = np.argsort(ids)
+    # Gmsh and CalculiX swap the last two midside nodes.
+    rows = conn.reshape(-1, 10)[:, [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]]
+    points = xyz.reshape(-1, 3)[order[np.searchsorted(ids[order], rows)]]
+    return points, np.array(mesh.getElementQualities(tags, "minSJ")) <= 0
+
+
+def _folded_corners(gmsh: Any) -> Any:
+    points, folded = _c3d10_points(gmsh)
+    return points[folded, :4]
 
 
 def _solver_points(gmsh: Any) -> dict[str, Any]:
@@ -316,16 +335,9 @@ def _solver_points(gmsh: Any) -> dict[str, Any]:
     """
     import numpy as np
 
-    mesh = gmsh.model.mesh
-    tags, conn = mesh.getElementsByType(11)
-    ids, xyz, _ = mesh.getNodes()
-    order = np.argsort(ids)
-    # Gmsh and CalculiX swap the last two midside nodes.
-    rows = conn.reshape(-1, 10)[:, [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]]
-    points = xyz.reshape(-1, 3)[order[np.searchsorted(ids[order], rows)]]
+    points, folded = _c3d10_points(gmsh)
     ratios = np.concatenate([_c3d10_det_ratios(points[i:i + 4096])[:, _SOLVER_SAMPLES].min(axis=1)
                              for i in range(0, len(points), 4096)])
-    folded = np.array(mesh.getElementQualities(tags, "minSJ")) <= 0
     return {
         "nonpositive_element_count": int((~(ratios > 0)).sum()),
         "min_det_ratio": float(ratios.min()),
@@ -333,32 +345,53 @@ def _solver_points(gmsh: Any) -> dict[str, Any]:
     }
 
 
+def _refine_near(gmsh: Any, corners: Any, fields: list[int], mesh_size_mm: float) -> float:
+    """Halve the element size within an edge length of each folded tetrahedron. Keep it elsewhere."""
+    import numpy as np
+
+    field = gmsh.model.mesh.field
+    edges = np.linalg.norm(corners[:, :, None] - corners[:, None], axis=3).max(axis=(1, 2))
+    for center, edge in zip(corners.mean(axis=1), edges, strict=True):
+        ball = field.add("Ball")
+        for name, value in (("XCenter", center[0]), ("YCenter", center[1]), ("ZCenter", center[2]),
+                            ("Radius", edge), ("Thickness", 2 * edge),
+                            ("VIn", edge / 2), ("VOut", mesh_size_mm)):
+            field.setNumber(ball, name, float(value))
+        fields.append(ball)
+    smallest = field.add("Min")
+    field.setNumbers(smallest, "FieldsList", fields)
+    field.setAsBackgroundMesh(smallest)
+    return float(edges.min() / 2)
+
+
 def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) -> None:
-    """Accept leftover folds only outside the solver's points; else try up to three smaller sizes."""
+    """Accept leftover folds only outside the solver's points; else refine near them up to three times."""
     def judge() -> dict | None:
         # A failed Netgen pass leaves a mesh that `quality` does not describe.
         return None if quality["netgen_retry"]["status"] == "failed" else _solver_points(gmsh)
 
     points = judge()
-    size = mesh_size_mm
+    fields: list[int] = []
+    min_size = mesh_size_mm / 8
     for attempt in range(1, 4):
         if (not quality["inverted_element_count"] or (points and not points["nonpositive_element_count"])
-                or quality["element_count"] > _SMALLER_SIZE_MAX_ELEMENTS):
+                or quality["element_count"] > _FOLD_RETRY_MAX_ELEMENTS):
             break
         points = None
-        size *= 0.7
-        report = quality["smaller_size_retry"] = {
-            "attempts": attempt, "size_mm": size, "min_size_mm": size / 8, "status": "failed"}
+        report = quality["fold_retry"] = {"attempts": attempt, "status": "failed"}
         try:
+            corners = _folded_corners(gmsh)
+            if not len(corners):
+                raise ValueError("No folded element to refine near")
+            min_size = min(min_size, _refine_near(gmsh, corners, fields, mesh_size_mm))
+            report.update(refined_places=len(fields), min_size_mm=min_size)
             gmsh.model.mesh.clear()
-            gmsh.option.setNumber("Mesh.MeshSizeMax", size)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", report["min_size_mm"])
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 12 / 0.7 ** (attempt - 1))
+            gmsh.option.setNumber("Mesh.MeshSizeMin", min_size)
             gmsh.model.mesh.generate(3)
             gmsh.model.mesh.setOrder(2)
             candidate = _validate_element_jacobians(gmsh)
             if not candidate["element_count"]:
-                raise ValueError("No solid elements after smaller size retry")
+                raise ValueError("No solid elements after refining near folds")
             _check_volume_coverage(gmsh, volumes)
             quality.update(candidate)
             if quality["inverted_element_count"]:
@@ -1863,7 +1896,7 @@ def generate_mesh_for_package(
         "target_size_mm": size,
         "size_basis": size_basis,
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
-        "min_size_mm": (jacobian.get("smaller_size_retry") or jacobian.get("curvature_retry")
+        "min_size_mm": (jacobian.get("fold_retry") or jacobian.get("curvature_retry")
                         or {}).get("min_size_mm", size / 4.0),
         "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
         "quality": quality,

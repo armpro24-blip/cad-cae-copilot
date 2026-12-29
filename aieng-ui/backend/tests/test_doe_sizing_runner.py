@@ -273,8 +273,12 @@ def test_sizing_patch_scope_and_fallback(marginal_mesh):
     assert solver.call_count == 3
 
 
-def test_inversion_refusal_precedes_patch(marginal_mesh):
+def test_inversion_refusal_precedes_patch(marginal_mesh, monkeypatch):
+    import numpy as np
+
     from app import simulation_runner as sr
+
+    monkeypatch.setattr(sr, "_folded_corners", lambda _gmsh: np.eye(4, 3)[None])
 
     pkg, gmsh, repair, _, solver = marginal_mesh
     mesh = gmsh.model.mesh
@@ -283,7 +287,7 @@ def test_inversion_refusal_precedes_patch(marginal_mesh):
     assert result["status"] == "inverted_elements"
     jacobian = result["mesh_accuracy"]["jacobian"]
     assert jacobian["curvature_retry"]["status"] == "inverted"
-    assert (jacobian["smaller_size_retry"]["status"], jacobian["smaller_size_retry"]["attempts"]) == ("inverted", 3)
+    assert (jacobian["fold_retry"]["status"], jacobian["fold_retry"]["attempts"]) == ("inverted", 3)
     assert mesh.generate.call_count == 5
     mesh.setNode.assert_not_called()
     repair.assert_not_called()
