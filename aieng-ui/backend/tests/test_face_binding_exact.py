@@ -17,9 +17,11 @@ Three measured defects, each fixed at the layer that caused it:
 """
 from __future__ import annotations
 
+import math
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from app.simulation_runner import _FaceNodeResolver, _nodes_on_face
@@ -154,7 +156,7 @@ def test_solver_points_agree_with_gmsh_where_calculix_evaluates_a_tet10() -> Non
 
 
 @pytest.mark.parametrize("outcome", ["positive", "failed", "inverted"])
-def test_a_fold_at_a_solver_point_is_retried_at_smaller_sizes(monkeypatch, outcome) -> None:
+def test_a_fold_at_a_solver_point_refines_the_mesh_near_it_only(monkeypatch, outcome) -> None:
     """A rod holder kept 22 folded elements at 2 mm, 2 of them where CalculiX evaluates."""
     from app import simulation_runner as sr
 
@@ -163,23 +165,34 @@ def test_a_fold_at_a_solver_point_is_retried_at_smaller_sizes(monkeypatch, outco
 
     def fold(gmsh):
         calls.append(None)
-        # First mesh, curvature retry and Netgen; then two calls per smaller size.
+        # First mesh, curvature retry and Netgen; then two calls per refinement.
         if len(calls) <= 5 or outcome == "inverted":
             return {**measure(gmsh), "inverted_element_count": 1}
         if outcome == "failed":
-            raise RuntimeError("no smaller mesh")
+            raise RuntimeError("no finer mesh")
         return measure(gmsh)
 
     monkeypatch.setattr(sr, "_validate_element_jacobians", fold)
     monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
         "nonpositive_element_count": 1, "min_det_ratio": -0.1, "folded_locations_mm": [[0, 0, 0]]})
-    _text, _nodes, quality = _mesh(build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12), 4.0)
+    part = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
+    plain = _mesh(part, 4.0)[1] if outcome == "positive" else {}
+    calls.clear()
+    # One folded tetrahedron with 2 mm edges at a corner of the box.
+    corner = np.array([20.0, 15, 6]) - [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2]]
+    monkeypatch.setattr(sr, "_folded_corners", lambda _gmsh: corner[None])
+    _text, nodes, quality = _mesh(part, 4.0)
 
-    retry = quality["smaller_size_retry"]
+    retry = quality["fold_retry"]
     attempts = 3 if outcome == "inverted" else 2
     assert (retry["status"], retry["attempts"]) == (outcome, attempts)
-    assert retry["size_mm"] == pytest.approx(4.0 * 0.7 ** attempts)
+    assert retry["refined_places"] == attempts
     assert sr.jacobian_solvable(quality) is (outcome == "positive")
+    if outcome == "positive":
+        def count(points, end):
+            return sum(math.dist(p, (end * 20, end * 15, end * 6)) < 6 for p in points.values())
+        assert count(nodes, 1) > 3 * count(plain, 1)
+        assert count(nodes, -1) == pytest.approx(count(plain, -1), rel=0.5)
 
 
 @pytest.mark.parametrize("allow_folded", [True, False])
