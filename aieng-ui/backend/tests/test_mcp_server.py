@@ -2001,9 +2001,10 @@ def test_coerce_result_passes_through_strings() -> None:
 
 
 def test_coerce_result_json_serialises_dicts() -> None:
-    out = _coerce_result({"a": 1, "b": [1, 2]})
-    parsed = json.loads(out)
-    assert parsed == {"a": 1, "b": [1, 2]}
+    value = {"label": "孔: A, B", "xyz": [1.25, -2, 0]}
+    out = _coerce_result(value)
+    assert out == '{"label":"孔: A, B","xyz":[1.25,-2,0]}'
+    assert json.loads(out) == value
 
 
 def test_coerce_result_handles_non_serialisable_via_default() -> None:
