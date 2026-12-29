@@ -226,6 +226,25 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
         return Response(content, media_type="application/pdf", headers={
             "Content-Disposition": f'inline; filename="engineering-report-{project_id}.pdf"'})
 
+    @app.get("/api/projects/{project_id}/model.zip")
+    def get_project_step_zip(project_id: str) -> Any:
+        """Download the saved STEP with measured changes from its original."""
+        from fastapi import HTTPException, Response
+
+        from ..step_export import measured_step_zip
+
+        try:
+            content = measured_step_zip(active_settings, project_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot measure STEP changes. Save valid original and edited STEP solids, or download STEP alone.",
+            ) from exc
+        return Response(content, media_type="application/zip", headers={
+            "Content-Disposition": 'attachment; filename="model.zip"',
+            "Cache-Control": "no-store",
+        })
+
     @app.get("/api/projects/{project_id}/model.step")
     def get_project_step(project_id: str) -> Any:
         """Download the current model without creating a server-side export."""

@@ -6,6 +6,7 @@ import type { Notice } from "../../appTypes";
 
 type ExportMenuProps = {
   projectId: string;
+  members?: string[];
   hasProposal?: boolean;
   packetBusy: boolean;
   onEvidencePacket(): void;
@@ -14,13 +15,15 @@ type ExportMenuProps = {
 
 const FILES: { file: ProjectFile; label: string }[] = [
   { file: "model.step", label: "Model (STEP)" },
+  { file: "model.zip", label: "STEP + change list (ZIP)" },
   { file: "drawing.pdf", label: "Drawing (PDF)" },
   { file: "drawing.dxf", label: "Drawing (DXF)" },
   { file: "report.pdf", label: "Report (PDF)" },
 ];
 
 /** Files made from the project as it is now. */
-export function ExportMenu({ projectId, hasProposal, packetBusy, onEvidencePacket, setNotice }: ExportMenuProps) {
+export function ExportMenu({ projectId, members, hasProposal, packetBusy, onEvidencePacket, setNotice }: ExportMenuProps) {
+  const canExportZip = members?.includes("geometry/source.step") && members.includes("geometry/generated.step");
   const [open, setOpen] = useState(false);
   const [making, setMaking] = useState<ProjectFile | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -64,7 +67,7 @@ export function ExportMenu({ projectId, hasProposal, packetBusy, onEvidencePacke
               Exports use the saved model. To export the proposal, ask your agent to save it first.
             </div>
           )}
-          {FILES.map(({ file, label }) => (
+          {FILES.filter(({ file }) => file !== "model.zip" || canExportZip).map(({ file, label }) => (
             <button key={file} type="button" className="wb-switcher-item" disabled={making !== null} onClick={() => void download(file)}>
               <span>{making === file ? "Preparing…" : label}</span>
             </button>

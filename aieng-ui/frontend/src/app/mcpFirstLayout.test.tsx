@@ -338,6 +338,33 @@ test("Export downloads the current STEP model", async () => {
   expect(click.mock.contexts[0]).toMatchObject({ download: "p 1-model.step", href: "blob:model" });
 });
 
+test("Export offers a STEP change list only for both files in the selected project", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("zip"));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const app = createMockApp({ selectedId: "p 1" });
+  const project = { id: "p 1", name: "Part", status: "ready", created_at: "", updated_at: "" };
+  const source = "geometry/source.step";
+  const generated = "geometry/generated.step";
+  const label = "STEP + change list (ZIP)";
+  const view = render(<AppChrome app={app} />);
+  fireEvent.click(view.getByText("Export"));
+  expect(view.queryByText(label)).toBeNull();
+  for (const members of [[source], [generated]]) {
+    view.rerender(<AppChrome app={{ ...app, summary: { project, members } }} />);
+    expect(view.queryByText(label)).toBeNull();
+  }
+  const members = [source, generated];
+  view.rerender(<AppChrome app={{ ...app, summary: { project: { ...project, id: "old" }, members } }} />);
+  expect(view.queryByText(label)).toBeNull();
+  view.rerender(<AppChrome app={{ ...app, summary: { project, members } }} />);
+  expect(view.getByText("Model (STEP)")).toBeTruthy();
+  fireEvent.click(view.getByText(label));
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/projects/p%201/model.zip"));
+  expect(click.mock.contexts[0]).toMatchObject({ download: "p 1-model.zip", href: "blob:zip" });
+});
+
 test("a drawing that cannot be made says why", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
     JSON.stringify({ detail: "The project has no STEP geometry to draw." }), { status: 422 }));
