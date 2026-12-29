@@ -366,10 +366,17 @@ _kept_metrics: dict[tuple, dict] = {}
 _keeping = threading.Lock()
 
 
+def _deck_title(zf: zipfile.ZipFile, member: str) -> list[bytes]:
+    """The title and time stamp as a result file repeats them, cut at 66 characters."""
+    with zf.open(member) as deck:
+        deck.readline()
+        return [deck.readline()[:66].rstrip(), deck.readline()[:66].rstrip()]
+
+
 def _metrics_key(package: Path, run: dict, staged: Path) -> tuple | None:
     """Everything the extraction reads, or None when the archive cannot be read.
 
-    Checking a run also reads the other runs' records.
+    Checking a run reads another run only if it is a retry or shares its deck title.
     """
     if not isinstance(run["analysis_type"], (str, type(None))):
         return None
@@ -378,16 +385,26 @@ def _metrics_key(package: Path, run: dict, staged: Path) -> tuple | None:
         with zipfile.ZipFile(package) as zf:
             members = zf.infolist()
             # Reading the run's own records also detects a damaged archive.
-            records = tuple(
-                (m.filename, m.file_size, m.CRC, _sha256(zf, m.filename) if m.filename.startswith(own) else None)
-                for m in members if m.filename.startswith(RUNS_PREFIX) or m.filename == "manifest.json"
+            records = {m.filename: (m.file_size, m.CRC, _sha256(zf, m.filename))
+                       for m in members if m.filename.startswith(own)}
+            deck = own + "solver_input.inp"
+            title = _deck_title(zf, deck) if deck in records else None
+            retry = own + "deck_provenance.json"
+            retried = retry in records and b"retry_from_run_id" in zf.read(retry)
+            # Every run adds itself to the manifest. Only its units are read.
+            manifest = _read_json(zf, "manifest.json")
+            units = json.dumps(manifest.get("units") if isinstance(manifest, dict) else None, sort_keys=True)
+            others = tuple(
+                (m.filename, m.file_size, m.CRC) for m in members
+                if m.filename.startswith(RUNS_PREFIX) and not m.filename.startswith(own)
+                and (retried or m.filename.endswith("/solver_input.inp") and _deck_title(zf, m.filename) == title)
             )
     except (zipfile.BadZipFile, zlib.error, OSError):
         return None
     duplicates = len(members) != len({m.filename for m in members})
     with staged.open("rb") as stream:
         result = hashlib.file_digest(stream, "sha256").digest()
-    return records, duplicates, result, run["run_id"], run["frd_member"], run["analysis_type"]
+    return tuple(records.items()), units, others, duplicates, result, run["run_id"], run["frd_member"], run["analysis_type"]
 
 
 def _extract_run_metrics(package: Path, run: dict, staged: Path) -> dict:
