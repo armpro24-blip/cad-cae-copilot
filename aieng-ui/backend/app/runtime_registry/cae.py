@@ -1096,7 +1096,7 @@ def _mesh_preflight(path: Path, names: set[str], setup: dict) -> tuple[str | Non
                 stored = json.loads(zf.read("geometry/topology_map.json"))
                 if step == cae_recipe._GENERATED:
                     cae_recipe._generated_topology(zf.read(step), stored)
-                elif stored["entities"] != cae_recipe._step_topology(zf.read(step))["entities"]:
+                elif stored["entities"] != cae_recipe._project_topology(zf.read(step), stored)["entities"]:
                     return _blocked_reason_codes.GEOMETRY_REVIEW, None
             except Exception:  # OCC unavailable or geometry cannot be verified.
                 return _blocked_reason_codes.GEOMETRY_REVIEW, None

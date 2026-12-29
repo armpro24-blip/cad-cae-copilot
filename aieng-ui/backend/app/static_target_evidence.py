@@ -128,8 +128,8 @@ def _readings(package: Path, archive: zipfile.ZipFile, targets: list[dict], metr
         return {}
 
     recipe._validated_solid(step)
-    parsed = recipe._step_topology(step)
     stored_topology = json.loads(topology, object_pairs_hook=recipe._unique)
+    parsed = recipe._project_topology(step, stored_topology)
     if parsed != stored_topology:
         return {}
     bound, _ = recipe._bind(parsed, draft)

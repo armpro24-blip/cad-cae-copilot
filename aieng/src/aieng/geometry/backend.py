@@ -268,7 +268,7 @@ def _face_sample(face: Any) -> tuple[Any, Any, float]:
     return point, normal.Normalized(), u1 - u0
 
 
-def _extract_topology_ocp(normalized_step_bytes: bytes) -> dict[str, Any]:
+def _extract_topology_ocp(normalized_step_bytes: bytes, *, legacy_bounds: bool = False) -> dict[str, Any]:
     """Perform real STEP topology extraction using OCP (Phase 7B.2 spike).
 
     All OCP imports are lazy — no OCP module is imported at module load time.
@@ -315,7 +315,7 @@ def _extract_topology_ocp(normalized_step_bytes: bytes) -> dict[str, Any]:
         except OSError:
             pass
 
-    entities = _build_entities_ocp(shape)
+    entities = _build_entities_ocp(shape, legacy_bounds=legacy_bounds)
 
     if not any(e["type"] in ("solid", "face") for e in entities):
         raise ValueError(
@@ -344,7 +344,7 @@ def _extract_topology_ocp(normalized_step_bytes: bytes) -> dict[str, Any]:
     }
 
 
-def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
+def _build_entities_ocp(shape: Any, *, legacy_bounds: bool = False) -> list[dict[str, Any]]:
     """Traverse an OCP shape and build a list of topology entity dicts.
 
     All OCP imports are lazy. Properties that cannot be computed are omitted
@@ -370,6 +370,12 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
     entities: list[dict[str, Any]] = []
 
     def _add_bbox(obj: Any, box: Any) -> None:
+        if legacy_bounds:
+            try:
+                BRepBndLib.Add_s(obj, box)
+            except AttributeError:
+                BRepBndLib.Add(obj, box)
+            return
         try:
             # Persist geometric extents, without triangulation or tolerance padding.
             BRepBndLib.AddOptimal_s(obj, box, False, False)
