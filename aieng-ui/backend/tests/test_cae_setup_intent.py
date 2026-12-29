@@ -520,6 +520,28 @@ def test_bore_and_outer_cylinder(phrase, picked) -> None:
     assert (hit["status"] == "ok") is bool(picked)
 
 
+def _angle_bracket() -> dict:
+    """A bent sheet: the wide web faces right at x = 2, the free edge at x = 80."""
+    web = _face("web", normal=[1, 0, 0], area=1600.0, bounding_box=[2, 0, 0, 2, 40, 40])
+    edge = _face("edge", normal=[1, 0, 0], area=80.0, bounding_box=[80, 0, 0, 80, 40, 2])
+    back = _face("back", normal=[-1, 0, 0], area=1700.0, bounding_box=[0, 0, 0, 0, 40, 42])
+    return {"entities": [web, edge, back, _hole("s1", 20, 10, 3.5), _hole("s2", 30, 10, 3.5)]}
+
+
+@pytest.mark.parametrize("phrase,picked", [
+    ("right end", "edge"), ("the +X end", "edge"), ("右端", "edge"), ("largest right", "web"), ("right", None),
+])
+def test_the_end_on_a_side_is_the_outermost_face(phrase, picked) -> None:
+    hit = resolve_face_intent(_angle_bracket(), phrase)
+    assert hit["face_ids"] == ([picked] if picked else [])
+
+
+@pytest.mark.parametrize("phrase", ["left slot", "slots", "左侧槽"])
+def test_a_slot_never_becomes_the_face_on_its_side(phrase) -> None:
+    hit = resolve_face_intent(_angle_bracket(), phrase)
+    assert hit["face_ids"] == [] and '"3.5 mm radius holes"' in hit["reason"]
+
+
 def test_a_single_hole_among_sizes_is_refused_with_words_that_work() -> None:
     part = _plate(_hole("a", -40, 0, 3.5), _hole("b", 40, 0, 3.5), _hole("pin", 0, 0, 8))
     hit = resolve_face_intent(part, "pin hole")
