@@ -144,8 +144,8 @@ def test_forces_on_different_faces_stay_separate(beam, tmp_path: Path) -> None:
     assert sorted(w["value_n"] for w in written) == pytest.approx([50.0, 100.0])
 
 
-@pytest.mark.parametrize("case", ["same", "moved", "partial", "invalid"])
-def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, case: str) -> None:
+@pytest.mark.parametrize("case", ["same", "moved", "fewer", "invalid"])
+def test_a_resolved_setup_replaces_a_stale_mapping(beam, tmp_path: Path, case: str) -> None:
     from app.project_io import validate_cae_topology_references
     from app.simulation_runner import normalize_cae_bindings
 
@@ -168,28 +168,23 @@ def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, cas
         "patches": [{"action_type": "create_file", "path": path, "content": {**mapping(), **stale}}],
     })
     assert patch["status"] == "ok", patch
-    if case == "partial":
-        before = package.read_bytes()
+    if case == "fewer":
         loads.pop()
     elif case == "invalid":
         loads[1]["at"] = "@face:missing"
     elif case == "moved":
         loads[1]["at"] = "bottom"
     result = _setup(runtime, project_id, loads)
-    if case == "partial":
-        assert result["status"] == "error" and result["code"] == "setup_write_failed", result
-        assert "load_002" in result["detail"]["message"]
-        assert package.read_bytes() == before
-    else:
-        assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
+    assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
     doc = mapping()
-    if case in {"partial", "invalid"}:
+    if case == "invalid":
         assert stale.items() <= doc.items()
         return
     assert not stale.keys() & doc.keys()
     assert validate_cae_topology_references(package)["hash_status"] == "ok"
     resolved = result["resolved"]
-    expected = [entry["face_pointers"][0][6:] for entry in [resolved["fix"], *resolved["load"]]]
+    bound = resolved["load"] if isinstance(resolved["load"], list) else [resolved["load"]]
+    expected = [entry["face_pointers"][0][6:] for entry in [resolved["fix"], *bound]]
     assert [row["face_ids"] for row in doc["mappings"]] == [[fid] for fid in expected]
 
 
