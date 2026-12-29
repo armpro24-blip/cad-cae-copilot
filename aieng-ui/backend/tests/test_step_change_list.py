@@ -188,6 +188,35 @@ def test_split_to_full_site_difference(tmp_path):
     assert "identity, edit history and through status unknown" in report
 
 
+@pytest.mark.parametrize("left,right,x,depth,unique", [
+    pytest.param(1, 4, 15, 12, True, id="independent"),
+    pytest.param(1.5, 3, 15, 12, False, id="swap"),
+    pytest.param(2, 4, 15, 12, False, id="two-possible-destinations"),
+    pytest.param(1, 1.5, 14, 12, False, id="two-offsets"),
+    pytest.param(1, 4, 14, 12, False, id="off-center-resize"),
+    pytest.param(1, 4, 15, 8, False, id="changed-span"),
+])
+def test_site_difference_among_resizes(tmp_path, left, right, x, depth, unique):
+    from app.step_change_list import render_changes
+
+    def part(y, left, right, x, depth):
+        stock = Box(50, 20, 10)
+        stock -= Pos(0, y, 0) * Cylinder(2, 12)
+        stock -= Pos(-15, 0, 0) * Cylinder(left, depth)
+        return stock - Pos(x, 0, 0) * Cylinder(right, 12)
+
+    original, edited = tmp_path / "source.step", tmp_path / "edited.step"
+    export_step(part(1, 3, 1.5, 15, 12), original)
+    export_step(part(3, left, right, x, depth), edited)
+    report = render_changes(original, edited)
+    if unique:
+        assert report.count("inward diameter") == 2
+        assert report.count("inward wall sites") == 1
+        assert "offset X=+0.0000, Y=+2.0000, distance 2.0000 mm" in report
+    else:
+        assert "inward wall sites" not in report
+
+
 def test_body_translation_is_not_a_site_difference(tmp_path):
     part = Box(20, 20, 10) - Cylinder(2, 12)
     report = compare(tmp_path, part, Pos(1, 0, 0) * part)
