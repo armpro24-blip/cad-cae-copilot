@@ -108,6 +108,32 @@ def test_solver_input_distinguishes_area_error_from_other_unbound_sets(tmp_path)
     assert "re-pick" not in message
 
 
+def test_a_covered_face_is_named_as_the_reason(tmp_path) -> None:
+    """It said "After the geometry change, ..." although nothing had changed."""
+    from app import runtime
+    from app.main import create_app
+    from _api_support import _make_patch_settings
+
+    create_app(_make_patch_settings(tmp_path))
+    package = tmp_path / "covered.aieng"
+    # A second tetrahedron joined to the base covers all of it.
+    mesh = MESH.replace("4, 0, 0, 2\n", "4, 0, 0, 2\n5, 0, 0, -2\n") + "*ELEMENT, TYPE=C3D4, ELSET=Volume2\n4, 1, 3, 2, 5\n"
+    loads = {"loads": [{"id": "load_001", "type": "force", "target": "@face:base", "target_selector": "bottom",
+                        "value": 800, "direction": [0, 0, -1]}]}
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"schema_version": "0.1"}))
+        archive.writestr("simulation/mesh/mesh.inp", mesh)
+        archive.writestr("geometry/topology_map.json", json.dumps(
+            {"entities": [dict(BASE, area=1.0, surface_type="plane"), dict(SIDE, surface_type="plane")]}))
+        archive.writestr("simulation/cae_imports/parsed_loads.json", json.dumps(loads))
+
+    result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(package)})
+    assert result["code"] == "unbound_setup_faces", result
+    assert "@face:base (inside the material" in result["message"] and "free face" in result["message"]
+    assert "geometry change" not in result["message"]
+    assert result["source_deck_synthesis"]["unresolved_selectors"] == []
+
+
 def test_refinement_matches_rounded_identity_only_when_unique():
     gmsh = pytest.importorskip("gmsh")
     gmsh.initialize()

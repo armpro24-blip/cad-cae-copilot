@@ -3641,8 +3641,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     )
                 if methods.get(name) == "ambiguous_surface":
                     detail += " (ambiguous surface match)"
+                elif methods.get(name) == "internal_surface":
+                    detail += " (inside the material: another part is joined to this whole face)"
                 details.append(detail)
             guidance = "Check the face pointers against the topology and inspect mesh coverage."
+            if all(methods.get(name) == "internal_surface" for name in empty_faces):
+                guidance = (
+                    "Nothing outside can push on or hold a covered face. Call cae.setup_static with a free face of "
+                    "the joined part, or analyse the model without that part."
+                )
             if unresolved := source_deck_synthesis.get("unresolved_selectors"):
                 guidance = " ".join(
                     f"After the geometry change, \"{entry['selector']}\" does not pick the setup's face: "
