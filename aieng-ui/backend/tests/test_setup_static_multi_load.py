@@ -144,8 +144,8 @@ def test_forces_on_different_faces_stay_separate(beam, tmp_path: Path) -> None:
     assert sorted(w["value_n"] for w in written) == pytest.approx([50.0, 100.0])
 
 
-@pytest.mark.parametrize("case", ["same", "moved", "partial", "invalid"])
-def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, case: str) -> None:
+@pytest.mark.parametrize("case", ["same", "moved", "fewer", "invalid"])
+def test_a_resolved_setup_replaces_a_stale_mapping(beam, tmp_path: Path, case: str) -> None:
     from app.project_io import validate_cae_topology_references
     from app.simulation_runner import normalize_cae_bindings
 
@@ -168,28 +168,23 @@ def test_stale_mapping_requires_a_complete_fresh_setup(beam, tmp_path: Path, cas
         "patches": [{"action_type": "create_file", "path": path, "content": {**mapping(), **stale}}],
     })
     assert patch["status"] == "ok", patch
-    if case == "partial":
-        before = package.read_bytes()
+    if case == "fewer":
         loads.pop()
     elif case == "invalid":
         loads[1]["at"] = "@face:missing"
     elif case == "moved":
         loads[1]["at"] = "bottom"
     result = _setup(runtime, project_id, loads)
-    if case == "partial":
-        assert result["status"] == "error" and result["code"] == "setup_write_failed", result
-        assert "load_002" in result["detail"]["message"]
-        assert package.read_bytes() == before
-    else:
-        assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
+    assert result["status"] == ("needs_user_input" if case == "invalid" else "ok"), result
     doc = mapping()
-    if case in {"partial", "invalid"}:
+    if case == "invalid":
         assert stale.items() <= doc.items()
         return
     assert not stale.keys() & doc.keys()
     assert validate_cae_topology_references(package)["hash_status"] == "ok"
     resolved = result["resolved"]
-    expected = [entry["face_pointers"][0][6:] for entry in [resolved["fix"], *resolved["load"]]]
+    bound = resolved["load"] if isinstance(resolved["load"], list) else [resolved["load"]]
+    expected = [entry["face_pointers"][0][6:] for entry in [resolved["fix"], *bound]]
     assert [row["face_ids"] for row in doc["mappings"]] == [[fid] for fid in expected]
 
 
@@ -280,6 +275,37 @@ def test_an_impossible_material_value_is_refused(beam, wrong, named) -> None:
     assert setup(steel)["status"] == setup(rubber)["status"] == "ok"
     out = setup({**steel, **wrong})
     assert out["code"] == "material_impossible" and named in out["message"]
+
+
+def test_a_setup_without_a_load_does_not_keep_the_earlier_one(beam) -> None:
+    """The response said "load: NONE" while the earlier 1000 N was solved."""
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+    assert _setup(runtime, project_id, {"at": "right", "force_n": 1000, "direction": "-Z"})["status"] == "ok"
+    out = _setup(runtime, project_id, None)
+    assert out["status"] == "ok" and any("earlier setup were removed" in w for w in out["warnings"])
+    runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 10})
+    deck = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
+    assert deck["status"] == "error" and "missing required setup: loads" in json.dumps(deck)
+
+
+def test_a_thermal_analysis_without_a_temperature_is_refused_before_the_solve(beam) -> None:
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "thermal"})
+    assert out["status"] == "ok", out
+    runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 10})
+    deck = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
+    assert deck["status"] == "error" and "needs a temperature on at least one face" in json.dumps(deck)
+
+
+def test_an_unavailable_analysis_is_refused_at_setup(beam) -> None:
+    runtime, project_id, _ = beam
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "fatigue",
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"}})
+    assert out["code"] == "unsupported_analysis_type" and "static" in out["message"]
 
 
 def test_forces_that_cancel_are_refused(beam) -> None:
@@ -537,3 +563,24 @@ def test_the_pipeline_says_when_the_peak_is_above_yield(beam) -> None:
     assert within["yield_mpa"] == over["yield_mpa"] == 276
     assert within["ratio"] > 1 and "note" not in within
     assert over["ratio"] == pytest.approx(within["ratio"] / 1000, rel=0.01) and "above yield" in over["note"]
+
+
+@pytest.mark.skipif(not _ccx_available(), reason="CalculiX is not installed")
+def test_a_new_setup_with_fewer_supports_and_loads_solves_like_a_fresh_one(beam) -> None:
+    """After a solve, removing a support or a load was refused as "Failed to write"."""
+    pytest.importorskip("gmsh")
+    runtime, used, step = beam
+    fresh = runtime.invoke_tool("aieng.create_project", {"name": "fresh"})["id"]
+    runtime.invoke_tool("aieng.convert", {"project_id": fresh, "sourcePath": str(step)})
+
+    def solve(project_id, fix, load):
+        setup = runtime.invoke_tool("cae.setup_static", {
+            "project_id": project_id, "material": "Al6061-T6", "fix": fix, "load": load})
+        assert setup["status"] == "ok", setup
+        out = runtime.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "mesh_size_mm": 10})
+        assert out["status"] == "ok", out
+        return out["metrics"]
+
+    end = {"at": "right", "force_n": 100, "direction": "-Z"}
+    solve(used, ["bottom", "left"], [{"at": "top", "force_n": 50, "direction": "-Z"}, end])
+    assert solve(used, "left", end) == solve(fresh, "left", end)
