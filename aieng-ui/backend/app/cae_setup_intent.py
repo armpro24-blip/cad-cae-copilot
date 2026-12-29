@@ -965,20 +965,61 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
 
 
 def parse_supports(fix: Any) -> list[dict[str, Any]]:
-    """`fix` as ``[{at, type}]``; plain words (or a list of them) are one fixed support."""
+    """`fix` as ``[{at, type}]``; plain words (or a list of them) are one fixed support.
+
+    ``{at, temperature_c}`` holds the temperature of a face, not its position.
+    """
     items = fix if isinstance(fix, list) else [fix]
     if not any(isinstance(item, dict) for item in items):
         return [{"at": fix, "type": "fixed"}]
     supports = []
     for item in items:
         item = item if isinstance(item, dict) else {"at": item}
-        if item.get("at") in (None, "", []) or item.keys() - {"at", "type"}:
+        if item.get("at") in (None, "", []) or item.keys() - {"at", "type"} not in (set(), {"temperature_c"}):
             raise SetupSpecError(
                 "bad_support", "Each support is {at, type}: where it is, in words or @face: pointers, "
-                "and fixed, sliding, symmetry or hinge.")
+                "and fixed, sliding, symmetry or hinge. A face held at a temperature is {at, temperature_c}.")
+        if "temperature_c" in item:
+            value = item["temperature_c"]
+            if item.get("type") not in (None, "temperature"):
+                raise SetupSpecError(
+                    "bad_support", "One entry holds a face's position or its temperature: give {at, type} and "
+                    "{at, temperature_c} separately.")
+            if type(value) not in (int, float) or not -273.15 <= value < math.inf:
+                raise SetupSpecError("bad_temperature", "temperature_c must be a number of degrees Celsius.")
+            supports.append({"at": item["at"], "type": "temperature", "temperature_c": float(value)})
+            continue
         supports.append({"at": item["at"],
                          "type": _word(item.get("type") or "fixed", _SUPPORT_WORDS, "Support type")})
     return supports
+
+
+def check_thermal(analysis: str, supports: list[dict[str, Any]], has_load: bool, reference: Any) -> None:
+    """Refuse temperatures an analysis would ignore, and a thermal analysis that lacks one."""
+    temperatures = [s for s in supports if s["type"] == "temperature"]
+    if analysis not in ("thermal", "thermal_structural"):
+        if temperatures:
+            raise SetupSpecError(
+                "temperature_not_used", f"A {analysis} analysis ignores temperatures. Set analysis_type to thermal "
+                "(temperature field) or thermal_structural (thermal stress).")
+        return
+    if not temperatures:
+        raise SetupSpecError(
+            "missing_temperature", "A thermal analysis needs the temperature of at least one face: add "
+            "{at, temperature_c} to fix, e.g. {\"at\": \"left\", \"temperature_c\": 100}.")
+    if analysis == "thermal":
+        if len(temperatures) < len(supports) or has_load:
+            raise SetupSpecError(
+                "not_thermal", "A thermal analysis finds temperatures only: give fix as {at, temperature_c} entries and "
+                "no load. For stress from heat use analysis_type thermal_structural.")
+        return
+    if len(temperatures) == len(supports):
+        raise SetupSpecError(
+            "missing_support", "Thermal stress also needs where the part is held: add words or {at, type} to fix.")
+    if type(reference) not in (int, float) or not -273.15 <= reference < math.inf:
+        raise SetupSpecError(
+            "missing_reference_temperature", "Thermal stress depends on the temperature at which the part is free of "
+            "stress: give reference_temperature_c, e.g. 20 for a part assembled at room temperature.")
 
 
 #: Which surfaces can carry each support or load; anything else is not that thing.
