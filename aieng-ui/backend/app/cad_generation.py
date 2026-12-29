@@ -1249,7 +1249,11 @@ def imported_step(sha256):
 
     path = Path(__file__).with_name("imported.step")
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
-        raise RuntimeError("the STEP file this model was imported from is missing or changed")
+        raise RuntimeError(
+            "The STEP file this model was imported from is missing or changed. "
+            "imported_step checks the digest against one current packaged STEP source; "
+            "it does not search import history."
+        )
     shape = import_step(str(path))
     solids = shape.solids()
     if len(solids) == 1:
@@ -5747,15 +5751,28 @@ Path(sys.argv[2]).write_text(json.dumps(_validation_summary(result)), encoding="
 """
 
 
-def _uses_imported_step(code: str) -> bool:
-    if "imported_step" not in code:
-        return False
+def _preview_step_usage(code: str) -> tuple[bool, bool]:
+    """Detect packaged source reads and direct build123d STEP calls, respectively."""
+    if "imported_step" not in code and "import_step" not in code:
+        return False, False
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return False  # Let the runner report the fragment error.
-    return any(isinstance(n, ast.Name) and n.id == "imported_step" and isinstance(n.ctx, ast.Load)
-               for n in ast.walk(tree))
+        return False, False  # Let the runner report the fragment error.
+    modules = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
+               for alias in node.names if alias.name == "build123d"}
+    packaged = external = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "imported_step" and isinstance(node.ctx, ast.Load):
+            packaged = True
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id == "import_step":
+                external = True
+            elif (isinstance(fn, ast.Attribute) and fn.attr == "import_step"
+                  and isinstance(fn.value, ast.Name) and fn.value.id in modules):
+                external = True
+    return packaged, external
 
 
 def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
@@ -5799,7 +5816,8 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     )
     inputs = {}
     project_id = inp.get("project_id")
-    if project_id and _uses_imported_step(code):
+    uses_packaged_step, uses_external_step = _preview_step_usage(code)
+    if project_id and uses_packaged_step:
         from .project_io import require_project_package
 
         try:
@@ -5896,6 +5914,16 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     ]
 
     valid = non_empty and len(solids) >= 1 and brep_valid is not False
+    if valid and uses_external_step:
+        checks.append({
+            "name": "step_portability",
+            "status": "warn",
+            "detail": (
+                "import_step depends on a local path; the external file is not packaged. "
+                "For a portable rebuild, import one combined STEP with separate solids "
+                "and load it with imported_step(digest)."
+            ),
+        })
     return {
         "status": "ok",
         "valid": valid,
