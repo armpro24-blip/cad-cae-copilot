@@ -141,9 +141,10 @@ def _fake_invoke_tool(
     return _invoke
 
 
-@pytest.mark.parametrize("case", ["flat", "thin", "healthy", "legacy", "mismatch", "modal", "mixed"])
+@pytest.mark.parametrize("case", ["flat", "thin", "healthy", "quadratic", "legacy", "mismatch", "modal", "mixed"])
 def test_selected_deck_guard(tmp_path: Path, case: str) -> None:
     from app import runtime
+    from app.runtime_registry.cae import _LINEAR_LIMIT
 
     settings = _make_settings(tmp_path)
     create_app(settings)
@@ -152,12 +153,21 @@ def test_selected_deck_guard(tmp_path: Path, case: str) -> None:
     mesh = "*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,1,1,{}\n*ELEMENT,TYPE=C3D4\n42,1,2,3,4\n"
     blocked = case in {"flat", "thin"}
     deck = mesh.format({"healthy": 1, "thin": 0.00001}.get(case, 0))
+    if case == "quadratic":
+        deck = (
+            "*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n"
+            "5,.5,0,0\n6,.5,.5,0\n7,0,.5,0\n8,0,0,.5\n9,.5,0,.5\n10,0,.5,.5\n"
+            "*ELEMENT,TYPE=C3D10\n42,1,2,3,4,5,6,7,8,9,10\n"
+        )
     if case == "mixed":
         deck += "*ELEMENT,TYPE=B31\n43,1,2\n"
     procedure = "*FREQUENCY" if case == "modal" else "*STATIC"
     deck += f"*STEP, NAME=LoadStep\n{procedure}\n1.0,1.0\n*END STEP\n"
     with zipfile.ZipFile(pkg, "a") as zf:
         zf.writestr("simulation/mesh/mesh.inp", mesh.format(int(blocked)))
+        zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({
+            "element_order": 2 if case == "healthy" else 1,
+        }))
         zf.writestr("simulation/solver_settings.json", '{"analysis_type":"static"}')
         zf.writestr("simulation/load_cases/load_case_001.json", "{}")
         zf.writestr(member, deck)
@@ -185,6 +195,8 @@ def test_selected_deck_guard(tmp_path: Path, case: str) -> None:
         selection = {"project_id": project_id, "run_id": "run_002"} if case == "flat" else inputs
         plan = invoke("cae.prepare_solver_run", selection)
         assert plan["preflight"]["has_input_deck"]
+        assert (_LINEAR_LIMIT in plan["warnings"]) == (case == "healthy")
+        assert plan["requires_approval"] and not plan["solver_execution_performed"]
         assert plan["ready_to_run"] is not blocked, plan["preflight"]["missing_items"]
         calls = plan["recommended_next_calls"]
         if not blocked:

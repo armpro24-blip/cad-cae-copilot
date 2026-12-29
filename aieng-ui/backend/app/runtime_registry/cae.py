@@ -961,7 +961,7 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
     }
 
 
-def _deck_checks(zf, member: str, data: bytes | None = None):
+def _deck_checks(zf, member: str, data: bytes | None = None, *, advisories: list[str] | None = None):
     """Share generated input checks between preflight and launch."""
     import hashlib
 
@@ -996,11 +996,16 @@ def _deck_checks(zf, member: str, data: bytes | None = None):
         if [c for c in cards if c in procedures] != ["*STEP", "*STATIC", "*END STEP"]:
             return (*status, None)
         nodes, elements, _ = parse_mesh(deck, strict_nsets=True)
-        warning = mesh_summary(deck, nodes, elements).get("warning")
+        summary = mesh_summary(deck, nodes, elements)
     except (ValueError, OverflowError):
         return (*status, None)  # Legacy or unreadable evidence cannot establish degeneracy.
+    warning = summary.get("warning")
     if warning and warning.get("code") == "degenerate_tetrahedra":
         return (*status, warning)
+    if advisories is not None and summary["status"] == "computed" and all(
+        kind == "C3D4" for _, kind, _ in elements
+    ):
+        advisories.append(_LINEAR_LIMIT)
     return (*status, None)
 
 
@@ -3050,6 +3055,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # (re-mesh, then a deck under a new run id) went unnamed. That is step 3
         # of AGENTS.md's own workflow E.
         mesh_warning = None
+        deck_advisories: list[str] = []
         deck_revision: int | None = None
         deck_current_revision: int | None = None
         stale_reason = None
@@ -3057,7 +3063,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             try:
                 with _zipfile.ZipFile(package_path, "r") as _zf:
                     deck_revision, deck_current_revision, stale_reason, mesh_warning = _deck_checks(
-                        _zf, deck_member
+                        _zf, deck_member, advisories=deck_advisories
                     )
             except Exception:  # noqa: BLE001 - unreadable provenance is "cannot tell"
                 mesh_warning = None
@@ -3176,6 +3182,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         warnings: list[str] = [
             "No solver execution was performed.",
             "This is a preflight plan only. Solver execution requires external CalculiX setup.",
+            *deck_advisories,
         ]
         warnings.extend(topology_validation.get("warnings") or [])
         warnings.extend(nset_validation.get("warnings") or [])
