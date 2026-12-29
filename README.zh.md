@@ -18,7 +18,7 @@
 
 ## 快速开始
 
-**免安装体验：** [回放支架扩孔（英文）](https://armpro24-blip.github.io/cad-cae-copilot/#operations)。在第二句和第三句之间切换，看四个孔从 9 mm 扩到 11 mm。下面试试只改自己 STEP 里的一个孔。
+**免安装体验：** [回放支架扩孔（英文）](https://armpro24-blip.github.io/cad-cae-copilot/#operations)。在第二句和第三句之间切换，看四个孔从 9 mm 扩到 11 mm。接下来，在示例滑板或自己的 STEP 上只改一个孔。
 
 **1. 让 AI 助手自己安装。** 把这段话粘贴给它：
 
@@ -31,9 +31,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 上面的命令跟随 `main` 更新。如需固定版本，请按 [alpha.7 安装说明](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 操作，该版本已包含浏览器工作台。
 
-**2. 重启助手，任选一种方式开始。**
-
-**用自己的 STEP：** 把一份可以与助手共享的零件副本放进空文件夹，在这里启动助手，粘贴：
+**2. 打开一个零件。** 在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，或准备一份可以与助手共享的 STEP 副本。把文件单独放进空文件夹，在那里重启助手，粘贴：
 
 ```text
 将这个文件夹里唯一的 STEP 文件导入新工程，打开工作台。
@@ -41,17 +39,25 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 不要修改几何或原文件。
 ```
 
-**预览一个通孔的改动（`main` 版）。** 按你的零件替换位置和尺寸：
+**3. 预览扩孔（`main` 版）。** 示例滑板是一个 120 × 72 × 8 mm 的实体。用自己的零件时，换成实际孔位和目标直径。
 
 ```text
-只把右侧（+X）的通孔扩到直径 8.6 mm，其他结构保持不变。先预览，不保存。
+预览把右上角（X=96、Y=22 mm）的安装通孔扩到直径 8.6 mm。
+保持沉孔和其他结构不变。不要保存。
 报告前后孔径，检查直径 8.6 mm 的直销能否沿孔轴贯穿整个零件，允许相切。
 如果位置不明确，先让我点选。
 ```
 
+示例中，小孔从 8 mm 扩到 8.6 mm，沉孔仍为 14 mm。按名义尺寸，直销恰好能通过，没有预留间隙。
+
 需要指明位置时，在工作台点选孔内壁，在 **目标** 里写明要求，点击 **复制任务给 AI**，粘贴给助手。
 
 可以直接看助手报告的尺寸和通行检查结果。工作台的 **Unsaved proposal** 显示预览，三维视图仍是已保存的零件。
+
+确认要保存时，再告诉助手：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
+
+<details>
+<summary>进阶练习：延长滑板上的两条槽</summary>
 
 **用示例试改：** 在空文件夹中启动助手，粘贴下面的指令。如果助手无法联网，先把 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) 下载到这个文件夹。
 
@@ -64,6 +70,8 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 ```
 
 最薄处从两条槽的左端移到上方槽的右端与右上沉孔之间，厚度从 **6.97 mm** 降至 **4.76 mm**。[再试试考虑制造公差的情况](scripts/bench/agent_ab/everyday_commands/slots/README.md)。
+
+</details>
 
 <details>
 <summary>想试仿真？比较一根梁在两种载荷下的位移</summary>
@@ -85,8 +93,6 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 对照自由端向下的最大挠度：100 N 时约 2.30 mm，超限；80 N 时约 1.84 mm，合格。
 
 </details>
-
-**3. 说“打开工作台”。** 助手会话期间，浏览器显示工程中已保存的模型。如果你试了加长槽的示例，预览不会改变工作台中的原件。想看到加长后的槽，可以说：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
 
 试过自己的零件了？[说说你完成了什么，或卡在哪一步](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上文件或保密信息。
 
