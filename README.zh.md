@@ -31,7 +31,17 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 上面的命令跟随 `main` 更新。如需固定版本，请按 [alpha.7 安装说明](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 操作，该版本已包含浏览器工作台。
 
-**2. 在空文件夹中重启助手。** 粘贴这段话试改一个 STEP 零件。如果助手无法联网，先把 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) 下载到这个文件夹。
+**2. 重启助手，任选一种方式开始。**
+
+**用自己的 STEP：** 把一份可以与助手共享的零件副本放进空文件夹，在这里启动助手，粘贴：
+
+```text
+将这个文件夹里唯一的 STEP 文件导入新工程。
+告诉我有几个实体，以及 X、Y、Z 三个方向的外形尺寸（毫米）。
+不要修改几何或原文件。
+```
+
+**用示例试改：** 在空文件夹中启动助手，粘贴下面的指令。如果助手无法联网，先把 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) 下载到这个文件夹。
 
 ```text
 如果没有 slide.step，请先从这里下载：
@@ -64,7 +74,7 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 </details>
 
-**3. 说“打开工作台”。** 助手会话期间，浏览器显示工程中已保存的模型。上一步只做了预览，所以你看到的仍是原件。想看到加长后的槽，可以说：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
+**3. 说“打开工作台”。** 助手会话期间，浏览器显示工程中已保存的模型。如果你试了加长槽的示例，预览不会改变工作台中的原件。想看到加长后的槽，可以说：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
 
 试过自己的零件了？[告诉我们哪里没达到预期](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上保密模型或图纸。
 
