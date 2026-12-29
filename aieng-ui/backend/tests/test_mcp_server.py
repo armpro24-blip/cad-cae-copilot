@@ -294,6 +294,41 @@ def test_compare_steps_in_one_import(receive_project):
     assert active.read_bytes() == before
 
 
+def test_inspect_protection(empty_receiver):
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    call, project = empty_receiver
+    package = project / "test.aieng"
+    metadata = project / "metadata.json"
+    metadata.write_text(json.dumps(dict(json.loads(metadata.read_text()), aieng_file=package.name)))
+
+    def inspect():
+        return call("aieng_inspect_package", project_id=project.name)["cae"]
+
+    carrier = Path(__file__).resolve().parents[3] / "docs/assets/gripper/carrier.aieng"
+    package.write_bytes(carrier.read_bytes())
+    regions = inspect()["protected_regions"]
+    assert {row["feature_id"] for row in regions} == {"hub", "cup_1", "cup_2", "cup_3", "cup_4"}
+    cup = next(row for row in regions if row["feature_id"] == "cup_4")
+    assert cup["allowed_operations"] == []
+    assert cup["forbidden_operations"] == ["move", "resize", "remove"]
+    assert cup["reason"] == "Keep the full 12 mm depth from radius 5 to 11 mm."
+
+    constraint = dict(id="c1", type="preserve_interface", target="rim", reason="fit")
+    rule = dict(feature_id="rim", allowed_operations=["paint"], forbidden_operations=["move"], reason="seal")
+    with ZipFile(package, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+        archive.writestr("graph/constraints.json", json.dumps({"constraints": [constraint]}))
+    assert inspect()["protected_regions"] == [constraint]
+    with ZipFile(package, "a") as archive:
+        rows = [None, dict(rule, forbidden_operations="move"), rule]
+        archive.writestr("ai/protected_regions.json", json.dumps({"protected_regions": rows}))
+    cae = inspect()
+    assert cae["constraints_count"] == 1
+    assert cae["protected_regions"] == [constraint, dict(rule, source="ai/protected_regions.json")]
+
+
 def test_archived_stress_peak(empty_receiver, mcp_server):
     from zipfile import ZipFile
 

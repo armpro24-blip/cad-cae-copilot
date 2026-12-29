@@ -227,10 +227,39 @@ def summarize_evidence_items(evidence_index: Any) -> list[dict[str, Any]]:
     return summarized
 
 
+def _read_declared_regions(archive: PackageArchiveLike) -> list[dict[str, Any]]:
+    source = "ai/protected_regions.json"
+    data = read_package_json(archive, source)
+    rows = data.get("protected_regions") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+
+    # Report declarations, not permissions. Never default missing operation lists to empty.
+    regions = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        feature_id, reason = row.get("feature_id"), row.get("reason")
+        allowed, forbidden = row.get("allowed_operations"), row.get("forbidden_operations")
+        if not all(isinstance(value, str) and value.strip() for value in (feature_id, reason)):
+            continue
+        if not all(isinstance(ops, list) and all(isinstance(op, str) for op in ops) for ops in (allowed, forbidden)):
+            continue
+        regions.append({
+            "source": source,
+            "feature_id": feature_id,
+            "reason": reason,
+            "allowed_operations": allowed,
+            "forbidden_operations": forbidden,
+        })
+    return regions
+
+
 def summarize_cae_payload(
     *,
     package_members: Any = None,
     computed_metrics: Any = None,
+    declared_regions: list[dict[str, Any]] | None = None,
     constraints: Any,
     parsed_materials: Any,
     parsed_boundary_conditions: Any,
@@ -296,6 +325,7 @@ def summarize_cae_payload(
         for item in constraint_items
         if str(item.get("type") or "").startswith("protect") or item.get("type") == "preserve_interface"
     ]
+    protected_regions.extend(declared_regions or [])
 
     present = any(
         [
@@ -373,6 +403,7 @@ def package_summary_fallback(
         completeness_report = read_package_json(archive, "validation/completeness_report.json")
         evidence_report = read_package_json(archive, "validation/evidence_report.json")
         constraints = read_package_json(archive, "graph/constraints.json")
+        declared_regions = _read_declared_regions(archive)
         parsed_materials = read_package_json(archive, "simulation/cae_imports/parsed_materials.json")
         parsed_boundary_conditions = read_package_json(archive, "simulation/cae_imports/parsed_boundary_conditions.json")
         parsed_loads = read_package_json(archive, "simulation/cae_imports/parsed_loads.json")
@@ -431,6 +462,7 @@ def package_summary_fallback(
         "cae": summarize_cae_payload(
             package_members=members,
             computed_metrics=computed_metrics,
+            declared_regions=declared_regions,
             constraints=constraints,
             parsed_materials=parsed_materials,
             parsed_boundary_conditions=parsed_boundary_conditions,
