@@ -115,6 +115,13 @@
       </figure>
     </div>
 
+    <details id="try-gripper">
+      <summary>Open the lighter gripper in your workbench</summary>
+      <p><a href="https://github.com/armpro24-blip/cad-cae-copilot#quick-start">Install the workbench</a> and restart your agent. Right-click the <a href="https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/d6d7472fbc4d2c1c259cff4cee7cc3aaf5eabe4f/scripts/bench/agent_ab/step_handover/robot_plate/after.step">crossed-arm STEP file</a> and choose &ldquo;Save link as&rdquo; to save it as <code>after.step</code> in an empty folder. Ask your agent there:</p>
+      <blockquote>Open the only STEP file in this folder as a new workbench project. Show me the part and measure its overall X, Y and Z dimensions in mm. Leave the file unchanged.</blockquote>
+      <p>Expect 178 × 122 × 12 mm for the lighter part. The STEP file contains geometry only. Try the same request with a copy of your own part in another empty folder. Your agent's provider sees what the agent reads.</p>
+    </details>
+
     <div class="withdrawn" id="withdrawn">
       <h3>Why the agent withdrew its 8 mm recommendation</h3>
       <p class="bubble">Find the lightest beam that moves 0.58 mm at most under 100 N.</p>
