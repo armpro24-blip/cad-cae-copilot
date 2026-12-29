@@ -269,6 +269,17 @@ def _step_topology(step: bytes) -> dict:
     return get_backend("occ").extract_topology(step)
 
 
+def _project_topology(step: bytes, stored: dict) -> dict:
+    from aieng.geometry.backend import _extract_topology_ocp
+
+    current = _step_topology(step)
+    if current == stored:
+        return current
+    # Pre-AddOptimal projects have no version marker. Require a whole-map match.
+    legacy = _extract_topology_ocp(step, legacy_bounds=True)
+    return legacy if legacy == stored else current
+
+
 def _coordinates(entity: dict, field: str, size: int) -> list:
     values = entity.get(field) or []
     if len(values) != size or not all(math.isfinite(x) for x in values):
@@ -663,7 +674,7 @@ def _prepare(package: Path, project_id: str, draft: _Recipe, *, portable: bool =
         bound, inventory = _bind(parsed, draft)
     else:
         stored = json.loads(topo, object_pairs_hook=_unique if portable else None)
-        parsed = _step_topology(step)
+        parsed = _project_topology(step, stored)
         if portable and stored != parsed:
             raise ValueError("Stored topology differs from current OCC extraction.")
         bound, inventory = _bind(stored, draft)
