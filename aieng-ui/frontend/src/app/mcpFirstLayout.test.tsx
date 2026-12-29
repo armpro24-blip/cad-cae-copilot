@@ -47,12 +47,13 @@ vi.mock("../components/settings/RuntimeSettingsDrawer", () => ({
   RuntimeSettingsDrawer: () => null,
 }));
 
-test("the unsaved proposal can be collapsed over the unchanged viewer and dismissed", () => {
+test("the unsaved proposal docks beside the viewer, can be collapsed and dismissed", () => {
   const dismissProposal = vi.fn();
   const app = createMockApp({ selectedId: "p", proposal: { projectId: "p", url: "/proposal.png" }, dismissProposal });
   const view = render(<AppChrome app={app} />);
   expect(view.getByRole("img").getAttribute("src")).toBe("/proposal.png");
-  expect(view.getByTestId("viewer-pane")).toBeTruthy();
+  const viewer = view.getByTestId("viewer-pane");
+  expect(view.getByRole("img").closest(".wb-side")?.parentElement).toBe(viewer.parentElement);
   const summary = view.getByText("Unsaved proposal");
   const guidance = /Exports use the saved model.*ask your agent to save it first/;
   fireEvent.click(view.getByText("Export"));
@@ -65,6 +66,7 @@ test("the unsaved proposal can be collapsed over the unchanged viewer and dismis
   fireEvent.click(view.getByRole("button", { name: "Dismiss proposal" }));
   expect(dismissProposal).toHaveBeenCalledOnce();
   view.rerender(<AppChrome app={{ ...app, proposal: null }} />);
+  expect(view.getByTestId("viewer-pane")).toBe(viewer);
   expect(view.getByText("Model (STEP)")).toBeTruthy();
   expect(view.queryByText(guidance)).toBeNull();
 });
