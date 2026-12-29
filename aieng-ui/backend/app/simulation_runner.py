@@ -303,8 +303,8 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["error"] = str(exc) or type(exc).__name__
 
 
-#: The finer-curves retry can multiply the element count several times.
-_FINER_CURVES_MAX_ELEMENTS = 100_000
+#: The smaller-size retry can triple the element count.
+_SMALLER_SIZE_MAX_ELEMENTS = 100_000
 
 
 def _solver_points(gmsh: Any) -> dict[str, Any]:
@@ -334,26 +334,30 @@ def _solver_points(gmsh: Any) -> dict[str, Any]:
 
 
 def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) -> None:
-    """Accept leftover folds only outside the solver's points; else try finer curves once."""
+    """Accept leftover folds only outside the solver's points; else try up to three smaller sizes."""
     def judge() -> dict | None:
         # A failed Netgen pass leaves a mesh that `quality` does not describe.
         return None if quality["netgen_retry"]["status"] == "failed" else _solver_points(gmsh)
 
     points = judge()
-    if ((points is None or points["nonpositive_element_count"])
-            and quality["element_count"] <= _FINER_CURVES_MAX_ELEMENTS):
+    size = mesh_size_mm
+    for attempt in range(1, 4):
+        if (not quality["inverted_element_count"] or (points and not points["nonpositive_element_count"])
+                or quality["element_count"] > _SMALLER_SIZE_MAX_ELEMENTS):
+            break
         points = None
-        report = quality["finer_curves_retry"] = {
-            "elements_per_circle": 24, "min_size_mm": mesh_size_mm / 16, "status": "failed"}
+        size *= 0.7
+        report = quality["smaller_size_retry"] = {
+            "attempts": attempt, "size_mm": size, "min_size_mm": size / 8, "status": "failed"}
         try:
             gmsh.model.mesh.clear()
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", report["elements_per_circle"])
+            gmsh.option.setNumber("Mesh.MeshSizeMax", size)
             gmsh.option.setNumber("Mesh.MeshSizeMin", report["min_size_mm"])
             gmsh.model.mesh.generate(3)
             gmsh.model.mesh.setOrder(2)
             candidate = _validate_element_jacobians(gmsh)
             if not candidate["element_count"]:
-                raise ValueError("No solid elements after finer curves retry")
+                raise ValueError("No solid elements after smaller size retry")
             _check_volume_coverage(gmsh, volumes)
             quality.update(candidate)
             if quality["inverted_element_count"]:
@@ -363,6 +367,7 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) 
             report["status"] = "inverted" if quality["inverted_element_count"] else "positive"
         except Exception as exc:
             report["error"] = str(exc) or type(exc).__name__
+            break
     if points is not None and quality["inverted_element_count"]:
         quality["solver_points"] = points
 
@@ -572,6 +577,11 @@ def _mesh_with_gmsh(
                 _retry_netgen(gmsh, volumes, quality)
                 if quality["inverted_element_count"] and allow_folded:
                     _judge_folded(gmsh, volumes, quality, mesh_size_mm)
+            if solve_mesh is not None and allow_folded and not all(solve_mesh.original_surfaces.values()):
+                # The first mesh was too coarse to match a curved outline by area. Match it here instead.
+                found = _mapped_surfaces(gmsh, solve_mesh)
+                solve_mesh.original_surfaces = {
+                    fid: names or found[fid] for fid, names in solve_mesh.original_surfaces.items()}
         minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
@@ -1852,7 +1862,7 @@ def generate_mesh_for_package(
         "target_size_mm": size,
         "size_basis": size_basis,
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
-        "min_size_mm": (jacobian.get("finer_curves_retry") or jacobian.get("curvature_retry")
+        "min_size_mm": (jacobian.get("smaller_size_retry") or jacobian.get("curvature_retry")
                         or {}).get("min_size_mm", size / 4.0),
         "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
         "quality": quality,

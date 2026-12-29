@@ -153,30 +153,57 @@ def test_solver_points_agree_with_gmsh_where_calculix_evaluates_a_tet10() -> Non
         gmsh.finalize()
 
 
-@pytest.mark.parametrize("finer", ["positive", "failed"])
-def test_a_fold_at_a_solver_point_gets_one_retry_with_finer_curves(monkeypatch, finer) -> None:
+@pytest.mark.parametrize("outcome", ["positive", "failed", "inverted"])
+def test_a_fold_at_a_solver_point_is_retried_at_smaller_sizes(monkeypatch, outcome) -> None:
     """A rod holder kept 22 folded elements at 2 mm, 2 of them where CalculiX evaluates."""
     from app import simulation_runner as sr
 
     measure = sr._validate_element_jacobians
     calls = []
 
-    def fold_until_the_finer_mesh(gmsh):
+    def fold(gmsh):
         calls.append(None)
-        if len(calls) <= 3:  # First mesh, curvature retry and Netgen.
+        # First mesh, curvature retry and Netgen; then two calls per smaller size.
+        if len(calls) <= 5 or outcome == "inverted":
             return {**measure(gmsh), "inverted_element_count": 1}
-        if finer == "failed":
-            raise RuntimeError("no finer mesh")
+        if outcome == "failed":
+            raise RuntimeError("no smaller mesh")
         return measure(gmsh)
 
-    monkeypatch.setattr(sr, "_validate_element_jacobians", fold_until_the_finer_mesh)
+    monkeypatch.setattr(sr, "_validate_element_jacobians", fold)
     monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
         "nonpositive_element_count": 1, "min_det_ratio": -0.1, "folded_locations_mm": [[0, 0, 0]]})
     _text, _nodes, quality = _mesh(build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12), 4.0)
 
-    assert quality["finer_curves_retry"]["status"] == finer
-    assert "solver_points" not in quality
-    assert sr.jacobian_solvable(quality) is (finer == "positive")
+    retry = quality["smaller_size_retry"]
+    attempts = 3 if outcome == "inverted" else 2
+    assert (retry["status"], retry["attempts"]) == (outcome, attempts)
+    assert retry["size_mm"] == pytest.approx(4.0 * 0.7 ** attempts)
+    assert sr.jacobian_solvable(quality) is (outcome == "positive")
+
+
+@pytest.mark.parametrize("allow_folded", [True, False])
+def test_a_face_the_first_mesh_could_not_match_is_matched_on_the_final_one(
+        tmp_path, monkeypatch, allow_folded) -> None:
+    """At 5 mm a hook's loaded face missed the 0.5 % area check; at 2.45 mm it passed."""
+    from app import simulation_runner as sr
+
+    step = tmp_path / "part.step"
+    build123d.export_step(build123d.Box(20, 20, 10), str(step))
+    topology = {"entities": [{"id": "f", "type": "face", "surface_type": "plane", "area": 400.0,
+                              "normal": [0, 0, -1], "center": [0, 0, -5],
+                              "bounding_box": [-10, -10, -5, 10, 10, -5]}]}
+    mapped, measure, seen = sr._mapped_surfaces, sr._validate_element_jacobians, []
+    monkeypatch.setattr(sr, "_mapped_surfaces", lambda gmsh, state: (
+        mapped(gmsh, state) if seen else seen.append(None) or {"f": set()}))
+    folded = iter([1])
+    monkeypatch.setattr(sr, "_validate_element_jacobians", lambda gmsh: {
+        **measure(gmsh), "inverted_element_count": next(folded, 0)})
+
+    state = sr._SolveMesh(topology, {"mappings": [{"cae_entity": "F", "face_ids": ["f"]}]},
+                          allow_folded=allow_folded)
+    sr._mesh_with_gmsh(step, tmp_path, 5, solve_mesh=state)
+    assert bool(state.original_surfaces["f"]) is allow_folded
 
 
 @pytest.mark.parametrize("at_solver_points", [0, 1])

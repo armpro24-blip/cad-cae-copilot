@@ -283,8 +283,8 @@ def test_inversion_refusal_precedes_patch(marginal_mesh):
     assert result["status"] == "inverted_elements"
     jacobian = result["mesh_accuracy"]["jacobian"]
     assert jacobian["curvature_retry"]["status"] == "inverted"
-    assert jacobian["finer_curves_retry"]["status"] == "inverted"
-    assert mesh.generate.call_count == 3
+    assert (jacobian["smaller_size_retry"]["status"], jacobian["smaller_size_retry"]["attempts"]) == ("inverted", 3)
+    assert mesh.generate.call_count == 5
     mesh.setNode.assert_not_called()
     repair.assert_not_called()
     gmsh.write.assert_not_called()
