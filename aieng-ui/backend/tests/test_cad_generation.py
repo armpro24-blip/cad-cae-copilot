@@ -2498,7 +2498,7 @@ def test_validate_subpart_previews_saved_step(tmp_path: Path, monkeypatch) -> No
     assert omitted["status"] == "invalid" and "sha256" in omitted["checks"][0]["detail"]
     captions = []
 
-    def capture(image, lines):
+    def capture(image, lines, *locator):
         captions.extend(lines)
         return image
 
@@ -2544,9 +2544,9 @@ def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkey
     captions = []
     render = cad._caption_preview
 
-    def capture(image, lines):
+    def capture(image, lines, *locator):
         captions.extend(lines)
-        return render(image, lines)
+        return render(image, lines, *locator)
 
     monkeypatch.setattr(cad, "_caption_preview", capture)
 
@@ -2565,6 +2565,20 @@ def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkey
     both = preview(code + "\nresult -= Pos(8, 2, 0) * Cylinder(2.5, 10)")
     assert not captions
     assert first.height > both.height
+
+    if importlib.util.find_spec("matplotlib"):
+        import numpy as np
+
+        def marker(image):
+            rgb = np.asarray(image.convert("RGB"))
+            return (rgb[..., 0] > 150) & (rgb[..., 1] < 80)
+
+        # Only the left opening above the top tile's midline is bracketed.
+        y, x = np.where(marker(first))
+        assert 55 < x.min() < 85 < x.max() < 110
+        assert 320 < y.min() < 348 < y.max() < 375
+        assert first.getpixel((85, 348)) == (255, 255, 255)
+        assert not marker(both).any()
 
 
 def test_validate_subpart_ignores_unrelated_step_calls() -> None:
