@@ -56,6 +56,8 @@ You can read the dimensions and passage check in chat. In the workbench, look fo
 
 To keep the change, tell your agent: "Apply the previewed edit to the project and keep the original STEP file intact."
 
+**Hand off the saved part.** When the project contains both the original and edited STEP, choose **Export → STEP + change list (ZIP)**. Send the ZIP to your colleague. It contains the saved `model.step` and a partial comparison in `model.changes.md`. Loads and simulation results stay in the project. Check fit on the model: a wider hole can still have a narrow ledge inside.
+
 <details>
 <summary>Next challenge: extend both slots on the plate</summary>
 
