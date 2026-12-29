@@ -371,9 +371,10 @@ def _build_entities_ocp(shape: Any) -> list[dict[str, Any]]:
 
     def _add_bbox(obj: Any, box: Any) -> None:
         try:
-            BRepBndLib.Add_s(obj, box)
+            # Persist geometric extents, without triangulation or tolerance padding.
+            BRepBndLib.AddOptimal_s(obj, box, False, False)
         except AttributeError:
-            BRepBndLib.Add(obj, box)
+            BRepBndLib.AddOptimal(obj, box, False, False)
 
     def _surface(face: Any) -> Any:
         try:

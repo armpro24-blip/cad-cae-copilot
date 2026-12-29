@@ -81,3 +81,22 @@ def test_unresolved_definitions_do_not_imply_mixed_units(tmp_path: Path) -> None
     assert imported_summary(package, _INCH + _MM) == {
         "declared_length_unit": None, "size_mm": [1, 2, 3], "bodies": 1,
     }
+
+
+def test_curved_solid_size_from_saved_topology(tmp_path: Path) -> None:
+    pytest.importorskip("OCP")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeTorus
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    from aieng.geometry.step_importer import import_step_package
+    from aieng.geometry.topology_extractor import extract_topology_package
+
+    writer = STEPControl_Writer()
+    writer.Transfer(BRepPrimAPI_MakeTorus(10.0, 2.0).Shape(), STEPControl_AsIs)
+    step = tmp_path / "torus.step"
+    writer.Write(str(step))
+    package = tmp_path / "torus.aieng"
+    import_step_package(step, package)
+    extract_topology_package(package, backend="occ")
+
+    assert imported_summary(package, step.read_bytes())["size_mm"] == [24, 24, 4]
