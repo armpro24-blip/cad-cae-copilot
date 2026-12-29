@@ -123,6 +123,24 @@ def test_a_deck_imported_load_is_not_reported_as_zero(tmp_path: Path) -> None:
     assert "load: 0 N" not in blob
 
 
+def test_one_load_on_two_faces_is_not_listed_twice(tmp_path: Path) -> None:
+    """2000 N on both lugs of a clevis read as two loads of 2000 N."""
+    pin = {"type": "bearing", "total_force_n": 2000.0, "direction": [0.0, 0.0, 1.0], "load_group": "load_001"}
+    pkg = _package(tmp_path / "pin.aieng", load={**pin, "id": "load_001", "target": "@face:face_001"}, mesh_member=None)
+    with zipfile.ZipFile(pkg) as zf:
+        members = {n: zf.read(n) for n in zf.namelist()}
+    path = "simulation/cae_imports/parsed_loads.json"
+    loads = json.loads(members[path])["loads"] + [{**pin, "id": "load_002", "target": "@face:face_002"}]
+    members[path] = json.dumps({"loads": loads}).encode()
+    with zipfile.ZipFile(pkg, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+
+    [line] = [entry for entry in _describe_cae_setup(pkg) if entry.startswith("load: ")]
+
+    assert "2000 N" in line and "@face:face_001" in line and "@face:face_002" in line and "one load" in line
+
+
 def test_the_mesh_is_found_at_either_legitimate_path(tmp_path: Path) -> None:
     """`cae.generate_mesh` writes one path, an imported deck the other."""
     authored = {"id": "load_001", "target": "@face:face_002",

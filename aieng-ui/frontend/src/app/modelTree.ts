@@ -205,7 +205,14 @@ export function setupFromSummary(
       }),
     };
   };
-  const loads = (cae?.loads ?? []).map((load) => ({
+  const allFacesOf = (entries: Row[]) => {
+    const each = entries.map(facesOf);
+    return { face_ids: each.flatMap((entry) => entry.face_ids), faces: each.flatMap((entry) => entry.faces) };
+  };
+  // A torque, remote force or bearing load on several faces is stored once per face, each with its whole size.
+  const wholeSize = (load: Row) => load.load_group && ["torque", "remote_force", "bearing"].includes(String(load.type));
+  const rows = (cae?.loads ?? []) as Row[];
+  const loads = rows.filter((load) => !wholeSize(load) || rows.find((other) => other.load_group === load.load_group) === load).map((load) => ({
     id: load.id as string,
     selector: load.target_selector as string | undefined,
     type: load.type as string,
@@ -213,7 +220,7 @@ export function setupFromSummary(
     magnitude_n: load.value_n as number | undefined,
     label: loadLabel(load),
     direction: load.direction as number[] | undefined,
-    ...facesOf(load),
+    ...(wholeSize(load) ? allFacesOf(rows.filter((other) => other.load_group === load.load_group)) : facesOf(load)),
   }));
   const constraints = (cae?.boundary_conditions ?? []).map((support) => ({
     id: support.id as string,
