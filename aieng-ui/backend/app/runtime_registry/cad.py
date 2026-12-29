@@ -395,11 +395,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_subpart"),
         description=(
-            "Read-only build123d sandbox. Preview original STEP via project_id and cad.get_source "
-            "imported_step(sha256), excluding edits and automatic saved code. Stored dimensions: "
-            "aieng.inspect_package face_query. For through-hole edits check a nominal pin against "
-            "the whole part along the axis and report changed chamfers. Respect blind or segment limits. "
-            "Persist rules in saved require(condition,message). For final STEP import_step on "
+            "Read-only build123d sandbox; no saved code replay. With project_id: original STEP via "
+            "cad.get_source imported_step(sha256); saved edits via preview-only generated_step(sha256) "
+            "from aieng.inspect_package face_query step_member=generated. Check through-holes with an "
+            "axial nominal pin against the whole part; report changed chamfers. Respect blind/segment limits. "
+            "Save rules via require(condition,message). For final STEP import_step on "
             "cad.export_step path, print changed and preserved measurements without result. "
             f"{_SHAPE_COMPARISON_HINT} With result: build/error, solid/face counts, per-part and total "
             "area/volume, union bounds. Valid needs a nonempty solid and no reported BRepCheck failure. "

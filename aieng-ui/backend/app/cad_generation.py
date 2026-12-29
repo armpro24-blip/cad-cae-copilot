@@ -1272,6 +1272,10 @@ def imported_step(sha256):
             "imported_step checks the digest against one current packaged STEP source; "
             "it does not search import history."
         )
+    return _step_shape(path)
+
+
+def _step_shape(path):
     shape = import_step(str(path))
     solids = shape.solids()
     if len(solids) == 1:
@@ -5614,6 +5618,7 @@ def _execute_build123d_code(
     stdout_sink: list[str] | None = None,
     runner_template: str | None = None,
     imported_step: bytes | None = None,
+    generated_step: bytes | None = None,
 ) -> tuple[bytes, bytes, bytes, dict[str, Any], Any]:
     """Execute build123d code in a subprocess (blocking).
 
@@ -5636,6 +5641,8 @@ def _execute_build123d_code(
         runner_path.write_text(runner_script, encoding="utf-8")
         if imported_step is not None:
             (tmp / "imported.step").write_bytes(imported_step)
+        if generated_step is not None:
+            (tmp / "generated.step").write_bytes(generated_step)
         out_step = tmp / "result.step"
         out_topo = tmp / "topology.json"
         out_stl = tmp / "result.stl"
@@ -5774,6 +5781,20 @@ if _preview_summary["brep_valid"] is not False and _preview_summary["entities"]:
 """
 
 
+_PREVIEW_GENERATED_STEP = """
+def generated_step(sha256):
+    import hashlib
+
+    path = Path(__file__).with_name("generated.step")
+    if not path.is_file() or type(sha256) is not str or hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
+        raise RuntimeError(
+            "geometry/generated.step is missing or changed. Use project_id and the exact sha256 "
+            "from aieng.inspect_package face_query step_member=generated."
+        )
+    return _step_shape(path)
+"""
+
+
 # Snapshot only a digest-checked import actually used by the fragment, before
 # in-place moves or other edits. Never replay the code to recover the baseline.
 _PREVIEW_IMPORT = """
@@ -5808,7 +5829,7 @@ if (_preview_original is not None and _preview_summary["brep_valid"] is True
 """
 
 
-def _bore_caption(before: dict, after: dict) -> list[str]:
+def _bore_caption(before: dict, after: dict, baseline: str) -> list[str]:
     from .cylinder_changes import cylinder_changes
 
     changes = [c for c in cylinder_changes("", before, after)
@@ -5838,7 +5859,7 @@ def _bore_caption(before: dict, after: dict) -> list[str]:
 
     center = ", ".join(f"{a}={mm(face['center'][j])}" for j, a in enumerate("XYZ") if j != i)
     return [
-        f"Original STEP to preview: bore diameter {mm(change['before'])} to {mm(change['after'])} mm",
+        f"{baseline} STEP to preview: bore diameter {mm(change['before'])} to {mm(change['after'])} mm",
         f"{'XYZ'[i]} axis at {center}; {'XYZ'[i]}={mm(box[i])} to {mm(box[i+3])} mm",
         "One measured wall only; not a fit check or full diff.",
     ]
@@ -5864,20 +5885,39 @@ def _caption_preview(image: str, lines: list[str]) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _preview_step_usage(code: str) -> tuple[bool, bool]:
-    """Detect packaged source reads and direct build123d STEP calls, respectively."""
-    if "imported_step" not in code and "import_step" not in code:
-        return False, False
+_PREVIEW_MEMBERS = {"imported_step": _IMPORTED_STEP, "generated_step": "geometry/generated.step"}
+
+
+def _preview_step_inputs(package: Path, helpers: set[str]) -> dict[str, bytes]:
+    if "generated_step" not in helpers:
+        return _packaged_step_input(package)
+
+    # Match face_query's bounded validation and read both inputs from the same snapshot.
+    from .runtime_registry.aieng import _copy_valid_package
+
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "snapshot.aieng"
+        _copy_valid_package(package, snapshot)
+        with zipfile.ZipFile(snapshot) as archive:
+            return {key: archive.read(member) for key, member in _PREVIEW_MEMBERS.items()
+                    if key in helpers and member in archive.namelist()}
+
+
+def _preview_step_usage(code: str) -> tuple[set[str], bool]:
+    """Detect packaged helper reads and direct build123d STEP calls, respectively."""
+    if "import_step" not in code and not any(key in code for key in _PREVIEW_MEMBERS):
+        return set(), False
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return False, False  # Let the runner report the fragment error.
+        return set(), False  # Let the runner report the fragment error.
     modules = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
                for alias in node.names if alias.name == "build123d"}
-    packaged = external = False
+    packaged = set()
+    external = False
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id == "imported_step" and isinstance(node.ctx, ast.Load):
-            packaged = True
+        if isinstance(node, ast.Name) and node.id in _PREVIEW_MEMBERS and isinstance(node.ctx, ast.Load):
+            packaged.add(node.id)
         if isinstance(node, ast.Call):
             fn = node.func
             if isinstance(fn, ast.Name) and fn.id == "import_step":
@@ -5929,22 +5969,26 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     )
     inputs = {}
     project_id = inp.get("project_id")
-    uses_packaged_step, uses_external_step = _preview_step_usage(code)
-    if project_id and uses_packaged_step:
+    helpers, uses_external_step = _preview_step_usage(code)
+    if project_id and helpers:
         from .project_io import require_project_package
 
         try:
-            inputs = _packaged_step_input(require_project_package(settings, project_id))
+            inputs = _preview_step_inputs(require_project_package(settings, project_id), helpers)
         except (HTTPException, OSError, TypeError, ValueError, zipfile.BadZipFile, RuntimeError):
             return {"status": "error", "code": "package_unavailable",
-                    "message": "Cannot read the project's .aieng package for imported_step."}
+                    "message": "Cannot read the project's .aieng package for STEP preview."}
 
     thumbnail = inp.get("thumbnail") is True
     runner = _VALIDATION_RUNNER_TEMPLATE + (_VALIDATION_THUMBNAIL if thumbnail else "")
-    compare = thumbnail and bool(inputs) and not uses_external_step
+    prelude = _PREVIEW_GENERATED_STEP if "generated_step" in helpers else ""
+    # No single baseline for a fragment referencing both packaged members.
+    compare = thumbnail and len(helpers) == 1 and bool(inputs) and not uses_external_step
     if compare:
-        runner = runner.replace("__AIENG_GENERATED_CODE__", _PREVIEW_IMPORT + "__AIENG_GENERATED_CODE__")
+        helper, = helpers
+        prelude += _PREVIEW_IMPORT.replace("imported_step", helper)
         runner = runner.replace("# __PREVIEW_WALLS__", _PREVIEW_WALLS)
+    runner = runner.replace("__AIENG_GENERATED_CODE__", prelude + "__AIENG_GENERATED_CODE__")
     printed: list[str] = []
     try:
         _step, stl, _glb, topo, _mesh_meta = _execute_build123d_code(
@@ -6090,8 +6134,9 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
         if image:
             if compare and brep_valid is True and len(solids) == 1 and topo.get("walls"):
                 try:
-                    lines = _bore_caption(*topo["walls"])
-                    if lines and inputs == _packaged_step_input(require_project_package(settings, project_id)):
+                    baseline = "Saved" if helper == "generated_step" else "Original"
+                    lines = _bore_caption(*topo["walls"], baseline)
+                    if lines and inputs == _preview_step_inputs(require_project_package(settings, project_id), helpers):
                         image = _caption_preview(image, lines)
                 except Exception:
                     pass  # Unsupported measurements or rendering must not break validation.

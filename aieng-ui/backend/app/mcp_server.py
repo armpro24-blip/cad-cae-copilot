@@ -984,11 +984,12 @@ def _build_mcp_server(
     instructions = _server_instructions(experimental_tools, cad_surface=cad_surface)
     if "cad.validate_subpart" in listed_tools:
         instructions += (
-            "\nTo preview an edit on a new STEP file, call aieng.agent_readme with include_package=true. "
-            "Call aieng.create_project then aieng.convert. Measure with "
-            "aieng.inspect_package face_query. Use the original imported_step from cad.get_source "
-            "in cad.validate_subpart with thumbnail=true. Compare before and after without saving "
-            "the edit or solving.\n"
+            "\nEdit preview: aieng.agent_readme with include_package=true, then aieng.create_project "
+            "and aieng.convert with absolute sourcePath for a new STEP or .aieng file. "
+            "In cad.validate_subpart with project_id and thumbnail=true, start from the saved model: "
+            "for an edited .aieng use generated_step(sha256) from aieng.inspect_package face_query "
+            "step_member=generated. Never reconstruct prior edits from the original. For a fresh STEP "
+            "use imported_step from cad.get_source. Compare without saving the edit or solving.\n"
         )
     mcp = FastMCP(name, instructions=_render_guide_tools(instructions, listed_tools))
     _register_mcp_first_prompts_and_resources(mcp)
