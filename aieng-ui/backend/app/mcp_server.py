@@ -324,16 +324,15 @@ Call aieng.agent_readme first. For imports (including STEP), opening .aieng
 files or other package operations, pass include_package=true on that call.
 The quickstart covers cad.*, cae.*, opt.* and postprocess.* by default.
 
-Core tools — load them together: aieng.create_project, cad.execute_build123d,
+For a build and simulation, load: aieng.create_project, cad.execute_build123d,
 cad.edit_parameter, cae.setup_static, cae.run_simulation_pipeline. The loop:
 build → cae.setup_static once →
 cae.run_simulation_pipeline → edit → cae.run_simulation_pipeline again; each
 pipeline call returns the bound setup, metrics, mesh accuracy and the change
 since the previous run.
 
-Already have a STEP file? cae.analyze_step analyses it in one call (import,
-setup in the same words, mesh, CalculiX, results) instead of a hand-written
-gmsh + CalculiX script.
+For a requested STEP simulation, cae.analyze_step imports, sets up, meshes,
+solves with CalculiX and returns results in one call (approval required).
 
 aieng.open_workbench shows the live 3D model in the user's browser. Offer it after
 the first build.
@@ -983,6 +982,14 @@ def _build_mcp_server(
     listed_tools = {t["name"]: t["name"].replace(".", "_") for t in tool_defs}
 
     instructions = _server_instructions(experimental_tools, cad_surface=cad_surface)
+    if "cad.validate_subpart" in listed_tools:
+        instructions += (
+            "\nTo preview an edit on a new STEP file, call aieng.agent_readme with include_package=true. "
+            "Call aieng.create_project then aieng.convert. Measure with "
+            "aieng.inspect_package face_query. Use the original imported_step from cad.get_source "
+            "in cad.validate_subpart with thumbnail=true. Compare before and after without saving "
+            "the edit or solving.\n"
+        )
     mcp = FastMCP(name, instructions=_render_guide_tools(instructions, listed_tools))
     _register_mcp_first_prompts_and_resources(mcp)
     read_guide_topics: set[str] = set()
