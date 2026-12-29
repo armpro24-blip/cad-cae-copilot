@@ -95,11 +95,20 @@ def bore_site_difference(before: dict, after: dict) -> dict | None:
                 or any(not f.get("bounding_box") for f in faces.values())):
             return None
     old, new = _sites(before), _sites(after)
-    if len(old - new) != 1 or len(new - old) != 1:
+    removed, added = old - new, new - old
+    # Require exactly one possible fixed-diameter pair before discounting
+    # resizes. Matching by center first could hide swaps or competing offsets.
+    shared = {s[:-1] for s in removed} & {s[:-1] for s in added}
+    starts = [s for s in removed if s[:-1] in shared]
+    ends = [s for s in added if s[:-1] in shared]
+    if len(starts) != 1 or len(ends) != 1:
         return None
-    a, = old - new
-    b, = new - old
-    if a[:-1] != b[:-1]:
+    a, b = starts[0], ends[0]
+
+    def locations(sites):
+        return {(i, low, high, center) for i, _, low, high, center in sites}
+
+    if locations(removed - {a}) != locations(added - {b}):
         return None
     frame, distances = _frame(before, a)
     edited, other = _frame(after, b)

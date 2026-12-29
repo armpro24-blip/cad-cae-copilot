@@ -490,6 +490,41 @@ def test_missing_mesh_recommends_meshing_the_step_the_package_has(tmp_path: Path
     assert (mesh["tool"], mesh["input"]) == ("cae.generate_mesh", {"project_id": project["id"]})
 
 
+def test_a_missing_setup_asks_for_the_users_load_and_invents_none(tmp_path: Path) -> None:
+    from app import runtime
+
+    settings = _make_patch_settings(tmp_path)
+    create_app(settings)
+    project = save_project(settings, {**default_project("no-setup"), "aieng_file": "beam.aieng"})
+    package = project_dir(settings, project["id"]) / "beam.aieng"
+    root = Path(__file__).resolve().parents[3]
+    with zipfile.ZipFile(root / "docs/assets/cantilever/beam.aieng") as source, \
+            zipfile.ZipFile(package, "w") as target:
+        for name in source.namelist():
+            if name.startswith("geometry/") or name == "manifest.json":
+                target.writestr(name, source.read(name))
+
+    def plan() -> dict[str, Any]:
+        return runtime.invoke_tool("cae.prepare_solver_run", {"project_id": project["id"]})
+
+    calls = plan()["recommended_next_calls"]
+    assert "cae.apply_setup_patch" not in [call["tool"] for call in calls]
+    (setup,) = [call for call in calls if call["tool"] == "cae.setup_static"]
+    assert setup["input"] == {"project_id": project["id"]}
+    assert setup["missing_input"] == ["material", "fix", "load"]
+    assert setup["available_now"] is False
+
+    # Followed literally, the call is refused; with the user's words it completes the setup.
+    assert runtime.invoke_tool(setup["tool"], setup["input"])["status"] == "error"
+    done = runtime.invoke_tool(setup["tool"], {
+        **setup["input"], "material": "Al6061-T6", "fix": "left",
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"}})
+    assert done["status"] == "ok", done
+    after = plan()
+    assert not set(after["blocked_reason_codes"]) & set(setup["resolves_blocked_reason_codes"])
+    assert "cae.setup_static" not in [call["tool"] for call in after["recommended_next_calls"]]
+
+
 def test_prepare_solver_run_recommended_next_calls(tmp_path: Path, monkeypatch) -> None:
     """cae.prepare_solver_run returns actionable next-call recommendations for missing artifacts."""
     # ccx resolution auto-discovers a sibling conda env, so a configured dev
