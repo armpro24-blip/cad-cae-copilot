@@ -180,7 +180,7 @@ def test_a_fold_at_a_solver_point_refines_the_mesh_near_it_only(monkeypatch, out
     calls.clear()
     # One folded tetrahedron with 2 mm edges at a corner of the box.
     corner = np.array([20.0, 15, 6]) - [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2]]
-    monkeypatch.setattr(sr, "_folded_corners", lambda _gmsh: corner[None])
+    monkeypatch.setattr(sr, "_bad_corners", lambda _gmsh: (corner[None], False))
     _text, nodes, quality = _mesh(part, 4.0)
 
     retry = quality["fold_retry"]
@@ -193,6 +193,28 @@ def test_a_fold_at_a_solver_point_refines_the_mesh_near_it_only(monkeypatch, out
             return sum(math.dist(p, (end * 20, end * 15, end * 6)) < 6 for p in points.values())
         assert count(nodes, 1) > 3 * count(plain, 1)
         assert count(nodes, -1) == pytest.approx(count(plain, -1), rel=0.5)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_collapsed_element_left_by_the_retries_is_meshed_again(monkeypatch, fails) -> None:
+    """One collapsed element of 12,312 refused a raised plate that had no folds left at 5 mm."""
+    from app import simulation_runner as sr
+
+    measure, retries, checks = sr._validate_element_jacobians, iter([1]), []
+    monkeypatch.setattr(sr, "_validate_element_jacobians",
+                        lambda gmsh: {**measure(gmsh), "inverted_element_count": next(retries, 0)})
+    corner = np.array([20.0, 15, 6]) - [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2]]
+    monkeypatch.setattr(sr, "_bad_corners",
+                        lambda _gmsh: (corner[None], len(checks) == 0 and not checks.append(None)))
+    part = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
+    if fails:
+        # An incomplete mesh has no folds to refuse it, so the failure itself must.
+        monkeypatch.setattr(sr, "_refine_near", lambda *_args: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            _mesh(part, 4.0)
+        return
+    quality = _mesh(part, 4.0)[2]
+    assert (quality["fold_retry"]["status"], quality["fold_retry"]["attempts"]) == ("positive", 1)
 
 
 @pytest.mark.parametrize("allow_folded", [True, False])

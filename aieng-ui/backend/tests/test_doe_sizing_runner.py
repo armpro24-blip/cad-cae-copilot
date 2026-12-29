@@ -228,6 +228,7 @@ def marginal_mesh(monkeypatch, tmp_path):
     repair = Mock(return_value={"status": "unresolved", "detected_ids": [42]})
     monkeypatch.setattr(local_tet_patch, "reconstruct", repair)
     monkeypatch.setitem(sys.modules, "gmsh", gmsh)
+    monkeypatch.setattr(sr, "_bad_corners", lambda _gmsh: (np.empty((0, 4, 3)), False))
 
     def export(path):
         nodes = list(coords)
@@ -278,7 +279,7 @@ def test_inversion_refusal_precedes_patch(marginal_mesh, monkeypatch):
 
     from app import simulation_runner as sr
 
-    monkeypatch.setattr(sr, "_folded_corners", lambda _gmsh: np.eye(4, 3)[None])
+    monkeypatch.setattr(sr, "_bad_corners", lambda _gmsh: (np.eye(4, 3)[None], False))
 
     pkg, gmsh, repair, _, solver = marginal_mesh
     mesh = gmsh.model.mesh

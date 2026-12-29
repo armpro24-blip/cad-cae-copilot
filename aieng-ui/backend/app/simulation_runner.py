@@ -321,9 +321,11 @@ def _c3d10_points(gmsh: Any) -> tuple[Any, Any]:
     return points, np.array(mesh.getElementQualities(tags, "minSJ")) <= 0
 
 
-def _folded_corners(gmsh: Any) -> Any:
+def _bad_corners(gmsh: Any) -> tuple[Any, bool]:
+    """Corners of every folded or collapsed tetrahedron, and whether any is collapsed."""
     points, folded = _c3d10_points(gmsh)
-    return points[folded, :4]
+    collapsed = _tet_aspects_and_volume_ratios(points[:, :4])[1] < _DEGENERATE_VOL_RATIO
+    return points[folded | collapsed, :4], bool(collapsed.any())
 
 
 def _solver_points(gmsh: Any) -> dict[str, Any]:
@@ -346,7 +348,7 @@ def _solver_points(gmsh: Any) -> dict[str, Any]:
 
 
 def _refine_near(gmsh: Any, corners: Any, fields: list[int], mesh_size_mm: float) -> float:
-    """Halve the element size within an edge length of each folded tetrahedron. Keep it elsewhere."""
+    """Halve the element size within an edge length of each given tetrahedron. Keep it elsewhere."""
     import numpy as np
 
     field = gmsh.model.mesh.field
@@ -365,24 +367,28 @@ def _refine_near(gmsh: Any, corners: Any, fields: list[int], mesh_size_mm: float
 
 
 def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) -> None:
-    """Accept leftover folds only outside the solver's points; else refine near them up to three times."""
+    """Accept leftover folds only outside the solver's points, and no collapsed element.
+
+    Otherwise refine near them, up to three times.
+    """
     def judge() -> dict | None:
         # A failed Netgen pass leaves a mesh that `quality` does not describe.
-        return None if quality["netgen_retry"]["status"] == "failed" else _solver_points(gmsh)
+        failed = quality.get("netgen_retry", {}).get("status") == "failed"
+        return None if failed or not quality["inverted_element_count"] else _solver_points(gmsh)
 
     points = judge()
+    corners, collapsed = _bad_corners(gmsh)
     fields: list[int] = []
     min_size = mesh_size_mm / 8
     for attempt in range(1, 4):
-        if (not quality["inverted_element_count"] or (points and not points["nonpositive_element_count"])
-                or quality["element_count"] > _FOLD_RETRY_MAX_ELEMENTS):
+        usable = not quality["inverted_element_count"] or (points and not points["nonpositive_element_count"])
+        if (usable and not collapsed) or quality["element_count"] > _FOLD_RETRY_MAX_ELEMENTS:
             break
         points = None
         report = quality["fold_retry"] = {"attempts": attempt, "status": "failed"}
         try:
-            corners = _folded_corners(gmsh)
             if not len(corners):
-                raise ValueError("No folded element to refine near")
+                raise ValueError("No folded or collapsed element to refine near")
             min_size = min(min_size, _refine_near(gmsh, corners, fields, mesh_size_mm))
             report.update(refined_places=len(fields), min_size_mm=min_size)
             gmsh.model.mesh.clear()
@@ -396,11 +402,14 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) 
             quality.update(candidate)
             if quality["inverted_element_count"]:
                 _retry_netgen(gmsh, volumes, quality)
-                if quality["inverted_element_count"]:
-                    points = judge()
-            report["status"] = "inverted" if quality["inverted_element_count"] else "positive"
+                points = judge()
+            corners, collapsed = _bad_corners(gmsh)
+            report["status"] = ("inverted" if quality["inverted_element_count"]
+                                else "collapsed" if collapsed else "positive")
         except Exception as exc:
             report["error"] = str(exc) or type(exc).__name__
+            if not quality["inverted_element_count"]:
+                raise  # Nothing else would refuse the incomplete mesh.
             break
     if points is not None and quality["inverted_element_count"]:
         quality["solver_points"] = points
@@ -606,10 +615,10 @@ def _mesh_with_gmsh(
             netgen_allowed = solve_mesh is None or solve_mesh.allow_folded or (
                 solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
                 and solve_mesh.recipe_local is None)
-            if (quality["inverted_element_count"] and netgen_allowed
-                    and (sizing_patch is None or allow_folded) and element_order == 2):
-                _retry_netgen(gmsh, volumes, quality)
-                if quality["inverted_element_count"] and allow_folded:
+            if netgen_allowed and (sizing_patch is None or allow_folded) and element_order == 2:
+                if quality["inverted_element_count"]:
+                    _retry_netgen(gmsh, volumes, quality)
+                if allow_folded:
                     _judge_folded(gmsh, volumes, quality, mesh_size_mm)
             if solve_mesh is not None and allow_folded and not all(solve_mesh.original_surfaces.values()):
                 # The first mesh was too coarse to match a curved outline by area. Match it here instead.
@@ -1789,12 +1798,15 @@ def generate_mesh_for_package(
             # A MemoryError has no text: the message read "Gmsh meshing failed: "
             # after 16 minutes on a 5 m assembly at 2.5 mm. Name the type.
             detail = str(exc).strip() or "no message"
+            hint = (
+                "The elements are too small for the part: pass a larger mesh_size_mm."
+                if isinstance(exc, MemoryError) else
+                "If the last CAD change warned of an invalid solid, undo it. Otherwise try another mesh_size_mm."
+            )
             return {
                 "status": "mesh_failed",
                 "code": "gmsh_error",
-                "message": (f"Gmsh meshing failed at {size:g} mm ({type(exc).__name__}: {detail}). "
-                            "A MemoryError or a very long run usually means the elements are too "
-                            "small for the part: pass a larger mesh_size_mm."),
+                "message": f"Gmsh meshing failed at {size:g} mm ({type(exc).__name__}: {detail}). {hint}",
                 "target_size_mm": size,
                 "size_basis": size_basis,
             }
