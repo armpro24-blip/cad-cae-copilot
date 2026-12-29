@@ -338,12 +338,12 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
     if hold:
         facts["hold"] = hold
     facts["margin"] = (
-        _yield_margin(package_path) if not hold and facts["claim_tier"] == "executed_solver_result" else None
+        yield_margin(package_path) if not hold and facts["claim_tier"] == "executed_solver_result" else None
     )
     return facts
 
 
-def _yield_margin(package_path: Path) -> dict[str, Any] | None:
+def yield_margin(package_path: Path) -> dict[str, Any] | None:
     """Yield strength / peak nodal von Mises, when both are recorded."""
     materials = _read_package_json(package_path, "simulation/cae_imports/parsed_materials.json")
     metrics = _read_package_json(package_path, "results/computed_metrics.json")
