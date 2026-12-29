@@ -386,7 +386,11 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float, 
     min_size = mesh_size_mm / 8
     for attempt in range(1, 4):
         usable = not quality["inverted_element_count"] or (points and not points["nonpositive_element_count"])
-        if (usable and not collapsed) or quality["element_count"] > _FOLD_RETRY_MAX_ELEMENTS:
+        if usable and not collapsed:
+            break
+        if quality["element_count"] > _FOLD_RETRY_MAX_ELEMENTS:
+            if strict_jacobian:
+                quality["local_repair_limit"] = _FOLD_RETRY_MAX_ELEMENTS
             break
         points = None
         report = quality["fold_retry"] = {"attempts": attempt, "status": "failed"}
@@ -1890,8 +1894,15 @@ def generate_mesh_for_package(
         jacobian.get("inverted_element_count") != 0
         or not (jacobian.get("min_scaled_jacobian") or 0) > 0
     ):
+        message = "Strict recovery could not establish positive minimum scaled Jacobian. Try another mesh_size_mm."
+        if limit := jacobian.get("local_repair_limit"):
+            message = (
+                f"Strict mesh failed. {jacobian['element_count']} elements exceed the local repair "
+                f"entry limit of {limit}. If sizing permits, try a larger mesh_size_mm to leave "
+                "room for local refinement. Recheck quality and convergence."
+            )
         return {"status": "mesh_failed", "code": "inverted_elements",
-                "message": "Strict recovery could not establish positive minimum scaled Jacobian. Try another mesh_size_mm.",
+                "message": message,
                 "target_size_mm": size, "jacobian": jacobian}
 
     # An element inverted where ccx evaluates it is not a quality concern but an

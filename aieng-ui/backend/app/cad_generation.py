@@ -1276,27 +1276,6 @@ def _aieng_excepthook(_etype, _exc, _tb):
 sys.excepthook = _aieng_excepthook
 
 
-# ---- aieng generated code ----
-__AIENG_GENERATED_CODE__
-# ---- end generated code ----
-
-_AIENG_SOURCE_LABEL_HINTS = __AIENG_SOURCE_LABEL_HINTS__
-
-# normalise: BuildPart context → Part
-if hasattr(result, "part"):
-    result = result.part
-
-# normalise: build123d's `+` can yield a ShapeList (e.g. Solid + Cylinder) which
-# has no single `.wrapped` and fails to export. Wrap any list-like result in a
-# Compound so the exporters always receive a single shape.
-if isinstance(result, (list, tuple)) or type(result).__name__ == "ShapeList":
-    _items = list(result)
-    if len(_items) == 1:
-        result = _items[0]
-    elif _items:
-        result = Compound(children=_items)
-
-
 def _aieng_bbox_contains(outer, inner, tol=1e-4):
     \"\"\"Return True if ``inner`` bounding box is contained within ``outer``.\"\"\"
     return (
@@ -1464,6 +1443,41 @@ def _aieng_recover_boolean_labels(result):
         return _new_result
     except Exception:
         return result
+
+
+_AIENG_SOURCE_LABEL_HINTS = __AIENG_SOURCE_LABEL_HINTS__
+
+
+def _aieng_previous_step(result):
+    \"\"\"The model an appended step starts from, with the part names it can still trace.
+
+    Names are recovered from the step before, so a step that loses them would
+    leave every later one without any.
+    \"\"\"
+    result = result.part if hasattr(result, "part") else result
+    if isinstance(result, (list, tuple)):
+        return result
+    named = _aieng_recover_boolean_labels(result)
+    return named if any(c.label for c in named.children) else result
+
+
+# ---- aieng generated code ----
+__AIENG_GENERATED_CODE__
+# ---- end generated code ----
+
+# normalise: BuildPart context → Part
+if hasattr(result, "part"):
+    result = result.part
+
+# normalise: build123d's `+` can yield a ShapeList (e.g. Solid + Cylinder) which
+# has no single `.wrapped` and fails to export. Wrap any list-like result in a
+# Compound so the exporters always receive a single shape.
+if isinstance(result, (list, tuple)) or type(result).__name__ == "ShapeList":
+    _items = list(result)
+    if len(_items) == 1:
+        result = _items[0]
+    elif _items:
+        result = Compound(children=_items)
 
 
 result = _aieng_recover_boolean_labels(result)
@@ -1648,7 +1662,8 @@ def _collect_parts(shape, include_assemblies=False):
             if is_assembly:
                 _walk_children()
             return
-        if labeled_descendants:
+        # Without any label the solids are still separate parts, as in an import.
+        if labeled_descendants or len(children) > 1:
             _walk_children()
             return
         out.append((None, _placed(), False))
@@ -5619,12 +5634,17 @@ def _packaged_step_input(package: Path) -> dict[str, bytes]:
         return {"imported_step": archive.read(_IMPORTED_STEP)} if _IMPORTED_STEP in archive.namelist() else {}
 
 
+# Stored sources carry this line, so it stays plain build123d; the runner swaps it.
+_APPEND_BOUNDARY = "previous_result = result.part if hasattr(result, 'part') else result\n"
+
+
 def _build_build123d_runner_script(code: str, timeout: int, template: str | None = None) -> str:
     source_hints = json.dumps(_extract_source_label_map(code), sort_keys=True)
     return (
         _build_resource_limit_preamble(_resource_limits_from_env(timeout))
         + (template if template is not None else _RUNNER_TEMPLATE)
-        .replace("__AIENG_GENERATED_CODE__", code)
+        .replace("__AIENG_GENERATED_CODE__",
+                 code.replace(_APPEND_BOUNDARY, "previous_result = _aieng_previous_step(result)\n"))
         .replace("__AIENG_SOURCE_LABEL_HINTS__", source_hints)
     )
 
@@ -8812,7 +8832,7 @@ def execute_build123d_code(
         storage_code = (
             prior_source
             + "\n\n# --- aieng append: previous step exposed as `previous_result` ---\n"
-            + "previous_result = result.part if hasattr(result, 'part') else result\n"
+            + _APPEND_BOUNDARY
             + "# --- new code (must reassign `result`) ---\n"
             + code
         )
