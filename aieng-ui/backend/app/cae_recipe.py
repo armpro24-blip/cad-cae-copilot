@@ -286,8 +286,22 @@ def _project_topology(step: bytes, stored: dict) -> dict:
     current = _step_topology(step)
     if current == stored:
         return current
-    # Pre-AddOptimal projects have no version marker. Require a whole-map match.
-    legacy = _extract_topology_ocp(step, legacy_bounds=True)
+    # A legacy measurement must never hide changed topology or ambiguous faces.
+    saved = stored.get("entities")
+    entities = current["entities"]
+    if not isinstance(saved, list) or len(saved) != len(entities) or dict(current, entities=saved) != stored:
+        return current
+    legacy_bounds = False
+    for entity, previous in zip(entities, saved):
+        if not isinstance(previous, dict) or entity.keys() != previous.keys():
+            return current
+        allowed = {"bounding_box", "volume"} if entity["type"] == "solid" else {"bounding_box"}
+        if any(entity[key] != previous[key] for key in entity.keys() - allowed):
+            return current
+        if entity.get("bounding_box") != previous.get("bounding_box"):
+            legacy_bounds = True
+
+    legacy = _extract_topology_ocp(step, legacy_bounds=legacy_bounds, legacy_volume=True)
     return legacy if legacy == stored else current
 
 
@@ -613,7 +627,8 @@ def _generated_topology(step: bytes, stored: dict) -> dict:
     # Reuse the importer's traversal on a stream, without its temporary STEP file.
     from aieng.geometry.backend import _build_entities_ocp
 
-    entities = _build_entities_ocp(_validated_solid(step))
+    # Generated CAD still stores part.volume using OCC default integration.
+    entities = _build_entities_ocp(_validated_solid(step), legacy_volume=True)
     saved = stored["entities"]
     body, = [e for e in saved if e["type"] == "solid"]
     if (set(stored) != {"format_version", "entities"} or stored["format_version"] != "0.1.0"
@@ -1456,33 +1471,44 @@ def _checked_replay(settings, event: dict, preview: dict, record: dict, saved: d
     return None
 
 
-def _solid_volume(step: bytes) -> float:
+def _solid_volume(step: bytes, recorded: float | None = None) -> tuple[float, float]:
+    """Return adaptive volume for comparison and exact evidence for record verification."""
     from aieng.geometry.backend import _build_entities_ocp
 
-    entities = _build_entities_ocp(_validated_solid(step))
+    solid = _validated_solid(step)
+    entities = _build_entities_ocp(solid)
     volume, = [e["volume"] for e in entities if e["type"] == "solid"]
+    evidence = volume
+    if recorded is not None and recorded != volume:
+        legacy = _build_entities_ocp(solid, legacy_volume=True)
+        old, = [e.get("volume") for e in legacy if e["type"] == "solid"]
+        if old == recorded:
+            evidence = old
     if not math.isfinite(volume) or volume <= 0:
         raise ValueError("Invalid STEP solid volume.")
-    return volume
+    return volume, evidence
 
 
-def _baseline_geometry(settings, project_id: str, digest: str, current_step: bytes, checks: list) -> dict:
+def _baseline_geometry(settings, project_id: str, trial: dict, current_step: bytes, checks: list) -> dict:
+    digest = trial["step_sha256"]
     match = next(_snapshot_steps(settings, project_id, digest), None)
     if match:
-        return _volume_comparison(*match, current_step, checks, "trial")
+        return _volume_comparison(*match, current_step, checks, "trial", trial["checks"])
     previous = _previous_import(settings, project_id, digest)
     if previous:
-        return _volume_comparison(None, *previous, current_step, checks, "trial")
+        return _volume_comparison(None, *previous, current_step, checks, "trial", trial["checks"])
     return dict(status="unverified", message="Baseline geometry unverified: no readable retained snapshot "
                 "or previous import with an active STEP matching the trial SHA-256.")
 
 
-def _volume_comparison(path: Path | None, member: str, step: bytes, current_step: bytes, checks: list, action: str) -> dict:
+def _volume_comparison(path: Path | None, member: str, step: bytes, current_step: bytes, checks: list,
+                       action: str, recorded_checks: list) -> dict:
     reference = dict(snapshot_id=path.stem) if path else dict(source="previous_import")
     label = f"`{path.stem}`" if path else "the previous import"
     try:
-        measured = _solid_volume(step)
-        latest = checks[0]["volume_mm3"] if checks else _solid_volume(current_step)
+        recorded = recorded_checks[0].get("volume_mm3") if recorded_checks else None
+        measured, evidence = _solid_volume(step, recorded)
+        latest, _ = _solid_volume(current_step)
     except Exception:
         return dict(status="unverified", **reference, member=member,
                     message=f"Baseline STEP hash matched {label}, but solid volumes remain unverified. "
@@ -1491,10 +1517,14 @@ def _volume_comparison(path: Path | None, member: str, step: bytes, current_step
     current_volume = "replay_volume_mm3" if action == "trial" else "trial_volume_mm3"
     source = "active STEP" if action == "trial" else "snapshot STEP"
     description = f"{label} {source}" if path else "active STEP from the previous import"
+    note = ""
+    if evidence != measured or (checks and checks[0].get("volume_mm3", latest) != latest):
+        note = " Changes use adaptive STEP volumes, not the historical mass readings."
     return dict(status="matched", **reference, member=member, volume_mm3=measured,
+                **({"recorded_volume_mm3": evidence} if evidence != measured else {}),
                 volume_change_mm3=delta, **{current_volume: latest},
                 message=f"Baseline geometry: {description} matches the {action} SHA-256. "
-                        f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).")
+                        f"Solid volume: {measured} → {latest} mm³ ({delta:+} mm³).{note}")
 
 
 _WARNING_LABELS = ("mesh revision missing", "load mapping fallback", "BC mapping fallback",
@@ -1758,8 +1788,11 @@ def _decision_markdown(draft: _MultiDraft, baseline: dict, current: dict, geomet
     before, after = baseline["checks"], current["checks"]
     mass = "Nominal mass unchecked in both revisions."
     if draft.max_mass_g is not None:
-        change = Decimal(str(after[0]["actual"])) - Decimal(str(before[0]["actual"]))
-        mass = f"Nominal mass change: {change:+.9g} g."
+        if "volume_change_mm3" in geometry:
+            change = geometry["volume_change_mm3"] * before[0]["density_kg_m3"] / 1_000_000
+            mass = f"Nominal mass change: {change:+.9g} g."
+        else:
+            mass = "Nominal mass change withheld: no common STEP volume measurement."
     fixed = draft.fix if isinstance(draft.fix, str) else location(draft.fix)
     lines = [
         "# Historical static load review",
@@ -1949,9 +1982,7 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             if not reference:
                 return None
             path, member, step = reference
-            geometry = _volume_comparison(path, member, step, current_step, preview["checks"], "replay")
-            if draft.max_mass_g is not None and geometry["status"] == "matched":
-                geometry["mass_g"] = replay["checks"][0]["actual"]
+            geometry = _volume_comparison(path, member, step, current_step, preview["checks"], "replay", replay["checks"])
             return _comparison(draft, replay, trial, geometry, blocked, [], record,
                                _reverse_mapping(replay["revalidation"]))
 
@@ -1965,10 +1996,10 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
         # The trial can predate an edit converting an import to generated CAD.
         if "binding_scope" not in trial:
             baseline.pop("binding_scope", None)
-        geometry = _baseline_geometry(settings, project_id, trial["step_sha256"], current_step, preview["checks"])
+        geometry = _baseline_geometry(settings, project_id, trial, current_step, preview["checks"])
         if draft.max_mass_g is not None:
             volume = trial["checks"][0]["volume_mm3"]
-            measured = geometry.get("volume_mm3", volume)
+            measured = geometry.get("recorded_volume_mm3", geometry.get("volume_mm3", volume))
             if measured != volume:
                 source = f"{geometry['snapshot_id']} STEP" if "snapshot_id" in geometry else "the previous import"
                 return dict(status="error", code="inconsistent_recipe_geometry", solver_calls=0,
@@ -1977,7 +2008,6 @@ def compare_recipe_history(settings, package: Path, project_id: str) -> dict | N
             check = _volume_mass_check(measured, saved["properties"], draft.max_mass_g)
             baseline["checks"].append(check)
             if geometry["status"] == "matched":
-                geometry["mass_g"] = check["actual"]
                 geometry["message"] += " Baseline nominal mass rechecked."
         if not _checked_history(trial, "trial", baseline, saved):
             return None
@@ -2014,6 +2044,9 @@ def _comparison(draft: _MultiDraft, baseline: dict, current: dict, geometry: dic
     baseline = dict(baseline, sampled_peaks=_sampled_peaks(baseline))
     current = dict(current, sampled_peaks=_sampled_peaks(current))
     rollback = current["action"] == "trial"
+    if draft.max_mass_g is not None and geometry["status"] == "matched":
+        geometry["mass_g"] = _volume_mass_check(
+            geometry["volume_mm3"], record["properties"], draft.max_mass_g)["actual"]
     page = _decision_markdown(draft, baseline, current, geometry, blocked, attempts)
     warning = ""
     if any(event.get("field_check", {}).get("status") == "mismatch" for event in (baseline, current)):

@@ -272,7 +272,8 @@ def _face_sample(face: Any) -> tuple[Any, Any, float]:
 
 
 def _extract_topology_ocp(
-    normalized_step_bytes: bytes, *, legacy_bounds: bool = False, import_warnings: list[str] | None = None
+    normalized_step_bytes: bytes, *, legacy_bounds: bool = False, legacy_volume: bool = False,
+    import_warnings: list[str] | None = None
 ) -> dict[str, Any]:
     """Perform real STEP topology extraction using OCP (Phase 7B.2 spike).
 
@@ -320,7 +321,7 @@ def _extract_topology_ocp(
         except OSError:
             pass
 
-    entities = _build_entities_ocp(shape, legacy_bounds=legacy_bounds)
+    entities = _build_entities_ocp(shape, legacy_bounds=legacy_bounds, legacy_volume=legacy_volume)
 
     if not any(e["type"] in ("solid", "face") for e in entities):
         raise ValueError(
@@ -361,7 +362,9 @@ def _extract_topology_ocp(
     }
 
 
-def _build_entities_ocp(shape: Any, *, legacy_bounds: bool = False) -> list[dict[str, Any]]:
+def _build_entities_ocp(
+    shape: Any, *, legacy_bounds: bool = False, legacy_volume: bool = False
+) -> list[dict[str, Any]]:
     """Traverse an OCP shape and build a list of topology entity dicts.
 
     All OCP imports are lazy. Properties that cannot be computed are omitted
@@ -412,10 +415,12 @@ def _build_entities_ocp(shape: Any, *, legacy_bounds: bool = False) -> list[dict
             BRepGProp.SurfaceProperties(face, props)
 
     def _volume_props(solid: Any, props: Any) -> None:
+        # Match STEP pair adaptive integration; older maps used OCC defaults.
+        args = () if legacy_bounds or legacy_volume else (1e-8, True)
         try:
-            BRepGProp.VolumeProperties_s(solid, props)
+            BRepGProp.VolumeProperties_s(solid, props, *args)
         except AttributeError:
-            BRepGProp.VolumeProperties(solid, props)
+            BRepGProp.VolumeProperties(solid, props, *args)
 
     def _mass_of(obj: Any, compute: Any) -> float | None:
         try:
