@@ -350,6 +350,16 @@ def _outer_group(phrase: str, pool: list[dict[str, Any]], body_names: dict[str, 
                       f"{'XYZ'[axis]} = {level * sign:.4g} mm"}
 
 
+def _together_hint(word: str, tied: list[dict[str, Any]], pool: list[dict[str, Any]],
+                   body_names: dict[str, str], scope_note: str) -> str:
+    """The words that select every tied face, or nothing when no words do."""
+    phrase = f"all outermost {word} faces"
+    group = _outer_group(phrase, pool, body_names, scope_note)["face_ids"]
+    if len(tied) < 2 or not {str(f["id"]) for f in tied} <= set(group):
+        return ""
+    return f"\"{phrase}{scope_note}\" for all {len(group)} together, "
+
+
 def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]:
     """Resolve one engineering-language face intent against a package topology.
 
@@ -530,6 +540,12 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         )
     component, best = aligned[0]
     wants_outer = any(word in lowered for word in _OUTERMOST_WORDS)
+
+    def outermost_hint() -> str:
+        """Offer the outermost face only when those words pick exactly one."""
+        words = f"outermost {matched_word}{scope_note}"
+        return f"\"{words}\", " if resolve_face_intent(topology, words)["status"] == "ok" else ""
+
     wants_largest = any(word in lowered for word in _LARGEST_WORDS)
     part_hint = "scope it to a part, " if len(body_names) > 1 else ""
 
@@ -545,9 +561,11 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         level = [pair for pair, pos in zip(aligned, positions)
                  if top_level - pos <= _LEVEL_TOLERANCE_MM]
         if len(level) > 1 and _area(level[1][1]) >= _area(level[0][1]) * _AMBIGUOUS_AREA_RATIO:
+            together = _together_hint(matched_word, [f for _c, f in level], pool, body_names, scope_note)
             return _fail(
                 f"{len(level)} faces sit at the outermost {matched_word} level{scope_note} with "
-                f"about the same area; {part_hint}pass an @face: pointer",
+                f"about the same area; {together and 'say ' + together}{part_hint}"
+                f"{'or ' if together else ''}pass an @face: pointer",
                 [f for _c, f in level[:6]], body_names,
             )
         component, best = level[0]
@@ -561,11 +579,13 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         }
 
     if rival_is_close:
+        tied = [f for _c, f in aligned if _area(f) >= _area(best) * _AMBIGUOUS_AREA_RATIO]
+        hints = (_together_hint(matched_word, tied, pool, body_names, scope_note)
+                 or ("" if wants_outer else outermost_hint()))
+        hints = (hints and "say " + hints) + part_hint
         return _fail(
             f"{len(aligned)} faces face {matched_word}{scope_note} about equally; "
-            + (f"say \"outermost {matched_word}\", " if not wants_outer else "")
-            + (part_hint or "")
-            + "or pass an @face: pointer",
+            + hints + ("or " if hints else "") + "pass an @face: pointer",
             [f for _c, f in aligned[:6]], body_names,
         )
 
@@ -592,13 +612,18 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         if (outermost is not best
                 and _position(outermost, axis, sign) - _position(best, axis, sign) > _LEVEL_TOLERANCE_MM):
             coordinate = "XYZ"[axis]
+            level = [f for (_c, f), pos in zip(aligned, positions)
+                     if _position(outermost, axis, sign) - pos <= _LEVEL_TOLERANCE_MM]
+            tied = [f for f in level if _area(f) >= max(map(_area, level)) * _AMBIGUOUS_AREA_RATIO]
+            outer_hint = (_together_hint(matched_word, tied, pool, body_names, scope_note)
+                          or outermost_hint())
             return {
                 "status": "ambiguous",
                 "face_ids": [],
                 "reason": (
                     f"{matched_word}{scope_note} could mean the largest {matched_word}-facing face "
-                    f"or the outermost one, and they differ. Say \"largest {matched_word}\" or "
-                    f"\"outermost {matched_word}\", {part_hint}or pass an @face: pointer"
+                    f"or the outermost one, and they differ. Say \"largest {matched_word}\", "
+                    f"{outer_hint}{part_hint}or pass an @face: pointer"
                 ),
                 "candidates": [
                     f"largest: {describe_face(best, body_names)}  at {coordinate} = "
