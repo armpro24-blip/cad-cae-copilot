@@ -648,7 +648,7 @@ def test_unnamed_parts_are_listed_one_by_one(runtime, tmp_path: Path) -> None:
         **project, "thumbnail": False,
         "code": "from build123d import *\nresult = Compound(children=[Box(4, 4, 4), Pos(9, 0, 0) * Box(2, 2, 2)])"})
     assert out["status"] == "ok"
-    [package] = (tmp_path / "data").rglob("packages/*.aieng")
+    [package] = [p for p in (tmp_path / "data").rglob("*.aieng") if "snapshots" not in p.parts]
     with zipfile.ZipFile(package) as archive:
         topology = json.loads(archive.read("geometry/topology_map.json"))
     assert sorted(e["volume"] for e in topology["entities"] if e["type"] == "solid") == [8, 64]
