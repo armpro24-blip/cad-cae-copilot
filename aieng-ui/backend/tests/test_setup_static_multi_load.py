@@ -385,12 +385,12 @@ def test_a_resultant_from_face_lists_refuses_a_rebind(beam, tmp_path: Path) -> N
 
 
 def test_a_refused_resultant_keeps_its_set_when_a_restraint_shares_it(beam, tmp_path: Path) -> None:
-    """The clamp recovers its face; the refused load must not ride along on the shared set."""
+    """The support recovers its face; the refused load must not ride along on the shared set."""
     from app.simulation_runner import normalize_cae_bindings
 
     runtime, project_id, _ = beam
     out = runtime.invoke_tool("cae.setup_static", {
-        "project_id": project_id, "material": "Al6061-T6", "fix": "right", "load": [
+        "project_id": project_id, "material": "Al6061-T6", "fix": {"at": "right", "type": "sliding"}, "load": [
             {"at": "right", "force_n": 300, "direction": "-Z"},
             {"at": "+X", "force_n": 400, "direction": "+Y"}]})
     assert out["status"] == "ok", out
@@ -425,7 +425,7 @@ def test_a_refused_resultant_keeps_its_set_when_a_restraint_shares_it(beam, tmp_
         loads = json.loads(zf.read("simulation/cae_imports/parsed_loads.json"))["loads"]
         bcs = json.loads(zf.read("simulation/cae_imports/parsed_boundary_conditions.json"))["boundary_conditions"]
         mapping = {m["cae_entity"]: m["face_ids"] for m in json.loads(zf.read("simulation/cae_mapping.json"))["mappings"]}
-    assert mapping[bcs[0]["target"]] == right_face          # the clamp recovered its face
+    assert mapping[bcs[0]["target"]] == right_face          # the support recovered its face
     assert mapping[loads[0]["target"]] == ["face_999"]      # the refused load did not follow it
 
 
