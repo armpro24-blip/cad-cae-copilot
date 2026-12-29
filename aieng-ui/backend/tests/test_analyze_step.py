@@ -759,6 +759,9 @@ def test_imported_parts_are_known_by_name_before_the_first_edit(runtime, tmp_pat
     edit = {**project, "thumbnail": False}
     moved = runtime.invoke_tool("cad.replace_part", {**edit, "label": "base_plate", "translation_mm": [0, 0, -1]})
     assert moved["status"] == "ok" and moved["regression_diff"]["verdict"] == "clean"
+    # The model now lists its assembly too, which changes with every part.
+    moved = runtime.invoke_tool("cad.replace_part", {**edit, "label": "base_plate", "translation_mm": [0, 0, 1]})
+    assert moved["regression_diff"]["verdict"] == "clean"
     replaced = runtime.invoke_tool("cad.replace_part", {**edit, "label": "sleeve_left", "code": (
         "from build123d import *\nbox = previous_result.bounding_box()\n"
         "result = Pos(-20, 0, box.max.Z) * Box(10, 10, 10)\nresult.label = 'sleeve_left'\n")})

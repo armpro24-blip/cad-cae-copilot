@@ -85,7 +85,7 @@ def _body_names(topology: dict[str, Any]) -> dict[str, str]:
     return {
         str(e.get("id")): str(e.get("name"))
         for e in (topology.get("entities") or [])
-        if isinstance(e, dict) and e.get("type") == "solid" and e.get("name")
+        if isinstance(e, dict) and e.get("type") == "solid" and e.get("name") and not e.get("assembly")
     }
 
 

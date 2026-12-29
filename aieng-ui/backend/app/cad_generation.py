@@ -4174,8 +4174,13 @@ def _diff_topology(
     regression. Parameter edits also allow verified translations following
     changed expected parts. With no expected set, no collateral judgment is made.
     """
-    a = _solids_by_name(before)
-    b = _solids_by_name(after)
+    def _parts(topology: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        # An assembly changes with each of its parts, so it is no part of its own here.
+        assemblies = {e.get("name") for e in (topology or {}).get("entities", []) if e.get("assembly")}
+        return {name: record for name, record in _solids_by_name(topology).items()
+                if name not in assemblies or name in (expected_parts or ())}
+
+    a, b = _parts(before), _parts(after)
 
     def _r(x: float) -> float:
         return round(float(x), 2)
