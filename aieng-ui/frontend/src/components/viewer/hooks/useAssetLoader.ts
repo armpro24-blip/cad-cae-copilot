@@ -10,6 +10,27 @@ import { fitCameraToObject } from "../../viewer/camera";
 import { ownedAssetResources } from "../assetResources";
 import { assetDisplayTransforms, deriveGlbScale, inGlbFrame } from "../coordinateFrames";
 
+// Metallic GLBs get little diffuse light and have no environment to reflect.
+// Keep this view-space key on the CAD materials, not field or highlight overlays.
+function lightCadMesh(node: THREE.Object3D) {
+  if (!(node instanceof THREE.Mesh)) return;
+  for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+    if (!(material instanceof THREE.MeshStandardMaterial) || material.metalness === 0) continue;
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `
+        float facing = max(normal.z, 0.0);
+        // Scale all channels together and ease off on already bright colours.
+        float peak = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+        outgoingLight += diffuseColor.rgb * metalnessFactor * (0.12 + facing * facing) / (0.4 + 1.65 * peak);
+        #include <opaque_fragment>
+        `,
+      );
+    };
+  }
+}
+
 /**
  * Load a GLB or STL preview asset into the scene, fit the camera, and report
  * load state. Result fields are painted by `useFieldColorOverlay`, so switching
@@ -65,6 +86,7 @@ export function useAssetLoader(
         assetDisplayTransforms.set(nextObject, { isGlb: true, scale: deriveGlbScale(nextObject, null) });
       }
 
+      nextObject.traverse(lightCadMesh);
       scene.add(nextObject);
 
       if (!fitCameraToObject(camera, controls, nextObject)) {
