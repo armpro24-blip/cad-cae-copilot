@@ -1305,6 +1305,19 @@ def _aieng_bbox_contains(outer, inner, tol=1e-4):
     )
 
 
+def _aieng_bbox_overlap(a, b):
+    \"\"\"Volume shared by two bounding boxes, as a fraction of the volume they span.\"\"\"
+    shared = 1.0
+    volumes = [1.0, 1.0]
+    for axis in "XYZ":
+        lows = [getattr(box.min, axis) for box in (a, b)]
+        highs = [getattr(box.max, axis) for box in (a, b)]
+        shared *= max(0.0, min(highs) - max(lows))
+        volumes = [v * (high - low) for v, low, high in zip(volumes, lows, highs)]
+    both = sum(volumes) - shared
+    return shared / both if both > 0 else 0.0
+
+
 def _aieng_extract_color_local(part):
     \"\"\"Normalize a build123d color attribute to an RGB float triplet.\"\"\"
     try:
@@ -1359,28 +1372,34 @@ def _aieng_recover_boolean_labels(result):
 
         # Collect labeled candidate operands from the user's namespace.
         _candidates = []
+        _previous = []
         for _name, _value in list(globals().items()):
             if _name.startswith("_") or _name in ("result", "build123d", "__builtins__"):
                 continue
             _hint = _AIENG_SOURCE_LABEL_HINTS.get(_name, {})
             _label = getattr(_value, "label", "") or _hint.get("label") or ""
             _color_hint = _hint.get("color")
+            _children = list(getattr(_value, "children", None) or []) if _name == "previous_result" else []
+            if any(getattr(_c, "label", "") for _c in _children):
+                _label = _color_hint = None  # The assembly's name is not a part's name.
             if _label or _color_hint:
                 _cand = _collect_candidate(_value, _label)
                 if _cand is not None:
                     if _cand[2] is None and _color_hint is not None:
                         _cand = (_cand[0], _cand[1], _color_hint, _cand[3])
                     _candidates.append(_cand)
+                    if _name == "previous_result" and _label:
+                        _previous.append(_cand)
             # ``previous_result`` is injected by append-mode execution; STEP import
             # preserves labels on immediate children but loses labels on leaf solids.
             # Use those labeled children as tight candidates instead of the aggregate.
-            if _name == "previous_result":
-                for _child in list(getattr(_value, "children", None) or []):
-                    _clabel = getattr(_child, "label", "") or ""
-                    if _clabel:
-                        _ccand = _collect_candidate(_child, _clabel)
-                        if _ccand is not None:
-                            _candidates.append(_ccand)
+            for _child in _children:
+                _clabel = getattr(_child, "label", "") or ""
+                if _clabel:
+                    _ccand = _collect_candidate(_child, _clabel)
+                    if _ccand is not None:
+                        _candidates.append(_ccand)
+                        _previous.append(_ccand)
         if not _candidates:
             return result
 
@@ -1399,6 +1418,11 @@ def _aieng_recover_boolean_labels(result):
                     if _cvolume < _best_volume:
                         _best_volume = _cvolume
                         _best_match = (_clabel, _ccolor)
+            if _best_match is None and _previous:
+                # A part that grew is no longer inside its old box, but still mostly fills it.
+                _overlap, _index = max((_aieng_bbox_overlap(_c[1], _sbbox), _i) for _i, _c in enumerate(_previous))
+                if _overlap > 0.5:
+                    _best_match = (_previous[_index][0], _previous[_index][2])
             return _best_match
 
         def _annotate_solid(_solid):

@@ -673,3 +673,31 @@ result = {operation}(part.edges().filter_by(Axis.Y).sort_by(Axis.X)[0], 1)
 """)[3]
     [solid] = [e for e in topology["entities"] if e["type"] == "solid"]
     assert solid["volume"] == pytest.approx(volume - 10 * removed, abs=0.01)
+
+
+@pytest.mark.parametrize("model, name", [
+    ("Compound(label='ASSEMBLY', children=[plate, pin])", "base_plate"),
+    ("plate", "base_plate"),
+])
+def test_a_part_keeps_its_name_when_it_grows(runtime, tmp_path: Path, model, name) -> None:
+    """A plate with a boss added took the name of the whole assembly."""
+    pytest.importorskip("build123d")
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "grown"})["id"]}
+    for mode, code in (("replace", f"""plate = Box(40, 30, 6)
+plate.label = "base_plate"
+pin = Pos(60, 0, 0) * Cylinder(3, 20)
+pin.label = "pin"
+result = {model}
+"""), ("append", """parts = list(previous_result.solids())
+big = max(range(len(parts)), key=lambda i: parts[i].volume)
+parts[big] += Pos(0, 0, 4) * Cylinder(4, 4)
+result = Compound(children=parts) if len(parts) > 1 else parts[0]
+""")):
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            **project, "mode": mode, "thumbnail": False, "code": "from build123d import *\n" + code})
+        assert out["status"] == "ok"
+    [package] = [p for p in (tmp_path / "data").rglob("*.aieng") if "snapshots" not in p.parts]
+    with zipfile.ZipFile(package) as archive:
+        topology = json.loads(archive.read("geometry/topology_map.json"))
+    solids = sorted((e for e in topology["entities"] if e["type"] == "solid"), key=lambda e: -e["volume"])
+    assert solids[0]["name"] == name and [e["name"] for e in solids[1:]] in ([], ["pin"])
