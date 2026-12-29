@@ -609,3 +609,18 @@ def test_an_axis_without_a_sign_is_refused_with_both_choices(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, {"at": "right", "force_n": 100, "direction": "z"})
     assert out["code"] == "bad_direction" and '"+Z" or "-Z"' in out["message"]
+
+
+def test_a_negative_force_needs_a_direction_and_is_pointed_out(beam, tmp_path: Path) -> None:
+    runtime, project_id, _ = beam
+    refused = _setup(runtime, project_id, {"at": "right", "force_n": -100})
+    assert refused["code"] == "bad_direction" and "positive size" in refused["message"]
+
+    out = _setup(runtime, project_id, {"at": "right", "force_n": -100, "direction": "-Z"})
+    assert out["status"] == "ok", out
+    assert any("opposite to the direction given" in w for w in out["warnings"])
+    (load,) = _loads_in_package(project_id, tmp_path / "data")
+    assert (load["value_n"], load["direction"]) == (100.0, [0.0, 0.0, 1.0])
+
+    suction = _setup(runtime, project_id, {"at": "right", "pressure_mpa": -1})
+    assert suction["status"] == "ok" and not suction["warnings"]

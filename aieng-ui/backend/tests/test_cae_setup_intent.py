@@ -469,3 +469,21 @@ def test_words_that_would_be_refused_again_are_not_offered():
     reason = resolve_face_intent(slopes, "top")["reason"]
     assert '"largest top"' in reason and '"outermost top"' not in reason and "all outermost" not in reason
     assert resolve_face_intent(slopes, "largest top")["face_ids"] == ["floor_a"]
+
+
+@pytest.mark.parametrize(("phrase", "face"), [
+    ("base plate bottom", "face_001"), ("Base-Plate top", "face_002"), ("top of the rib main", "face_020"),
+    ("underside", "face_001"), ("underside of base_plate", "face_001"),
+])
+def test_part_names_may_be_written_with_spaces(phrase, face) -> None:
+    assert resolve_face_intent(_BRACKET, phrase)["face_ids"] == [face]
+
+
+def test_words_for_a_place_do_not_become_a_part_name() -> None:
+    """A part labelled ``bolt_hole`` or ``top_face`` must not capture the plain words."""
+    entities = [{**e, "name": {"base_plate": "bolt_hole", "rib_main": "top_face"}.get(e.get("name"), e.get("name"))}
+                for e in _BRACKET["entities"]]
+    named = {"entities": entities}
+    assert sorted(resolve_face_intent(named, "bolt holes")["face_ids"]) == ["face_010", "face_011"]
+    assert resolve_face_intent(named, "top face")["status"] == "ambiguous"
+    assert resolve_face_intent(named, "top_face top")["face_ids"] == ["face_020"]

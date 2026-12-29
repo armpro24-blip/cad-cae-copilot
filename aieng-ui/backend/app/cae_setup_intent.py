@@ -33,7 +33,7 @@ __all__ = [
 # Axis words → (axis index, sign). Chinese aliases included because that is what
 # the engineers using this actually type.
 _AXIS_WORDS: dict[str, tuple[int, float]] = {
-    "bottom": (2, -1.0), "底": (2, -1.0), "底面": (2, -1.0), "下": (2, -1.0), "下表面": (2, -1.0),
+    "bottom": (2, -1.0), "underside": (2, -1.0), "底": (2, -1.0), "底面": (2, -1.0), "下": (2, -1.0), "下表面": (2, -1.0),
     "top": (2, 1.0), "顶": (2, 1.0), "顶面": (2, 1.0), "上": (2, 1.0), "上表面": (2, 1.0),
     "left": (0, -1.0), "左": (0, -1.0), "左侧": (0, -1.0), "-x": (0, -1.0),
     "right": (0, 1.0), "右": (0, 1.0), "右侧": (0, 1.0), "+x": (0, 1.0),
@@ -44,6 +44,9 @@ _AXIS_WORDS: dict[str, tuple[int, float]] = {
 
 _HOLE_WORDS = ("bolt hole", "bolt holes", "mounting hole", "mounting holes", "hole", "holes",
                "螺栓孔", "安装孔", "孔")
+# Words that say where, so on their own they are no part name.
+_PLACE_WORDS = {*_AXIS_WORDS, *(word for phrase in _HOLE_WORDS for word in phrase.split()),
+                "face", "part", "body", "solid", "assembly", "flat", "side", "end"}
 _HOLE_SIZE = re.compile(
     r"(?<![\w.,+-])(?P<first>\d+(?:\.\d+)?)\s*mm\s+(?P<after>radius|diameter)\b"
     r"|(?P<before>\bradius|\bdiameter|半径|直径|[ø⌀])\s*(?P<second>\d+(?:\.\d+)?)(?![\w.,]*\d)\s*(?:mm|毫米)?")
@@ -160,8 +163,14 @@ def _explicit_pointer(intent: str) -> list[str] | None:
 
 
 def _name_pattern(name: str) -> re.Pattern[str]:
-    """The whole name, so that "Base" is not found in "base_plate"."""
-    return re.compile(rf"(?<![a-z0-9_]){re.escape(name)}s?(?![a-z0-9_])", re.IGNORECASE)
+    """The whole name, so that "Base" is not found in "base_plate".
+
+    "base plate" also names ``base_plate``, unless the words name a place: "top face", "bolt holes".
+    """
+    words = [word for word in re.split(r"[ _-]+", name) if word]
+    is_place = all(word.lower() in _PLACE_WORDS for word in words)
+    spelled = re.escape(name) if is_place else "[ _-]+".join(map(re.escape, words))
+    return re.compile(rf"(?<![a-z0-9_]){spelled}s?(?![a-z0-9_])", re.IGNORECASE)
 
 
 def _unclear_part(phrase: str, body_names: dict[str, str]) -> str | None:
@@ -170,9 +179,8 @@ def _unclear_part(phrase: str, body_names: dict[str, str]) -> str | None:
     if unknown := re.search(r"(?<![a-z0-9:_])[a-z0-9]+(?:_[a-z0-9]+)+", phrase):
         return f"no part is named {unknown[0]!r}. {parts}" if body_names else (
             f"no part is named {unknown[0]!r}: the parts of this model have no names; use @face: pointers")
-    common = {*_AXIS_WORDS, *_HOLE_WORDS, "face", "part", "body", "solid", "assembly", "flat", "side", "end"}
     for word in re.findall(r"[a-z]{3,}", phrase):
-        fits = sorted({n for n in body_names.values() if word not in common and word in re.findall(r"[a-z]+", n.lower())})
+        fits = sorted({n for n in body_names.values() if word not in _PLACE_WORDS and word in re.findall(r"[a-z]+", n.lower())})
         if fits:
             return f"{word!r} is not a full part name. Say {' or '.join(fits[:6])}, or pass an @face: pointer"
     return None
