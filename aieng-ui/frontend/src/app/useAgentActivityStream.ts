@@ -21,6 +21,7 @@ import {
 
 type UseAgentActivityStreamArgs = {
   selectedId: string | null;
+  projectVersion?: string | null;
   geometryVersion: string | null;
   activeSessionId: string | null;
   activeRunId?: string | null;
@@ -43,6 +44,7 @@ type UseAgentActivityStreamArgs = {
 
 export function useAgentActivityStream({
   selectedId,
+  projectVersion,
   geometryVersion,
   activeSessionId,
   activeRunId,
@@ -66,7 +68,14 @@ export function useAgentActivityStream({
   const [liveSyncDetail, setLiveSyncDetail] = useState("Connecting to backend activity stream...");
   const [liveSyncLastEventAt, setLiveSyncLastEventAt] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(selectedId);
-  const [proposal, setProposal] = useState<{ projectId: string; url: string | null } | null>(null);
+  const [proposal, setProposal] = useState<{ projectId: string; id: string | null; version?: string } | null>(null);
+  const [subscribed, setSubscribed] = useState(false);
+  const lookup = useRef<AbortController | null>(null);
+  const dismissed = useRef<string[]>([]);
+
+  function showProposal(projectId: string, id: string | null, version?: string) {
+    if (!id || !dismissed.current.includes(id)) setProposal({ projectId, id, version });
+  }
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const activeRunIdRef = useRef<string | null | undefined>(activeRunId);
   const onAutopilotRunUpdateRef = useRef(onAutopilotRunUpdate);
@@ -94,6 +103,24 @@ export function useAgentActivityStream({
     selectedIdRef.current = selectedId;
     setProposal(null);
   }, [selectedId, geometryVersion]);
+
+  // Subscribe first so a completion between selection and connection cannot be lost.
+  useEffect(() => {
+    if (!selectedId || !projectVersion || !subscribed) return;
+    const controller = new AbortController();
+    lookup.current = controller;
+    void fetch(`${api.base}/api/projects/${encodeURIComponent(selectedId)}/cad-proposal`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(item => {
+        if (!controller.signal.aborted && item?.proposal_id && item.updated_at === projectVersion) {
+          showProposal(selectedId, item.proposal_id, projectVersion);
+        }
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) console.warn("Proposal lookup failed", error);
+      });
+    return () => controller.abort();
+  }, [selectedId, projectVersion, geometryVersion, subscribed]);
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -153,6 +180,7 @@ export function useAgentActivityStream({
       }
       setLiveSyncLastEventAt(new Date().toISOString());
       if (event.type === "connected") {
+        setSubscribed(true);
         setLiveSyncStatus("live");
         setLiveSyncDetail("Live updates connected");
         return;
@@ -172,18 +200,15 @@ export function useAgentActivityStream({
       const validationPreview = event.tool === "cad.validate_subpart" && event.write_files === false;
       if (current && event.project_id === current && (isProjectChange || isViewerAssetChange ||
           ((event.tool === "cad.execute_build123d" || validationPreview) && event.type === "tool_started"))) {
+        lookup.current?.abort();
         setProposal(null);
       }
       if ((isBuildDone && event.write_files === false) ||
           (validationPreview && event.type === "tool_completed" && event.status === "ok")) {
         if (isBuildDone && event.project_id === current) setCadGenerationProgressRef.current(null);
         if (current && event.project_id === current && event.proposal_id !== undefined) {
-          setProposal({
-            projectId: current,
-            url: event.proposal_id
-              ? `${api.base}/api/projects/${encodeURIComponent(current)}/cad-proposal/${encodeURIComponent(event.proposal_id)}`
-              : null,
-          });
+          lookup.current?.abort();
+          showProposal(current, event.proposal_id, event.updated_at);
         }
         return;
       }
@@ -298,6 +323,7 @@ export function useAgentActivityStream({
 
     };
     source.onerror = () => {
+      setSubscribed(false);
       setProposal(null);
       disconnected = true;
       setLiveSyncStatus((current) => nextStatusAfterStreamError(current));
@@ -340,8 +366,17 @@ export function useAgentActivityStream({
   }, [agentBusy, cadGenerationProgress, liveSyncStatus, selectedId]);
 
   return {
-    proposal: proposal?.projectId === selectedId ? proposal : null,
-    dismissProposal: () => setProposal(null),
+    proposal: proposal?.projectId === selectedId && (!proposal.version || proposal.version === projectVersion)
+      ? { projectId: proposal.projectId, url: proposal.id
+          ? `${api.base}/api/projects/${encodeURIComponent(proposal.projectId)}/cad-proposal/${encodeURIComponent(proposal.id)}`
+          : null }
+      : null,
+    dismissProposal: () => {
+      lookup.current?.abort();
+      // Retain at most as many dismissed IDs as the server can still offer.
+      if (proposal?.id) dismissed.current = [...dismissed.current.slice(-7), proposal.id];
+      setProposal(null);
+    },
     liveSyncStatus,
     liveSyncDetail,
     liveSyncLastEventAt,
