@@ -197,11 +197,10 @@ def list_snapshots(settings: Any, project_id: str, limit: int = _MAX_SNAPSHOTS) 
         "count": len(records),
         "snapshots": newest_first,
         "message": (
-            "Restore any of these with cad.restore_snapshot { snapshot_id } "
-            "(approval-gated). Snapshots are the most recent "
-            f"{_MAX_SNAPSHOTS} successful CAD mutations."
+            f"Up to {_MAX_SNAPSHOTS} local checkpoints. One edit can record both before and after. "
+            "Restore with cad.restore_snapshot { snapshot_id } (approval required)."
             if records
-            else "No snapshots yet — they are recorded after each successful CAD mutation."
+            else "No local checkpoints. Importing an .aieng file does not transfer snapshot history."
         ),
     }
 
@@ -436,7 +435,13 @@ def record_undo(settings: Any, project_id: str, before: dict[str, Any] | None) -
 
 
 def _history_target(directory: Path, project_id: str, package: Path) -> tuple[Path, bool, str]:
-    entry = json.loads((directory / "undo.json").read_text(encoding="utf-8"))
+    try:
+        entry = json.loads((directory / "undo.json").read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ValueError(
+            "No local undo or redo record. For a received project, open the previous .aieng "
+            "in a separate project. The original STEP may predate several edits."
+        ) from exc
     sid = entry["snapshot_id"]
     if not (_SNAPSHOT_ID_RE.fullmatch(sid) and entry["project_id"] == project_id
             and type(entry["redo"]) is bool and entry["revision_id"] == _revision(package)

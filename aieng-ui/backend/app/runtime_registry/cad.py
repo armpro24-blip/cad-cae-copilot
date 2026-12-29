@@ -885,8 +885,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.list_snapshots"),
         description=(
-            "Recent automatic CAD snapshot metadata after successful builds, edits, replacements and "
-            "removals. Roll back via cad.restore_snapshot."
+            "Local CAD checkpoints. An edit may have before and after snapshots. "
+            "Roll back via cad.restore_snapshot."
         ),
     )
 
