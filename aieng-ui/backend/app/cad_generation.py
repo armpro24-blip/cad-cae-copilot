@@ -6152,7 +6152,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     }
     if thumbnail and valid:
         projections = {}
-        image = render_mesh_thumbnail(stl, projections=projections if compare else None)
+        image = render_mesh_thumbnail(stl, projections=projections) if compare else render_mesh_thumbnail(stl)
         if image:
             if compare and brep_valid is True and len(solids) == 1 and topo.get("walls"):
                 try:
