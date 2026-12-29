@@ -1,6 +1,6 @@
 """What a STEP import produced, stated so a unit mix-up is visible.
 
-Used by `cae.analyze_step`.
+Used by `cae.analyze_step` and `aieng.convert`.
 """
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ def declared_length_unit(step_bytes: bytes) -> str | None:
     return None
 
 
-def imported_summary(package_path: Any, step_bytes: bytes) -> dict[str, Any]:
+def imported_summary(
+    package_path: Any, step_bytes: bytes, *, topology: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """What the import produced, in mm, and the unit the file declared.
 
     A unit mix-up scales every result: the same assembly exported as AP203
@@ -31,15 +33,13 @@ def imported_summary(package_path: Any, step_bytes: bytes) -> dict[str, Any]:
     (5080 x 2210 x 3810 mm). OpenCASCADE converts correctly; only the size,
     stated plainly, lets a reader see that the file itself is wrong.
     """
-    import json as _json
-    import zipfile as _zf
-
     summary: dict[str, Any] = {"declared_length_unit": declared_length_unit(step_bytes)}
-    try:
-        with zipfile.ZipFile(package_path) as zf:
-            topology = json.loads(zf.read("geometry/topology_map.json"))
-    except (KeyError, OSError, ValueError):
-        return summary
+    if topology is None:
+        try:
+            with zipfile.ZipFile(package_path) as zf:
+                topology = json.loads(zf.read("geometry/topology_map.json"))
+        except (KeyError, OSError, ValueError):
+            return summary
     boxes = [e["bounding_box"] for e in topology.get("entities") or []
              if isinstance(e, dict) and e.get("type") == "solid"
              and isinstance(e.get("bounding_box"), list) and len(e["bounding_box"]) == 6]
