@@ -589,3 +589,51 @@ def test_a_setup_that_cannot_be_prepared_fails_the_variant_not_the_study(monkeyp
     assert result["solver_executed"] is False
     assert result["status"] == "solve_error"
     assert "could not prepare the CAE setup" in result["error"]
+
+
+def _set_material(package: Path, **document) -> None:
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.writestr("simulation/cae_imports/parsed_materials.json", json.dumps({
+            "authored_by": "cae.setup_static",
+            "materials": [{"name": "Al6061-T6", "density": 2.7e-09, "yield_strength": 276.0}], **document}))
+
+
+@pytest.mark.parametrize(("peak", "stress_limit", "recommended"), [
+    (1283.0, None, False),
+    (276.0, None, True),
+    (1283.0, 2000.0, True),  # the caller's own limit counts
+])
+@pytest.mark.parametrize("study", ["sweep", "doe"])
+def test_a_design_above_yield_is_not_recommended_without_a_stress_limit(
+    valid_project, monkeypatch, study, peak, stress_limit, recommended,
+) -> None:
+    from app import doe_sizing_runner
+
+    _set_material(valid_project)
+    metrics = {"max_von_mises_stress": peak, "mass": 1.0}
+    if study == "sweep":
+        report = run_sizing_sweep(
+            None, "p", feature_id="f", parameter_name="t", values=[4.0], stress_limit=stress_limit,
+            evaluate_value=_fake_evaluator({4.0: metrics}))
+    else:
+        monkeypatch.setattr(doe_sizing_runner, "_expand_parameter_values", lambda spec, pkg: [4.0])
+        report = doe_sizing_runner.run_doe_sizing_study(
+            None, "p", parameters=[{"featureId": "f", "parameterName": name} for name in "tu"],
+            stress_limit=stress_limit,
+            evaluate_design_point=lambda point: {"value": point, "metrics": metrics, "solver_executed": True})
+    assert report["status"] == "ok", report
+    assert (report["recommended"] is not None) is report["safe_to_apply"] is recommended
+    assert ("yield strength of Al6061-T6 (276 MPa)" in report["recommendation_reason"]) is not recommended
+
+
+@pytest.mark.parametrize(("document", "density"), [
+    ({}, 2700.0),
+    ({"part_materials": {"rib": {}}}, None),
+    ({"authored_by": "import"}, None),  # its units are not known
+    ({"materials": []}, None),
+])
+def test_the_density_comes_from_a_single_setup_material(valid_project, document, density) -> None:
+    from app.sizing_sweep_runner import setup_material
+
+    _set_material(valid_project, **document)
+    assert setup_material(valid_project).get("density_kg_m3") == density
