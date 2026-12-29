@@ -107,3 +107,34 @@ def test_a_rebuild_keeps_the_part_material():
     rebuilt = _graph()
     carry_assignments(_graph(lower="Steel-1045"), rebuilt)
     assert [f["parameters"].get("material") for f in rebuilt["features"]] == ["Steel-1045", None]
+
+
+def _imported(tmp_path, *names):
+    """An imported STEP: its graph lists recognised shapes, its topology the parts."""
+    pkg = tmp_path / "imported.aieng"
+    solids = [{**_solid(n, z), "id": f"body_{z}"} for z, n in enumerate(names)]
+    face = {"id": "face_001", "type": "face", "body_id": "body_1"}
+    with zipfile.ZipFile(pkg, "w") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [*solids, face]}))
+        zf.writestr("graph/feature_graph.json", json.dumps(
+            {"features": [{"id": "feat_rib_001", "type": "rib", "name": "Rib candidate"}]}))
+    return pkg
+
+
+@pytest.mark.parametrize("said", ["Foot_Plate", "Foot Plate"])
+def test_a_part_of_an_imported_step_takes_a_material(tmp_path, said):
+    pkg = _imported(tmp_path, "Arm", "Foot_Plate")
+    for material in ("Steel-1045", "Al6061-T6"):
+        assert set_part_material(None, None, str(pkg), said, material)["part_name"] == "Foot_Plate"
+    with zipfile.ZipFile(pkg) as zf:
+        graph, topology = (json.loads(zf.read(n)) for n in ("graph/feature_graph.json", "geometry/topology_map.json"))
+    [part] = [f for f in graph["features"] if f["type"] == "named_part"]
+    assert part["geometry_refs"] == {"body": "body_1", "faces": ["face_001"]}
+    _, assigned = compose_setup({**ALU, "name": "Steel-1045"}, graph, topology)
+    assert assigned == {"Foot_Plate": "Al6061-T6"}
+
+
+def test_an_unknown_part_is_refused_with_the_real_names(tmp_path):
+    result = set_part_material(None, None, str(_imported(tmp_path, "Arm", "Foot_Plate")), "Leg", "Al6061-T6")
+    assert result["code"] == "part_not_found"
+    assert "Foot_Plate" in result["message"] and "Rib candidate" not in result["message"]

@@ -2088,7 +2088,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             except ValueError as exc:
                 return {"status": "error", "code": "setup_write_failed", "message": str(exc)}
             # Fewer supports or loads than before: a row kept for a removed one is refused on writing.
-            removed = earlier_ids - {item["id"] for item in bindings}
+            # A gravity load reuses the id of a face load but binds no face.
+            removed = earlier_ids - {item["id"] for item in bindings if item["target"].startswith("@face:")}
             rows = mapping.get("mappings")
             if removed and isinstance(rows, list):
                 kept = [row for row in rows if not (isinstance(row, dict) and isinstance(row.get("maps_to"), dict)
