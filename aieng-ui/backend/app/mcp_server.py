@@ -1345,7 +1345,7 @@ def _reserve_stdout_for_protocol() -> None:
         io.BufferedWriter(io.FileIO(protocol_fd, "wb")), encoding="utf-8", write_through=True)
 
 
-def _run_doctor_cli(mcp: FastMCP) -> int:
+def _run_doctor_cli(mcp: FastMCP, *, cad_surface: bool) -> int:
     """Print setup diagnostics to stdout and return an exit code (#229).
 
     Safe to print to stdout here — the stdio JSON-RPC protocol is not running in
@@ -1380,8 +1380,9 @@ def _run_doctor_cli(mcp: FastMCP) -> int:
         backend_url=_BACKEND_URL or os.environ.get("AIENG_BACKEND_URL"),
         tool_count=tool_count,
         http_get=_http_get,
-        missing_modules=_failed_imports(mcp_doctor.ANALYSIS_MODULES),
-        ccx=resolve_ccx_command(),
+        cad_surface=cad_surface,
+        missing_modules=_failed_imports(mcp_doctor.CAD_MODULES if cad_surface else mcp_doctor.ANALYSIS_MODULES),
+        ccx=None if cad_surface else resolve_ccx_command(),
         workbench=workbench_build(Settings.from_env().platform_root) is not None,
     )
     print(mcp_doctor.format_report(report))
@@ -1503,7 +1504,7 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("registered %d tools", len(mcp._tool_manager._tools))  # type: ignore[attr-defined]
 
     if args.doctor:
-        return _run_doctor_cli(mcp)
+        return _run_doctor_cli(mcp, cad_surface=args.cad_tool_surface)
 
     if not args.http:
         _reserve_stdout_for_protocol()

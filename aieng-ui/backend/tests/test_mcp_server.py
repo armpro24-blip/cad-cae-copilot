@@ -2230,7 +2230,7 @@ def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
     monkeypatch.setenv("AIENG_MCP_COMPACT_SURFACE", "1")
     monkeypatch.setenv("AIENG_MCP_EXPERIMENTAL_TOOLS", "1")
     servers = []
-    monkeypatch.setattr(ms, "_run_doctor_cli", lambda server: servers.append(server) or 0)
+    monkeypatch.setattr(ms, "_run_doctor_cli", lambda server, *, cad_surface: servers.append(server) or 0)
     assert ms.main(["--cad-tool-surface", "--doctor"]) == 0
     server, = servers
     assert "CAD-only" in server.instructions
@@ -2253,6 +2253,30 @@ def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
         assert tool.parameters == default[name].parameters
         assert tool.description == default[name].description
         assert tool.annotations == default[name].annotations
+
+
+@pytest.mark.parametrize("missing", [None, "build123d", "PIL"])
+def test_cad_doctor_checks_cad_not_simulation(monkeypatch, mcp_server, capsys, missing) -> None:
+    import importlib
+
+    from app import mcp_server as ms, runtime_tool_registry
+
+    def check_import(name):
+        if name == "gmsh":
+            pytest.fail("CAD-only doctor checked gmsh")
+        if name == missing:
+            raise OSError("native load failed")
+
+    monkeypatch.setattr(ms, "_build_mcp_server", lambda **kwargs: mcp_server)
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: pytest.fail("checked solver"))
+    monkeypatch.setattr(importlib, "import_module", check_import)
+    assert ms.main(["--cad-tool-surface", "--doctor"]) == (1 if missing == "build123d" else 0)
+    output = capsys.readouterr().out
+    if missing:
+        assert f"{missing} (OSError: native load failed)" in output
+    else:
+        assert "[OK] analysis_stack: build123d and thumbnail renderer import" in output
+    assert "[SKIP] solver: simulation unavailable in CAD-only mode" in output
 
 
 @pytest.mark.parametrize("flag", ["--compact-tool-surface", "--experimental-tools"])
