@@ -850,7 +850,7 @@ export type ProjectSummary = {
         }> | null;
       };
       design_target_comparisons?: DesignTargetComparisons | null;
-      revalidation_status?: { requires_revalidation?: boolean };
+      revalidation_status?: { requires_revalidation?: boolean; reason?: string | null };
       current_target_comparison?: {
         summary: NonNullable<DesignTargetComparisons["summary"]>;
         items: CurrentTargetItem[];

@@ -19,10 +19,21 @@ const TIERS: Record<string, [string, VerdictTone]> = {
   critique_finding: ["Rule check only", "warn"],
   imported_computed_metrics: ["Imported numbers", "warn"],
   unreliable_mesh: ["Mesh too coarse", "bad"],
-  stale_geometry: ["Outdated: model changed", "bad"],
   missing_or_unknown: ["Not evaluated", "idle"],
   unverified: ["Unverified", "bad"],
 };
+
+export function staleResult(result: ResultSummary | null | undefined) {
+  const status = result?.revalidation_status;
+  if (result?.result_contract?.claim_tier === "stale_geometry" ||
+      (status?.requires_revalidation && status.reason === "geometry_changed")) {
+    return { label: "Outdated: model changed", warning: "Solved before the last model change. Solve again for this shape." };
+  }
+  if (!status?.requires_revalidation) return;
+  return status.reason === "setup_changed"
+    ? { label: "Setup changed", warning: "Historical results. The analysis setup changed. Solve again for this setup." }
+    : { label: "Needs revalidation", warning: "Historical results. Revalidate before use." };
+}
 
 /**
  * "Did it solve", "can the number be trusted" and "does the design pass" are
@@ -31,6 +42,7 @@ const TIERS: Record<string, [string, VerdictTone]> = {
  */
 export function resolveVerdicts(result: ResultSummary | null | undefined): Verdict[] {
   const contract = result?.result_contract;
+  const stale = staleResult(result);
   const runs = contract?.completed_solver_run_ids ?? [];
   const solve: Verdict = {
     key: "solve",
@@ -54,10 +66,20 @@ export function resolveVerdicts(result: ResultSummary | null | undefined): Verdi
   };
 
   const acceptance = compareTargets(result);
-  if (contract?.claim_tier === "stale_geometry" || result?.revalidation_status?.requires_revalidation) {
-    acceptance.detail = result?.current_target_comparison === undefined
-      ? [`Before the model changed: ${acceptance.value}.`]
-      : ["Recheck the current loads and supports before solving again."];
+  if (stale) {
+    if (runs.length) {
+      solve.value = "Past solve";
+      solve.tone = "warn";
+    }
+    credibility.value = stale.label;
+    credibility.tone = "bad";
+    acceptance.detail = [stale.warning];
+    if (result?.current_target_comparison !== undefined) {
+      acceptance.detail.push("Recheck the current loads and supports before solving again.");
+    }
+    if (result?.current_target_comparison === undefined && result?.design_target_comparisons?.summary) {
+      acceptance.detail.unshift(`Archived checks: ${acceptance.value}.`);
+    }
     acceptance.value = "Solve again to know";
     acceptance.tone = "idle";
   }

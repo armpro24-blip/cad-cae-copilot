@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { LiveSyncStatus } from "../../appUtils";
 import { formatFieldValue } from "../viewer/resultFields";
-import { resolveVerdicts, type Verdict } from "../../app/verdicts";
+import { resolveVerdicts, staleResult, type Verdict } from "../../app/verdicts";
 import type { ProjectSummary } from "../../types";
 
 type StatusStripProps = {
@@ -70,6 +70,7 @@ export function StatusStrip({ summary, loadCase, live }: StatusStripProps) {
         ))}
       </div>
       <div className="wb-status-facts">
+        {(stress || displacement) && staleResult(result) && <strong>Historical results</strong>}
         {stress && <span title="Peak of nodal-averaged stress">Peak stress <b>{formatFieldValue(stress.value, stress.unit)}</b></span>}
         {displacement && <span>Max displacement <b>{formatFieldValue(displacement.value, displacement.unit)}</b></span>}
         {!message && loadCase && <span className="wb-status-minor">Load case <b data-i18n-skip>{loadCase}</b></span>}

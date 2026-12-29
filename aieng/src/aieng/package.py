@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 import json
+import re
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -170,10 +172,12 @@ def build_step_import_manifest(model_id: str) -> dict[str, Any]:
 
 def model_id_from_package_path(out: str | Path) -> str:
     """Infer a stable model ID from the output package filename."""
-    model_id = Path(out).stem.strip()
-    if not model_id:
+    stem = Path(out).stem
+    if not stem:
         raise ValueError("could not infer model_id from output path")
-    return model_id
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", stem):
+        return stem
+    return "model_" + hashlib.sha256(stem.encode("utf-8")).hexdigest()
 
 
 def read_manifest(package_path: str | Path) -> dict[str, Any]:

@@ -31,7 +31,7 @@ type ViewerPaneProps = {
   onSelectLoadCase(id: string): void;
   caeSetupOverlay?: CaeSetupOverlayResponse | null;
   caeResultsAvailable: boolean;
-  resultsOutdated?: boolean;
+  resultWarning?: string;
   fieldRegions: FieldRegionsDocument | null;
   meshDiagnostics: MeshDiagnosticsResponse | null;
   compareGlb: ArrayBuffer | null;
@@ -63,7 +63,7 @@ export function ViewerPane({
   onSelectLoadCase,
   caeSetupOverlay,
   caeResultsAvailable,
-  resultsOutdated,
+  resultWarning,
   fieldRegions,
   meshDiagnostics,
   compareGlb,
@@ -109,7 +109,7 @@ export function ViewerPane({
           <FieldLegend
             descriptor={activeFieldDescriptor}
             config={fieldOverlayConfig}
-            outdated={resultsOutdated}
+            warning={resultWarning}
             onChange={onFieldOverlayConfigChange}
           />
         )}
