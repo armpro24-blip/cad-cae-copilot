@@ -347,8 +347,8 @@ from build123d import *
 # the shim as well.
 _AIENG_ORIGINAL_COMPOUND = Compound
 
-# build123d writes part names byte by byte: "Träger" reached the STEP file as
-# "TrÃ¤ger" and other CAD showed it so. The second argument reads UTF-8.
+# build123d writes part names byte by byte, so the "ä" of "Träger" reached the STEP
+# file, and other CAD, as two wrong letters. The second argument reads UTF-8.
 import build123d.exporters3d as _aieng_exporters
 _aieng_extended_string = _aieng_exporters.TCollection_ExtendedString
 _aieng_exporters.TCollection_ExtendedString = lambda text: _aieng_extended_string(text, True)
