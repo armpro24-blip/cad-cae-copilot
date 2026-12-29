@@ -5123,9 +5123,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             "message": _FOLDED_MESSAGE,
                         }
                 active, _, validator = _active_geometry(zf)
+            runs = {run["run_id"]: run for run in list_runs(package_path)}
+            # A frequency and a stress have no before and after: compare with the last run of this type.
+            analysis = runs.pop(run_id, {}).get("analysis_type")
             previous = [
-                run for run in list_runs(package_path)
-                if run["run_id"] != run_id and run["solver_executed"] and run["frd_member"]
+                run for run in runs.values()
+                if run["solver_executed"] and run["frd_member"]
+                and (analysis is None or run["analysis_type"] in (analysis, None))
             ]
             if previous:
                 _order_results(previous, active, validator)
