@@ -2762,7 +2762,8 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         # dead as an NSET bound to one, and is recovered the same way.
         recovered, matched_by = (None, "") if fid in face_ids else _reresolve(item)
         if recovered is None:
-            _explain_words(item.get("target_selector"))
+            if fid not in face_ids:  # The words of a face that is still there have not failed.
+                _explain_words(item.get("target_selector"))
             if fid is None:
                 return False
             # An explicit pointer is authoritative: it was just written by
