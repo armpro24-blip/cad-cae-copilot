@@ -343,6 +343,7 @@ def _local_evidence(archive: ZipFile) -> str:
     # The original cuts may have changed operand tolerances. Start from fresh imports.
     source, _ = _read_single(archive, "geometry/source.step")
     generated, _ = _read_single(archive, "geometry/generated.step")
+    changes = _wall_changes(source, generated, "source", "generated")
     regions = []
     for direction, material, opposite in (("added", generated, source), ("removed", source, generated)):
         try:
@@ -364,9 +365,9 @@ def _local_evidence(archive: ZipFile) -> str:
         except Exception:
             continue  # Still try the other direction.
     if not regions:
-        return ""
+        return changes
     return (" Local OCC checks only (incomplete, may overlap; do not sum; no approval): "
-            + "; ".join(regions))
+            + "; ".join(regions) + changes)
 
 
 def _recorded_last_edit(snapshot: Path, archive: ZipFile) -> dict | None:
@@ -407,7 +408,8 @@ def _bounded_faces(before: TopoDS_Shape, after: TopoDS_Shape) -> tuple[dict, dic
     return solid_faces([before]), solid_faces([after])
 
 
-def _wall_changes(before: TopoDS_Shape, after: TopoDS_Shape) -> str:
+def _wall_changes(before: TopoDS_Shape, after: TopoDS_Shape,
+                  original: str = "reference", edited: str = "delivered") -> str:
     try:
         from ..step_change_list import _measurements
 
@@ -417,7 +419,7 @@ def _wall_changes(before: TopoDS_Shape, after: TopoDS_Shape) -> str:
             return ""
         limit = 8
         return (
-            "\nPartial measured wall changes in STEP XYZ (mm), reference (original) → delivered (edited). "
+            f"\nPartial measured wall changes in STEP XYZ (mm), {original} (original) → {edited} (edited). "
             "Matched axis-aligned walls only; no preservation, fit or approval inferred.\n"
             + "\n".join(rows[:limit])
             + (f"\n{len(rows) - limit} more omitted." if len(rows) > limit else "")

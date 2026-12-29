@@ -356,6 +356,48 @@ def test_invalid_cut_local_evidence(project, monkeypatch, case):
         assert "removed 1 mm3 XYZ mm [-3,0,0] to [-2,1,1]" in message
 
 
+def test_invalid_cut_wall_changes(project, monkeypatch):
+    pytest.importorskip("build123d")
+    from build123d import Box, Compound, Cylinder, Pos, Vertex
+    from app import step_bore
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+
+    def plate(radius):
+        return Box(90, 10, 5).cut(*(Pos(x, 0, 0) * Cylinder(radius, 8) for x in range(-40, 41, 10)))
+
+    _step(package, "source", Compound(children=[Vertex(50, 0, 0), plate(2)]))
+    _step(package, "generated", plate(3))
+    result = inspect(compare_step_pair=True)
+    assert result["removed"]["volume_mm3"] == pytest.approx(225 * math.pi)
+    assert "wall changes" not in result["scope"]
+
+    def invalid(*args):
+        raise step_pair._InvalidCut("Invalid cut")
+
+    monkeypatch.setattr(step_pair, "_difference", invalid)
+    error = inspect(compare_step_pair=True)
+    message = error["message"]
+    assert error["status"] == "error" and message.startswith("422: Invalid cut. Net change only:")
+    assert "added and removed volumes and locations unknown" in message
+    assert "standalone vertices excluded (source=1)" in message
+    assert "incomplete, may overlap; do not sum; no approval" in message
+    assert "source (original) → generated (edited)" in message
+    assert "Matched axis-aligned walls only; no preservation, fit or approval inferred" in message
+    assert message.count("inward diameter 4.0000 → 6.0000 mm") == 8
+    assert "1 more omitted." in message
+
+    with monkeypatch.context() as patch:
+        patch.setattr(step_pair, "_boolean", invalid)
+        message = inspect(compare_step_pair=True)["message"]
+        assert "Local OCC" not in message and "inward diameter 4.0000 → 6.0000 mm" in message
+
+    monkeypatch.setattr(step_bore, "solid_faces", invalid)
+    message = inspect(compare_step_pair=True)["message"]
+    assert "wall changes" not in message and "Local OCC checks only" in message
+
+
 @pytest.mark.parametrize("case", ["current", "missing", "invalid", "stale", "gap", "duplicate", "malformed", "oversize"])
 def test_pair_separates_recorded_edit_from_step_delta(project, case):
     pytest.importorskip("build123d")
