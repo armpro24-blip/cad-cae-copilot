@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { layoutLabels } from "../labelSprite";
 
 // OrbitControls is imported as a value (constructor).  We alias the instance
 // type so we can store it in a ref without tripping over the namespace/type
@@ -82,6 +83,9 @@ export function useThreeScene(
     fieldRegionGroup.name = "field-region-group";
     scene.add(fieldRegionGroup);
     fieldRegionGroupRef.current = fieldRegionGroup;
+    scene.onBeforeRender = ({ domElement }, _scene, camera) => {
+      layoutLabels(camera, domElement.clientWidth, domElement.clientHeight, [markerGroup, caeSetupGroup, fieldRegionGroup]);
+    };
 
     const meshPreviewGroup = new THREE.Group();
     meshPreviewGroup.name = "mesh-preview-group";
