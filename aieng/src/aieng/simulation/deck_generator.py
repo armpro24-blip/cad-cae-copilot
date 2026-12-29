@@ -468,6 +468,15 @@ def generate_solver_input_package(
     bcs = _resolve_boundary_conditions(setup, parsed_bcs, cae_mapping, warnings)
     if not bcs:
         missing.append("boundary_conditions")
+    elif analysis_type in ("thermal", "thermal_structural") and not any(
+        int(bc.get("dof_start") or 1) <= 11 <= int(bc.get("dof_end") or 3) for bc in bcs
+    ):
+        # CalculiX otherwise stops with "too many cutbacks".
+        raise MissingSetupError(
+            f"A {analysis_type} analysis needs a temperature on at least one face. Add a boundary condition with "
+            "dof_start 11, dof_end 11 and the temperature as value through cae.apply_setup_patch.",
+            missing_items=["temperature_boundary_conditions"],
+        )
 
     loads = _resolve_loads(setup, parsed_loads, cae_mapping, warnings)
     # Loads are required for static and buckling (the reference perturbation

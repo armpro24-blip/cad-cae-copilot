@@ -16,7 +16,12 @@ from aieng.replace_file import replace_file
 from aieng.cae_run_comparison import compare_runs as _compare_runs
 from aieng.simulation import GEOMETRY_STEP_MEMBERS
 from aieng.simulation.cae_mapping_writer import mapping_target_id
-from aieng.simulation.deck_generator import next_run_id, normalize_analysis_type
+from aieng.simulation.deck_generator import (
+    next_run_id,
+    normalize_analysis_type,
+    supported_analysis_types,
+    unsupported_analysis_type,
+)
 from aieng.simulation.parse_once import reuse_parsed_files
 
 from .. import blocked_reason_codes as _blocked_reason_codes
@@ -1670,6 +1675,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 )
                 mapping_path = "simulation/cae_mapping.json"
                 mapping = _json.loads(zf.read(mapping_path)) if mapping_path in names else None
+                # The supports and loads an earlier call authored, all replaced by this one.
+                earlier_ids = {
+                    str(entry.get("id"))
+                    for key in ("boundary_conditions", "loads")
+                    if (member := f"simulation/cae_imports/parsed_{key}.json") in names
+                    and isinstance(document := _json.loads(zf.read(member)), dict)
+                    and document.get("authored_by") == "cae.setup_static"
+                    for entry in document.get(key) or [] if isinstance(entry, dict)
+                }
                 feature_graph = (
                     _json.loads(zf.read(_parts.FEATURE_GRAPH_PATH))
                     if _parts.FEATURE_GRAPH_PATH in names else {}
@@ -1689,6 +1703,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
         analysis_type = str(inp.get("analysis_type") or "static")
         solver_settings: dict[str, Any] = {"solver": "CalculiX", "analysis_type": analysis_type}
+        if unsupported_analysis_type(solver_settings) is not None:
+            return {"status": "error", "code": "unsupported_analysis_type",
+                    "message": f"analysis_type {analysis_type!r} is not available. Supported: "
+                               f"{', '.join(supported_analysis_types())}."}
         modal = normalize_analysis_type(solver_settings) == "modal"
         if "num_modes" in inp:
             count = inp["num_modes"]
@@ -2002,6 +2020,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "content": authored_setup_document(
                     "loads", loads, authored_by="cae.setup_static"),
             })
+        elif (earlier := "simulation/cae_imports/parsed_loads.json") in names:
+            # Kept, the earlier setup's force was solved while this call reported no load.
+            patches.append({"action_type": "delete_file", "path": earlier})
+            setup_warnings.append("No load was given, so the loads of the earlier setup were removed.")
 
         # Every reader prefers a non-empty simulation/setup.yaml (written by AI
         # preprocessing or a hand patch) over the parsed_* artifacts written here:
@@ -2044,6 +2066,14 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     mapping, prior_setup, bindings)
             except ValueError as exc:
                 return {"status": "error", "code": "setup_write_failed", "message": str(exc)}
+            # Fewer supports or loads than before: a row kept for a removed one is refused on writing.
+            removed = earlier_ids - {item["id"] for item in bindings}
+            rows = mapping.get("mappings")
+            if removed and isinstance(rows, list):
+                kept = [row for row in rows if not (isinstance(row, dict) and isinstance(row.get("maps_to"), dict)
+                                                    and row["maps_to"].get("cae_target_id") in removed)]
+                changed = changed or len(kept) != len(rows)
+                mapping["mappings"] = kept
             if mapping.get("stale"):
                 if _refresh_stale_setup_mapping(mapping, bindings, topology):
                     changed = True
@@ -2106,7 +2136,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 if load["hit"] else ""))
         if not loads and analysis_type in ("static", "buckling", "buckle"):
             summary_lines.append(
-                "load: NONE — a static analysis needs one; nothing will move."
+                f"load: NONE — a {analysis_type} analysis needs one; the solver input is refused without it."
             )
 
         has_mesh = False

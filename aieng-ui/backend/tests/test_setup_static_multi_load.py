@@ -282,6 +282,37 @@ def test_an_impossible_material_value_is_refused(beam, wrong, named) -> None:
     assert out["code"] == "material_impossible" and named in out["message"]
 
 
+def test_a_setup_without_a_load_does_not_keep_the_earlier_one(beam) -> None:
+    """The response said "load: NONE" while the earlier 1000 N was solved."""
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+    assert _setup(runtime, project_id, {"at": "right", "force_n": 1000, "direction": "-Z"})["status"] == "ok"
+    out = _setup(runtime, project_id, None)
+    assert out["status"] == "ok" and any("earlier setup were removed" in w for w in out["warnings"])
+    runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 10})
+    deck = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
+    assert deck["status"] == "error" and "missing required setup: loads" in json.dumps(deck)
+
+
+def test_a_thermal_analysis_without_a_temperature_is_refused_before_the_solve(beam) -> None:
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "thermal"})
+    assert out["status"] == "ok", out
+    runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 10})
+    deck = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
+    assert deck["status"] == "error" and "needs a temperature on at least one face" in json.dumps(deck)
+
+
+def test_an_unavailable_analysis_is_refused_at_setup(beam) -> None:
+    runtime, project_id, _ = beam
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "fatigue",
+        "load": {"at": "right", "force_n": 100, "direction": "-Z"}})
+    assert out["code"] == "unsupported_analysis_type" and "static" in out["message"]
+
+
 def test_forces_that_cancel_are_refused(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, [
@@ -537,3 +568,24 @@ def test_the_pipeline_says_when_the_peak_is_above_yield(beam) -> None:
     assert within["yield_mpa"] == over["yield_mpa"] == 276
     assert within["ratio"] > 1 and "note" not in within
     assert over["ratio"] == pytest.approx(within["ratio"] / 1000, rel=0.01) and "above yield" in over["note"]
+
+
+@pytest.mark.skipif(not _ccx_available(), reason="CalculiX is not installed")
+def test_a_new_setup_with_fewer_supports_and_loads_solves_like_a_fresh_one(beam) -> None:
+    """After a solve, removing a support or a load was refused as "Failed to write"."""
+    pytest.importorskip("gmsh")
+    runtime, used, step = beam
+    fresh = runtime.invoke_tool("aieng.create_project", {"name": "fresh"})["id"]
+    runtime.invoke_tool("aieng.convert", {"project_id": fresh, "sourcePath": str(step)})
+
+    def solve(project_id, fix, load):
+        setup = runtime.invoke_tool("cae.setup_static", {
+            "project_id": project_id, "material": "Al6061-T6", "fix": fix, "load": load})
+        assert setup["status"] == "ok", setup
+        out = runtime.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "mesh_size_mm": 10})
+        assert out["status"] == "ok", out
+        return out["metrics"]
+
+    end = {"at": "right", "force_n": 100, "direction": "-Z"}
+    solve(used, ["bottom", "left"], [{"at": "top", "force_n": 50, "direction": "-Z"}, end])
+    assert solve(used, "left", end) == solve(fresh, "left", end)
