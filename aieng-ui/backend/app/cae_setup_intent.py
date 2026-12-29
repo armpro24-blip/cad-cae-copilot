@@ -859,6 +859,9 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
         direction = normalize_direction(spec.get("direction", [0, 0, -1]))
         length = math.hypot(*direction) if direction else 0.0
         if not math.isfinite(length) or length == 0.0:
+            if (axis := str(spec.get("direction")).strip().upper()) in ("X", "Y", "Z"):
+                raise SetupSpecError(
+                    "bad_direction", f"{label}.direction {axis!r} has no sign: give \"+{axis}\" or \"-{axis}\".")
             raise SetupSpecError(
                 "bad_direction", f"{label}.direction must be a nonzero vector like [0, 0, -1] or a "
                 "word like \"-Z\" / \"down\" / \"向下\".")
