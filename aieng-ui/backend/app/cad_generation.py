@@ -1766,6 +1766,11 @@ def _export(kind, obj, path, **kwargs):
 _aieng_mate_evidence = _aieng_verified_mates(result)
 _export("step", result, out_step)
 
+# Same rule and reasons as select_triangulation in providers/build123d_preview.py.
+import os as _aieng_os
+_aieng_os.environ["CSF_MeshAlgo"] = (
+    "delabella" if any(len(_f.inner_wires()) > 100 for _f in result.faces()) else "watson")
+
 # Per-body STL export — concatenate into the combined STL while recording each
 # body's triangle range + color, so the thumbnail renderer can colorize parts.
 # Falls back to whole-result STL if any per-body export fails (mesh_meta empty).

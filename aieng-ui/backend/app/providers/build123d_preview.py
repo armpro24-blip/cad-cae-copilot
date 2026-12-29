@@ -1,8 +1,20 @@
 from __future__ import annotations
 
 import importlib
+import os
 from pathlib import Path
 from typing import Any
+
+
+def select_triangulation(shape: Any) -> None:
+    """Pick OpenCASCADE's triangulation for ``shape``; call it before each mesh export.
+
+    The default passed 20 GB on a face with 2,500 holes, and Delabella stayed under
+    1 GB. Delabella also looped forever or dropped faces on ordinary imported parts.
+    The CAD runner in cad_generation applies the same rule.
+    """
+    crowded = any(len(face.inner_wires()) > 100 for face in shape.faces())
+    os.environ["CSF_MeshAlgo"] = "delabella" if crowded else "watson"
 
 
 def export_face_glb(shape: Any, glb_path: Path) -> str | None:
@@ -125,6 +137,7 @@ class Build123dPreviewProvider:
 
             shape = import_fn(str(step_path))
             stl_path.parent.mkdir(parents=True, exist_ok=True)
+            select_triangulation(shape)
             export_fn = getattr(b123d, "export_stl", None)
             if export_fn is not None:
                 export_fn(shape, str(stl_path))
