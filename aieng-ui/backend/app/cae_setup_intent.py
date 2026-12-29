@@ -156,12 +156,30 @@ def _explicit_pointer(intent: str) -> list[str] | None:
     return tokens or None
 
 
+def _name_pattern(name: str) -> re.Pattern[str]:
+    """The whole name, so that "Base" is not found in "base_plate"."""
+    return re.compile(rf"(?<![a-z0-9_]){re.escape(name)}s?(?![a-z0-9_])", re.IGNORECASE)
+
+
+def _unclear_part(phrase: str, body_names: dict[str, str]) -> str | None:
+    """Why a phrase without a known part name still seems to mean one part."""
+    parts = "Parts: " + ", ".join(sorted(set(body_names.values()))[:12])
+    if unknown := re.search(r"(?<![a-z0-9:_])[a-z0-9]+(?:_[a-z0-9]+)+", phrase):
+        return f"no part is named {unknown[0]!r}. {parts}" if body_names else (
+            f"no part is named {unknown[0]!r}: the parts of this model have no names; use @face: pointers")
+    common = {*_AXIS_WORDS, *_HOLE_WORDS, "face", "part", "body", "solid", "assembly", "flat", "side", "end"}
+    for word in re.findall(r"[a-z]{3,}", phrase):
+        fits = sorted({n for n in body_names.values() if word not in common and word in re.findall(r"[a-z]+", n.lower())})
+        if fits:
+            return f"{word!r} is not a full part name. Say {' or '.join(fits[:6])}, or pass an @face: pointer"
+    return None
+
+
 def _matching_body(intent: str, body_names: dict[str, str]) -> str | None:
     """A part name mentioned in the intent scopes the search to that body."""
-    lowered = intent.lower()
     best: tuple[int, str] | None = None
     for body_id, name in body_names.items():
-        if name.lower() in lowered:
+        if _name_pattern(name).search(intent):
             if best is None or len(name) > best[0]:
                 best = (len(name), body_id)
     return best[1] if best else None
@@ -460,7 +478,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     # A group mixed with a pointer, hole or area selector must not silently
     # resolve via that selector. Leave ordinary hole patterns alone.
     scoped_body = _matching_body(text, body_names)
-    phrase = lowered.replace(body_names[scoped_body].lower(), "") if scoped_body else lowered
+    phrase = _name_pattern(body_names[scoped_body]).sub(" ", lowered) if scoped_body else lowered
     group = _GROUP_WORD.search(phrase) and (
         not any(word in phrase for word in _HOLE_WORDS)
         or any(word in phrase for word in _AXIS_WORDS)
@@ -486,6 +504,13 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     if not pool:
         return {"status": "not_found", "face_ids": [], "confidence": "none",
                 "reason": f"no faces{scope_note}", "candidates": []}
+
+    if not scoped_body and len({f.get("body_id") for f in faces}) > 1 and (why := _unclear_part(phrase, body_names)):
+        return _fail(why, sorted(pool, key=_area, reverse=True), body_names)
+    if scoped_body and list(body_names.values()).count(body_names[scoped_body]) > 1:
+        return _fail(f"several parts are named {body_names[scoped_body]!r}; pass an @face: pointer",
+                     sorted((f for f in faces if body_names.get(str(f.get("body_id"))) == body_names[scoped_body]),
+                            key=_area, reverse=True), body_names)
 
     if group:
         return _outer_group(phrase, pool, body_names, scope_note)
@@ -556,8 +581,11 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     axis_hit: tuple[int, float] | None = None
     matched_word = ""
     for word, spec in _AXIS_WORDS.items():
-        if word in lowered and len(word) > len(matched_word):
+        if word in phrase and len(word) > len(matched_word):
             axis_hit, matched_word = spec, word
+    if len({spec for word, spec in _AXIS_WORDS.items() if word in phrase}) > 1:
+        return _fail(f"{text!r} names more than one direction; name one, or pass an @face: pointer",
+                     sorted(pool, key=_area, reverse=True), body_names)
     if axis_hit is None:
         return {
             "status": "not_found", "face_ids": [], "confidence": "none",

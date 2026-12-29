@@ -2743,6 +2743,12 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             hit = resolve_face_intent(topology, words)
             if hit["status"] != "ok":
                 unresolved.append({"selector": words, "reason": hit["reason"], "candidates": hit["candidates"]})
+            else:
+                # The words still work, so the number of faces changed, e.g. with a removed part.
+                unresolved.append({
+                    "selector": words, "candidates": [],
+                    "reason": f"it now picks {len(hit['face_ids'])} face(s), which do not replace the recorded ones"
+                              f" ({hit['reason']})"})
 
     def _bind(item: dict[str, Any], kind: str) -> bool:
         """Rewrite item.target @face -> NSET name, adding a mapping if needed."""

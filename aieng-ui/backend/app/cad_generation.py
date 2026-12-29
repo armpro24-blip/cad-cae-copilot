@@ -1696,6 +1696,9 @@ def _collect_parts(shape, include_assemblies=False):
         label = (getattr(node, "label", "") or "")
         children = list(getattr(node, "children", None) or [])
         labeled_descendants = bool(children) and _has_labeled_descendant(node)
+        if label and len(children) == 1 and not children[0].children and children[0].label in ("SOLID", "COMPOUND"):
+            # Open CASCADE's own word for a shape without a name: the parent names the part.
+            labeled_descendants = False
         if label:
             is_assembly = labeled_descendants
             if include_assemblies or not is_assembly:
@@ -10807,7 +10810,7 @@ def read_cad_source(settings: Any, project_id: str) -> dict[str, Any]:
         "project_id": project_id,
         "mode": "build123d",
         "source": source,
-        "named_parts": named_parts,
+        "named_parts": named_parts or _named_parts_from_package(pkg),
         "has_base": bool(source),
         "revision_id": revision_id,
     }
@@ -11711,6 +11714,7 @@ _aieng_children = list(getattr(_aieng_prev, 'children', None) or [])
 if not _aieng_children:
     _aieng_children = [_aieng_prev]
 _aieng_kept = [c for c in _aieng_children if (getattr(c, 'label', '') or '') != '{label}']
+previous_result = _aieng_prev
 # --- replacement code (reassigns `result` to the new part) ---
 """
 
@@ -11952,6 +11956,13 @@ _aieng_children = list(_aieng_root.children)
 if _aieng_children and _aieng_root.location != Location():
     raise ValueError("Cannot move a child of a transformed compound")
 _aieng_matches = [p for p in (_aieng_children or [_aieng_root]) if p.label == {label!r}]
+if len(_aieng_matches) == 1 and _aieng_children and _aieng_matches[0].children and len(_aieng_matches[0].solids()) == 1:
+    # An import can wrap one solid in a compound that carries the name.
+    _aieng_wrapper = _aieng_matches[0]
+    _aieng_solid = _aieng_wrapper.solids()[0]
+    _aieng_solid.label, _aieng_solid.color = _aieng_wrapper.label, _aieng_wrapper.color
+    _aieng_children = [_aieng_solid if p is _aieng_wrapper else p for p in _aieng_children]
+    _aieng_matches = [_aieng_solid]
 if len(_aieng_matches) != 1 or _aieng_matches[0].children:
     raise ValueError("Placement requires one top-level leaf part with the requested label")
 _aieng_target = _aieng_matches[0]
