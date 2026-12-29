@@ -44,6 +44,25 @@ def context(project):
     return runtime.invoke_tool("aieng.agent_context", {"project_id": project["project_id"]})
 
 
+def test_convert_warns_on_invalid_solid_without_changing_topology(project):
+    import build123d as cad
+    from aieng.geometry.backend import _extract_topology_ocp
+
+    # Overlapping inner wires survive STEP transfer as an invalid solid.
+    holes = [cad.Wire.make_circle(3, cad.Plane((x, 0, 0))) for x in (0, 4)]
+    face = cad.Face(cad.Wire.make_rect(20, 20), holes)
+    source = Path(project["sourcePath"])
+    cad.export_step(cad.Solid.extrude(face, (0, 0, 30)), str(source))
+    step = source.read_bytes()
+    result = convert(**project)
+    assert result["ok"] and result["status"] == "completed", result
+    assert result["imported"]["size_mm"] == [20, 20, 30]
+    with ZipFile(result["out_path"]) as archive:
+        assert archive.read("geometry/source.step") == step
+        assert json.loads(archive.read("geometry/topology_map.json")) == _extract_topology_ocp(step)
+    assert any("invalid" in w and "BRepCheck_Analyzer" in w for w in result["step_enrichment"]["warnings"])
+
+
 def test_convert_reports_archived_inch_size(project, monkeypatch):
     from app import aieng_bridge
 
@@ -105,6 +124,7 @@ def test_same_name_revision_switch_preserves_packages(project, tmp_path):
 
     initial = convert(**project)
     assert initial["imported"] == {"declared_length_unit": "millimetre", "size_mm": [10, 20, 30], "bodies": 1}
+    assert initial["step_enrichment"]["warnings"] == []
     original = Path(initial["out_path"])
     before = context(project)
     assert before["revision_id"] == "0" and before["geometry_id"]
