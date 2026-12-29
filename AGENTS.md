@@ -1959,7 +1959,8 @@ recommend. Verified against Euler-Bernoulli beam theory in
 `aieng-ui/backend/tests/test_sizing_cantilever_vv.py`.
 
 **A silent CalculiX crash is not a mesh verdict.** ccx 2.23 on Windows
-intermittently exits with 0xFFFFFFFF after printing its size estimates — no
+intermittently exits with 0xFFFFFFFF (0xC0000090 when started without conda, seen
+with 2.24) after printing its size estimates — no
 `*ERROR`, no FRD — and the same deck solves on a re-run (measured: about one
 run of the cantilever V&V in three). The batch solve therefore re-runs the same
 deck ONCE when CalculiX produced no result and reported no error, and labels the

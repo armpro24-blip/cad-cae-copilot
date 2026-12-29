@@ -659,7 +659,8 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         assert "solver stderr: \ufffd" in log.splitlines()
 
 
-@pytest.mark.parametrize("outcome", ["success", "again", "missing", "reported", "timeout", "partial", "counted"])
+@pytest.mark.parametrize("outcome", ["success", "native_code", "again", "missing", "reported", "timeout",
+                                     "partial", "counted"])
 def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
     from app import runtime
     from app.runtime_registry.cae import _counted_analysis
@@ -679,8 +680,10 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
 
     decks = []
     wrapper = "ERROR conda.cli.main_run:execute(49): `conda run ccx solver_input` failed. (See above for error)"
-    if outcome == "again":
+    if outcome in {"again", "native_code"}:
         wrapper = ""  # Direct ccx launch.
+    # ccx 2.24 started without conda, at the same point of the log (#549).
+    crash_code = 0xC0000090 if outcome == "native_code" else 0xFFFFFFFF
 
     def launch(cmd, cwd, timeout, **kwargs):
         deck = Path(cwd) / "solver_input.inp"
@@ -691,12 +694,12 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
             if outcome == "partial":
                 deck.with_suffix(".frd").write_bytes(b"partial")
             error = "*ERROR: invalid set\n" if outcome == "reported" else ""
-            return subprocess.CompletedProcess(cmd, 4294967295, "property cards: 0", error + wrapper)
+            return subprocess.CompletedProcess(cmd, crash_code, "property cards: 0", error + wrapper)
         if outcome == "timeout":
             raise subprocess.TimeoutExpired(cmd, timeout)
         if outcome == "again":
             return subprocess.CompletedProcess(cmd, 4294967295, "property cards: 0", "")
-        if outcome == "success":
+        if outcome in {"success", "native_code"}:
             deck.with_suffix(".frd").write_bytes(b"fresh")
         return subprocess.CompletedProcess(cmd, 0, "done", "")
 
@@ -716,7 +719,7 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
     assert run.call_count == 1 + retried
     assert decks == [b"*STATIC\n"] * run.call_count
     assert 0 < run.call_args.kwargs["timeout"] <= 180
-    assert result["ok"] is (outcome == "success"), result
+    assert result["ok"] is (outcome in {"success", "native_code"}), result
     assert extract.call_count == int(result["ok"])
     if outcome == "timeout":
         assert result["recovery"]["reason"] == "solver_timeout"
