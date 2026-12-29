@@ -1097,6 +1097,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "description": "Absolute path to .step, .stp, .FCStd, .shape.json, .shape_ir.json or a local .aieng package (empty project only, 512 MiB each compressed and expanded, 10000 entries maximum).",
             },
+            "secondStepPath": {
+                "type": "string",
+                "description": "Fresh project: only project_id and two distinct absolute local STEP/STP paths, one solid each. imported_step(digest) uses combined geometry, not original files.",
+            },
             "newRevision": {
                 "type": "boolean",
                 "default": False,
