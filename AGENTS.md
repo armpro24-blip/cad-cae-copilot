@@ -1290,17 +1290,24 @@ is kept only when the curved surface mesh is unchanged (`netgen_retry`). Measure
 on a plate with 40 pins at 3.4 mm: 93 inverted, then 1, then 0.
 
 What remains is judged at the four points where CalculiX evaluates a C3D10. If
-one is not positive, `cae.generate_mesh` tries once more with 24 elements per
-circle (`finer_curves_retry`, up to 100,000 elements before it), then refuses
-with `code: "inverted_elements"`. A fold elsewhere in the element is accepted
+one is not positive, `cae.generate_mesh` tries up to three smaller sizes, each
+0.7 of the last (`smaller_size_retry`, stopping above 100,000 elements), then
+refuses with `code: "inverted_elements"`. The pipeline reports that size as
+`mesh.retried_at_size_mm`. A fold elsewhere in the element is accepted
 with a `folded_c3d10` warning and its `locations_mm`; the pipeline repeats them
 in `mesh.folded_elements`. `folded_element_distance_mm` in `stress_peak` means
 the peak is within one element size of a fold: do not quote it without a finer
 mesh. Measured on seven public STEP parts, each before and after one edit: 14 of
-14 solved at the first size tried. Straightening the folded elements of eight of
+14 solved at the first size tried, and all 14 also mesh at twice that size. Straightening the folded elements of eight of
 those meshes changed no displacement by more than 0.01 % and no stress by more
-than 2.5 % of the peak. Sizing sweeps, convergence studies and recipes still
-refuse every fold.
+than 2.5 % of the peak.
+
+Sizing sweeps, DOE and convergence studies use the same rule. They warn when a
+stress peak lies beside a fold (`mesh_accuracy.jacobian.peak_beside_fold`), and a
+sweep never recommends such a variant on a stress limit or for least stress. A
+sweep also solves near-folded elements that its local repair could not fix
+(`local_tet_patch.status: "unresolved"`) if all four points are positive.
+Recipes still refuse every fold.
 
 **How a setup reaches the nodes.** A face's node set is the nodes of the gmsh
 mesh surfaces that make up that face (`binding_method: "mesh_surface"`), read

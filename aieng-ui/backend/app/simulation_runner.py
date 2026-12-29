@@ -247,6 +247,8 @@ class _SolveMesh:
     scoped_recipe: bool = False
     recipe_local: dict | None = None
     multi_load_recipe: bool = False
+    #: Accept folds outside the solver's points, as cae.generate_mesh does. Recipes stay strict.
+    allow_folded: bool = False
 
 
 def _quadratic_boundary(gmsh: Any) -> dict:
@@ -301,8 +303,8 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["error"] = str(exc) or type(exc).__name__
 
 
-#: The finer-curves retry can multiply the element count several times.
-_FINER_CURVES_MAX_ELEMENTS = 100_000
+#: The smaller-size retry can triple the element count.
+_SMALLER_SIZE_MAX_ELEMENTS = 100_000
 
 
 def _solver_points(gmsh: Any) -> dict[str, Any]:
@@ -332,26 +334,30 @@ def _solver_points(gmsh: Any) -> dict[str, Any]:
 
 
 def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) -> None:
-    """Accept leftover folds only outside the solver's points; else try finer curves once."""
+    """Accept leftover folds only outside the solver's points; else try up to three smaller sizes."""
     def judge() -> dict | None:
         # A failed Netgen pass leaves a mesh that `quality` does not describe.
         return None if quality["netgen_retry"]["status"] == "failed" else _solver_points(gmsh)
 
     points = judge()
-    if ((points is None or points["nonpositive_element_count"])
-            and quality["element_count"] <= _FINER_CURVES_MAX_ELEMENTS):
+    size = mesh_size_mm
+    for attempt in range(1, 4):
+        if (not quality["inverted_element_count"] or (points and not points["nonpositive_element_count"])
+                or quality["element_count"] > _SMALLER_SIZE_MAX_ELEMENTS):
+            break
         points = None
-        report = quality["finer_curves_retry"] = {
-            "elements_per_circle": 24, "min_size_mm": mesh_size_mm / 16, "status": "failed"}
+        size *= 0.7
+        report = quality["smaller_size_retry"] = {
+            "attempts": attempt, "size_mm": size, "min_size_mm": size / 8, "status": "failed"}
         try:
             gmsh.model.mesh.clear()
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", report["elements_per_circle"])
+            gmsh.option.setNumber("Mesh.MeshSizeMax", size)
             gmsh.option.setNumber("Mesh.MeshSizeMin", report["min_size_mm"])
             gmsh.model.mesh.generate(3)
             gmsh.model.mesh.setOrder(2)
             candidate = _validate_element_jacobians(gmsh)
             if not candidate["element_count"]:
-                raise ValueError("No solid elements after finer curves retry")
+                raise ValueError("No solid elements after smaller size retry")
             _check_volume_coverage(gmsh, volumes)
             quality.update(candidate)
             if quality["inverted_element_count"]:
@@ -361,6 +367,7 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) 
             report["status"] = "inverted" if quality["inverted_element_count"] else "positive"
         except Exception as exc:
             report["error"] = str(exc) or type(exc).__name__
+            break
     if points is not None and quality["inverted_element_count"]:
         quality["solver_points"] = points
 
@@ -561,20 +568,26 @@ def _mesh_with_gmsh(
                     quality_out.update(quality)
                 raise InvertedElementsError(quality) from exc
             # Diagnostics-only callers (cae.generate_mesh) have no solve_mesh.
-            netgen_allowed = solve_mesh is None or (
+            allow_folded = quality_out is not None if solve_mesh is None else solve_mesh.allow_folded
+            netgen_allowed = solve_mesh is None or solve_mesh.allow_folded or (
                 solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
                 and solve_mesh.recipe_local is None)
             if (quality["inverted_element_count"] and netgen_allowed
-                    and sizing_patch is None and element_order == 2):
+                    and (sizing_patch is None or allow_folded) and element_order == 2):
                 _retry_netgen(gmsh, volumes, quality)
-                if quality["inverted_element_count"] and solve_mesh is None and quality_out is not None:
+                if quality["inverted_element_count"] and allow_folded:
                     _judge_folded(gmsh, volumes, quality, mesh_size_mm)
+            if solve_mesh is not None and allow_folded and not all(solve_mesh.original_surfaces.values()):
+                # The first mesh was too coarse to match a curved outline by area. Match it here instead.
+                found = _mapped_surfaces(gmsh, solve_mesh)
+                solve_mesh.original_surfaces = {
+                    fid: names or found[fid] for fid, names in solve_mesh.original_surfaces.items()}
         minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
         if solve_mesh is not None:
             solve_mesh.quality.update(quality)
-        if quality["inverted_element_count"] and (
+        if not jacobian_solvable(quality) and (
             quality_out is None or sizing_patch is not None or solve_mesh is not None
         ):
             raise InvertedElementsError(quality)
@@ -585,8 +598,13 @@ def _mesh_with_gmsh(
             sizing_patch.original_max_node = int(max(gmsh.model.mesh.getNodes()[0]))
             sizing_patch.report.update(reconstruct(gmsh))
             if sizing_patch.report["status"] != "repaired":
-                raise RuntimeError("Local Tet10 reconstruction could not clear minSJ < 0.1")
-            if solve_mesh is not None:
+                # The mesh is untouched. Solve it if CalculiX can, as cae.generate_mesh does.
+                points = _solver_points(gmsh)
+                if points["nonpositive_element_count"]:
+                    raise RuntimeError("Local Tet10 reconstruction could not clear minSJ < 0.1")
+                sizing_patch.report["min_det_ratio"] = points["min_det_ratio"]
+                sizing_patch.original_max_node = None
+            elif solve_mesh is not None:
                 solve_mesh.quality.update(_validate_element_jacobians(gmsh))
                 if solve_mesh.quality["inverted_element_count"]:
                     raise InvertedElementsError(solve_mesh.quality)
@@ -1844,7 +1862,7 @@ def generate_mesh_for_package(
         "target_size_mm": size,
         "size_basis": size_basis,
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
-        "min_size_mm": (jacobian.get("finer_curves_retry") or jacobian.get("curvature_retry")
+        "min_size_mm": (jacobian.get("smaller_size_retry") or jacobian.get("curvature_retry")
                         or {}).get("min_size_mm", size / 4.0),
         "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
         "quality": quality,
@@ -4176,6 +4194,31 @@ def _extract_metrics(frd_path: Path) -> dict[str, Any]:
     return extract_computed_metrics(frd_path, static_deck=frd_path.with_suffix(".inp").read_text())
 
 
+def _folded_warning(frd_path: Path, jacobian: dict[str, Any], size: float) -> list[str]:
+    """What the caller must know about a solve on a mesh with accepted folds."""
+    folds = (jacobian.get("solver_points") or {}).get("folded_locations_mm")
+    if not folds:
+        return []
+    from aieng.simulation.field_derivation import stress_tensor_from_frd, von_mises
+    from aieng.simulation.field_region_extractor import _extract_node_coords_from_frd
+    from aieng.simulation.frd_result_extractor import parse_frd
+
+    fields = parse_frd(frd_path)
+    stress = fields.get("STRESS") or fields.get("S") or {}
+    values = {node: von_mises(tensor) for node, row in (stress.get("node_data") or {}).items()
+              if (tensor := stress_tensor_from_frd(stress.get("components"), row)) and None not in tensor}
+    text = f"{jacobian['inverted_element_count']} curved element(s) fold outside CalculiX's evaluation points"
+    if not values:
+        return [f"{text}; the distance to the stress peak was not examined."]
+    peak = _extract_node_coords_from_frd(frd_path)[max(values, key=values.get)]
+    gap = min(math.dist(peak, fold) for fold in folds)
+    jacobian.update(peak_to_fold_mm=round(gap, 4), peak_beside_fold=gap <= size)
+    if gap <= size:
+        return [f"{text}, and the stress peak is {gap:.3g} mm from one: do not rely on that "
+                "stress without a finer mesh."]
+    return [f"{text}, away from the stress peak."]
+
+
 def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
     """Remeshing and splits can invalidate element IDs and local face numbers."""
     groups = [cae_mapping.get("mappings")]
@@ -4429,7 +4472,8 @@ def _solve_package_static_normalized(
         patch = _SizingPatch() if repair_marginal_tets else None
         solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent),
                                 recipe_local=recipe_intent.get("local") if recipe_intent else None,
-                                multi_load_recipe=bool(recipe_intent and "reserve_multi" in recipe_intent))
+                                multi_load_recipe=bool(recipe_intent and "reserve_multi" in recipe_intent),
+                                allow_folded=recipe_intent is None and local_grid is None)
         try:
             options = {} if element_order is None else {"element_order": element_order}
             if local_grid:
@@ -4455,8 +4499,9 @@ def _solve_package_static_normalized(
                 raise ValueError("Local recipe requires a reliable mesh before solving.")
             binding_nodes = nodes
             parsed_members = _read_parsed_setup_members(package_path)
-            if patch and patch.original_max_node is not None:
+            if patch and patch.report:
                 mesh_accuracy["local_tet_patch"] = patch.report
+            if patch and patch.original_max_node is not None:
                 # Reconstruction retains every original node and quadratic
                 # boundary facet. Never admit new interior nodes to a geometric
                 # band, even if the free-facet filter is unavailable.
@@ -4558,6 +4603,7 @@ def _solve_package_static_normalized(
         from aieng.converters.sizing_sweep import extract_static_metrics
 
         metrics = extract_static_metrics(extracted)
+        deck_warnings = deck_warnings + _folded_warning(frd_path, mesh_accuracy["jacobian"], size)
         if inspect_stress_peak:
             from .stress_observation import observe_stress_peak
 

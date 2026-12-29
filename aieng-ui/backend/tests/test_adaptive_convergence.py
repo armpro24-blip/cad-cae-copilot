@@ -150,3 +150,12 @@ def test_unreliable_grid_cannot_establish_convergence(bad_index):
     assert not report["verified"] and report["reason"] == "unreliable_mesh"
     assert report["extra_solves"] == bad_index
     assert len(report["levels"]) == bad_index
+
+
+@pytest.mark.parametrize("limits, reason", [({D: 12, S: 200}, "stress_peak_beside_fold"), ({D: 12}, "verified")])
+def test_a_peak_beside_a_fold_only_blocks_a_stress_limit(limits, reason):
+    levels = [grid(7, 1000, 6.25, 100), grid(4, 8000, 9.25, 100), grid(2, 64000, 10, 100)]
+    for level in levels:
+        level["mesh_accuracy"] = {"band": "reliable", "jacobian": {"peak_beside_fold": True}}
+    pending = iter(levels[1:])
+    assert assess(levels[0], lambda _: next(pending), limits=limits)["reason"] == reason

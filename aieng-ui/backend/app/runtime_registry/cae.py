@@ -5051,6 +5051,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "accuracy_reason": accuracy.get("reason"),
                     }
                     jacobian = (meta.get("quality") or {}).get("jacobian") or {}
+                    if smaller := jacobian.get("smaller_size_retry"):
+                        findings["mesh"]["retried_at_size_mm"] = round(smaller["size_mm"], 4)
                     if jacobian.get("inverted_element_count"):
                         findings["mesh"]["folded_elements"] = {
                             "count": jacobian["inverted_element_count"],

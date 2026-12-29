@@ -262,6 +262,14 @@ def _abort_cause(solve: dict[str, Any]) -> str:
     return "solver_error"
 
 
+def folded_peak_warnings(variants: list[dict[str, Any]]) -> list[str]:
+    """Name the variants whose stress peak sits beside a folded element."""
+    named = [str(v.get("value")) for v in variants
+             if ((v.get("mesh_accuracy") or {}).get("jacobian") or {}).get("peak_beside_fold")]
+    return [f"the stress peak of {', '.join(named)} lies beside a folded element: re-solve on a "
+            "finer mesh before relying on that stress"] if named else []
+
+
 def record_from_solve(
     solve: dict[str, Any], topology_map: dict[str, Any], density: float | None,
     mesh_size_mm: float | None,
@@ -644,6 +652,7 @@ def run_sizing_sweep(
             "min_mass with no stress_limit or displacement_limit is unconstrained: it "
             "recommends the lightest value swept, whatever its stress"
         )
+    warnings += folded_peak_warnings(report["variants"])
     report.update({
         "status": "ok",
         "tool": "opt.sizing_sweep",

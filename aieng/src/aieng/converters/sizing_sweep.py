@@ -53,6 +53,16 @@ _PASSTHROUGH_KEYS = (
 )
 
 
+_FOLD_REASON = "the stress peak lies beside a folded element, so the stress is not verified; re-solve on a finer mesh"
+
+
+def _peak_beside_fold(variant: dict[str, Any]) -> bool:
+    """Whether the solver runner found this variant's stress peak next to a folded C3D10."""
+    accuracy = variant.get("mesh_accuracy")
+    jacobian = accuracy.get("jacobian") if isinstance(accuracy, dict) else None
+    return isinstance(jacobian, dict) and jacobian.get("peak_beside_fold") is True
+
+
 def _positive_finite(name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a number, got {value!r}")
@@ -194,6 +204,9 @@ def _evaluate_variant(
             "evidence; not recommendable"
             + (f" ({action})" if action else "")
         )
+    elif _peak_beside_fold(variant) and (allowable_stress is not None or objective_metric == "max_von_mises_stress"):
+        entry["status"] = STATUS_UNKNOWN
+        entry["reason"] = _FOLD_REASON
     else:
         entry["status"] = STATUS_FEASIBLE
         entry["reason"] = "all constraints satisfied"
@@ -303,6 +316,9 @@ def rank_sizing_sweep(
             "constraints only on a mesh whose accuracy band is 'unreliable' (stress "
             "likely under-predicted); re-run the sweep with a smaller mesh_size_mm"
         )
+        safe_to_apply = False
+    elif any(e.get("reason") == _FOLD_REASON for e in evaluated):
+        recommendation_reason = f"no recommendable variant: in at least one, {_FOLD_REASON}"
         safe_to_apply = False
     elif any(e["status"] in (STATUS_INFEASIBLE, STATUS_FEASIBLE) for e in evaluated):
         recommendation_reason = (

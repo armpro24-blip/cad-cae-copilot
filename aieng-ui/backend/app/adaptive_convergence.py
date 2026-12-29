@@ -105,6 +105,10 @@ def assess(
             return finish("solve_failed")
         if (result.get("mesh_accuracy") or {}).get("band") == "unreliable":
             return finish("unreliable_mesh")
+        if "max_von_mises_stress" in limits and (
+            (result.get("mesh_accuracy") or {}).get("jacobian") or {}
+        ).get("peak_beside_fold"):
+            return finish("stress_peak_beside_fold")
         size = result.get("mesh_size_mm")
         count = result.get("element_count")
         if not _positive(size) or not _positive(count) or not float(count).is_integer():

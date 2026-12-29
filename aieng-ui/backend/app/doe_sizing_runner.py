@@ -31,7 +31,7 @@ from aieng.converters.sizing_sweep import rank_sizing_sweep
 from .winner_convergence import MAX_EXTRA_SOLVES, WinnerConvergence, validate_verification
 
 from .sizing_sweep_runner import (
-    failed_build, record_from_solve, replace_constants, screen_variant, validate_density,
+    failed_build, folded_peak_warnings, record_from_solve, replace_constants, screen_variant, validate_density,
     validate_sizing_access,
 )
 
@@ -436,6 +436,7 @@ def run_doe_sizing_study(
             "min_mass with no stress_limit or displacement_limit is unconstrained: it "
             "recommends the lightest design point, whatever its stress"
         )
+    warnings += folded_peak_warnings(report["variants"])
     report.update({
         "status": "ok",
         "tool": "opt.doe_sizing_study",

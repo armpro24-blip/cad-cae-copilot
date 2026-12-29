@@ -166,6 +166,9 @@ def _judge(raw: dict, before: dict | None, density: float, limits: dict, budget:
             row["levels"].append(dict(level, size=size, solve_status="success", metrics=metrics))
             if min(row["margins"].values()) < 0:
                 raise ValueError("limit exceeded")
+            if "max_von_mises_stress" in limits and (
+                    result["mesh_accuracy"].get("jacobian") or {}).get("peak_beside_fold"):
+                raise ValueError("stress peak beside a folded element")
             peak = result["stress_peak"]
             if (peak["examined"] is not True or peak["causes"] != []
                     or peak["value_mpa"] != metrics[STRESS] or peak.get("reason")
