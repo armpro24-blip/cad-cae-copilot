@@ -180,7 +180,7 @@ unreadable `step_path` is refused before any project is created.
 **Analysing — set up once, then one call per analysis.**
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
    — ordinary words: `bottom`/`top`/`left`/`right`/`front`/`back`, `±X/±Y/±Z`,
-   `largest flat face`, `bolt holes`, any of them scoped to a part
+   `largest flat face`, `bolt holes`, `bore`, `outer cylinder`, any of them scoped to a part
    (`"rib_main top"`), `outermost top` / `largest top` when those two faces
    differ, or `@face:` ids. Read the echo (face, area, normal, part)
    to confirm what it bound. Ambiguous words return

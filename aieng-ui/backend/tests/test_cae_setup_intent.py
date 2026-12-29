@@ -487,3 +487,45 @@ def test_words_for_a_place_do_not_become_a_part_name() -> None:
     assert sorted(resolve_face_intent(named, "bolt holes")["face_ids"]) == ["face_010", "face_011"]
     assert resolve_face_intent(named, "top face")["status"] == "ambiguous"
     assert resolve_face_intent(named, "top_face top")["face_ids"] == ["face_020"]
+
+
+def _round(fid, radius, body, facing="outward", sweep=math.tau, axis=(0, 0, 1), point=(0, 0, 0)):
+    return {**_cylinder(fid, radius, facing, sweep), "body_id": body, "axis": list(axis), "axis_point": list(point),
+            "area": 100.0}
+
+
+def _bearing():
+    """A sleeve with a rounded edge around a shaft that a STEP file split into two halves."""
+    names = [{"id": "b1", "type": "solid", "name": "sleeve"}, {"id": "b2", "type": "solid", "name": "shaft"}]
+    return {"entities": [
+        *names, {**_face("floor", normal=[0, 0, 1], bbox=[-9, -9, 2, 9, 9, 2]), "body_id": "b1"},
+        _round("bore", 10, "b1", facing="inward"), _round("outside", 16, "b1"),
+        _round("edge", 2, "b1", sweep=math.pi / 2, point=(20, 20, 0)),
+        _round("half_1", 9, "b2", sweep=math.pi), _round("half_2", 9, "b2", sweep=math.pi, axis=(0, 0, -1), point=(0, 0, 40)),
+    ]}
+
+
+@pytest.mark.parametrize(("phrase", "picked"), [
+    ("sleeve bore", ["bore"]), ("the bore of the sleeve", ["bore"]), ("bore", ["bore"]), ("20 mm diameter bore", ["bore"]),
+    ("sleeve outer cylinder", ["outside"]), ("outer cylindrical surface of the sleeve", ["outside"]),
+    ("shaft cylinder", ["half_1", "half_2"]), ("shaft 的外圆", ["half_1", "half_2"]), ("shaft 圆柱面", ["half_1", "half_2"]),
+    ("sleeve cylinder", []),             # the bore or the outside
+    ("outer cylinder", []),              # one on each part
+    ("sleeve bore floor", []), ("bottom of the bore", []), ("bore edge", []), ("sleeve 孔底", []),
+    ("shaft cylinder end", []), ("sleeve 32 mm outer cylinder", []),
+])
+def test_bore_and_outer_cylinder(phrase, picked) -> None:
+    hit = resolve_face_intent(_bearing(), phrase)
+    assert hit["face_ids"] == picked, hit
+    assert (hit["status"] == "ok") is bool(picked)
+
+
+def test_cylinders_on_different_axes_are_not_one_surface() -> None:
+    pins = {"entities": [_round("a", 5, "b1"), _round("b", 5, "b1", point=(40, 0, 0))]}
+    assert resolve_face_intent(pins, "outer cylinder")["status"] == "ambiguous"
+
+
+def test_a_part_named_after_a_hole_still_has_a_top() -> None:
+    part = _bearing()
+    part["entities"][0]["name"] = "hole_plate"
+    assert resolve_face_intent(part, "hole_plate top")["face_ids"] == ["floor"]
