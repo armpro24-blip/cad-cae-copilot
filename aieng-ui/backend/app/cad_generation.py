@@ -5849,8 +5849,16 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             **_printed_output(printed),
         }
     except RuntimeError as exc:
-        message = "The fragment did not build. Fix the error before committing it."
-        message += _shapelist_volume_hint(str(exc))
+        if str(exc) == f"build123d execution timed out after {timeout}s":
+            message = (
+                "Preview timed out. Geometry remains unverified. Isolate the slow operation. "
+                "If fusion stalls at exactly matching split faces, remove both internal caps "
+                "at each joint and try Solid(Shell(exterior_faces)). "
+                "Verify one valid solid, expected volume and clear openings before committing."
+            )
+        else:
+            message = "The fragment did not build. Fix the error before committing it."
+            message += _shapelist_volume_hint(str(exc))
         return {
             "status": "invalid",
             "code": "build_failed",
