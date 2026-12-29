@@ -206,6 +206,59 @@ def test_no_conical_seat_match(tmp_path, case):
     assert "conical seat" not in render_changes(tmp_path / "before.step", tmp_path / "after.step")
 
 
+def split_socket():
+    socket = Box(20, 20, 12) - Pos(0, 0, 2) * Cone(2, 6, 8)
+    return socket - Pos(0, 0, 2) * Box(18, 1, 8)
+
+
+def test_partial_wall_at_split_socket(tmp_path):
+    from app.step_change_list import render_changes
+
+    loc = Pos(1, 2, 3) * Rot(0, 90, 0)
+    socket = split_socket()
+    # The cone reaches radius 4 at local Z=2, well before the cutter ends.
+    relief = socket - Pos(0, 0, 3) * Cylinder(4, 6)
+    report = compare(tmp_path, loc * socket, loc * relief)
+    assert report.count("\n- ") == 1
+    assert ("X axis at Y=2.0000, Z=3.0000, edited X=[1.0000, 3.0000]: "
+            "partial inward cylindrical wall, diameter 8.0000 mm" in report)
+    original, edited = tmp_path / "source.step", tmp_path / "new part.step"
+    assert "\n- " not in render_changes(edited, edited)
+    assert "\n- " not in render_changes(edited, original)
+
+
+@pytest.mark.parametrize("case", ["oblique", "outward", "full", "unrelated", "resize", "split"])
+def test_no_partial_wall_fallback(tmp_path, case):
+    from app.step_change_list import render_changes
+
+    socket = split_socket()
+    cut = Pos(0, 0, 3) * Cylinder(4, 6)
+    before, after = socket, socket - cut
+    if case == "oblique":
+        before, after = Rot(0, 15, 0) * before, Rot(0, 15, 0) * after
+    elif case == "outward":
+        base = Pos(0, 0, -4) * Box(20, 20, 4)
+        before = base + Pos(0, 0, 2) * (Cone(6, 2, 8) - Box(18, 1, 8))
+        after = before - Pos(0, 0, 2) * (Box(18, 18, 4) - Cylinder(4, 4))
+    elif case == "full":
+        before = Box(20, 20, 12) - Pos(0, 0, 2) * Cone(2, 6, 8)
+        after = before - cut
+    elif case == "unrelated":
+        before = Box(20, 20, 12) - Pos(0, 0, 2) * Box(18, 1, 8)
+    elif case == "resize":
+        before -= Pos(7, 7, 0) * Cylinder(1, 14)
+        after -= Pos(7, 7, 0) * Cylinder(1.5, 14)
+    elif case == "split":
+        before = Box(20, 20, 12) - Pos(0, 0, 2) * Cone(2, 6, 8) - cut
+    original, edited = tmp_path / "before.step", tmp_path / "after.step"
+    export_step(before, original)
+    export_step(after, edited)
+    report = render_changes(original, edited)
+    assert "partial inward cylindrical wall" not in report
+    if case == "resize":
+        assert "inward diameter 2.0000 → 3.0000 mm" in report
+
+
 def test_two_seams_to_one_wall(tmp_path):
     part = Box(20, 20, 10)
     with SkipClean():

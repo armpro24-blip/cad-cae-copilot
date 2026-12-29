@@ -214,11 +214,14 @@ def _center_sets(old: set, new: set):
                "No correspondence inferred.")
 
 
+def _comparable_faces(faces: dict) -> bool:
+    return (len(faces) <= 1024 and {f["body_id"] for f in faces.values()} == {0}
+            and all(f.get("bounding_box") for f in faces.values()))
+
+
 def _site_changes(before: dict, after: dict):
-    for faces in (before, after):
-        if (len(faces) > 1024 or {f["body_id"] for f in faces.values()} != {0}
-                or any(not f.get("bounding_box") for f in faces.values())):
-            return
+    if not _comparable_faces(before) or not _comparable_faces(after):
+        return
     old, new = _sites(before), _sites(after)
     missing = old - new
     if not missing or not (frame := _outer_frame(before)) or not (other := _outer_frame(after)):
@@ -344,6 +347,74 @@ def _measurements(before: dict, after: dict):
             yield f'- {where}, {span}: {measure} {fact["before"]:.4f} → {fact["after"]:.4f} mm'
 
 
+def _inward_surfaces(faces: dict):
+    # Ignore face seams and axial splits when checking for an existing cylinder.
+    groups = defaultdict(list)
+    for f in faces.values():
+        if f.get("cylinder_facing") != "inward":
+            continue
+        axis = [round(abs(v), 9) for v in f["axis"]]
+        if sorted(axis) != [0, 0, 1]:
+            continue
+        i = axis.index(1)
+        center = tuple(round(v, 4) for j, v in enumerate(f["axis_point"]) if j != i)
+        groups[i, center, f["radius"]].append(f)
+    return groups
+
+
+def _borders_shortened_cone(f, after, cones, i, low, high):
+    for n in f["adjacent_entity_ids"]:
+        neighbor = after.get(f"0:{n}")
+        if not neighbor or neighbor["surface_type"] != "cone":
+            continue
+        # Only the limit touching this patch moves; the original cone spanned it.
+        box = [round(v, 4) for v in neighbor["bounding_box"]]
+        if box[i] != high and box[i+3] != low:
+            continue
+        end = i if box[i] == high else i+3
+        for original in cones:
+            if original[i] <= low and original[i+3] >= high:
+                shortened = original.copy()
+                shortened[end] = box[end]
+                if shortened == box:
+                    return True
+    return False
+
+
+def _partial_wall(before: dict, after: dict):
+    """Report one new partial cylinder bordering a shortened cone."""
+    if not _comparable_faces(before) or not _comparable_faces(after):
+        return
+    if not (frame := _outer_frame(before)) or frame != _outer_frame(after):
+        return
+    old, new = _inward_surfaces(before), _inward_surfaces(after)
+    if not old.keys() < new.keys() or len(new) != len(old) + 1:
+        return
+    key, = new.keys() - old.keys()
+    i, (x, y), r = key
+    patches = new[key]
+    if r <= 0 or not 0 < sum(f["sweep_radians"] for f in patches) < math.tau - 1e-6:
+        return
+    cones = [[round(v, 4) for v in f["bounding_box"]]
+             for f in before.values() if f["surface_type"] == "cone"]
+    spans = set()
+    for f in patches:
+        box = f["bounding_box"]
+        length = box[i+3] - box[i]
+        if not math.isclose(f["area"], r * f["sweep_radians"] * length, abs_tol=1e-4):
+            return
+        low, high = round(box[i], 4), round(box[i+3], 4)
+        spans.add((low, high))
+        if high <= low or len(spans) != 1:
+            return
+        if not _borders_shortened_cone(f, after, cones, i, low, high):
+            return
+    axis = "XYZ"[i]
+    a, b = "XYZ".replace(axis, "")
+    yield (f"- {axis} axis at {a}={x:z.4f}, {b}={y:z.4f}, edited {axis}=[{low:z.4f}, {high:z.4f}]: "
+           f"partial inward cylindrical wall, diameter {2*r:.4f} mm, measured only in edited STEP.")
+
+
 def _range_changes(before: tuple, after: tuple):
     for i, axis in enumerate("XYZ"):
         low, high = before[i], before[i + 3]
@@ -363,7 +434,7 @@ def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -
     original_info, edited_info = {}, {}
     before = _faces(original, inspection=original_info)
     after = _faces(edited, inspection=edited_info)
-    rows = sorted(_measurements(before, after))
+    rows = sorted(_measurements(before, after)) or list(_partial_wall(before, after))
     report = (
         "# Measured STEP changes\n\n"
         "Partial comparison in STEP coordinates (mm), original → edited. "
