@@ -2448,6 +2448,50 @@ def test_validate_subpart_previews_packaged_import(tmp_path: Path) -> None:
     assert before == {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
 
 
+def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkeypatch) -> None:
+    import hashlib
+    import base64
+    import io
+
+    bd = pytest.importorskip("build123d")
+    Image = pytest.importorskip("PIL.Image")
+    from app import cad_generation as cad
+
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "Two bores")
+    step = tmp_path / "source.step"
+    holes = [bd.Pos(x, 2, 0) * bd.Cylinder(2, 10) for x in (-8, 8)]
+    bd.export_step(bd.Box(30, 14, 6) - holes, str(step))
+    data = step.read_bytes()
+    _attach_package(settings, pid, {"geometry/source.step": data})
+    code = f'result = imported_step("{hashlib.sha256(data).hexdigest()}")'
+    code += '\nprint("diameter 99")\nresult -= Pos(-8, 2, 0) * Cylinder(2.5, 10)'
+    captions = []
+    render = cad._caption_preview
+
+    def capture(image, lines):
+        captions.extend(lines)
+        return render(image, lines)
+
+    monkeypatch.setattr(cad, "_caption_preview", capture)
+
+    def preview(fragment):
+        out = cad.validate_subpart(settings, {"project_id": pid, "thumbnail": True, "code": fragment})
+        assert out["valid"]
+        return Image.open(io.BytesIO(base64.b64decode(out["thumbnail_png_base64"])))
+
+    first = preview(code)
+    assert captions == [
+        "Original STEP to preview: bore diameter 4 to 5 mm",
+        "Z axis at X=-8, Y=2; Z=-3 to 3 mm",
+        "One measured wall only; not a fit check or full diff.",
+    ]
+    captions.clear()
+    both = preview(code + "\nresult -= Pos(8, 2, 0) * Cylinder(2.5, 10)")
+    assert not captions
+    assert first.height > both.height
+
+
 def test_validate_subpart_ignores_unrelated_step_calls() -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import validate_subpart
