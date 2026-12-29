@@ -109,7 +109,10 @@ def _field(path: Path, name: str) -> tuple[dict, dict, list[str]]:
 
 def _peak(path: Path) -> tuple[dict, dict, list[str]]:
     data, coords, lines = _field(path, "DISP")
-    values = data["node_data"]
+    return _displacement_summary(data["node_data"], coords), coords, lines
+
+
+def _displacement_summary(values: dict, coords: dict) -> dict:
     count = len(values)
     maximum = -1.0
     ties = []
@@ -134,7 +137,7 @@ def _peak(path: Path) -> tuple[dict, dict, list[str]]:
             "Archived nodal DISP only; not a continuous maximum or verification of convergence "
             "or current geometry. Exact magnitude ties at parsed precision; first 10 by node ID."
         ),
-    }, coords, lines
+    }
 
 
 def _stress_peak(path: Path, archive: ZipFile, run_id: str) -> dict:
@@ -175,6 +178,36 @@ def _stress_peak(path: Path, archive: ZipFile, run_id: str) -> dict:
             "first 10 by node ID. Absence of fold warnings does not establish mesh quality."
         ),
     }
+
+
+def _response_set(archive: ZipFile, prefix: str, meta: dict, units: dict, evidence: dict) -> str | None:
+    """Require one archived binding and the verified complete uniform traction block."""
+    try:
+        (name, region), = evidence["load_set_displacements"]["sets"].items()
+        target, = region["targets"]
+        balance = evidence["force_balance"]
+        model = evidence["static_model"]
+        mesh = model["mesh"]
+        if (units.get("stress") != "MPa" or meta.get("status", "completed") != "completed"
+                or meta.get("solver") != "CalculiX" or meta.get("solved") is not True
+                or meta.get("return_code") != 0
+                or balance["status"] != "balanced" or set(balance["uniform_face_loads_n"]) != {name}
+                or balance["load_sets_n"] != balance["uniform_face_loads_n"]
+                or model["setup"]["status"] != "available"
+                or model.get("elasticity", model["material"])["status"] != "reported"
+                or (mesh["status"] != "computed" and mesh.get("reason") != "Non-midpoint C3D10 nodes")):
+            return None
+        outputs = [n for n in archive.namelist() if n.casefold().startswith(prefix.casefold() + "outputs/")
+                   and n.lower().endswith(".frd")]
+        provenance = json.loads(_member(archive, prefix + "deck_provenance.json"))
+        faces = provenance["setup_bindings"][target]
+        declared = [n for n in meta["output_files"] if isinstance(n, str) and n.lower().endswith(".frd")]
+        if (declared == outputs == [prefix + "outputs/result.frd"] and isinstance(faces, list)
+                and len(faces) == 1 and isinstance(faces[0], str) and faces[0].strip()):
+            return name
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 def archived_displacement_peak(package: Path, run_id: str) -> dict:
@@ -240,12 +273,18 @@ def _archived_peak(package: Path, run_id: str, field: str) -> dict:
                         "force_balance", "load_set_displacements", "load_set_displacement_bounds", "static_model",
                     )},
                 }
-            peak, coords, lines = _peak(path)
+            data, coords, lines = _field(path, "DISP")
+            values = data["node_data"]
+            peak = _displacement_summary(values, coords)
             dat = prefix + "outputs/result.dat"
             try:
                 from .archived_forces import static_forces
 
-                forces = static_forces(text, units, coords, lines, dat, lambda: _member(archive, dat))
+                forces = static_forces(text, units, coords, lines, dat, lambda: _member(archive, dat),
+                                       response_set=_response_set(archive, prefix, meta, units, evidence),
+                                       displacements=values)
+                if "load_response" in forces:
+                    peak["load_response"] = forces.pop("load_response")
             except Exception:
                 # Optional evidence (including corrupt ZIP entries) cannot invalidate DISP.
                 forces = {"status": "unavailable", "reason": "Unsupported or inconsistent force evidence"}
