@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from aieng.replace_file import replace_file
@@ -301,6 +302,8 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["status"] = "inverted" if candidate["inverted_element_count"] else "positive"
     except Exception as exc:
         report["error"] = str(exc) or type(exc).__name__
+        if _gmsh_crashed(exc):
+            raise GmshCrashError(quality) from exc
 
 
 #: Refining near the folds can multiply the element count.
@@ -413,6 +416,8 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float, 
                                 else "collapsed" if collapsed else "positive")
         except Exception as exc:
             report["error"] = str(exc) or type(exc).__name__
+            if _gmsh_crashed(exc):
+                raise GmshCrashError(quality) from exc
             if not quality["inverted_element_count"]:
                 raise  # Nothing else would refuse the incomplete mesh.
             break
@@ -482,6 +487,7 @@ def _mesh_with_gmsh(
     local_grid: LocalGrid | None = None,
     refine_faces: list[dict] | None = None,
     strict_jacobian: bool = False,
+    algorithm_3d: int = 4,  # Frontal-Delaunay
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -531,7 +537,7 @@ def _mesh_with_gmsh(
         gmsh.option.setNumber("Mesh.CharacteristicLengthMax", mesh_size_mm)
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
-        gmsh.option.setNumber("Mesh.Algorithm3D", 4)  # Frontal-Delaunay
+        gmsh.option.setNumber("Mesh.Algorithm3D", algorithm_3d)
 
         volumes = gmsh.model.getEntities(3)
         if not volumes:
@@ -617,7 +623,7 @@ def _mesh_with_gmsh(
                 retry["error"] = str(exc) or type(exc).__name__
                 if quality_out is not None:
                     quality_out.update(quality)
-                raise InvertedElementsError(quality) from exc
+                raise (GmshCrashError if _gmsh_crashed(exc) else InvertedElementsError)(quality) from exc
             # Diagnostics-only callers (cae.generate_mesh) have no solve_mesh.
             allow_folded = quality_out is not None if solve_mesh is None else solve_mesh.allow_folded
             netgen_allowed = solve_mesh is None or solve_mesh.allow_folded or (
@@ -677,6 +683,47 @@ class InvertedElementsError(RuntimeError):
             "'nonpositive jacobian'. Re-mesh with a different mesh size or check the "
             "geometry for slivers."
         )
+
+
+class GmshCrashError(InvertedElementsError):
+    """Gmsh crashed while repairing the mesh; using it again could end this process."""
+
+
+def _gmsh_crashed(exc: BaseException) -> bool:
+    # ctypes turns a native crash into an OSError on Windows; elsewhere it ends the process.
+    return isinstance(exc, GmshCrashError) or (isinstance(exc, OSError) and "access violation" in str(exc))
+
+
+def _mesh_in_new_process(step_path: Path, work_dir: Path, mesh_size_mm: float,
+                         quality_out: dict[str, Any], **options: Any) -> Path:
+    """The same mesh request with Delaunay, in a process that a second crash may end."""
+    request, reply = work_dir / "remesh_request.json", work_dir / "remesh_quality.json"
+    request.write_text(json.dumps([str(step_path), str(work_dir), mesh_size_mm, options]), encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-c", "from app.simulation_runner import _run_mesh_request as run; run()",
+         str(request), str(reply)],
+        env={**_subprocess_env(), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))},
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=900)
+    if not reply.exists():
+        raise RuntimeError(f"Gmsh crashed, and so did a second attempt (exit code {done.returncode})")
+    result = json.loads(reply.read_text(encoding="utf-8"))
+    quality_out.clear()
+    quality_out.update(result["quality"], new_process="Delaunay")
+    if result["error"]:
+        raise RuntimeError(result["error"])
+    return work_dir / "mesh.inp"
+
+
+def _run_mesh_request() -> None:
+    request, reply = map(Path, sys.argv[1:3])
+    step_path, work_dir, size, options = json.loads(request.read_text(encoding="utf-8"))
+    quality: dict[str, Any] = {}
+    error = ""
+    try:
+        _mesh_with_gmsh(Path(step_path), Path(work_dir), size, quality_out=quality, algorithm_3d=1, **options)
+    except Exception as exc:  # noqa: BLE001 - the parent process reports it
+        error = str(exc) or type(exc).__name__
+    reply.write_text(json.dumps({"quality": quality, "error": error}), encoding="utf-8")
 
 
 def _check_volume_coverage(gmsh, volumes) -> None:
@@ -1801,10 +1848,15 @@ def generate_mesh_for_package(
                     "face_ids": [f["id"] for f in faces], "target_size_mm": size / 4,
                     "input_hash": refine_area_mismatches,
                 }
-            mesh_inp = _mesh_with_gmsh(
-                step_path, work, size, element_order=order, quality_out=jacobian,
-                mesh_diagnosis=diagnosis, **options,
-            )
+            options["element_order"] = order
+            try:
+                mesh_inp = _mesh_with_gmsh(
+                    step_path, work, size, quality_out=jacobian, mesh_diagnosis=diagnosis, **options)
+            except Exception as exc:
+                if not _gmsh_crashed(exc):
+                    raise
+                LOGGER.warning("Gmsh crashed at %g mm; meshing again in a new process: %s", size, exc)
+                mesh_inp = _mesh_in_new_process(step_path, work, size, jacobian, **options)
         except _InvalidRefinement as exc:
             return {"status": "error", "code": "bad_input", "message": str(exc)}
         except InvertedElementsError as exc:
