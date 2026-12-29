@@ -28,6 +28,8 @@ from typing import Any
 from aieng.converters.critique_engine import is_named_part_feature
 from aieng.converters.optimization_variables import is_shape_bearing
 
+from ..part_constants import constants_by_part
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 # Tokens that carry no naming signal (units, generic scaffolding) — dropped so
@@ -80,14 +82,7 @@ def scopes_from_source(source_code: Any, constant_names: Any) -> dict[str, str]:
     names = {str(n) for n in (constant_names or []) if n}
     if not text or not names:
         return {}
-    try:  # local import: the CAD module pulls in the heavy build123d stack
-        from ..cad_generation import _constants_to_part_labels
-    except Exception:  # noqa: BLE001 - scope enrichment is best-effort
-        return {}
-    try:
-        const_to_labels = _constants_to_part_labels(text, names)
-    except Exception:  # noqa: BLE001
-        return {}
+    const_to_labels = constants_by_part(text, names)
     scopes = {
         const: ("global" if len(labels or ()) > 1 else "local")
         for const, labels in const_to_labels.items()

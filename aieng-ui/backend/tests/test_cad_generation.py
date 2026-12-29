@@ -3979,6 +3979,7 @@ def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(
         "GEAR_WIDTH = 8\n"
         "PITCH = 50\n"
         "OFFSET = 5\n"
+        "SPARE = 1\n"
         "origin = Pos(0, OFFSET, 0)\n"
         "gi = origin * Pos(-PITCH / 2, 0, 0) * Cylinder(GEAR_IN_DIA / 2, GEAR_WIDTH); gi.label = 'gear_input'\n"
         "go = origin * Pos(PITCH / 2, 0, 0) * Cylinder(GEAR_OUT_DIA / 2, GEAR_WIDTH); go.label = 'gear_output'\n"
@@ -3990,12 +3991,9 @@ def test_edit_build123d_shared_parameter_requires_explicit_scope_confirmation(
     model_feat = next(f for f in out["feature_graph"]["features"] if f.get("type") == "model_params")
     assert model_feat["geometry_refs"] == {}
     assert global_feat["geometry_refs"] == {}
-    assert any(p["cad_parameter_name"] == "OFFSET" for p in model_feat["parameters"].values())
-    assert any(
-        p.get("cad_parameter_name") == "GEAR_WIDTH"
-        for p in global_feat["parameters"].values()
-        if isinstance(p, dict)
-    )
+    assert {p["cad_parameter_name"] for p in model_feat["parameters"].values()} == {"SPARE"}
+    # OFFSET moves both gears through `origin`.
+    assert {p["cad_parameter_name"] for p in global_feat["parameters"].values()} == {"GEAR_WIDTH", "PITCH", "OFFSET"}
 
     pkg = resolve_project_path(settings, pid, get_project(settings, pid).get("aieng_file"))
     with zipfile.ZipFile(pkg, "r") as z:

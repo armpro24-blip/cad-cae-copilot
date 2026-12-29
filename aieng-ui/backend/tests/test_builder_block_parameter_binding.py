@@ -20,7 +20,8 @@ so PLATE_THICKNESS was exposed as rib_main's `thickness_mm`. Editing that
 """
 from __future__ import annotations
 
-from app.cad_generation import _constants_to_part_labels, _topology_to_feature_graph
+from app.cad_generation import _topology_to_feature_graph
+from app.part_constants import constants_by_part
 
 
 _BRACKET_SOURCE = """\
@@ -48,7 +49,7 @@ result = Compound(children=[base_plate, rib_main])
 
 
 def test_builder_block_constants_bind_to_their_part() -> None:
-    mapping = _constants_to_part_labels(
+    mapping = constants_by_part(
         _BRACKET_SOURCE,
         ["PLATE_LENGTH", "PLATE_WIDTH", "PLATE_THICKNESS", "RIB_HEIGHT", "RIB_THICKNESS"],
     )
@@ -108,4 +109,4 @@ def test_unlabelled_builder_block_is_ignored() -> None:
         "    Box(BEAM_LENGTH, 20, 10)\n"
         "result = bp.part\n"
     )
-    assert _constants_to_part_labels(source, ["BEAM_LENGTH"]) == {}
+    assert constants_by_part(source, ["BEAM_LENGTH"]) == {}
