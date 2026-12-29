@@ -2762,7 +2762,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 ),
                 "resolves_blocked_reason_codes": [_blocked_reason_codes.MISSING_MESH],
             })
-        if not preflight["has_solver_settings"]:
+        # cae.setup_static writes the solver settings together with the setup.
+        setup_static_covers_settings = not preflight["has_load_case"] and preflight["has_topology"]
+        if not preflight["has_solver_settings"] and not setup_static_covers_settings:
             recs.append({
                 "tool": "cae.apply_setup_patch",
                 "input": {
@@ -2783,54 +2785,22 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 ],
             })
         if not preflight["has_load_case"]:
+            resolves = [_blocked_reason_codes.MISSING_LOADS]
+            if setup_static_covers_settings and not preflight["has_solver_settings"]:
+                resolves += [_blocked_reason_codes.MISSING_ANALYSIS_TYPE, _blocked_reason_codes.MISSING_SOLVER]
             recs.append({
-                "tool": "cae.apply_setup_patch",
-                "input": {
-                    "project_id": project_id,
-                    "patches": [
-                        {
-                            "path": "simulation/setup.yaml",
-                            "action_type": "create_file",
-                            "content": {
-                                "loads": [{
-                                    "id": "load_001",
-                                    "type": "force",
-                                    "target_feature": "top_face",
-                                    "target_dof": {"x": 0.0, "y": 0.0, "z": 1.0},
-                                    "value": 500.0,
-                                }],
-                                "boundary_conditions": [{
-                                    "id": "bc_001",
-                                    "type": "fixed",
-                                    "target_feature": "bottom_face",
-                                }],
-                            },
-                        },
-                        {
-                            "path": "simulation/cae_mapping.json",
-                            "action_type": "create_file",
-                            "content": {
-                                "mappings": [
-                                    {
-                                        "cae_entity": "top_face_nset",
-                                        "maps_to": {"cae_target_id": "top_face"},
-                                        "face_ids": ["face_001"],
-                                    },
-                                    {
-                                        "cae_entity": "bottom_face_nset",
-                                        "maps_to": {"cae_target_id": "bottom_face"},
-                                        "face_ids": ["face_002"],
-                                    },
-                                ]
-                            },
-                        },
-                    ],
-                },
+                "tool": "cae.setup_static",
+                # No example values: this response is followed literally, and a
+                # sample load would be solved as if the user had asked for it.
+                "input": {"project_id": project_id},
+                "missing_input": ["material", "fix", "load"],
+                "available_now": False,
+                "blocked_reason": "Needs the material, supports and loads the user asked for.",
                 "reason": (
-                    "Missing loads/boundary conditions. Prefer simulation/setup.yaml plus "
-                    "simulation/cae_mapping.json for face-to-NSET binding."
+                    "No loads or supports are set. Pass material, fix and load in the user's "
+                    "words, and ask the user for any they did not state. Omit load for a modal analysis."
                 ),
-                "resolves_blocked_reason_codes": [_blocked_reason_codes.MISSING_LOADS],
+                "resolves_blocked_reason_codes": resolves,
             })
         rebind_recovers = bool(preflight.get("selector_rebind_recovers"))
         # Only sets the rebind actually repairs (measured on the copy) lose the
@@ -2848,7 +2818,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             "mappings": [{
                                 "cae_entity": "REPLACE_WITH_REFERENCED_NSET",
                                 "maps_to": {"cae_target_id": "REPLACE_WITH_BC_OR_LOAD_ID"},
-                                "face_ids": ["face_001"],
+                                "face_ids": ["REPLACE_WITH_FACE_ID"],
                             }],
                         },
                     }],
@@ -3263,6 +3233,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "remesh_size": remesh_size,
                 "has_mesh": has_mesh,
                 "has_step": not set(GEOMETRY_STEP_MEMBERS).isdisjoint(names),
+                "has_topology": "geometry/topology_map.json" in names,
                 "has_solver_settings": has_solver_settings,
                 "has_load_case": has_load_case,
                 "has_input_deck": has_input_deck,

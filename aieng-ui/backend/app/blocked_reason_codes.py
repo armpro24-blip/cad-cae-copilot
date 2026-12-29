@@ -39,7 +39,7 @@ _CODE_DETAILS: dict[str, dict[str, str]] = {
     MISSING_LOADS: {
         "label": "Missing loads",
         "description": "No load case was found for the requested simulation run.",
-        "recommended_action": "Create a simulation/load_cases/<load_case_id>.json file with at least one load.",
+        "recommended_action": "Run cae.setup_static with the material, supports and loads the user asked for.",
     },
     MISSING_CONSTRAINTS: {
         "label": "Missing constraints",
