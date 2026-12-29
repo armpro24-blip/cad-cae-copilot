@@ -228,6 +228,7 @@ def marginal_mesh(monkeypatch, tmp_path):
     repair = Mock(return_value={"status": "unresolved", "detected_ids": [42]})
     monkeypatch.setattr(local_tet_patch, "reconstruct", repair)
     monkeypatch.setitem(sys.modules, "gmsh", gmsh)
+    monkeypatch.setattr(sr, "_bad_corners", lambda _gmsh: (np.empty((0, 4, 3)), False))
 
     def export(path):
         nodes = list(coords)
