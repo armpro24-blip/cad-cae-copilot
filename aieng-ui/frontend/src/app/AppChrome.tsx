@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileText, PanelLeft, PanelRight, Settings } from "lucide-react";
+import { FileText, PanelLeft, PanelRight, Settings, X } from "lucide-react";
 
 import { api } from "../api";
 import { NoticeCenter } from "../components/common";
@@ -197,6 +197,20 @@ export function AppChrome({ app }: AppChromeProps) {
         )}
 
         <main className={embed ? "wb-main app-main embed-main" : "wb-main"}>
+          {app.proposal && (
+            <section className="wb-proposal" aria-label="Unsaved proposal" key={app.proposal.url}>
+              <button type="button" className="wb-icon-button" aria-label="Dismiss proposal" onClick={app.dismissProposal}>
+                <X aria-hidden />
+              </button>
+              <details open>
+                <summary>Unsaved proposal</summary>
+                <p role="status">Saved model unchanged. Collapse to compare.</p>
+                {app.proposal.url ? (
+                  <img src={app.proposal.url} alt="Unsaved CAD proposal views" onError={app.dismissProposal} />
+                ) : <p>No proposal image available.</p>}
+              </details>
+            </section>
+          )}
           {showBrowser && (
             <ModelBrowser
               key={app.modelKey}

@@ -3959,8 +3959,8 @@ def _finish_execute_build123d_response(
         **({"warnings": handoff_warnings} if written and handoff_warnings else {}),
         **({"last_edit_diff": edit_diff} if written else {}),
         "write_files": write_files,
-        "preview_url": f"/api/projects/{project_id}/cad-preview",
-        "preview_format": "glb" if glb_bytes else "stl",
+        "preview_url": f"/api/projects/{project_id}/cad-preview" if written else None,
+        "preview_format": ("glb" if glb_bytes else "stl") if written else None,
         "mesh_meta": mesh_meta,
     }
     if critique_diff is not None:
@@ -3977,6 +3977,8 @@ def _finish_execute_build123d_response(
         )
         if thumb:
             result["thumbnail_png_base64"] = thumb
+    if not written and not result.get("thumbnail_png_base64"):
+        result["preview_note"] = "No proposal image was generated. The saved model is unchanged."
     if assembly_feedback:
         result.update(assembly_feedback())
     return result
@@ -9066,8 +9068,8 @@ def execute_build123d_code(
         **({"warnings": handoff_warnings} if written and handoff_warnings else {}),
         **({"last_edit_diff": edit_diff} if written else {}),
         "write_files": write_files,
-        "preview_url": f"/api/projects/{project_id}/cad-preview",
-        "preview_format": "glb" if glb_bytes else "stl",
+        "preview_url": f"/api/projects/{project_id}/cad-preview" if written else None,
+        "preview_format": ("glb" if glb_bytes else "stl") if written else None,
         "mesh_meta": mesh_meta,
     }
 
@@ -9101,6 +9103,8 @@ def execute_build123d_code(
         )
         if thumb:
             result["thumbnail_png_base64"] = thumb
+    if not written and not result.get("thumbnail_png_base64"):
+        result["preview_note"] = "No proposal image was generated. The saved model is unchanged."
     if assembly_feedback:
         result.update(assembly_feedback())
 

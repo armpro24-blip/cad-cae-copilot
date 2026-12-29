@@ -122,6 +122,11 @@
 
 /* Columns */
 .wb .wb-main { display: flex; min-width: 0; min-height: 0; height: auto; padding: 0; gap: 0; }
+.wb .wb-proposal { position: fixed; top: 72px; right: 12px; z-index: 12; max-width: calc(100vw - 24px); padding: 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg-elevated); }
+.wb .wb-proposal button { float: right; }
+.wb .wb-proposal summary { cursor: pointer; font-weight: 600; line-height: 28px; padding-right: 36px; }
+.wb .wb-proposal p { color: var(--text-secondary); font-size: 13px; margin: 4px 0 8px; }
+.wb .wb-proposal img { display: block; width: min(520px, 42vw); max-height: calc(100vh - 200px); object-fit: contain; }
 .wb .wb-browser { width: 240px; flex: none; overflow: auto; padding: 0 0 12px; }
 .wb-side { display: flex; flex-direction: column; min-height: 0; max-width: 340px; flex: none; }
 .wb-side:not(:empty) { width: 340px; }
