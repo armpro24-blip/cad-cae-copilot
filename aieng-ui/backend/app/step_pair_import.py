@@ -58,6 +58,13 @@ def _read_solid(path: Path) -> TopoDS_Shape:
     shape = reader.OneShape()
     while not shape.IsNull() and shape.ShapeType() == TopAbs_COMPOUND and shape.NbChildren() == 1:
         shape = TopoDS_Iterator(shape).Value()
+    if not shape.IsNull() and shape.ShapeType() == TopAbs_COMPOUND and shape.NbChildren() > 1:
+        raise ValueError(
+            f"Paired import requires one solid per file. {path.name} contains a compound "
+            f"with {shape.NbChildren()} children. Import separately. For a read-only fit check "
+            "use cad_validate_subpart with import_step on both authorized local files. "
+            "Check each solid's bounding_box() and intersect overlapping candidates."
+        )
     if shape.IsNull() or shape.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Expected exactly one valid STEP solid: {path.name}")
     props = GProp_GProps()
