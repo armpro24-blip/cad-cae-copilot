@@ -107,6 +107,7 @@ def test_standalone_vertices_excluded_per_side(tmp_path):
     report = compare(tmp_path, before, after)
     assert "standalone vertices excluded (original=2, edited=1)" in report
     assert "Point preservation not assessed" in report
+    assert "Global solid" not in report
     assert "-109.9557 mm³" in report
     assert "inward diameter 4.0000 → 6.0000 mm" in report
 
@@ -257,9 +258,20 @@ def test_site_difference_among_resizes(tmp_path, left, right, x, depth, unique):
         assert "inward wall sites" not in report
 
 
+def test_one_sided_extension(tmp_path):
+    report = compare(tmp_path, Box(20, 20, 10), Pos(0, 0, 2) * Box(20, 20, 14))
+    assert report.count("Global solid") == 1
+    assert ("Global solid Z range [min, max]: [-5.0000, 5.0000] → [-5.0000, 9.0000] mm; "
+            "changed span: 10.0000 → 14.0000 mm.") in report
+    assert "\n- " not in report
+
+
 def test_body_translation_is_not_a_site_difference(tmp_path):
     part = Box(20, 20, 10) - Cylinder(2, 12)
     report = compare(tmp_path, part, Pos(1, 0, 0) * part)
+    assert report.count("Global solid") == 1
+    assert ("Global solid X range [min, max]: [-10.0000, 10.0000] → [-9.0000, 11.0000] mm; "
+            "unchanged span: 20.0000 → 20.0000 mm.") in report
     assert "No supported changes measured" in report
     assert "+0.0000 mm³" in report
 
@@ -349,6 +361,7 @@ def test_outer_x_and_exclusive_output(tmp_path):
 def test_noise_or_unsupported(tmp_path, after):
     report = compare(tmp_path, Cylinder(3, 10), after)
     assert "Partial" in report and "No supported changes measured" in report
+    assert "Global solid" not in report
     assert "\n- " not in report
 
 

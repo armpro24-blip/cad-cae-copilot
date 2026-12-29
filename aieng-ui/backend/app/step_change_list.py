@@ -13,7 +13,7 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
 
 from .cylinder_changes import _walls, cylinder_changes
-from .runtime_registry.step_pair import _solids, _vertex_scope, _volume
+from .runtime_registry.step_pair import _bounds, _solids, _vertex_scope, _volume
 from .step_bore import _sites, bore_site_difference, solid_faces
 
 
@@ -33,6 +33,7 @@ def _faces(path: Path | zipfile.Path, *, inspection: dict | None = None) -> dict
         volume = _volume(solid)
         if inspection is not None and len(solids) == 1:
             inspection["volume_mm3"] = volume
+            inspection["bounds_mm"] = _bounds(solids)
     faces = solid_faces(solids)
     if not faces:
         raise ValueError(f"No solid faces in {path}")
@@ -308,6 +309,20 @@ def _measurements(before: dict, after: dict):
             yield f'- {where}, {span}: {measure} {fact["before"]:.4f} → {fact["after"]:.4f} mm'
 
 
+def _range_changes(before: tuple, after: tuple):
+    for i, axis in enumerate("XYZ"):
+        low, high = before[i], before[i + 3]
+        new_low, new_high = after[i], after[i + 3]
+        original = f"[{low:z.4f}, {high:z.4f}]"
+        edited = f"[{new_low:z.4f}, {new_high:z.4f}]"
+        if original == edited:
+            continue
+        span, new_span = f"{high - low:z.4f}", f"{new_high - new_low:z.4f}"
+        label = "unchanged span" if span == new_span else "changed span"
+        yield (f"Global solid {axis} range [min, max]: {original} → {edited} mm; "
+               f"{label}: {span} → {new_span} mm.\n\n")
+
+
 def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -> str:
     """Render the measured changes between two STEP files or archive members."""
     original_info, edited_info = {}, {}
@@ -327,6 +342,7 @@ def render_changes(original: Path | zipfile.Path, edited: Path | zipfile.Path) -
             f"Net solid volume change (edited minus original): {delta:+z.4f} mm³. "
             "Net volume change cannot establish shape equivalence or locate edits.\n\n"
         )
+        report += "".join(_range_changes(original_info["bounds_mm"], edited_info["bounds_mm"]))
     return report + "\n".join(rows or ["No supported changes measured on matched walls."]) + "\n"
 
 
