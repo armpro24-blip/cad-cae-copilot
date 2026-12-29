@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from typing import Any
 
 __all__ = [
@@ -43,11 +44,20 @@ _AXIS_WORDS: dict[str, tuple[int, float]] = {
 
 _HOLE_WORDS = ("bolt hole", "bolt holes", "mounting hole", "mounting holes", "hole", "holes",
                "螺栓孔", "安装孔", "孔")
+_HOLE_SIZE = re.compile(
+    r"(?<![\w.,+-])(?P<first>\d+(?:\.\d+)?)\s*mm\s+(?P<after>radius|diameter)\b"
+    r"|(?P<before>\bradius|\bdiameter|半径|直径|[ø⌀])\s*(?P<second>\d+(?:\.\d+)?)(?![\w.,]*\d)\s*(?:mm|毫米)?")
+# Places this module cannot judge: with several holes left, dropping the word
+# would bind holes the user did not mean.
+_HOLE_PLACES = re.compile(
+    r"\b(?:cent(?:er|re|ral)|middle|corner|inner|outer|upper|lower|first|second|third|one|single|other)\b"
+    r"|中心|中间|中央|角|内侧|外侧|上方|下方|一个")
 _LARGEST_FLAT_WORDS = ("largest flat", "largest face", "largest planar", "最大平面", "最大面")
 # Qualifiers on a direction word for the two readings of "the top" (see below).
 _OUTERMOST_WORDS = ("outermost", "topmost", "bottommost", "leftmost", "rightmost",
                     "frontmost", "backmost", "最外", "最上", "最下", "最左", "最右")
 _LARGEST_WORDS = ("largest", "biggest", "最大")
+_SMALLEST_WORDS = ("smallest", "最小")
 _GROUP_WORD = re.compile(r"\b(?:all|both)\b|所有|全部|两[个块处片张]?")
 _GROUP_OUTER = (*_OUTERMOST_WORDS, "最前", "最后", "最顶", "最底")
 
@@ -286,6 +296,50 @@ def _hole_wall(face: dict[str, Any]) -> bool:
             or bool(face.get("axis") and face.get("centroid")))
 
 
+def _holes_on_side(holes: list[dict[str, Any]], pool: list[dict[str, Any]],
+                   phrase: str) -> list[dict[str, Any]] | None:
+    """Holes on each named side, or None when those of one side are not in line.
+
+    A direction along a hole's own axis names the face it opens on, not a side.
+    """
+    boxes = [f["bounding_box"] for f in pool if f.get("bounding_box")]
+    chosen = holes
+    for axis, sign in {spec for word, spec in _AXIS_WORDS.items() if word in phrase}:
+        middle = (min(b[axis] for b in boxes) + max(b[axis + 3] for b in boxes)) / 2 if boxes else 0.0
+        beyond = {}
+        for face in holes:
+            box, direction = face.get("bounding_box"), face.get("axis")
+            direction = direction.get("direction") if isinstance(direction, dict) else direction
+            if not box or not isinstance(direction, list):
+                return None
+            if abs(direction[axis]) < _ALIGNMENT_MIN:
+                beyond[face["id"]] = sign * ((box[axis] + box[axis + 3]) / 2 - middle)
+        if not beyond:
+            continue
+        side = {fid: d for fid, d in beyond.items() if d > _LEVEL_TOLERANCE_MM}
+        if len(beyond) < len(holes) or not side or max(side.values()) - min(side.values()) > _LEVEL_TOLERANCE_MM:
+            return None
+        chosen = [f for f in chosen if f["id"] in side]
+    return chosen or None
+
+
+def _hole_sizes(holes: list[dict[str, Any]], body_names: dict[str, str]) -> str:
+    """The hole groups to choose from, and only phrases that pick one of them."""
+    groups = Counter((round(f["radius"], 4), str(f.get("body_id"))) for f in holes)
+    many_bodies = len({body for _, body in groups}) > 1
+    listed = [f"{count} wall(s) of r={radius:g} mm" + (f" on {body_names.get(body, body)}" if many_bodies else "")
+              for (radius, body), count in sorted(groups.items())]
+    per_radius = Counter(radius for radius, _ in groups)
+    phrases = []
+    for word, (radius, body) in (("largest", max(groups)), ("smallest", min(groups))):
+        part = "" if per_radius[radius] == 1 else body_names.get(body)
+        if part is not None:
+            phrases += [f'"{part} {size} holes"'.replace('" ', '"') for size in (f"{radius:g} mm radius", word)]
+    return (f"{'; '.join(listed[:8])}{'; ...' if len(listed) > 8 else ''}. "
+            + (f"Say for example {' or '.join(dict.fromkeys(phrases))}, or pass @face: pointers" if phrases
+               else "Pass @face: pointers"))
+
+
 def _fail(reason: str, candidates: list[dict[str, Any]], body_names: dict[str, str]) -> dict[str, Any]:
     return {
         "status": "ambiguous" if candidates else "not_found",
@@ -439,14 +493,17 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     # 2. Hole walls. Never break ties by topology order or pattern size.
     if any(word in lowered for word in _HOLE_WORDS):
         holes = [f for f in pool if _hole_wall(f)]
-        size = re.search(r"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*mm\s+radius\b", phrase)
+        size = _HOLE_SIZE.search(phrase)
         rest = phrase[:size.start()] + phrase[size.end():] if size else phrase
-        if re.search(r"\d|radius|diameter", rest):
-            return _fail("specify one radius as 'N mm radius holes' or use @face: pointers",
+        largest, smallest = (any(word in rest for word in words) for words in (_LARGEST_WORDS, _SMALLEST_WORDS))
+        if re.search(r"\d|radius|diameter|半径|直径|[ø⌀]", rest) or largest + smallest + bool(size) > 1:
+            return _fail("specify one size as 'N mm radius holes' or 'N mm diameter holes', or use @face: pointers",
                          holes, body_names)
         if size:
-            requested = float(size.group(1))
-            holes = [f for f in holes if math.isclose(f["radius"], requested, abs_tol=1e-6)]
+            requested = float(size["first"] or size["second"])
+            if (size["after"] or size["before"]) in ("diameter", "直径", "ø", "⌀"):
+                requested /= 2
+            holes = [f for f in holes if math.isclose(f["radius"], requested, abs_tol=1e-4)]
         elif any(word in phrase for word in ("bolt", "mounting", "螺栓孔", "安装孔")):
             from .brep_graph import _MOUNTING_HOLE_MAX_RADIUS_MM
 
@@ -454,10 +511,21 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                      and "bore" not in (f.get("roles") or [])]
         if not holes:
             return _fail(f"no matching hole walls{scope_note}; use @face: pointers", [], body_names)
+        if largest or smallest:
+            extreme = (max if largest else min)(f["radius"] for f in holes)
+            holes = [f for f in holes if math.isclose(f["radius"], extreme, abs_tol=1e-4)]
+        sided = _holes_on_side(holes, pool, rest)
+        if sided is None:
+            return _fail("the holes on that side are not in one line, or there are none; use @face: pointers",
+                         holes, body_names)
+        holes = sided
+        if len(holes) > 1 and (place := _HOLE_PLACES.search(rest)):
+            return _fail(f"cannot tell which of {len(holes)} hole walls {place[0]!r} means; name a side "
+                         "(left/right/front/back) or a size, or use @face: pointers", holes, body_names)
         radius = holes[0]["radius"]
-        if any(not math.isclose(f["radius"], radius, abs_tol=1e-6)
+        if any(not math.isclose(f["radius"], radius, abs_tol=1e-4)
                or f.get("body_id") != holes[0].get("body_id") for f in holes):
-            return _fail("multiple hole sizes or parts; specify a part and radius or @face: pointers",
+            return _fail("multiple hole sizes or parts: " + _hole_sizes(holes, body_names),
                          holes, body_names)
         return {
             "status": "ok",

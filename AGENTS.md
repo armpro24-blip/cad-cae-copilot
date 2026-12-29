@@ -2197,7 +2197,8 @@ cae.setup_static {
 
 Understood vocabulary: the six directions (`bottom`/`top`/`left`/`right`/
 `front`/`back`, `±X`/`±Y`/`±Z`), `largest flat face`, `bolt holes` (returns the
-whole pattern), any of those **scoped to a part name** (`"rib_main top"`),
+whole pattern), holes by size (`largest hole`, `6 mm diameter holes`) or side
+(`left holes`; refused unless they are in line), any of those **scoped to a part name** (`"rib_main top"`),
 `outermost`/`largest` before a direction (`"outermost top"`, `"largest top"`,
 also `topmost`, `最上`, `最大`) to pick one reading when the outermost and the
 largest face that way differ, and explicit `@face:` pointers. Chinese aliases work (`底面`, `顶面`, `螺栓孔`,

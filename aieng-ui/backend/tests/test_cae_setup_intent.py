@@ -98,6 +98,64 @@ def test_competing_bolt_sizes_require_clarification_even_when_counts_differ() ->
     assert resolve_face_intent(part, "5 mm radius holes")["face_ids"] == ["face_003"]
 
 
+def _hole(fid, x, y, radius, body="body_001"):
+    face = _cylinder(fid, radius)
+    face.update(bounding_box=[x - radius, y - radius, 0, x + radius, y + radius, 6],
+                axis={"direction": [0, 0, 1]}, body_id=body)
+    return face
+
+
+def _plate(*holes):
+    top = _face("face_100", normal=[0, 0, 1], bbox=[-50, -30, 6, 50, 30, 6])
+    return {"entities": [{**top, "body_id": "body_001"}, *holes]}
+
+
+_FOUR = _plate(_hole("fl", -40, -20, 3), _hole("fr", 40, -20, 3), _hole("bl", -40, 20, 3), _hole("br", 40, 20, 3))
+
+
+@pytest.mark.parametrize("phrase, picked", [
+    ("largest hole", ["big"]), ("最大的孔", ["big"]), ("smallest holes", ["small"]),
+    ("6 mm diameter holes", ["mid_1", "mid_2"]), ("Ø6 holes", ["mid_1", "mid_2"]),
+    ("直径6mm的孔", ["mid_1", "mid_2"]), ("半径 3 mm 的孔", ["mid_1", "mid_2"]),
+    # A bare size does not say which it is, and two sizes contradict each other.
+    ("6 mm holes", []), ("largest and smallest holes", []), ("largest 3 mm radius holes", []),
+])
+def test_a_hole_is_chosen_by_its_size(phrase, picked) -> None:
+    part = _plate(_hole("big", 0, 0, 10), _hole("small", 20, 20, 1.25), _hole("mid_1", -40, 0, 3),
+                  _hole("mid_2", 40, 0, 3))
+    assert resolve_face_intent(part, phrase)["face_ids"] == picked
+
+
+@pytest.mark.parametrize("phrase, picked", [
+    ("left holes", ["fl", "bl"]), ("the holes on the right", ["fr", "br"]), ("左侧的孔", ["fl", "bl"]),
+    ("left front hole", ["fl"]), ("top holes", ["fl", "fr", "bl", "br"]),
+    ("left and right holes", []), ("center hole", []), ("one hole", []),
+])
+def test_a_place_never_silently_binds_every_hole(phrase, picked) -> None:
+    """"left hole" bound all holes of the pattern: the word "left" was dropped."""
+    hit = resolve_face_intent(_FOUR, phrase)
+    assert hit["face_ids"] == picked and (picked or hit["candidates"])
+
+
+def test_holes_out_of_line_on_one_side_are_refused() -> None:
+    part = _plate(_hole("a", -40, 0, 3), _hole("b", -30, 10, 3), _hole("c", 40, 0, 3))
+    assert resolve_face_intent(part, "left holes")["status"] == "ambiguous"
+    assert resolve_face_intent(part, "right hole")["face_ids"] == ["c"]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_every_hole_phrase_a_refusal_suggests_picks_one_group(named) -> None:
+    part = _plate(_hole("a", -40, 0, 5), _hole("b", 40, 0, 5, "body_002"), _hole("c", 0, 0, 3))
+    if named:
+        part["entities"] += [{"id": f"body_00{i}", "type": "solid", "name": name}
+                             for i, name in ((1, "plate"), (2, "sleeve"))]
+    reason = resolve_face_intent(part, "holes")["reason"]
+    phrases = re.findall(r'"([^"]+)"', reason)
+    assert "1 wall(s) of r=3 mm" in reason and len(phrases) == (4 if named else 2)
+    for phrase in phrases:
+        assert resolve_face_intent(part, phrase)["status"] == "ok", phrase
+
+
 def test_legacy_round_and_unclassified_cylinder_are_not_holes() -> None:
     part = {"entities": [
         _face("face_001", surface="cylinder", radius=4, axis=[0, 0, 1],
