@@ -1291,8 +1291,13 @@ the peak is within one element size of a fold: do not quote it without a finer
 mesh. Measured on seven public STEP parts, each before and after one edit: 14 of
 14 solved at the first size tried. Straightening the folded elements of eight of
 those meshes changed no displacement by more than 0.01 % and no stress by more
-than 2.5 % of the peak. Sizing sweeps, convergence studies and recipes still
-refuse every fold.
+than 2.5 % of the peak.
+
+Sizing sweeps, DOE and convergence studies use the same rule. They warn when a
+stress peak lies beside a fold (`mesh_accuracy.jacobian.peak_beside_fold`). A
+sweep also solves near-folded elements that its local repair could not fix
+(`local_tet_patch.status: "unresolved"`) if all four points are positive.
+Recipes still refuse every fold.
 
 **How a setup reaches the nodes.** A face's node set is the nodes of the gmsh
 mesh surfaces that make up that face (`binding_method: "mesh_surface"`), read

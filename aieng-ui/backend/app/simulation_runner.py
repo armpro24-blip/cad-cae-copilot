@@ -247,6 +247,8 @@ class _SolveMesh:
     scoped_recipe: bool = False
     recipe_local: dict | None = None
     multi_load_recipe: bool = False
+    #: Accept folds outside the solver's points, as cae.generate_mesh does. Recipes stay strict.
+    allow_folded: bool = False
 
 
 def _quadratic_boundary(gmsh: Any) -> dict:
@@ -561,20 +563,21 @@ def _mesh_with_gmsh(
                     quality_out.update(quality)
                 raise InvertedElementsError(quality) from exc
             # Diagnostics-only callers (cae.generate_mesh) have no solve_mesh.
-            netgen_allowed = solve_mesh is None or (
+            allow_folded = quality_out is not None if solve_mesh is None else solve_mesh.allow_folded
+            netgen_allowed = solve_mesh is None or solve_mesh.allow_folded or (
                 solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
                 and solve_mesh.recipe_local is None)
             if (quality["inverted_element_count"] and netgen_allowed
-                    and sizing_patch is None and element_order == 2):
+                    and (sizing_patch is None or allow_folded) and element_order == 2):
                 _retry_netgen(gmsh, volumes, quality)
-                if quality["inverted_element_count"] and solve_mesh is None and quality_out is not None:
+                if quality["inverted_element_count"] and allow_folded:
                     _judge_folded(gmsh, volumes, quality, mesh_size_mm)
         minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
         if solve_mesh is not None:
             solve_mesh.quality.update(quality)
-        if quality["inverted_element_count"] and (
+        if not jacobian_solvable(quality) and (
             quality_out is None or sizing_patch is not None or solve_mesh is not None
         ):
             raise InvertedElementsError(quality)
@@ -585,8 +588,13 @@ def _mesh_with_gmsh(
             sizing_patch.original_max_node = int(max(gmsh.model.mesh.getNodes()[0]))
             sizing_patch.report.update(reconstruct(gmsh))
             if sizing_patch.report["status"] != "repaired":
-                raise RuntimeError("Local Tet10 reconstruction could not clear minSJ < 0.1")
-            if solve_mesh is not None:
+                # The mesh is untouched. Solve it if CalculiX can, as cae.generate_mesh does.
+                points = _solver_points(gmsh)
+                if points["nonpositive_element_count"]:
+                    raise RuntimeError("Local Tet10 reconstruction could not clear minSJ < 0.1")
+                sizing_patch.report["min_det_ratio"] = points["min_det_ratio"]
+                sizing_patch.original_max_node = None
+            elif solve_mesh is not None:
                 solve_mesh.quality.update(_validate_element_jacobians(gmsh))
                 if solve_mesh.quality["inverted_element_count"]:
                     raise InvertedElementsError(solve_mesh.quality)
@@ -4176,6 +4184,31 @@ def _extract_metrics(frd_path: Path) -> dict[str, Any]:
     return extract_computed_metrics(frd_path, static_deck=frd_path.with_suffix(".inp").read_text())
 
 
+def _folded_warning(frd_path: Path, jacobian: dict[str, Any], size: float) -> list[str]:
+    """What the caller must know about a solve on a mesh with accepted folds."""
+    folds = (jacobian.get("solver_points") or {}).get("folded_locations_mm")
+    if not folds:
+        return []
+    from aieng.simulation.field_derivation import stress_tensor_from_frd, von_mises
+    from aieng.simulation.field_region_extractor import _extract_node_coords_from_frd
+    from aieng.simulation.frd_result_extractor import parse_frd
+
+    fields = parse_frd(frd_path)
+    stress = fields.get("STRESS") or fields.get("S") or {}
+    values = {node: von_mises(tensor) for node, row in (stress.get("node_data") or {}).items()
+              if (tensor := stress_tensor_from_frd(stress.get("components"), row)) and None not in tensor}
+    text = f"{jacobian['inverted_element_count']} curved element(s) fold outside CalculiX's evaluation points"
+    if not values:
+        return [f"{text}; the distance to the stress peak was not examined."]
+    peak = _extract_node_coords_from_frd(frd_path)[max(values, key=values.get)]
+    gap = min(math.dist(peak, fold) for fold in folds)
+    jacobian.update(peak_to_fold_mm=round(gap, 4), peak_beside_fold=gap <= size)
+    if gap <= size:
+        return [f"{text}, and the stress peak is {gap:.3g} mm from one: do not rely on that "
+                "stress without a finer mesh."]
+    return [f"{text}, away from the stress peak."]
+
+
 def _reject_element_targets(setup, cae_mapping, parsed_members) -> None:
     """Remeshing and splits can invalidate element IDs and local face numbers."""
     groups = [cae_mapping.get("mappings")]
@@ -4429,7 +4462,8 @@ def _solve_package_static_normalized(
         patch = _SizingPatch() if repair_marginal_tets else None
         solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent),
                                 recipe_local=recipe_intent.get("local") if recipe_intent else None,
-                                multi_load_recipe=bool(recipe_intent and "reserve_multi" in recipe_intent))
+                                multi_load_recipe=bool(recipe_intent and "reserve_multi" in recipe_intent),
+                                allow_folded=recipe_intent is None and local_grid is None)
         try:
             options = {} if element_order is None else {"element_order": element_order}
             if local_grid:
@@ -4455,8 +4489,9 @@ def _solve_package_static_normalized(
                 raise ValueError("Local recipe requires a reliable mesh before solving.")
             binding_nodes = nodes
             parsed_members = _read_parsed_setup_members(package_path)
-            if patch and patch.original_max_node is not None:
+            if patch and patch.report:
                 mesh_accuracy["local_tet_patch"] = patch.report
+            if patch and patch.original_max_node is not None:
                 # Reconstruction retains every original node and quadratic
                 # boundary facet. Never admit new interior nodes to a geometric
                 # band, even if the free-facet filter is unavailable.
@@ -4558,6 +4593,7 @@ def _solve_package_static_normalized(
         from aieng.converters.sizing_sweep import extract_static_metrics
 
         metrics = extract_static_metrics(extracted)
+        deck_warnings = deck_warnings + _folded_warning(frd_path, mesh_accuracy["jacobian"], size)
         if inspect_stress_peak:
             from .stress_observation import observe_stress_peak
 

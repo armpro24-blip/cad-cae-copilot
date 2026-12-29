@@ -281,12 +281,38 @@ def test_inversion_refusal_precedes_patch(marginal_mesh):
     mesh.getElementQualities.return_value = [0.0]
     result = sr.solve_package_static(pkg, repair_marginal_tets=True)
     assert result["status"] == "inverted_elements"
-    assert result["mesh_accuracy"]["jacobian"]["curvature_retry"]["status"] == "inverted"
-    assert mesh.generate.call_count == 2
+    jacobian = result["mesh_accuracy"]["jacobian"]
+    assert jacobian["curvature_retry"]["status"] == "inverted"
+    assert jacobian["finer_curves_retry"]["status"] == "inverted"
+    assert mesh.generate.call_count == 3
     mesh.setNode.assert_not_called()
     repair.assert_not_called()
     gmsh.write.assert_not_called()
     solver.assert_not_called()
+
+
+@pytest.mark.parametrize("patch", [False, True])
+def test_ordinary_solve_accepts_folds_only_outside_the_solver_points(marginal_mesh, monkeypatch, patch):
+    from app import simulation_runner as sr
+
+    pkg, gmsh, repair, _, solver = marginal_mesh
+    gmsh.model.mesh.getElementQualities.return_value = [-0.01]
+    monkeypatch.setattr(sr, "_retry_netgen",
+                        lambda _gmsh, _volumes, quality: quality.update(netgen_retry={"status": "inverted"}))
+    monkeypatch.setattr(sr, "_build_nsets", lambda *a, **kw: {"fixed": [1], "force": [2]})
+    monkeypatch.setattr(sr, "_folded_warning", lambda _frd, jacobian, _size: [
+        f"{jacobian['inverted_element_count']} folded"])
+    points = {"nonpositive_element_count": 0, "min_det_ratio": 0.4, "folded_locations_mm": [[1, 0, 0]]}
+    monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: points)
+
+    result = sr.solve_package_static(pkg, repair_marginal_tets=patch)
+    assert result["solver_executed"] and "1 folded" in result["warnings"]
+    assert result["mesh_accuracy"]["jacobian"]["solver_points"] == points
+    repair.assert_not_called()
+
+    points["nonpositive_element_count"] = 1
+    refused = sr.solve_package_static(pkg, repair_marginal_tets=patch)
+    assert refused["status"] == "inverted_elements" and solver.call_count == 1
 
 
 @pytest.mark.parametrize("case", [
@@ -336,7 +362,7 @@ def test_multi_load_netgen_retry(marginal_mesh, monkeypatch, case):
     solver.assert_not_called()
     reserve.assert_not_called()
     quality = result["mesh_accuracy"]["jacobian"]
-    if case in {"valid", "curvature_ok", "ordinary", "patch"}:
+    if case in {"valid", "curvature_ok", "patch"}:
         assert result["status"] == ("mesh_budget" if case in {"valid", "curvature_ok"} else "inverted_elements")
         mesh.optimize.assert_not_called()
         mesh.getNodes.assert_not_called()
@@ -351,7 +377,7 @@ def test_multi_load_netgen_retry(marginal_mesh, monkeypatch, case):
         mesh.optimize.assert_called_once_with("Netgen")
         if case != "error":
             assert mesh.setOrder.call_args_list == [call(2), call(2), call(1), call(2)]
-    if case in {"budget", "binding"}:
+    if case in {"budget", "ordinary", "binding"}:
         assert report["status"] == "positive" and quality["min_scaled_jacobian"] == 0.4
         assert "CAD binding" in result["error"] if case == "binding" else result["status"] == "mesh_budget"
     else:
@@ -410,12 +436,15 @@ def test_patch_refuses_legacy_element_target(marginal_mesh):
 
 
 @pytest.mark.parametrize("study", ["sweep", "doe"])
-@pytest.mark.parametrize("outcome", ["unresolved_patch", "inverted", "positive"])
+@pytest.mark.parametrize("outcome", ["unresolved_patch", "unrepaired_but_solvable", "inverted", "positive"])
 def test_mesh_evidence_and_refusal_in_variants(marginal_mesh, monkeypatch, study, outcome):
     from app import cad_generation, simulation_runner as sr
     from app.sizing_sweep_runner import run_sizing_sweep
 
     pkg, gmsh, repair, deck, solver = marginal_mesh
+    if "patch" in outcome or "solvable" in outcome:
+        monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
+            "nonpositive_element_count": int(outcome == "unresolved_patch"), "min_det_ratio": 0.1})
     if outcome == "inverted":
         gmsh.model.mesh.getElementQualities.return_value = [-0.01]
     if outcome == "positive":
@@ -442,18 +471,19 @@ def test_mesh_evidence_and_refusal_in_variants(marginal_mesh, monkeypatch, study
         ])
     assert report["status"] == "ok" and report["variants"]
     for variant in report["variants"]:
-        if outcome == "unresolved_patch":
-            assert variant["mesh_accuracy"]["local_tet_patch"]["detected_ids"] == [42]
+        if outcome in ("unresolved_patch", "unrepaired_but_solvable"):
+            patch = variant["mesh_accuracy"]["local_tet_patch"]
+            assert patch["detected_ids"] == [42] and patch["status"] == "unresolved"
         else:
             q = variant["mesh_accuracy"]["jacobian"]
             assert q["curvature_retry"]["status"] == outcome
             assert q["min_scaled_jacobian"] == (0.25 if outcome == "positive" else -0.01)
             repair.assert_not_called()
-        if outcome == "positive":
+        if outcome in ("positive", "unrepaired_but_solvable"):
             assert variant["solver_executed"] and variant["solve_status"] == "success"
         else:
             assert variant["status"] == "error" and not variant["solver_executed"]
-    if outcome == "positive":
+    if outcome in ("positive", "unrepaired_but_solvable"):
         assert solver.call_count == len(report["variants"])
         return
     assert report["recommended"] is None
@@ -643,3 +673,18 @@ def test_screen_cannot_be_bypassed_by_injected_evaluation() -> None:
                                evaluate_design_point=unexpected)
     for result in (sweep, doe):
         assert result["code"] == "bad_input" and "cnc_access" in result["message"]
+
+
+def test_a_stress_peak_beside_a_fold_is_named_for_the_solve_and_the_variant() -> None:
+    from app.simulation_runner import _folded_warning
+    from app.sizing_sweep_runner import folded_peak_warnings
+
+    frd = Path(__file__).resolve().parents[3] / "aieng/tests/fixtures/frd_ccx_2_23/static.frd"
+    jacobian = {"inverted_element_count": 1, "solver_points": {"folded_locations_mm": [[1e4, 0.0, 0.0]]}}
+    assert "away from the stress peak" in _folded_warning(frd, jacobian, 2.0)[0]
+    assert folded_peak_warnings([{"value": 6, "mesh_accuracy": {"jacobian": jacobian}}]) == []
+
+    # Large enough that the same fold counts as beside the peak.
+    assert "do not rely on that stress" in _folded_warning(frd, jacobian, 2e4)[0]
+    assert "stress peak of 6 " in folded_peak_warnings([{"value": 6, "mesh_accuracy": {"jacobian": jacobian}}])[0]
+    assert _folded_warning(frd, {"inverted_element_count": 0}, 2.0) == []
