@@ -1869,6 +1869,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             materials, part_materials = _parts.compose_setup(material_record, feature_graph, topology)
         except _parts.PartMaterialError as exc:
             return {"status": "error", "code": "part_material_invalid", "message": str(exc)}
+        for mat in materials:
+            if problem := _parts.impossible_value(mat):
+                return {"status": "error", "code": "material_impossible",
+                        "message": f"Material {mat.get('name')}: {problem}. Check the units."}
         if modal:
             for mat in materials:
                 density = mat.get("density")
@@ -5142,6 +5146,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 size = (findings.get("mesh") or {}).get("target_size_mm")
                 if warning := _stress_change_warning(_highest_cluster(previous), top, size):
                     change["warnings"] = [*change["warnings"], warning]
+            from ..engineering_report import yield_margin
+
+            # A 276 MPa alloy at 5839 MPa came back as an ordinary result.
+            if margin := yield_margin(Path(package_path)):
+                findings["yield_check"] = margin = {**margin, "ratio": round(margin["ratio"], 4)}
+                if margin["ratio"] < 1:
+                    margin["note"] = (
+                        "The peak stress is above yield. This linear analysis has no plasticity, so stresses above "
+                        "yield are not real values." + (
+                            " The peak may be a singularity: read the stress away from it before concluding that the part yields."
+                            if (findings.get("stress_peak") or {}).get("singular") else " The part yields there."))
         # Whether the displacement is small enough for this LINEAR analysis to
         # describe: a 1 mm sheet deflecting 19x its thickness came back as an
         # ordinary result. Read from the package by the same reader the

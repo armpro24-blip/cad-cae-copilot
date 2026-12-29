@@ -88,6 +88,28 @@ def _part_record(label: str, assignment: dict[str, Any]) -> dict[str, Any]:
     return record
 
 
+def impossible_value(material: dict[str, Any]) -> str | None:
+    """Name a property of a canonical material that no solid has, which is usually a unit slip."""
+    elastic = material.get("elastic") or {}
+
+    def number(value: Any) -> float | None:
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    modulus, ratio = number(elastic.get("youngs_modulus")), number(elastic.get("poisson_ratio"))
+    density = number(material.get("density"))
+    density = density * 1e12 if density is not None else None  # t/mm^3 -> kg/m^3
+    if ratio is not None and not -1 < ratio < 0.5:
+        return f"poisson_ratio is {ratio:g}; it must be below 0.5 (0.49 for a nearly incompressible material)"
+    if density is not None and not 10 <= density <= 25000:
+        return f"density is {density:g} kg/m³; steel is 7850 kg/m³ (7.85 g/cm³)"
+    if modulus is not None and not 0 < modulus <= 1.3e6:
+        return f"Young's modulus is {modulus:g} MPa; steel is 210000 MPa (210 GPa, 2.1e11 Pa)"
+    if modulus is not None and modulus < 1000 and density is not None and density > 2500:
+        return (f"Young's modulus is {modulus:g} MPa at a density of {density:g} kg/m³; "
+                "steel is 210000 MPa (210 GPa, 2.1e11 Pa) at 7850 kg/m³")
+    return None
+
+
 def _solids(topology: Any) -> list[dict[str, Any]]:
     entities = topology.get("entities") if isinstance(topology, dict) else None
     return [e for e in entities or [] if isinstance(e, dict) and e.get("type") == "solid"]

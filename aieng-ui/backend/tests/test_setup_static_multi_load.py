@@ -262,6 +262,26 @@ def test_a_material_may_differ_in_spelling_but_not_in_temper(beam, tmp_path: Pat
     assert "Call list_materials" in setup("S235")["message"]
 
 
+@pytest.mark.parametrize(("wrong", "named"), [
+    ({"density_kg_m3": 7.85}, "density is 7.85"),                 # g/cm³: gravity was 1000x too small
+    ({"youngs_modulus_mpa": 210}, "Young's modulus is 210 MPa"),  # GPa
+    ({"poisson_ratio": 0.5}, "poisson_ratio is 0.5"),             # CalculiX stops on it
+])
+def test_an_impossible_material_value_is_refused(beam, wrong, named) -> None:
+    runtime, project_id, _ = beam
+    steel = {"name": "steel", "youngs_modulus_mpa": 210000, "poisson_ratio": 0.3, "density_kg_m3": 7850}
+    rubber = {"name": "rubber", "youngs_modulus_mpa": 5, "poisson_ratio": 0.49, "density_kg_m3": 1100}
+
+    def setup(material):
+        return runtime.invoke_tool("cae.setup_static", {
+            "project_id": project_id, "material": material, "fix": "left",
+            "load": {"at": "right", "force_n": 100, "direction": "-Z"}})
+
+    assert setup(steel)["status"] == setup(rubber)["status"] == "ok"
+    out = setup({**steel, **wrong})
+    assert out["code"] == "material_impossible" and named in out["message"]
+
+
 def test_forces_that_cancel_are_refused(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, [
@@ -500,3 +520,20 @@ def test_two_face_list_groups_are_re_split_by_area_each_on_their_own(beam, tmp_p
     normalize_cae_bindings(package)
     after = {w["id"]: w["value_n"] for w in _loads_in_package(project_id, tmp_path / "data")}
     assert {i: after[i] for i in authored} == pytest.approx(authored)
+
+
+@pytest.mark.skipif(not _ccx_available(), reason="CalculiX is not installed")
+def test_the_pipeline_says_when_the_peak_is_above_yield(beam) -> None:
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+
+    def solve(force_n):
+        assert _setup(runtime, project_id, {"at": "right", "force_n": force_n, "direction": "-Z"})["status"] == "ok"
+        out = runtime.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "mesh_size_mm": 10})
+        assert out["status"] == "ok", out
+        return out["yield_check"]
+
+    within, over = solve(10), solve(10000)
+    assert within["yield_mpa"] == over["yield_mpa"] == 276
+    assert within["ratio"] > 1 and "note" not in within
+    assert over["ratio"] == pytest.approx(within["ratio"] / 1000, rel=0.01) and "above yield" in over["note"]
