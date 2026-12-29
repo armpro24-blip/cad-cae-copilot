@@ -60,10 +60,16 @@ describe("changeSentence", () => {
     expect(changeSentence(move([3, 4, 0]), "en")).toMatch(/^rib: moved 5 mm\./);
   });
 
-  it("points at the marked faces when no dimension was recorded", () => {
+  it("flags faces for review without treating a new ID as a confirmed shape change", () => {
     const faces = record({ certainty: "partial", facts: [], changed_face_ids: ["face_001", "face_002"] });
-    expect(changeSentence(faces, "en")).toBe("2 faces changed, marked in the view.");
-    expect(changeSentence(faces, "zh-CN")).toBe("2 个面有变化，已在模型上标出。");
+    expect(changeSentence(faces, "en")).toBe("2 faces flagged for review. Face IDs can change without a shape change.");
+    expect(changeSentence(faces, "zh-CN")).toBe("2 个面待核对。形状不变时，面编号也可能改变。");
+  });
+
+  it("keeps the warning about unexpected parts alongside a single flagged face", () => {
+    const change = record({ certainty: "partial", facts: [], changed_face_ids: ["face_003"], unexpected_parts: ["cap"] });
+    expect(changeSentence(change, "en")).toMatch(/^1 face flagged for review.*not asked for: cap\.$/);
+    expect(changeSentence(change, "zh-CN")).toContain("这些零件也变了，但不在要求之内：cap。");
   });
 
   it("counts the changes it leaves out", () => {

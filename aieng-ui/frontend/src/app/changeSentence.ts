@@ -17,7 +17,7 @@ const WORDS = {
     unexpected: (parts: string) => `Also changed, though not asked for: ${parts}.`,
     nothingElse: "Nothing else changed.",
     unknown: "The model changed, but what changed could not be determined.",
-    faces: (count: number) => `${count} ${count === 1 ? "face" : "faces"} changed, marked in the view. `,
+    faces: (count: number) => `${count} ${count === 1 ? "face" : "faces"} flagged for review. Face IDs can change without a shape change. `,
     none: "The shape did not change.",
   },
   "zh-CN": {
@@ -32,7 +32,7 @@ const WORDS = {
     unexpected: (parts: string) => `这些零件也变了，但不在要求之内：${parts}。`,
     nothingElse: "其他部分没有变化。",
     unknown: "模型已改动，但无法确定改了什么。",
-    faces: (count: number) => `${count} 个面有变化，已在模型上标出。`,
+    faces: (count: number) => `${count} 个面待核对。形状不变时，面编号也可能改变。`,
     none: "形状没有变化。",
   },
 };
