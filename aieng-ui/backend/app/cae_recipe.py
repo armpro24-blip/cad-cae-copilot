@@ -221,9 +221,20 @@ def _evidence_manifest(run: str, intent: _Handoff, bindings: dict, files: dict,
 
 
 def _export(base: Path, preview: dict, step: bytes, run: str | None = None,
-            fields: tuple[dict, dict] | None = None) -> dict:
+            fields: tuple[dict, dict] | None = None, *, topo: bytes | None = None) -> dict:
     from aieng.geometry.step_importer import import_step_package
     from aieng.geometry.topology_extractor import extract_topology_package
+
+    class ProjectExtractor:
+        def extract(self, normalized_step: bytes) -> dict:
+            if topo is None:
+                return _step_topology(normalized_step)
+            # Evidence identity includes the face and edge bounds used at preview.
+            stored = json.loads(topo, object_pairs_hook=_unique)
+            parsed = _project_topology(normalized_step, stored)
+            if parsed != stored:
+                raise ValueError("Stored topology differs from current OCC extraction.")
+            return parsed
 
     if bool(run) != bool(fields):
         raise ValueError("A retained run requires its verified files.")
@@ -241,7 +252,7 @@ def _export(base: Path, preview: dict, step: bytes, run: str | None = None,
         part = Path(tmp) / "part.step"
         part.write_bytes(step)
         package = import_step_package(part, part.with_suffix(".aieng"))
-        extract_topology_package(package, backend="occ")
+        extract_topology_package(package, extractor=ProjectExtractor())
         with zipfile.ZipFile(package, "a") as out:
             out.writestr(_HANDOFF, data)
             if fields:
@@ -2118,7 +2129,7 @@ def _handle(settings, setup, request: _Preview | _Run | _Export, evidence: dict)
         if token != preview["token"]:
             raise ValueError("Preview the current saved recipe and review changes before export.")
         fields = _export_fields(settings, base, run, previous, record, trial_preview, preview) if run else None
-        return _export(base, preview, step, run, fields)
+        return _export(base, preview, step, run, fields, topo=topo)
     if imported:
         if imported.step_sha256 != preview["step_sha256"] or imported.properties_sha256 != _digest(record["properties"]):
             raise ValueError("Imported STEP or local material properties changed.")
