@@ -206,7 +206,10 @@ class OCCGeometryBackend:
 
     name: str = "occ"
 
-    def extract_topology(self, normalized_step_bytes: bytes) -> dict[str, Any]:
+    def extract_topology(
+        self, normalized_step_bytes: bytes, *, import_warnings: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Extract topology, optionally reporting STEP import warnings outside the map."""
         runtime = detect_occ_runtime()
         if not runtime["available"]:
             raise NotImplementedError(
@@ -221,7 +224,7 @@ class OCCGeometryBackend:
                 "pythonocc-core is detected but Phase 7B.2 only implements OCP/CadQuery-based "
                 "STEP extraction. Install CadQuery instead: pip install cadquery"
             )
-        return _extract_topology_ocp(normalized_step_bytes)
+        return _extract_topology_ocp(normalized_step_bytes, import_warnings=import_warnings)
 
 
 def detect_occ_runtime() -> dict[str, Any]:
@@ -268,7 +271,9 @@ def _face_sample(face: Any) -> tuple[Any, Any, float]:
     return point, normal.Normalized(), u1 - u0
 
 
-def _extract_topology_ocp(normalized_step_bytes: bytes, *, legacy_bounds: bool = False) -> dict[str, Any]:
+def _extract_topology_ocp(
+    normalized_step_bytes: bytes, *, legacy_bounds: bool = False, import_warnings: list[str] | None = None
+) -> dict[str, Any]:
     """Perform real STEP topology extraction using OCP (Phase 7B.2 spike).
 
     All OCP imports are lazy — no OCP module is imported at module load time.
@@ -322,6 +327,18 @@ def _extract_topology_ocp(normalized_step_bytes: bytes, *, legacy_bounds: bool =
             "OCC/OCP extracted no solid or face entities from the STEP data. "
             "The shape may be empty or contain unsupported geometry types."
         )
+
+    if import_warnings is not None:
+        try:
+            from OCP.BRepCheck import BRepCheck_Analyzer
+
+            if not BRepCheck_Analyzer(shape).IsValid():
+                import_warnings.append(
+                    "Open CASCADE (BRepCheck_Analyzer) found an invalid STEP shape. "
+                    "Inspection is still available, but comparison may reject it. Repair and re-export the model."
+                )
+        except Exception as exc:
+            import_warnings.append(f"Could not check STEP shape validity (BRepCheck_Analyzer): {exc}")
 
     return {
         "format_version": FORMAT_VERSION,

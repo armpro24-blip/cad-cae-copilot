@@ -226,7 +226,8 @@ def enrich_imported_package(
         from aieng.validation.status_writer import update_validation_status_package  # type: ignore[import]
 
         steps: list[tuple[str, Any, dict[str, Any]]] = [
-            ("geometry/topology_map.json", extract_topology_package, {"overwrite": True, "backend": resolved_backend}),
+            ("geometry/topology_map.json", extract_topology_package,
+             {"overwrite": True, "backend": resolved_backend, "import_warnings": warnings}),
             ("graph/aag.json", build_aag_package, {"overwrite": True}),
             ("graph/feature_graph.json", recognize_features_package, {"overwrite": True}),
             ("validation/completeness_report.json", write_completeness_report_package, {"overwrite": True}),

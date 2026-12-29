@@ -40,6 +40,7 @@ def extract_topology_package(
     overwrite: bool = False,
     extractor: TopologyExtractor | None = None,
     backend: str | None = None,
+    import_warnings: list[str] | None = None,
 ) -> Path:
     """Write geometry/topology_map.json to an existing .aieng package.
 
@@ -69,7 +70,10 @@ def extract_topology_package(
 
     if backend is not None:
         resolved_backend = get_backend(backend)
-        topology_map = resolved_backend.extract_topology(normalized_step)
+        if isinstance(resolved_backend, OCCGeometryBackend) and import_warnings is not None:
+            topology_map = resolved_backend.extract_topology(normalized_step, import_warnings=import_warnings)
+        else:
+            topology_map = resolved_backend.extract_topology(normalized_step)
     elif extractor is not None:
         topology_map = extractor.extract(normalized_step)
     else:
