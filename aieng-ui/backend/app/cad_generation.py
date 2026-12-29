@@ -1629,9 +1629,14 @@ def _collect_parts(shape, include_assemblies=False):
     # parent come back as copies moved to where they are in the model.
     out = []
 
-    def _walk(node, placement):
+    def _walk(node, placement=None):
         def _placed():
-            return node if placement == Location() else node.moved(placement)
+            return node if placement is None or placement == Location() else node.moved(placement)
+
+        def _walk_children():
+            inner = node.location if placement is None else placement * node.location
+            for c in children:
+                _walk(c, inner)
 
         label = (getattr(node, "label", "") or "")
         children = list(getattr(node, "children", None) or [])
@@ -1641,16 +1646,14 @@ def _collect_parts(shape, include_assemblies=False):
             if include_assemblies or not is_assembly:
                 out.append((label, _placed(), is_assembly))
             if is_assembly:
-                for c in children:
-                    _walk(c, placement * node.location)
+                _walk_children()
             return
         if labeled_descendants:
-            for c in children:
-                _walk(c, placement * node.location)
+            _walk_children()
             return
         out.append((None, _placed(), False))
 
-    _walk(shape, Location())
+    _walk(shape)
     return out
 
 
