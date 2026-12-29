@@ -673,3 +673,30 @@ result = {operation}(part.edges().filter_by(Axis.Y).sort_by(Axis.X)[0], 1)
 """)[3]
     [solid] = [e for e in topology["entities"] if e["type"] == "solid"]
     assert solid["volume"] == pytest.approx(volume - 10 * removed, abs=0.01)
+
+
+@pytest.mark.parametrize("part", ["bushes/A.step", "slots/reference.step"])
+def test_an_edit_that_changes_no_face_says_so(runtime, part) -> None:
+    """A hole drilled beside the part reported success, and the next solve a change of 0 %."""
+    pytest.importorskip("build123d")
+    step = _WORKSPACE_ROOT / "scripts/bench/agent_ab/everyday_commands" / part
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "missed"})["id"]}
+    runtime.invoke_tool("aieng.convert", {**project, "source_path": str(step)})
+
+    def warnings_for(x: float, name: str = "") -> str:
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            **project, "mode": "append", "thumbnail": False, "code": f"""from build123d import *
+parts = list(previous_result.solids())
+big = max(range(len(parts)), key=lambda i: parts[i].volume)
+label = parts[big].label
+parts[big] -= Pos({x} + parts[big].bounding_box().min.X, 0, 0) * Box(2, 400, 400)
+parts[big].label = {name!r} or label
+result = Compound(children=parts) if len(parts) > 1 else parts[0]
+"""})
+        assert out["status"] == "ok"
+        return " ".join(out.get("warnings") or [])
+
+    assert "left every face as it was" in warnings_for(-50)
+    assert "left every face as it was" not in warnings_for(0, "plate")
+    assert "left every face as it was" in warnings_for(-50)
+    assert "left every face as it was" not in warnings_for(-50, "renamed")

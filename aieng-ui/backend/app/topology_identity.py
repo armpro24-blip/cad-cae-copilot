@@ -101,6 +101,20 @@ def _exact_key(face: dict[str, Any]) -> tuple | None:
     )
 
 
+def same_shape_and_names(previous: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether every face kept its type, place and area, and every named solid its name."""
+    def content(topology: dict[str, Any]) -> tuple:
+        # An import may record no direction for a curved face; a rebuild does.
+        faces = Counter(key and (key[0], *key[2:]) for key in map(_exact_key, _faces(topology)))
+        solids = Counter(str(e.get("name") or "") for e in topology.get("entities") or [] if e.get("type") == "solid")
+        return faces, solids
+
+    faces, solids = content(previous)
+    new_faces, new_solids = content(new)
+    # An import leaves its solids unnamed; the first rebuild names them.
+    return bool(faces) and None not in faces and faces == new_faces and (not any(solids) or solids == new_solids)
+
+
 def _place_key(face: dict[str, Any]) -> tuple | None:
     """The exact key without the direction, for a curved face."""
     key = _exact_key(face)
