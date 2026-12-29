@@ -263,6 +263,8 @@ export type AgentActivityEvent = {
   remediation?: string | null;
   diagnostic?: Record<string, unknown> | null;
   preview_url?: string | null;
+  write_files?: boolean;
+  proposal_id?: string | null;
   preview_format?: string | null;
   topology_summary?: { face_count?: number; feature_count?: number } | null;
   source?: string | null;

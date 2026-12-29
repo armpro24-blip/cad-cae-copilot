@@ -47,6 +47,19 @@ vi.mock("../components/settings/RuntimeSettingsDrawer", () => ({
   RuntimeSettingsDrawer: () => null,
 }));
 
+test("the unsaved proposal can be collapsed over the unchanged viewer and dismissed", () => {
+  const dismissProposal = vi.fn();
+  const app = createMockApp({ proposal: { projectId: "p", url: "/proposal.png" }, dismissProposal });
+  const view = render(<AppChrome app={app} />);
+  expect(view.getByRole("img").getAttribute("src")).toBe("/proposal.png");
+  expect(view.getByTestId("viewer-pane")).toBeTruthy();
+  const summary = view.getByText("Unsaved proposal");
+  fireEvent.click(summary);
+  expect(summary.closest("details")?.open).toBe(false);
+  fireEvent.click(view.getByRole("button", { name: "Dismiss proposal" }));
+  expect(dismissProposal).toHaveBeenCalledOnce();
+});
+
 function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]> = {}): Parameters<typeof AppChrome>[0]["app"] {
   return {
     pointerContextValue: {},
