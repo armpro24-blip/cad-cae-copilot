@@ -98,6 +98,72 @@ def test_inverted_quadratic_elements_are_repaired_before_the_solver_sees_them() 
             _assert_radius(nodes, ids, x, y, 1.6)
 
 
+def _without_optimizer(monkeypatch) -> None:
+    def fail(*_args):
+        raise RuntimeError("no optimizer")
+
+    monkeypatch.setattr("app.mesh_fold_optimizer.optimized_nodes", fail)
+
+
+def _block_with_tangent_pocket():
+    """A pocket whose wall touches the side face of the block along a line."""
+    from build123d import Box, Cylinder, Pos
+
+    return Box(40, 30, 10) - Pos(0, 7, 0) * Cylinder(8, 10) + Pos(0, 0, -7) * Box(40, 30, 4)
+
+
+def test_folds_the_curvature_retry_leaves_are_removed_without_new_elements() -> None:
+    text, nodes, quality = _mesh(_block_with_tangent_pocket(), 4.0)
+
+    assert quality["curvature_retry"]["status"] == "inverted", "the case no longer reaches the optimizer"
+    assert quality["fold_optimization"]["status"] == "positive", quality
+    assert quality["inverted_element_count"] == 0 and quality["min_scaled_jacobian"] > 0
+    assert "netgen_retry" not in quality and "fold_retry" not in quality
+    # The nodes that moved stayed on the CAD surface.
+    ids, method = _FaceNodeResolver(nodes, text).nodes_for_face(_bore(0, 7, 8, -5, 5))
+    assert method == "mesh_surface" and ids
+    _assert_radius(nodes, ids, 0, 7, 8)
+
+
+def test_an_optimizer_that_does_not_help_leaves_the_mesh_as_it_was(monkeypatch) -> None:
+    from app import simulation_runner as sr
+
+    before, after = {}, {}
+
+    def nodes_of(gmsh) -> dict:
+        tags, xyz, _ = gmsh.model.mesh.getNodes()
+        return dict(zip(tags.tolist(), xyz.reshape(-1, 3).tolist(), strict=True))
+
+    def scramble(gmsh, *_args) -> dict:
+        before.update(nodes_of(gmsh))
+        return {tag: [0.0, 0.0, 0.0] for tag in list(before)[-50:]}
+
+    netgen = sr._retry_netgen
+    monkeypatch.setattr("app.mesh_fold_optimizer.optimized_nodes", scramble)
+    monkeypatch.setattr(sr, "_retry_netgen", lambda gmsh, *args: (after or after.update(nodes_of(gmsh)), netgen(gmsh, *args)))
+    quality = _mesh(_block_with_tangent_pocket(), 4.0)[2]
+
+    assert quality["fold_optimization"]["status"] == "failed"
+    assert after == before and sr.jacobian_solvable(quality)
+
+
+def test_an_optimizer_process_that_ends_is_reported(tmp_path) -> None:
+    import gmsh
+
+    from app.mesh_fold_optimizer import optimized_nodes
+
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.addBox(0, 0, 0, 1, 1, 1)
+        gmsh.model.occ.synchronize()
+        gmsh.model.mesh.generate(3)
+        with pytest.raises(RuntimeError, match="gave no mesh"):
+            optimized_nodes(gmsh, tmp_path / "missing.step", tmp_path)
+    finally:
+        gmsh.finalize()
+
+
 def test_generate_mesh_tries_netgen_when_the_curvature_retry_leaves_an_inversion(monkeypatch) -> None:
     """A 40-pin plate at 3.4 mm kept 1 inverted element of 159,689 and was refused.
 
@@ -115,6 +181,7 @@ def test_generate_mesh_tries_netgen_when_the_curvature_retry_leaves_an_inversion
         return {**quality, "inverted_element_count": 1} if len(calls) <= 2 else quality
 
     monkeypatch.setattr(sr, "_validate_element_jacobians", leave_one_inverted)
+    _without_optimizer(monkeypatch)
     block = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
     text, nodes, quality = _mesh(block, 4.0)
 
@@ -174,6 +241,7 @@ def test_a_fold_at_a_solver_point_refines_the_mesh_near_it_only(monkeypatch, out
         return measure(gmsh)
 
     monkeypatch.setattr(sr, "_validate_element_jacobians", fold)
+    _without_optimizer(monkeypatch)
     monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
         "nonpositive_element_count": 1, "min_det_ratio": -0.1, "folded_locations_mm": [[0, 0, 0]]})
     part = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)

@@ -306,6 +306,33 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
             raise GmshCrashError(quality) from exc
 
 
+def _unfold_in_place(gmsh: Any, step_path: Path, work_dir: Path, quality: dict[str, Any]) -> None:
+    """Move nodes along the CAD to unfold elements, keeping the mesh only when every one is valid."""
+    from .mesh_fold_optimizer import optimized_nodes
+
+    report = quality["fold_optimization"] = {
+        "status": "failed",
+        "initial_min_scaled_jacobian": quality["min_scaled_jacobian"],
+        "initial_inverted_element_count": quality["inverted_element_count"],
+    }
+    mesh = gmsh.model.mesh
+    before: dict[int, list[float]] = {}
+    try:
+        moved = optimized_nodes(gmsh, step_path, work_dir)
+        before = {tag: list(mesh.getNode(tag)[0]) for tag in moved}
+        for tag, xyz in moved.items():
+            mesh.setNode(tag, xyz, [])
+        candidate = _validate_element_jacobians(gmsh)
+        if candidate["inverted_element_count"] or _bad_corners(gmsh)[1]:
+            raise ValueError("Folded or collapsed elements remain")
+        quality.update(candidate)
+        report.update(status="positive", moved_nodes=len(moved))
+    except Exception as exc:  # noqa: BLE001 - the remeshing steps below take over
+        for tag, xyz in before.items():
+            mesh.setNode(tag, xyz, [])
+        report["error"] = str(exc) or type(exc).__name__
+
+
 #: Refining near the folds can multiply the element count.
 _FOLD_RETRY_MAX_ELEMENTS = 100_000
 
@@ -630,6 +657,10 @@ def _mesh_with_gmsh(
                 solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
                 and solve_mesh.recipe_local is None)
             if netgen_allowed and (sizing_patch is None or allow_folded) and element_order == 2:
+                if allow_folded and quality["inverted_element_count"]:
+                    # After the curvature retry, not instead of it: without its finer
+                    # hole edges, the stress at M3 holes in a plate came out 15 % lower.
+                    _unfold_in_place(gmsh, Path(step_path), work_dir, quality)
                 if quality["inverted_element_count"]:
                     _retry_netgen(gmsh, volumes, quality)
                 if allow_folded:
