@@ -106,24 +106,87 @@ def free_motion(points: np.ndarray, directions: np.ndarray) -> str | None:
     return "it can still " + " and ".join(named)
 
 
+def _bodies(nodes: dict[int, Any], elements: list[tuple[int, str, list[int]]]) -> dict[int, int]:
+    """``{node: body}``: elements that share no node with each other are separate bodies."""
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    # Corner nodes are enough: tetrahedra that touch share at least one of them.
+    corners = np.array([members[:4] for _, _, members in elements])
+    ids, index = np.unique(corners, return_inverse=True)
+    index = index.reshape(corners.shape)
+    links = coo_array((np.ones(3 * len(index)), (np.repeat(index[:, 0], 3), index[:, 1:].ravel())),
+                      shape=(len(ids), len(ids)))
+    _, body = connected_components(links, directed=False)
+    of_corner = dict(zip(ids.tolist(), body.tolist()))
+    return {node: of_corner[members[0]] for _, _, members in elements for node in members if node in nodes}
+
+
+def _check_held(
+    nodes: dict[int, Any],
+    body_of: dict[int, int],
+    held_nodes: list[int],
+    directions: list[np.ndarray],
+    part_boxes: dict[str, Any],
+) -> None:
+    """Raise ``ValueError`` when any separate body of the mesh is free to move."""
+    count = max(body_of.values(), default=0) + 1
+    restraints: list[list[int]] = [[] for _ in range(count)]
+    for row, node in enumerate(held_nodes):
+        if (body := body_of.get(node, None if body_of else 0)) is not None:
+            restraints[body].append(row)
+    points = np.array([nodes[node] for node in held_nodes], dtype=float).reshape(-1, 3)
+    stops = np.array(directions, dtype=float).reshape(-1, 3)
+    free = {body: motion for body, rows in enumerate(restraints) if (motion := free_motion(points[rows], stops[rows]))}
+    if not free:
+        return
+    if count == 1:
+        raise ValueError(
+            f"The supports do not hold the part: {free[0]}. Add a support that stops this "
+            "(for example a sliding or fixed face)."
+        )
+    described = []
+    for body in list(free)[:5]:
+        box = np.array([nodes[node] for node, owner in body_of.items() if owner == body])
+        low, high = box.min(axis=0), box.max(axis=0)
+        slack = 1e-3 * np.linalg.norm(high - low)
+        names = [name for name, b in part_boxes.items()
+                 if (np.array(b[:3]) >= low - slack).all() and (np.array(b[3:]) <= high + slack).all()]
+        where = ", ".join(names) or "the body from {} to {} mm".format(
+            *("[" + ", ".join(f"{c:.4g}" for c in corner) + "]" for corner in (low, high)))
+        described.append(f"{where}: {free[body]}")
+    more = f"; and {len(free) - 5} more" if len(free) > 5 else ""
+    raise ValueError(
+        f"The mesh has {count} separate bodies that do not touch, and the supports do not hold "
+        f"{len(free)} of them ({'; '.join(described)}{more}). Loads pass only between parts that touch. "
+        "Close the gap in the geometry, or add a support to each separate body."
+    )
+
+
 def constraint_lines(
     boundary_conditions: list[dict[str, Any]],
     nodes: dict[int, Any],
     nsets: dict[str, list[int]],
     *,
     require_held: bool,
+    elements: list[tuple[int, str, list[int]]] | None = None,
+    part_boxes: dict[str, Any] | None = None,
 ) -> list[str]:
     """``*BOUNDARY`` / ``*EQUATION`` lines for supports that are not plain DOFs.
 
     Raises ``ValueError`` when the supports conflict with a prescribed movement
     or, with ``require_held``, when they leave the part free to move: CalculiX
     does not reliably stop on that and can return a huge displacement instead.
+    ``elements`` lets that check find bodies that are not connected to the rest;
+    ``part_boxes`` (``{name: [x0, y0, z0, x1, y1, z1]}``) names them.
     """
-    if not any("surface" in bc for bc in boundary_conditions):
+    body_of = _bodies(nodes, elements) if require_held and elements else {}
+    # Whole-DOF supports on a single body are left to the caller and the solver.
+    if not any("surface" in bc for bc in boundary_conditions) and not any(body_of.values()):
         return []
     prescribed: dict[int, dict[int, float]] = {}
     rows: dict[int, list[np.ndarray]] = {}
-    points: list[np.ndarray] = []
+    held_nodes: list[int] = []
     held: list[np.ndarray] = []
     for bc in boundary_conditions:
         members = nsets.get(str(bc.get("target"))) or []
@@ -141,12 +204,9 @@ def constraint_lines(
             else:
                 continue
             held.extend(directions)
-            points.extend([position] * len(directions))
-    if require_held and (free := free_motion(np.array(points), np.array(held))):
-        raise ValueError(
-            f"The supports do not hold the part: {free}. Add a support that stops this "
-            "(for example a sliding or fixed face)."
-        )
+            held_nodes.extend([node] * len(directions))
+    if require_held:
+        _check_held(nodes, body_of, held_nodes, held, part_boxes or {})
 
     boundary: list[str] = []
     equations: list[str] = []
