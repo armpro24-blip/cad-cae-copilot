@@ -1,11 +1,12 @@
 """Delabella saves memory on crowded faces, but it can loop forever or drop faces on ordinary parts."""
 import os
 
-import build123d
 import pytest
 
 from app import cad_generation
 from app.providers.build123d_preview import select_triangulation
+
+build123d = pytest.importorskip("build123d")
 
 
 @pytest.mark.parametrize("holes, algorithm", [(100, "watson"), (101, "delabella")])
