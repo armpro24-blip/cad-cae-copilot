@@ -356,6 +356,23 @@ class Compound(_AIENG_ORIGINAL_COMPOUND):
         return _AIENG_ORIGINAL_COMPOUND(*args, **kwargs)
 
 
+# build123d 0.10 keeps `topo_parent` when a body is cut or moved, so `fillet(edge)`
+# then works on the body as it was before: the cut vanished, or no radius fitted.
+# Forget a parent that no longer holds the body before listing its faces and edges.
+_AIENG_SHAPE_LIST = _aieng_build123d.Shape.get_shape_list
+
+
+def _aieng_shape_list(shape, entity_type):
+    parent = shape.topo_parent
+    if parent is not None and shape.wrapped is not None and shape._dim == 3:
+        if not any(held.IsSame(shape.wrapped) for held in parent.entities(shape.shape_type)):
+            shape.topo_parent = None
+    return _AIENG_SHAPE_LIST(shape, entity_type)
+
+
+_aieng_build123d.Shape.get_shape_list = staticmethod(_aieng_shape_list)
+
+
 _aieng_build123d.Compound = Compound
 
 
