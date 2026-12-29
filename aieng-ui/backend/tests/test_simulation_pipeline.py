@@ -859,6 +859,34 @@ def test_pipeline_compares_latest_prior_result(tmp_path: Path, first, previous, 
     assert result["change_since_previous_run"]["baseline_run"] == previous
 
 
+@pytest.mark.parametrize(("types", "baseline"), [
+    (("static", "modal", "static"), "run_001"),
+    (("static", "buckling", "modal"), None),
+    (("modal", "static", None), "run_002"),  # a run without a recorded type is compared as before
+    ((None, "modal", "static"), "run_001"),
+])
+def test_pipeline_compares_runs_of_one_analysis_type(tmp_path: Path, types, baseline) -> None:
+    from app import runtime as _rt
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    project_id, pkg_path = _make_project(settings, "pipeline-types")
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        for day, analysis in enumerate(types, 1):
+            root = f"simulation/runs/run_{day:03d}"
+            zf.writestr(f"{root}/solver_run.json", json.dumps({
+                "state": "completed", "solved": True, "analysis_type": analysis,
+                "finished_at": f"2026-01-0{day}T00:00:00+00:00"}))
+            zf.writestr(f"{root}/outputs/result.frd", "fixture")
+
+    fake = _fake_invoke_tool(_rt.invoke_tool)
+    with patch("app.runtime.invoke_tool",
+               side_effect=lambda tool, inp: {"status": "ok"} if tool == "cae.compare_runs" else fake(tool, inp)):
+        result = _rt.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "run_id": "run_003"})
+    assert result["status"] == "ok"
+    assert (result.get("change_since_previous_run") or {}).get("baseline_run") == baseline
+
+
 @pytest.mark.parametrize(("key", "nset"), [
     ("load_set_displacements", "LOAD_001"),
     ("boundary_set_displacements", "MOTOR"),
