@@ -13,6 +13,7 @@ Covers:
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import re
 from typing import Any
@@ -48,6 +49,33 @@ def test_default_mcp_tool_definition_budget(monkeypatch) -> None:
     # Default JSON spacing also bounds compact serialization.
     chars = len(json.dumps(definitions, ensure_ascii=False))
     assert chars <= 150_000, f"{len(tools)} default MCP tools use {chars:,} characters"
+
+
+def test_tool_schemas_drop_only_defaults_and_generated_titles() -> None:
+    from app.mcp_server import _without_schema_defaults
+
+    schema = {
+        "type": "object", "title": "Generated", "additionalProperties": True, "required": ["title"],
+        "properties": {
+            "title": {"type": "string", "title": "Title", "default": None},
+            "options": {"type": "object", "additionalProperties": False, "default": {"title": "kept"},
+                        "enum": [{"title": "kept"}]},
+            "map": {"type": "object", "additionalProperties": {"type": "number", "title": "Value"}},
+            "flag": {"type": "boolean", "default": False},
+        },
+    }
+    original = copy.deepcopy(schema)
+    assert _without_schema_defaults(schema) == {
+        "type": "object", "required": ["title"],
+        "properties": {
+            "title": {"type": "string"},
+            "options": {"type": "object", "additionalProperties": False, "default": {"title": "kept"},
+                        "enum": [{"title": "kept"}]},
+            "map": {"type": "object", "additionalProperties": {"type": "number"}},
+            "flag": {"type": "boolean", "default": False},
+        },
+    }
+    assert schema == original
 
 
 def _tool_dict(mcp) -> dict[str, Any]:

@@ -260,6 +260,29 @@ def _coerce_result(value: Any) -> str:
         return repr(value)
 
 
+def _without_schema_defaults(schema: Any, names: bool = False) -> Any:
+    """Drop schema entries that repeat a JSON Schema default or a generated title.
+
+    An agent may read every tool definition at the start of a session. ``names`` marks a
+    mapping whose keys are property or definition names, so a property called ``title`` stays.
+    """
+    if isinstance(schema, list):
+        return [_without_schema_defaults(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    if names:
+        return {key: _without_schema_defaults(value) for key, value in schema.items()}
+    return {
+        # Defaults, examples and allowed values are data, not schemas.
+        key: value if key in ("default", "enum", "const", "examples", "example")
+        else _without_schema_defaults(value, names=key in ("properties", "$defs"))
+        for key, value in schema.items()
+        if not (key == "title" and isinstance(value, str))
+        and not (key == "additionalProperties" and value is True)
+        and not (key == "default" and value is None)
+    }
+
+
 def _render_guide_tools(content: str, listed_tools: dict[str, str]) -> str:
     # Match whole dotted identifiers, excluding paths and allowing a sentence-final period.
     return re.sub(
@@ -1203,8 +1226,7 @@ def _build_mcp_server(
         annotations = ToolAnnotations(
             readOnlyHint=bool(tool_def.get("read_only")),
             destructiveHint=bool(tool_def.get("destructive")),
-            idempotentHint=False,
-            openWorldHint=False,
+            openWorldHint=False,  # idempotentHint is left out: false is its protocol default
         )
         mcp.add_tool(
             _make_handler(
@@ -1221,7 +1243,7 @@ def _build_mcp_server(
         # of the SDK's inferred model.
         tool_obj = mcp._tool_manager._tools.get(mcp_name)  # type: ignore[attr-defined]
         if tool_obj is not None:
-            tool_obj.parameters = input_schema
+            tool_obj.parameters = _without_schema_defaults(input_schema)
             tool_obj.fn_metadata = FuncMetadata(arg_model=_PassthroughArgModel)
 
     # Expose the modeling/CAE agent skills as MCP prompts so any connecting client
