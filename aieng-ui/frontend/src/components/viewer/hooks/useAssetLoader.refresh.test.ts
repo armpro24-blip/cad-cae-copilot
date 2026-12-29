@@ -77,6 +77,25 @@ it.each(["glb", "stl"])("shows loaded %s geometry and removes it on unmount", (f
   expect(hook.sceneRef.current.children).toEqual([]);
 });
 
+it("lights metallic CAD in view space without changing its tint or unlit materials", () => {
+  const cad = new THREE.MeshStandardMaterial({ color: 0x43484d, metalness: 1 });
+  const matte = new THREE.MeshStandardMaterial();
+  const unlit = new THREE.MeshBasicMaterial();
+  const original = unlit.onBeforeCompile;
+  const scene = new THREE.Group();
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(), [cad, matte, unlit]));
+  loaders.glb.mockImplementationOnce((_url, done) => done({ scene }));
+  mount();
+
+  const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  cad.onBeforeCompile(shader as Parameters<typeof cad.onBeforeCompile>[0], {} as THREE.WebGLRenderer);
+  expect(shader.fragmentShader).toContain("max(normal.z, 0.0)");
+  expect(shader.fragmentShader).toContain("outgoingLight += diffuseColor.rgb * metalnessFactor");
+  expect(cad.color.getHex()).toBe(0x43484d);
+  expect(matte.onBeforeCompile).toBe(original);
+  expect(unlit.onBeforeCompile).toBe(original);
+});
+
 it("reports asset errors", () => {
   loaders.glb.mockImplementation((_url, _done, _progress, fail) => fail(new Error("load failed")));
   const hook = mount();
