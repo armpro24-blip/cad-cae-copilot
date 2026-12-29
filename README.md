@@ -18,7 +18,7 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 ## Quick start
 
-**Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Then try changing just one hole in your own STEP file.
+**Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Next, try changing one hole on the sample plate or your own STEP.
 
 **1. Let your agent install it.** Paste this into the agent:
 
@@ -31,9 +31,7 @@ It installs the server and the CalculiX solver, connects them to your agent, and
 
 The command above tracks `main`. For a fixed version with the browser workbench, use the [alpha.7 install instructions](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7).
 
-**2. Restart your agent and choose a part.**
-
-**Your STEP file:** Put a copy you can share with your agent in an empty folder. Start the agent there and paste:
+**2. Open one part.** Choose **Download raw file** on the [sample plate](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) page or use a STEP copy you can share with your agent. Put the file in an empty folder, restart your agent there and paste:
 
 ```text
 Import the only STEP file in this folder into a new project and open the workbench.
@@ -41,17 +39,25 @@ Report the solid count and overall X, Y and Z dimensions in mm.
 Leave the geometry and source file unchanged.
 ```
 
-**Preview a through-hole edit on `main`.** Adapt the location and diameter to your part:
+**3. Preview a through-hole edit on `main`.** The sample is one solid, 120 × 72 × 8 mm. For your own part, change the location and target diameter.
 
 ```text
-Preview widening just the right-hand (+X) through hole to 8.6 mm. Keep everything else unchanged. Do not save.
+Preview widening just the upper-right mounting through hole (X=96 Y=22 mm) to 8.6 mm.
+Keep its counterbore and everything else unchanged. Do not save.
 Report both diameters. Check whether an 8.6 mm pin passes along the axis through the entire part. Contact is OK.
 If the location is ambiguous, ask me to point to it first.
 ```
 
+On the sample, the bore widens from 8 to 8.6 mm. The counterbore stays at 14 mm. The pin passes at nominal dimensions with zero clearance.
+
 To point, select the inside wall in the workbench, enter the request under **Goal**, click **Copy task for agent** and paste it into your agent.
 
 You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
+
+To keep the change, tell your agent: "Apply the previewed edit to the project and keep the original STEP file intact."
+
+<details>
+<summary>Next challenge: extend both slots on the plate</summary>
 
 **Sample edit:** Start in an empty folder and paste the prompt below. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
 
@@ -65,6 +71,8 @@ before and after? Give both thicknesses. Don't save the edit.
 ```
 
 The minimum thickness drops from **6.97 mm** at the left ends to **4.76 mm** between the upper slot and the upper-right counterbore. [Try the same plate with manufacturing tolerances](scripts/bench/agent_ab/everyday_commands/slots/README.md).
+
+</details>
 
 <details>
 <summary>Prefer a simulation? Try a beam under two loads</summary>
@@ -86,8 +94,6 @@ Change only the total load to 80 N. Compare both runs against a 2.0 mm deflectio
 Check the largest downward deflection at the free end. Expect about 2.30 mm at 100 N (fails) and 1.84 mm at 80 N (passes).
 
 </details>
-
-**3. Say "open the workbench".** The browser shows the saved model while the agent session runs. For the slot preview, that's the original plate. To see the longer slots, say "Apply the previewed edit to the project and keep the original STEP file intact."
 
 Tried your own part? [Tell us what worked or where you got stuck](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml). Feedback is public. Leave out files and confidential details.
 
