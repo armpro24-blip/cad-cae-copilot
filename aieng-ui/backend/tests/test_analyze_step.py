@@ -1,7 +1,9 @@
 """cae.analyze_step: STEP in, verdict out (import -> setup -> mesh -> CalculiX -> results)."""
 from __future__ import annotations
 
+import json
 import os
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -564,3 +566,27 @@ def test_z_bolt(runtime, tmp_path):
     for reaction, sign in zip(report["part_reactions_N"], (-1, 1)):
         assert reaction[2] == pytest.approx(sign*force, rel=.001)
     assert all(p["state"] == "in_contact" and p["preloaded_by"] == 3 for p in report["pairs"])
+
+
+def test_rebuilding_an_imported_assembly_keeps_every_face_where_it_is(runtime, tmp_path: Path) -> None:
+    """The sleeve sits under a placed parent; its faces used to come back at the origin with new ids."""
+    pytest.importorskip("build123d")
+    step = _WORKSPACE_ROOT / "scripts/bench/agent_ab/everyday_commands/sleeve/assembly.step"
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "sleeve"})["id"]}
+    runtime.invoke_tool("aieng.convert", {**project, "source_path": str(step)})
+
+    def faces() -> dict[str, list[float]]:
+        [package] = (tmp_path / "data").rglob("packages/*.aieng")
+        with zipfile.ZipFile(package) as archive:
+            topology = json.loads(archive.read("geometry/topology_map.json"))
+        return {e["id"]: e["bounding_box"] for e in topology["entities"] if e["type"] == "face"}
+
+    imported = faces()
+    out = runtime.invoke_tool("cad.execute_build123d", {
+        **project, "mode": "append", "thumbnail": False,
+        "code": "from build123d import *\nresult = previous_result"})
+    assert out["status"] == "ok"
+    rebuilt = faces()
+    assert rebuilt.keys() == imported.keys()
+    for face, box in imported.items():
+        assert rebuilt[face] == pytest.approx(box, abs=1e-3), face

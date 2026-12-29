@@ -303,3 +303,27 @@ def test_a_solid_keeps_its_id_only_while_its_faces_prove_it_is_the_same(after, e
     assert owned == expected
     assert [f["geometry_refs"]["body"] for f in graph["features"]] == list(expected)
     assert [f["id"] for f in graph["features"]] == [f"feat_{body}" for body in expected]
+
+
+@pytest.mark.parametrize("imported,rebuilt,kept", [
+    pytest.param({"surface_type": "plane", "normal": [0.0, 0.0, 1.0], "area": 628.3185307179588},
+                 {"surface_type": "plane", "normal": [0.0, 0.0, 1.0], "area": 628.3185}, True,
+                 id="area stored with fewer digits"),
+    pytest.param({"surface_type": "cone", "area": 50.0},
+                 {"surface_type": "cone", "normal": [0.7, 0.0, 0.7], "area": 50.0}, True,
+                 id="direction not recorded by the import"),
+    pytest.param({"surface_type": "cone", "normal": [-0.7, 0.0, -0.7], "area": 50.0},
+                 {"surface_type": "cone", "normal": [0.7, 0.0, 0.7], "area": 50.0}, False,
+                 id="cone facing the other way"),
+    pytest.param({"surface_type": "plane", "area": 50.0},
+                 {"surface_type": "plane", "normal": [0.0, 0.0, 1.0], "area": 50.0}, False,
+                 id="plane without a direction"),
+])
+def test_an_unchanged_face_keeps_its_id_despite_a_sparser_record(imported, rebuilt, kept) -> None:
+    box = {"type": "face", "bounding_box": [0.0, 0.0, 3.0, 9.0, 9.0, 3.0]}
+    # A second face of the same kind and direction: only the place tells them apart.
+    other = {"type": "face", "bounding_box": [0.0, 0.0, 8.0, 9.0, 9.0, 8.0]}
+    old = _topo({"id": "face_001", **box, **imported}, {"id": "face_002", **other, **imported, "area": 7.0})
+    new = _topo({"id": "face_002", **box, **rebuilt}, {"id": "face_001", **other, **rebuilt, "area": 7.0})
+    stabilize_topology_face_ids(old, new)
+    assert ([f["id"] for f in new["entities"]] == ["face_001", "face_002"]) is kept
