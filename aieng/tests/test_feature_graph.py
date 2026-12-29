@@ -175,6 +175,25 @@ def test_through_hole_metadata_from_topology_bbox(tmp_path):
     assert "countersink" not in metadata
 
 
+def test_adjacent_half_cylinders_require_a_common_axis_for_split_bores():
+    from math import pi
+
+    half = {"type": "face", "surface_type": "cylinder", "radius": 2.5,
+            "cylinder_facing": "inward", "sweep_radians": pi}
+    first = dict(half, id="a", axis=[1, 0, 0], axis_point=[0, 0, 0], adjacent_entity_ids=["b"])
+    second = dict(half, id="b", axis=[-1, 0, 0], axis_point=[5, 0, 0], adjacent_entity_ids=["a"])
+
+    def holes():
+        features = RuleBasedFeatureRecognizer().recognize({"entities": [first, second]})["features"]
+        return [f["geometry_refs"]["faces"] for f in features if f["type"] == "mounting_hole"]
+
+    assert holes() == [["a"], ["b"]]
+    second["axis_point"] = [5, 5, 0]
+    assert holes() == []
+    del second["axis_point"]
+    assert holes() == [["a"], ["b"]]
+
+
 def test_blind_hole_metadata_exposes_depth_when_available():
     recognizer = RuleBasedFeatureRecognizer()
     result = recognizer.recognize(
