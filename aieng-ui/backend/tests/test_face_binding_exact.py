@@ -17,6 +17,7 @@ Three measured defects, each fixed at the layer that caused it:
 """
 from __future__ import annotations
 
+import json
 import math
 import tempfile
 from pathlib import Path
@@ -272,6 +273,51 @@ def test_a_fold_is_meshed_with_a_warning_only_outside_the_solver_points(
     fold, = [f for f in quality["findings"] if f["code"] == "folded_c3d10"]
     assert fold["count"] == 1 and fold["locations_mm"] == [[1.0, 2.0, 3.0]]
     assert quality["jacobian"]["inverted_element_count"] == 1
+
+
+@pytest.mark.parametrize("crash", ["first mesh", "curvature retry", "netgen", "both processes"])
+def test_a_gmsh_crash_is_meshed_again_in_a_new_process(tmp_path, monkeypatch, crash) -> None:
+    """Gmsh 4.15.2 crashed on a drilled lever at 5 and 6 mm; going on after it once ended the process."""
+    import subprocess
+    import zipfile
+
+    import gmsh
+
+    from app import simulation_runner as sr
+
+    mesh, measure, generate, runs = gmsh.model.mesh, sr._validate_element_jacobians, gmsh.model.mesh.generate, []
+
+    def crashed(*_args):
+        raise OSError("exception: access violation reading 0x0000000000000000")
+
+    def generate_until_crash(dim):
+        runs.append(dim)
+        if crash == "netgen" or (crash == "curvature retry" and len(runs) == 1):
+            return generate(dim)
+        return crashed()
+
+    monkeypatch.setattr(mesh, "generate", generate_until_crash)
+    monkeypatch.setattr(mesh, "optimize", crashed)
+    monkeypatch.setattr(sr, "_validate_element_jacobians",
+                        lambda gmsh: {**measure(gmsh), "inverted_element_count": 1})
+    if crash == "both processes":
+        monkeypatch.setattr(sr.subprocess, "run", lambda *_a, **_k: subprocess.CompletedProcess([], 0xC0000005))
+    step, package = tmp_path / "part.step", tmp_path / "part.aieng"
+    build123d.export_step(build123d.Box(20, 20, 10), str(step))
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.write(step, "geometry/generated.step")
+
+    result = sr.generate_mesh_for_package(package, mesh_size_mm=5)
+
+    assert len(runs) == (1 if crash in ("first mesh", "both processes") else 2)  # Gmsh is left alone after a crash.
+    if crash == "both processes":
+        assert (result["status"], result["code"]) == ("mesh_failed", "gmsh_error")
+        assert "so did a second attempt" in result["message"]
+        return
+    assert result["status"] == "success", result
+    with zipfile.ZipFile(package) as zf:
+        jacobian = json.loads(zf.read(sr.MESH_METADATA_PATH))["quality"]["jacobian"]
+    assert jacobian["new_process"] == "Delaunay" and jacobian["inverted_element_count"] == 0
 
 
 def _bore(x, y, radius, bottom, top):
