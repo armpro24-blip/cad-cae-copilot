@@ -107,6 +107,12 @@ def _place_key(face: dict[str, Any]) -> tuple | None:
     return None if key is None or key[0] in ("plane", "cylinder") else (key[0], *key[2:])
 
 
+def _outline_key(face: dict[str, Any]) -> tuple | None:
+    """The exact key without the area: a hole or a boss in a face leaves the rest."""
+    key = _exact_key(face)
+    return None if key is None or key[1] is None else key[:3]
+
+
 def _character_key(face: dict[str, Any]) -> tuple | None:
     orientation = _orientation(face, 3)
     if orientation is None:
@@ -263,6 +269,10 @@ def stabilize_topology_face_ids(
             [f for f in new_faces if str(f["id"]) not in match], _place_key).items()
         if old not in directed
     })
+    matched_old = set(match.values())
+    match.update(_unique_matches(
+        [f for f in old_faces if str(f["id"]) not in matched_old],
+        [f for f in new_faces if str(f["id"]) not in match], _outline_key))
 
     certain = set(match)
 

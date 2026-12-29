@@ -342,3 +342,17 @@ def test_a_removed_part_that_resembles_a_changed_face_is_not_merged() -> None:
     report = stabilize_topology_face_ids(old, new)
     assert "merged_solids" not in report
     assert new["entities"][0]["id"] == "body_001"
+
+
+def test_a_face_with_a_boss_on_it_keeps_its_id_and_a_split_face_does_not() -> None:
+    """The boss adds a second top face, so direction alone no longer picks the loaded one."""
+    top, boss = (0, 0, 8, 120, 72, 8), (50, 30, 11, 62, 42, 11)
+    old = _topo(_plane("face_001", (0, 0, 1), top, 8640.0))
+    new = _topo(_plane("face_001", (0, 0, 1), boss, 113.1), _plane("face_002", (0, 0, 1), top, 8526.9))
+    stabilize_topology_face_ids(old, new)
+    assert [f["id"] for f in new["entities"]] == ["face_003", "face_001"]
+
+    halves = _topo(_plane("face_001", (0, 0, 1), (0, 0, 8, 50, 72, 8), 3600.0),
+                   _plane("face_002", (0, 0, 1), (70, 0, 8, 120, 72, 8), 3600.0))
+    stabilize_topology_face_ids(old, halves)
+    assert "face_001" not in [f["id"] for f in halves["entities"]]
