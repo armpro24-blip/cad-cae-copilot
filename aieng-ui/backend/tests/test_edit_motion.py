@@ -35,7 +35,7 @@ def test_imported_translation_and_undo(travel):
     start, end = [-30, 0, 6.2], [30, 0, 6.2]
     for change, target, name, a, b in (
         (diff(before, after), after, "ASSEMBLY", start, end),
-        (diff(after, before, "cad.undo"), before, "body_002", end, start),
+        (diff(after, before, "cad.undo"), before, "Carriage", end, start),
     ):
         ids = sorted(e["id"] for e in target["entities"]
                      if e["type"] == "face" and e["body_id"] == "body_002")
@@ -80,5 +80,5 @@ def test_changed_slot_is_a_replacement_not_a_translation(travel):
             face["area"] += 12 if box[1] < 0 else -12
     change = diff(before, after)
     assert {(f["kind"], f["part"]) for f in change["facts"]} == {
-        ("part_removed", "body_002"), ("part_added", "ASSEMBLY"),
+        ("part_removed", "Carriage"), ("part_added", "ASSEMBLY"),
     }

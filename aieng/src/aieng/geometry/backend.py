@@ -271,6 +271,56 @@ def _face_sample(face: Any) -> tuple[Any, Any, float]:
     return point, normal.Normalized(), u1 - u0
 
 
+def _solid_names(document: Any, shape: Any) -> list[str | None]:
+    """The STEP product name of each solid of ``shape``, where only one solid has it.
+
+    Spelled like build123d's import labels, so a name stays the same after a rebuild.
+    """
+    import unicodedata
+    from collections import Counter
+
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDF import TDF_Label, TDF_LabelSequence
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+
+    def solids(root: Any) -> Any:
+        explorer = TopExp_Explorer(root, TopAbs_SOLID)
+        while explorer.More():
+            yield explorer.Current()
+            explorer.Next()
+
+    tool = XCAFDoc_DocumentTool.ShapeTool_s(document.Main())
+    named: list[tuple[Any, str]] = []
+
+    def collect(label: Any, parent_name: str) -> None:
+        product, attribute = TDF_Label(), TDataStd_Name()
+        if not (tool.IsReference_s(label) and tool.GetReferredShape_s(label, product)):
+            product = label
+        text = attribute.Get().ToExtString() if product.FindAttribute(TDataStd_Name.GetID_s(), attribute) else ""
+        text = "".join(c for c in text if unicodedata.category(c)[0] != "C")
+        # Open CASCADE's own words for a shape without a name.
+        unnamed = text in ("", "SOLID", "COMPOUND") or text.startswith("Open CASCADE STEP translator")
+        name = parent_name if unnamed else text.translate(str.maketrans(" .()", "____"))
+        if tool.IsAssembly_s(product):
+            parts = TDF_LabelSequence()
+            tool.GetComponents_s(product, parts)
+            for index in range(1, parts.Length() + 1):
+                collect(parts.Value(index), name if parts.Length() == 1 else "")
+        elif name:
+            named.extend((solid, name) for solid in solids(tool.GetShape_s(product)))
+
+    roots = TDF_LabelSequence()
+    tool.GetFreeShapes(roots)
+    for index in range(1, roots.Length() + 1):
+        collect(roots.Value(index), "")
+    # An instance shares its geometry with the product it was placed from.
+    found = [next((name for part, name in named if part.IsPartner(solid)), None) for solid in solids(shape)]
+    counts = Counter(found)
+    return [name if counts[name] == 1 else None for name in found]
+
+
 def _extract_topology_ocp(
     normalized_step_bytes: bytes, *, legacy_bounds: bool = False, legacy_volume: bool = False,
     import_warnings: list[str] | None = None
@@ -284,8 +334,10 @@ def _extract_topology_ocp(
     import tempfile
 
     try:
-        from OCP.STEPControl import STEPControl_Reader
+        from OCP.STEPCAFControl import STEPCAFControl_Reader
         from OCP.IFSelect import IFSelect_RetDone
+        from OCP.TCollection import TCollection_ExtendedString
+        from OCP.TDocStd import TDocStd_Document
     except ImportError as exc:
         raise NotImplementedError(
             f"OCP module import failed despite runtime detection: {exc}. "
@@ -297,14 +349,20 @@ def _extract_topology_ocp(
         with os.fdopen(fd, "wb") as fh:
             fh.write(normalized_step_bytes)
 
-        reader = STEPControl_Reader()
-        status = reader.ReadFile(temp_path)
+        # This reader also keeps the product names; the shape is the same.
+        document = TDocStd_Document(TCollection_ExtendedString("XCAF"))
+        names_reader = STEPCAFControl_Reader()
+        names_reader.SetNameMode(True)
+        names_reader.SetColorMode(False)
+        names_reader.SetLayerMode(False)
+        status = names_reader.ReadFile(temp_path)
         if status != IFSelect_RetDone:
             raise ValueError(
-                f"OCC/OCP STEPControl_Reader failed to read STEP data (status={status}). "
+                f"OCC/OCP STEP reader failed to read STEP data (status={status}). "
                 "The file may be malformed or contain unsupported STEP entities."
             )
 
+        reader = names_reader.ChangeReader()
         n_roots = reader.NbRootsForTransfer()
         if n_roots == 0:
             raise ValueError(
@@ -312,7 +370,7 @@ def _extract_topology_ocp(
                 "The file may be empty or contain only non-geometry data."
             )
 
-        reader.TransferRoots()
+        names_reader.Transfer(document)
         shape = reader.OneShape()
 
     finally:
@@ -322,6 +380,11 @@ def _extract_topology_ocp(
             pass
 
     entities = _build_entities_ocp(shape, legacy_bounds=legacy_bounds, legacy_volume=legacy_volume)
+    solids = [e for e in entities if e["type"] == "solid"]
+    if len(solids) > 1:
+        for solid, name in zip(solids, _solid_names(document, shape), strict=True):
+            if name:
+                solid["name"] = name
 
     if not any(e["type"] in ("solid", "face") for e in entities):
         raise ValueError(

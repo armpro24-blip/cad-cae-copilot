@@ -152,6 +152,24 @@ def test_a_place_never_silently_binds_every_hole(phrase, picked) -> None:
     assert hit["face_ids"] == picked and (picked or hit["candidates"])
 
 
+@pytest.mark.parametrize("phrase, says", [
+    ("sleeve_middle top", "no part is named 'sleeve_middle'"), ("sleeve top", "sleeve_left or sleeve_right"),
+    ("base_plate top left", "more than one direction"), ("bolt top", "several parts are named 'bolt'"),
+])
+def test_a_part_or_direction_that_is_unclear_is_refused(phrase, says) -> None:
+    """The unknown words were dropped, and a face of another part was bound."""
+    names = ["base_plate", "sleeve_left", "sleeve_right", "bolt", "bolt"]
+    part = {"entities": [{"id": f"body_{i}", "type": "solid", "name": name} for i, name in enumerate(names)]}
+    for i in range(len(names)):
+        for j, normal in enumerate(([0, 0, 1], [-1, 0, 0])):
+            part["entities"].append({**_face(f"face_{i}{j}", normal=normal, bbox=[i, 0, 0, i + 1, 1, 1]),
+                                     "body_id": f"body_{i}"})
+    hit = resolve_face_intent(part, phrase)
+    assert not hit["face_ids"] and says in hit["reason"] and hit["candidates"]
+    assert resolve_face_intent(part, "sleeve_left top")["face_ids"] == ["face_10"]
+    assert resolve_face_intent(part, "sleeve_left左侧")["face_ids"] == ["face_11"]
+
+
 def test_holes_out_of_line_on_one_side_are_refused() -> None:
     part = _plate(_hole("a", -40, 0, 3), _hole("b", -30, 10, 3), _hole("c", 40, 0, 3))
     assert resolve_face_intent(part, "left holes")["status"] == "ambiguous"

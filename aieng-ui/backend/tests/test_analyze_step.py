@@ -728,3 +728,43 @@ result = Compound(children=parts) if len(parts) > 1 else parts[0]
         topology = json.loads(archive.read("geometry/topology_map.json"))
     solids = sorted((e for e in topology["entities"] if e["type"] == "solid"), key=lambda e: -e["volume"])
     assert solids[0]["name"] == name and [e["name"] for e in solids[1:]] in ([], ["pin"])
+
+
+def test_imported_parts_are_known_by_name_before_the_first_edit(runtime, tmp_path: Path) -> None:
+    """The STEP names were dropped: "sleeve_left top" bound the left face of the plate."""
+    pytest.importorskip("build123d")
+    from app.cae_setup_intent import resolve_face_intent
+
+    commands = _WORKSPACE_ROOT / "scripts/bench/agent_ab/everyday_commands"
+
+    def imported(name: str) -> tuple[dict, dict]:
+        project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": name})["id"]}
+        runtime.invoke_tool("aieng.convert", {**project, "source_path": str(commands / name / "A.step")})
+        [package] = (tmp_path / "data").rglob(f"{project['project_id']}/packages/*.aieng")
+        with zipfile.ZipFile(package) as archive:
+            return project, json.loads(archive.read("geometry/topology_map.json"))
+
+    def solids(topology: dict) -> dict:
+        return {e["id"]: e.get("name") for e in topology["entities"] if e["type"] == "solid"}
+
+    # The carriage is a compound around a solid that Open CASCADE calls "SOLID".
+    assert solids(imported("travel")[1]) == {"body_001": "Base", "body_002": "Carriage"}
+    project, topology = imported("bushes")
+    assert solids(topology) == {"body_001": "base_plate", "body_002": "sleeve_left", "body_003": "sleeve_right"}
+    [face] = resolve_face_intent(topology, "sleeve_left top")["face_ids"]
+    face = next(e for e in topology["entities"] if e["id"] == face)
+    assert face["body_id"] == "body_002" and face["normal"][2] > 0.99
+    assert runtime.invoke_tool("cad.get_source", project)["named_parts"] == ["base_plate", "sleeve_left", "sleeve_right"]
+
+    edit = {**project, "thumbnail": False}
+    moved = runtime.invoke_tool("cad.replace_part", {**edit, "label": "base_plate", "translation_mm": [0, 0, -1]})
+    assert moved["status"] == "ok" and moved["regression_diff"]["verdict"] == "clean"
+    # The model now lists its assembly too, which changes with every part.
+    moved = runtime.invoke_tool("cad.replace_part", {**edit, "label": "base_plate", "translation_mm": [0, 0, 1]})
+    assert moved["regression_diff"]["verdict"] == "clean"
+    replaced = runtime.invoke_tool("cad.replace_part", {**edit, "label": "sleeve_left", "code": (
+        "from build123d import *\nbox = previous_result.bounding_box()\n"
+        "result = Pos(-20, 0, box.max.Z) * Box(10, 10, 10)\nresult.label = 'sleeve_left'\n")})
+    assert replaced["status"] == "ok", replaced.get("message")
+    removed = runtime.invoke_tool("cad.remove_part", {**edit, "label": "sleeve_right"})
+    assert removed["status"] == "ok" and removed["named_parts"] == ["base_plate", "sleeve_left"]
