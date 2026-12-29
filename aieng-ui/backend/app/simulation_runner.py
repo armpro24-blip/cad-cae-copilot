@@ -2344,6 +2344,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
     package_path = Path(package_path)
     derived: list[str] = []
     rebound: list[dict[str, Any]] = []
+    unresolved: list[dict[str, Any]] = []
     moved: list[str] = []  # NSETs pointed at another face, which must reach disk
     loads_promoted = False
 
@@ -2651,6 +2652,15 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             moved.append(str(mapping.get("cae_entity") or ""))
         return previous_face
 
+    def _explain_words(words: Any) -> None:
+        """Record why the setup's own words do not pick their face any more."""
+        from .cae_setup_intent import resolve_face_intent
+
+        if isinstance(words, str) and words not in {entry["selector"] for entry in unresolved}:
+            hit = resolve_face_intent(topology, words)
+            if hit["status"] != "ok":
+                unresolved.append({"selector": words, "reason": hit["reason"], "candidates": hit["candidates"]})
+
     def _bind(item: dict[str, Any], kind: str) -> bool:
         """Rewrite item.target @face -> NSET name, adding a mapping if needed."""
         fid = _face_ref_from_target(item.get("target"), face_ids)
@@ -2663,6 +2673,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         # dead as an NSET bound to one, and is recovered the same way.
         recovered, matched_by = (None, "") if fid in face_ids else _reresolve(item)
         if recovered is None:
+            _explain_words(item.get("target_selector"))
             if fid is None:
                 return False
             # An explicit pointer is authoritative: it was just written by
@@ -2823,6 +2834,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         # gone and another one is carrying the load now. It is the right answer
         # and the user still has to be able to see that it happened.
         "rebound_from_selector": rebound,
+        "unresolved_selectors": unresolved,
         # A force split by area whose per-face shares changed with the geometry
         # (`recomputed`), or could not be re-checked (`not_recomputed`, shares
         # left as authored) — never applied quietly either way.
@@ -3072,6 +3084,7 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
         # tolerance-band fallback and is an approximation.
         "binding_methods": binding_methods,
         "derived_entities": normalization["derived_entities"],
+        "unresolved_selectors": normalization.get("unresolved_selectors") or [],
         "rebound_from_selector": normalization.get("rebound_from_selector") or [],
         "area_shares": normalization.get("area_shares") or [],
         "loads_promoted": normalization["loads_promoted"],
