@@ -187,3 +187,50 @@ def test_a_setup_yaml_without_physics_is_not_said_to_supply_it(replaced, documen
     warning = next(w for w in response["warnings"] if "simulation/setup.yaml" in w)
     assert listed in warning and "held no materials, loads or boundary conditions" in warning, warning
     assert "would have used" not in warning, warning
+
+
+def test_a_load_replaced_by_gravity_does_not_block_the_next_solve(tmp_path: Path, monkeypatch) -> None:
+    """The force's face set outlived it, and removing its part then refused every deck."""
+    from app import runtime
+    from app.app_factory import create_app
+    from app.config import Settings
+    from app.main import default_project, save_project
+
+    monkeypatch.chdir(tmp_path)
+    settings = Settings(
+        platform_root=tmp_path / "platform", workspace_root=tmp_path / "workspace",
+        data_root=tmp_path / "data", aieng_root=_WORKSPACE_ROOT / "aieng",
+        sample_step=tmp_path / "workspace" / "sample.step",
+    )
+    create_app(settings)
+    pid = save_project(settings, default_project("stand"))["id"]
+
+    def call(tool: str, **inp) -> dict:
+        result = runtime.invoke_tool(tool, {"project_id": pid, **inp})
+        assert result.get("status") in ("ok", "completed"), result
+        return result
+
+    call("cad.execute_build123d", thumbnail=False, code=(
+        "from build123d import *\n"
+        "foot = Box(60, 40, 10)\nfoot.label = 'foot'\n"
+        "arm = Pos(0, 0, 15) * Box(20, 20, 20)\narm.label = 'arm'\n"
+        "result = Compound(children=[foot, arm])\n"))
+    setup = {"material": "Al6061-T6", "fix": "foot bottom"}
+    call("cae.setup_static", **setup, load={"at": "arm top", "force_n": 100, "direction": "-Z"})
+    call("cae.generate_mesh", mesh_size_mm=8)
+    call("cae.generate_solver_input", run_id="run_001")
+    call("cae.setup_static", **setup, load={"type": "gravity", "direction": "-Z"})
+    call("cad.remove_part", label="arm")
+    call("cae.generate_mesh", mesh_size_mm=8)
+    call("cae.generate_solver_input", run_id="run_002")
+
+    call("cad.execute_build123d", mode="append", thumbnail=False, code=(
+        "from build123d import *\n"
+        "arm = Pos(0, 0, 15) * Box(20, 20, 20)\narm.label = 'arm'\n"
+        "result = Compound(children=[previous_result, arm])\n"))
+    call("cae.setup_static", **setup, load={"at": "arm top", "force_n": 100, "direction": "-Z"})
+    call("cad.remove_part", label="arm")
+    call("cae.generate_mesh", mesh_size_mm=8)
+    refused = runtime.invoke_tool("cae.generate_solver_input", {"project_id": pid, "run_id": "run_003"})
+    assert refused["status"] == "error"
+    assert "'arm' is no longer in the model. Parts: foot" in refused["message"]

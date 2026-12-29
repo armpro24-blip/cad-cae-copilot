@@ -53,3 +53,17 @@ def test_a_small_part_keeps_the_old_default(tmp_path: Path) -> None:
 def test_no_recorded_volume_falls_back_and_says_so(tmp_path: Path) -> None:
     size, basis = _auto_mesh_size_mm(_package(tmp_path, [None]))
     assert size == DEFAULT_MESH_SIZE_MM and "no solid volume" in basis
+
+
+def test_a_mesh_that_could_not_finish_is_refused_before_gmsh(tmp_path: Path, monkeypatch) -> None:
+    """A stand modelled 25.4 times too large, at 6 mm, sat in gmsh without an answer."""
+    from app import simulation_runner as sr
+
+    package = _package(tmp_path, [1.86e9])
+    monkeypatch.setattr(sr, "_gmsh_available", lambda: True)
+    monkeypatch.setattr(sr, "_mesh_with_gmsh", lambda *a, **k: pytest.fail("gmsh was started"))
+    result = sr.generate_mesh_for_package(package, mesh_size_mm=6)
+    assert (result["status"], result["code"]) == ("mesh_failed", "mesh_too_fine")
+    suggested = float(result["message"].rsplit("such as ", 1)[1].rstrip("."))
+    assert sr._too_fine_message(package, suggested) is None
+    assert sr._too_fine_message(_package(tmp_path, [None]), 0.01) is None  # unknown volume: not judged
