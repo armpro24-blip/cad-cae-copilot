@@ -17,6 +17,9 @@ export const zhLabels: Record<string, string> = {
   "Export files": "导出文件",
   "Export failed": "导出失败",
   "Model (STEP)": "模型 (STEP)",
+  "STEP + change list (ZIP)": "STEP + 变更清单 (ZIP)",
+  "Cannot measure STEP changes. Save valid original and edited STEP solids, or download STEP alone.":
+    "无法测量 STEP 变更。请确认原件和改后模型均已保存为有效实体，或单独下载 STEP。",
   "Drawing (PDF)": "工程图 (PDF)",
   "Drawing (DXF)": "工程图 (DXF)",
   "Report (PDF)": "报告 (PDF)",
