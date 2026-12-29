@@ -2393,6 +2393,20 @@ def test_param_binding_uses_source_usage_not_name_token() -> None:
 
 # -- cad.validate_subpart (read-only isolated fragment validation) -------------
 
+def test_validate_subpart_timeout_guidance(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import cad_generation
+
+    def timeout(code, **kwargs):
+        raise RuntimeError(f"build123d execution timed out after {kwargs['timeout']}s")
+
+    monkeypatch.setattr(cad_generation, "_execute_build123d_code", timeout)
+    result = cad_generation.validate_subpart(None, {"code": "result = Box(1, 2, 3)", "timeout": 12})
+    assert result["code"] == "build_failed" and result["valid"] is False
+    assert "12s" in result["checks"][0]["detail"]
+    assert "unverified" in result["message"]
+    assert "matching split faces" in result["message"]
+
+
 def test_validate_subpart_previews_packaged_import(tmp_path: Path) -> None:
     import hashlib
     import math
