@@ -76,3 +76,19 @@ def test_reject_incomplete_or_extra_geometry(tmp_path, kind):
         }[kind])
     with pytest.raises(ValueError):
         combine_step_pair(good, bad)
+
+
+def test_only_rendering_errors_can_be_ignored(tmp_path):
+    first = write(tmp_path / "first.step", BRepPrimAPI_MakeBox(1, 2, 3).Shape())
+    second = tmp_path / "second.step"
+    data = first.read_bytes().replace(
+        b"DATA;", b"DATA;\n#991=SURFACE_STYLE_RENDERING($,#992);\n#992=COLOUR_RGB('',1.,0.,0.);"
+    )
+    second.write_bytes(data)
+    reader = STEPControl_Reader()
+    assert reader.ReadStream("pair.step", BytesIO(combine_step_pair(first, second))) == IFSelect_RetDone
+    assert reader.TransferRoots() == 2
+
+    second.write_bytes(data.replace(b"DATA;", b"DATA;\n#993=CARTESIAN_POINT('',($,0.,0.));"))
+    with pytest.raises(ValueError, match="Invalid STEP"):
+        combine_step_pair(first, second)

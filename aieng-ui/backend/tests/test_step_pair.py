@@ -738,6 +738,64 @@ def test_compare_step_to_errors(project):
     assert scoped["message"].startswith("403:")
 
 
+@pytest.fixture
+def combined_step(project, tmp_path):
+    pytest.importorskip("build123d")
+    from build123d import Cylinder, Pos, export_step
+    from app.step_pair_import import combine_step_pair
+
+    package, inspect = project
+    first, second = tmp_path / "first.step", tmp_path / "second.step"
+    export_step(Pos(3, 0, 0) * Cylinder(2, 10), first)
+    export_step(Pos(13, 0, 0) * Cylinder(2, 10), second)
+    pair = combine_step_pair(first, second)
+    with ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.step", pair)
+        archive.writestr("geometry/normalized.step", pair)
+    return inspect
+
+
+def test_partial_step_transfer(combined_step, monkeypatch):
+    from app.runtime_registry import step_pair
+
+    class PartialReader(step_pair.STEPControl_Reader):
+        def TransferRoots(self):
+            return int(self.TransferRoot(1))
+
+    monkeypatch.setattr(step_pair, "STEPControl_Reader", PartialReader)
+    error = combined_step(face_query={"step_member": "source"})
+    assert "Incomplete STEP root transfer" in error["message"]
+    assert "faces" not in error
+
+
+def test_combined_step_faces(combined_step):
+    inspect = combined_step
+    for role in ("source", "normalized"):
+        result = inspect(face_query=dict(step_member=role, surface_type="cylinder"))
+        assert result["solid_count"] == result["total"] == 2
+        sides = {f["body_id"]: f for f in result["faces"]}
+        for owner, x in (("body_001", 3), ("body_002", 13)):
+            assert sides[owner]["id"].startswith(f"step:{role}:{owner}:")
+            assert sides[owner]["axis_point"][0] == pytest.approx(x)
+        assert "body_map" not in result["scope"]
+    assert "Expected one transferable STEP root" in inspect(compare_step_pair=True)["message"]
+
+
+def test_reject_non_solid_second_root(project, tmp_path):
+    pytest.importorskip("OCP.STEPControl")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from test_step_pair_import import write
+
+    package, inspect = project
+    box = BRepPrimAPI_MakeBox(1, 2, 3)
+    path = write(tmp_path / "mixed.step", box.Shape(), BRepPrimAPI_MakeBox(4, 5, 6).TopFace())
+    with ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.step", path.read_bytes())
+    error = inspect(face_query={"step_member": "source"})
+    assert "Unsupported non-solid" in error["message"]
+    assert "faces" not in error
+
+
 def test_invalid_step_root_returns_no_validity_claim(project):
     pytest.importorskip("build123d")
     from build123d import Box, Shell

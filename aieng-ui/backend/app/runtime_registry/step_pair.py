@@ -60,7 +60,9 @@ def _volume(solid: TopoDS_Shape) -> float:
     return volume
 
 
-def _read(archive: ZipFile, member: str, *, exclude_vertices: bool = False) -> tuple[dict[str, TopoDS_Shape], dict]:
+def _read(
+    archive: ZipFile, member: str, *, exclude_vertices: bool = False, allow_multiple_roots: bool = False,
+) -> tuple[dict[str, TopoDS_Shape], dict]:
     if member not in archive.namelist():
         raise ValueError(f"Missing {member}")
     data = archive.read(member)
@@ -68,13 +70,28 @@ def _read(archive: ZipFile, member: str, *, exclude_vertices: bool = False) -> t
     if reader.ReadStream(member, BytesIO(data)) != IFSelect_RetDone:
         raise ValueError(f"Invalid STEP: {member}")
     reader.SetSystemLengthUnit(1.0)  # mm per model unit
-    if reader.NbRootsForTransfer() != 1 or reader.TransferRoots() != 1:
+    roots = reader.NbRootsForTransfer()
+    if allow_multiple_roots and roots > 1:
+        if (not reader.WS().ModelCheckList().IsEmpty(True)
+                or reader.TransferRoots() != roots or reader.NbShapes() != roots
+                or not reader.WS().TransferReader().LastCheckList().IsEmpty(True)):
+            raise ValueError(f"Incomplete STEP root transfer in {member}")
+    elif roots != 1 or reader.TransferRoots() != 1:
         raise ValueError(f"Expected one transferable STEP root in {member}")
     shape = reader.OneShape()
     if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
         raise ValueError(f"Invalid STEP shape in {member}")
     info = {"member": member, "sha256": hashlib.sha256(data).hexdigest()}
-    bodies = _solids(shape, inspection=info if exclude_vertices else None)
+    if roots > 1:
+        info["root_count"] = roots
+        bodies = []
+        for i in range(1, roots + 1):
+            solids_in_root = list(_solids(reader.Shape(i)))
+            if not solids_in_root:
+                raise ValueError(f"No solids in root {i} of {member}")
+            bodies.extend(solids_in_root)
+    else:
+        bodies = _solids(shape, inspection=info if exclude_vertices else None)
     solids = {f"body_{i:03d}": solid for i, solid in enumerate(bodies, 1)}
     if not solids:
         raise ValueError(f"No solids in {member}")
@@ -107,7 +124,8 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
         "generated": "geometry/generated.step",
     }[role]
     with ZipFile(snapshot) as archive:
-        solids, info = _read(archive, member, exclude_vertices=True)
+        solids, info = _read(archive, member, exclude_vertices=True, allow_multiple_roots=True)
+    multi_root = info.pop("root_count", 1) > 1
     assembly = len(solids) > 1
     scope = "one solid"
     if assembly:
@@ -142,14 +160,17 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
     return {
         **info,
         # _read rejects invalid roots before selecting solids or filtering faces.
-        "brep_validity": {"status": "pass", "method": "OCP BRepCheck_Analyzer", "scope": "whole transferred STEP root"},
+        "brep_validity": {
+            "status": "pass", "method": "OCP BRepCheck_Analyzer",
+            "scope": "all transferred STEP roots" if multi_root else "whole transferred STEP root",
+        },
         "provenance": {"extraction_backend": "occ", "extraction_mode": "parsed_from_step", "real_step_parsing": True},
         "scope": (
             f"Independent packaged STEP readback, {scope} in imported XYZ (mm, mm^2). "
             "Measurements depend on kernel tolerances. Face and body IDs are local to this "
             "STEP hash only, not project selections. No revision or design intent inferred."
             + (" Use body IDs with this sha256 in compare_step_to.body_map for source or generated."
-               if assembly and role != "normalized" and "excluded_vertex_count" not in info else "")
+               if assembly and not multi_root and role != "normalized" and "excluded_vertex_count" not in info else "")
             + _vertex_scope(**{role: info})
         ),
     }, faces
