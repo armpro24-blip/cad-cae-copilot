@@ -8887,6 +8887,13 @@ def execute_build123d_code(
                 "design_rule": {"message": design_rule_message},
             }
         message = last_error or "build123d produced no result"
+        if not write_files and message == f"build123d execution timed out after {timeout}s":
+            message += (
+                ". For an isolated geometry check, use cad.validate_subpart with explicit inputs "
+                "and print the measurements you need. It does not load previous_result or saved edits "
+                "automatically. With project_id, imported_step(sha256) from cad.get_source reads "
+                "only the original STEP, not the edited model."
+            )
         return {
             "status": "error",
             "code": "execution_failed",
