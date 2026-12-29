@@ -956,6 +956,7 @@ def test_receive_refuses_invalid_or_occupied(receive_project) -> None:
 
 def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> None:
     import asyncio
+    import math
     from pathlib import Path
     from app import mcp_server as ms
 
@@ -992,6 +993,8 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     assert call("cad_get_source", **project)["has_base"] is True
     validator = tools["cad_validate_subpart"]
     assert _hint(validator.annotations, "readOnlyHint")
+    assert "generated_step(sha256)" in validator.description
+    assert "step_member=generated" in validator.description
     assert validator.parameters["properties"]["thumbnail"]["type"] == "boolean"
     package = Path(converted["out_path"])
     before = package.read_bytes()
@@ -1011,6 +1014,14 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     inspection = call("aieng_inspect_package", **project, face_query={"surface_type": "cylinder"})
     assert sorted((round(f["axis_point"][0], 3), round(f["radius"], 3))
                   for f in inspection["faces"]) == [(-10, 2), (10, 3)]
+    before = package.read_bytes()
+    saved = call("aieng_inspect_package", **project, face_query={"step_member": "generated"})
+    second = call("cad_validate_subpart", **project, code=(
+        f'result = generated_step("{saved["sha256"]}") - Pos(-10,0,0)*Cylinder(4,12)'
+    ))
+    assert second["valid"], second
+    assert second["total_volume_mm3"] == pytest.approx(8000 - 250 * math.pi)
+    assert package.read_bytes() == before
     exported = call("cad_export_step", **project, output_path="edited.step")
     before = package.read_bytes()
     measured = call("cad_validate_subpart", code=(
@@ -2260,6 +2271,7 @@ def test_step_preview_route_matches_available_tools(options) -> None:
     tools = _tool_dict(server)
     assert ("cad_validate_subpart" in server.instructions) == ("cad_validate_subpart" in tools)
     if "cad_validate_subpart" in tools:
+        assert "generated_step(sha256)" in server.instructions
         for name in ("aieng_convert", "aieng_inspect_package", "cad_get_source"):
             assert name in tools and name in server.instructions
 

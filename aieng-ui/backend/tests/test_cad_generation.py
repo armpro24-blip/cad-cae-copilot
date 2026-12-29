@@ -2448,6 +2448,67 @@ def test_validate_subpart_previews_packaged_import(tmp_path: Path) -> None:
     assert before == {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
 
 
+def test_validate_subpart_previews_saved_step(tmp_path: Path, monkeypatch) -> None:
+    import hashlib
+    import math
+    from app import cad_generation as cad
+
+    bd = pytest.importorskip("build123d")
+    settings = _make_settings(tmp_path)
+    pid = _make_project(settings, "Second edit")
+    step = tmp_path / "part.step"
+    box = bd.Box(20, 10, 4)
+    bd.export_step(box - bd.Cylinder(1, 6), str(step))
+    original = step.read_bytes()
+    source_hash = hashlib.sha256(original).hexdigest()
+    members = {"geometry/source.step": original, "geometry/source.py": b"raise AssertionError()"}
+    _attach_package(settings, pid, members)
+
+    def preview(code):
+        return cad.validate_subpart(settings, {"project_id": pid, "thumbnail": True, "code": code})
+
+    wrong = f'result = generated_step("{source_hash}")'
+    missing = preview(wrong)
+    assert missing["status"] == "invalid", missing
+    assert "generated.step" in missing["checks"][0]["detail"]
+
+    bd.export_step(box - bd.Cylinder(2, 6), str(step))
+    saved = step.read_bytes()
+    digest = hashlib.sha256(saved).hexdigest()
+    pkg = _attach_package(settings, pid, {**members, "geometry/generated.step": saved})
+    before = pkg.read_bytes()
+    stale = preview(wrong)
+    assert stale["status"] == "invalid", stale
+    assert "generated.step" in stale["checks"][0]["detail"]
+    omitted = preview("result = generated_step()")
+    assert omitted["status"] == "invalid" and "sha256" in omitted["checks"][0]["detail"]
+    captions = []
+
+    def capture(image, lines):
+        captions.extend(lines)
+        return image
+
+    monkeypatch.setattr(cad, "_caption_preview", capture)
+    for helper, sha, radius, label in [
+        ("imported_step", source_hash, 1, "Original"),
+        ("generated_step", digest, 2, "Saved"),
+    ]:
+        captions.clear()
+        out = preview(f'part = {helper}("{sha}")\nprint(round(part.volume, 3))\nresult = part - Cylinder(3, 6)')
+        assert out["valid"] and out["thumbnail_png_base64"], out
+        assert float(out["stdout"]) == pytest.approx(800 - 4 * math.pi * radius**2, abs=0.001)
+        assert captions[0] == f"{label} STEP to preview: bore diameter {2 * radius} to 6 mm"
+
+    captions.clear()
+    mixed = preview(f'original = imported_step("{source_hash}")\nresult = generated_step("{digest}")')
+    assert mixed["valid"] and mixed["thumbnail_png_base64"] and not captions
+    assert pkg.read_bytes() == before
+
+    from app.runtime_registry import aieng
+    monkeypatch.setattr(aieng, "_MAX_RECEIVE_BYTES", len(before) - 1)
+    assert preview(f'result = generated_step("{digest}")')["code"] == "package_unavailable"
+
+
 def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkeypatch) -> None:
     import hashlib
     import base64
