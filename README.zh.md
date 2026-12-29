@@ -31,12 +31,14 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 上面的命令跟随 `main` 更新。如需固定版本，请按 [alpha.7 安装说明](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 操作，该版本已包含浏览器工作台。
 
-**2. 重启助手，试着改一个 STEP 零件。** 打开 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step)，点击 **Download raw file**，放到空文件夹里。在这个文件夹中启动助手，粘贴以下指令：
+**2. 在空文件夹中重启助手。** 粘贴这段话试改一个 STEP 零件。如果助手无法联网，先把 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) 下载到这个文件夹。
 
 ```text
-用 slide.step 新建工程。预览把两条长圆槽向 +X 方向各加长 14 mm，
-保持左端位置、槽宽、圆头和安装孔不变。算上沉孔，槽与安装孔之间
-最薄处还剩多少材料？不要保存改动。
+如果没有 slide.step，请先从这里下载：
+https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step
+用它新建工程。预览把两条长圆槽向 +X 方向各加长 14 mm，
+保持左端位置、槽宽、圆头和安装孔不变。算上沉孔，改动前后
+槽与安装孔之间最薄处分别在哪里、还剩多厚？不要保存改动。
 ```
 
 最薄处从两条槽的左端移到上方槽的右端与右上沉孔之间，厚度从 **6.97 mm** 降至 **4.76 mm**。[再试试考虑制造公差的情况](scripts/bench/agent_ab/everyday_commands/slots/README.md)。
@@ -62,7 +64,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 </details>
 
-**3. 说“打开工作台”**，就能在浏览器里看模型、点选零件。页面随助手的操作更新，助手会话结束后停止。
+**3. 说“打开工作台”。** 助手会话期间，浏览器显示工程中已保存的模型。上一步只做了预览，所以你看到的仍是原件。想看到加长后的槽，可以说：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
 
 试过自己的零件了？[告诉我们哪里没达到预期](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上保密模型或图纸。
 
