@@ -52,7 +52,7 @@ def _verified_step(archive: zipfile.ZipFile, member: str) -> tuple[bytes, dict]:
     from .runtime_registry.step_pair import _read
 
     # Validate the solid(s), but publish original bytes, not a CAD round trip.
-    _, identity = _read(archive, member, exclude_vertices=True)
+    _, identity = _read(archive, member, exclude_vertices=True, allow_multiple_roots=True)
     if count := identity.pop("excluded_vertex_count", 0):
         identity["preserved_vertex_count"] = count
     return archive.read(member), identity
