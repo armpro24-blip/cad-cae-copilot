@@ -1994,9 +1994,10 @@ intermittently exits with 0xFFFFFFFF (0xC0000090 when started without conda, see
 with 2.24) after printing its size estimates — no
 `*ERROR`, no FRD — and the same deck solves on a re-run (measured: about one
 run of the cantilever V&V in three). The batch solve therefore re-runs the same
-deck ONCE when CalculiX produced no result and reported no error, and labels the
+deck when CalculiX produced no result and reported no error (up to four times for
+those two codes, because the crash comes in bursts; once otherwise), and labels the
 variant `solver_retry`; a run in which CalculiX reports an error is never
-retried. A crash that survives the retry is reported `likely_cause:
+retried. A crash that survives the retries is reported `likely_cause:
 "solver_crash"` with a same-mesh retry, not a finer mesh. A REPORTED error is
 classified by what it says: `mesh` (finer-mesh suggestion) only when ccx names
 the mesh — jacobian, distorted elements, negative volume, inconsistent

@@ -539,7 +539,7 @@ def test_the_rewritten_orientation_diagnosis_still_counts_as_mesh_evidence() -> 
     assert record["suggested_retry"]["mesh_size_mm"] == 1.5
 
 
-def test_crash_retry_reruns_the_same_deck_once(monkeypatch, tmp_path: Path) -> None:
+def test_crash_retry_reruns_the_same_deck(monkeypatch, tmp_path: Path) -> None:
     from app import simulation_runner as sr
 
     deck = tmp_path / "aieng_run.inp"
@@ -565,7 +565,20 @@ def test_crash_retry_reruns_the_same_deck_once(monkeypatch, tmp_path: Path) -> N
     assert retry == {"attempts": 2, "first_returncode": 4294967295, "succeeded": True,
                      "reason": retry["reason"]}
 
-    frd.unlink()
+    # The crash comes in bursts; an unknown exit code still gets one retry.
+    for code, crashes, launches, solved in ((3221225616, 4, 5, True), (3221225616, 9, 5, False), (7, 9, 2, False)):
+        frd.unlink(missing_ok=True)
+        run, calls = scripted([(code, estimates, False)] * crashes + [(0, "Job finished", True)])
+        monkeypatch.setattr(sr, "_run_calculix", run)
+        _rc, _log, out, retry = sr._run_calculix_with_crash_retry(deck, tmp_path)
+        assert (len(calls), retry["attempts"], retry["succeeded"], bool(out)) == (launches, launches, solved, solved)
+
+    # An error reported by a retry ends the retries.
+    run, calls = scripted([(4294967295, estimates, False), (4294967295, "*ERROR in bounadd", False)])
+    monkeypatch.setattr(sr, "_run_calculix", run)
+    assert sr._run_calculix_with_crash_retry(deck, tmp_path)[3]["attempts"] == 2
+
+    frd.unlink(missing_ok=True)
     run, calls = scripted([(201, " *ERROR reading *CLOAD: node set X has not yet been defined", False)])
     monkeypatch.setattr(sr, "_run_calculix", run)
     rc, _log, out, retry = sr._run_calculix_with_crash_retry(deck, tmp_path)

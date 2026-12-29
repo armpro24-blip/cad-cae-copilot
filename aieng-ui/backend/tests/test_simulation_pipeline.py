@@ -659,7 +659,7 @@ def test_pipeline_uses_real_solver_verdict(tmp_path: Path, outcome: str) -> None
         assert "solver stderr: \ufffd" in log.splitlines()
 
 
-@pytest.mark.parametrize("outcome", ["success", "native_code", "again", "missing", "reported", "timeout",
+@pytest.mark.parametrize("outcome", ["success", "native_code", "burst", "again", "missing", "reported", "timeout",
                                      "partial", "counted"])
 def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
     from app import runtime
@@ -697,9 +697,9 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
             return subprocess.CompletedProcess(cmd, crash_code, "property cards: 0", error + wrapper)
         if outcome == "timeout":
             raise subprocess.TimeoutExpired(cmd, timeout)
-        if outcome == "again":
+        if outcome == "again" or (outcome == "burst" and run.call_count < 5):
             return subprocess.CompletedProcess(cmd, 4294967295, "property cards: 0", "")
-        if outcome in {"success", "native_code"}:
+        if outcome in {"success", "native_code", "burst"}:
             deck.with_suffix(".frd").write_bytes(b"fresh")
         return subprocess.CompletedProcess(cmd, 0, "done", "")
 
@@ -716,10 +716,10 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
             _counted_analysis.reset(token)
 
     retried = outcome not in {"reported", "partial", "counted"}
-    assert run.call_count == 1 + retried
+    assert run.call_count == (5 if outcome in {"burst", "again"} else 1 + retried)
     assert decks == [b"*STATIC\n"] * run.call_count
     assert 0 < run.call_args.kwargs["timeout"] <= 180
-    assert result["ok"] is (outcome in {"success", "native_code"}), result
+    assert result["ok"] is (outcome in {"success", "native_code", "burst"}), result
     assert extract.call_count == int(result["ok"])
     if outcome == "timeout":
         assert result["recovery"]["reason"] == "solver_timeout"
@@ -743,7 +743,7 @@ def test_pipeline_silent_crash(tmp_path: Path, outcome: str) -> None:
         if retried:
             assert f"{prefix}/outputs/result.dat" not in zf.namelist()
         for source in (record, result["phase_results"]["run_solver"]):
-            assert ("retry" in str(source.get("warnings"))) is retried
+            assert str(source.get("warnings")).count("retry") == retried  # said once per run
 
 
 @pytest.mark.parametrize("returncode", [0, 3, pytest.param(None, id="timeout")])
