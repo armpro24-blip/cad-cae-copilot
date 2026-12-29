@@ -641,6 +641,53 @@ def test_explicit_fork_support(fork, monkeypatch):
     assert "matched 2 faces" in preview(**args)["message"]
 
 
+def test_cross_drilled_volume_and_exact_archive_matching(tmp_path):
+    pytest.importorskip("OCP")
+    from build123d import Cylinder, Pos, export_step
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from aieng.geometry.backend import _extract_topology_ocp
+
+    part = Cylinder(20, 40) - Pos(0, 4, 0) * Cylinder(12, 60, rotation=(0, 90, 0))
+    path = tmp_path / "drilled.step"
+    export_step(part, path)
+    step = path.read_bytes()
+    solid = cae_recipe._validated_solid(step)
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(solid, props, 1e-10, True)
+    adaptive = round(props.Mass(), 4)
+    BRepGProp.VolumeProperties_s(solid, props)
+    default = round(props.Mass(), 4)
+    assert adaptive != default
+    current = cae_recipe._step_topology(step)
+    assert current["entities"][0]["volume"] == adaptive
+    for legacy_bounds in (False, True):
+        stored = _extract_topology_ocp(step, legacy_bounds=legacy_bounds, legacy_volume=True)
+        assert stored["entities"][0]["volume"] == default
+        assert cae_recipe._project_topology(step, stored) == stored
+        stored["entities"][0]["area"] += 0.0001
+        assert cae_recipe._project_topology(step, stored) == current
+
+    for recorded, expected in [({"volume_mm3": default}, default), ({"volume_mm3": adaptive}, adaptive),
+                               ({"volume_mm3": default + 0.0001}, adaptive), ({"metric": "displacement"}, adaptive)]:
+        comparison = cae_recipe._volume_comparison(
+            None, "geometry/normalized.step", step, step, [], "trial", [recorded])
+        assert comparison.get("recorded_volume_mm3", comparison["volume_mm3"]) == expected
+
+    for action, old, new in [("trial", default, adaptive), ("replay", adaptive, default)]:
+        comparison = cae_recipe._volume_comparison(
+            None, "geometry/normalized.step", step, step, [{"volume_mm3": new}], action, [{"volume_mm3": old}])
+        assert comparison["volume_mm3"] == adaptive
+        assert comparison["volume_change_mm3"] == 0
+        assert "adaptive STEP volumes" in comparison["message"]
+
+    export_step(Cylinder(20, 40), path)
+    full = path.read_bytes()
+    comparison = cae_recipe._volume_comparison(
+        None, "geometry/normalized.step", step, full, [], "trial", [{"volume_mm3": default}])
+    assert comparison["volume_change_mm3"] == round(50265.4825 - adaptive, 4)
+
+
 def test_mass_requires_current_volume_units_and_density(fork, monkeypatch):
     args, package, _ = fork
     draft = args["draft"]
@@ -786,6 +833,15 @@ def test_compare_previous_import(fork, tmp_path, monkeypatch):
     assert "snapshot_id" not in geometry and geometry["member"] == "geometry/normalized.step"
     assert geometry["volume_mm3"] == 27000 and geometry["volume_change_mm3"] == 37800
     assert geometry["mass_g"] == 72.9 and "previous import" in pair["decision_markdown"]
+    assert "Nominal mass change: +102.06 g." in pair["decision_markdown"]
+    rows = list(map(json.loads, before[0].splitlines()))
+    # Historical mass checks retain their original readings; the decision compares STEP volumes.
+    draft = cae_recipe._MultiDraft.model_validate(args["draft"])
+    for baseline, current in [(rows[0], rows[-1]), (rows[-1], rows[0])]:
+        for event in (baseline, current):
+            event["sampled_peaks"] = cae_recipe._sampled_peaks(event)
+        page = cae_recipe._decision_markdown(draft, baseline, current, dict(geometry, volume_change_mm3=0), 0, [])
+        assert "Nominal mass change: +0 g." in page
     rows = list(map(json.loads, before[0].splitlines()))
     rows[0]["checks"][0].update(volume_mm3=28000.0, actual=75.6)
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
@@ -902,7 +958,7 @@ def test_fork_thickness_must_be_explicit_and_anchored(fork, tmp_path, monkeypatc
     assert page.count("Governing: load_002") == page.count("Multiplier: 9×") == 2
     if isinstance(fix, dict):
         assert "Fixed face: normal -X at (0.0, 0.0, -4.0)" in page
-        assert "Baseline within recorded limits. Current over limit: mass. Nominal mass change: +102.06 g." in page
+        assert "Baseline within recorded limits. Current over limit: mass. Nominal mass change withheld:" in page
         assert "Nominal mass (g) | — | 165.0 | 72.9 within limit | 174.96 **over limit**" in page
     else:
         assert "Fixed face: left" in page and "No limit | Unchecked | Unchecked" in page
