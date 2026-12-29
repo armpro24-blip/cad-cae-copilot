@@ -2,6 +2,9 @@ import * as THREE from "three";
 
 import { translateText } from "../../i18n";
 
+const HEIGHT = 22;
+const GAP = 3;
+
 /** A callout of constant size on screen: 22 CSS pixels high at any zoom, model unit or pixel ratio. */
 export function createLabelSprite(label: string): THREE.Sprite {
   const text = translateText(label);
@@ -28,11 +31,38 @@ export function createLabelSprite(label: string): THREE.Sprite {
   ctx.textBaseline = "middle";
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
   material.map = new THREE.CanvasTexture(canvas);
-  const aspect = canvas.width / canvas.height;
-  sprite.onBeforeRender = (renderer, _scene, camera) => {
-    const height = 44 / (Math.max(1, renderer.domElement.clientHeight) * camera.projectionMatrix.elements[5]);
-    sprite.scale.set(aspect * height, height, 1);
-    sprite.updateMatrixWorld();
-  };
   return sprite;
+}
+
+/** After Three updates world matrices, place overlay callouts in CSS pixels without moving anchors. */
+export function layoutLabels(camera: THREE.Camera, width: number, height: number, overlays: THREE.Group[]) {
+  const placed: { x: number; y: number; halfWidth: number }[] = [];
+  const point = new THREE.Vector3();
+  const scale = 2 * HEIGHT / (Math.max(1, height) * camera.projectionMatrix.elements[5]);
+  function place(sprite: THREE.Object3D) {
+    if (!(sprite instanceof THREE.Sprite) || !sprite.material.map) return;
+    const canvas = sprite.material.map.image as HTMLCanvasElement;
+    const aspect = canvas.width / canvas.height;
+    sprite.scale.set(aspect * scale, scale, 1);
+    sprite.updateMatrixWorld();
+    point.setFromMatrixPosition(sprite.matrixWorld).project(camera);
+    sprite.center.y = -0.35;
+    if (Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1) return;
+
+    const x = (1 + point.x) * width / 2;
+    const anchorY = (1 - point.y) * height / 2;
+    const halfWidth = aspect * HEIGHT / 2;
+    // Prefer the usual position above, then below, then progressively farther rows.
+    for (let offset = 0.85 * HEIGHT; offset <= height; offset += HEIGHT + GAP) {
+      for (const y of [anchorY - offset, anchorY + offset]) {
+        if (y < HEIGHT / 2 || y > height - HEIGHT / 2) continue;
+        if (placed.some(p => Math.abs(x - p.x) < halfWidth + p.halfWidth + GAP &&
+            Math.abs(y - p.y) < HEIGHT + GAP)) continue;
+        sprite.center.y = 0.5 + (y - anchorY) / HEIGHT;
+        placed.push({ x, y, halfWidth });
+        return;
+      }
+    }
+  }
+  for (const group of overlays) group.traverseVisible(place);
 }
