@@ -31,7 +31,18 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 上面的命令跟随 `main` 更新。如需固定版本，请按 [alpha.7 安装说明](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 操作，该版本已包含浏览器工作台。
 
-**2. 重启助手，提一个需求。**
+**2. 重启助手，试着改一个 STEP 零件。** 打开 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step)，点击 **Download raw file**，放到空文件夹里。在这个文件夹中启动助手，粘贴以下指令：
+
+```text
+用 slide.step 新建工程。预览把两条长圆槽向 +X 方向各加长 14 mm，
+保持左端位置、槽宽、圆头和安装孔不变。算上沉孔，槽与安装孔之间
+最薄处还剩多少材料？不要保存改动。
+```
+
+最薄处从两条槽的左端移到上方槽的右端与右上沉孔之间，厚度从 **6.97 mm** 降至 **4.76 mm**。[再试试考虑制造公差的情况](scripts/bench/agent_ab/everyday_commands/slots/README.md)。
+
+<details>
+<summary>想试仿真？比较一根梁在两种载荷下的位移</summary>
 
 ```text
 建一根长 200 mm、宽 20 mm、竖直高度 10 mm 的 6061-T6 实心铝梁。
@@ -41,8 +52,7 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 请核对建模方案和求解权限。自由端应**向下挠约 2.3 mm**。如果结果约为 0.58 mm，请检查是否把 20 mm 当成了竖直高度。
 
-<details>
-<summary>再试一句：载荷降到 80 N 后，挠度还超限吗？</summary>
+接着问：
 
 ```text
 只把总载荷改为 80 N。按 2.0 mm 的挠度限值比较两次结果，告诉我哪次合格。保留两次结果供复核。

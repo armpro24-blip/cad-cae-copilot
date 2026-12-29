@@ -1709,7 +1709,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "code": "material_not_found",
                     "message": (
                         f"Material {material!r} is not in the library. "
-                        "Call aieng.list_materials, or pass explicit properties."
+                        "Call list_materials, or pass explicit properties."
                     ),
                     "detail": _mb.get_material_details(material.strip()),
                 }
@@ -1729,7 +1729,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "code": "material_incomplete",
                     "message": (
                         f"No Young's modulus found in material keys {sorted(material_record)}. "
-                        "Pass a library name (aieng.list_materials) or properties under these keys: "
+                        "Pass a library name (list_materials) or properties under these keys: "
                         "youngs_modulus_pa or youngs_modulus_mpa, poisson_ratio, density_kg_m3, "
                         "yield_strength_pa or yield_strength_mpa."
                     ),

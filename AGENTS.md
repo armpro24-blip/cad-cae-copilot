@@ -111,9 +111,9 @@ If several like features fit and none is selected, ask which.
   script first and exposes it as `previous_result`; use it only when
   `cad.get_source` reports `has_base: true`, and still reassign `result`.
 - Pass `model_kind: "organic"` for characters, vehicles and products.
-- Pre-injected helpers (`housing`, `rib`, `boss`, `rounded_box`, `lofted_stack`, …)
-  need no import; see `cad-helpers`. Impossible helper inputs raise `ValueError`;
-  substitutions are reported in `helper_adjustments`.
+- Helpers (`housing`, `rib`, `boss`, `rounded_box`, …) and standard parts
+  (`fastener`, `bearing`, `gear`, …) need no import; see `cad-helpers`. Impossible
+  inputs raise `ValueError`; substitutions are reported in `helper_adjustments`.
 
 **Read every build response before the next step.**
 - Look at all four views of the thumbnail (front, side, top, iso), and compare
@@ -878,6 +878,14 @@ failed builds. Each takes `label=` / `color=` and returns a `Part`:
 | `offset_from(part, ref, dx=, dy=, dz=)` | place a part at a known offset | part center at `ref` center + (dx,dy,dz) |
 | `coaxial(part, ref, axis=)` | shaft-in-bore / boss-on-hole alignment | matches the two cross-axis center coords to `ref` (keeps position along `axis`); validate with a `concentric` mate |
 | `stack_on(part, ref, gap=, center=)` | cover on a housing, part on a face | part's bottom sits on `ref`'s top (+Z) + `gap`, XY-centered; validate with a `coincident` mate |
+
+**Standard and purchased parts.** In `cad.execute_build123d` code, `fastener`, `bearing`, `gear`, `thread`, `pipe`,
+`flange` and `sprocket` are ready to use (bd_warehouse, standard dimensions), and
+`import_step(path)` places a purchased part from its STEP file:
+```python
+screw = fastener.SocketHeadCapScrew("M8-1.25", length=20, simple=True)
+screw.label = "screw_m8"          # generate_bom lists it with its designation
+```
 
 **Impossible inputs are refused; substitutions are reported.** A non-positive
 or contradictory dimension (`tube(..., length=0)`, `mounting_tab` with
@@ -1896,28 +1904,28 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 
 | Tool | Purpose |
 |------|---------|
-| `aieng.list_materials` | List available engineering materials, optionally filtered by `category` or `query` |
-| `aieng.get_material_details` | Return full properties (mechanical, thermal) for a specific material |
-| `aieng.compare_materials` | Compare two or more materials side-by-side with normalized scores |
-| `aieng.list_standard_parts` | List available standard part types (fasteners, bearings, shafts, profiles, holes) |
-| `aieng.get_standard_part_specs` | Return Shape IR spec, editable parameters, and presets for a part type |
-| `aieng.insert_standard_part` | Insert a standard part into the current project as Shape IR (preset + optional overrides) |
-| `aieng.generate_bom` | Generate a Bill of Materials from the project's feature graph |
+| `list_materials` | List available engineering materials, optionally filtered by `category` or `query` |
+| `get_material_details` | Return full properties (mechanical, thermal) for a specific material |
+| `compare_materials` | Compare two or more materials side-by-side with normalized scores |
+| `list_standard_parts` | List available standard part types (fasteners, bearings, shafts, profiles, holes) |
+| `get_standard_part_specs` | Return Shape IR spec, editable parameters, and presets for a part type |
+| `insert_standard_part` | Insert a standard part into a **Shape IR** project (preset + optional overrides). A project built with `cad.execute_build123d` has no Shape IR and is refused: use the standard parts in `cad-helpers` |
+| `generate_bom` | Generate a Bill of Materials from the project's feature graph |
 
 **Usage examples:**
 ```
 # Query materials
-aieng.list_materials { category: "Aluminum Alloy" }
-aieng.get_material_details { material_name: "Al6061-T6" }
-aieng.compare_materials { material_names: ["Al6061-T6", "Steel-316L"] }
+list_materials { category: "Aluminum Alloy" }
+get_material_details { material_name: "Al6061-T6" }
+compare_materials { material_names: ["Al6061-T6", "Steel-316L"] }
 
 # Query and insert standard parts
-aieng.list_standard_parts { category: "fastener" }
-aieng.get_standard_part_specs { part_type: "hex_bolt", preset_name: "M8" }
-aieng.insert_standard_part { part_type: "hex_bolt", preset_name: "M8", position: [0,0,0] }
+list_standard_parts { category: "fastener" }
+get_standard_part_specs { part_type: "hex_bolt", preset_name: "M8" }
+insert_standard_part { part_type: "hex_bolt", preset_name: "M8", position: [0,0,0] }
 
 # Generate BOM
-aieng.generate_bom { format: "markdown" }
+generate_bom { format: "markdown" }
 ```
 
 Before an incremental edit, call **`cad.get_source`** (read-only) to see the current
