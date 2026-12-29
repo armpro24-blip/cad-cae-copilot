@@ -3808,30 +3808,58 @@ def _trace_deck_hash(deck: Path) -> str | None:
         return None  # A missing or unreadable deck must not prevent launch.
 
 
+def _trace_file_state(path: Path) -> str:
+    try:
+        return "nonempty" if path.stat().st_size else "empty"
+    except FileNotFoundError:
+        return "missing"
+    except Exception:
+        return "unknown"
+
+
 def _trace_ccx_attempt(
-    deck: Path, before: str | None, frd: Path, launcher: str,
+    deck: Path, before: dict[str, Any], started: float, frd: Path, launcher: str,
     outcome: subprocess.CompletedProcess[str] | Exception,
 ) -> None:
     """AIENG_CCX_TRACE=1: one local aieng_ccx_*.json per launch in system temp."""
     try:
+        elapsed = time.perf_counter() - started
+        name = Path(launcher).name.lower()
+        kind = "other"
+        if name in {"conda", "conda.exe", "conda.bat", "conda.cmd"}:
+            kind = "conda_wrapper"
+        elif name in {"ccx", "ccx.exe"}:
+            kind = "direct_ccx"
+        frd_after = _trace_file_state(frd)
         record: dict[str, Any] = {
+            **before,
+            "elapsed_seconds": elapsed,
             "time_ns": time.time_ns(),
             "work_id": hashlib.sha256(os.fsencode(frd.parent.absolute())).hexdigest(),
             "launcher": Path(launcher).name,
-            "deck_sha256_before": before,
+            "launcher_kind": kind,
+            # returncode belongs to the invoked process, not a wrapper's child.
+            "ccx_returncode": None,
             "deck_sha256_after": _trace_deck_hash(deck),
-            "frd_present": frd.exists(),
+            "dat_after": _trace_file_state(frd.with_suffix(".dat")),
+            "frd_after": frd_after,
+            "frd_present": None if frd_after == "unknown" else frd_after != "missing",
         }
         if isinstance(outcome, Exception):
             # Exception messages (including TimeoutExpired) can contain the command.
             record["exception"] = type(outcome).__name__
         else:
             record["returncode"] = outcome.returncode
+            if kind == "direct_ccx":
+                record["ccx_returncode"] = outcome.returncode
         for channel in ("stdout", "stderr"):
             output = getattr(outcome, channel, None) or ""
             if isinstance(output, bytes):
                 output = output.decode(errors="replace")
             record[channel] = _solver_output_excerpt(output)
+            if channel == "stdout":
+                lines = output.rstrip().splitlines()
+                record["last_stdout_line"] = lines[-1].strip()[:_SOLVER_DIAGNOSTIC_CHARS] if lines else ""
             if len(output) > _SOLVER_DIAGNOSTIC_CHARS:
                 # Preserve the array-limit diagnostic even in the omitted middle.
                 match = re.search(r"bounadd", output, re.IGNORECASE)
@@ -3861,9 +3889,19 @@ def _run_calculix(
 
     frd = work_dir / f"{inp_path.stem}.frd"
     trace = os.environ.get("AIENG_CCX_TRACE") == "1"
-    before = _trace_deck_hash(inp_path) if trace else None
     if reserve_multi is not None:
         reserve_multi(ccx_cmd)
+    if trace:
+        try:
+            before = {
+                "deck_sha256_before": _trace_deck_hash(inp_path),
+                "dat_before": _trace_file_state(frd.with_suffix(".dat")),
+                "frd_before": _trace_file_state(frd),
+            }
+            started = time.perf_counter()
+        except Exception:
+            LOGGER.warning("Could not start CalculiX attempt trace")
+            trace = False
     try:
         result = subprocess.run(
             [*ccx_cmd, inp_path.stem],
@@ -3881,10 +3919,10 @@ def _run_calculix(
         )
     except Exception as exc:
         if trace:
-            _trace_ccx_attempt(inp_path, before, frd, ccx_cmd[0], exc)
+            _trace_ccx_attempt(inp_path, before, started, frd, ccx_cmd[0], exc)
         raise
     if trace:
-        _trace_ccx_attempt(inp_path, before, frd, ccx_cmd[0], result)
+        _trace_ccx_attempt(inp_path, before, started, frd, ccx_cmd[0], result)
     log = result.stdout + "\n" + result.stderr
     return result.returncode, log, frd if frd.exists() else None
 
