@@ -286,12 +286,23 @@ def _project_topology(step: bytes, stored: dict) -> dict:
     current = _step_topology(step)
     if current == stored:
         return current
-    # Both generations of default-volume maps are unversioned. Match the entire map.
-    for legacy_bounds in (False, True):
-        legacy = _extract_topology_ocp(step, legacy_bounds=legacy_bounds, legacy_volume=True)
-        if legacy == stored:
-            return legacy
-    return current
+    # A legacy measurement must never hide changed topology or ambiguous faces.
+    saved = stored.get("entities")
+    entities = current["entities"]
+    if not isinstance(saved, list) or len(saved) != len(entities) or dict(current, entities=saved) != stored:
+        return current
+    legacy_bounds = False
+    for entity, previous in zip(entities, saved):
+        if not isinstance(previous, dict) or entity.keys() != previous.keys():
+            return current
+        allowed = {"bounding_box", "volume"} if entity["type"] == "solid" else {"bounding_box"}
+        if any(entity[key] != previous[key] for key in entity.keys() - allowed):
+            return current
+        if entity.get("bounding_box") != previous.get("bounding_box"):
+            legacy_bounds = True
+
+    legacy = _extract_topology_ocp(step, legacy_bounds=legacy_bounds, legacy_volume=True)
+    return legacy if legacy == stored else current
 
 
 def _coordinates(entity: dict, field: str, size: int) -> list:
