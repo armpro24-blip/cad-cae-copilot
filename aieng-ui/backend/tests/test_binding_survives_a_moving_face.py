@@ -279,7 +279,8 @@ def test_owner_conflict_cannot_publish_a_deck(
     for run in ("run_001", "run_002"):
         result = runtime.invoke_tool("cae.generate_solver_input", {"package_path": str(pkg), "run_id": run})
         assert result["code"] == "unbound_setup_faces", result
-        assert "original solid" in result["message"] and "rib_main" in result["message"]
+        expected = "original solid" if name == "rib_main" else "no longer in the model"
+        assert expected in result["message"] and "rib_main" in result["message"]
         assert pkg.read_bytes() == before
 
 

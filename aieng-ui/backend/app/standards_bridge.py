@@ -568,6 +568,8 @@ def set_part_material(
                     "message": "Package does not contain graph/feature_graph.json.",
                 }
             fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
+            topology = (json.loads(zf.read("geometry/topology_map.json"))
+                        if "geometry/topology_map.json" in zf.namelist() else {})
     except Exception as exc:
         return {
             "status": "error",
@@ -575,7 +577,23 @@ def set_part_material(
             "message": f"Failed to read package: {type(exc).__name__}: {exc}",
         }
 
-    features = fg.get("features", [])
+    from .cae_setup_intent import _body_names, _name_pattern
+
+    features = fg.setdefault("features", [])
+    bodies = _body_names(topology)
+    # "Foot Plate" names Foot_Plate here as it does in cae.setup_static.
+    spelled = {name for name in bodies.values() if _name_pattern(name).fullmatch(part_name)}
+    if part_name not in {f.get("name") for f in features} | set(bodies.values()) and len(spelled) == 1:
+        part_name = spelled.pop()
+    # The feature graph of an imported STEP lists recognised shapes, not its parts.
+    owned = [body_id for body_id, name in bodies.items() if name == part_name]
+    if owned and part_name not in {f.get("name") for f in features}:
+        features.append({
+            "id": f"feat_{owned[0]}", "type": "named_part", "name": part_name, "parameters": {},
+            "geometry_refs": {"body": owned[0], "faces": [
+                str(e["id"]) for e in topology.get("entities") or []
+                if isinstance(e, dict) and e.get("type") == "face" and str(e.get("body_id")) in owned]},
+        })
     matched = False
     for feat in features:
         if feat.get("name") == part_name:
@@ -595,7 +613,8 @@ def set_part_material(
         return {
             "status": "error",
             "code": "part_not_found",
-            "message": f"Part '{part_name}' not found in feature graph. Named parts: {[f.get('name') for f in features if f.get('name')]}",
+            "message": f"No part is named '{part_name}'. Named parts: "
+                       f"{sorted(set(bodies.values())) or [f.get('name') for f in features if f.get('name')]}",
         }
 
     # Write back

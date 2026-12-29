@@ -906,17 +906,37 @@ AUTO_MESH_TARGET_ELEMENTS = 60_000
 #: Solid volume per gmsh tetrahedron of size h, measured: about 0.16 h^3
 #: (a 120 x 80 x 8 mm plate with holes gave 30,202 elements at 2.5 mm).
 _TET_VOLUME_FACTOR = 0.16
+#: Above this estimate a mesh is refused before gmsh starts. 1.2 million quadratic
+#: tets already took CalculiX 13.7 GB; a 3.3 m part at 6 mm (54 million) never returned.
+MAX_ESTIMATED_ELEMENTS = 5_000_000
 
 
-def _auto_mesh_size_mm(package_path: Path) -> tuple[float, str]:
-    """An element size scaled to the part, with the reason, from the recorded solid volume."""
+def _solid_volume_mm3(package_path: Path) -> float:
     try:
         topology = json.loads(_read_member(package_path, "geometry/topology_map.json") or b"{}")
         solids = [e for e in topology.get("entities") or []
                   if isinstance(e, dict) and e.get("type") == "solid"]
-        volume = sum(float(e.get("volume") or 0.0) for e in solids)
+        return sum(float(e.get("volume") or 0.0) for e in solids)
     except (ValueError, TypeError, AttributeError):
-        volume = 0.0
+        return 0.0
+
+
+def _too_fine_message(package_path: Path, size: float) -> str | None:
+    """Why a mesh of this size could not finish, or None. An unknown volume is not judged."""
+    volume = _solid_volume_mm3(package_path)
+    estimate = volume / (_TET_VOLUME_FACTOR * size ** 3)
+    if estimate <= MAX_ESTIMATED_ELEMENTS:
+        return None
+    return (
+        f"A {size:g} mm mesh would need about {estimate:,.0f} elements for {volume:.3g} mm^3 of solid; the limit is "
+        f"{MAX_ESTIMATED_ELEMENTS:,}. Check that the part has the size you expect (a wrong length unit makes it "
+        f"25.4 or 1000 times too large), or pass a larger mesh_size_mm, such as {_auto_mesh_size_mm(package_path)[0]:g}."
+    )
+
+
+def _auto_mesh_size_mm(package_path: Path) -> tuple[float, str]:
+    """An element size scaled to the part, with the reason, from the recorded solid volume."""
+    volume = _solid_volume_mm3(package_path)
     if volume <= 0:
         return DEFAULT_MESH_SIZE_MM, (
             f"default {DEFAULT_MESH_SIZE_MM} mm: the topology records no solid volume to scale it by")
@@ -1814,6 +1834,9 @@ def generate_mesh_for_package(
                 "message": f"mesh_size_mm must be positive and finite, got {size}"}
     if isinstance(element_order, bool) or element_order not in (1, 2):
         return {"status": "error", "code": "bad_input", "message": "element_order must be 1 or 2."}
+    if too_fine := _too_fine_message(package_path, size):
+        return {"status": "mesh_failed", "code": "mesh_too_fine", "message": too_fine,
+                "target_size_mm": size, "size_basis": size_basis}
     order = element_order
     if not isinstance(strict_jacobian, bool) or (strict_jacobian and (
             order != 2 or refine_area_mismatches is not None)):
@@ -2735,13 +2758,27 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             moved.append(str(mapping.get("cae_entity") or ""))
         return previous_face
 
-    def _explain_words(words: Any) -> None:
+    def _missing_part(item: dict[str, Any]) -> str | None:
+        """Say so when the part this entry was bound to has left the model."""
+        from .cae_setup_intent import _body_names
+
+        signature = item.get("target_signature")
+        part = signature.get("body_name") if isinstance(signature, dict) else None
+        parts = sorted(set(_body_names(topology).values()))
+        if not part or not parts or part in parts:
+            return None
+        return f"its part {part!r} is no longer in the model. Parts: {', '.join(parts[:12])}"
+
+    def _explain_words(item: dict[str, Any]) -> None:
         """Record why the setup's own words do not pick their face any more."""
         from .cae_setup_intent import resolve_face_intent
 
+        words = item.get("target_selector")
         if isinstance(words, str) and words not in {entry["selector"] for entry in unresolved}:
             hit = resolve_face_intent(topology, words)
-            if hit["status"] != "ok":
+            if gone := _missing_part(item):
+                unresolved.append({"selector": words, "candidates": [], "reason": gone})
+            elif hit["status"] != "ok":
                 unresolved.append({"selector": words, "reason": hit["reason"], "candidates": hit["candidates"]})
             else:
                 # The words still work, so the number of faces changed, e.g. with a removed part.
@@ -2763,7 +2800,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         recovered, matched_by = (None, "") if fid in face_ids else _reresolve(item)
         if recovered is None:
             if fid not in face_ids:  # The words of a face that is still there have not failed.
-                _explain_words(item.get("target_selector"))
+                _explain_words(item)
             if fid is None:
                 return False
             # An explicit pointer is authoritative: it was just written by
@@ -2837,6 +2874,8 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         for fid in _held_faces(item):
             current = face_owner(topology, faces_by_id.get(fid, {}))
             if any(current.get(k) != v for k, v in owner.items()):
+                if gone := _missing_part(item):
+                    raise FaceOwnerMismatch(f"{item.get('id')}: {gone}. Select a face with cae.setup_static.")
                 raise FaceOwnerMismatch(
                     f"{item.get('id')}: cannot verify @face:{fid} belongs to the original solid "
                     f"{owner}. Select the intended face again with cae.setup_static."
@@ -4637,6 +4676,8 @@ def _solve_package_static_normalized(
             options = {} if element_order is None else {"element_order": element_order}
             if local_grid:
                 options["local_grid"] = local_grid
+            if too_fine := _too_fine_message(package_path, size):
+                raise ValueError(too_fine)
             mesh_inp = _mesh_with_gmsh(
                 step_path, work, size, sizing_patch=patch, solve_mesh=solve_mesh, **options
             )
