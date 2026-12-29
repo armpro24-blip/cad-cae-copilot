@@ -123,6 +123,95 @@ def test_generate_mesh_tries_netgen_when_the_curvature_retry_leaves_an_inversion
     _assert_radius(nodes, ids, 0, 0, 5)
 
 
+def test_solver_points_agree_with_gmsh_where_calculix_evaluates_a_tet10() -> None:
+    import gmsh
+
+    from app.simulation_runner import _solver_points
+
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.addBox(0, 0, 0, 10, 10, 10)
+        gmsh.model.occ.synchronize()
+        mesh = gmsh.model.mesh
+        mesh.setSize(gmsh.model.getEntities(0), 5)
+        mesh.generate(3)
+        mesh.setOrder(2)
+        a, b = (5 + 3 * 5 ** .5) / 20, (5 - 5 ** .5) / 20
+        node = int(mesh.getElementsByType(11)[1][9])
+        xyz = mesh.getNode(node)[0]
+        seen = set()
+        for shift in (0, 1, 2, 4):
+            mesh.setNode(node, xyz + [shift, 0, 0], [])
+            det = mesh.getJacobians(11, [b, b, b, a, b, b, b, a, b, b, b, a])[1].reshape(-1, 4)
+            points = _solver_points(gmsh)
+            assert points["nonpositive_element_count"] == (det.min(axis=1) <= 0).sum()
+            seen.add((points["nonpositive_element_count"] > 0, bool(points["folded_locations_mm"])))
+        # Sound, folded only outside the solver's points, and folded at them.
+        assert seen == {(False, False), (False, True), (True, True)}
+    finally:
+        gmsh.finalize()
+
+
+@pytest.mark.parametrize("finer", ["positive", "failed"])
+def test_a_fold_at_a_solver_point_gets_one_retry_with_finer_curves(monkeypatch, finer) -> None:
+    """A rod holder kept 22 folded elements at 2 mm, 2 of them where CalculiX evaluates."""
+    from app import simulation_runner as sr
+
+    measure = sr._validate_element_jacobians
+    calls = []
+
+    def fold_until_the_finer_mesh(gmsh):
+        calls.append(None)
+        if len(calls) <= 3:  # First mesh, curvature retry and Netgen.
+            return {**measure(gmsh), "inverted_element_count": 1}
+        if finer == "failed":
+            raise RuntimeError("no finer mesh")
+        return measure(gmsh)
+
+    monkeypatch.setattr(sr, "_validate_element_jacobians", fold_until_the_finer_mesh)
+    monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
+        "nonpositive_element_count": 1, "min_det_ratio": -0.1, "folded_locations_mm": [[0, 0, 0]]})
+    _text, _nodes, quality = _mesh(build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12), 4.0)
+
+    assert quality["finer_curves_retry"]["status"] == finer
+    assert "solver_points" not in quality
+    assert sr.jacobian_solvable(quality) is (finer == "positive")
+
+
+@pytest.mark.parametrize("at_solver_points", [0, 1])
+def test_a_fold_is_meshed_with_a_warning_only_outside_the_solver_points(
+        tmp_path, monkeypatch, at_solver_points) -> None:
+    import json
+    import zipfile
+
+    from app import simulation_runner as sr
+
+    measure = sr._validate_element_jacobians
+    monkeypatch.setattr(sr, "_validate_element_jacobians", lambda gmsh: {
+        **measure(gmsh), "inverted_element_count": 1, "min_scaled_jacobian": -0.01})
+    monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
+        "nonpositive_element_count": at_solver_points, "min_det_ratio": 0.4,
+        "folded_locations_mm": [[1.0, 2.0, 3.0]]})
+    step = tmp_path / "part.step"
+    build123d.export_step(build123d.Box(20, 20, 10), str(step))
+    package = tmp_path / "part.aieng"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.write(step, "geometry/generated.step")
+
+    result = sr.generate_mesh_for_package(package, mesh_size_mm=5)
+
+    if at_solver_points:
+        assert (result["status"], result["code"]) == ("mesh_failed", "inverted_elements")
+        return
+    assert (result["status"], result["quality_verdict"]) == ("success", "warning")
+    with zipfile.ZipFile(package) as zf:
+        quality = json.loads(zf.read(sr.MESH_METADATA_PATH))["quality"]
+    fold, = [f for f in quality["findings"] if f["code"] == "folded_c3d10"]
+    assert fold["count"] == 1 and fold["locations_mm"] == [[1.0, 2.0, 3.0]]
+    assert quality["jacobian"]["inverted_element_count"] == 1
+
+
 def _bore(x, y, radius, bottom, top):
     return dict(id=f"hole_{x}_{y}", type="face", surface_type="cylinder",
                 axis=[0, 0, 1], axis_point=[x, y, 0], radius=radius,

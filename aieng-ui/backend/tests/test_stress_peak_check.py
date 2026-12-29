@@ -180,7 +180,8 @@ def test_a_plate_with_a_hole_has_no_concave_edge(tmp_path) -> None:
 _F1, _F2 = [-50.0, -10.0, -5.0, -50.0, 10.0, 5.0], [50.0, -10.0, -5.0, 50.0, 10.0, 5.0]
 
 
-def _verdicts(tmp_path, provenance: dict, peaks: list[tuple[float, float, float]]) -> list[dict]:
+def _verdicts(tmp_path, provenance: dict, peaks: list[tuple[float, float, float]],
+              mesh: dict | None = None) -> list[dict]:
     import json
     import zipfile
 
@@ -196,10 +197,25 @@ def _verdicts(tmp_path, provenance: dict, peaks: list[tuple[float, float, float]
             {"id": "f2", "type": "face", "bounding_box": _F2}]}))
         zf.writestr("simulation/runs/run_001/deck_provenance.json", json.dumps(
             {"geometry_revision": 0, "element_size_mm": 3.0, **provenance}))
+        if mesh:
+            zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps(mesh))
     # The peak node is on several restraints' sets, so the extractor names none.
     clusters = [{"peak_location": {"x": x, "y": y, "z": z}, "cae_target_ref": None} for x, y, z in peaks]
     _attach_peak_singularity(package, clusters, [], "simulation/runs/run_001/outputs/result.frd")
     return [c["peak_singularity"] for c in clusters]
+
+
+def test_a_peak_beside_a_folded_element_says_so_only_for_the_mesh_that_was_solved(tmp_path) -> None:
+    mesh = {"mesh_sha256": "a", "quality": {"jacobian": {
+        "inverted_element_count": 1, "solver_points": {"folded_locations_mm": [[10.0, 0.0, 5.0]]}}}}
+    peaks = [(12.0, 0.0, 5.0), (20.0, 0.0, 5.0)]  # 2 mm and 10 mm away; elements are 3 mm.
+
+    near, far = _verdicts(tmp_path, {"geometry_link": {"mesh_sha256": "a"}}, peaks, mesh)
+    assert near["folded_element_distance_mm"] == 2.0
+    assert "folded_element_distance_mm" not in far
+
+    other, _ = _verdicts(tmp_path, {"geometry_link": {"mesh_sha256": "b"}}, peaks, mesh)
+    assert "folded_element_distance_mm" not in other
 
 
 _SPLIT = {"x": [1, 1], "y": [2, 2], "z": [3, 3]}

@@ -1278,9 +1278,21 @@ reported success, and ccx aborted with `nonpositive jacobian`. The mesher now
 checks gmsh's scaled Jacobian (`quality.jacobian`). If any quadratic element is
 inverted, it re-meshes with 12 elements per circle (`curvature_retry`). If
 `cae.generate_mesh` still finds one, Netgen rebuilds the interior and the result
-is kept only when the curved surface mesh is unchanged (`netgen_retry`). It
-refuses with `code: "inverted_elements"` if any remain. Measured on a plate with
-40 pins at 3.4 mm: 93 inverted, then 1, then 0.
+is kept only when the curved surface mesh is unchanged (`netgen_retry`). Measured
+on a plate with 40 pins at 3.4 mm: 93 inverted, then 1, then 0.
+
+What remains is judged at the four points where CalculiX evaluates a C3D10. If
+one is not positive, `cae.generate_mesh` tries once more with 24 elements per
+circle (`finer_curves_retry`, up to 100,000 elements before it), then refuses
+with `code: "inverted_elements"`. A fold elsewhere in the element is accepted
+with a `folded_c3d10` warning and its `locations_mm`; the pipeline repeats them
+in `mesh.folded_elements`. `folded_element_distance_mm` in `stress_peak` means
+the peak is within one element size of a fold: do not quote it without a finer
+mesh. Measured on seven public STEP parts, each before and after one edit: 14 of
+14 solved at the first size tried. Straightening the folded elements of eight of
+those meshes changed no displacement by more than 0.01 % and no stress by more
+than 2.5 % of the peak. Sizing sweeps, convergence studies and recipes still
+refuse every fold.
 
 **How a setup reaches the nodes.** A face's node set is the nodes of the gmsh
 mesh surfaces that make up that face (`binding_method: "mesh_surface"`), read

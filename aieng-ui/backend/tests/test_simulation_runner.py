@@ -1167,9 +1167,14 @@ def test_mesh_quality_quadratic_edge_collapse(tmp_path: Path, scale: float) -> N
     assert persisted["unsupported_element_types"] == ["C3D10M"]
     assert persisted["findings"] == q["findings"]
 
-    for t, verdict in [(.5, "ok"), (.45, "ok"), (.24, "fail")]:
+    # Past 3/4 the edge folds back at vertex 2 only; past the end of the edge the
+    # fold reaches an integration point, where CalculiX would abort.
+    for t, verdict, code in [(.5, "ok", "tet_quality_ok"), (.45, "ok", "tet_quality_ok"),
+                             (.24, "warning", "folded_c3d10"),
+                             (-.2, "fail", "nonpositive_c3d10_jacobian")]:
         nodes[9] = ((1 - t) * scale, 0, t * scale)
-        assert sr.compute_mesh_quality(nodes, elements)["verdict"] == verdict
+        moved = sr.compute_mesh_quality(nodes, elements)
+        assert (moved["verdict"], moved["findings"][0]["code"]) == (verdict, code)
     nodes[9] = (float("nan"), 0, 0)
     assert sr.compute_mesh_quality(nodes, elements)["broken_element_ids"] == [17]
 
@@ -1953,7 +1958,9 @@ def test_mesh_diagnostics_archived_run(tmp_path: Path) -> None:
     warning = inspect_run("old")
     assert warning["status"] == "warning" and warning["warnings"]
     assert "between samples" in warning["note"]
-    archive(quadratic.replace(".745,0,.255", ".8,0,.2"))
+    archive(quadratic.replace(".745,0,.255", ".8,0,.2"))  # Folded at a corner only.
+    assert [f["code"] for f in inspect_run("old")["findings"]] == ["folded_c3d10"]
+    archive(quadratic.replace(".745,0,.255", "1.2,0,-.2"))
     failed = inspect_run("old")
     assert not failed["ok"] and failed["status"] == "fail"
     assert failed["error_element_ids"] == [17]

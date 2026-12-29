@@ -301,6 +301,77 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["error"] = str(exc) or type(exc).__name__
 
 
+#: The finer-curves retry can multiply the element count several times.
+_FINER_CURVES_MAX_ELEMENTS = 100_000
+
+
+def _solver_points(gmsh: Any) -> dict[str, Any]:
+    """Judge folded C3D10 elements where CalculiX integrates them.
+
+    Gmsh's minSJ covers the whole element, so a corner where the surface meets
+    itself tangentially counts as folded however fine the mesh is. CalculiX
+    evaluates four points and stops only when one of those is not positive.
+    """
+    import numpy as np
+
+    mesh = gmsh.model.mesh
+    tags, conn = mesh.getElementsByType(11)
+    ids, xyz, _ = mesh.getNodes()
+    order = np.argsort(ids)
+    # Gmsh and CalculiX swap the last two midside nodes.
+    rows = conn.reshape(-1, 10)[:, [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]]
+    points = xyz.reshape(-1, 3)[order[np.searchsorted(ids[order], rows)]]
+    ratios = np.concatenate([_c3d10_det_ratios(points[i:i + 4096])[:, _SOLVER_SAMPLES].min(axis=1)
+                             for i in range(0, len(points), 4096)])
+    folded = np.array(mesh.getElementQualities(tags, "minSJ")) <= 0
+    return {
+        "nonpositive_element_count": int((~(ratios > 0)).sum()),
+        "min_det_ratio": float(ratios.min()),
+        "folded_locations_mm": points[folded, :4].mean(axis=1).round(4).tolist(),
+    }
+
+
+def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) -> None:
+    """Accept leftover folds only outside the solver's points; else try finer curves once."""
+    def judge() -> dict | None:
+        # A failed Netgen pass leaves a mesh that `quality` does not describe.
+        return None if quality["netgen_retry"]["status"] == "failed" else _solver_points(gmsh)
+
+    points = judge()
+    if ((points is None or points["nonpositive_element_count"])
+            and quality["element_count"] <= _FINER_CURVES_MAX_ELEMENTS):
+        points = None
+        report = quality["finer_curves_retry"] = {
+            "elements_per_circle": 24, "min_size_mm": mesh_size_mm / 16, "status": "failed"}
+        try:
+            gmsh.model.mesh.clear()
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", report["elements_per_circle"])
+            gmsh.option.setNumber("Mesh.MeshSizeMin", report["min_size_mm"])
+            gmsh.model.mesh.generate(3)
+            gmsh.model.mesh.setOrder(2)
+            candidate = _validate_element_jacobians(gmsh)
+            if not candidate["element_count"]:
+                raise ValueError("No solid elements after finer curves retry")
+            _check_volume_coverage(gmsh, volumes)
+            quality.update(candidate)
+            if quality["inverted_element_count"]:
+                _retry_netgen(gmsh, volumes, quality)
+                if quality["inverted_element_count"]:
+                    points = judge()
+            report["status"] = "inverted" if quality["inverted_element_count"] else "positive"
+        except Exception as exc:
+            report["error"] = str(exc) or type(exc).__name__
+    if points is not None and quality["inverted_element_count"]:
+        quality["solver_points"] = points
+
+
+def jacobian_solvable(jacobian: dict[str, Any]) -> bool:
+    """No folded element, or folds only outside the points CalculiX evaluates."""
+    if not jacobian.get("inverted_element_count"):
+        return True
+    return (jacobian.get("solver_points") or {}).get("nonpositive_element_count") == 0
+
+
 class _InvalidRefinement(ValueError):
     pass
 
@@ -496,6 +567,8 @@ def _mesh_with_gmsh(
             if (quality["inverted_element_count"] and netgen_allowed
                     and sizing_patch is None and element_order == 2):
                 _retry_netgen(gmsh, volumes, quality)
+                if quality["inverted_element_count"] and solve_mesh is None and quality_out is not None:
+                    _judge_folded(gmsh, volumes, quality, mesh_size_mm)
         minimum = quality["min_scaled_jacobian"]
         if quality_out is not None:
             quality_out.update(quality)
@@ -878,11 +951,14 @@ _POOR_ASPECT_RATIO = 10.0
 _LOW_DET_RATIO = 0.1
 
 
-def _quadratic_findings(element_ids: list[Any], points: Any) -> list[dict[str, Any]]:
-    """Sample signed C3D10 det(J) relative to the absolute corner determinant.
+_FOLDED_MESSAGE = (
+    "Some curved C3D10 elements fold outside the four points CalculiX evaluates. The solve runs; "
+    "do not quote a stress next to locations_mm without a finer mesh."
+)
 
-    ``points`` holds the node coordinates, shaped (elements, 10, 3).
-    """
+
+def _c3d10_samples() -> tuple[Any, Any, list[tuple[int, int]]]:
+    """Ten nodes, then CalculiX's four integration points; and the shape gradients there."""
     import numpy as np
 
     # CalculiX INP order, not Gmsh type 11 (last two edges reversed).
@@ -898,34 +974,64 @@ def _quadratic_findings(element_ids: list[Any], points: Any) -> list[dict[str, A
                    [4 * (bary[i] * d[j] + bary[j] * d[i]) for i, j in edges])).T
         for bary in samples
     ])
+    return samples, gradients, edges
+
+
+_SOLVER_SAMPLES = slice(10, 14)
+
+
+def _c3d10_det_ratios(xyz: Any) -> Any:
+    """det(J) at every sample over the absolute corner determinant, (elements, 14)."""
+    import numpy as np
+
+    offsets = xyz - xyz[:, :1]
+    # (elements, samples, 3, 3)
+    det = np.linalg.det(_c3d10_samples()[1] @ offsets[:, None])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return det / np.abs(np.linalg.det(offsets[:, 1:4]))[:, None]
+
+
+def _quadratic_findings(element_ids: list[Any], points: Any) -> list[dict[str, Any]]:
+    """Sample signed C3D10 det(J) relative to the absolute corner determinant.
+
+    ``points`` holds the node coordinates, shaped (elements, 10, 3).
+    """
+    import numpy as np
+
+    samples, _, edges = _c3d10_samples()
+    kinds = {
+        # CalculiX aborts on these.
+        "nonpositive_c3d10_jacobian": ("error", 0, (
+            "Nonpositive C3D10 Jacobian at a CalculiX integration point; inspect curved edges "
+            "near locations_mm and remesh locally before solving.")),
+        "folded_c3d10": ("warning", 0, _FOLDED_MESSAGE),
+        "near_singular_c3d10": ("warning", _LOW_DET_RATIO, (
+            "Near-singular C3D10 Jacobian; inspect curved edges "
+            "near locations_mm and remesh locally before solving.")),
+    }
     findings: dict[str, dict[str, Any]] = {}
     for start in range(0, len(points), 4096):
         xyz = points[start:start + 4096]
-        offsets = xyz - xyz[:, :1]
-        reference = np.abs(np.linalg.det(offsets[:, 1:4]))
-        # (elements, samples, 3, 3); degenerate corner tets already failed.
-        det = np.linalg.det(gradients @ offsets[:, None])
-        minima = det.min(axis=1) / reference
+        ratios = _c3d10_det_ratios(xyz)  # Degenerate corner tets already failed.
+        minima = ratios.min(axis=1)
+        at_solver_points = ratios[:, _SOLVER_SAMPLES].min(axis=1)
         for k in np.flatnonzero(minima < _LOW_DET_RATIO):
             ratio = float(minima[k])
             eid = element_ids[start + k]
-            severity = "error" if ratio <= 0 else "warning"
-            if severity not in findings:
-                findings[severity] = {
-                    "severity": severity,
-                    "code": "nonpositive_c3d10_jacobian" if ratio <= 0 else "near_singular_c3d10",
+            code = ("nonpositive_c3d10_jacobian" if at_solver_points[k] <= 0
+                    else "folded_c3d10" if ratio <= 0 else "near_singular_c3d10")
+            if code not in findings:
+                severity, threshold, message = kinds[code]
+                findings[code] = {
+                    "severity": severity, "code": code,
                     "count": 0, "element_ids": [], "locations_mm": [],
-                    "threshold": 0 if ratio <= 0 else _LOW_DET_RATIO,
-                    "message": (
-                        "Nonpositive or near-singular C3D10 Jacobian; inspect curved edges "
-                        "near locations_mm and remesh locally before solving."
-                    ),
+                    "threshold": threshold, "message": message,
                 }
-            finding = findings[severity]
+            finding = findings[code]
             finding["count"] += 1
             worst = ratio < finding.get("min_det_ratio", math.inf)
             if len(finding["element_ids"]) < 10 or worst:
-                bary = samples[det[k].argmin()]
+                bary = samples[ratios[k].argmin()]
                 weights = np.r_[bary * (2 * bary - 1), [4 * bary[i] * bary[j] for i, j in edges]]
                 location = (weights @ xyz[k]).tolist()
                 if len(finding["element_ids"]) < 10:
@@ -933,7 +1039,7 @@ def _quadratic_findings(element_ids: list[Any], points: Any) -> list[dict[str, A
                     finding["locations_mm"].append(location)
                 if worst:
                     finding.update(min_det_ratio=ratio, worst_element_id=eid, location_mm=location)
-    return [findings[s] for s in ("error", "warning") if s in findings]
+    return [findings[code] for code in kinds if code in findings]
 
 
 def _tet_aspects_and_volume_ratios(corners: Any) -> tuple[Any, Any]:
@@ -965,7 +1071,8 @@ def compute_mesh_quality(
     Scoped to tetrahedral elements (C3D4/C3D10 — the dominant Gmsh → CalculiX
     output); other element types are counted and reported as ``quality_not_computed``.
     Corner shape checks are augmented by sampled quadratic Jacobians for C3D10.
-    Nonpositive samples fail; small positive samples warn.
+    A nonpositive sample fails at an integration point and warns at a node;
+    small positive samples warn.
     """
     import numpy as np
 
@@ -1651,10 +1758,10 @@ def generate_mesh_for_package(
         nodes = _parse_inp_nodes(mesh_inp)
         elements = _parse_inp_elements(mesh_inp)
 
-    # An inverted element is not a quality concern but an unsolvable mesh: ccx
-    # aborts with "nonpositive jacobian". Refuse here, where the cause and the
-    # remedy are known, instead of letting the solver report it later.
-    if jacobian.get("inverted_element_count"):
+    # An element inverted where ccx evaluates it is not a quality concern but an
+    # unsolvable mesh: ccx aborts with "nonpositive jacobian". Refuse here, where
+    # the cause and the remedy are known, instead of letting the solver report it.
+    if not jacobian_solvable(jacobian):
         return {
             "status": "mesh_failed",
             "code": "inverted_elements",
@@ -1671,6 +1778,15 @@ def generate_mesh_for_package(
     quality = compute_mesh_quality(nodes, elements)
     if jacobian:
         quality["jacobian"] = jacobian
+    if jacobian.get("inverted_element_count") and quality["verdict"] != "fail":
+        quality["verdict"] = "warning"
+        quality["findings"] = [f for f in quality["findings"]
+                               if f["code"] not in ("folded_c3d10", "tet_quality_ok")] + [{
+            "severity": "warning", "code": "folded_c3d10",
+            "count": jacobian["inverted_element_count"],
+            "locations_mm": jacobian["solver_points"]["folded_locations_mm"][:10],
+            "message": _FOLDED_MESSAGE,
+        }]
     element_type = elements[0]["type"] if elements else None
     node_count = len(nodes)
     element_count = len(elements)
@@ -1728,7 +1844,8 @@ def generate_mesh_for_package(
         "target_size_mm": size,
         "size_basis": size_basis,
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
-        "min_size_mm": jacobian.get("curvature_retry", {}).get("min_size_mm", size / 4.0),
+        "min_size_mm": (jacobian.get("finer_curves_retry") or jacobian.get("curvature_retry")
+                        or {}).get("min_size_mm", size / 4.0),
         "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
         "quality": quality,
         "accuracy": accuracy,

@@ -235,6 +235,12 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
         provenance = (_read(f"{run_dir}/deck_provenance.json") if run_dir else None) or {}
         step = next((zf.read(m) for m in GEOMETRY_STEP_MEMBERS if m in names), None)
         topology = _read("geometry/topology_map.json") or {}
+        mesh = _read("simulation/mesh/mesh_metadata.json") or {}
+    # Folded elements are recorded for the current mesh: use them only if the run solved it.
+    link = provenance.get("geometry_link") or {}
+    jacobian = ((mesh.get("quality") or {}).get("jacobian") or {}
+                if link.get("mesh_sha256") and link["mesh_sha256"] == mesh.get("mesh_sha256") else {})
+    folds = (jacobian.get("solver_points") or {}).get("folded_locations_mm") or []
     run_dofs = provenance.get("restraint_dofs")
     size = provenance.get("element_size_mm")
     size = float(size) if isinstance(size, (int, float)) and size > 0 else None
@@ -302,6 +308,11 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
             restraint_id=restraint, restraint_distance_mm=gap,
             restraints_examined=restraints_examined,
         )
+        gap = min((math.dist(point, fold) for fold in folds), default=math.inf)
+        if size is not None and gap <= size:
+            cluster["peak_singularity"]["folded_element_distance_mm"] = round(gap, 4)
+            warnings.append(f"the stress peak at node {peak.get('node_id')} is {gap:.3g} mm from a folded "
+                            "element: do not quote it without a finer mesh")
 
 
 def _describe_cae_setup(package_path: Path) -> list[str]:
@@ -926,7 +937,8 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
 
     from aieng.simulation import GEOMETRY_STEP_MEMBERS
     from aieng.simulation.parse_once import parse_once
-    from ..simulation_runner import CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH, _filter_mesh_to_solid
+    from ..simulation_runner import (CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH, _filter_mesh_to_solid,
+                                     jacobian_solvable)
 
     with zipfile.ZipFile(package) as zf:
         if MESH_METADATA_PATH not in zf.namelist():
@@ -943,8 +955,9 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
 
     quality = meta["quality"]
     jacobian = quality["jacobian"]
-    if (quality["verdict"] not in ("ok", "warning") or jacobian["inverted_element_count"]
-            or not jacobian["min_scaled_jacobian"] > 0):
+    folded = jacobian["inverted_element_count"]
+    if (quality["verdict"] not in ("ok", "warning") or not jacobian_solvable(jacobian)
+            or not (folded or jacobian["min_scaled_jacobian"] > 0)):
         raise ValueError("Mesh quality or Jacobian check failed.")
     order = meta["element_order"]
     expected = {1: "C3D4", 2: "C3D10"}[order]
@@ -992,6 +1005,7 @@ def _linked_quality_advisories(zf, member: str, element_count: int) -> list[str]
 
     advice = {
         "near_singular_c3d10": "Near-singular C3D10 Jacobians. Inspect curved edges and remesh locally before solving.",
+        "folded_c3d10": "Curved C3D10 elements fold outside the solver's points. Do not quote a stress beside them.",
         "poor_tetrahedra": "Sliver or high-aspect tetrahedra. Refine the mesh and check result sensitivity.",
     }
     warnings = []
@@ -4994,6 +5008,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         import zipfile as _zipfile
 
         from .. import target_comparison as _targets
+        from ..simulation_runner import _FOLDED_MESSAGE
 
         findings: dict[str, Any] = {}
         # What was actually solved, in engineering words, beside the numbers it
@@ -5035,6 +5050,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                         "accuracy_band": accuracy.get("band"),
                         "accuracy_reason": accuracy.get("reason"),
                     }
+                    jacobian = (meta.get("quality") or {}).get("jacobian") or {}
+                    if jacobian.get("inverted_element_count"):
+                        findings["mesh"]["folded_elements"] = {
+                            "count": jacobian["inverted_element_count"],
+                            "locations_mm": jacobian["solver_points"]["folded_locations_mm"][:10],
+                            "message": _FOLDED_MESSAGE,
+                        }
                 active, _, validator = _active_geometry(zf)
             previous = [
                 run for run in list_runs(package_path)
