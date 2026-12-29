@@ -489,8 +489,11 @@ def _mesh_with_gmsh(
                 if quality_out is not None:
                     quality_out.update(quality)
                 raise InvertedElementsError(quality) from exc
-            if (quality["inverted_element_count"] and solve_mesh and solve_mesh.multi_load_recipe
-                    and not solve_mesh.scoped_recipe and solve_mesh.recipe_local is None
+            # Diagnostics-only callers (cae.generate_mesh) have no solve_mesh.
+            netgen_allowed = solve_mesh is None or (
+                solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
+                and solve_mesh.recipe_local is None)
+            if (quality["inverted_element_count"] and netgen_allowed
                     and sizing_patch is None and element_order == 2):
                 _retry_netgen(gmsh, volumes, quality)
         minimum = quality["min_scaled_jacobian"]
