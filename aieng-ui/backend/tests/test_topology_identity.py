@@ -294,7 +294,9 @@ def test_solid_ids_stay_when_faces_do_not_record_their_solid() -> None:
 def test_a_solid_keeps_its_id_only_while_its_faces_prove_it_is_the_same(after, expected) -> None:
     old, new = _solids(("body_001", [1, 2]), ("body_002", [3])), _solids(*after)
     graph = {"features": [{"id": f"feat_{body}", "geometry_refs": {"body": body}} for body, _ in after]}
-    stabilize_topology_face_ids(old, new, graph)
+    report = stabilize_topology_face_ids(old, new, graph)
+    merged = {body: ["body_001", "body_002"] for body, faces in expected.items() if faces == [1, 2, 3]}
+    assert report.get("merged_solids", {}) == merged
 
     owned = {e["id"]: [] for e in new["entities"] if e["type"] == "solid"}
     for face in new["entities"]:
@@ -327,3 +329,16 @@ def test_an_unchanged_face_keeps_its_id_despite_a_sparser_record(imported, rebui
     new = _topo({"id": "face_002", **box, **rebuilt}, {"id": "face_001", **other, **rebuilt, "area": 7.0})
     stabilize_topology_face_ids(old, new)
     assert ([f["id"] for f in new["entities"]] == ["face_001", "face_002"]) is kept
+
+
+def test_a_removed_part_that_resembles_a_changed_face_is_not_merged() -> None:
+    """Part 1 grows and part 2 goes: part 2's top face resembles part 1's new top face."""
+    old = _solids(("body_001", [1]), ("body_002", [2]))
+    side = {**_plane("face_009", (1, 0, 0), (9, 0, 0, 9, 9, 1), 9.0), "body_id": "body_001"}
+    old["entities"].append(dict(side))
+    old["entities"][1].update(normal=[0.0, 1.0, 0.0])
+    new = _solids(("body_001", [5]))
+    new["entities"].append(dict(side))
+    report = stabilize_topology_face_ids(old, new)
+    assert "merged_solids" not in report
+    assert new["entities"][0]["id"] == "body_001"
