@@ -256,7 +256,7 @@ def _add_second_run(pkg_path: Path, *, second_run_completed: bool = True, second
         }))
 
 
-def test_report_extracts_each_run_once_per_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_report_extracts_only_new_or_changed_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from aieng import cae_run_comparison as runs
     from app import target_comparison
 
@@ -269,11 +269,12 @@ def test_report_extracts_each_run_once_per_request(tmp_path: Path, monkeypatch: 
             runs._static_run_evidence(package, archive, "run_002", solver, staged)
 
     monkeypatch.setattr(target_comparison, "static_target_evidence", read_static_evidence)
+    monkeypatch.setattr(runs, "_kept_metrics", {})
 
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))
     project_id, pkg_path = _make_project(settings)
-    for disp, change in [(0.3, "-87.5%"), (1.2, "-50.0%")]:
+    for disp, change, read in [(0.3, "-87.5%", ["run_001", "run_002"]), (1.2, "-50.0%", ["run_002"])]:
         _write_report_package(pkg_path, source={"run_id": "run_002"})
         _add_second_run(pkg_path, second_disp=disp)
         with patch.object(
@@ -283,7 +284,7 @@ def test_report_extracts_each_run_once_per_request(tmp_path: Path, monkeypatch: 
 
         assert response.status_code == 200, response.text
         assert change in response.text
-        assert sorted(call.kwargs["run_id"] for call in extract.call_args_list) == ["run_001", "run_002"]
+        assert sorted(call.kwargs["run_id"] for call in extract.call_args_list) == read
 
 
 def test_report_carries_the_before_after_comparison(tmp_path: Path) -> None:
