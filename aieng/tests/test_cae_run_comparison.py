@@ -160,18 +160,49 @@ def test_an_unchanged_run_is_read_once_and_a_changed_record_is_read_again(tmp_pa
     assert second["baseline"]["force_balance"]["status"] == "unknown"
     assert second["comparison"] == first["comparison"]
 
-    # A new result, a changed deck record and another run each count as a change.
+    # A new result and a changed deck record each count as a change.
     _package(pkg, current_disp=0.6)
     assert _row(compare_runs(pkg), "max_displacement")["after"] == pytest.approx(0.6)
     read.clear()
     _package(pkg, current_disp=0.6, current_revision=2)
     compare_runs(pkg)
-    assert read == ["run_001", "run_002"]
+    assert read == ["run_002"]
     read.clear()
     with zipfile.ZipFile(pkg, "a") as zf:
         _run_members(zf, "run_003", displacement=0.1, stress=1.0, geometry_revision=3)
-    compare_runs(pkg, baseline_run="run_001", current_run="run_002")
-    assert read == ["run_001", "run_002"]
+    compare_runs(pkg, baseline_run="run_002", current_run="run_003")
+    assert read == ["run_003"]
+
+
+@pytest.mark.parametrize("own, member, added, read_again", [
+    ({}, "simulation/runs/run_003/solver_input.inp", "*HEADING\nTitle B\nGenerated at: x\n", False),
+    ({}, "simulation/runs/run_003/solver_input.inp", "*HEADING\nTitle A\nGenerated at: x\n", True),
+    ({"retry_from_run_id": "run_003"}, "simulation/runs/run_003/solver_run.json", "{}", True),
+    ({}, "manifest.json", '{"units": {"force": "N"}, "resources": {"run_003": "added"}}', False),
+    ({}, "manifest.json", '{"units": {"force": "kN"}}', True),
+])
+def test_another_file_counts_only_if_the_check_reads_it(tmp_path, monkeypatch, own, member, added, read_again) -> None:
+    from aieng import cae_run_comparison as comparison
+
+    read = []
+    monkeypatch.setattr(comparison, "_kept_metrics", {})
+    monkeypatch.setattr(comparison, "_extract_run_metrics",
+                        lambda package, run, staged: read.append(run["run_id"]) or {"load_cases": []})
+    pkg, staged = tmp_path / "beam.aieng", tmp_path / "result.frd"
+    staged.write_text("result")
+    files = {
+        "manifest.json": '{"units": {"force": "N"}}',
+        "simulation/runs/run_001/solver_input.inp": "*HEADING\nTitle A\nGenerated at: x\n",
+        "simulation/runs/run_001/deck_provenance.json": json.dumps(own),
+    }
+    run = {"run_id": "run_001", "frd_member": "result.frd", "analysis_type": "static",
+           "geometry_link": {"status": "unverified"}}
+    for content in (files, {**files, member: added}):
+        with zipfile.ZipFile(pkg, "w") as zf:
+            for name, text in content.items():
+                zf.writestr(name, text)
+        comparison._run_metrics(pkg, run, staged)
+    assert len(read) == 1 + read_again
 
 
 def test_only_the_latest_runs_are_kept(tmp_path, monkeypatch) -> None:
