@@ -100,7 +100,7 @@ _LOAD_PROPERTIES = {
     "force_n": {
         "type": "number",
         "description": (
-            "Nonzero total N across faces, never per node."
+            "Nonzero total N across faces, never per node. For uniform total force use force_n, not N divided by CAD area."
         ),
     },
     "direction": {
@@ -116,7 +116,7 @@ _LOAD_PROPERTIES = {
         ),
     },
     "torque_n_m": {"type": "number", "description": "Total torque in N·m on the face(s)."},
-    "pressure_mpa": {"type": "number", "description": "Normal pressure; positive pushes into the face."},
+    "pressure_mpa": {"type": "number", "description": "Normal pressure in MPa; positive pushes inward. Resultant depends on meshed area."},
     "point_mm": {
         "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
         "description": "Remote force adds moment. Model coordinates fixed through edits.",
