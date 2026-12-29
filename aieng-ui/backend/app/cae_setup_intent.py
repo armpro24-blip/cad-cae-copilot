@@ -369,6 +369,15 @@ def _holes_on_side(holes: list[dict[str, Any]], pool: list[dict[str, Any]],
     return chosen or None
 
 
+def _axial_span(face: dict[str, Any]) -> tuple[float, float] | None:
+    """Where a cylinder along X, Y or Z starts and ends; None for any other axis."""
+    axis, box = face.get("axis"), face.get("bounding_box")
+    if not (isinstance(axis, list) and box):
+        return None
+    along = next((i for i, a in enumerate(axis) if abs(a) > 1 - 1e-6), None)
+    return None if along is None else (round(box[along], 3), round(box[along + 3], 3))
+
+
 def _hole_sizes(holes: list[dict[str, Any]], body_names: dict[str, str]) -> str:
     """The hole groups to choose from, and only phrases that pick one of them."""
     groups = Counter((round(f["radius"], 4), str(f.get("body_id"))) for f in holes)
@@ -508,6 +517,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     scoped_body = _matching_body(text, body_names)
     phrase = _name_pattern(body_names[scoped_body]).sub(" ", lowered) if scoped_body else lowered
     phrase = re.sub(r"\bbore(s?)\b", r"hole\1", phrase)
+    phrase = re.sub(r"\b(?:inner|inside)\s+cylind(?:er|rical\s+(?:face|surface|wall))\b", "hole", phrase)
     group = _GROUP_WORD.search(phrase) and (
         not any(word in phrase for word in _HOLE_WORDS)
         or any(word in phrase for word in _AXIS_WORDS)
@@ -596,19 +606,38 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         }
 
     # 3. The outside of a round part. Rounded edges are outward cylinders too, but sweep less than half a turn.
-    if _OUTER_CYLINDER.fullmatch(phrase.strip()) and re.search("cylind|圆", phrase):
+    size = _HOLE_SIZE.search(phrase)
+    rest = phrase[:size.start()] + phrase[size.end():] if size else phrase
+    extreme = next((pick for pick, words in ((max, _LARGEST_WORDS), (min, _SMALLEST_WORDS))
+                    if any(word in rest for word in words)), None)
+    for word in (*_LARGEST_WORDS, *_SMALLEST_WORDS):
+        rest = rest.replace(word, " ")
+    if _OUTER_CYLINDER.fullmatch(rest.strip()) and re.search("cylind|圆", rest) and not (size and extreme):
         outer = [f for f in pool if f.get("surface_type") == "cylinder" and f.get("cylinder_facing") == "outward"
                  and (f.get("sweep_radians") or 0) >= math.pi - 1e-6]
-        round_faces = outer if re.search("out|外", phrase) else outer + [f for f in pool if _hole_wall(f)]
+        round_faces = outer if re.search("out|外", rest) else outer + [f for f in pool if _hole_wall(f)]
+        every = round_faces
+        if size:
+            requested = float(size["first"] or size["second"])
+            if (size["after"] or size["before"]) in ("diameter", "直径", "ø", "⌀"):
+                requested /= 2
+            round_faces = [f for f in every if math.isclose(f["radius"], requested, abs_tol=1e-4)]
+        elif extreme and every:
+            # "smallest cylinder" may mean a shaft seat or a hole: when the two differ, both are listed.
+            wanted = {extreme(f["radius"] for f in group) for group in (outer or every, every)}
+            round_faces = [f for f in every if any(math.isclose(f["radius"], r, abs_tol=1e-4) for r in wanted)]
         # An imported cylinder is often split into two halves of one surface.
         if round_faces and len({(str(f.get("body_id")), round(f["radius"], 4), str(f.get("cylinder_facing")),
-                                 *_axis_line(f)) for f in round_faces}) == 1:
+                                 *_axis_line(f), _axial_span(f)) for f in round_faces}) == 1:
             return {"status": "ok", "face_ids": [str(f["id"]) for f in round_faces], "confidence": "high",
                     "reason": f"cylindrical surface{scope_note}: "
                               + "; ".join(describe_face(f, body_names) for f in round_faces),
                     "candidates": []}
-        return _fail(f"{len(round_faces)} cylindrical surfaces{scope_note} fit; say \"outer cylinder\" or \"bore\", "
-                     "name the part, or pass an @face: pointer", round_faces, body_names)
+        shown = round_faces or every
+        sizes = sorted({round(2 * f["radius"], 4) for f in shown}, reverse=True)
+        by_size = f"say a size such as \"{sizes[0]:g} mm diameter cylinder\", " if len(sizes) > 1 else ""
+        return _fail(f"{len(round_faces)} cylindrical surfaces{scope_note} fit; {by_size}\"outer cylinder\" or "
+                     "\"bore\", name the part, or pass an @face: pointer", shown, body_names)
 
     # 4. Largest flat face.
     if any(word in lowered for word in _LARGEST_FLAT_WORDS):
@@ -649,7 +678,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             "reason": (
                 f"could not interpret {text!r}. Understood: a direction "
                 "(bottom/top/left/right/front/back, ±X/±Y/±Z), \"largest flat face\", "
-                "\"bolt holes\", \"bore\", \"outer cylinder\", any of those scoped to a part name, or an explicit "
+                "\"bolt holes\", \"bore\", \"outer cylinder\", \"24 mm diameter cylinder\", any of those scoped to a part name, or an explicit "
                 "@face: pointer"
             ),
             "candidates": [describe_face(f, body_names) for f in sorted(pool, key=_area, reverse=True)[:6]],

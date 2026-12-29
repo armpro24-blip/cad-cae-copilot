@@ -2391,6 +2391,20 @@ def test_param_binding_uses_source_usage_not_name_token() -> None:
     assert gp is not None and any(p["cad_parameter_name"] == "GEAR_WIDTH" for p in gp["parameters"].values())
 
 
+@pytest.mark.parametrize(("names", "shared"), [(["pipe"], False), (["pipe", "cover"], True)])
+def test_a_wall_thickness_is_shared_only_when_there_is_another_part(names, shared) -> None:
+    """With one part the edit cannot reach another, so it must not ask for a scope confirmation."""
+    from app.cad_generation import _enrich_feature_graph_with_source_params
+
+    source = "OD = 60.0\nWALL = 5.0\npipe = Cylinder(OD / 2, 100) - Cylinder(OD / 2 - WALL, 100)\npipe.label = 'pipe'\n"
+    features = [{"id": f"f_{name}", "type": "named_part", "name": name, "geometry_refs": {}} for name in names]
+    out = _enrich_feature_graph_with_source_params(source, {"features": features})
+
+    owner = next(f for f in out["features"]
+                 if any(p.get("cad_parameter_name") == "WALL" for p in (f.get("parameters") or {}).values()))
+    assert owner["type"] == ("global_params" if shared else "named_part")
+
+
 # -- cad.validate_subpart (read-only isolated fragment validation) -------------
 
 def test_validate_subpart_timeout_guidance(monkeypatch: pytest.MonkeyPatch) -> None:

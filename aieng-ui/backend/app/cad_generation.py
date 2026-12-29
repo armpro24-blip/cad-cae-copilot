@@ -3494,7 +3494,7 @@ def _group_changed_parts(regression: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-_BUILD123D_CACHE_FORMAT_VERSION = "5"
+_BUILD123D_CACHE_FORMAT_VERSION = "6"
 def _parse_cache_env(key: str, default: int) -> int:
     try:
         return int(os.environ[key])
@@ -5329,10 +5329,12 @@ def _enrich_feature_graph_with_source_params(
     shared_by_usage = {c for c, labels in const_to_labels.items() if len(labels) > 1}
 
     # Global / shared constants get their own feature regardless of part matching.
+    # With a single part there is nothing to share them with.
+    single_part = sum(map(_is_named_part_feature, features)) == 1
     global_consts = {
         k: v
         for k, v in constants.items()
-        if k.split("_")[0].lower() in ("global", "default", "fillet", "chamfer", "wall")
+        if (k.split("_")[0].lower() in ("global", "default", "fillet", "chamfer", "wall") and not single_part)
         or k in shared_by_usage
     }
 

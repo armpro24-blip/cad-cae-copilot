@@ -549,6 +549,36 @@ def test_a_single_hole_among_sizes_is_refused_with_words_that_work() -> None:
     assert resolve_face_intent(part, "8 mm radius holes")["face_ids"] == ["pin"]
 
 
+def _stepped_shaft(*extra):
+    def seat(fid, radius, start, end):
+        return {**_round(fid, radius, "b1"), "bounding_box": [-radius, -radius, start, radius, radius, end]}
+
+    return {"entities": [seat("body", 15, 0, 80), seat("seat", 12, 80, 140), *extra]}
+
+
+@pytest.mark.parametrize(("phrase", "picked"), [
+    ("24 mm diameter cylinder", ["seat"]), ("15 mm radius outer cylinder", ["body"]), ("直径 24 mm 圆柱面", ["seat"]),
+    ("smallest cylinder", ["seat"]), ("the largest outer cylinder", ["body"]),
+    ("outer cylinder", []), ("25 mm diameter cylinder", []), ("largest 24 mm diameter cylinder", []),
+    ("24 mm diameter cylinder end", []),
+])
+def test_the_seats_of_a_stepped_shaft_are_named_by_size(phrase, picked) -> None:
+    hit = resolve_face_intent(_stepped_shaft(), phrase)
+    assert hit["face_ids"] == picked, hit
+    if phrase in ("outer cylinder", "25 mm diameter cylinder"):
+        assert '"30 mm diameter cylinder"' in hit["reason"]
+
+
+def test_a_cylinder_size_that_fits_two_places_is_refused() -> None:
+    far_seat = {**_round("far", 12, "b1"), "bounding_box": [-12, -12, -60, 12, 12, 0]}
+    assert resolve_face_intent(_stepped_shaft(far_seat), "24 mm diameter cylinder")["status"] == "ambiguous"
+    # A small hole and the small seat are both a "smallest cylinder"; "outer" tells them apart.
+    drilled = _stepped_shaft(_round("drilled", 3, "b1", facing="inward"))
+    assert resolve_face_intent(drilled, "smallest cylinder")["status"] == "ambiguous"
+    assert resolve_face_intent(drilled, "smallest outer cylinder")["face_ids"] == ["seat"]
+    assert resolve_face_intent(drilled, "inner cylinder")["face_ids"] == ["drilled"]
+
+
 def test_cylinders_on_different_axes_are_not_one_surface() -> None:
     pins = {"entities": [_round("a", 5, "b1"), _round("b", 5, "b1", point=(40, 0, 0))]}
     assert resolve_face_intent(pins, "outer cylinder")["status"] == "ambiguous"
