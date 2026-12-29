@@ -70,6 +70,30 @@ def test_sweep_recommends_lightest_feasible(fake_project) -> None:
     assert report["swept_values"] == [2.0, 3.0, 4.0]
 
 
+@pytest.mark.parametrize(("causes", "limits", "warned"), [
+    (["concave_edge"], {"stress_limit": 200.0}, "a sharp inner corner"),
+    (["restrained_face", "concentrated_load"], {"stress_limit": 200.0}, "a fully fixed face and a point load"),
+    ([], {"stress_limit": 200.0}, None),
+    (["concave_edge"], {"displacement_limit": 1.0}, None),
+])
+def test_a_winner_that_passes_at_a_mesh_dependent_peak_is_reported(fake_project, causes, limits, warned) -> None:
+    def solve(value):
+        # The heavier variant always peaks at a corner; only the winner's peak is worth a warning.
+        return {"value": value, "solver_executed": True,
+                "metrics": {"max_von_mises_stress": 170.0, "max_displacement": 0.1, "mass": value},
+                "stress_peak": {"examined": True, "causes": causes if value == 3.0 else ["concave_edge"]}}
+
+    report = run_sizing_sweep(None, "proj1", feature_id="f_wall", parameter_name="thickness", values=[3.0, 4.0],
+                              objective="min_mass", evaluate_value=solve, **limits)
+
+    assert report["recommended"]["value"] == 3.0
+    if warned is None:
+        assert report["warnings"] == []
+    else:
+        (warning,) = report["warnings"]
+        assert f"recommended 3.0 sits at {warned}," in warning
+
+
 def test_sweep_no_feasible_variant(fake_project) -> None:
     table = {3.0: {"max_von_mises_stress": 300.0, "mass": 1.5}}
     report = run_sizing_sweep(
