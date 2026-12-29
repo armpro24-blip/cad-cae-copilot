@@ -95,6 +95,34 @@ def test_inverted_quadratic_elements_are_repaired_before_the_solver_sees_them() 
             _assert_radius(nodes, ids, x, y, 1.6)
 
 
+def test_generate_mesh_tries_netgen_when_the_curvature_retry_leaves_an_inversion(monkeypatch) -> None:
+    """A 40-pin plate at 3.4 mm kept 1 inverted element of 159,689 and was refused.
+
+    The leftover inversion is simulated: which part triggers it depends on the
+    gmsh build. The Netgen pass and the final mesh are real.
+    """
+    from app import simulation_runner as sr
+
+    measure = sr._validate_element_jacobians
+    calls = []
+
+    def leave_one_inverted(gmsh):
+        calls.append(None)
+        quality = measure(gmsh)
+        return {**quality, "inverted_element_count": 1} if len(calls) <= 2 else quality
+
+    monkeypatch.setattr(sr, "_validate_element_jacobians", leave_one_inverted)
+    block = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
+    text, nodes, quality = _mesh(block, 4.0)
+
+    assert quality["curvature_retry"]["status"] == "inverted"
+    assert quality["netgen_retry"]["status"] == "positive", quality
+    assert quality["inverted_element_count"] == 0 and quality["min_scaled_jacobian"] > 0
+    ids, method = _FaceNodeResolver(nodes, text).nodes_for_face(_bore(0, 0, 5, -6, 6))
+    assert method == "mesh_surface" and ids
+    _assert_radius(nodes, ids, 0, 0, 5)
+
+
 def _bore(x, y, radius, bottom, top):
     return dict(id=f"hole_{x}_{y}", type="face", surface_type="cylinder",
                 axis=[0, 0, 1], axis_point=[x, y, 0], radius=radius,

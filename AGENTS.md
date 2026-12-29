@@ -1275,10 +1275,12 @@ curves boundary mid-side nodes onto the CAD surface, and next to small holes
 and fillets that can fold an element inside out — measured on a plate with M3
 holes and 1 mm fillets: 26 inverted tets at a 3 mm mesh, `cae.generate_mesh`
 reported success, and ccx aborted with `nonpositive jacobian`. The mesher now
-checks gmsh's scaled Jacobian (`quality.jacobian`), gives any inverted
-quadratic element straight edges (`straightened_element_count`; those elements
-follow curved boundaries by chords), and refuses with `code:
-"inverted_elements"` if any remain.
+checks gmsh's scaled Jacobian (`quality.jacobian`). If any quadratic element is
+inverted, it re-meshes with 12 elements per circle (`curvature_retry`). If
+`cae.generate_mesh` still finds one, Netgen rebuilds the interior and the result
+is kept only when the curved surface mesh is unchanged (`netgen_retry`). It
+refuses with `code: "inverted_elements"` if any remain. Measured on a plate with
+40 pins at 3.4 mm: 93 inverted, then 1, then 0.
 
 **How a setup reaches the nodes.** A face's node set is the nodes of the gmsh
 mesh surfaces that make up that face (`binding_method: "mesh_surface"`), read
