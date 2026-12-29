@@ -61,6 +61,10 @@ _HOLE_QUALIFIER = re.compile(
 _HOLE_END = re.compile(
     r"\bholes?\s+(?:floor|bottom|end|edge|rim|shoulder)s?\b"
     r"|\b(?:floor|bottom|top|end|edge|rim|shoulder)s?\s+of\s+(?:the\s+|each\s+)?(?:\w+\s+)?holes?\b|孔底|孔口|孔边")
+# A place inside the part. "Pocket bottom" is not the bottom of the part.
+_RECESS = re.compile(
+    r"\b(?:slot|pocket|groove|keyway|keyseat|notch|recess|cavity|cavities|counterbore)(?:e?s)?\b"
+    r"|\b(?:inside|inner|interior|internal)\b|槽|口袋|凹|腔|内")
 # Only these words may stand beside "cylinder": any other could mean another face.
 _OUTER_CYLINDER = re.compile(
     r"(?:(?:the|of|on|outer|outside|cylinder|cylindrical|face|surface|wall)\s*)+|(?:的|外)*圆柱(?:的|外|侧|表)*面?|的?外圆面?")
@@ -656,13 +660,6 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                           + describe_face(planes[0], body_names),
                 "candidates": []}
 
-    # A slot has several walls. "left slot" must not fall through to the left face.
-    if re.search(r"\bslots?\b|槽", phrase):
-        ends = [f for f in pool if _hole_wall(f)]
-        return _fail("a slot cannot be picked by name" + (
-            "; its round ends count as hole walls: " + _hole_sizes(ends, body_names) if ends
-            else "; pass the @face: pointers of its walls"), ends, body_names)
-
     # 5. Direction words → the planar face most aligned with that axis.
     axis_hit: tuple[int, float] | None = None
     matched_word = ""
@@ -672,6 +669,26 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     if len({spec for word, spec in _AXIS_WORDS.items() if word in phrase}) > 1:
         return _fail(f"{text!r} names more than one direction; name one, or pass an @face: pointer",
                      sorted(pool, key=_area, reverse=True), body_names)
+    # A recess has several walls. "left slot" or "pocket bottom" must not become a face of the outside.
+    if recess := _RECESS.search(phrase):
+        ends = [f for f in pool if _hole_wall(f)]
+        # The floor of a pocket faces up, below the top of the part.
+        facing_back = []
+        if axis_hit is not None:
+            axis, sign = axis_hit[0], -axis_hit[1]
+            levels = [(f, _position(f, axis, sign)) for f in pool if f.get("surface_type") == "plane"
+                      and (_alignment(f, axis, sign) or 0) >= _ALIGNMENT_MIN]
+            outermost = max((at for _f, at in levels if at is not None), default=math.inf)
+            facing_back = [f for f, at in levels if at is not None and at < outermost - _LEVEL_TOLERANCE_MM]
+        why = "a slot cannot be picked by name" if recess[0] in ("slot", "slots", "槽") else (
+            f"{recess[0]!r} means a place inside the part, which cannot be picked by name")
+        if facing_back:
+            why += f"; its {matched_word} wall may be among the planes listed first"
+        if ends:
+            why += "; round walls count as hole walls: " + _hole_sizes(ends, body_names)
+        return _fail(why + "; pass the @face: pointers of its walls",
+                     sorted(facing_back, key=_area, reverse=True)[:6] + ends[:6]
+                     or sorted(pool, key=_area)[:6], body_names)
     if axis_hit is None:
         return {
             "status": "not_found", "face_ids": [], "confidence": "none",

@@ -67,3 +67,29 @@ def test_a_mesh_that_could_not_finish_is_refused_before_gmsh(tmp_path: Path, mon
     suggested = float(result["message"].rsplit("such as ", 1)[1].rstrip("."))
     assert sr._too_fine_message(package, suggested) is None
     assert sr._too_fine_message(_package(tmp_path, [None]), 0.01) is None  # unknown volume: not judged
+
+
+@pytest.mark.parametrize("given, stated", [(None, True), (6.0, False)])
+def test_a_default_mesh_far_above_the_stated_count_says_its_real_count(tmp_path, monkeypatch, given, stated) -> None:
+    """A housing was described as "about 60,000 elements" and got 161,005."""
+    build123d = pytest.importorskip("build123d")
+    pytest.importorskip("gmsh")
+    from app import simulation_runner as sr
+
+    step = tmp_path / "box.step"
+    build123d.export_step(build123d.Box(30, 30, 30), str(step))
+    package = _package(tmp_path, [27_000.0])
+    with zipfile.ZipFile(package, "a") as zf:
+        zf.write(step, "geometry/generated.step")
+    monkeypatch.setattr(sr, "AUTO_MESH_TARGET_ELEMENTS", 100)
+
+    result = sr.generate_mesh_for_package(package, mesh_size_mm=given)
+
+    assert result["status"] == "success", result
+    count = result["element_count"]
+    assert count > 150
+    with zipfile.ZipFile(package) as zf:
+        basis = json.loads(zf.read("simulation/mesh/mesh_metadata.json"))["size_basis"]
+    assert (f"The mesh has {count:,} elements" in basis) is stated
+    if not stated:
+        assert basis == "given"

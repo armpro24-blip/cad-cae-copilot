@@ -2044,6 +2044,9 @@ def generate_mesh_for_package(
     except Exception as exc:  # noqa: BLE001 - fall back to the bbox rule
         LOGGER.info("could not read topology for mesh accuracy: %s", exc)
     accuracy = judge_mesh_accuracy(nodes, element_type, size, topology)
+    if mesh_size_mm is None and configured is None and element_count > 1.5 * AUTO_MESH_TARGET_ELEMENTS:
+        size_basis += f". The mesh has {element_count:,} elements" + (
+            ": curved faces were meshed finer to remove folded elements" if "curvature_retry" in jacobian else "")
 
     metadata = {
         "schema_version": "0.1",

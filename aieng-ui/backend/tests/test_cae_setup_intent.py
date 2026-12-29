@@ -536,6 +536,22 @@ def test_the_end_on_a_side_is_the_outermost_face(phrase, picked) -> None:
     assert hit["face_ids"] == ([picked] if picked else [])
 
 
+@pytest.mark.parametrize("phrase", ["pocket bottom", "bottom of the pocket", "recess bottom", "inner bottom",
+                                    "inside bottom", "keyway bottom", "groove bottom", "口袋底面", "内底面"])
+def test_the_bottom_of_a_recess_is_not_the_bottom_of_the_part(phrase) -> None:
+    """Each of these used to select the underside of the part and say ok."""
+    part = {"entities": [
+        _face("face_001", normal=[0, 0, -1], area=4000, center=[0, 0, 0]),
+        _face("face_002", normal=[0, 0, 1], area=2500, center=[0, 0, 20]),
+        _face("face_003", normal=[0, 0, 1], area=1500, center=[0, 0, 6]),
+    ]}
+    result = resolve_face_intent(part, phrase)
+
+    assert result["status"] != "ok" and result["face_ids"] == []
+    assert [c for c in result["candidates"] if "@face:" in c][0].startswith("@face:face_003"), "the pocket floor"
+    assert resolve_face_intent(part, "bottom")["face_ids"] == ["face_001"]
+
+
 @pytest.mark.parametrize("phrase", ["left slot", "slots", "左侧槽"])
 def test_a_slot_never_becomes_the_face_on_its_side(phrase) -> None:
     hit = resolve_face_intent(_angle_bracket(), phrase)
