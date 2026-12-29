@@ -59,6 +59,8 @@ TARGETS: dict[str, PytestTarget] = {
             "aieng-ui/backend/tests/test_recipe_results.py",
             "aieng-ui/backend/tests/test_revision_mapping.py",
             "aieng-ui/backend/tests/test_cae_recipe.py",
+            "aieng-ui/backend/tests/test_scoped_recipe.py",
+            "aieng-ui/backend/tests/test_recipe_distance.py",
             "-v",
         ),
     ),
@@ -322,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
 
     env = os.environ.copy()
     env["AIENG_CCX_CMD"] = ccx_value
+    env["AIENG_RUN_SCOPED_RECIPE"] = "1"
     env["PYTHONPATH"] = build_pythonpath(root, env.get("PYTHONPATH"))
 
     rc = 0
