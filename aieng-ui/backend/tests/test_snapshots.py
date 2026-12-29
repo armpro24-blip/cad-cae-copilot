@@ -425,3 +425,44 @@ def test_snapshot_record_list_restore_roundtrip(tmp_path: Path) -> None:
     restored = snapshots.restore_snapshot(settings, pid, "snap_0001")
     assert restored["status"] == "ok" and restored["restored_from"] == "snap_0001"
     assert abs(_topology_bbox_x(settings, pid) - 100) < 1.0
+
+
+def test_an_edit_after_undo_does_not_give_a_loaded_face_id_to_another_face(tmp_path: Path) -> None:
+    """The load sat on boss A. After undo, boss B's top took the same id and the load with it."""
+    pytest.importorskip("build123d")
+    from app import runtime, snapshots
+    from app.cad_generation import execute_build123d_code
+    from app.main import create_app
+    from app.project_io import get_project, resolve_project_path
+    from app.simulation_runner import normalize_cae_bindings
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid = _make_project(settings, "undo-ids")
+    plate = "from build123d import *\nplate = Box(100, 40, 10)\n"
+
+    def build(code: str) -> dict[tuple[float, float], str]:
+        """Build, then return the id of each boss top by position."""
+        assert execute_build123d_code(settings, pid, {"code": plate + code, "thumbnail": False})["status"] == "ok"
+        package = resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
+        with zipfile.ZipFile(package) as archive:
+            faces = json.loads(archive.read("geometry/topology_map.json"))["entities"]
+        return {
+            (round(box[0]), round(box[3])): face["id"] for face in faces
+            if face["type"] == "face" and (box := face["bounding_box"])[2] > 14.9
+        }
+
+    build("result = plate")
+    snapshots.record_snapshot(settings, pid, "cad.execute_build123d")
+    boss_a = build("result = plate + Pos(-30, 0, 10) * Box(10, 10, 10)")[(-35, -25)]
+    setup = runtime.invoke_tool("cae.setup_static", {
+        "project_id": pid, "material": "Al6061-T6", "fix": "bottom",
+        "load": {"at": f"@face:{boss_a}", "force_n": 100, "direction": "-Z"},
+    })
+    assert setup["status"] == "ok"
+    assert snapshots.restore_snapshot(settings, pid, "snap_0001")["status"] == "ok"
+
+    assert boss_a not in build("result = plate + Pos(30, 0, 10) * Box(10, 10, 10)").values()
+    package = resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
+    # Moving the load to the matching face is allowed, but never without a report.
+    assert normalize_cae_bindings(package)["rebound_from_selector"]

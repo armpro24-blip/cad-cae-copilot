@@ -3601,6 +3601,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     detail += " (ambiguous surface match)"
                 details.append(detail)
             guidance = "Check the face pointers against the topology and inspect mesh coverage."
+            if unresolved := source_deck_synthesis.get("unresolved_selectors"):
+                guidance = " ".join(
+                    f"After the geometry change, \"{entry['selector']}\" does not pick the setup's face: "
+                    f"{entry['reason'].rstrip('.')}."
+                    + (f" Candidates: {'; '.join(entry['candidates'])}." if entry["candidates"] else "")
+                    for entry in unresolved
+                ) + " Call cae.setup_static again with the words or @face: ids you mean, then solve again."
             if diagnostics:
                 adjustment = source_deck_synthesis.get("area_adjustment")
                 guidance = (

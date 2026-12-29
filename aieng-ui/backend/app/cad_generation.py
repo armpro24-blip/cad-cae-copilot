@@ -7214,10 +7214,11 @@ def _write_cad_artifacts(
     if pkg_path.exists():
         try:
             from .part_materials import carry_assignments
-            from .topology_identity import stabilize_topology_face_ids
+            from .topology_identity import referenced_face_ids, stabilize_topology_face_ids
 
             with zipfile.ZipFile(pkg_path, "r") as _prev_zf:
                 _names = set(_prev_zf.namelist())
+                referenced_ids = referenced_face_ids(_prev_zf)
                 # Keep the original STEP for replay, not its superseded geometry or assessments.
                 if _IMPORTED_STEP in _names:
                     drop.update(_stale_step_derivatives(_prev_zf))
@@ -7231,7 +7232,7 @@ def _write_cad_artifacts(
                     previous_graph = json.loads(_prev_zf.read("graph/feature_graph.json"))
                     carry_assignments(previous_graph, feature_graph)
             id_stability = stabilize_topology_face_ids(
-                previous_topology, topology_map, feature_graph
+                previous_topology, topology_map, feature_graph, referenced_ids
             )
             if previous_graph and id_stability["preserved"]:
                 _carry_interface_faces(previous_graph, feature_graph, previous_topology, topology_map)

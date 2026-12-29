@@ -27,8 +27,10 @@ Matching is deliberately conservative, in two tiers:
    area) without ever guessing between lookalikes.
 
 Anything ambiguous or unmatched gets a fresh id, and **retired ids are never
-reused** — a stale binding to a removed face must fail honestly, not silently
-hit whatever new face inherited the number.
+reused** while the previous topology or a stored analysis setup still names them
+— a stale binding to a removed face must fail honestly, not silently hit whatever
+new face inherited the number. The previous topology alone does not suffice: undo
+restores older geometry but keeps the setup, which can name faces of the undone edit.
 
 Edges are NOT stabilized (nothing binds to edges today); their adjacency lists
 are remapped so they keep pointing at the right faces.
@@ -36,9 +38,11 @@ are remapped so they keep pointing at the right faces.
 from __future__ import annotations
 
 import re
+import zipfile
+from collections.abc import Collection
 from typing import Any
 
-__all__ = ["stabilize_topology_face_ids"]
+__all__ = ["referenced_face_ids", "stabilize_topology_face_ids"]
 
 _FACE_ID_RE = re.compile(r"^face_(\d+)$")
 
@@ -118,27 +122,32 @@ def _unique_matches(
     return out
 
 
-def _max_face_index(*topologies: dict[str, Any]) -> int:
-    top = 0
-    for topo in topologies:
-        for f in _faces(topo):
-            m = _FACE_ID_RE.match(str(f["id"]))
-            if m:
-                top = max(top, int(m.group(1)))
-    return top
+def _max_face_index(face_ids: Collection[str]) -> int:
+    return max((int(m.group(1)) for fid in face_ids if (m := _FACE_ID_RE.match(fid))), default=0)
+
+
+def referenced_face_ids(package: zipfile.ZipFile) -> set[str]:
+    """Face ids the stored analysis and assembly setup names, live or not."""
+    return {
+        match.decode()
+        for name in package.namelist()
+        if name.startswith(("simulation/", "assembly/")) and name.endswith((".json", ".yaml"))
+        for match in re.findall(rb"\bface_\d+\b", package.read(name))
+    }
 
 
 def stabilize_topology_face_ids(
     previous_topology: dict[str, Any] | None,
     new_topology: dict[str, Any],
     feature_graph: dict[str, Any] | None = None,
+    referenced_ids: Collection[str] = (),
 ) -> dict[str, Any]:
     """Re-identify previously-known faces in ``new_topology`` and keep their ids.
 
     MUTATES ``new_topology`` (and ``feature_graph`` if given) IN PLACE, so the
     caller's in-memory objects stay identical to what gets persisted — the
     response an agent reads and the package on disk must never disagree about
-    what ``face_002`` means.
+    what ``face_002`` means. No unmatched face takes one of ``referenced_ids``.
 
     Returns a report::
 
@@ -168,18 +177,18 @@ def stabilize_topology_face_ids(
     rest_new = [f for f in new_faces if str(f["id"]) not in match]
     match.update(_unique_matches(rest_old, rest_new, _character_key))
 
-    # Assign fresh ids to unmatched new faces — beyond every id ever seen, so a
+    # Assign fresh ids to unmatched new faces — beyond every id still named, so a
     # retired id can never be silently inherited by a different face.
-    next_index = _max_face_index(previous_topology, new_topology) + 1
+    known_ids = {str(o["id"]) for o in old_faces}.union(referenced_ids)
+    next_index = _max_face_index(known_ids.union(str(f["id"]) for f in new_faces)) + 1
     remap: dict[str, str] = {}
     for f in new_faces:
         nid = str(f["id"])
         if nid in match:
             remap[nid] = match[nid]
         else:
-            old_ids = {str(o["id"]) for o in old_faces}
-            if nid in old_ids:
-                # This number belonged to some previous face we could NOT
+            if nid in known_ids:
+                # This number belongs to some earlier face we could NOT
                 # re-identify with this one — do not let it keep the number.
                 remap[nid] = f"face_{next_index:03d}"
                 next_index += 1
