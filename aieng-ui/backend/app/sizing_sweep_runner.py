@@ -271,6 +271,22 @@ def folded_peak_warnings(variants: list[dict[str, Any]]) -> list[str]:
             "finer mesh before relying on that stress"] if named else []
 
 
+def winner_peak_warnings(report: dict[str, Any], stress_limit: float | None) -> list[str]:
+    """Say when the recommended variant meets the stress limit at a peak that refinement may raise."""
+    winner = report.get("recommended")
+    if stress_limit is None or winner is None:
+        return []
+    causes = next(((v.get("stress_peak") or {}).get("causes") for v in report["variants"]
+                   if v.get("value") == winner.get("value")), None)
+    if not causes:
+        return []
+    where = {"concave_edge": "a sharp inner corner", "restrained_face": "a fully fixed face",
+             "concentrated_load": "a point load"}
+    return [f"the stress peak of the recommended {winner.get('value')} sits at "
+            f"{' and '.join(where.get(c, c) for c in causes)}, where the stress can keep rising as the mesh gets "
+            "finer, so it may exceed stress_limit there. Repeat with verify_convergence=true before relying on it"]
+
+
 def record_from_solve(
     solve: dict[str, Any], topology_map: dict[str, Any], density: float | None,
     mesh_size_mm: float | None,
@@ -285,6 +301,7 @@ def record_from_solve(
         "solve_status": solve.get("status"),
         "force_balance": solve.get("force_balance"),
         "mesh_accuracy": solve.get("mesh_accuracy"),
+        "stress_peak": solve.get("stress_peak"),
         # Set when CalculiX crashed silently and the same deck was run again;
         # a success after a retry is an ordinary result, but it is labelled.
         "solver_retry": solve.get("solver_retry"),
@@ -524,6 +541,7 @@ def make_default_evaluate_value(
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
                 repair_marginal_tets=True,
+                inspect_stress_peak=True,
                 retain_deck=bool(convergence and convergence.check_margin),
                 allow_crash_retry=not (convergence and convergence.check_margin),
             )
@@ -716,6 +734,8 @@ def run_sizing_sweep(
     else:
         report["load_margin"] = {"status": "unknown", "extra_solves": 0, "reason": "not_authorized"}
     withhold_above_yield(report, material)
+    if not verify_convergence:
+        warnings += winner_peak_warnings(report, stress_limit)
     if apply_winner and report.get("recommended") is not None and report.get("safe_to_apply"):
         from .cad_generation import edit_build123d_parameter
 

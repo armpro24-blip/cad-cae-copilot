@@ -70,14 +70,14 @@ def _restraints(model: list[str], surfaces: Any) -> tuple[set[int], set[int]]:
 
 def _load_nodes(step: list[str], surfaces: Any, setup: dict, mapping: dict,
                 parsed: bytes | None) -> tuple[set[int], set[int]]:
-    from aieng.simulation.deck_generator import _resolve_loads, _step_block
+    from aieng.simulation.deck_generator import BODY_AND_RESULTANT_LOADS, _resolve_loads, _step_block
 
     # A face traction is also emitted as numeric CLOAD rows (even omitting
     # quadratic corners). Require the entire emitted step to match the split.
     source = json.loads(parsed) if parsed else {}
     # The emitter otherwise interprets unknown load types as forces.
     for load in (setup.get("loads") or []) + (source.get("loads") or []):
-        if str(load.get("type", "force")).strip().lower() not in {"force", "pressure"}:
+        if str(load.get("type", "force")).strip().lower() not in {"force", "pressure", *BODY_AND_RESULTANT_LOADS}:
             raise ValueError("Unsupported load type")
     loads = _resolve_loads(setup, source, mapping, [])
     if not loads or step != _step_block("static", None, loads, [], surfaces):
@@ -87,8 +87,8 @@ def _load_nodes(step: list[str], surfaces: Any, setup: dict, mapping: dict,
         target = str(load["target"])
         ids = [int(target)] if target.isdecimal() else surfaces.nsets.get(target)
         loaded.update(ids or [])
-        if "pressure" in load:
-            continue  # generator requires covered facets for DLOAD pressures
+        if "pressure" in load or "kind" in load:
+            continue  # spread over covered facets, or over the whole part for gravity
         if int(load["dof"]) not in (1, 2, 3) or not math.isfinite(float(load["value"])):
             raise ValueError("Unsupported force")
         if not float(load["value"]) or surfaces.nodal_shares(target):

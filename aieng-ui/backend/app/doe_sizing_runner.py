@@ -32,7 +32,7 @@ from .winner_convergence import MAX_EXTRA_SOLVES, WinnerConvergence, validate_ve
 
 from .sizing_sweep_runner import (
     failed_build, folded_peak_warnings, record_from_solve, replace_constants, screen_variant, setup_material,
-    validate_density, validate_sizing_access, withhold_above_yield,
+    validate_density, validate_sizing_access, winner_peak_warnings, withhold_above_yield,
 )
 
 DesignPoint = dict[str, float]
@@ -288,6 +288,7 @@ def make_default_evaluate_design_point(
                 rebind_faces=True,
                 baseline_package_path=baseline_pkg,
                 repair_marginal_tets=True,
+                inspect_stress_peak=True,
                 retain_deck=bool(convergence and convergence.check_margin),
                 allow_crash_retry=not (convergence and convergence.check_margin),
             )
@@ -440,6 +441,8 @@ def run_doe_sizing_study(
             "recommends the lightest design point, whatever its stress"
         )
     warnings += folded_peak_warnings(report["variants"])
+    if not verify_convergence:
+        warnings += winner_peak_warnings(report, stress_limit)
     report.update({
         "status": "ok",
         "tool": "opt.doe_sizing_study",
