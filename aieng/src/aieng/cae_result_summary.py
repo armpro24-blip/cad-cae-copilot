@@ -133,7 +133,7 @@ def generate_cae_result_summary(package_path: str | Path) -> dict[str, Any]:
         "simulation/solver_settings.json",
     ) if artifacts.get(p)]
 
-    # Read metadata from zip (honest — does not parse numerical VTU/FRD content)
+    # Read metadata; folded meshes may require checking peaks in the source FRD.
     solver_metadata = None
     field_metadata = None
     solver_settings = None
@@ -1165,6 +1165,12 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
     if not isinstance(load_cases_metrics, list):
         load_cases_metrics = []
 
+    from .simulation.frd_result_extractor import folded_stress_peaks
+
+    holds = folded_stress_peaks(zf, raw)
+    warnings = raw.get("warnings") or []
+    if holds:
+        warnings = [*warnings, *(note for note in holds.values() if note not in warnings)]
     balance = raw.get("force_balance")
     if balance is None and metrics_source.get("tool") == "frd_parser_v1":
         if any(isinstance(case, dict) and isinstance(case.get("metrics"), dict)
@@ -1181,7 +1187,8 @@ def _read_computed_metrics(zf: zipfile.ZipFile) -> dict[str, Any] | None:
         },
         "force_balance": balance,
         "load_cases": load_cases_metrics,
-        "warnings": raw.get("warnings") or [],
+        "warnings": warnings,
+        "_folded_stress_peaks": holds,
     }
 
 
@@ -1860,6 +1867,15 @@ def _read_design_targets(zf: zipfile.ZipFile, metrics: dict | None) -> dict[str,
         from .cae_case_evidence import mark_unverified_targets
 
         mark_unverified_targets(zf, raw["targets"], metrics)
+        holds = (metrics or {}).get("_folded_stress_peaks") or {}
+        for target in raw["targets"]:
+            if not isinstance(target, dict):
+                continue
+            metric = target.get("target_type") or target.get("metric")
+            target["_folded_peak"] = None
+            if holds and metric in ("max_von_mises_stress", "maximum_von_mises_stress"):
+                case_id = target.get("load_case_id")
+                target["_folded_peak"] = holds.get(str(case_id)) if case_id else " ".join(holds.values())
     return raw
 
 
@@ -1885,7 +1901,8 @@ def _compare_design_targets(
         metric = target.get("target_type") or target.get("metric")
         operator = target.get("comparator") or target.get("operator")
         target_value = target.get("threshold") if target.get("threshold") is not None else target.get("value")
-        actual = None if target.get("_unverified_case") else _actual_metric_value(metric, computed_values)
+        actual = None if target.get("_unverified_case") or target.get("_folded_peak") else _actual_metric_value(
+            metric, _target_values(target, computed_values))
         met: bool | str
         if actual is None or not isinstance(target_value, NUMERIC_TYPES_COMPAT):
             met = "unknown"
@@ -1913,6 +1930,16 @@ def _compare_design_targets(
 
 
 NUMERIC_TYPES_COMPAT = (int, float)
+
+
+def _target_values(target: dict, values: dict) -> dict:
+    # A scoped stress limit must use the same case for the value and the fold check.
+    case = target.get("load_case_id")
+    if case and (target.get("target_type") or target.get("metric")) in (
+        "max_von_mises_stress", "maximum_von_mises_stress"
+    ):
+        return next((row["metrics"] for row in values.get("by_load_case", []) if row["id"] == case), {})
+    return values
 
 
 def _actual_metric_value(metric: Any, computed_values: dict[str, Any]) -> float | None:
@@ -2219,13 +2246,16 @@ def _build_design_target_comparisons(
         if not isinstance(raw, dict):
             continue
         normalized = _normalize_design_target(raw)
-        item = _evaluate_design_target(normalized, computed_values or {}, artifact_presence)
+        item = _evaluate_design_target(normalized, _target_values(raw, computed_values or {}), artifact_presence)
         if computed_values is None and normalized["target_type"] in _DESIGN_TARGET_QUANTITATIVE_TYPES:
             item["notes"] = _STALE_NOTICE
         if raw.get("_unverified_case"):
             item.pop("source_artifacts", None)
             item.update(status="unknown", actual={"value": None}, reason_code="load_case_evidence_required",
                         notes=raw["_unverified_case"])
+        elif raw.get("_folded_peak"):
+            item.update(status="unknown", actual={"value": None}, reason_code="stress_peak_near_folded_element",
+                        notes=raw["_folded_peak"])
         items.append(item)
 
     summary_counts: dict[str, int] = {

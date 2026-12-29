@@ -1272,11 +1272,18 @@ def _read_result_evidence(
     comparison_items: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Read computed metrics and extract headline result scalars."""
+    from aieng.simulation.frd_result_extractor import folded_stress_peaks
+
     has_computed_metrics = False
+    holds = {}
     try:
         with zipfile.ZipFile(package_path, "r") as zf:
             has_computed_metrics = "results/computed_metrics.json" in zf.namelist()
-    except zipfile.BadZipFile:
+            if has_computed_metrics:
+                raw = json.loads(zf.read("results/computed_metrics.json"))
+                if isinstance(raw, dict):
+                    holds = folded_stress_peaks(zf, raw)
+    except (zipfile.BadZipFile, ValueError):
         pass
 
     cm = get_computed_metrics(settings, project_id, core_items=comparison_items)
@@ -1292,6 +1299,8 @@ def _read_result_evidence(
     }
     if isinstance(document, dict):
         key_results["max_von_mises_stress"] = _first_scalar(document, ["max_von_mises_stress", "von_mises_stress"])
+        if (key_results["max_von_mises_stress"] or {}).get("load_case_id") in holds:
+            key_results["max_von_mises_stress"] = None
         key_results["max_displacement"] = _first_scalar(document, ["max_displacement", "displacement"])
         key_results["safety_factor"] = _first_scalar(document, ["safety_factor", "min_safety_factor"])
 
@@ -1300,7 +1309,8 @@ def _read_result_evidence(
         "has_computed_metrics": has_computed_metrics,
         "computed_metrics": cm,
         "key_results": key_results,
-        "warnings": list(cm.get("warnings") or []),
+        "warnings": [*(cm.get("warnings") or []), *holds.values()],
+        **({"folded_stress_peaks": holds} if holds else {}),
     }
 
 

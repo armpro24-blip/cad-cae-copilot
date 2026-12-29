@@ -1349,6 +1349,104 @@ def _package_analysis_type(package_path: Path, run_id: str | None) -> tuple[str 
     return None, None
 
 
+def folded_stress_peaks(zf: zipfile.ZipFile, metrics: dict[str, Any]) -> dict[str, str]:
+    """Return case-specific holds for the saved extraction, including pre-warning packages."""
+    from .field_region_extractor import _compute_node_values, _parse_node_coords
+
+    source = metrics.get("metrics_source") or {}
+    if not isinstance(source, dict) or source.get("tool") != "frd_parser_v1":
+        return {}
+    run_id = source.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[\w.-]+", run_id) or run_id in (".", ".."):
+        return {}
+    prefix = f"simulation/runs/{run_id}/"
+    frd = prefix + "outputs/result.frd"
+    files = source.get("source_files") or []
+    if not isinstance(files, list) or any(
+        isinstance(path, str) and path.lower().endswith(".frd") and path != frd for path in files
+    ):
+        return {}
+
+    def document(path: str) -> dict:
+        try:
+            data = json.loads(zf.read(path))
+            return data if isinstance(data, dict) else {}
+        except (KeyError, ValueError):
+            return {}
+
+    mesh = document("simulation/mesh/mesh_metadata.json")
+    try:
+        folds = mesh["quality"]["jacobian"]["solver_points"]["folded_locations_mm"]
+        if not folds or not mesh.get("mesh_sha256"):
+            return {}
+        provenance = document(prefix + "deck_provenance.json")
+        if (provenance.get("run_id", run_id) != run_id
+                or provenance["geometry_link"]["mesh_sha256"] != mesh["mesh_sha256"]):
+            return {}
+        size = provenance["element_size_mm"]
+        if not isinstance(size, (int, float)) or not math.isfinite(size) or size <= 0:
+            return {}
+    except (KeyError, TypeError):
+        return {}
+    cases = metrics.get("load_cases")
+    if not isinstance(cases, list) or not all(isinstance(c, dict) and isinstance(c.get("metrics"), dict)
+                                              for c in cases):
+        return {}
+    holds = {}
+
+    def check(case: dict, peak: float, point: tuple) -> None:
+        case_id = case.get("id")
+        reading = case["metrics"].get("max_von_mises_stress")
+        if not (isinstance(case_id, str) and isinstance(reading, dict)
+                and reading.get("value") == round(peak, 4) and reading.get("unit") == "MPa"):
+            return
+        if any(isinstance(fold, list) and len(fold) == 3 and all(isinstance(n, (int, float)) for n in fold)
+               and math.dist(point, fold) <= size for fold in folds):
+            holds[case_id] = (
+                f"{run_id}, {case_id}: stress peak within one element size of a folded element. "
+                "Diagnostic only; refine the mesh and rerun before accepting or quoting the peak."
+            )
+
+    try:
+        if frd not in zf.namelist():
+            # Regions do not identify a step, so never attribute them across cases.
+            regions = document("results/field_regions.json")
+            if (len(cases) == 1 and regions.get("source_frd") == frd
+                    and str(regions.get("field")).upper() in ("S", "STRESS")
+                    and regions.get("metric") == "von_mises"):
+                for cluster in regions.get("clusters", []):
+                    loc = cluster["peak_location"]
+                    check(cases[0], cluster["magnitude"]["value"], (loc["x"], loc["y"], loc["z"]))
+            return holds
+        # Reconstruct the same steps as extract_computed_metrics. A cluster summary
+        # can be absent, from another run, or omit one of several tied maxima.
+        text = zf.read(frd).decode("utf-8", errors="replace")
+        analysis = str(document(prefix + "solver_run.json").get("analysis_type") or "")
+        groups = [g for g in _step_groups(_parse_frd_text(text)) if not _eigenmode_kind(g["step"], analysis)]
+        coords = parse_once(_parse_node_coords, text)
+        if len(cases) == 1 and metrics.get("thermal_cycle"):
+            # The single cycle reading is the maximum across all increments.
+            cases = cases * len(groups)
+        elif len(groups) > 1:
+            # The package writer numbers physical steps in FRD order. Match by ID
+            # even if the package's case array was later reordered.
+            by_id = {c.get("id"): c for c in cases}
+            ordered = [by_id.get(f"load_case_{i + 1:03d}") for i in range(len(groups))]
+            if all(ordered):
+                cases = ordered
+        for case, group in zip(cases, groups):
+            values, _ = _compute_node_values(group["fields"], "S", "von_mises", coords)
+            if values:
+                peak = max(values.values())
+                for node, value in values.items():
+                    if value == peak:
+                        check(case, peak, coords[node])
+    except (KeyError, TypeError, ValueError):
+        # An unreadable field or malformed locations cannot establish proximity.
+        return holds
+    return holds
+
+
 def write_computed_metrics_package(
     package_path: Path,
     frd_path: Path,
@@ -1405,9 +1503,9 @@ def write_computed_metrics_package(
             f"run {run_id} recorded no analysis_type; read as {analysis_type!r} from the "
             f"current {_SETTINGS_PATH}, which may have changed since that run"
         )
-    metrics_bytes = (json.dumps(metrics, indent=2, sort_keys=True) + "\n").encode()
-
     with zipfile.ZipFile(package_path, "r") as zf:
+        metrics["warnings"].extend(folded_stress_peaks(zf, metrics).values())
+        metrics_bytes = (json.dumps(metrics, indent=2, sort_keys=True) + "\n").encode()
         existing = set(zf.namelist())
         if not overwrite and METRICS_PATH in existing:
             raise FileExistsError(

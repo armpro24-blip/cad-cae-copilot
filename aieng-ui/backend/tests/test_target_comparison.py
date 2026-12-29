@@ -68,14 +68,8 @@ def _client_project(
     return client, project_id, pkg_path
 
 
-@pytest.mark.parametrize("variant", [
-    "at_limit", "over", "stale", "tampered", "other_case", "force", "support", "material", "ambiguous",
-])
-def test_archived_nodal_context(tmp_path, variant, monkeypatch):
-    from unittest.mock import Mock
-    from aieng.simulation import deck_generator as dg, load_envelope
-    from app.agent_context import build_agent_context
-    from app.cae_load_cases import acceptance_to_design_targets
+def _balanced_post():
+    from aieng.simulation import deck_generator as dg
 
     # Give the small published post deck/FRD pair synthetic current-format provenance.
     source = _WORKSPACE_ROOT / "scripts/bench/agent_ab/step_handover/package_audit/post.aieng"
@@ -113,6 +107,74 @@ def test_archived_nodal_context(tmp_path, variant, monkeypatch):
     update(prefix + "solver_run.json", artifact_sha256={
         path: digest(prefix + path) for path in ("solver_input.inp", "outputs/result.frd", "outputs/result.dat")})
     update("results/computed_metrics.json", force_balance={"status": "balanced"})
+    return files, update, frd
+
+
+@pytest.mark.parametrize("distance,matched,held", [
+    (3, True, True), (3.001, True, False), (1, False, False), (None, True, False),
+])
+def test_stress_target_near_fold(tmp_path, distance, matched, held):
+    from app.engineering_report import generate_engineering_report
+    from app.target_comparison import acceptance_verdict
+    from aieng.cae_result_summary import generate_cae_result_summary
+
+    files, update, _ = _balanced_post()
+    # Actual run_002 maximum: node 848 (-4.00363, -6, 2.13735), element size 3 mm.
+    if distance is not None:
+        update("simulation/mesh/mesh_metadata.json", quality=dict(verdict="warning", jacobian=dict(
+            inverted_element_count=1, min_scaled_jacobian=-0.01,
+            solver_points=dict(nonpositive_element_count=0, min_det_ratio=0.4,
+                               folded_locations_mm=[[-4.00363, -6 + distance, 2.13735]]))))
+    if not matched:
+        update("simulation/runs/run_002/deck_provenance.json", geometry_link={"mesh_sha256": "other"})
+    targets = [dict(target_id="stress", metric="max_von_mises_stress", operator="<=", value=20, unit="MPa"),
+               dict(target_id="disp", metric="max_displacement", operator="<=", value=1, unit="mm")]
+    files["task/design_targets.yaml"] = json.dumps(dict(schema_version="0.1", targets=targets))
+    client, pid, package = _client_project(tmp_path)
+    with zipfile.ZipFile(package, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+    settings = client.app.state.settings
+    # Previously saved extraction: no new qualification, no re-extraction by the user.
+    comparison = client.get(f"/api/projects/{pid}/target-comparison").json()
+    stress, disp = comparison["items"]
+    assert disp["status"] == "pass"
+    assert stress["status"] == ("unknown" if held else "pass")
+    assert stress["actual"]["value"] == (None if held else 13.0561)
+    compact = acceptance_verdict(settings, pid, package)
+    assert compact["summary"]["pass"] == (1 if held else 2)
+    if held:
+        assert compact["not_passed"][0]["reason_code"] == "stress_peak_near_folded_element"
+        assert "folded element" in stress["notes"]
+        report = generate_engineering_report(settings, pid)
+        assert "HOLD" in report["html"] and "folded element" in report["html"]
+        assert report["analysis"]["margin"] is None
+        assert report["credibility"]["result_evidence"]["key_results"]["max_von_mises_stress"] is None
+    if not matched:
+        return
+    response = client.post("/api/runtime/runs", json={
+        "message": "extract solver results", "project_id": pid,
+        "tool_input": {"project_id": pid, "run_id": "run_002"},
+    })
+    result = response.json()["tool_results"][0]["output"]
+    assert result["metrics"]["force_balance"]["status"] == "balanced"
+    assert result["metrics"]["load_cases"][0]["metrics"]["max_von_mises_stress"]["value"] == 13.0561
+    assert any("folded element" in w for w in result["metrics"]["warnings"]) == held
+    assert result["acceptance_verdict"] == compact
+    summary = generate_cae_result_summary(package)
+    assert summary["targets"]["items"][0]["met"] == ("unknown" if held else True)
+
+
+@pytest.mark.parametrize("variant", [
+    "at_limit", "over", "stale", "tampered", "other_case", "force", "support", "material", "ambiguous",
+])
+def test_archived_nodal_context(tmp_path, variant, monkeypatch):
+    from unittest.mock import Mock
+    from aieng.simulation import deck_generator as dg, load_envelope
+    from app.agent_context import build_agent_context
+    from app.cae_load_cases import acceptance_to_design_targets
+
+    files, update, frd = _balanced_post()
     # LOAD_001 nodes 183 and 186 tie for the largest absolute D2 in the DISP block.
     limit = 0.025 if variant == "over" else 0.0253804
     case = dict(name="load_case_001", analysis_type="static", material="Al6061-T6", fix="-Z",

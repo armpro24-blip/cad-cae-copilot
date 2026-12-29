@@ -396,6 +396,34 @@ class TestExtractComputedMetrics:
             3.0, abs=1e-4
         )
 
+    def test_fold_hold_is_scoped_to_governing_step(self, tmp_path: Path) -> None:
+        from aieng.cae_result_summary import compare_design_targets_for_package
+
+        # Node 2 is beside the fold. It ties for the first maximum only.
+        mesh = "\n".join(["    2C", _node_line(1, [10, 0, 0]), _node_line(2, [0, 0, 0]), "    -3", ""])
+        text = mesh + _make_multistep_frd([
+            {"stress": {1: [30, 0, 0, 0, 0, 0], 2: [30, 0, 0, 0, 0, 0]}},
+            {"stress": {1: [10, 0, 0, 0, 0, 0], 2: [5, 0, 0, 0, 0, 0]}},
+        ])
+        member = "simulation/runs/r/outputs/result.frd"
+        metrics = extract_computed_metrics(_write_frd(tmp_path, text), run_id="r", source_files=[member])
+        metrics["force_balance"] = {"status": "balanced"}
+        metrics["load_cases"].reverse()
+        targets = [dict(target_id=c, load_case_id=c, metric="max_von_mises_stress",
+                        operator="<=", value=20, unit="MPa") for c in ("load_case_001", "load_case_002")]
+        package = tmp_path / "cases.aieng"
+        with zipfile.ZipFile(package, "w") as zf:
+            zf.writestr(member, text)
+            zf.writestr("simulation/runs/r/deck_provenance.json", json.dumps(dict(
+                element_size_mm=2, geometry_link=dict(mesh_sha256="mesh"))))
+            zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps(dict(
+                mesh_sha256="mesh", quality=dict(jacobian=dict(solver_points=dict(folded_locations_mm=[[0, 1, 0]]))))))
+            zf.writestr("results/computed_metrics.json", json.dumps(metrics))
+            zf.writestr("task/design_targets.yaml", json.dumps(dict(targets=targets)))
+        first, second = compare_design_targets_for_package(package)["items"]
+        assert first["status"] == "unknown" and first["reason_code"] == "stress_peak_near_folded_element"
+        assert second["status"] == "pass" and second["actual"]["value"] == 10
+
     def test_explicit_load_case_ids_multi_step(self, tmp_path: Path) -> None:
         frd = _write_frd(
             tmp_path,
