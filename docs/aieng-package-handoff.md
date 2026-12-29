@@ -1,5 +1,11 @@
 # Hand off an .aieng project
 
+**Might your colleague need to undo the last edit?** Keep a copy of the
+`.aieng` file before editing and send both versions, clearly labeled.
+Undo, redo and snapshots stay in the local workbench project. Open the
+earlier copy in a separate project to recover that version. The original
+STEP inside the package may predate several edits.
+
 **Starting from two STEP files?** Try the [window plate review](../scripts/bench/agent_ab/step_handover/window_plate/README.md). Compare geometry and preview the proposed loads in separate projects before authorizing a solve.
 
 **Need to inspect a previous solve?** Send a project that contains the runs and

@@ -13,6 +13,17 @@ from app.project_io import compute_topology_hash, get_project, require_project_p
 from test_snapshots import _imported_snapshot, _make_project, _make_settings, _topology_bbox_x, recovery_project
 
 
+@pytest.mark.parametrize("redo", [False, True])
+def test_package_without_local_undo_record(recovery_project, redo):
+    settings, pid, package = recovery_project
+    before = package.read_bytes()
+    reply = snapshots.undo(settings, pid, {"expected_revision_id": "0", "redo": redo})
+    assert reply["code"] == "restore_failed"
+    assert "previous .aieng" in reply["message"]
+    assert "undo.json" not in reply["message"]
+    assert package.read_bytes() == before
+
+
 def test_parameter_roundtrip(tmp_path):
     pytest.importorskip("build123d")
     from app import agent_activity
