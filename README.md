@@ -31,7 +31,19 @@ It installs the server and the CalculiX solver, connects them to your agent, and
 
 The command above tracks `main`. For a fixed version with the browser workbench, use the [alpha.7 install instructions](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7).
 
-**2. Restart the agent and ask for something.**
+**2. Restart your agent and try a STEP edit.** Open [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step), choose **Download raw file** and put it in an empty folder. Start your agent there and paste:
+
+```text
+Import slide.step into a new project. Preview extending both slots 14 mm
+toward +X. Keep the left ends, widths, rounded ends and mounting holes
+unchanged. How much material remains at the narrowest point between a
+slot and a mounting hole, including its counterbore? Don't save the edit.
+```
+
+The minimum thickness drops from **6.97 mm** at the left ends to **4.76 mm** between the upper slot and the upper-right counterbore. [Try the same plate with manufacturing tolerances](scripts/bench/agent_ab/everyday_commands/slots/README.md).
+
+<details>
+<summary>Prefer a simulation? Try a beam under two loads</summary>
 
 ```text
 Model a solid 6061-T6 aluminium beam, 200 mm long, 20 mm wide and 10 mm tall.
@@ -41,8 +53,7 @@ Ignore gravity. Solve and report the vertical deflection at the free end.
 
 Review the modeling plan and solver permissions. Expect about **2.3 mm downward** at the free end. If you get about 0.58 mm, check whether the 20 mm side is vertical.
 
-<details>
-<summary>Try a follow-up: does the beam pass at 80 N?</summary>
+Then ask:
 
 ```text
 Change only the total load to 80 N. Compare both runs against a 2.0 mm deflection limit and tell me which passes. Keep both results for review.
