@@ -1930,6 +1930,47 @@ def test_execute_build123d_code_execution_error(tmp_path: Path) -> None:
     assert "ShapeList" not in result["message"]
 
 
+@pytest.mark.parametrize(("write_files", "diagnostic", "expect_hint"), [
+    (False, "build123d execution timed out after 37s", True),
+    (True, "build123d execution timed out after 37s", False),
+    (False, "RuntimeError: build123d execution timed out after 37s", False),
+])
+def test_execute_build123d_preview_timeout_guidance(
+    tmp_path: Path, write_files: bool, diagnostic: str, expect_hint: bool,
+) -> None:
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid = _make_project(settings, "Imported")
+    pkg = _attach_package(settings, pid, {"geometry/source.step": _FAKE_STEP})
+    before = {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
+    with (
+        patch("app.cad_generation.Build123dBackend.can_generate", return_value=True),
+        patch("app.cad_generation._execute_build123d_code_streaming",
+              return_value=[{"kind": "error", "error": diagnostic}]) as run,
+        patch("app.cad_generation.validate_subpart") as validate,
+    ):
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            "project_id": pid, "mode": "append", "code": "result = previous_result - Cylinder(1, 6)",
+            "timeout": 37, "write_files": write_files,
+        })
+
+    run.assert_called_once()
+    assert run.call_args.kwargs["timeout"] == 37
+    validate.assert_not_called()
+    assert out["status"] == "error" and out["code"] == "execution_failed"
+    assert out["receipt"]["mutated"] is False
+    assert before == {p: p.read_bytes() for p in pkg.parent.rglob("*") if p.is_file()}
+    if expect_hint:
+        assert out["message"].startswith(diagnostic)
+        for phrase in ("cad.validate_subpart", "print", "previous_result", "saved edits",
+                       "project_id", "imported_step", "original STEP"):
+            assert phrase in out["message"]
+    else:
+        assert out["message"] == diagnostic
+
+
 def test_execute_build123d_code_build123d_unavailable(tmp_path: Path) -> None:
     from app import cad_generation
 
