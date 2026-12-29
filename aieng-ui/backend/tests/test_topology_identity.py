@@ -254,3 +254,36 @@ def test_reversed_cone_is_not_the_same_face() -> None:
     report = stabilize_topology_face_ids(_topo(*_BEAM, cone("face_007", 1)),
                                          _topo(*map(dict, _BEAM), cone("face_007", -1)))
     assert report["retired_ids"] == ["face_007"]
+
+
+def _solids(*owned: tuple[str, list[int]]) -> dict:
+    """One solid per (id, heights): each height is one upward face of its own area."""
+    entities = []
+    for body, heights in owned:
+        entities.append({"id": body, "type": "solid"})
+        entities += [{**_plane(f"face_{z:03d}", (0, 0, 1), (0, 0, z, 9, 9, z), 10.0 * z), "body_id": body}
+                     for z in heights]
+    return {"entities": entities}
+
+
+@pytest.mark.parametrize("after,expected", [
+    pytest.param([("body_001", []), ("body_002", [1, 2]), ("body_003", [3])],
+                 {"body_004": [], "body_001": [1, 2], "body_002": [3]}, id="assembly listed first"),
+    pytest.param([("body_001", [3]), ("body_002", [1, 2])],
+                 {"body_002": [3], "body_001": [1, 2]}, id="reordered"),
+    pytest.param([("body_001", [1, 2, 3])], {"body_003": [1, 2, 3]}, id="merged"),
+    pytest.param([("body_001", [1]), ("body_002", [2]), ("body_003", [3])],
+                 {"body_004": [1], "body_005": [2], "body_002": [3]}, id="split"),
+])
+def test_a_solid_keeps_its_id_only_while_its_faces_prove_it_is_the_same(after, expected) -> None:
+    old, new = _solids(("body_001", [1, 2]), ("body_002", [3])), _solids(*after)
+    graph = {"features": [{"id": f"feat_{body}", "geometry_refs": {"body": body}} for body, _ in after]}
+    stabilize_topology_face_ids(old, new, graph)
+
+    owned = {e["id"]: [] for e in new["entities"] if e["type"] == "solid"}
+    for face in new["entities"]:
+        if face["type"] == "face":
+            owned[face["body_id"]].append(int(face["id"][5:]))
+    assert owned == expected
+    assert [f["geometry_refs"]["body"] for f in graph["features"]] == list(expected)
+    assert [f["id"] for f in graph["features"]] == [f"feat_{body}" for body in expected]

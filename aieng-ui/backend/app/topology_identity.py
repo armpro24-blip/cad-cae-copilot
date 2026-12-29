@@ -32,19 +32,27 @@ reused** while the previous topology or a stored analysis setup still names them
 new face inherited the number. The previous topology alone does not suffice: undo
 restores older geometry but keeps the setup, which can name faces of the undone edit.
 
-Edges are NOT stabilized (nothing binds to edges today); their adjacency lists
-are remapped so they keep pointing at the right faces.
+Solids are numbered by enumeration too: the first edit of an imported three-part
+assembly listed the assembly as ``body_001`` and moved every part up by one, and
+loads bound to a part were refused. A solid keeps its id when it and one earlier
+solid share re-identified faces only with each other. Merged and split solids get
+fresh ids.
+
+Edges are NOT stabilized (nothing binds to edges today); their references are
+remapped so they keep pointing at the right faces and solids.
 """
 from __future__ import annotations
 
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Collection
 from typing import Any
 
 __all__ = ["referenced_face_ids", "stabilize_topology_face_ids"]
 
 _FACE_ID_RE = re.compile(r"^face_(\d+)$")
+_BODY_ID_RE = re.compile(r"^body_(\d+)$")
 
 
 def _faces(topology: dict[str, Any]) -> list[dict[str, Any]]:
@@ -122,8 +130,56 @@ def _unique_matches(
     return out
 
 
-def _max_face_index(face_ids: Collection[str]) -> int:
-    return max((int(m.group(1)) for fid in face_ids if (m := _FACE_ID_RE.match(fid))), default=0)
+def _max_index(ids: Collection[str], pattern: re.Pattern[str] = _FACE_ID_RE) -> int:
+    return max((int(m.group(1)) for one in ids if (m := pattern.match(one))), default=0)
+
+
+def _replace_ids(value: Any, remap: dict[str, str]) -> Any:
+    """``value`` with every string that is one of the ids replaced."""
+    if isinstance(value, dict):
+        return {key: _replace_ids(item, remap) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replace_ids(item, remap) for item in value]
+    return remap.get(value, value) if isinstance(value, str) else value
+
+
+def _stabilize_solid_ids(
+    previous: dict[str, Any], new: dict[str, Any], feature_graph: dict[str, Any] | None,
+    match: dict[str, str],
+) -> dict[str, str]:
+    """Give each solid of ``new`` its earlier id where the matched faces prove it is the same one.
+
+    ``match`` maps the ids that faces had in ``new`` before this write to their earlier ids.
+    """
+    def solids(topology: dict[str, Any]) -> list[str]:
+        return [str(e["id"]) for e in topology.get("entities") or []
+                if isinstance(e, dict) and e.get("type") == "solid" and e.get("id")]
+
+    owner = {str(f["id"]): str(f.get("body_id")) for f in _faces(previous)}
+    pairs = {(str(f.get("body_id")), owner[match[str(f["id"])]]) for f in _faces(new) if str(f["id"]) in match}
+    now, before = Counter(a for a, _ in pairs), Counter(b for _, b in pairs)
+    same = {a: b for a, b in pairs if now[a] == before[b] == 1}
+    known = set(solids(previous))
+    next_index = _max_index(known.union(solids(new)), _BODY_ID_RE) + 1
+    remap: dict[str, str] = {}
+    for solid in solids(new):
+        if solid in same:
+            remap[solid] = same[solid]
+        elif solid in known:
+            remap[solid] = f"body_{next_index:03d}"
+            next_index += 1
+    remap = {a: b for a, b in remap.items() if a != b}
+    if remap:
+        for entity in new["entities"]:
+            if isinstance(entity, dict):
+                key = "id" if entity.get("type") == "solid" else "body_id"
+                if entity.get(key) in remap:
+                    entity[key] = remap[entity[key]]
+        if isinstance(feature_graph, dict):
+            # A named part's feature id carries its solid's id.
+            feature_graph.update(_replace_ids(
+                feature_graph, {**remap, **{f"feat_{a}": f"feat_{b}" for a, b in remap.items()}}))
+    return remap
 
 
 def referenced_face_ids(package: zipfile.ZipFile) -> set[str]:
@@ -151,7 +207,7 @@ def stabilize_topology_face_ids(
 
     Returns a report::
 
-        {applied, preserved, renamed: {before: after}, fresh_ids, retired_ids,
+        {applied, preserved, renamed: {before: after}, renamed_solids, fresh_ids, retired_ids,
          ambiguous_unmatched_new}
     """
     report: dict[str, Any] = {
@@ -180,7 +236,7 @@ def stabilize_topology_face_ids(
     # Assign fresh ids to unmatched new faces — beyond every id still named, so a
     # retired id can never be silently inherited by a different face.
     known_ids = {str(o["id"]) for o in old_faces}.union(referenced_ids)
-    next_index = _max_face_index(known_ids.union(str(f["id"]) for f in new_faces)) + 1
+    next_index = _max_index(known_ids.union(str(f["id"]) for f in new_faces)) + 1
     remap: dict[str, str] = {}
     for f in new_faces:
         nid = str(f["id"])
@@ -194,6 +250,9 @@ def stabilize_topology_face_ids(
                 next_index += 1
             else:
                 remap[nid] = nid  # brand-new number, no history to collide with
+
+    if renamed_solids := _stabilize_solid_ids(previous_topology, new_topology, feature_graph, match):
+        report["renamed_solids"] = renamed_solids
 
     if all(k == v for k, v in remap.items()):
         # Enumeration already agrees with history (identical rebuild, pure
