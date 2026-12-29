@@ -7,9 +7,9 @@ A first-time user juggling agent + MCP + conda + backend needs a single
 1. **MCP config** — does a known client config reference the ``aieng-workbench`` server?
 2. **Backend** — if a backend URL is configured, is ``/api/health`` reachable and ok?
 3. **Tools** — does the MCP server expose a non-empty tool set?
-4. **Analysis stack** — can this Python import the mesher (gmsh) and the
+4. **Analysis stack** — can this Python import gmsh (build123d for CAD-only) and the
    thumbnail renderer (matplotlib, Pillow)?
-5. **Solver** — does the CalculiX command resolve?
+5. **Solver** — does the CalculiX command resolve (unless CAD-only)?
 6. **Workbench** — is the built browser interface in this install?
 
 Each check carries a status (``ok`` / ``warn`` / ``fail`` / ``skipped``) and an
@@ -129,11 +129,12 @@ def _check_tools(tool_count: int | None) -> dict[str, Any]:
 
 
 #: Modules an install needs beyond its declared core, and what is lost without each.
-ANALYSIS_MODULES: dict[str, str] = {
-    "gmsh": "meshing, so no CAE analysis can run",
+_THUMBNAIL_MODULES = {
     "matplotlib": "the four-view thumbnail returned with each build",
     "PIL": "the four-view thumbnail and reference images",
 }
+ANALYSIS_MODULES = {"gmsh": "meshing, so no CAE analysis can run", **_THUMBNAIL_MODULES}
+CAD_MODULES = {"build123d": "CAD model generation", **_THUMBNAIL_MODULES}
 
 _INSTALL_HINT = (
     "Install the server with the [cad] or [full] extra (see INSTALL.md); "
@@ -141,16 +142,21 @@ _INSTALL_HINT = (
 )
 
 
-def _check_analysis_stack(missing_modules: dict[str, str] | list[str] | None) -> dict[str, Any]:
+def _check_analysis_stack(
+    missing_modules: dict[str, str] | list[str] | None, *, cad_surface: bool
+) -> dict[str, Any]:
     if missing_modules is None:
         return {"name": "analysis_stack", "status": "skipped", "detail": "not checked", "fix": None}
     if not missing_modules:
+        engine = "build123d" if cad_surface else "mesher"
         return {"name": "analysis_stack", "status": "ok",
-                "detail": "mesher and thumbnail renderer import", "fix": None}
+                "detail": f"{engine} and thumbnail renderer import", "fix": None}
+    modules = CAD_MODULES if cad_surface else ANALYSIS_MODULES
+    required = "build123d" if cad_surface else "gmsh"
     if not isinstance(missing_modules, dict):
         missing_modules = {m: "not installed" for m in missing_modules}
     lost = "; ".join(
-        f"{m} ({why}): {ANALYSIS_MODULES.get(m, 'unknown')}" for m, why in missing_modules.items()
+        f"{m} ({why}): {modules.get(m, 'unknown')}" for m, why in missing_modules.items()
     )
     fix = _INSTALL_HINT
     if "libGLU.so.1: cannot open shared object file" in missing_modules.get("gmsh", ""):
@@ -160,14 +166,16 @@ def _check_analysis_stack(missing_modules: dict[str, str] | list[str] | None) ->
         )
     return {
         "name": "analysis_stack",
-        # No mesher means no analysis at all; a missing thumbnail only degrades CAD.
-        "status": "fail" if "gmsh" in missing_modules else "warn",
+        "status": "fail" if required in missing_modules else "warn",
         "detail": f"cannot import {', '.join(missing_modules)} ({lost})",
         "fix": fix,
     }
 
 
-def _check_solver(ccx: tuple[list[str] | None, str] | None) -> dict[str, Any]:
+def _check_solver(ccx: tuple[list[str] | None, str] | None, *, cad_surface: bool) -> dict[str, Any]:
+    if cad_surface:
+        return {"name": "solver", "status": "skipped",
+                "detail": "simulation unavailable in CAD-only mode", "fix": None}
     if ccx is None:
         return {"name": "solver", "status": "skipped", "detail": "not checked", "fix": None}
     command, reason = ccx
@@ -211,6 +219,7 @@ def run_doctor(
     missing_modules: dict[str, str] | list[str] | None = None,
     ccx: tuple[list[str] | None, str] | None = None,
     workbench: bool | None = None,
+    cad_surface: bool = False,
 ) -> dict[str, Any]:
     """Run all wiring checks and return a structured report. Pure.
 
@@ -221,8 +230,8 @@ def run_doctor(
         _check_mcp_config(Path(root)),
         _check_backend(backend_url, http_get),
         _check_tools(tool_count),
-        _check_analysis_stack(missing_modules),
-        _check_solver(ccx),
+        _check_analysis_stack(missing_modules, cad_surface=cad_surface),
+        _check_solver(ccx, cad_surface=cad_surface),
         _check_workbench(workbench),
     ]
     statuses = {c["status"] for c in checks}

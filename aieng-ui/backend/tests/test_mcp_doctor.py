@@ -102,6 +102,14 @@ def test_a_missing_mesher_fails_and_a_missing_renderer_only_warns(tmp_path) -> N
     assert next(c for c in complete["checks"] if c["name"] == "analysis_stack")["status"] == "ok"
 
 
+def test_cad_only_thumbnail_failure_warns(tmp_path) -> None:
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=28, http_get=_ok_health,
+                        cad_surface=True, missing_modules=["matplotlib", "PIL"])
+    stack = next(c for c in report["checks"] if c["name"] == "analysis_stack")
+    assert stack["status"] == report["overall"] == "warn"
+    assert "thumbnail" in stack["detail"] and "PIL" in stack["detail"]
+
+
 def test_an_unresolved_solver_fails_with_the_reason(tmp_path) -> None:
     missing = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health,
                          ccx=(None, "AIENG_CCX_CMD launcher 'conda' is not resolvable"))
