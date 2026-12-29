@@ -109,8 +109,35 @@ def _reaction(deck: str, support: str, data: bytes) -> list[float]:
     return list(map(float, values))
 
 
+def _load_response(name: str, loads: dict, fixed: set[int], values: dict) -> dict:
+    if any(any(values[n][:3]) for n in fixed):
+        return {}
+    axes = {axis for _, axis in loads}
+    if len(axes) != 1:
+        return {}
+    component = int(axes.pop()) - 1
+    # Quadratic face corner weights may oppose the resultant. Keep their sign.
+    force = math.fsum(loads.values())
+    work = math.fsum(f * values[n][component] for (n, _), f in loads.items())
+    if not force or not 0 < work < math.inf:
+        return {}
+    displacement = work / abs(force)
+    if not 0 < displacement < math.inf:
+        return {}
+    stiffness = abs(force) / displacement
+    if not 0 < stiffness < math.inf:
+        return {}
+    return {
+        "nset": name, "global_axis": "XYZ"[component], "signed_force_n": force,
+        "nodal_work_n_mm": work, "force_weighted_displacement_mm": displacement,
+        "effective_stiffness_n_per_mm": stiffness,
+        "scope": "Archived CLOAD·DISP / |resultant| along pull; mesh only, not convergence or acceptance.",
+    }
+
+
 def static_forces(deck: str, units: dict, coords: dict, lines: list[str],
-                  dat: str, read_dat: Callable[[], bytes]) -> dict:
+                  dat: str, read_dat: Callable[[], bytes], *,
+                  response_set: str | None = None, displacements: dict | None = None) -> dict:
     """Summarize explicit CLOAD and, independently, the requested fixed-set RF total."""
     deck = deck.upper()
     if units.get("force") != "N" or units["length"] != "mm" or not _simple_cards(deck):
@@ -164,4 +191,11 @@ def static_forces(deck: str, units: dict, coords: dict, lines: list[str],
     else:
         result.update(reaction_status="available", dat_member=dat, reaction_n=reaction,
                       residual_xyz_n=residual, residual_n=math.hypot(*residual))
+    if response_set and displacements is not None and len(groups) == 1:
+        try:
+            response = _load_response(response_set, loads, fixed, displacements)
+        except ArithmeticError:
+            response = {}
+        if response:
+            result["load_response"] = response
     return result
