@@ -20,7 +20,9 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 **Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Next, try changing one hole on the sample plate or your own STEP.
 
-**1. Let your agent install it.** Paste this into the agent:
+**1. Install with your agent.** For the **Unsaved proposal** preview in step 3, use `main`. The [fixed alpha.7 release](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) can open and measure STEP files but does not show that preview in the workbench.
+
+Paste this into your agent to install from `main`:
 
 ```text
 Install the CAD/CAE Copilot MCP server by following
@@ -28,8 +30,6 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 It installs the server and the CalculiX solver, connects them to your agent, and asks before anything that needs administrator rights. You can also follow [INSTALL.md](INSTALL.md) by hand.
-
-The command above tracks `main`. For a fixed version with the browser workbench, use the [alpha.7 install instructions](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7).
 
 **2. Open one part.** Choose **Download raw file** on the [sample plate](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) page or use a STEP copy you can share with your agent. Put the file in an empty folder, restart your agent there and paste:
 
