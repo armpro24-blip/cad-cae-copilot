@@ -617,3 +617,38 @@ result = Compound(children=parts)
     warnings = warnings_for("result = previous_result + boss\n")
     assert "merged 3 separate parts into one" in warnings
     assert "sleeve_left, sleeve_right" in warnings
+
+
+def test_parts_keep_their_names_and_ids_through_several_steps(runtime, tmp_path: Path) -> None:
+    """Names were recovered for one step only: the second one listed the whole assembly as one part."""
+    pytest.importorskip("build123d")
+    step = _WORKSPACE_ROOT / "scripts/bench/agent_ab/everyday_commands/bushes/A.step"
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "bushes"})["id"]}
+    runtime.invoke_tool("aieng.convert", {**project, "source_path": str(step)})
+    for side in ("max", "min"):
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            **project, "mode": "append", "thumbnail": False, "code": f"""from build123d import *
+parts = list(previous_result.solids())
+plate = max(range(3), key=lambda i: parts[i].volume)
+parts[plate] -= Pos(parts[plate].bounding_box().{side}.X, 0, 0) * Box(2, 400, 400)
+result = Compound(children=parts)
+"""})
+        assert out["status"] == "ok" and not out.get("warnings")
+        [package] = (tmp_path / "data").rglob("packages/*.aieng")
+        with zipfile.ZipFile(package) as archive:
+            topology = json.loads(archive.read("geometry/topology_map.json"))
+        assert {e["id"]: e.get("name") for e in topology["entities"] if e["type"] == "solid"} == {
+            "body_001": "base_plate", "body_002": "sleeve_left", "body_003": "sleeve_right"}
+
+
+def test_unnamed_parts_are_listed_one_by_one(runtime, tmp_path: Path) -> None:
+    pytest.importorskip("build123d")
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "plain"})["id"]}
+    out = runtime.invoke_tool("cad.execute_build123d", {
+        **project, "thumbnail": False,
+        "code": "from build123d import *\nresult = Compound(children=[Box(4, 4, 4), Pos(9, 0, 0) * Box(2, 2, 2)])"})
+    assert out["status"] == "ok"
+    [package] = (tmp_path / "data").rglob("packages/*.aieng")
+    with zipfile.ZipFile(package) as archive:
+        topology = json.loads(archive.read("geometry/topology_map.json"))
+    assert sorted(e["volume"] for e in topology["entities"] if e["type"] == "solid") == [8, 64]
