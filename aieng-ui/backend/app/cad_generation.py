@@ -7345,6 +7345,13 @@ def _write_cad_artifacts(
     # Any CAD write creates a new topology, so existing CAE face references are
     # no longer trustworthy until AI preprocessing refreshes them.
     _mark_cae_mapping_stale(pkg_path)
+    names = {e.get("id"): e.get("name") or e.get("id") for e in (previous_topology or {}).get("entities") or []}
+    for merged in (id_stability or {}).get("merged_solids", {}).values():
+        handoff_warnings.append(
+            f"This change merged {len(merged)} separate parts into one: {', '.join(names[m] for m in merged)}. "
+            "Adding a shape to the whole model fuses the parts it holds. If they should stay separate, undo it, "
+            "change only the part you mean, and set result = Compound(children=[...]) with every part."
+        )
     return (previous_topology, previous_revision), handoff_warnings
 
 

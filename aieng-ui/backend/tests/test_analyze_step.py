@@ -590,3 +590,30 @@ def test_rebuilding_an_imported_assembly_keeps_every_face_where_it_is(runtime, t
     assert rebuilt.keys() == imported.keys()
     for face, box in imported.items():
         assert rebuilt[face] == pytest.approx(box, abs=1e-3), face
+
+
+def test_an_edit_that_merges_separate_parts_says_so(runtime) -> None:
+    pytest.importorskip("build123d")
+    step = _WORKSPACE_ROOT / "scripts/bench/agent_ab/everyday_commands/bushes/A.step"
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "bushes"})["id"]}
+    runtime.invoke_tool("aieng.convert", {**project, "source_path": str(step)})
+    # A 2 mm boss on the free corner of the plate, whose top is at Z = 13.
+    code = """from build123d import *
+boss = Pos(42, 17, 13.9) * Cylinder(5, 2.2)
+"""
+    one_part = """parts = list(previous_result.solids())
+plate = max(range(3), key=lambda i: parts[i].volume)
+parts[plate] += boss
+result = Compound(children=parts)
+"""
+
+    def warnings_for(change: str) -> str:
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            **project, "mode": "append", "thumbnail": False, "code": code + change})
+        assert out["status"] == "ok"
+        return " ".join(out.get("warnings") or [])
+
+    assert "merged" not in warnings_for(one_part)
+    warnings = warnings_for("result = previous_result + boss\n")
+    assert "merged 3 separate parts into one" in warnings
+    assert "sleeve_left, sleeve_right" in warnings

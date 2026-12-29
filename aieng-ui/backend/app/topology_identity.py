@@ -153,23 +153,31 @@ def _replace_ids(value: Any, remap: dict[str, str]) -> Any:
 
 def _stabilize_solid_ids(
     previous: dict[str, Any], new: dict[str, Any], feature_graph: dict[str, Any] | None,
-    match: dict[str, str],
-) -> dict[str, str]:
+    match: dict[str, str], certain: Collection[str], report: dict[str, Any],
+) -> None:
     """Give each solid of ``new`` its earlier id where the matched faces prove it is the same one.
 
     ``match`` maps the ids that faces had in ``new`` before this write to their earlier ids.
+    Matches that are not ``certain`` (same direction, another place) count only for solids
+    without a certain one: a removed part's face can resemble a changed face of another part.
+    ``report`` gets ``renamed_solids`` and ``merged_solids`` ({id: earlier ids}).
     A part that was and still is one solid keeps its id. Topologies whose faces do not record
     their solid are left as they are.
     """
     if not all(f.get("body_id") for f in _faces(previous) + _faces(new)):
-        return {}
+        return
 
     def solids(topology: dict[str, Any]) -> list[str]:
         return [str(e["id"]) for e in topology.get("entities") or []
                 if isinstance(e, dict) and e.get("type") == "solid" and e.get("id")]
 
     owner = {str(f["id"]): str(f.get("body_id")) for f in _faces(previous)}
-    pairs = {(str(f.get("body_id")), owner[match[str(f["id"])]]) for f in _faces(new) if str(f["id"]) in match}
+    ties = [(str(f["id"]) in certain, str(f["body_id"]), owner[match[str(f["id"])]])
+            for f in _faces(new) if str(f["id"]) in match]
+    pairs = {(a, b) for sure, a, b in ties if sure}
+    settled = {a for a, _ in pairs}, {b for _, b in pairs}
+    merged = {a: sorted(b for x, b in pairs if x == a) for a in settled[0]}
+    pairs |= {(a, b) for _, a, b in ties if a not in settled[0] and b not in settled[1]}
     now, before = Counter(a for a, _ in pairs), Counter(b for _, b in pairs)
     same = {a: b for a, b in pairs if now[a] == before[b] == 1}
     old_solids, new_solids = solids(previous), solids(new)
@@ -195,7 +203,9 @@ def _stabilize_solid_ids(
             # A named part's feature id carries its solid's id.
             feature_graph.update(_replace_ids(
                 feature_graph, {**remap, **{f"feat_{a}": f"feat_{b}" for a, b in remap.items()}}))
-    return remap
+        report["renamed_solids"] = remap
+    if merged := {remap.get(a, a): earlier for a, earlier in merged.items() if len(earlier) > 1}:
+        report["merged_solids"] = merged
 
 
 def referenced_face_ids(package: zipfile.ZipFile) -> set[str]:
@@ -223,7 +233,7 @@ def stabilize_topology_face_ids(
 
     Returns a report::
 
-        {applied, preserved, renamed: {before: after}, renamed_solids, fresh_ids, retired_ids,
+        {applied, preserved, renamed: {before: after}, renamed_solids, merged_solids, fresh_ids, retired_ids,
          ambiguous_unmatched_new}
     """
     report: dict[str, Any] = {
@@ -254,6 +264,8 @@ def stabilize_topology_face_ids(
         if old not in directed
     })
 
+    certain = set(match)
+
     # Tier 2: unique character among what is still unmatched on BOTH sides.
     matched_old = set(match.values())
     rest_old = [f for f in old_faces if str(f["id"]) not in matched_old]
@@ -278,8 +290,7 @@ def stabilize_topology_face_ids(
             else:
                 remap[nid] = nid  # brand-new number, no history to collide with
 
-    if renamed_solids := _stabilize_solid_ids(previous_topology, new_topology, feature_graph, match):
-        report["renamed_solids"] = renamed_solids
+    _stabilize_solid_ids(previous_topology, new_topology, feature_graph, match, certain, report)
 
     if all(k == v for k, v in remap.items()):
         # Enumeration already agrees with history (identical rebuild, pure
