@@ -93,6 +93,10 @@ _SUPPORT_PROPERTIES = {
             "free to turn, held radially and axially."
         ),
     },
+    "temperature_c": {
+        "type": "number",
+        "description": "Instead of type: holds the face at this temperature (thermal or thermal_structural).",
+    },
 }
 #: One load; the keys used say which kind it is.
 _LOAD_PROPERTIES = {
@@ -2240,7 +2244,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "Library name (Al6061-T6) or "
                     "{name,youngs_modulus_pa,poisson_ratio,density_kg_m3,yield_strength_pa}. Also "
                     "accepts _mpa variants and elastic:{youngs_modulus (MPa),poisson_ratio}. Modulus "
-                    "required."
+                    "required. Thermal: {name:'Al6061-T6',thermal_conductivity_w_mk,thermal_expansion_per_k}."
                 ),
                 "type": ["string", "object"],
             },
@@ -2269,9 +2273,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
-                    "Static default. Modal/frequency needs density and fix without load. Thermal via "
-                    "cae.apply_setup_patch."
+                    "Static default. Modal/frequency needs density and fix without load. thermal: fix as "
+                    "{at,temperature_c} entries. thermal_structural: those plus a support."
                 ),
+            },
+            "reference_temperature_c": {
+                "type": "number",
+                "description": "Stress-free temperature, required for thermal_structural.",
             },
             "num_modes": {
                 "type": "integer", "minimum": 1, "maximum": 100,

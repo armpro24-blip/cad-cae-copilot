@@ -1,4 +1,4 @@
-"""Gravity, torque, remote force, bearing, sliding, symmetry and hinge vs theory.
+"""Gravity, torque, remote force, bearing, sliding, symmetry, hinge and temperatures vs theory.
 
 Every case is stated in words to `cae.setup_static` and solved with real
 CalculiX through the tools an agent calls. References are closed forms:
@@ -9,6 +9,8 @@ CalculiX through the tools an agent calls. References are closed forms:
 - pin in a hole: cosine pressure with peak 2F/(pi r t) on the pushed side
 - clamped-clamped beam under its own weight: w L^4/(384EI) + w L^2/(8kGA), half against full
 - slanted bar in tension on three sliding faces: F/A at every node, for any mesh
+- bar between two temperatures: linear along its length
+- heated bar held in length only: E alpha (T - T0) everywhere
 - beam on two pins: 5 w L^4/(384EI) + w L^2/(8kGA) - w a^2 L^2/(16EI), a = overhang
 
 I = second moment of area, k = 5/6, w = weight per length.
@@ -194,6 +196,39 @@ result = Compound(children=[bar])
     assert peak() == pytest.approx(_pinned_sag(240.0, 10.0, 10.0), rel=0.04)
 
 
+HEATED = {"name": "Al6061-T6", "thermal_conductivity_w_mk": 167, "thermal_expansion_per_k": 2.36e-5}
+
+
+def test_temperatures_in_words_give_the_field_and_the_stress(bench) -> None:
+    pid, pkg = _build(bench, _bar(100.0), "heated bar")
+    tool = bench["runtime"].invoke_tool
+
+    def solve() -> dict:
+        solved = tool("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 5.0})
+        assert solved["status"] in ("ok", "completed"), solved
+        return {name: metric["value"] for name, metric in solved["metrics"]["load_case_001"].items()}
+
+    result = _setup(bench, pid, material=HEATED, analysis_type="thermal",
+                    fix=[{"at": "left", "temperature_c": 100}, {"at": "right", "temperature_c": 20}])
+    assert result["status"] == "ok", result
+    assert any("temperature 100 °C" in line for line in result["summary"])
+    solve()
+    nodes, fields = _nodes(pkg), _frd(pkg)
+    assert len(fields["NDTEMP"]) > 100
+    for node, (temperature, *_rest) in fields["NDTEMP"].items():
+        assert temperature == pytest.approx(100 - 0.8 * nodes[node][0], abs=0.01)
+
+    edited = tool("cad.edit_parameter", {
+        "project_id": pid, "featureId": "bar", "parameterName": "LENGTH", "newValue": 140.0})
+    assert edited["status"] == "ok", edited
+    # More entries than the first setup, right after an edit: all of them are bound to the new faces.
+    result = _setup(bench, pid, material=HEATED, analysis_type="thermal_structural", reference_temperature_c=20, fix=[
+        *({"at": side, "type": "sliding"} for side in ("left", "right", "front", "bottom")),
+        {"at": "left", "temperature_c": 100}, {"at": "right", "temperature_c": 100}])
+    assert result["status"] == "ok" and result["warnings"] == [], result
+    assert solve()["max_von_mises_stress"] == pytest.approx(69000 * 2.36e-5 * 80, rel=1e-3)
+
+
 def test_a_part_that_can_still_move_is_refused_by_name(bench) -> None:
     pid, pkg = _build(bench, """from build123d import *
 shaft = Cylinder(10, 60)
@@ -208,6 +243,9 @@ result = Compound(children=[shaft])
     deck = tool("cae.generate_solver_input", {"project_id": pid, "run_id": "run_001"})
     assert deck["status"] != "completed"
     assert "turn about [0, 0, 1]" in json.dumps(deck), deck
+
+
+_HOT = {"at": "top", "temperature_c": 100}
 
 
 @pytest.fixture(scope="module")
@@ -233,6 +271,17 @@ result = Compound(children=[plate])
     ({"load": {"at": "top", "force_n": 5, "point_mm": [1, 2]}}, "bad_point"),
     ({"load": {"type": "gravity"}, "material": {"name": "x", "youngs_modulus_mpa": E, "poisson_ratio": NU}},
      "material_incomplete"),
+    ({"fix": ["bottom", _HOT]}, "temperature_not_used"),
+    ({"analysis_type": "thermal", "load": None}, "missing_temperature"),
+    ({"analysis_type": "thermal", "load": None, "fix": ["bottom", _HOT]}, "not_thermal"),
+    ({"analysis_type": "thermal", "fix": _HOT}, "not_thermal"),
+    ({"analysis_type": "thermal", "load": None, "fix": _HOT, "material": "Al6061-T6"}, "material_incomplete"),
+    ({"analysis_type": "thermal_structural", "fix": _HOT, "reference_temperature_c": 20}, "missing_support"),
+    ({"analysis_type": "thermal_structural", "fix": ["bottom", _HOT]}, "missing_reference_temperature"),
+    ({"analysis_type": "thermal", "load": None, "fix": {"at": "top", "temperature_c": "100"}}, "bad_temperature"),
+    ({"analysis_type": "thermal", "load": None, "fix": {**_HOT, "type": "sliding"}}, "bad_support"),
+    # A misread modulus must not be replaced by the library's.
+    ({"material": {"name": "Al6061-T6", "E_mpa": 200000}}, "material_incomplete"),
 ])
 def test_unclear_requests_are_refused_and_change_nothing(bench, plate, change, code) -> None:
     pid, pkg = plate

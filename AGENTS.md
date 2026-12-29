@@ -170,7 +170,7 @@ block gives the part's size in mm, its bodies and the length unit the file
 declared: check the size before trusting a number (an inch file read as mm is
 25.4x off). A refusal after
 the project exists (e.g. ambiguous words) comes back with the `project_id`;
-call it again with that `project_id`, or continue step by step from there. The
+call it again with that `project_id`. The
 same STEP's import is reused only while it is still the meshed geometry and has
 real OCC topology; otherwise the refusal says which
 (`project_has_other_geometry`, `no_real_topology`) — follow it, usually by
@@ -190,8 +190,8 @@ unreadable `step_path` is refused before any project is created.
    `{at, force_n, direction, point_mm}` (acts off the part),
    `{type: "bearing", at, force_n, direction}`, `{type: "gravity"}`
    (`acceleration_g`, `direction`). `fix` words are fully fixed; else
-   `{at, type}`: `sliding`, `symmetry`, `hinge`. Mixed materials:
-   `set_part_material` first. For thermal BCs or DOF ranges use
+   `{at, type}`: `sliding`, `symmetry`, `hinge`, or `{at, temperature_c}`
+   for thermal. Mixed materials: `set_part_material` first. For DOF ranges use
    `cae.apply_setup_patch`. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.
 2. `cae.run_simulation_pipeline {project_id, mesh_size_mm}` (approval) meshes
@@ -221,7 +221,7 @@ own result; `geometry_changed: false` means both runs solved the same geometry.
 Stresses are compared peak to peak: check `peak_location` from
 `cae.extract_field_regions` before saying a change happened "at" a place.
 
-**Analysis types** (`analysis_type` via `cae.apply_setup_patch`): `static`,
+**Analysis types** (`analysis_type` in `cae.setup_static`): `static`,
 `modal`, `buckling`, `thermal`, `thermal_structural` (optional `thermal_cycle`).
 No fatigue or durability, nonlinear contact, bolt preload, or loads
 and restraints on edges or points. Say so instead of substituting another
@@ -2224,7 +2224,7 @@ What makes it safe rather than merely convenient:
   zero stress as a result.
 
 Use `cae.apply_setup_patch` directly for what this does not cover — multiple
-load cases, thermal BCs, custom DOF ranges, or hand-tuned NSET mappings.
+load cases, a heat flux, `thermal_cycle`, custom DOF ranges, or hand-tuned NSET mappings.
 
 **The load case as a requirement (`cae.author_load_case` / `cae.apply_load_case`).**
 `cad.author_brief` records geometric intent before building; these record the

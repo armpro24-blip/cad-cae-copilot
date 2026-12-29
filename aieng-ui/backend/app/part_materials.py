@@ -65,6 +65,18 @@ def library_record(name: str) -> dict[str, Any] | None:
     return {k: v for k, v in record.items() if v is not None}
 
 
+#: Properties the library does not hold, which a caller may add to a library name.
+_THERMAL_KEYS = {"thermal_conductivity_w_mk", "thermal_expansion_per_k", "specific_heat_j_kg_k"}
+
+
+def with_library_values(material: dict[str, Any]) -> dict[str, Any]:
+    """A library name plus thermal properties, completed from the library; anything else unchanged."""
+    name = material.get("name")
+    if not isinstance(name, str) or material.keys() - _THERMAL_KEYS != {"name"}:
+        return dict(material)
+    return {**material, **(library_record(name.strip()) or {})}
+
+
 def _part_record(label: str, assignment: dict[str, Any]) -> dict[str, Any]:
     """The canonical (mm-N-MPa-tonne) material of one assigned part."""
     from .simulation_runner import _canonical_material, _sanitize_name
