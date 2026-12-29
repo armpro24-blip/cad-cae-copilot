@@ -8,6 +8,7 @@ more importantly, the refusals — a wrong face silently becomes a wrong answer.
 from __future__ import annotations
 
 import math
+import re
 
 import pytest
 
@@ -343,3 +344,37 @@ def test_group_never_falls_back_to_inclined_or_truncates_to_two():
     pads = {"entities": [_bbox_face(str(i), (0, 0, 1), i, 4) for i in (1, 2, 9)]}
     assert not resolve_face_intent(pads, "both topmost faces")["face_ids"]
     assert sorted(resolve_face_intent(pads, "all topmost faces")["face_ids"]) == ["1", "2", "9"]
+
+
+@pytest.mark.parametrize("phrase, floor_area", [
+    ("bottom", 50), ("outermost bottom", 50), ("bottom", 500), ("底面", 50), ("bracket bottom", 50),
+])
+def test_equal_feet_are_offered_together_in_words_that_work(phrase, floor_area):
+    topology = {"entities": [
+        {"id": "body_001", "type": "solid", "name": "bracket"},
+        {"id": "body_002", "type": "solid", "name": "lid"},
+        _bbox_face("foot_a", (0, 0, -1), 100, 0),
+        _bbox_face("foot_b", (0, 0, -1), 100, 0),
+        _bbox_face("floor", (0, 0, -1), floor_area, 20),
+    ]}
+    refusal = resolve_face_intent(topology, phrase)
+    assert refusal["status"] == "ambiguous" and "for all 2 together" in refusal["reason"]
+    offered, = [words for words in re.findall('"([^"]+)"', refusal["reason"]) if words.startswith("all ")]
+    assert resolve_face_intent(topology, offered)["face_ids"] == ["foot_a", "foot_b"]
+
+
+def test_equal_faces_at_different_heights_are_not_offered_together():
+    steps = {"entities": [_bbox_face("low", (0, 0, 1), 100, 5), _bbox_face("high", (0, 0, 1), 100, 9)]}
+    refusal = resolve_face_intent(steps, "top")
+    assert "together" not in refusal["reason"] and 'say "outermost top"' in refusal["reason"]
+
+
+def test_words_that_would_be_refused_again_are_not_offered():
+    """Two equal slopes are highest, so neither the outermost face nor the flat ones can be meant."""
+    slopes = {"entities": [
+        _bbox_face("slope_a", (0.14, 0, 0.99), 1, 36), _bbox_face("slope_b", (-0.14, 0, 0.99), 1, 36),
+        _bbox_face("floor_a", (0, 0, 1), 100, 5), _bbox_face("floor_b", (0, 0, 1), 50, 5),
+    ]}
+    reason = resolve_face_intent(slopes, "top")["reason"]
+    assert '"largest top"' in reason and '"outermost top"' not in reason and "all outermost" not in reason
+    assert resolve_face_intent(slopes, "largest top")["face_ids"] == ["floor_a"]
