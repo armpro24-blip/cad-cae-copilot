@@ -402,8 +402,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "safety_factor": {"type": "number", "description": "Divides stress_limit to set the allowable stress (default 1.0)."},
             "displacement_limit": {"type": "number", "description": "Optional max-displacement constraint (mm)."},
             "mesh_size_mm": {"type": "number", "description": "Gmsh target element size (mm); defaults to the CAE setup value, else a size scaled to the part (about 60,000 elements, never below 2.5 mm)."},
-            "density": {"type": "number", "description": "Density kg/m³ for mass kg, else rank by volume mm³ (same "
-                                                         "material)."},
+            "density": {"type": "number", "description": "Density kg/m³ for mass in kg; default from cae.setup_static "
+                                                         "(one material), else rank by volume mm³."},
             "timeout": {"type": "integer", "description": "Per-variant solver timeout in seconds (default 180)."},
             "apply_winner": {"type": "boolean", "default": False, "description": "Apply only safe_to_apply via audited cad.edit_parameter "
                                                                                  "under same approval. Default recommend only."},
@@ -471,7 +471,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "displacement_limit": {"type": "number"},
             "mesh_size_mm": {"type": "number"},
             "timeout": {"type": "integer", "default": 180},
-            "density": {"type": "number", "description": "Optional material density in kg/m^3 -> mass in kg; omitted -> mass ranks by solid volume in mm^3."},
+            "density": {"type": "number", "description": "Optional material density in kg/m^3 -> mass in kg; default from cae.setup_static with one material, else mass ranks by solid volume in mm^3."},
             "seed": {"type": "integer", "description": "Random seed for lhs. Omitted -> one is drawn and reported as `seed`, so every run is reproducible."},
         },
         "additionalProperties": False,
