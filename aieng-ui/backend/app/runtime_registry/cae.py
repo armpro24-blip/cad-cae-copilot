@@ -1869,10 +1869,6 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             materials, part_materials = _parts.compose_setup(material_record, feature_graph, topology)
         except _parts.PartMaterialError as exc:
             return {"status": "error", "code": "part_material_invalid", "message": str(exc)}
-        for mat in materials:
-            if problem := _parts.impossible_value(mat):
-                return {"status": "error", "code": "material_impossible",
-                        "message": f"Material {mat.get('name')}: {problem}. Check the units."}
         if modal:
             for mat in materials:
                 density = mat.get("density")
@@ -1885,6 +1881,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return {"status": "error", "code": "material_incomplete",
                         "message": "A gravity load needs density_kg_m3 for every material; missing for "
                                    f"{', '.join(no_density)}."}
+        for mat in materials:
+            if problem := _parts.impossible_value(mat):
+                return {"status": "error", "code": "material_impossible",
+                        "message": f"Material {mat.get('name')}: {problem}. Check the units."}
         materials_doc = authored_setup_document("materials", materials, authored_by="cae.setup_static")
         if part_materials:
             materials_doc["part_materials"] = part_materials
