@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import type { PickedFace } from "../appTypes";
@@ -22,7 +22,6 @@ type UseSharedSelectionArgs = {
  */
 export function useSharedSelection({ revision, selection, view, ready }: UseSharedSelectionArgs): boolean {
   const [stored, setStored] = useState<string | null>(null);
-  const attempted = useRef<string | null>(null);
   const projectId = revision?.projectId ?? null;
   const content = useMemo<Omit<SharedSelection, "selected_at"> | null>(() => revision && {
     geometry_id: revision.geometryId,
@@ -39,18 +38,19 @@ export function useSharedSelection({ revision, selection, view, ready }: UseShar
   const key = content && JSON.stringify([projectId, content]);
 
   useEffect(() => {
-    if (!ready || !projectId || !content || key === attempted.current) return;
+    setStored(null);
+    if (!ready || !projectId || !content) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      attempted.current = key;
       const put = (items: SharedSelection["items"]) =>
         api.putSelection(projectId, { ...content, items, selected_at: new Date().toISOString() }, controller.signal);
       put(content.items)
-        .then(() => setStored(key))
+        .then(() => {
+          if (!controller.signal.aborted) setStored(key);
+        })
         .catch(async () => {
           // The agent must not take "this" for an earlier selection. Without one it works from words alone.
           if (!controller.signal.aborted && content.items.length) await put([]).catch(() => undefined);
-          if (attempted.current === key) attempted.current = null;
         });
     }, SETTLE_MS);
     return () => {
@@ -59,5 +59,5 @@ export function useSharedSelection({ revision, selection, view, ready }: UseShar
     };
   }, [ready, projectId, key]);
 
-  return key !== null && stored === key;
+  return ready && key !== null && stored === key;
 }

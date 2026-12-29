@@ -122,7 +122,9 @@ export function useWorkbenchApp() {
     brepSnapshot,
     pointerContextValue,
     selectionChecked,
+    selectionTouched,
   } = useGeometryPointers({
+    projectId: selectedId,
     selectedId: modelId,
     modelKey,
     geometryVersion,
@@ -155,7 +157,8 @@ export function useWorkbenchApp() {
     revision,
     selection,
     view: viewAxes,
-    ready: selectionReady,
+    // PUT replaces the entire selection, even when only the camera changed.
+    ready: selectionReady && selectionTouched,
   });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });

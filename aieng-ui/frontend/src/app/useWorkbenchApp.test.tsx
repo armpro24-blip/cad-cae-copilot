@@ -95,6 +95,7 @@ const selectionKey = "aieng.selectedProjectId";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.removeItem(selectionKey);
@@ -382,6 +383,24 @@ async function activity(type: string, project_id?: string, tool = "cae.run_solve
   }));
 }
 
+it("does not clear a saved pick on open or camera changes, but shares an explicit clear", async () => {
+  setup([], ready);
+  vi.spyOn(api, "getBrepGraph").mockResolvedValue({ entities: { faces: [{ id: "f" }] } });
+  vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, revision_id: "r1" });
+  const put = vi.spyOn(api, "putSelection").mockResolvedValue({});
+  vi.useFakeTimers();
+  const { result } = renderHook(useWorkbenchApp);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(result.current.brepSnapshot?.faces.f).toBeTruthy();
+  act(() => result.current.setViewAxes({ right: [1, 0, 0], up: [0, 0, 1] }));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(put).not.toHaveBeenCalled();
+  expect(result.current.selectionShared).toBe(false);
+  act(() => result.current.clearSelection());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(put).toHaveBeenCalledWith("p1", expect.objectContaining({ items: [] }), expect.anything());
+});
+
 it("keeps a pick through an edit but never shares it across a conversion or project switch", async () => {
   const { refresh } = setup([], ready);
   const graph = vi.spyOn(api, "getBrepGraph").mockResolvedValue({ entities: { faces: [{ id: "f", radius_mm: 3 }] } });
@@ -417,13 +436,23 @@ it("keeps a pick through an edit but never shares it across a conversion or proj
     revision_id: "r2", items: [expect.objectContaining({ detail: "R7 mm" })],
   }), expect.anything()));
   const previous = result.current.select;
+  put.mockClear();
+  vi.useFakeTimers();
   await act(async () => result.current.refreshProjects("p2"));
   act(() => previous(pick));
   expect(result.current.selection).toEqual([]);
-  await waitFor(() => expect(put).toHaveBeenCalledWith("p2", expect.objectContaining({ items: [] }), expect.anything()));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(put).not.toHaveBeenCalled();
   await act(async () => result.current.refreshProjects("p1"));
   act(() => previous(pick));
   expect(result.current.selection).toEqual([]);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(put).not.toHaveBeenCalled();
+  act(() => result.current.select(pick));
+  expect(result.current.selectionShared).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(result.current.selectionShared).toBe(true);
 });
 
 it("refreshes only active grants on consumption and only project data on solver change", async () => {
