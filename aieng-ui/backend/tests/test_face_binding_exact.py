@@ -112,23 +112,31 @@ def _block_with_tangent_pocket():
     return Box(40, 30, 10) - Pos(0, 7, 0) * Cylinder(8, 10) + Pos(0, 0, -7) * Box(40, 30, 4)
 
 
-def test_folds_the_curvature_retry_leaves_are_removed_without_new_elements() -> None:
+def test_folds_that_netgen_leaves_are_removed_without_a_finer_mesh() -> None:
     text, nodes, quality = _mesh(_block_with_tangent_pocket(), 4.0)
 
-    assert quality["curvature_retry"]["status"] == "inverted", "the case no longer reaches the optimizer"
+    assert quality["netgen_retry"]["status"] == "inverted", "the case no longer reaches the optimizer"
     assert quality["fold_optimization"]["status"] == "positive", quality
     assert quality["inverted_element_count"] == 0 and quality["min_scaled_jacobian"] > 0
-    assert "netgen_retry" not in quality and "fold_retry" not in quality
+    assert "fold_retry" not in quality
     # The nodes that moved stayed on the CAD surface.
     ids, method = _FaceNodeResolver(nodes, text).nodes_for_face(_bore(0, 7, 8, -5, 5))
     assert method == "mesh_surface" and ids
     _assert_radius(nodes, ids, 0, 7, 8)
 
 
+def test_the_optimizer_is_not_started_where_netgen_is_enough() -> None:
+    """On a torus Netgen takes 0.3 s; the optimizer ran for 50 s and found nothing."""
+    quality = _mesh(build123d.Torus(30, 5), 5.0)[2]
+
+    assert quality["netgen_retry"]["status"] == "positive", quality
+    assert "fold_optimization" not in quality
+
+
 def test_an_optimizer_that_does_not_help_leaves_the_mesh_as_it_was(monkeypatch) -> None:
     from app import simulation_runner as sr
 
-    before, after = {}, {}
+    before, reported = {}, []
 
     def nodes_of(gmsh) -> dict:
         tags, xyz, _ = gmsh.model.mesh.getNodes()
@@ -138,13 +146,19 @@ def test_an_optimizer_that_does_not_help_leaves_the_mesh_as_it_was(monkeypatch) 
         before.update(nodes_of(gmsh))
         return {tag: [0.0, 0.0, 0.0] for tag in list(before)[-50:]}
 
-    netgen = sr._retry_netgen
+    unfold = sr._unfold_in_place
+
+    def check_restored(gmsh, *args) -> None:
+        unfold(gmsh, *args)
+        if not reported:
+            reported.append(nodes_of(gmsh) == before)
+
     monkeypatch.setattr("app.mesh_fold_optimizer.optimized_nodes", scramble)
-    monkeypatch.setattr(sr, "_retry_netgen", lambda gmsh, *args: (after or after.update(nodes_of(gmsh)), netgen(gmsh, *args)))
+    monkeypatch.setattr(sr, "_unfold_in_place", check_restored)
     quality = _mesh(_block_with_tangent_pocket(), 4.0)[2]
 
     assert quality["fold_optimization"]["status"] == "failed"
-    assert after == before
+    assert reported == [True]
 
 
 def test_an_optimizer_process_that_ends_is_reported(tmp_path) -> None:

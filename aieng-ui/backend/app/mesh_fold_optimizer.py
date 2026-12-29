@@ -12,6 +12,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+#: It took at most 4 s where it worked (122,503 elements) and 50 s on a torus where it did not.
+TIME_LIMIT_S = 30.0
+
 _SAVE_OPTIONS = {"Mesh.SaveAll": 1, "Mesh.SaveParametric": 1, "Mesh.Binary": 1}
 
 
@@ -31,7 +34,8 @@ def _entity_boxes(gmsh: Any) -> list:
             for entity in gmsh.model.getEntities()]
 
 
-def optimized_nodes(gmsh: Any, step_path: Path, work_dir: Path, timeout_s: float = 300) -> dict[int, list[float]]:
+def optimized_nodes(gmsh: Any, step_path: Path, work_dir: Path,
+                    timeout_s: float = TIME_LIMIT_S) -> dict[int, list[float]]:
     """New coordinates of the nodes that moved. Raises when the optimizer fails; the mesh here is untouched."""
     import numpy as np
 
