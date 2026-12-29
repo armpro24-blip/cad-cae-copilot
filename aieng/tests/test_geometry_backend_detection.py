@@ -332,6 +332,27 @@ def test_pyproject_toml_has_geometry_extra():
     assert "geometry" in text
 
 
+def test_occ_obround_ends_are_not_holes_or_threads(tmp_path):
+    cad = pytest.importorskip("build123d")
+    from aieng.graph.feature_recognition import RuleBasedFeatureRecognizer
+
+    plate = cad.Box(50, 30, 4)
+    slot = cad.extrude(cad.SlotOverall(16, 5), amount=5, both=True)
+    bore = cad.Pos(15, 0, 0) * cad.Cylinder(2.5, 10)
+    step = tmp_path / "slot.step"
+    cad.export_step(plate - slot - bore, str(step))
+
+    topology = OCCGeometryBackend().extract_topology(step.read_bytes())
+    cylinders = [e for e in topology["entities"] if e.get("surface_type") == "cylinder"]
+    assert len(cylinders) == 3
+    bore_id = next(e["id"] for e in cylinders if e["axis_point"][0] > 10)
+    features = RuleBasedFeatureRecognizer().recognize(topology)["features"]
+    assert [(f["type"], f["geometry_refs"]["faces"]) for f in features
+            if f["type"] in {"mounting_hole", "mounting_hole_pattern", "thread"}] == [
+        ("mounting_hole", [bore_id])
+    ]
+
+
 def test_occ_hole_excludes_equal_radius_boss_and_concave_rounds(tmp_path):
     cad = pytest.importorskip("build123d")
     from aieng.graph.feature_recognition import RuleBasedFeatureRecognizer

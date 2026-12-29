@@ -186,6 +186,7 @@ class RuleBasedFeatureRecognizer:
                 and (not isinstance(face.get("sweep_radians"), NUMERIC_TYPES)
                      or face["sweep_radians"] >= pi - 1e-6)
                 and str(face.get("id")) not in excluded
+                and not self._isolated_half_cylinder(face, by_id)
             ],
             key=lambda face: str(face.get("id", "")),
         )
@@ -232,6 +233,40 @@ class RuleBasedFeatureRecognizer:
             self._attach_aag_metadata(feature, face.get("id"), aag_face_index)
             features.append(feature)
         return features
+
+    def _isolated_half_cylinder(self, face: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> bool:
+        """A split round bore continues across an edge onto a coaxial wall; a slot end does not."""
+        sweep = face.get("sweep_radians")
+        adjacent = face.get("adjacent_entity_ids")
+        if (face.get("cylinder_facing") != "inward" or not isinstance(sweep, NUMERIC_TYPES)
+                or not isclose(sweep, pi, abs_tol=1e-6) or not isinstance(adjacent, list) or not adjacent):
+            return False
+        axis = self._vec3(face.get("axis"))
+        point = self._vec3(face.get("axis_point"))
+        if not axis or not point or not isclose(dist(axis, (0, 0, 0)), 1, abs_tol=1e-6):
+            return False
+
+        for ref in adjacent:
+            neighbor = by_id.get(str(ref), {})
+            if neighbor.get("type") != "face" or not neighbor.get("surface_type"):
+                return False  # Incomplete topology cannot rule out a split bore.
+            if neighbor["surface_type"] != "cylinder":
+                continue
+            other_axis = self._vec3(neighbor.get("axis"))
+            other_point = self._vec3(neighbor.get("axis_point"))
+            radius = neighbor.get("radius")
+            if not other_axis or not other_point or not isinstance(radius, NUMERIC_TYPES):
+                return False
+            if not isclose(radius, face["radius"], abs_tol=1e-6):
+                continue
+            if min(dist(axis, other_axis), dist(axis, [-v for v in other_axis])) > 1e-6:
+                continue
+            # Axis points can differ by any distance along the cylinder.
+            delta = [b - a for a, b in zip(point, other_point)]
+            axial = sum(d * v for d, v in zip(delta, axis))
+            if dist(delta, [axial * v for v in axis]) <= 1e-5:
+                return False
+        return True
 
     def _hole_metadata(
         self, face: dict[str, Any], radius: float, by_id: dict[str, dict[str, Any]]
