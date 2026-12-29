@@ -171,6 +171,8 @@ def _rounds(shape) -> tuple[list[Round], int]:
 
 def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], int]:
     """Coaxial, touching concave rounds as one hole with its callout text."""
+    from build123d import Face, Plane, section
+
     solids = shape.solids()
     full = [r for r in rounds if r.concave and r.turn >= 2 * math.pi * 0.99]
     lines = defaultdict(list)
@@ -184,7 +186,21 @@ def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], i
                 stacks[-1].append(r)
             else:
                 stacks.append([r])
-        for stack in stacks:
+        # An enclosed passage between stacks is not evidence that either
+        # diameter continues through it. A solid web or open air separates holes.
+        interrupted = set()
+        for i, (lower, upper) in enumerate(zip(stacks, stacks[1:])):
+            point = list(centre)
+            point[axis] = (max(r.hi for r in lower) + upper[0].lo) / 2
+            plane = Plane(origin=tuple(point), z_dir=tuple(int(j == axis) for j in range(3)))
+            gap = section(shape, plane, clean=False)
+            if any(Face(w).is_inside(tuple(point)) for f in gap.faces() for w in f.inner_wires()):
+                if i not in interrupted:
+                    unclear += 1
+                interrupted.update((i, i + 1))
+        for i, stack in enumerate(stacks):
+            if i in interrupted:
+                continue
             lo, hi = min(r.lo for r in stack), max(r.hi for r in stack)
 
             def is_open(z: float) -> bool:
