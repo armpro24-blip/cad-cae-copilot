@@ -301,7 +301,8 @@ def _solid_names(document: Any, shape: Any) -> list[str | None]:
         text = attribute.Get().ToExtString() if product.FindAttribute(TDataStd_Name.GetID_s(), attribute) else ""
         text = "".join(c for c in text if unicodedata.category(c)[0] != "C")
         # Open CASCADE's own words for a shape without a name.
-        name = parent_name if text in ("", "SOLID", "COMPOUND") else text.translate(str.maketrans(" .()", "____"))
+        unnamed = text in ("", "SOLID", "COMPOUND") or text.startswith("Open CASCADE STEP translator")
+        name = parent_name if unnamed else text.translate(str.maketrans(" .()", "____"))
         if tool.IsAssembly_s(product):
             parts = TDF_LabelSequence()
             tool.GetComponents_s(product, parts)
