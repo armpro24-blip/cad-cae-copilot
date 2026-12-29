@@ -18,7 +18,7 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 ## Quick start
 
-**Try it without installing:** [Switch between two loads](https://armpro24-blip.github.io/cad-cae-copilot/#withdrawn). Under which load does the same 8 mm thick beam exceed its 0.58 mm displacement limit?
+**Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Then try changing just one hole in your own STEP file.
 
 **1. Let your agent install it.** Paste this into the agent:
 
@@ -41,15 +41,17 @@ Report the solid count and overall X, Y and Z dimensions in mm.
 Leave the geometry and source file unchanged.
 ```
 
-**Preview a change on `main`.** For a part with two holes, adapt the location and diameter:
+**Preview a through-hole edit on `main`.** Adapt the location and diameter to your part:
 
 ```text
-Show me an unsaved preview in the workbench: enlarge the right-hand hole (+X) to 8.6 mm diameter.
-Check the diameter before and after and keep everything else unchanged.
-If the hole is ambiguous, ask me to point to it.
+Preview widening just the right-hand (+X) through hole to 8.6 mm. Keep everything else unchanged. Do not save.
+Report both diameters. Check whether an 8.6 mm pin passes along the axis through the entire part. Contact is OK.
+If the location is ambiguous, ask me to point to it first.
 ```
 
-Look for **Unsaved proposal**. The 3D view keeps the saved part. Check small changes against the reported dimensions.
+To point, select the inside wall in the workbench, enter the request under **Goal**, click **Copy task for agent** and paste it into your agent.
+
+You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
 
 **Sample edit:** Start in an empty folder and paste the prompt below. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
 
