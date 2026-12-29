@@ -150,7 +150,12 @@ def _stabilize_solid_ids(
     """Give each solid of ``new`` its earlier id where the matched faces prove it is the same one.
 
     ``match`` maps the ids that faces had in ``new`` before this write to their earlier ids.
+    A part that was and still is one solid keeps its id. Topologies whose faces do not record
+    their solid are left as they are.
     """
+    if not all(f.get("body_id") for f in _faces(previous) + _faces(new)):
+        return {}
+
     def solids(topology: dict[str, Any]) -> list[str]:
         return [str(e["id"]) for e in topology.get("entities") or []
                 if isinstance(e, dict) and e.get("type") == "solid" and e.get("id")]
@@ -159,10 +164,13 @@ def _stabilize_solid_ids(
     pairs = {(str(f.get("body_id")), owner[match[str(f["id"])]]) for f in _faces(new) if str(f["id"]) in match}
     now, before = Counter(a for a, _ in pairs), Counter(b for _, b in pairs)
     same = {a: b for a, b in pairs if now[a] == before[b] == 1}
-    known = set(solids(previous))
-    next_index = _max_index(known.union(solids(new)), _BODY_ID_RE) + 1
+    old_solids, new_solids = solids(previous), solids(new)
+    if len(old_solids) == len(new_solids) == 1:
+        same = {new_solids[0]: old_solids[0]}
+    known = set(old_solids)
+    next_index = _max_index(known.union(new_solids), _BODY_ID_RE) + 1
     remap: dict[str, str] = {}
-    for solid in solids(new):
+    for solid in new_solids:
         if solid in same:
             remap[solid] = same[solid]
         elif solid in known:

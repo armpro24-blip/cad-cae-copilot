@@ -266,6 +266,22 @@ def _solids(*owned: tuple[str, list[int]]) -> dict:
     return {"entities": entities}
 
 
+def test_a_single_solid_keeps_its_id_when_no_face_matches() -> None:
+    new = _solids(("body_001", [5]))
+    new["entities"][1].update(normal=[1.0, 0.0, 0.0])
+    report = stabilize_topology_face_ids(_solids(("body_001", [1])), new)
+    assert report["preserved"] == 0
+    assert new["entities"][0]["id"] == new["entities"][1]["body_id"] == "body_001"
+
+
+def test_solid_ids_stay_when_faces_do_not_record_their_solid() -> None:
+    old, new = _solids(("body_001", [1]), ("body_002", [2])), _solids(("body_001", [1]), ("body_002", [2]))
+    for entity in old["entities"] + new["entities"]:
+        entity.pop("body_id", None)
+    stabilize_topology_face_ids(old, new)
+    assert [e["id"] for e in new["entities"] if e["type"] == "solid"] == ["body_001", "body_002"]
+
+
 @pytest.mark.parametrize("after,expected", [
     pytest.param([("body_001", []), ("body_002", [1, 2]), ("body_003", [3])],
                  {"body_004": [], "body_001": [1, 2], "body_002": [3]}, id="assembly listed first"),
