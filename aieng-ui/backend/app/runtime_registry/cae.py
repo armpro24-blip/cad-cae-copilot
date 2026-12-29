@@ -5000,6 +5000,25 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             if isinstance(out, dict)
         }
 
+    def _highest_cluster(regions: Any) -> dict[str, Any]:
+        clusters = regions.get("clusters") if isinstance(regions, dict) else None
+        return max((c for c in clusters or [] if isinstance(c, dict)),
+                   key=lambda c: (c.get("magnitude") or {}).get("value") or 0.0, default={})
+
+    def _stress_change_warning(before: dict[str, Any], after: dict[str, Any], size: float | None) -> str | None:
+        """Why the before/after of two stress peaks may not show the edit's effect."""
+        places = [cluster.get("peak_location") for cluster in (before, after)]
+        moved = math.dist(*([p[axis] for axis in "xyz"] for p in places)) if all(places) else None
+        apart = moved is not None and size is not None and moved > size
+        singular = (after.get("peak_singularity") or {}).get("singular") is True
+        return " ".join(filter(None, (
+            f"The two stress peaks are {moved:.3g} mm apart, so the change in max_von_mises_stress compares "
+            "two places." if apart else "",
+            "The new stress peak lies beside a sharp concave edge or a fixed face, where the mesh alone can "
+            "change it by several percent. A small change there does not show the effect of the edit."
+            if singular else "",
+        ))) or None
+
     def _pipeline_findings(
         package_path: Path, project_id: str, run_id: str,
         solver_result: dict[str, Any], invoke: Any,
@@ -5090,16 +5109,29 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         # solve cost.
         has_stress = any("max_von_mises_stress" in m for m in findings["metrics"].values())
         if has_stress:
+            previous: Any = None
+            if baseline:
+                # The baseline's regions stay in the package until this run's replace them.
+                try:
+                    with _zipfile.ZipFile(package_path) as zf:
+                        stored = json.loads(zf.read("results/field_regions.json"))
+                    if (stored["field"], stored["source_frd"]) == (
+                            "stress", f"simulation/runs/{baseline}/outputs/result.frd"):
+                        previous = stored
+                except (KeyError, TypeError, ValueError):
+                    pass
             regions = invoke("cae.extract_field_regions", {
                 "project_id": project_id, "field": "stress", "overwrite": True,
                 "frd_path": f"simulation/runs/{run_id}/outputs/result.frd",
             })
-            clusters = regions.get("clusters") if isinstance(regions, dict) else None
-            peaks = [c for c in clusters or [] if isinstance(c, dict) and c.get("peak_singularity")]
-            if peaks:
-                top = max(peaks, key=lambda c: (c.get("magnitude") or {}).get("value") or 0.0)
+            top = _highest_cluster(regions)
+            if top.get("peak_singularity"):
                 findings["stress_peak"] = {"value_mpa": (top.get("magnitude") or {}).get("value"),
                                            **top["peak_singularity"]}
+            if change := findings.get("change_since_previous_run"):
+                size = (findings.get("mesh") or {}).get("target_size_mm")
+                if warning := _stress_change_warning(_highest_cluster(previous), top, size):
+                    change["warnings"] = [*change["warnings"], warning]
         # Whether the displacement is small enough for this LINEAR analysis to
         # describe: a 1 mm sheet deflecting 19x its thickness came back as an
         # ordinary result. Read from the package by the same reader the
