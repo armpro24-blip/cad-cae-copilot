@@ -46,6 +46,7 @@ from typing import Any
 
 import anyio
 import anyio.to_thread
+from .mcp_inputs import check_inputs
 from .mcp_sdk_compat import ArgModelBase, Context, FastMCP, FuncMetadata, Image
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import ConfigDict
@@ -1014,7 +1015,9 @@ def _build_mcp_server(
             "additionalProperties": True,
         }
 
-        def _make_handler(name_: str, requires_approval: bool = False, *, is_mutation: bool = False):
+        def _make_handler(
+            name_: str, schema: dict[str, Any], requires_approval: bool = False, *, is_mutation: bool = False,
+        ):
             def _preflight(args: dict[str, Any]) -> tuple[Any | None, dict[str, Any]]:
                 """Guide-guard + inspection-only block.
 
@@ -1040,6 +1043,11 @@ def _build_mcp_server(
                 # too — otherwise block mode would silently let CAD edits run.
                 if (requires_approval or is_mutation) and _mcp_hard_blocks_approval_tools():
                     return _coerce_result(_approval_blocked_result(name_)), args
+
+                args, unknown = check_inputs(name_, args, schema)
+                if unknown is not None:
+                    return CallToolResult(
+                        content=[TextContent(type="text", text=_coerce_result(unknown))], isError=True), args
                 return None, args
 
             def _apply_decision(decision: dict[str, Any], args: dict[str, Any]) -> tuple[Any | None, dict[str, Any]]:
@@ -1216,7 +1224,7 @@ def _build_mcp_server(
             chosen = _handler_elicit if _elicit_approval_mode() else _handler
             chosen.__name__ = name_.replace(".", "_")
             chosen.__doc__ = description
-            _set_registration_signature(chosen, input_schema)
+            _set_registration_signature(chosen, schema)
             return chosen
 
         # Publish standard MCP safety hints in addition to the human-readable
@@ -1231,6 +1239,7 @@ def _build_mcp_server(
         mcp.add_tool(
             _make_handler(
                 tool_name,
+                input_schema,
                 bool(tool_def.get("requires_approval")),
                 is_mutation=not bool(tool_def.get("read_only", False)),
             ),
