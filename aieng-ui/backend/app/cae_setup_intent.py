@@ -47,11 +47,13 @@ _HOLE_WORDS = ("bolt hole", "bolt holes", "mounting hole", "mounting holes", "ho
 _HOLE_SIZE = re.compile(
     r"(?<![\w.,+-])(?P<first>\d+(?:\.\d+)?)\s*mm\s+(?P<after>radius|diameter)\b"
     r"|(?P<before>\bradius|\bdiameter|半径|直径|[ø⌀])\s*(?P<second>\d+(?:\.\d+)?)(?![\w.,]*\d)\s*(?:mm|毫米)?")
-# Places this module cannot judge: with several holes left, dropping the word
-# would bind holes the user did not mean.
-_HOLE_PLACES = re.compile(
+# A singular target or unresolved place cannot select a whole pattern.
+# In "hole walls" the noun is plural even though "hole" is not.
+_HOLE_QUALIFIER = re.compile(
     r"\b(?:cent(?:er|re|ral)|middle|corner|inner|outer|upper|lower|first|second|third|one|single|other)\b"
-    r"|中心|中间|中央|角|内侧|外侧|上方|下方|一个")
+    r"|\bwall\b|\bhole\b(?![\s-]+(?:walls|group|pattern)\b)"
+    r"|中心|中间|中央|角|内侧|外侧|上方|下方"
+    r"|(?<!每)[一单某]\s*[个处孔]|[单唯任某之其]一")
 _LARGEST_FLAT_WORDS = ("largest flat", "largest face", "largest planar", "最大平面", "最大面")
 # Qualifiers on a direction word for the two readings of "the top" (see below).
 _OUTERMOST_WORDS = ("outermost", "topmost", "bottommost", "leftmost", "rightmost",
@@ -544,8 +546,8 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             return _fail("the holes on that side are not in one line, or there are none; use @face: pointers",
                          holes, body_names)
         holes = sided
-        if len(holes) > 1 and (place := _HOLE_PLACES.search(rest)):
-            return _fail(f"cannot tell which of {len(holes)} hole walls {place[0]!r} means; name a side "
+        if len(holes) > 1 and (qualifier := _HOLE_QUALIFIER.search(rest)):
+            return _fail(f"cannot tell which of {len(holes)} hole walls {qualifier[0]!r} means; name a side "
                          "(left/right/front/back) or a size, or use @face: pointers", holes, body_names)
         radius = holes[0]["radius"]
         if any(not math.isclose(f["radius"], radius, abs_tol=1e-4)

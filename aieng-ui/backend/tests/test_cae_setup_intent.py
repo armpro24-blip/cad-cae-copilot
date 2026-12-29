@@ -116,6 +116,8 @@ _FOUR = _plate(_hole("fl", -40, -20, 3), _hole("fr", 40, -20, 3), _hole("bl", -4
 @pytest.mark.parametrize("phrase, picked", [
     ("largest hole", ["big"]), ("最大的孔", ["big"]), ("smallest holes", ["small"]),
     ("6 mm diameter holes", ["mid_1", "mid_2"]), ("Ø6 holes", ["mid_1", "mid_2"]),
+    ("all 6 mm diameter hole walls", ["mid_1", "mid_2"]), ("直径6毫米孔壁", ["mid_1", "mid_2"]),
+    ("每一处直径6毫米孔壁", ["mid_1", "mid_2"]),
     ("直径6mm的孔", ["mid_1", "mid_2"]), ("半径 3 mm 的孔", ["mid_1", "mid_2"]),
     # A bare size does not say which it is, and two sizes contradict each other.
     ("6 mm holes", []), ("largest and smallest holes", []), ("largest 3 mm radius holes", []),
@@ -124,6 +126,19 @@ def test_a_hole_is_chosen_by_its_size(phrase, picked) -> None:
     part = _plate(_hole("big", 0, 0, 10), _hole("small", 20, 20, 1.25), _hole("mid_1", -40, 0, 3),
                   _hole("mid_2", 40, 0, 3))
     assert resolve_face_intent(part, phrase)["face_ids"] == picked
+
+
+@pytest.mark.parametrize("phrase", [
+    "the 6 mm diameter hole", "6 mm diameter hole wall", "one of the 6 mm diameter hole walls",
+    "单个直径6毫米孔壁", "只选一处直径6毫米的孔壁", "一个直径6毫米的孔", "直径6毫米孔壁之一",
+])
+def test_singular_hole_requires_one_matching_wall(phrase) -> None:
+    part = _plate(_hole("a", -40, 0, 3), _hole("b", 40, 0, 3), _hole("c", 0, 0, 5))
+    hit = resolve_face_intent(part, phrase)
+    assert hit["status"] == "ambiguous" and not hit["face_ids"]
+    assert {candidate.split()[0] for candidate in hit["candidates"]} == {"@face:a", "@face:b"}
+    unique = _plate(_hole("a", -40, 0, 3), _hole("c", 0, 0, 5))
+    assert resolve_face_intent(unique, phrase)["face_ids"] == ["a"]
 
 
 @pytest.mark.parametrize("phrase, picked", [
