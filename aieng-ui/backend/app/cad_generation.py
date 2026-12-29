@@ -5817,6 +5817,7 @@ def _validation_summary(shape):
 
 
 _preview_summary = _validation_summary(result)
+# __PREVIEW_WALLS__
 Path(sys.argv[2]).write_text(json.dumps(_preview_summary), encoding="utf-8")
 """
 
@@ -5830,6 +5831,96 @@ if _preview_summary["brep_valid"] is not False and _preview_summary["entities"]:
         # Optional mesh unavailable; retain the measurements.
         Path(sys.argv[3]).unlink(missing_ok=True)
 """
+
+
+# Snapshot only a digest-checked import actually used by the fragment, before
+# in-place moves or other edits. Never replay the code to recover the baseline.
+_PREVIEW_IMPORT = """
+_preview_original = None
+_checked_import = imported_step
+def imported_step(sha256):
+    global _preview_original
+    shape = _checked_import(sha256)
+    if _preview_original is None:
+        try:
+            from copy import deepcopy
+            _preview_original = deepcopy(shape)
+        except Exception:
+            pass
+    return shape
+"""
+
+_PREVIEW_WALLS = """
+if (_preview_original is not None and _preview_summary["brep_valid"] is True
+        and len(_preview_summary["entities"]) == 1):
+    try:
+        from build123d import GeomType
+        from OCP.BRepCheck import BRepCheck_Analyzer
+        def _preview_cylinders(shape):
+            return {str(i): _face_entity(f, str(i), "body_001")
+                    for i, f in enumerate(shape.solids()[0].faces().filter_by(GeomType.CYLINDER))}
+
+        if len(_preview_original.solids()) == 1 and BRepCheck_Analyzer(_preview_original.wrapped).IsValid():
+            _preview_summary["walls"] = [_preview_cylinders(s) for s in (_preview_original, result)]
+    except Exception:
+        pass  # Optional annotation; keep the ordinary preview.
+"""
+
+
+def _bore_caption(before: dict, after: dict) -> list[str]:
+    from .cylinder_changes import cylinder_changes
+
+    changes = [c for c in cylinder_changes("", before, after)
+               if c["kind"] == "diameter" and not c.get("surface")]
+    if len(changes) != 1 or changes[0]["count"] != 1:
+        return []
+    change = changes[0]
+    face = after[change["face_ids"][0]]
+    axis = list(map(abs, face["axis"]))
+    if axis.count(0) != 2 or 1 not in axis:
+        return []
+    i = axis.index(1)
+    box = face["bounding_box"]
+    # A full sweep alone doesn't rule out a wall interrupted by a cross-cut.
+    for wall in (*before.values(), *after.values()):
+        if wall.get("cylinder_facing") != "inward" or not math.isclose(
+                wall["sweep_radians"], math.tau, abs_tol=1e-6):
+            continue
+        if list(map(abs, wall["axis"])) != axis:
+            continue
+        low, high = wall["bounding_box"][i::3]
+        if not math.isclose(wall["area"], math.tau * wall["radius"] * (high - low), abs_tol=0.0001):
+            return []
+
+    def mm(value):
+        return f"{value or 0:.4f}".rstrip("0").rstrip(".")
+
+    center = ", ".join(f"{a}={mm(face['center'][j])}" for j, a in enumerate("XYZ") if j != i)
+    return [
+        f"Original STEP to preview: bore diameter {mm(change['before'])} to {mm(change['after'])} mm",
+        f"{'XYZ'[i]} axis at {center}; {'XYZ'[i]}={mm(box[i])} to {mm(box[i+3])} mm",
+        "One measured wall only; not a fit check or full diff.",
+    ]
+
+
+def _caption_preview(image: str, lines: list[str]) -> str:
+    import base64
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+
+    mesh = Image.open(io.BytesIO(base64.b64decode(image)))
+    size = mesh.width // 36
+    font = ImageFont.load_default(size=size)
+    if any(font.getlength(line) > mesh.width - size for line in lines):
+        return image
+    canvas = Image.new("RGB", (mesh.width, mesh.height + 5 * size), "#15283c")
+    canvas.paste(mesh, (0, 0))
+    draw = ImageDraw.Draw(canvas)
+    for n, line in enumerate(lines):
+        draw.text((size // 2, mesh.height + (3 * n + 1) * size // 2), line, font=font, fill="white")
+    buf = io.BytesIO()
+    canvas.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 def _preview_step_usage(code: str) -> tuple[bool, bool]:
@@ -5909,6 +6000,10 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
 
     thumbnail = inp.get("thumbnail") is True
     runner = _VALIDATION_RUNNER_TEMPLATE + (_VALIDATION_THUMBNAIL if thumbnail else "")
+    compare = thumbnail and bool(inputs) and not uses_external_step
+    if compare:
+        runner = runner.replace("__AIENG_GENERATED_CODE__", _PREVIEW_IMPORT + "__AIENG_GENERATED_CODE__")
+        runner = runner.replace("# __PREVIEW_WALLS__", _PREVIEW_WALLS)
     printed: list[str] = []
     try:
         _step, stl, _glb, topo, _mesh_meta = _execute_build123d_code(
@@ -6052,6 +6147,13 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
     if thumbnail and valid:
         image = render_mesh_thumbnail(stl)
         if image:
+            if compare and brep_valid is True and len(solids) == 1 and topo.get("walls"):
+                try:
+                    lines = _bore_caption(*topo["walls"])
+                    if lines and inputs == _packaged_step_input(require_project_package(settings, project_id)):
+                        image = _caption_preview(image, lines)
+                except Exception:
+                    pass  # Unsupported measurements or rendering must not break validation.
             response["thumbnail_png_base64"] = image
         else:
             response["preview_note"] = "No proposal image was generated. The saved model is unchanged."
