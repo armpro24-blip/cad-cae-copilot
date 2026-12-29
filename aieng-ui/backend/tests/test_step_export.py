@@ -94,6 +94,29 @@ def test_original_step_with_standalone_points(packaged, tmp_path, with_solid):
     assert result["sha256"] == hashlib.sha256(original).hexdigest()
 
 
+@pytest.mark.parametrize("both_solids", [True, False])
+def test_export_paired_source(packaged, tmp_path, both_solids):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from test_step_pair_import import write
+
+    package, inp = packaged
+    second = BRepPrimAPI_MakeBox(4, 5, 6)
+    source = write(tmp_path / "pair.step", BRepPrimAPI_MakeBox(1, 2, 3).Shape(),
+                   second.Shape() if both_solids else second.TopFace()).read_bytes()
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.step", source)
+    before = package.read_bytes()
+    result = runtime.invoke_tool("cad.export_step", dict(inp, step_member="source"))
+    assert package.read_bytes() == before
+    if both_solids:
+        assert result["root_count"] == 2
+        assert Path(result["path"]).read_bytes() == source
+        assert result["sha256"] == hashlib.sha256(source).hexdigest()
+    else:
+        assert result["code"] == "source_unavailable"
+        assert not (package.parent / "exports" / inp["output_path"]).exists()
+
+
 @pytest.mark.parametrize("case", ["missing", "duplicate", "case_alias", "invalid", "empty"])
 def test_source_refuses_bad_member(packaged, case):
     package, inp = packaged
