@@ -9,9 +9,22 @@ from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.StepVisual import StepVisual_SurfaceStyleRendering
 from OCP.TColStd import TColStd_SequenceOfAsciiString as Units
 from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
+
+
+def _has_model_errors(reader: STEPControl_Reader) -> bool:
+    # Paired imports retain solids, not rendering styles. Unknown failures still block.
+    checks = reader.WS().ModelCheckList()
+    checks.Start()
+    while checks.More():
+        check = checks.Value()
+        if check.NbFails() and not isinstance(check.Entity(), StepVisual_SurfaceStyleRendering):
+            return True
+        checks.Next()
+    return False
 
 
 def _read_solid(path: Path) -> TopoDS_Shape:
@@ -22,7 +35,7 @@ def _read_solid(path: Path) -> TopoDS_Shape:
         raise ValueError(f"Expected one complete STEP file: {path.name}")
     reader = STEPControl_Reader()
     if (reader.ReadStream("part.step", BytesIO(data)) != IFSelect_RetDone
-            or not reader.WS().ModelCheckList().IsEmpty(True)):
+            or _has_model_errors(reader)):
         raise ValueError(f"Invalid STEP file: {path.name}")
     reader.SetSystemLengthUnit(1.0)  # Convert declared lengths to mm.
     lengths = Units()
