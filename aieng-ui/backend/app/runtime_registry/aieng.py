@@ -331,6 +331,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             )
         from ..project_io import require_project_package
 
+        if "stress_peak_run" in inp and inp.keys() - {"project_id", "stress_peak_run"}:
+            raise HTTPException(422, "Cannot combine stress_peak_run with other options")
         if "compare_step_pair" in inp:
             if inp["compare_step_pair"] is not True:
                 raise HTTPException(422, "compare_step_pair must be true or omitted")
@@ -363,18 +365,20 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             except Exception as exc:
                 raise HTTPException(422, "Cannot read package or compute OCC STEP differences") from exc
 
-        if "displacement_peak_run" in inp:
-            from aieng.simulation.displacement_peak import archived_displacement_peak
+        if "displacement_peak_run" in inp or "stress_peak_run" in inp:
+            from aieng.simulation.displacement_peak import archived_displacement_peak, archived_stress_peak
 
             if "face_query" in inp:
                 raise HTTPException(422, "Choose displacement_peak_run or face_query, not both")
             package = require_project_package(active_settings, pid)
             try:
+                if "stress_peak_run" in inp:
+                    return archived_stress_peak(package, inp["stress_peak_run"])
                 return archived_displacement_peak(package, inp["displacement_peak_run"])
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
-            except (BadZipFile, OSError, RuntimeError) as exc:
-                raise HTTPException(422, "Cannot read archived displacement evidence") from exc
+            except (BadZipFile, OSError, RuntimeError, OverflowError) as exc:
+                raise HTTPException(422, "Cannot read archived peak evidence") from exc
         if "face_query" in inp:
             return _inspect_faces(active_settings, pid, inp["face_query"])
         summary = package_summary(active_settings, pid)
