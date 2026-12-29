@@ -7,20 +7,59 @@ from __future__ import annotations
 import json
 import re
 import zipfile
+from io import BytesIO
 from typing import Any
+
+_SI_LENGTH = re.compile(r"LENGTH_UNIT\(\)[^;]*?SI_UNIT\((\.[A-Z]+\.|\$),\.METRE\.\)")
+
+
+def _compact(step_bytes: bytes) -> str:
+    return re.sub(r"\s+", "", step_bytes.decode("latin-1")).upper()
 
 
 def declared_length_unit(step_bytes: bytes) -> str | None:
-    """The length unit a STEP file declares, or None when it cannot be read."""
-    text = re.sub(r"\s+", "", step_bytes.decode("latin-1", "replace")).upper()
+    """Legacy record lookup used by CAE validation, not a check for mixed units."""
+    return _record_unit(_compact(step_bytes))
+
+
+def _si_name(prefix: str) -> str:
+    return "metre" if prefix == "$" else prefix.strip(".").lower() + "metre"
+
+
+def _record_unit(text: str) -> str | None:
     named = re.search(r"CONVERSION_BASED_UNIT\('([A-Z]+)'[^;]*?LENGTH_UNIT", text)
     if named:
         return named.group(1).lower()
-    si = re.search(r"LENGTH_UNIT\(\)[^;]*?SI_UNIT\((\.[A-Z]+\.|\$),\.METRE\.\)", text)
-    if si:
-        prefix = si.group(1).strip(".").lower()
-        return "metre" if prefix == "$" else f"{prefix}metre"
-    return None
+    si = _SI_LENGTH.search(text)
+    return _si_name(si.group(1)) if si else None
+
+
+def _summary_units(step_bytes: bytes) -> list[str]:
+    text = _compact(step_bytes)
+    count = text.count("LENGTH_UNIT()")
+    if count <= 1:
+        unit = _record_unit(text)
+        return [unit] if unit else []
+    prefixes = _SI_LENGTH.findall(text)
+    if len(prefixes) == count and len(set(prefixes)) == 1:
+        return [_si_name(prefixes[0])]
+
+    # An SI definition may just be the conversion base for inches. Ask for
+    # representation units without transferring the geometry a second time.
+    try:
+        from OCP.IFSelect import IFSelect_RetDone
+        from OCP.STEPControl import STEPControl_Reader
+        from OCP.TColStd import TColStd_SequenceOfAsciiString as Units
+
+        reader = STEPControl_Reader()
+        if reader.ReadStream("part.step", BytesIO(step_bytes)) != IFSelect_RetDone:
+            return []
+        lengths = Units()
+        reader.FileUnits(lengths, Units(), Units())
+        names = {lengths.Value(i + 1).ToCString().strip().lower() for i in range(lengths.Length())}
+        return sorted(names) if "" not in names else []
+    except Exception:  # Optional unit evidence must not hide imported dimensions.
+        return []
 
 
 def imported_summary(
@@ -33,7 +72,11 @@ def imported_summary(
     (5080 x 2210 x 3810 mm). OpenCASCADE converts correctly; only the size,
     stated plainly, lets a reader see that the file itself is wrong.
     """
-    summary: dict[str, Any] = {"declared_length_unit": declared_length_unit(step_bytes)}
+    units = _summary_units(step_bytes)
+    summary: dict[str, Any] = {"declared_length_unit": units[0] if len(units) == 1 else None}
+    if len(units) > 1:
+        summary["declared_length_units"] = units
+        summary["note"] = "The file declares mixed length units. Check size_mm and each body's scale."
     if topology is None:
         try:
             with zipfile.ZipFile(package_path) as zf:

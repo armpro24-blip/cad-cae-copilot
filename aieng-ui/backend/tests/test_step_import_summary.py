@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -38,3 +39,45 @@ def test_the_size_spans_every_body_and_a_non_mm_unit_is_flagged(tmp_path: Path) 
     assert summary["size_mm"] == [300.0, 20.0, 40.0] and summary["bodies"] == 2
     assert summary["declared_length_unit"] == "inch" and "converted to mm" in summary["note"]
     assert "note" not in imported_summary(package, _MM)
+
+
+@pytest.mark.parametrize("roots", ["inch/mm", "mm/inch", "inch", "mm/mm"])
+def test_summary_uses_root_units_not_conversion_bases(tmp_path: Path, roots: str) -> None:
+    pytest.importorskip("OCP")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    writer = STEPControl_Writer()
+    units = roots.split("/")
+    for i in range(len(units)):
+        writer.Transfer(BRepPrimAPI_MakeBox(i + 1, 2, 3).Shape(), STEPControl_AsIs)
+    stream = BytesIO()
+    writer.WriteStream(stream)
+    step = stream.getvalue()
+    mm = b"LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.)"
+    assert step.count(mm) == len(units)
+    if "inch" in units:
+        before, _, after = step.partition(mm) if units[0] == "inch" else step.rpartition(mm)
+        inch = b"CONVERSION_BASED_UNIT('INCH',#9001) LENGTH_UNIT() NAMED_UNIT(#9002)"
+        step = (before + inch + after).replace(b"DATA;", (
+            b"DATA;\n#9001=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#9003);\n"
+            b"#9002=DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n"
+            b"#9003=(" + mm + b");\n"))
+
+    package = _package(tmp_path / "p.aieng", [[0, 0, 0, 1, 2, 3]] * len(units))
+    summary = imported_summary(package, step)
+    assert summary["size_mm"] == [1, 2, 3] and summary["bodies"] == len(units)
+    if len(set(units)) > 1:
+        assert summary["declared_length_unit"] is None
+        assert summary["declared_length_units"] == ["inch", "millimetre"]
+        assert "mixed" in summary["note"] and "Check" in summary["note"]
+    else:
+        assert summary["declared_length_unit"] == ("inch" if roots == "inch" else "millimetre")
+        assert "declared_length_units" not in summary
+
+
+def test_unresolved_definitions_do_not_imply_mixed_units(tmp_path: Path) -> None:
+    package = _package(tmp_path / "p.aieng", [[0, 0, 0, 1, 2, 3]])
+    assert imported_summary(package, _INCH + _MM) == {
+        "declared_length_unit": None, "size_mm": [1, 2, 3], "bodies": 1,
+    }
