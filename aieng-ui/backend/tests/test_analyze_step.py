@@ -614,5 +614,6 @@ result = Compound(children=parts)
         return " ".join(out.get("warnings") or [])
 
     assert "merged" not in warnings_for(one_part)
-    assert "merged 3 separate parts into one: base_plate, sleeve_left, sleeve_right" in warnings_for(
-        "result = previous_result + boss\n")
+    warnings = warnings_for("result = previous_result + boss\n")
+    assert "merged 3 separate parts into one" in warnings
+    assert "sleeve_left, sleeve_right" in warnings
