@@ -358,6 +358,7 @@ def _extract_step_metrics(
     temp_dataset: dict[str, Any] | None = None,
     *,
     retain_peaks: bool = False,
+    coords: dict[int, tuple[float, float, float]] | None = None,
 ) -> dict[str, Any]:
     """Return scalar metrics for one FRD step, appending any warnings."""
     metrics: dict[str, Any] = {}
@@ -420,7 +421,8 @@ def _extract_step_metrics(
         components = stress_dataset.get("components")
         max_vm: float | None = None
         retain_vm = retain_peaks and not stress_dataset.get("invalid_block")
-        for vals in node_data.values():
+        locations = []
+        for node, vals in node_data.items():
             tensor = stress_tensor_from_frd(components, vals)
             if tensor is None or None in tensor:
                 retain_vm = False
@@ -429,6 +431,9 @@ def _extract_step_metrics(
             retain_vm = retain_vm and math.isfinite(vm)
             if max_vm is None or vm > max_vm:
                 max_vm = vm
+                locations.clear()
+            if coords and vm == max_vm and node in coords:
+                locations.append(coords[node])
 
         if max_vm is not None:
             metrics["max_von_mises_stress"] = {
@@ -436,6 +441,8 @@ def _extract_step_metrics(
             }
             if retain_vm:
                 metrics["max_von_mises_stress"]["_peak"] = max_vm
+            if locations:
+                metrics["max_von_mises_stress"]["_peak_locations"] = locations
         else:
             warnings.append(
                 "S field present but no valid stress tensor values could be extracted"
@@ -1266,6 +1273,11 @@ def extract_computed_metrics(
 
     load_cases: list[dict[str, Any]] = []
     n_steps = len(physical)
+    coords = None
+    if _retain_peaks and analysis_type == "static":
+        from .field_region_extractor import _parse_node_coords
+
+        coords = parse_once(_parse_node_coords, text)
     for step_index, (frd_step_index, group) in enumerate(physical):
         fields = group["fields"]
         disp = fields.get("DISP")
@@ -1274,7 +1286,9 @@ def extract_computed_metrics(
         # Steady-state heat transfer emits nodal temperature as NDTEMP (some
         # exports use TEMP).
         temp = fields.get("NDTEMP") or fields.get("TEMP")
-        case_metrics = _extract_step_metrics(disp, stress, warnings, temp, retain_peaks=_retain_peaks)
+        case_metrics = _extract_step_metrics(
+            disp, stress, warnings, temp, retain_peaks=_retain_peaks, coords=coords,
+        )
         if load_case_ids is not None and frd_step_index < len(load_case_ids):
             case_id = load_case_ids[frd_step_index]
         else:
@@ -1349,8 +1363,10 @@ def _package_analysis_type(package_path: Path, run_id: str | None) -> tuple[str 
     return None, None
 
 
-def folded_stress_peaks(zf: zipfile.ZipFile, metrics: dict[str, Any]) -> dict[str, str]:
-    """Return case-specific holds for the saved extraction, including pre-warning packages."""
+def folded_stress_peaks(
+    zf: zipfile.ZipFile, metrics: dict[str, Any], *, _retained_peaks: bool = False,
+) -> dict[str, str]:
+    """Return case-specific holds; only live extraction can supply trusted locations."""
     from .field_region_extractor import _compute_node_values, _parse_node_coords
 
     source = metrics.get("metrics_source") or {}
@@ -1408,6 +1424,12 @@ def folded_stress_peaks(zf: zipfile.ZipFile, metrics: dict[str, Any]) -> dict[st
             )
 
     try:
+        if _retained_peaks:
+            for case in cases:
+                reading = case["metrics"].get("max_von_mises_stress", {})
+                for point in reading.get("_peak_locations", []):
+                    check(case, reading["value"], point)
+            return holds
         if frd not in zf.namelist():
             # Regions do not identify a step, so never attribute them across cases.
             regions = document("results/field_regions.json")
