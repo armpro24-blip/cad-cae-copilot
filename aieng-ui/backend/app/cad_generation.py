@@ -9387,7 +9387,10 @@ def _mark_cae_mapping_stale(pkg_path: Path) -> None:
         return
 
     data["stale"] = True
-    data["stale_reason"] = "CAD geometry changed since mapping was created — re-run AI preprocessing"
+    data["stale_reason"] = (
+        "Geometry changed after these faces were bound. cae.run_simulation_pipeline binds them again "
+        "and reports any face it cannot find."
+    )
     from datetime import datetime, timezone
     data["stale_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     if topo_raw is not None:

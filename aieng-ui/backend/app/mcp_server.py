@@ -1098,9 +1098,12 @@ def _build_mcp_server(
                     elif value.get("mode") == "topic" and value.get("topic") in agent_guides.TOPIC_SECTIONS:
                         read_guide_topics.add(value["topic"])
                 if isinstance(value, dict):
-                    from .mcp_reply import without_repeats
+                    from .mcp_reply import without_empty, without_repeats
 
                     value = without_repeats(value)
+                    if name_ == "aieng.agent_context":
+                        # Top-level lists stay: agents read `warnings` without checking for the key.
+                        value = {key: without_empty(item) for key, item in value.items()}
                 return _finalize_result(value)
 
             def _execute(args: dict[str, Any], scoped: bool) -> Any:

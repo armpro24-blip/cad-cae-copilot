@@ -61,6 +61,24 @@ def test_repeats_and_raw_records_go_and_the_facts_stay() -> None:
     assert values["by_load_case"][0]["metrics"] == "same as computed_values"
 
 
+def test_a_ready_setup_lists_no_missing_items_and_an_unready_one_does() -> None:
+    block = _block()
+    block["mapping"] = {"mappings": block["mapping"]["mappings"]}
+    raw = {"stale": True, "mappings": copy.deepcopy(block["mapping"]["mappings"])}
+    summary = block["preprocessing_summary"]
+    summary["artifacts"]["cae_mapping"] = raw
+    summary["status"] = {"ready_for_solver": True, "has_loads": True, "missing_items": ["load_cases"], "warnings": ["w"]}
+    out = trim_cae_block(block)["preprocessing_summary"]
+    assert out["status"] == {"ready_for_solver": True, "warnings": ["w"]}
+    assert "cae_mapping" not in out["artifacts"]
+
+    raw["mappings"][0]["face_ids"] = ["face_031"]
+    summary["status"] = {"ready_for_solver": False, "has_loads": False, "missing_items": ["loads"]}
+    out = trim_cae_block(block)["preprocessing_summary"]
+    assert out["status"] == summary["status"]
+    assert out["artifacts"]["cae_mapping"] == raw
+
+
 def test_every_different_solver_warning_is_shown_once_with_the_latest_run_first() -> None:
     summary = trim_cae_block(_block())["simulation_run_summary"]
     assert [(run["run_id"], run["warnings"]) for run in summary["runs"]] == [
