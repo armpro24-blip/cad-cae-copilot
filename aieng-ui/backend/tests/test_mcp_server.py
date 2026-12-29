@@ -2254,6 +2254,16 @@ def test_cad_tool_surface_rejects_conflicting_flags(flag, capsys) -> None:
     assert "--cad-tool-surface cannot be combined" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("options", [{}, {"cad_surface": True}, {"compact_surface": True}])
+def test_step_preview_route_matches_available_tools(options) -> None:
+    server = _build_mcp_server(**options)
+    tools = _tool_dict(server)
+    assert ("cad_validate_subpart" in server.instructions) == ("cad_validate_subpart" in tools)
+    if "cad_validate_subpart" in tools:
+        for name in ("aieng_convert", "aieng_inspect_package", "cad_get_source"):
+            assert name in tools and name in server.instructions
+
+
 def test_compact_tool_surface_reduces_tool_count() -> None:
     """Compact surface exposes only the curated subset of essential tools."""
     from app import mcp_tool_surface
