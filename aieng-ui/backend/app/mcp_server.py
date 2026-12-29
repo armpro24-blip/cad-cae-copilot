@@ -256,7 +256,7 @@ def _coerce_result(value: Any) -> str:
         # No indentation: the agent parses JSON, it does not need it laid out.
         # Measured on 2026-11-05 trial transcripts, `indent=2` was ~30% of the
         # characters of a CAD/CAE tool response — context spent on whitespace.
-        return json.dumps(value, ensure_ascii=False, default=str)
+        return json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
     except Exception:
         return repr(value)
 
