@@ -9,6 +9,7 @@ two decks were built for is reported beside them.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -212,6 +213,51 @@ def test_only_the_latest_runs_are_kept(tmp_path, monkeypatch) -> None:
     for i in range(comparison._KEPT_RUNS):
         compare_runs(_package(tmp_path / f"{i}.aieng", current_disp=0.1 + i))
     assert len(comparison._kept_metrics) == comparison._KEPT_RUNS
+
+
+def test_fold_holds_only_matching_run_and_case_on_either_side(tmp_path, monkeypatch):
+    from aieng import cae_run_comparison as comparison
+
+    monkeypatch.setattr(comparison, "_kept_metrics", {})
+    pkg = tmp_path / "fold.aieng"
+    coords = "    2C\n" + _node_line(1, [5, 0, 0]) + "\n" + _node_line(2, [1, 0, 0]) + "\n    -3\n"
+    with zipfile.ZipFile(pkg, "w") as zf:
+        for run, mesh, stress in (("run_001", "a" * 64, 100), ("run_002", "b" * 64, 30)):
+            prefix = f"simulation/runs/{run}/"
+            zf.writestr(prefix + "solver_input.inp", "deck")
+            zf.writestr(prefix + "solver_run.json", json.dumps({"analysis_type": "static"}))
+            zf.writestr(prefix + "deck_provenance.json", json.dumps({
+                "run_id": run, "element_size_mm": 1,
+                "geometry_link": {"mesh_sha256": mesh, "step_sha256": "c" * 64,
+                                  "solver_input_sha256": hashlib.sha256(b"deck").hexdigest()},
+            }))
+            tensor = [stress, 0, 0, 0, 0, 0]
+            disp = {1: [stress, 0, 0]}
+            # Only the second tied maximum is within one element size.
+            first = _make_frd(disp, {1: tensor, 2: tensor})
+            second = _make_frd(disp, {1: tensor})
+            zf.writestr(prefix + "outputs/result.frd", coords + first + second)
+
+    metric = "max_von_mises_stress"
+    assert _row(compare_runs(pkg), metric)["percent_change"] == pytest.approx(-70)
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/mesh/mesh_metadata.json", json.dumps({
+            "mesh_sha256": "a" * 64,
+            "quality": {"jacobian": {"solver_points": {"folded_locations_mm": [[0, 0, 0]]}}},
+        }))
+    monkeypatch.setattr(comparison, "_extract_run_metrics", lambda *args: pytest.fail("cache miss"))
+    for baseline, current, values in (("run_001", "run_002", (100, 30)), ("run_002", "run_001", (30, 100))):
+        result = compare_runs(pkg, baseline_run=baseline, current_run=current)
+        row = _row(result, metric)
+        assert row["status"] == "unknown"
+        assert row["delta"] is row["percent_change"] is None
+        assert (row["before"], row["after"]) == values
+        assert "run_001, load_case_001" in row["reason"] and "refine" in row["reason"]
+        assert [w for w in result["warnings"] if "folded element" in w] == [row["reason"]]
+        assert _row(result, "max_displacement")["delta"] == values[1] - values[0]
+    control = compare_runs(pkg, load_case_id="load_case_002")
+    assert _row(control, metric)["percent_change"] == pytest.approx(-70)
+    assert not any("folded element" in w for w in control["warnings"])
 
 
 def test_second_case_uses_unrounded_nodal_peaks(tmp_path: Path) -> None:

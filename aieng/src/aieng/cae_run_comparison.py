@@ -43,7 +43,7 @@ from typing import Any
 
 from .revalidation_status import REVALIDATION_STATUS_PATH
 from .simulation import GEOMETRY_STEP_MEMBERS
-from .simulation.frd_result_extractor import _modal_model, extract_computed_metrics
+from .simulation.frd_result_extractor import _modal_model, extract_computed_metrics, folded_stress_peaks
 
 __all__ = [
     "compare_runs",
@@ -441,6 +441,7 @@ def _run_metrics(package: Path, run: dict, staged: Path, *, for_comparison: bool
         for case in metrics["load_cases"]:
             for entry in case["metrics"].values():
                 entry.pop("_peak", None)
+                entry.pop("_peak_locations", None)
     if "_face_bounds" in metrics and run["geometry_link"]["status"] == "matched":
         metrics["load_set_displacement_bounds"] = metrics.pop("_face_bounds")
     return metrics
@@ -862,6 +863,7 @@ def compare_runs(
             elif pending:
                 warnings.append(f"Active geometry revision {active} requires revalidation.")
             sides: dict[str, dict[str, Any]] = {}
+            stress_holds: dict[str, list[str]] = {}
             for role, run in (("baseline", baseline), ("current", current)):
                 revision = run["geometry_revision"]
                 run["geometry_relation"] = _geometry_relation(revision, active)
@@ -903,6 +905,9 @@ def compare_runs(
                     if key in metrics:
                         run[key] = metrics[key]
                 if run["analysis_type"] == "static":
+                    # The mesh metadata can change independently of the cached run.
+                    for case_id, reason in folded_stress_peaks(zf, metrics, _retained_peaks=True).items():
+                        stress_holds.setdefault(case_id, []).append(reason)
                     balance = metrics["force_balance"]
                     run["force_balance"] = balance
                     if "static_model" in metrics:
@@ -965,9 +970,12 @@ def compare_runs(
                     _compare_list(metric, before_entry, after_entry, load_case_id=case_id)
                 )
                 continue
-            comparison.append(
-                _compare_one(metric, before_entry, after_entry, load_case_id=case_id)
-            )
+            row = _compare_one(metric, before_entry, after_entry, load_case_id=case_id)
+            if metric == "max_von_mises_stress" and case_id in stress_holds:
+                reasons = stress_holds[case_id]
+                warnings.extend(reasons)
+                row.update(status="unknown", reason=" ".join(reasons), delta=None, percent_change=None)
+            comparison.append(row)
 
     setup_changed, setup_warnings = _compare_setups(baseline, current)
     warnings.extend(setup_warnings)
