@@ -1591,6 +1591,9 @@ def generate_engineering_report(
             f"{analysis['claim_reason']} Saved key results are untrusted; yield margin withheld. "
             + payload.get("results_scope", RESULTS_SCOPE)
         )
+    if holds := (result_evidence or {}).get("folded_stress_peaks"):
+        analysis["margin"] = None
+        payload["results_scope"] = " ".join([*holds.values(), payload.get("results_scope", RESULTS_SCOPE)])
     payload["html"] = _html_report(payload, cad_review)
     return payload
 

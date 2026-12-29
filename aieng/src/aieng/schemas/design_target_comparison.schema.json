@@ -80,7 +80,7 @@
             "type": "array",
             "items": {"type": "string"}
           },
-          "reason_code": {"const": "load_case_evidence_required"},
+          "reason_code": {"enum": ["load_case_evidence_required", "stress_peak_near_folded_element"]},
           "notes": {"type": "string"}
         }
       }
