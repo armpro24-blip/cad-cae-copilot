@@ -652,3 +652,24 @@ def test_unnamed_parts_are_listed_one_by_one(runtime, tmp_path: Path) -> None:
     with zipfile.ZipFile(package) as archive:
         topology = json.loads(archive.read("geometry/topology_map.json"))
     assert sorted(e["volume"] for e in topology["entities"] if e["type"] == "solid") == [8, 64]
+
+
+@pytest.mark.parametrize("change, volume", [
+    ("part -= Box(4, 40, 4)", 1000 - 160),
+    ("part += Pos(0, 0, 3.5) * Box(4, 4, 2)", 1000 + 32),
+    ("part = part.moved(Location((3, 0, 0)))", 1000),
+    ("part.position = (3, 0, 0)", 1000),
+])
+@pytest.mark.parametrize("operation, removed", [("chamfer", 0.5), ("fillet", 1 - 3.14159265 / 4)])
+def test_an_edge_is_broken_on_the_body_as_it_is_now(change, volume, operation, removed) -> None:
+    """After a cut in a body taken from an import, `fillet` returned the body without the cut."""
+    pytest.importorskip("build123d")
+    from app.cad_generation import _execute_build123d_code
+
+    topology = _execute_build123d_code(f"""from build123d import *
+part = Box(20, 10, 5).solids()[0]
+{change}
+result = {operation}(part.edges().filter_by(Axis.Y).sort_by(Axis.X)[0], 1)
+""")[3]
+    [solid] = [e for e in topology["entities"] if e["type"] == "solid"]
+    assert solid["volume"] == pytest.approx(volume - 10 * removed, abs=0.01)
