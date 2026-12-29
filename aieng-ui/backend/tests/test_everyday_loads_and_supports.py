@@ -356,3 +356,36 @@ def test_a_recorded_load_case_applies_the_same_words(bench, plate) -> None:
     for name, document in (("loads", loads), ("boundary_conditions", bcs)):
         schema = resources.files("aieng.schemas").joinpath(f"parsed_cae_{name}.schema.json").read_text("utf-8")
         assert [e.message for e in Draft202012Validator(json.loads(schema)).iter_errors(document)] == []
+
+
+def test_a_bolted_bracket_is_solved_again_after_each_edit(bench) -> None:
+    """A thicker centred plate moves every face, and all four supports were refused afterwards."""
+    pid, _ = _build(bench, """from build123d import *
+THICK = 10.0
+RIB_H = 30.0
+HOLE_D = 8.0
+plate = Box(80, 50, THICK)
+for x, y in ((-30, -15), (-30, 15), (30, -15), (30, 15)):
+    plate -= Pos(x, y, 0) * Cylinder(HOLE_D / 2, THICK)
+plate.label = "base_plate"
+rib = Pos(0, 0, THICK / 2 + RIB_H / 2) * Box(40, 6, RIB_H)
+rib.label = "rib"
+result = Compound(children=[plate, rib])
+""", "bolted bracket")
+    invoke = bench["runtime"].invoke_tool
+    setup = _setup(bench, pid, fix="bolt holes", load={"at": "rib top", "force_n": 500, "direction": "+Y"})
+    assert setup["status"] == "ok", setup
+
+    def deflection() -> float:
+        run = invoke("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 4})
+        assert run["status"] == "ok", run
+        return next(iter(run["metrics"].values()))["max_displacement"]["value"]
+
+    first = deflection()
+    for part, name, value in (("base_plate", "THICK", 14), ("base_plate", "HOLE_D", 9), ("rib", "RIB_H", 40)):
+        edit = invoke("cad.edit_parameter", {
+            "project_id": pid, "featureId": part, "parameterName": name, "newValue": value, "confirmScopeRisk": True})
+        assert edit["status"] == "ok", edit
+        last = deflection()
+    # The rib bends as a cantilever: about (40/30)^3 = 2.4, less the shear and the plate.
+    assert 1.8 < last / first < 2.5

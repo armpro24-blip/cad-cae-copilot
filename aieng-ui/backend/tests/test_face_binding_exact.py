@@ -31,10 +31,10 @@ pytest.importorskip("gmsh", reason="exact binding is read off a real gmsh mesh")
 build123d = pytest.importorskip("build123d", reason="the geometry comes from the CAD kernel")
 
 
-def _mesh(part, size: float) -> tuple[str, dict, dict]:
+def _mesh(part, size: float, work: Path | None = None) -> tuple[str, dict, dict]:
     from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes
 
-    work = Path(tempfile.mkdtemp(prefix="aieng_binding_"))
+    work = work or Path(tempfile.mkdtemp(prefix="aieng_binding_"))
     step = work / "part.step"
     build123d.export_step(part, str(step))
     quality: dict = {}
@@ -136,6 +136,24 @@ def test_a_boss_flush_with_a_side_face_is_meshed(size) -> None:
     ids, method = _FaceNodeResolver(nodes, text).nodes_for_face(_bore(0, 7, 8, 5, 15))
     assert method == "mesh_surface" and ids
     _assert_radius(nodes, ids, 0, 7, 8)
+
+
+@pytest.mark.parametrize("size", [2.5, 3.0, 3.5])
+def test_one_flat_element_does_not_have_a_ribbed_plate_refused(size) -> None:
+    from build123d import Axis, Box, Compound, Cylinder, Pos, SortBy, fillet
+
+    from app.simulation_runner import _parse_inp_elements, compute_mesh_quality
+
+    plate = Box(80, 50, 14)
+    for x, y in ((-26, -11), (-26, 11), (26, -11), (26, 11)):
+        plate -= Pos(x, y, 0) * Cylinder(5.5, 14)
+    plate = fillet(plate.edges().filter_by(Axis.Z).group_by(SortBy.LENGTH)[0], 3)
+    part = Compound(children=[plate, Pos(0, 0, 27) * Box(40, 6, 40)])
+    work = Path(tempfile.mkdtemp(prefix="aieng_flat_"))
+    _, nodes, quality = _mesh(part, size, work)
+
+    assert quality["netgen_retry"]["status"] == "positive", "the case no longer has a flat element"
+    assert compute_mesh_quality(nodes, _parse_inp_elements(work / "mesh.inp"))["verdict"] != "fail"
 
 
 def test_healing_that_would_change_a_solid_is_refused() -> None:

@@ -640,6 +640,13 @@ def _mesh_step(
             _check_volume_coverage(gmsh, volumes)
         elif solve_mesh is not None or quality_out is None or sizing_patch is not None:
             raise ValueError("No solid elements in mesh")
+        if (quality_out is not None and solve_mesh is None and not local_grid and not refine_faces
+                and int(element_order) >= 2 and quality["element_count"] and not quality["inverted_element_count"]
+                and _bad_corners(gmsh)[1]):
+            # One flat element in 24,065 had the mesh of an ordinary ribbed plate refused at 2.5, 3 and 3.5 mm.
+            _retry_netgen(gmsh, volumes, quality)
+            if quality["netgen_retry"]["status"] == "failed":
+                raise RuntimeError(f"Could not repair a flat element: {quality['netgen_retry']['error']}")
         if not local_grid and not refine_faces and int(element_order) >= 2 and quality["inverted_element_count"]:
             # Preserve the fragmented OCC model and physical tags, not the mesh.
             # Moving midsides to chords would change holes and shared interfaces.
@@ -1946,6 +1953,8 @@ def generate_mesh_for_package(
             hint = (
                 "The elements are too small for the part: pass a larger mesh_size_mm."
                 if isinstance(exc, MemoryError) else
+                "The file holds surfaces but no solid body. Export the part as a solid."
+                if "No 3D volumes" in detail else
                 "If the last CAD change warned of an invalid solid, undo it. Otherwise try another mesh_size_mm."
             )
             return {
