@@ -1861,6 +1861,11 @@ else:
 # substitutions ride on it to reach the tool response.
 if _AIENG_HELPER_ADJUSTMENTS:
     _aieng_mesh_meta["helper_adjustments"] = _AIENG_HELPER_ADJUSTMENTS
+from OCP.BRepCheck import BRepCheck_Analyzer as _AiengBRepCheck
+if not _AiengBRepCheck(result.wrapped).IsValid():
+    _aieng_base = getattr(globals().get("previous_result"), "wrapped", None)
+    _aieng_mesh_meta["invalid_solid"] = (
+        "inherited" if _aieng_base is not None and not _AiengBRepCheck(_aieng_base).IsValid() else "new")
 (out_stl.with_name("mesh_meta.json")).write_text(json.dumps(_aieng_mesh_meta, indent=2))
 
 try:
@@ -3807,13 +3812,32 @@ def _execute_build123d_cached(
     }
 
 
-def _helper_adjustments_from_mesh_meta(mesh_meta: Any) -> list[dict[str, Any]]:
-    """Helper substitutions (clamped radius, skipped fillet, degraded blend) the
-    runner recorded for this build — what was built instead of what was asked."""
+_INVALID_SOLID_WARNINGS = {
+    "new": (
+        "This change left an invalid solid (OpenCASCADE check). It may have removed or added the wrong "
+        "material, even if meshing succeeds. Undo it, then try another position, size or construction "
+        "until this warning is gone."
+    ),
+    "inherited": (
+        "The solid is invalid (OpenCASCADE check), and it already was before this change. Later cuts, "
+        "joins and meshes may be wrong. Repair the original part or undo the change that broke it."
+    ),
+}
+
+
+def _add_build_notes(result: dict[str, Any], mesh_meta: Any) -> None:
+    """Report what the runner recorded about this build beside the geometry.
+
+    Helper substitutions (clamped radius, skipped fillet, degraded blend) say what
+    was built instead of what was asked. An invalid solid is a warning.
+    """
     if not isinstance(mesh_meta, dict):
-        return []
+        return
     adjustments = mesh_meta.get("helper_adjustments")
-    return [a for a in adjustments if isinstance(a, dict)] if isinstance(adjustments, list) else []
+    if isinstance(adjustments, list) and (adjustments := [a for a in adjustments if isinstance(a, dict)]):
+        result["helper_adjustments"] = adjustments
+    if warning := _INVALID_SOLID_WARNINGS.get(mesh_meta.get("invalid_solid")):
+        result["warnings"] = [*(result.get("warnings") or []), warning]
 
 
 def _finish_execute_build123d_response(
@@ -3941,9 +3965,7 @@ def _finish_execute_build123d_response(
     }
     if critique_diff is not None:
         result["critique_diff"] = critique_diff
-    adjustments = _helper_adjustments_from_mesh_meta(mesh_meta)
-    if adjustments:
-        result["helper_adjustments"] = adjustments
+    _add_build_notes(result, mesh_meta)
     if _should_render_thumbnail(payload, response_detail):
         face_colors = _build_face_colors_from_mesh_meta(mesh_meta)
         ref_aieng_file = project.get("aieng_file")
@@ -9052,9 +9074,7 @@ def execute_build123d_code(
     # additive step worsened manufacturability vs the prior model.
     if append_critique_diff is not None:
         result["critique_diff"] = append_critique_diff
-    adjustments = _helper_adjustments_from_mesh_meta(mesh_meta)
-    if adjustments:
-        result["helper_adjustments"] = adjustments
+    _add_build_notes(result, mesh_meta)
 
     # Visual feedback loop: render a 4-view contact sheet so an agent can judge
     # silhouette and alignment, not just face/bbox numbers. When per-body
@@ -11365,9 +11385,7 @@ def _apply_parameter_edits(
         result.pop("thumbnail_png_base64", None)
     # An edit whose value a helper clamped reads as `identical` in the diff;
     # this says why.
-    adjustments = _helper_adjustments_from_mesh_meta(mesh_meta)
-    if adjustments:
-        result["helper_adjustments"] = adjustments
+    _add_build_notes(result, mesh_meta)
     return _drop_edit_repeats(result)
 
 
@@ -11646,9 +11664,7 @@ def _rebuild_after_part_edit(
     }
     if not thumb:
         result.pop("thumbnail_png_base64", None)
-    adjustments = _helper_adjustments_from_mesh_meta(mesh_meta)
-    if adjustments:
-        result["helper_adjustments"] = adjustments
+    _add_build_notes(result, mesh_meta)
     return _drop_edit_repeats(result)
 
 

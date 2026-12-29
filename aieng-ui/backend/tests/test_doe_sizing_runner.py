@@ -278,7 +278,7 @@ def test_inversion_refusal_precedes_patch(marginal_mesh, monkeypatch):
 
     from app import simulation_runner as sr
 
-    monkeypatch.setattr(sr, "_folded_corners", lambda _gmsh: np.eye(4, 3)[None])
+    monkeypatch.setattr(sr, "_bad_corners", lambda _gmsh: (np.eye(4, 3)[None], False))
 
     pkg, gmsh, repair, _, solver = marginal_mesh
     mesh = gmsh.model.mesh

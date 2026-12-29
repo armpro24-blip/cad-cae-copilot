@@ -712,3 +712,23 @@ def test_airplane_template_wing_is_centred_and_fin_points_up(tmp_path: Path, mon
     wing, fin, fuselage = bbox["wing"], bbox["tail_fin"], bbox["fuselage"]
     assert wing[1] == pytest.approx(-wing[4], abs=1e-3)       # spans -span/2 .. +span/2
     assert fin[5] > fuselage[5]                               # fin rises above the body
+
+
+def test_execute_response_warns_about_an_invalid_solid(tmp_path: Path, monkeypatch) -> None:
+    """A hole cut into an imported part removed the wrong material and still meshed."""
+    from app.cad_generation import execute_build123d_code
+
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path)
+    project_id = _project(settings, "broken")
+    broken = "from build123d import *\nbox = Box(10, 10, 10)\nresult = Solid(Shell(box.faces()[:5]))\n"
+
+    def warnings(code: str, mode: str = "replace") -> str:
+        out = execute_build123d_code(settings, project_id, {"code": code, "mode": mode, "thumbnail": False})
+        assert out["status"] == "ok", out
+        return " ".join(out.get("warnings") or [])
+
+    assert "invalid solid" not in warnings("from build123d import *\nresult = Box(10, 10, 10)\n")
+    assert "This change left an invalid solid" in warnings(broken)
+    assert "already was before this change" in warnings(
+        "from build123d import *\nresult = Compound(children=[previous_result, Pos(30, 0, 0) * Box(5, 5, 5)])\n", "append")

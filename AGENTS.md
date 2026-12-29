@@ -1296,7 +1296,8 @@ What remains is judged at the four points where CalculiX evaluates a C3D10. If
 one is not positive, `cae.generate_mesh` halves the element size near the folded
 elements only, up to three times (`fold_retry`, stopping above 100,000 elements),
 then refuses with `code: "inverted_elements"`. The rest of the part keeps the
-requested size. The pipeline reports this as `mesh.refined_near_folds`. A fold elsewhere in the element is accepted
+requested size. The pipeline reports this as `mesh.refined_near_folds`. Collapsed
+elements (almost no volume) left by these retries are refined in the same way. A fold elsewhere in the element is accepted
 with a `folded_c3d10` warning and its `locations_mm`; the pipeline repeats them
 in `mesh.folded_elements`. `folded_element_distance_mm` in `stress_peak` means
 the peak is within one element size of a fold: do not quote it without a finer
