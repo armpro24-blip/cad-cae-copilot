@@ -106,6 +106,9 @@ it.each([
   ["imported STEP", ["geometry/source.step", "geometry/normalized.step"], "glb"],
   ["embedded STL", ["geometry/source.step", "geometry/normalized.step", "geometry/preview.stl"], "stl"],
   ["both previews", ["geometry/source.step", "geometry/normalized.step", "geometry/preview.stl", "geometry/preview.glb"], "glb"],
+  ["archived edit", ["geometry/source.step", "geometry/generated.step", "geometry/source.py", "geometry/preview.stl", "geometry/preview.glb"], "glb"],
+  ["generated STL", ["geometry/generated.step", "geometry/preview.stl"], "stl"],
+  ["edit without preview", ["geometry/source.step", "geometry/normalized.step", "geometry/generated.step"], null],
   ["no CAD", ["manifest.json"], null],
   ["edited base", ["geometry/source.step", "geometry/normalized.step", "geometry/source.py"], null],
 ] as const)("opens a solved package with %s via the composed summary", async (_, paths, preview) => {
@@ -127,6 +130,19 @@ it.each([
     expect(result.current.effectiveViewerUrl).toBeNull();
   }
   expect(get).not.toHaveBeenCalledWith("/api/projects/p1");
+});
+
+it("drops the packaged edit preview when switching to a project without one", async () => {
+  setup();
+  const edited = await api.getProject("p1");
+  edited.project.status = "converted";
+  edited.members = ["geometry/generated.step", "geometry/preview.glb"];
+  vi.mocked(api.getProject).mockResolvedValueOnce(edited);
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.effectiveViewerUrl).toBe("/api/projects/p1/cad-preview?v=v1"));
+  await act(async () => result.current.refreshProjects("p2"));
+  expect(result.current.effectiveViewerUrl).toBeNull();
+  expect(result.current.effectiveViewerFormat).toBeNull();
 });
 
 it("restores an explicit project switch on same-tab reload without first loading p1", async () => {

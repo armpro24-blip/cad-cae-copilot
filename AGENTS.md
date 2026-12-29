@@ -1289,12 +1289,13 @@ holes and 1 mm fillets: 26 inverted tets at a 3 mm mesh, `cae.generate_mesh`
 reported success, and ccx aborted with `nonpositive jacobian`. The mesher now
 checks gmsh's scaled Jacobian (`quality.jacobian`). If any quadratic element is
 inverted, it re-meshes with 12 elements per circle (`curvature_retry`). If
-`cae.generate_mesh` still finds one, gmsh's high-order optimizer moves nodes along
-the CAD surfaces without adding elements (`fold_optimization`; it runs in a child
-process because a failure ends that process). It unfolded six of six recorded parts
-that the curvature retry had left folded. If one still remains, Netgen rebuilds the interior and the result
+`cae.generate_mesh` still finds one, Netgen rebuilds the interior and the result
 is kept only when the curved surface mesh is unchanged (`netgen_retry`). Measured
-on a plate with 40 pins at 3.4 mm: 93 inverted, then 1, then 0.
+on a plate with 40 pins at 3.4 mm: 93 inverted, then 1, then 0. If one still
+remains, gmsh's high-order optimizer moves nodes along the CAD surfaces without
+adding elements (`fold_optimization`). It runs in a child process, because a
+failure ends that process, and for at most 30 s. It unfolded six of six recorded
+parts that the first two steps had left folded.
 
 A round boss flush with a side face touches its edge in two vertices at one place,
 which gmsh refuses at every mesh size. The mesher then heals the geometry

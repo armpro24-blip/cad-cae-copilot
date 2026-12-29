@@ -678,12 +678,14 @@ def _mesh_step(
                 solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
                 and solve_mesh.recipe_local is None)
             if netgen_allowed and (sizing_patch is None or allow_folded) and element_order == 2:
-                if allow_folded and quality["inverted_element_count"]:
-                    # After the curvature retry, not instead of it: without its finer
-                    # hole edges, the stress at M3 holes in a plate came out 15 % lower.
-                    _unfold_in_place(gmsh, Path(step_path), work_dir, quality, heal)
                 if quality["inverted_element_count"]:
                     _retry_netgen(gmsh, volumes, quality)
+                # After the curvature retry, not instead of it: without its finer
+                # hole edges, the stress at M3 holes in a plate came out 15 % lower.
+                # After Netgen, which fixes a torus in 0.3 s where the optimizer ran for 50 s.
+                if (allow_folded and quality["inverted_element_count"]
+                        and quality.get("netgen_retry", {}).get("status") != "failed"):
+                    _unfold_in_place(gmsh, Path(step_path), work_dir, quality, heal)
                 if allow_folded:
                     _judge_folded(gmsh, volumes, quality, mesh_size_mm, strict_jacobian=strict_jacobian)
             if solve_mesh is not None and allow_folded and not all(solve_mesh.original_surfaces.values()):

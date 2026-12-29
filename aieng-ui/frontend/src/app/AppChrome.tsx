@@ -169,6 +169,7 @@ export function AppChrome({ app }: AppChromeProps) {
                   <ExportMenu
                     key={app.selectedId}
                     projectId={app.selectedId}
+                    members={app.summary?.project.id === app.selectedId ? app.summary.members : undefined}
                     hasProposal={Boolean(app.proposal)}
                     packetBusy={reviewPacketExporting}
                     onEvidencePacket={() => void exportReviewSupportPacket()}

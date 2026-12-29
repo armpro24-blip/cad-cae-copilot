@@ -7,6 +7,7 @@ import stat
 import tempfile
 import zipfile
 from contextlib import ExitStack, contextmanager
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,16 @@ def _measured_step(settings: Settings, pid: str) -> tuple[bytes, str | None, str
         generated = zipfile.Path(archive, "geometry/generated.step")
         report = render_changes(source, generated)
         return generated.read_bytes(), _geometry_id(archive), report
+
+
+def measured_step_zip(settings: Settings, project_id: str) -> bytes:
+    """Bundle the saved generated STEP and its measured changes in memory."""
+    content, _, report = _measured_step(settings, project_id)
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("model.step", content)
+        archive.writestr("model.changes.md", report)
+    return buffer.getvalue()
 
 
 def _destination(settings: Settings, pid: str, output: str) -> Path:

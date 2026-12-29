@@ -2,6 +2,7 @@
 import hashlib
 import json
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -156,6 +157,52 @@ def test_invalid_change_options(packaged, options):
     result = runtime.invoke_tool("cad.export_step", {**inp, "include_changes": True, **options})
     assert result["code"] == "invalid_include_changes"
     assert not list((package.parent / "exports").glob("out.*"))
+
+
+def test_download_measured_step(project, packaged, tmp_path):
+    _, client, pid = project
+    package, _ = packaged
+    step = tmp_path / "cylinder.step"
+    with zipfile.ZipFile(package, "a") as archive:
+        for member, radius in (("source", 2), ("generated", 3)):
+            cad.export_step(cad.Cylinder(radius, 10), str(step))
+            archive.write(step, f"geometry/{member}.step")
+
+    def state():
+        return {p: p.read_bytes() for p in package.parent.rglob("*") if p.is_file()}
+
+    before = state()
+    response = client.get(f"/api/projects/{pid}/model.zip")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"] == 'attachment; filename="model.zip"'
+    assert response.headers["cache-control"] == "no-store"
+    with zipfile.ZipFile(BytesIO(response.content)) as bundle:
+        assert sorted(bundle.namelist()) == ["model.changes.md", "model.step"]
+        assert bundle.read("model.step") == step.read_bytes()
+        report = bundle.read("model.changes.md").decode("utf-8")
+        assert "outer diameter 4.0000 → 6.0000 mm" in report
+        assert str(tmp_path) not in report and pid not in report
+    plain = client.get(f"/api/projects/{pid}/model.step")
+    assert plain.status_code == 200 and plain.content == step.read_bytes()
+    assert state() == before
+
+
+@pytest.mark.parametrize("source", [None, b"not a STEP solid"])
+def test_download_requires_measurable_pair(project, packaged, source):
+    _, client, pid = project
+    package, _ = packaged
+    with zipfile.ZipFile(package, "a") as archive:
+        current = archive.read("geometry/normalized.step")
+        archive.writestr("geometry/generated.step", current)
+        if source is not None:
+            archive.writestr("geometry/source.step", source)
+    response = client.get(f"/api/projects/{pid}/model.zip")
+    assert response.status_code == 422
+    assert "content-disposition" not in response.headers
+    detail = response.json()["detail"]
+    assert "download STEP alone" in detail and "source.step" not in detail and "snapshot" not in detail
+    assert client.get(f"/api/projects/{pid}/model.step").content == current
 
 
 @pytest.mark.parametrize("missing", ["source", "generated", "case_alias"])
