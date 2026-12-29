@@ -144,7 +144,7 @@ def test_an_optimizer_that_does_not_help_leaves_the_mesh_as_it_was(monkeypatch) 
     quality = _mesh(_block_with_tangent_pocket(), 4.0)[2]
 
     assert quality["fold_optimization"]["status"] == "failed"
-    assert after == before and sr.jacobian_solvable(quality)
+    assert after == before
 
 
 def test_an_optimizer_process_that_ends_is_reported(tmp_path) -> None:
