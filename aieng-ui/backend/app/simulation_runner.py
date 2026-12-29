@@ -366,15 +366,16 @@ def _refine_near(gmsh: Any, corners: Any, fields: list[int], mesh_size_mm: float
     return float(edges.min() / 2)
 
 
-def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) -> None:
-    """Accept leftover folds only outside the solver's points, and no collapsed element.
+def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float, *,
+                  strict_jacobian: bool = False) -> None:
+    """Only non-strict meshes may keep folds outside the solver's points.
 
     Otherwise refine near them, up to three times.
     """
     def judge() -> dict | None:
         # A failed Netgen pass leaves a mesh that `quality` does not describe.
         failed = quality.get("netgen_retry", {}).get("status") == "failed"
-        return None if failed or not quality["inverted_element_count"] else _solver_points(gmsh)
+        return None if strict_jacobian or failed or not quality["inverted_element_count"] else _solver_points(gmsh)
 
     points = judge()
     corners, collapsed = _bad_corners(gmsh)
@@ -411,6 +412,8 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float) 
             if not quality["inverted_element_count"]:
                 raise  # Nothing else would refuse the incomplete mesh.
             break
+    if strict_jacobian and collapsed and not quality["inverted_element_count"]:
+        raise ValueError("Collapsed elements remain after strict Jacobian repair")
     if points is not None and quality["inverted_element_count"]:
         quality["solver_points"] = points
 
@@ -474,6 +477,7 @@ def _mesh_with_gmsh(
     solve_mesh: _SolveMesh | None = None,
     local_grid: LocalGrid | None = None,
     refine_faces: list[dict] | None = None,
+    strict_jacobian: bool = False,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -619,7 +623,7 @@ def _mesh_with_gmsh(
                 if quality["inverted_element_count"]:
                     _retry_netgen(gmsh, volumes, quality)
                 if allow_folded:
-                    _judge_folded(gmsh, volumes, quality, mesh_size_mm)
+                    _judge_folded(gmsh, volumes, quality, mesh_size_mm, strict_jacobian=strict_jacobian)
             if solve_mesh is not None and allow_folded and not all(solve_mesh.original_surfaces.values()):
                 # The first mesh was too coarse to match a curved outline by area. Match it here instead.
                 found = _mapped_surfaces(gmsh, solve_mesh)
@@ -1710,6 +1714,7 @@ def generate_mesh_for_package(
     mesh_size_mm: float | None = None,
     element_order: int = DEFAULT_ELEMENT_ORDER,
     refine_area_mismatches: str | None = None,
+    strict_jacobian: bool = False,
 ) -> dict[str, Any]:
     """Mesh the package's STEP geometry with Gmsh and persist the FE mesh.
 
@@ -1725,6 +1730,7 @@ def generate_mesh_for_package(
     argument, then setup.yaml, solver settings, prior results, or automatic sizing.
     Pass the current source-deck input hash as refine_area_mismatches for one
     local adjustment at unchanged base size and order; recheck bindings afterward.
+    strict_jacobian requires positive Gmsh minSJ on ordinary C3D10 meshes.
 
     Returns a status dict. Degrades honestly: ``tools_unavailable`` when Gmsh is
     not importable, ``no_geometry`` when the package has no STEP, ``mesh_failed``
@@ -1758,6 +1764,10 @@ def generate_mesh_for_package(
     if isinstance(element_order, bool) or element_order not in (1, 2):
         return {"status": "error", "code": "bad_input", "message": "element_order must be 1 or 2."}
     order = element_order
+    if not isinstance(strict_jacobian, bool) or (strict_jacobian and (
+            order != 2 or refine_area_mismatches is not None)):
+        return {"status": "error", "code": "bad_input",
+                "message": "strict_jacobian must be boolean; true requires C3D10 without refine_area_mismatches."}
 
     with tempfile.TemporaryDirectory(prefix="aieng_generate_mesh_", ignore_cleanup_errors=True) as tmp_str:
         work = Path(tmp_str)
@@ -1774,6 +1784,8 @@ def generate_mesh_for_package(
             step_sha256 = hashlib.sha256(step_path.read_bytes()).hexdigest()
             refinement = {}
             options = {}
+            if strict_jacobian:
+                options["strict_jacobian"] = True
             if refine_area_mismatches is not None:
                 try:
                     faces = _area_mismatch_faces(package_path, work, refine_area_mismatches,
@@ -1821,6 +1833,14 @@ def generate_mesh_for_package(
         )
         nodes = _parse_inp_nodes(mesh_inp)
         elements = _parse_inp_elements(mesh_inp)
+
+    if strict_jacobian and elements and (
+        jacobian.get("inverted_element_count") != 0
+        or not (jacobian.get("min_scaled_jacobian") or 0) > 0
+    ):
+        return {"status": "mesh_failed", "code": "inverted_elements",
+                "message": "Strict recovery could not establish positive minimum scaled Jacobian. Try another mesh_size_mm.",
+                "target_size_mm": size, "jacobian": jacobian}
 
     # An element inverted where ccx evaluates it is not a quality concern but an
     # unsolvable mesh: ccx aborts with "nonpositive jacobian". Refuse here, where
