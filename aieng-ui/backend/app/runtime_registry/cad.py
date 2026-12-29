@@ -395,15 +395,15 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         read_only=True,
         input_schema=_schema("cad.validate_subpart"),
         description=(
-            "Read-only sandbox: test build123d fragments before committing, check one-offs and verify "
-            "final STEP. For stored dimensions use aieng.inspect_package face_query. Keep persistent "
-            "rules in saved require(condition,message). Preview original import via project_id and "
-            "cad.get_source imported_step(sha256), excluding edits and automatic saved code. For "
-            "readback import_step on cad.export_step path, print changed and preserved measurements "
-            f"without result. {_SHAPE_COMPARISON_HINT} With result returns build/error, solid/face counts, per-part and "
-            "total area/volume and union bounds. Valid requires a nonempty solid and no reported "
-            "preview BRepCheck failure. Unknown means build sanity only. No manifold or "
-            "manufacturing guarantee."
+            "Read-only build123d sandbox. Preview original STEP via project_id and cad.get_source "
+            "imported_step(sha256), excluding edits and automatic saved code. Stored dimensions: "
+            "aieng.inspect_package face_query. For through-hole edits check a nominal pin against "
+            "the whole part along the axis and report changed chamfers. Respect blind or segment limits. "
+            "Persist rules in saved require(condition,message). For final STEP import_step on "
+            "cad.export_step path, print changed and preserved measurements without result. "
+            f"{_SHAPE_COMPARISON_HINT} With result: build/error, solid/face counts, per-part and total "
+            "area/volume, union bounds. Valid needs a nonempty solid and no reported BRepCheck failure. "
+            "Unknown means build sanity only. No manifold or manufacturing guarantee."
         ),
     )
 
