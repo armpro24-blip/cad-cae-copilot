@@ -231,3 +231,24 @@ def test_realized_element_counts_drive_the_refinement_ratio(fake_project) -> Non
     assert stress["h_basis"] == "element_count"
     assert stress["apparent_order"] == pytest.approx(2.0, abs=1e-3)
     assert stress["extrapolated_value"] == pytest.approx(10.0, abs=1e-3)
+
+
+@pytest.mark.parametrize(("sizes", "counts", "dropped", "proposed"), [
+    ([8.0, 6.0, 4.5], [6525, 4474, 8827], [8.0], "[6.0, 4.5, 3.375]"),
+    ([8.0, 6.0, 4.5], [3000, 9000, 8827], [6.0], "[8.0, 4.5, 3.375]"),
+    ([8.0, 6.0, 4.5], [3000, 4474, 8827], None, None),
+])
+def test_a_coarse_size_with_more_elements_is_not_compared(fake_project, sizes, counts, dropped, proposed) -> None:
+    values = dict(zip(sizes, (0.02005, 0.019925, 0.020319)))
+    elements = dict(zip(sizes, counts))
+    report = run_mesh_convergence(
+        None, "p", mesh_sizes=sizes, metrics=["max_displacement"],
+        evaluate_value=lambda size: {"size": size, "metrics": {"max_displacement": values[size]},
+                                     "element_count": elements[size], "solver_executed": True})
+    compared = {level["size"] for level in report["convergence"]["max_displacement"]["levels"]}
+    assert compared == set(sizes) - set(dropped or [])
+    assert report.get("sizes_not_compared") == dropped
+    assert len(report["solves"]) == 3  # the solve itself is still reported
+    if dropped:
+        assert report["overall_verdict"] == "indeterminate"
+        assert f"mesh_sizes={proposed}" in report["next_step"]

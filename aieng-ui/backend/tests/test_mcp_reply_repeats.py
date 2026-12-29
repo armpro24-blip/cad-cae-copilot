@@ -84,3 +84,61 @@ def test_an_edit_reply_states_the_id_change_and_the_written_files_once() -> None
     assert out["topology_change"]["topology_changed"] is None
     assert out["geometry_verification"] == reply["geometry_verification"]
     assert out["receipt"] == reply["receipt"]
+
+
+def _solved(value, **changes) -> dict:
+    return {
+        "value": value, "metrics": {"mass": value}, "status": "feasible", "rank": 1, "error": None,
+        "credibility": {"tier": "executed_solver_result", "rank": 4, "signals": {"mesh_accuracy_band": "marginal"}},
+        "force_balance": {"status": "balanced", "residual_n": 0.001},
+        "mesh_accuracy": {"band": "marginal", "reason": "r", "recommended_action": "a", "element_order": 2,
+                          "jacobian": {"inverted_element_count": 0}},
+        **changes,
+    }
+
+
+def test_a_sizing_reply_keeps_what_tells_the_variants_apart() -> None:
+    doubted = _solved(
+        5.0, credibility={"tier": "unverified", "rank": 0, "downgrade_reason": "coarse mesh"},
+        force_balance={"status": "unbalanced", "residual_n": 90.0},
+        mesh_accuracy={"band": "unreliable", "element_order": 2, "jacobian": {"inverted_element_count": 3}})
+    reply = {"tool": "opt.sizing_sweep", "credibility": {"tier": "executed_solver_result", "rank": 4},
+             "variants": [_solved(6.0), doubted], "recommended": _solved(6.0)}
+    original = copy.deepcopy(reply)
+    out = without_repeats(reply)
+
+    assert reply == original
+    good, bad = out["variants"]
+    assert good == {"value": 6.0, "metrics": {"mass": 6.0}, "status": "feasible", "rank": 1,
+                    "force_balance": {"status": "balanced"},
+                    "mesh_accuracy": {"band": "marginal", "reason": "r", "recommended_action": "a"}}
+    assert bad["credibility"] == {"tier": "unverified", "downgrade_reason": "coarse mesh"}
+    assert bad["force_balance"] == doubted["force_balance"]
+    assert bad["mesh_accuracy"] == doubted["mesh_accuracy"]
+    assert out["recommended"] == {"value": 6.0, "rank": 1, "metrics": {"mass": 6.0}}
+
+
+def test_a_winner_that_no_variant_describes_stays_whole() -> None:
+    winner = _solved(7.0)
+    assert without_repeats({"tool": "opt.sizing_sweep", "variants": [_solved(6.0)],
+                            "recommended": winner})["recommended"] == winner
+
+
+def test_a_convergence_reply_states_a_shared_warning_once() -> None:
+    unread = "The mesh records no geometry revision, so it cannot be checked."
+    solves = [{"size": size, "warnings": [unread, "renamed material", *extra]}
+              for size, extra in ((8, ["folded"]), (6, []), (4, []))]
+    level = {"size": 4, "value": 1.0, "element_count": 9.0}
+    out = without_repeats({"tool": "cae.mesh_convergence", "solves": solves, "convergence": {
+        "max_displacement": {"verdict": "converged", "honesty": {"note": "n"}, "levels": [{**level, "node_count": 20.0}]}}})
+    assert out["warnings_of_every_solve"] == ["renamed material"]
+    assert [row["warnings"] for row in out["solves"]] == [["folded"], [], []]
+    assert out["convergence"] == {"max_displacement": {"verdict": "converged", "levels": [level]}}
+
+
+def test_studies_that_did_not_run_are_passed_through() -> None:
+    for tool in ("opt.sizing_sweep", "opt.doe_sizing_study", "cae.mesh_convergence"):
+        refusal = {"tool": tool, "status": "error", "message": "m"}
+        assert without_repeats(refusal) == refusal
+        empty = {"tool": tool, "variants": [], "solves": [], "recommended": None}
+        assert without_repeats(empty) == empty
