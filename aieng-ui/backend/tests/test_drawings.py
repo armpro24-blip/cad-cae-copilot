@@ -87,6 +87,37 @@ def test_drawing_states_the_part_and_follows_an_edit(workbench) -> None:
     assert "drawing" not in runtime.invoke_tool("cad.get_source", {"project_id": project_id})
 
 
+def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
+    from build123d import Box, Cylinder, Pos
+
+    from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
+
+    plate = Box(30, 20, 12)
+    for x in (-7, 7):
+        plate -= Pos(x, 0, -4) * Cylinder(2, 6)
+        plate -= Pos(x, 0, 0) * Box(5, 5, 2)
+        plate -= Pos(x, 0, 4) * Cylinder(4, 6)
+    views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
+    missing = _fill_views(plate, views, ((-15, -10, -6), (15, 10, 6)))
+    assert not [c.text for v in views for c in v.callouts]
+    assert any("irregular hole" in line for line in missing)
+
+
+def test_separate_coaxial_holes_keep_their_callouts() -> None:
+    from build123d import Box, Cylinder, Pos
+
+    from app.drawing_sheet import _holes, _rounds
+
+    plate = Box(30, 20, 12) - Pos(0, 0, -4) * Cylinder(2, 6) - Pos(0, 0, 4) * Cylinder(4, 6)
+    for part, expected in (
+        (plate, {"%%c4 x 5 DEEP", "%%c8 x 5 DEEP"}),
+        (plate - Pos(3, 0, 0) * Box(30, 22, 2), {"%%c4 THRU", "%%c8 THRU"}),
+    ):
+        holes, unclear = _holes(part, _rounds(part)[0])
+        assert not unclear
+        assert {text for _, text in holes} == expected
+
+
 def test_what_cannot_be_dimensioned_is_said_on_the_sheet(workbench) -> None:
     project_id = _project("""
 from build123d import *
