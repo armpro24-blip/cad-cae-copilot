@@ -777,8 +777,49 @@ def test_combined_step_faces(combined_step):
         for owner, x in (("body_001", 3), ("body_002", 13)):
             assert sides[owner]["id"].startswith(f"step:{role}:{owner}:")
             assert sides[owner]["axis_point"][0] == pytest.approx(x)
-        assert "body_map" not in result["scope"]
+        assert ("body_map" in result["scope"]) == (role == "source")
     assert "Expected one transferable STEP root" in inspect(compare_step_pair=True)["message"]
+
+
+def test_compare_paired_import_to_reordered_assembly(combined_step, tmp_path):
+    from build123d import Compound, Cylinder, Pos
+
+    inspect = combined_step
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    create_package("delivery", delivery, overwrite=True)
+    got = _step(delivery, "generated", Compound(children=[
+        Pos(13, 0, 0) * Cylinder(2, 10), Pos(3, 0, 0) * Cylinder(1, 10),
+    ]))
+    target = dict(project_id=other, reference_member="source", delivered_member="generated")
+    assert "body_map" in inspect(compare_step_to=target)["message"]
+    ref = inspect(face_query=dict(step_member="source"))
+    pairs = [dict(reference="body_001", delivered="body_002"), dict(reference="body_002", delivered="body_001")]
+    mapping = dict(reference_sha256=ref["sha256"], delivered_sha256=got, pairs=pairs)
+    changed, unchanged = inspect(compare_step_to=dict(target, body_map=mapping))["body_pairs"]
+    assert changed["removed"]["volume_mm3"] == pytest.approx(30 * math.pi)
+    assert changed["added"]["volume_mm3"] == 0
+    assert unchanged["added"]["volume_mm3"] == unchanged["removed"]["volume_mm3"] == 0
+    stale = dict(mapping, delivered_sha256="0" * 64)
+    assert "Stale" in inspect(compare_step_to=dict(target, body_map=stale))["message"]
+
+
+def test_paired_identity_includes_placement(combined_step, project, tmp_path):
+    package, inspect = project
+    other, delivery = _make_project(_make_settings(tmp_path), "delivery", "part.aieng")
+    delivery.write_bytes(package.read_bytes())
+    ref = combined_step(face_query=dict(step_member="source"))
+    ids = ["body_001", "body_002"]
+
+    def compare(order):
+        pairs = [dict(reference=a, delivered=b) for a, b in zip(ids, order)]
+        mapping = dict(reference_sha256=ref["sha256"], delivered_sha256=ref["sha256"], pairs=pairs)
+        return inspect(compare_step_to=dict(project_id=other, reference_member="source", body_map=mapping))
+
+    same = compare(ids)["body_pairs"]
+    assert len(same) == 2 and all(p["method"] == "identical_occt_binary_brep" for p in same)
+    for pair in compare(reversed(ids))["body_pairs"]:
+        assert pair["added"]["volume_mm3"] == pytest.approx(40 * math.pi)
+        assert pair["removed"]["volume_mm3"] == pytest.approx(40 * math.pi)
 
 
 def test_reject_non_solid_second_root(project, tmp_path):

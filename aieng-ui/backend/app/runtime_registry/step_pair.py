@@ -170,7 +170,7 @@ def read_step_faces(snapshot: Path, role: str, land_faces: dict[str, TopoDS_Face
             "Measurements depend on kernel tolerances. Face and body IDs are local to this "
             "STEP hash only, not project selections. No revision or design intent inferred."
             + (" Use body IDs with this sha256 in compare_step_to.body_map for source or generated."
-               if assembly and not multi_root and role != "normalized" and "excluded_vertex_count" not in info else "")
+               if assembly and role != "normalized" and "excluded_vertex_count" not in info else "")
             + _vertex_scope(**{role: info})
         ),
     }, faces
@@ -566,9 +566,11 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
     """Compare selected STEP members of two package snapshots."""
     members = {"source": "geometry/source.step", "generated": "geometry/generated.step"}
     with ZipFile(snapshot) as archive:
-        reference, ref_info = _read(archive, members[reference_member], exclude_vertices=body_map is None)
+        reference, ref_info = _read(archive, members[reference_member], exclude_vertices=body_map is None,
+                                    allow_multiple_roots=True)
     with ZipFile(delivery) as archive:
-        delivered, delivered_info = _read(archive, members[delivered_member], exclude_vertices=body_map is None)
+        delivered, delivered_info = _read(archive, members[delivered_member], exclude_vertices=body_map is None,
+                                    allow_multiple_roots=True)
     result = {
         "reference": {"project_id": project_id, **ref_info},
         "delivered": {"project_id": delivery_id, **delivered_info},
@@ -612,9 +614,25 @@ def compare_step_to(snapshot: Path, project_id: str, reference_member: str,
     return result
 
 
+def _same_brep(before: TopoDS_Shape, after: TopoDS_Shape) -> bool:
+    # Coincident cuts can produce invalid solids. Compare the full placed BReps first.
+    from OCP.BinTools import BinTools
+
+    left, right = BytesIO(), BytesIO()
+    BinTools.Write_s(before, left)
+    BinTools.Write_s(after, right)
+    return left.tell() > 0 and left.getvalue() == right.getvalue()
+
+
 def _cuts(before: TopoDS_Shape, after: TopoDS_Shape, before_volume: float, after_volume: float,
           pair: dict | None = None, *, archive: ZipFile | None = None, evidence: str = "") -> dict:
     net = after_volume - before_volume
+    if pair and net == 0 and _same_brep(before, after):
+        return {
+            "method": "identical_occt_binary_brep",
+            "added": {"volume_mm3": 0.0, "bounds_xyz_mm": None},
+            "removed": {"volume_mm3": 0.0, "bounds_xyz_mm": None},
+        }
     try:
         added = _difference(after, before)
         removed = _difference(before, after)
