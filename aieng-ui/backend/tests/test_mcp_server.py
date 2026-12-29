@@ -705,6 +705,65 @@ def test_portable_acceptance_invalid_evidence(receive_project):
     assert not (project / "exports").exists()
 
 
+def test_convert_step_pair(empty_receiver, tmp_path):
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    pytest.importorskip("build123d")
+    from build123d import Box, Pos, export_step
+
+    call, project = empty_receiver
+    first, second = tmp_path / "first.step", tmp_path / "second.STP"
+    export_step(Box(2, 2, 2), first)
+    export_step(Pos(10, 0, 0) * Box(4, 2, 2), second)
+    export_step(Box(99, 99, 99), tmp_path / "other.step")
+    originals = first.read_bytes(), second.read_bytes()
+    args = dict(project_id=project.name, sourcePath=str(first), secondStepPath=str(second))
+    result = call("aieng_convert", **args)
+    assert result["status"] == "completed" and result["source_type"] == "step", result
+    assert result["shape_ir_execution"] is None
+    assert result["imported"]["bodies"] == 2
+    assert result["imported"]["size_mm"] == [13, 2, 2]
+    assert result["step_enrichment"]["package_path"] == result["out_path"]
+    active = Path(result["out_path"])
+    metadata = json.loads((project / "metadata.json").read_text())
+    assert project / metadata["aieng_file"] == active and not metadata.get("source_step")
+    with ZipFile(active) as archive:
+        assert archive.read("geometry/source.step") not in originals
+        assert "geometry/source.py" not in archive.namelist()
+    before = active.read_bytes()
+    assert call("aieng_convert", **args)["status"] == "error"
+    assert active.read_bytes() == before
+    assert (first.read_bytes(), second.read_bytes()) == originals
+
+
+def test_convert_step_pair_rejections(empty_receiver, tmp_path):
+    call, project = empty_receiver
+    first, second = tmp_path / "first.step", tmp_path / "second.stp"
+    first.write_bytes(b"invalid")
+    second.write_bytes(b"invalid")
+    args = dict(project_id=project.name, sourcePath=str(first), secondStepPath=str(second))
+    before = (project / "metadata.json").read_bytes()
+    for override, reason in (
+        ({"sourcePath": ""}, "sourcePath"),
+        ({"secondStepPath": second.name}, "secondStepPath"),
+        ({"secondStepPath": str(first)}, "different"),
+        ({"sourcePath": str(first.with_suffix(".aieng"))}, "STEP/STP"),
+        ({"secondStepPath": str(second.with_suffix(".json"))}, "STEP/STP"),
+        ({"overwrite": True}, "only"),
+        ({"outPath": str(tmp_path / "other.aieng")}, "only"),
+        ({"converterId": "shape_ir_reference"}, "only"),
+        ({"newRevision": True}, "only"),
+        ({"executeShapeIr": True}, "only"),
+        ({}, ""),
+    ):
+        result = call("aieng_convert", **(args | override))
+        assert result["status"] == "error" and reason in result["message"], result
+    assert (project / "metadata.json").read_bytes() == before
+    assert not list(project.rglob("*.aieng"))
+    assert not (tmp_path / "other.aieng").exists()
+
+
 def test_import_validation_receipt(empty_receiver, tmp_path) -> None:
     from pathlib import Path
     from zipfile import ZipFile

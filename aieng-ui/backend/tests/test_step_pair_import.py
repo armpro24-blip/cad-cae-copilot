@@ -1,0 +1,78 @@
+from io import BytesIO
+
+import pytest
+
+pytest.importorskip("OCP.STEPControl")
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_SOLID
+from OCP.TopoDS import TopoDS_Compound
+
+from app.step_pair_import import combine_step_pair
+
+
+def write(path, *shapes):
+    writer = STEPControl_Writer()
+    for shape in shapes:
+        assert writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(path)) == IFSelect_RetDone
+    return path
+
+
+def test_order_placement_hole_and_overlap(tmp_path):
+    block = BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, 2), 10, 10, 5).Shape()
+    bore = BRepPrimAPI_MakeCylinder(2, 10).Shape()
+    plate = write(tmp_path / "plate.step", BRepAlgoAPI_Cut(block, bore).Shape())
+    axis = gp_Ax2(gp_Pnt(20, 0, -2), gp_Dir(0, 0, 1))
+    pin = write(tmp_path / "pin.step", BRepPrimAPI_MakeCylinder(axis, 2, 82).Shape())
+    # Reinterpret the plate's numbers as centimetres.
+    plate.write_bytes(plate.read_bytes().replace(b".MILLI.", b".CENTI."))
+
+    reader = STEPControl_Reader()
+    assert reader.ReadStream("pair.step", BytesIO(combine_step_pair(plate, pin))) == IFSelect_RetDone
+    assert reader.NbRootsForTransfer() == reader.TransferRoots() == 2
+    for i, bounds in enumerate([(-50, -50, 20, 50, 50, 70), (18, -2, -2, 22, 2, 80)], 1):
+        shape = reader.Shape(i)
+        assert shape.ShapeType() == TopAbs_SOLID
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(shape, box)
+        assert box.Get() == pytest.approx(bounds, abs=1e-6)
+        assert BRepClass3d_SolidClassifier(shape, gp_Pnt(21, 0, 40), 1e-6).State() == TopAbs_IN
+    assert BRepClass3d_SolidClassifier(reader.Shape(1), gp_Pnt(0, 0, 40), 1e-6).State() == TopAbs_OUT
+
+
+@pytest.mark.parametrize("kind", ["garbage", "truncated", "concatenated", "invalid", "open", "multiple", "mixed"])
+def test_reject_incomplete_or_extra_geometry(tmp_path, kind):
+    box = BRepPrimAPI_MakeBox(1, 2, 3)
+    good = write(tmp_path / "good.step", box.Shape())
+    bad = tmp_path / "bad.step"
+    data = good.read_bytes()
+    if kind == "multiple":
+        write(bad, box.Shape(), BRepPrimAPI_MakeCylinder(1, 3).Shape())
+    elif kind == "mixed":
+        builder = BRep_Builder()
+        compound = TopoDS_Compound()
+        builder.MakeCompound(compound)
+        builder.Add(compound, box.Shape())
+        builder.Add(compound, box.TopFace())
+        write(bad, compound)
+    elif kind == "open":
+        write(bad, box.TopFace())
+    elif kind == "invalid":
+        # Collapse a corner onto another without updating the edge curves.
+        bad.write_bytes(data.replace(b"(1.,2.,3.)", b"(1.,2.,0.)"))
+    else:
+        bad.write_bytes({
+            "garbage": b"not STEP\nEND-ISO-10303-21;",
+            "truncated": data[:-30],
+            "concatenated": data * 2,
+        }[kind])
+    with pytest.raises(ValueError):
+        combine_step_pair(good, bad)

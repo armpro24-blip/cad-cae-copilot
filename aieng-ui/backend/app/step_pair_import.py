@@ -1,0 +1,63 @@
+"""Combine two explicitly supplied STEP solids without changing their placement."""
+
+import math
+from io import BytesIO
+from pathlib import Path
+
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepGProp import BRepGProp
+from OCP.GProp import GProp_GProps
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TColStd import TColStd_SequenceOfAsciiString as Units
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
+from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
+
+
+def _read_solid(path: Path) -> TopoDS_Shape:
+    data = path.read_bytes()
+    # OCCT can accept an incomplete exchange or stop after the first one.
+    end = b"END-ISO-10303-21;"
+    if not data.rstrip().endswith(end) or data.count(end) != 1:
+        raise ValueError(f"Expected one complete STEP file: {path.name}")
+    reader = STEPControl_Reader()
+    if (reader.ReadStream("part.step", BytesIO(data)) != IFSelect_RetDone
+            or not reader.WS().ModelCheckList().IsEmpty(True)):
+        raise ValueError(f"Invalid STEP file: {path.name}")
+    reader.SetSystemLengthUnit(1.0)  # Convert declared lengths to mm.
+    lengths = Units()
+    reader.FileUnits(lengths, Units(), Units())
+    if lengths.Size() != 1 or not lengths.Value(1).ToCString().strip():
+        raise ValueError(f"Expected one STEP length unit: {path.name}")
+    if (reader.NbRootsForTransfer() != 1 or reader.TransferRoots() != 1
+            or not reader.WS().TransferReader().LastCheckList().IsEmpty(False)):
+        raise ValueError(f"Expected one transferable STEP root: {path.name}")
+
+    # Unwrap singleton assemblies only: searching for a solid could drop siblings.
+    shape = reader.OneShape()
+    while not shape.IsNull() and shape.ShapeType() == TopAbs_COMPOUND and shape.NbChildren() == 1:
+        shape = TopoDS_Iterator(shape).Value()
+    if shape.IsNull() or shape.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(shape).IsValid():
+        raise ValueError(f"Expected exactly one valid STEP solid: {path.name}")
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props, True)
+    if not math.isfinite(props.Mass()) or props.Mass() <= 0:
+        raise ValueError(f"Invalid closed solid volume: {path.name}")
+    return shape
+
+
+def combine_step_pair(first: Path, second: Path) -> bytes:
+    """Write two independent STEP roots in input order and mm, or raise ValueError."""
+    try:
+        writer = STEPControl_Writer()
+        for path in (first, second):
+            if writer.Transfer(_read_solid(path), STEPControl_AsIs) != IFSelect_RetDone:
+                raise ValueError(f"Cannot export STEP solid: {path.name}")
+        output = BytesIO()
+        if writer.WriteStream(output) != IFSelect_RetDone:
+            raise ValueError("Cannot write STEP pair.")
+        return output.getvalue()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Cannot read or combine STEP solids.") from exc

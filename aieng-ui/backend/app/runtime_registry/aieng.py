@@ -776,6 +776,30 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             return {"ok": False, "tool": "aieng.convert", "status": "error",
                     "code": "conversion_failed", "message": str(exc)}
 
+    def _fresh_project(pid: str, stack: ExitStack | None = None) -> tuple[Path, dict[str, Any]]:
+        folder = project_dir(active_settings, pid)
+        if folder.resolve() != active_settings.projects_root.resolve() / pid:
+            raise ValueError("Invalid project directory")
+        metadata = folder / "metadata.json"
+        lock = folder / "selection.json.lock"
+        if (not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_nlink != 1
+                or lock.is_symlink() or (lock.exists() and lock.stat().st_nlink != 1)):
+            raise ValueError("Invalid or missing project metadata or lock")
+        if stack is not None:
+            stack.enter_context(FileLock(str(lock), timeout=30))
+        project = get_project(active_settings, pid)
+        if (project["id"] != pid or project["status"] != "empty"
+                or any(project.get(key) for key in ("source_step", "aieng_file", "web_asset"))):
+            raise ValueError("Receive into a fresh project created with aieng_create_project")
+        for entry in folder.iterdir():
+            if entry in (metadata, lock):
+                continue
+            if (entry.name not in {"packages", "source", "viewer", "logs"}
+                    or entry.resolve() != folder.resolve() / entry.name
+                    or not entry.is_dir() or any(entry.iterdir())):
+                raise ValueError("Project is not empty; use aieng_create_project first")
+        return folder, project
+
     def _receive_package(inp: dict[str, Any], source: Path) -> dict[str, Any]:
         pid = inp.get("project_id")
         if not isinstance(pid, str) or not pid:
@@ -787,27 +811,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         if not source.is_absolute() or source.drive.startswith("\\\\") or not source.is_file():
             raise ValueError("Provide an absolute local .aieng file path")
 
-        folder = project_dir(active_settings, pid)
-        if folder.resolve() != active_settings.projects_root.resolve() / pid:
-            raise ValueError("Invalid project directory")
-        metadata = folder / "metadata.json"
-        lock = folder / "selection.json.lock"
-        if (not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_nlink != 1
-                or lock.is_symlink() or (lock.exists() and lock.stat().st_nlink != 1)):
-            raise ValueError("Invalid or missing project metadata or lock")
-        with FileLock(str(lock), timeout=30):
-            project = get_project(active_settings, pid)
-            if (project["id"] != pid or project["status"] != "empty"
-                    or any(project.get(key) for key in ("source_step", "aieng_file", "web_asset"))):
-                raise ValueError("Receive into a fresh project created with aieng_create_project")
-            for entry in folder.iterdir():
-                if entry in (metadata, lock):
-                    continue
-                if (entry.name not in {"packages", "source", "viewer", "logs"}
-                        or entry.resolve() != folder.resolve() / entry.name
-                        or not entry.is_dir() or any(entry.iterdir())):
-                    raise ValueError("Project is not empty; use aieng_create_project first")
-
+        with ExitStack() as stack:
+            folder, project = _fresh_project(pid, stack)
             destination = folder / "packages" / f"{source.stem}.aieng"
             package_sha256 = _copy_valid_package(source, destination, hash_package=True)
             relative = project_relpath(active_settings, pid, destination)
@@ -844,6 +849,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         model_id: str | None = inp.get("modelId") or inp.get("model_id")
         execute_shape_ir: bool = bool(inp.get("executeShapeIr", inp.get("execute_shape_ir", True)))
 
+        pair = "secondStepPath" in inp
+        if pair and (not isinstance(project_id, str) or not project_id
+                     or inp.keys() != {"project_id", "sourcePath", "secondStepPath"}):
+            raise ValueError("Use only project_id, sourcePath and secondStepPath for a STEP pair")
+
         new_revision = inp.get("newRevision", False)
         if not isinstance(new_revision, bool):
             raise ValueError("newRevision must be a boolean")
@@ -859,6 +869,29 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise ValueError("newRevision cannot use overwrite, outPath or converterId")
             # Check existence before creating any project directories or lock files.
             get_project(active_settings, project_id)
+
+        if pair:
+            # Preflight without creating a lock file, then recheck under lock after parsing.
+            _fresh_project(project_id)
+            paths = []
+            for key in ("sourcePath", "secondStepPath"):
+                path = Path(inp[key]) if isinstance(inp[key], str) else Path()
+                if (not path.is_absolute() or path.drive.startswith("\\\\")
+                        or path.suffix.lower() not in {".step", ".stp"}
+                        or path.resolve().drive.startswith("\\\\") or not path.is_file()):
+                    raise ValueError(f"{key} must be an absolute local STEP/STP file")
+                paths.append(path)
+            if paths[0].samefile(paths[1]):
+                raise ValueError("Provide two different STEP files")
+            from ..step_pair_import import combine_step_pair
+
+            combined = combine_step_pair(*paths)
+            _fresh_project(project_id, stack)
+            stage = stack.enter_context(TemporaryDirectory())
+            source = Path(stage) / "combined.step"
+            source.write_bytes(combined)
+            source_path_str = str(source)
+            execute_shape_ir = False
 
         # Resolve source_path from project.source_step if not provided
         if not source_path_str and project_id:
@@ -908,7 +941,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
 
         destination = out_path
         next_revision = None
-        if project_id:
+        if pair:
+            out_path = Path(stage) / destination.name
+        elif project_id:
             folder = project_dir(active_settings, project_id)
             # Serialize package switches with other imports and viewer writes.
             stack.enter_context(FileLock(str(folder / "selection.json.lock")))
@@ -1143,18 +1178,19 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             status = default_revalidation_status()
             status.update(current_geometry_revision=next_revision, triggering_tool="aieng.convert")
             _write_revalidation_status_dict(out_path, status)
-            if out_path != destination:
-                if new_revision:
-                    # The STEP importer checks existence then opens for writing.
-                    # Publish exclusively even if another writer raced our lock.
-                    from shutil import copyfileobj
+        if out_path != destination:
+            if new_revision or pair:
+                # Publish exclusively even if another writer raced our lock.
+                from shutil import copyfileobj
 
-                    with out_path.open("rb") as src, destination.open("xb") as dst:
-                        copyfileobj(src, dst)
-                else:
-                    out_path.replace(destination)
-                out_path = destination
-                result["out_path"] = str(destination)
+                with out_path.open("rb") as src, destination.open("xb") as dst:
+                    copyfileobj(src, dst)
+            else:
+                out_path.replace(destination)
+            out_path = destination
+            result["out_path"] = str(destination)
+            if step_enrichment and "package_path" in step_enrichment:
+                step_enrichment["package_path"] = str(destination)
 
         preview_result: dict[str, Any] | None = None
 
@@ -1180,12 +1216,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                             sources.append(imported.name)
                 proj["status"] = "converted"
                 save_project(active_settings, proj)
-                if replacing_step and get_project(active_settings, project_id).get("aieng_file") != rel_out:
+                if (replacing_step or pair) and get_project(active_settings, project_id).get("aieng_file") != rel_out:
                     raise ValueError("Project did not retain the new active package")
                 if shape_ir_execution and shape_ir_execution.get("status") == "ok":
                     preview_result = convert_asset(active_settings, project_id)
             except Exception as exc:
-                if replacing_step:
+                if replacing_step or pair:
                     raise ValueError(f"Failed to activate {out_path}: {exc}") from exc
                 log_exception(
                     LOGGER,
