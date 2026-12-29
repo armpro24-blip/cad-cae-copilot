@@ -41,6 +41,7 @@ from fastapi import HTTPException
 from filelock import FileLock
 
 from .config import ensure_aieng_on_path
+from .part_constants import constants_by_part
 from .snapshots import before_edit, record_undo
 from . import warm_python
 from .process_limits import MemoryCapExceeded, contain, memory_cap_message, run_limited
@@ -3489,7 +3490,7 @@ def _group_changed_parts(regression: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-_BUILD123D_CACHE_FORMAT_VERSION = "4"
+_BUILD123D_CACHE_FORMAT_VERSION = "5"
 def _parse_cache_env(key: str, default: int) -> int:
     try:
         return int(os.environ[key])
@@ -5008,98 +5009,6 @@ def _match_constant_to_feature(const_name: str, feature_name: str) -> bool:
     return False
 
 
-def _constants_to_part_labels(source_code: str, constant_names: Any) -> dict[str, set[str]]:
-    """Map each constant to the named-part label(s) whose source assignment USES it (#288).
-
-    Resolves the ``<var> = ...CONST...`` / ``<var>.label = "<part>"`` chain so a
-    constant binds to the part it actually builds, instead of name-token overlap
-    (which gave both gearbox gears *both* gear-diameter constants). A constant used
-    by exactly one labelled part binds there precisely; one used by several is
-    shared. Same-line use only — multi-line/contextual builds fall back to tokens.
-    """
-    names = {str(n) for n in (constant_names or [])}
-    if not names:
-        return {}
-    var_to_label: dict[str, str] = {}
-    for m in re.finditer(r'(\w+)\s*\.\s*label\s*=\s*["\']([^"\']+)["\']', source_code):
-        var_to_label[m.group(1)] = m.group(2)
-    if not var_to_label:
-        return {}
-    word_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
-    const_to_labels: dict[str, set[str]] = {}
-    for line in source_code.splitlines():
-        am = re.match(r'\s*(\w+)\s*=(?!=)', line)  # an assignment LHS (not ==, not .label)
-        if not am:
-            continue
-        label = var_to_label.get(am.group(1))
-        if not label:
-            continue
-        for w in word_re.findall(line):
-            if w in names:
-                const_to_labels.setdefault(w, set()).add(label)
-    for const, label in _builder_block_constants(source_code, names, var_to_label).items():
-        const_to_labels.setdefault(const, set()).add(label)
-    return const_to_labels
-
-
-def _builder_block_constants(
-    source_code: str, names: set[str], var_to_label: dict[str, str]
-) -> dict[str, str]:
-    """Constants used inside a ``with BuildPart() as bp:`` block → that part's label.
-
-    The bare same-line scan above only sees ``<var> = ...CONST...`` assignments,
-    but the dominant build123d idiom puts the primary body's dimensions on
-    *non-assignment* lines inside a builder context::
-
-        with BuildPart() as bp:
-            Box(PLATE_LENGTH, PLATE_WIDTH, PLATE_THICKNESS)   # invisible to the
-        base_plate = bp.part                                  # same-line scan
-        base_plate.label = "base_plate"
-
-    Without this pass those constants have no usage binding at all, so a merely
-    incidental use by ANOTHER part — e.g. positioning a rib with
-    ``rib_main = rib_main.moved(Location((0, 0, PLATE_THICKNESS)))`` — becomes
-    the only usage found and captures the constant outright (measured: editing
-    the rib's "thickness_mm" resized the plate, `regression_diff` verdict
-    `collateral_change`). Reading the builder block binds each constant to the
-    part it actually dimensions.
-
-    Blocks are delimited by indentation, so nested ``with BuildSketch(...)``
-    lines belong to their enclosing part. A block whose ``<builder>.part`` is
-    never assigned to a labelled variable is skipped (nothing to bind to).
-    """
-    builder_to_label: dict[str, str] = {}
-    for m in re.finditer(r'(\w+)\s*=\s*(\w+)\s*\.\s*part\b', source_code):
-        label = var_to_label.get(m.group(1))
-        if label:
-            builder_to_label[m.group(2)] = label
-    if not builder_to_label:
-        return {}
-
-    word_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
-    block_re = re.compile(r'^(\s*)with\s+BuildPart\s*\(.*\)\s*as\s+(\w+)\s*:')
-    out: dict[str, str] = {}
-    lines = source_code.splitlines()
-    for index, line in enumerate(lines):
-        header = block_re.match(line)
-        if not header:
-            continue
-        label = builder_to_label.get(header.group(2))
-        if not label:
-            continue
-        header_indent = len(header.group(1).expandtabs())
-        for body_line in lines[index + 1:]:
-            if not body_line.strip():
-                continue
-            indent = len(body_line) - len(body_line.lstrip())
-            if len(body_line[:indent].expandtabs()) <= header_indent:
-                break
-            for word in word_re.findall(body_line):
-                if word in names:
-                    out.setdefault(word, label)
-    return out
-
-
 def _detect_advanced_features(features: list[dict[str, Any]], source_code: str) -> None:
     """Tag advanced modelling operations (loft / revolve / sweep / fillet / mirror)
     and quality-helper usage onto ``features`` from source-code patterns, so the
@@ -5409,7 +5318,7 @@ def _enrich_feature_graph_with_source_params(
                 existing.append({"name": k, **v})
 
     # Source-usage binding (#288): which part(s) actually use each constant.
-    const_to_labels = _constants_to_part_labels(source_code, constants.keys())
+    const_to_labels = constants_by_part(source_code, constants)
     # A constant used by 2+ labelled parts is shared — treat it like a global so it
     # lands in Global Parameters (shared_dimensions) instead of being mis-attributed
     # to one part (this is what split the gearbox's GEAR_WIDTH from per-gear dims).
