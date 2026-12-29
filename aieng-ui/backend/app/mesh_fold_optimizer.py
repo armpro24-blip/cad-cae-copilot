@@ -18,7 +18,20 @@ TIME_LIMIT_S = 30.0
 _SAVE_OPTIONS = {"Mesh.SaveAll": 1, "Mesh.SaveParametric": 1, "Mesh.Binary": 1}
 
 
-def load_geometry(gmsh: Any, step_path: Path) -> None:
+def heal_geometry(gmsh: Any) -> None:
+    """Join vertices that lie on each other, keeping every solid and its volume."""
+    def volumes() -> list[float]:
+        return sorted(gmsh.model.occ.getMass(*volume) for volume in gmsh.model.occ.getEntities(3))
+
+    before = volumes()
+    gmsh.model.occ.healShapes()
+    gmsh.model.occ.synchronize()
+    after = volumes()
+    if len(after) != len(before) or any(abs(a - b) > 1e-4 * abs(b) for a, b in zip(after, before, strict=True)):
+        raise RuntimeError("Healing the geometry would change its solids")
+
+
+def load_geometry(gmsh: Any, step_path: Path, heal: bool = False) -> None:
     """The STEP as the mesher loads it, touching solids joined; tags repeat from run to run."""
     gmsh.model.add("model")
     gmsh.merge(str(step_path))
@@ -27,6 +40,8 @@ def load_geometry(gmsh: Any, step_path: Path) -> None:
     if len(volumes) > 1:
         gmsh.model.occ.fragment(volumes, [])
         gmsh.model.occ.synchronize()
+    if heal:
+        heal_geometry(gmsh)
 
 
 def _entity_boxes(gmsh: Any) -> list:
@@ -34,7 +49,7 @@ def _entity_boxes(gmsh: Any) -> list:
             for entity in gmsh.model.getEntities()]
 
 
-def optimized_nodes(gmsh: Any, step_path: Path, work_dir: Path,
+def optimized_nodes(gmsh: Any, step_path: Path, work_dir: Path, heal: bool = False,
                     timeout_s: float = TIME_LIMIT_S) -> dict[int, list[float]]:
     """New coordinates of the nodes that moved. Raises when the optimizer fails; the mesh here is untouched."""
     import numpy as np
@@ -50,7 +65,8 @@ def optimized_nodes(gmsh: Any, step_path: Path, work_dir: Path,
             gmsh.option.setNumber(name, value)
     backend = str(Path(__file__).resolve().parents[1])
     done = subprocess.run(
-        [sys.executable, "-m", "app.mesh_fold_optimizer", str(step_path), str(mesh_path), str(reply)],
+        [sys.executable, "-m", "app.mesh_fold_optimizer", str(step_path), str(mesh_path), str(reply),
+         "heal" if heal else "as_is"],
         # An explicit environment: gmsh corrupts the one a child would inherit on Windows.
         env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (backend, os.environ.get("PYTHONPATH"))))},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout_s)
@@ -71,13 +87,13 @@ def optimized_nodes(gmsh: Any, step_path: Path, work_dir: Path,
     return dict(zip(own_tags[order][moved].tolist(), after[moved].tolist(), strict=True))
 
 
-def _main(step_path: str, mesh_path: str, reply: str) -> None:
+def _main(step_path: str, mesh_path: str, reply: str, heal: str) -> None:
     import gmsh
     import numpy as np
 
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
-    load_geometry(gmsh, Path(step_path))
+    load_geometry(gmsh, Path(step_path), heal == "heal")
     boxes = _entity_boxes(gmsh)
     gmsh.merge(mesh_path)
     gmsh.model.mesh.optimize("HighOrder")
@@ -86,4 +102,4 @@ def _main(step_path: str, mesh_path: str, reply: str) -> None:
 
 
 if __name__ == "__main__":
-    _main(*sys.argv[1:4])
+    _main(*sys.argv[1:5])

@@ -1297,6 +1297,10 @@ adding elements (`fold_optimization`). It runs in a child process, because a
 failure ends that process, and for at most 30 s. It unfolded six of six recorded
 parts that the first two steps had left folded.
 
+A round boss flush with a side face touches its edge in two vertices at one place,
+which gmsh refuses at every mesh size. The mesher then heals the geometry
+(OpenCASCADE `healShapes`; refused if a solid's volume changes) and meshes again.
+
 What remains is judged at the four points where CalculiX evaluates a C3D10. If
 one is not positive, `cae.generate_mesh` halves the element size near the folded
 elements only, up to three times (`fold_retry`, stopping above 100,000 elements),
