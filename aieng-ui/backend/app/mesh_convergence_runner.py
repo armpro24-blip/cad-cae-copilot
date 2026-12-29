@@ -82,7 +82,9 @@ def _solve_row(size: float, solve: dict) -> dict:
         "metrics": dict(solve.get("metrics") or {}),
         "solver_executed": bool(solve.get("solver_executed")),
         "solve_status": solve.get("status"),
-        "warnings": list(solve.get("warnings") or []),
+        # Each size is meshed for its own solve, so the mesh cannot predate the geometry.
+        "warnings": [w for w in solve.get("warnings") or []
+                     if not w.startswith("The mesh records no geometry revision")],
         "assumed_properties": list(solve.get("assumed_properties") or []),
         "synthesized_from": solve.get("synthesized_from"),
         "node_count": solve.get("node_count"),
