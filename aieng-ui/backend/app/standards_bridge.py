@@ -369,7 +369,9 @@ def insert_standard_part(
                 return {
                     "status": "error",
                     "code": "no_shape_ir",
-                    "message": "Package does not contain geometry/shape_ir.json. Convert or create a Shape IR project first.",
+                    "message": "This project has no geometry/shape_ir.json. If it was built with "
+                    "cad.execute_build123d, add the part in that code, e.g. "
+                    "fastener.SocketHeadCapScrew('M8-1.25', length=20, simple=True).",
                 }
             payload = json.loads(zf.read("geometry/shape_ir.json").decode("utf-8"))
     except Exception as exc:

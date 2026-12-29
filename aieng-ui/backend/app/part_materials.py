@@ -81,7 +81,7 @@ def _part_record(label: str, assignment: dict[str, Any]) -> dict[str, Any]:
     if (record.get("elastic") or {}).get("youngs_modulus") is None:
         raise PartMaterialError(
             f"Part {label!r} is assigned material {name!r}, which is not in the library and "
-            "states no Young's modulus. Use a name from aieng.list_materials, or call "
+            "states no Young's modulus. Use a name from list_materials, or call "
             "set_part_material with override_properties {youngs_modulus_mpa, poisson_ratio, "
             "density_kg_m3}."
         )
