@@ -263,3 +263,21 @@ def test_boundary_refuses_an_infeasible_neighbour_on_an_unreliable_mesh() -> Non
     boundary = estimate_constraint_boundary(report)
     assert boundary["status"] == "not_applicable"
     assert "unreliable" in boundary["reason"]
+
+
+def test_a_peak_beside_a_fold_withholds_a_stress_pass_but_not_a_violation() -> None:
+    def folded(variant):
+        return {**variant, "mesh_accuracy": {"band": "reliable", "jacobian": {"peak_beside_fold": True}}}
+
+    light, heavy = folded(_variant(3.0, stress=160.0, mass=1.5)), _variant(4.0, stress=120.0, mass=2.0)
+    report = rank_sizing_sweep([folded(_variant(2.0, stress=240.0, mass=1.0)), light, heavy],
+                               objective="min_mass", stress_limit=200.0)
+    assert {v["value"]: v["status"] for v in report["variants"]} == {
+        2.0: STATUS_INFEASIBLE, 3.0: STATUS_UNKNOWN, 4.0: STATUS_FEASIBLE}
+    assert report["recommended"]["value"] == 4.0
+
+    alone = rank_sizing_sweep([light], objective="min_mass", stress_limit=200.0)
+    assert alone["recommended"] is None and "folded element" in alone["recommendation_reason"]
+    assert rank_sizing_sweep([light], objective="min_stress")["recommended"] is None
+    # Displacement and mass do not depend on the local stress.
+    assert rank_sizing_sweep([light], objective="min_mass")["recommended"]["value"] == 3.0

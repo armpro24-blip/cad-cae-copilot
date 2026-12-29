@@ -1303,7 +1303,8 @@ those meshes changed no displacement by more than 0.01 % and no stress by more
 than 2.5 % of the peak.
 
 Sizing sweeps, DOE and convergence studies use the same rule. They warn when a
-stress peak lies beside a fold (`mesh_accuracy.jacobian.peak_beside_fold`). A
+stress peak lies beside a fold (`mesh_accuracy.jacobian.peak_beside_fold`), and a
+sweep never recommends such a variant on a stress limit or for least stress. A
 sweep also solves near-folded elements that its local repair could not fix
 (`local_tet_patch.status: "unresolved"`) if all four points are positive.
 Recipes still refuse every fold.
