@@ -41,6 +41,7 @@ def register_cad_live_routes(
 
     # Keep only recent thumbnails, never image bytes in the global activity feed.
     proposals: dict[str, tuple[str, float, bytes]] = {}
+    pending: dict[str, str] = {}
     proposal_lock = threading.Lock()
 
     @app.get("/api/projects/{project_id}/cad-proposal/{proposal_id}")
@@ -201,16 +202,23 @@ def register_cad_live_routes(
             raise HTTPException(status_code=403, detail="Grouped edits require a local adapter.")
 
         project_id = inp.get("project_id")
-        unsaved = tool == "cad.execute_build123d" and not inp.get("write_files", True)
-        if isinstance(project_id, str) and tool == "cad.execute_build123d":
+        visual = tool == "cad.validate_subpart" and inp.get("thumbnail") is True
+        unsaved = visual or (tool == "cad.execute_build123d" and not inp.get("write_files", True))
+        call_id = f"call_{uuid.uuid4().hex}" if unsaved else f"call_{int(_time.time() * 1000)}"
+        scoped = isinstance(project_id, str) and bool(project_id)
+        if scoped and (visual or tool == "cad.execute_build123d"):
             with proposal_lock:
                 proposals.pop(project_id, None)
-        call_id = f"call_{int(_time.time() * 1000)}"
+                if unsaved:
+                    pending[project_id] = call_id
+                else:
+                    pending.pop(project_id, None)
         agent_activity.publish({
             "type": "tool_started",
             "call_id": call_id,
             "tool": tool,
             "project_id": project_id,
+            **({"write_files": False} if visual else {}),
             # Surface the agent-written build123d code so the UI can show it live.
             "code_preview": (str(inp.get("code"))[:2000] if tool == "cad.execute_build123d" and not unsaved and inp.get("code") else None),
         })
@@ -246,13 +254,20 @@ def register_cad_live_routes(
         preview_url = result.get("preview_url") if isinstance(result, dict) else None
         preview_format = result.get("preview_format") if isinstance(result, dict) else None
         proposal_id = None
-        if unsaved and status == "ok" and result.get("thumbnail_png_base64"):
-            proposal_id = uuid.uuid4().hex
-            image = base64.b64decode(result["thumbnail_png_base64"])
+        show_proposal = False
+        if unsaved and scoped:
             with proposal_lock:
-                proposals[project_id] = (proposal_id, time.monotonic() + 60, image)
-                if len(proposals) > 8:
-                    proposals.pop(next(iter(proposals)))
+                # A newer request or saved change supersedes an in-flight preview.
+                if pending.get(project_id) == call_id:
+                    pending.pop(project_id)
+                    show_proposal = status == "ok" and (not visual or result.get("valid") is True)
+                    if show_proposal and result.get("thumbnail_png_base64"):
+                        proposal_id = uuid.uuid4().hex
+                        image = base64.b64decode(result["thumbnail_png_base64"])
+                        proposals[project_id] = (proposal_id, time.monotonic() + 60, image)
+                        if len(proposals) > 8:
+                            proposals.pop(next(iter(proposals)))
+        activity_result = {"code": result.get("code")} if visual else result
         agent_activity.publish({
             "type": "tool_completed",
             "call_id": call_id,
@@ -261,16 +276,16 @@ def register_cad_live_routes(
             "status": status,
             "preview_url": preview_url,
             "preview_format": preview_format,
-            **({"write_files": False, "proposal_id": proposal_id} if unsaved else
-               {"topology_summary": result.get("topology_summary")}),
-            "message": result.get("message") if isinstance(result, dict) else None,
+            **({"write_files": False} if unsaved else {"topology_summary": result.get("topology_summary")}),
+            **({"proposal_id": proposal_id} if show_proposal else {}),
+            "message": activity_result.get("message"),
         })
         if isinstance(result, dict) and status == "error":
             agent_activity.publish({
                 "type": "tool_failed",
                 "call_id": call_id,
                 "project_id": project_id,
-                **_agent_tool_failure_payload(tool, result),
+                **_agent_tool_failure_payload(tool, activity_result),
             })
         project_change_tools = {
             "cad.execute_build123d",
@@ -300,6 +315,7 @@ def register_cad_live_routes(
         if project_id and not unsaved and (completed or (status == "ok" and (preview_url or tool in project_change_tools))):
             with proposal_lock:
                 proposals.pop(project_id, None)
+                pending.pop(project_id, None)
             agent_activity.publish({
                 "type": "project_changed",
                 "call_id": call_id,

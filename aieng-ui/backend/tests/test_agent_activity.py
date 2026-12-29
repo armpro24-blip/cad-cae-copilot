@@ -257,6 +257,49 @@ def test_unsaved_build_delivers_only_a_project_scoped_thumbnail(tmp_path: Path) 
         assert client.get(route).status_code == 404
 
 
+def test_validation_thumbnail_is_opt_in_and_transient(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    pid = _make_project(settings, "validation")
+    payload = {"project_id": pid, "code": "result = Box(1,1,1)"}
+    topo = {"entities": [{"type": "solid", "volume": 1}]}
+
+    def invoke():
+        return client.post("/api/agent/invoke-tool", json={
+            "tool": "cad.validate_subpart", "input": payload,
+        }).json()
+
+    with (
+        patch("app.cad_generation._execute_build123d_code", return_value=(b"", _FAKE_STL, b"", topo, None)) as run,
+        patch("app.cad_generation.render_mesh_thumbnail", return_value="aW1hZ2U=") as render,
+    ):
+        assert "thumbnail_png_base64" not in invoke()
+        render.assert_not_called()
+        run.reset_mock()
+        payload["thumbnail"] = True
+        assert invoke()["valid"]
+        run.assert_called_once()
+        render.assert_called_once_with(_FAKE_STL)
+        events = agent_activity.recent(pid)
+        assert payload["code"] not in str(events) and "aW1hZ2U=" not in str(events)
+        assert not any(e["type"] in {"viewer_asset_changed", "project_changed"} for e in events)
+        proposal = next(e["proposal_id"] for e in events if e.get("proposal_id"))
+        route = f"/api/projects/{pid}/cad-proposal/{proposal}"
+        assert client.get(route).content == b"image"
+        assert client.get(route.replace(pid, "other")).status_code == 404
+        topo["brep_valid"] = False
+        assert invoke()["valid"] is False
+        assert client.get(route).status_code == 404
+        topo["_aieng_inspect"] = True
+        assert invoke()["mode"] == "inspect"
+        render.assert_called_once()
+        topo.clear()
+        topo["entities"] = [{"type": "solid", "volume": 1}]
+        render.return_value = None
+        missing = invoke()
+        assert missing["valid"] and missing["preview_note"]
+
+
 def test_invoke_cad_execute_publishes_build_progress(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))

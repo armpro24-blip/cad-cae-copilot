@@ -1452,8 +1452,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {
                 "type": "string",
                 "description": (
-                    "For original imported_step(sha256) only. Get digest via cad.get_source."
+                    "For original imported_step(sha256) via cad.get_source or live preview."
                 ),
+            },
+            "thumbnail": {
+                "type": "boolean",
+                "description": "Show valid result as an unsaved image (include project_id for live workbench).",
             },
         },
         "additionalProperties": False,

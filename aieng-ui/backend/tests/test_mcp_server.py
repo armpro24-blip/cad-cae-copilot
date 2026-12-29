@@ -955,6 +955,18 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
         for token in ("cad.get_source", "has_base", "cad.execute_build123d", "append", "previous_result"):
             assert token in reply["message"]
     assert call("cad_get_source", **project)["has_base"] is True
+    validator = tools["cad_validate_subpart"]
+    assert _hint(validator.annotations, "readOnlyHint")
+    assert validator.parameters["properties"]["thumbnail"]["type"] == "boolean"
+    package = Path(converted["out_path"])
+    before = package.read_bytes()
+    visual = asyncio.run(server.call_tool("cad_validate_subpart", {
+        **project, "thumbnail": True,
+        "code": f'result = imported_step("{hashlib.sha256(original).hexdigest()}") - Pos(10,0,0)*Cylinder(3,12)',
+    }))
+    assert json.loads(_tool_text(visual))["valid"]
+    assert getattr(visual, "content", visual)[1].type == "image"
+    assert package.read_bytes() == before
     plan = call("cad_confirm_modeling_plan", **project, summary="Enlarge one opening",
                 steps=["Cut at positive X", "Export and check both openings"])
     assert plan["plan_confirmed"]
@@ -965,7 +977,6 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     assert sorted((round(f["axis_point"][0], 3), round(f["radius"], 3))
                   for f in inspection["faces"]) == [(-10, 2), (10, 3)]
     exported = call("cad_export_step", **project, output_path="edited.step")
-    package = Path(converted["out_path"])
     before = package.read_bytes()
     measured = call("cad_validate_subpart", code=(
         "from build123d import import_step, GeomType\n"
