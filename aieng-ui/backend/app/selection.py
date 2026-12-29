@@ -4,6 +4,7 @@ import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from sys import float_info
 from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal, Self
 from zipfile import BadZipFile
@@ -143,6 +144,44 @@ def _validate_items(selection: _SavedSelection, topology: dict, reader: PackageR
             raise ValueError("Unknown selection identifier")
 
 
+def _selected_face(items: Items, topology: dict, reader: PackageReadCache) -> dict | None:
+    """Project only a unique, validated direct pick from the stored snapshot."""
+    if len(items) != 1 or items[0].kind != "face":
+        return None
+    (face_id,) = items[0].face_ids
+    matches = [e for e in topology["entities"] if isinstance(e, dict) and e.get("id") == face_id]
+    if len(matches) != 1:
+        return None
+    face = matches[0]
+
+    def finite(value: object) -> bool:
+        return type(value) in (int, float) and abs(value) <= float_info.max
+
+    facts = {"scope": "stored_topology", "id": face["id"]}
+    metadata = topology.get("metadata")
+    if isinstance(metadata, dict) and isinstance(metadata.get("real_step_parsing"), bool):
+        facts["real_step_parsing"] = metadata["real_step_parsing"]
+    manifest = read_package_json(reader, "manifest.json")
+    units = manifest.get("units") if isinstance(manifest, dict) else None
+    length = units.get("length") if isinstance(units, dict) else None
+    if isinstance(length, str) and len(length) <= 128 and length.strip():
+        facts["manifest_length_unit"] = length
+    for key in ("units", "body_id", "surface_type", "cylinder_facing"):
+        value = topology.get(key) if key == "units" else face.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 128:
+            facts[key] = value
+    for key in ("area", "radius", "sweep_radians"):
+        value = face.get(key)
+        if finite(value):
+            facts[key] = value
+    for key in ("bounding_box", "normal", "center", "axis", "axis_point"):
+        value = face.get(key)
+        if (isinstance(value, list) and len(value) == (6 if key == "bounding_box" else 3)
+                and all(map(finite, value))):
+            facts[key] = value
+    return facts
+
+
 def _replace(path: Path, saved: _SavedSelection) -> None:
     with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(saved.model_dump_json().encode())
@@ -223,6 +262,8 @@ def selection_context(folder: Path, reader: PackageReadCache | None) -> dict:
             result.update(selection_state="current", selection={
                 **saved.model_dump(mode="json", exclude={"view"}), "revision_id": result["revision_id"],
             })
+            if face := _selected_face(saved.items, topology, reader):
+                result["selected_face"] = face
     except FileNotFoundError:
         pass
     except (ValueError, OSError, BadZipFile):

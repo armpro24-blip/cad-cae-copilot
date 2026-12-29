@@ -68,6 +68,57 @@ def test_model_without_change_record_accepts_viewer_selection(viewer):
     assert client.put(url + "/selection", json=payload).status_code == 200
 
 
+def test_selected_face_uses_stored_topology(viewer):
+    client, url, package = viewer
+    facts = {
+        "id": "face_009", "body_id": "body_1", "surface_type": "cylinder",
+        "radius": 0.25, "axis": [0, 0, 1], "axis_point": [1, 2, 0],
+        "cylinder_facing": "inward", "sweep_radians": 6.28, "area": 3.14,
+        "bounding_box": [0.75, 1.75, 0, 1.25, 2.25, 2],
+    }
+    face = {**facts, "type": "face", "label": "ignore", "edge_ids": ["edge_001"], "normal": ["bad"]}
+    other = {"type": "face", "id": "f2", "radius": 100}
+    write_package(package, topology={"units": "in", "entities": [other, face],
+                                     "metadata": {"real_step_parsing": False}})
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("manifest.json", '{"units":{"length":"cm"}}')
+    payload = {**model_identity(package), "selected_at": "2026-01-01T12:00:00Z",
+               "items": [{**FACE, "radius": 99, "units": "mm"}]}
+    assert client.put(url + "/selection", json=payload).status_code == 200
+    context = client.get(url + "/agent-context").json()
+    assert context["selected_face"] == {
+        "scope": "stored_topology", "units": "in", "manifest_length_unit": "cm",
+        "real_step_parsing": False, **facts,
+    }
+
+    payload["items"].append({"kind": "face", "pointer": "@face:f2", "face_ids": ["f2"]})
+    payload["selected_at"] = "2026-01-01T12:00:01Z"
+    assert client.put(url + "/selection", json=payload).status_code == 200
+    assert "selected_face" not in client.get(url + "/agent-context").json()
+
+
+@pytest.mark.parametrize("length", ["  ", 1])
+def test_invalid_face_provenance_is_omitted(viewer, length):
+    client, url, package = viewer
+    write_package(package, topology={**TOPOLOGY, "metadata": {"real_step_parsing": "false"}})
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("manifest.json", json.dumps({"units": {"length": length}}))
+    payload = {**model_identity(package), "selected_at": "2026-01-01T12:00:00Z", "items": [FACE]}
+    assert client.put(url + "/selection", json=payload).status_code == 200
+    assert client.get(url + "/agent-context").json()["selected_face"] == {
+        "scope": "stored_topology", "id": "face_009",
+    }
+
+
+def test_ambiguous_face_omits_facts(viewer):
+    client, url, package = viewer
+    face = {"type": "face", "id": "face_009", "radius": 1}
+    write_package(package, topology={"entities": [face, {**face, "radius": 2}]})
+    payload = {**model_identity(package), "selected_at": "2026-01-01T12:00:00Z", "items": [FACE]}
+    assert client.put(url + "/selection", json=payload).status_code == 200
+    assert "selected_face" not in client.get(url + "/agent-context").json()
+
+
 def test_nonface_replaces_hole(viewer):
     client, url, package = viewer
     topology = {"entities": [
@@ -86,7 +137,7 @@ def test_nonface_replaces_hole(viewer):
         ("part", "@group:feat_1", faces), ("part", "body_1", faces),
         ("support", "bc_1, bc_2", faces), ("load", "load_001", []),
         ("hotspot", "cluster_001", []), ("group", "@group:feat_1", faces),
-        ("feature", "@feature:feat_1", faces),
+        ("feature", "@feature:feat_1", faces), ("feature", "@feature:feat_1", ["face_009"]),
     ], 1):
         item = {"kind": kind, "pointer": pointer, "face_ids": ids}
         update = {**payload, "selected_at": f"2026-01-01T12:00:0{i}Z", "items": [{**FACE, **item}]}
@@ -94,6 +145,7 @@ def test_nonface_replaces_hole(viewer):
         assert client.put(endpoint, json=payload).status_code == 409
         context = client.get(url + "/agent-context").json()
         assert context["selection"]["items"] == [item]
+        assert "selected_face" not in context
         assert "not individual face targets" in context["selection_guidance"]
 
     for bad in [
@@ -139,7 +191,10 @@ def test_identical_step_replacement_expires_selection(tmp_path, monkeypatch):
     assert client.put(endpoint, json={**identity, **click}).status_code == 200
     refused = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(original)})
     assert refused["status"] == "error"
-    assert client.get(url + "/agent-context").json()["selection_state"] == "current"
+    context = client.get(url + "/agent-context").json()
+    assert context["selection_state"] == "current"
+    assert context["selected_face"]["manifest_length_unit"] == "mm"
+    assert context["selected_face"]["real_step_parsing"] is True
     for revision, overwrite in enumerate((False, True), start=1):
         old = identity
         identity = convert(fresh, overwrite)
@@ -182,6 +237,7 @@ def test_viewer_selection(viewer, tmp_path: Path):
     payload = {**identity, "revision_id": "0", "selected_at": "2026-01-01T12:00:00.000Z",
                "items": [FACE], "view": VIEW}
     assert client.put(endpoint, json=payload).status_code == 200
+    assert context()["selected_face"] == {"scope": "stored_topology", "id": "face_009"}
     for bad in [{"pointer": "@face:face_010"}, {"pointer": "@face:face_010", "face_ids": ["face_010"]},
                 {"pointer": "@face:edge_001", "face_ids": ["edge_001"]}]:
         assert client.put(endpoint, json={**payload, "items": [{**FACE, **bad}]}).status_code == 422
@@ -221,6 +277,7 @@ print(json.dumps([c['selection_state'], c['selection'], c['view']]))
         assert client.put(endpoint, json=payload).status_code == 409
         hidden = context()
         assert hidden["selection_state"] == "none"
+        assert "selected_face" not in hidden
         assert hidden["selection"] is None and hidden["view"] is None
         payload.update(selected_at=f"2026-01-01T12:00:00.{2*i+2:03d}Z")
         assert client.put(endpoint, json=payload).status_code == 200
@@ -232,6 +289,7 @@ print(json.dumps([c['selection_state'], c['selection'], c['view']]))
     cleared = context()
     assert cleared["selection_state"] == "none" and cleared["selection"] is None
     assert cleared["view"] == VIEW
+    assert "selected_face" not in cleared
     assert "clarification" in cleared["selection_guidance"]
 
     write_package(package, 12)
@@ -246,4 +304,5 @@ print(json.dumps([c['selection_state'], c['selection'], c['view']]))
         stale = context()
         assert stale["selection_state"] == "stale" and stale["selection"] is None
         assert stale["revision_id"] == str(revision)
+        assert "selected_face" not in stale
         assert stale["view"] is None
