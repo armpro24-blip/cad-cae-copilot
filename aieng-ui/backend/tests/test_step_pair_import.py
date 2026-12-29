@@ -73,6 +73,18 @@ def test_reject_incomplete_or_extra_geometry(tmp_path, kind):
         combine_step_pair(good, bad)
 
 
+def test_pair_with_assembly_suggests_read_only_preview(tmp_path):
+    builder = BRep_Builder()
+    assembly = TopoDS_Compound()
+    builder.MakeCompound(assembly)
+    for x in (0, 5):
+        builder.Add(assembly, BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 1, 2, 3).Shape())
+    case = write(tmp_path / "case.step", assembly)
+    lid = write(tmp_path / "lid.step", BRepPrimAPI_MakeBox(6, 2, 1).Shape())
+    with pytest.raises(ValueError, match=r"case[.]step.*2 children.*cad_validate_subpart"):
+        combine_step_pair(lid, case)
+
+
 def test_root_count_and_transfer_diagnostics(tmp_path):
     box = BRepPrimAPI_MakeBox(1, 2, 3).Shape()
     good = write(tmp_path / "good.step", box)
