@@ -597,10 +597,14 @@ def _cae_block(
         cae = {}
     # validation/status.yaml is a conversion snapshot, not updated by solver runs.
     solver_status = cae.get("solver_status") or {}
-    if solver_status.get("solver_execution") == "not_run" and _current_solve_completed(
-        summaries.get("simulation_run") or {}, impact or {},
-    ):
-        solver_status = {**solver_status, "solver_execution": "completed"}
+    mapping = cae.get("mapping")
+    if _current_solve_completed(summaries.get("simulation_run") or {}, impact or {}):
+        done = {key: "completed" for key in ("solver_execution", "mesh_generation")
+                if solver_status.get(key) == "not_run"}
+        solver_status = {**solver_status, **done}
+        # The solved deck bound these faces on the current geometry, after the edit that set the flag.
+        if isinstance(mapping, dict):
+            mapping = {key: value for key, value in mapping.items() if key not in ("stale", "stale_reason")}
     block = {
         "present": bool(cae.get("present")),
         "materials": cae.get("materials") or [],
@@ -623,7 +627,7 @@ def _cae_block(
         "evidence_index_shape": cae.get("evidence_index_shape"),
         "available_fields": cae.get("available_fields") or [],
         "solver_status": solver_status,
-        "mapping": cae.get("mapping"),
+        "mapping": mapping,
         "artifact_detection": summaries.get("artifact_detection"),
         "preprocessing_summary": _compact_summary(summaries.get("preprocessing")),
         "simulation_run_summary": _compact_summary(summaries.get("simulation_run")),
@@ -754,10 +758,10 @@ def _available_actions(
     if not _target_comparison_block(comparison)["available"]:
         actions.append({
             "id": "compare_targets",
-            "label": "Compare design targets once metrics are available.",
+            "label": "Record design targets to get a pass/fail verdict.",
             "tool_hint": "aieng.inspect_package",
-            "rationale": "Re-inspect the package to read pass/fail/unknown target status once "
-                         "computed metrics exist; that status guides the next engineering move.",
+            "rationale": "No design target has been compared. Take limits such as a maximum stress or "
+                         "displacement from the user, record them, then inspect the package for the verdict.",
             "requires_approval": False,
         })
     return _dedupe_actions(actions)

@@ -710,7 +710,7 @@ def compare_design_targets_for_package(package_path: str | Path) -> dict[str, An
             namelist = set(zf.namelist())
             if "task/design_targets.yaml" not in namelist:
                 raise FileNotFoundError(
-                    f"task/design_targets.yaml not found in package: {path}"
+                    f"task/design_targets.yaml not found in package: {Path(path).name}"
                 )
             computed_metrics = _read_computed_metrics(zf)
             design_targets = _read_design_targets(zf, computed_metrics)

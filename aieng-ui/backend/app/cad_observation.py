@@ -291,6 +291,14 @@ def _topology_count_summary(topology: Any) -> dict[str, int]:
     return counts
 
 
+def _built_model_has_faces(names: Any, topology: Any) -> bool:
+    """Whether the workbench's own build recorded faces. It writes no extraction metadata."""
+    return (
+        "geometry/source.py" in names and isinstance(topology, dict) and "metadata" not in topology
+        and any(isinstance(e, dict) and e.get("type") == "face" for e in topology.get("entities") or [])
+    )
+
+
 def _feature_graph_summary(feature_graph: Any) -> dict[str, Any]:
     if not isinstance(feature_graph, dict):
         return {"feature_count": 0, "feature_ids": []}
@@ -737,11 +745,12 @@ def observe_cad_state(
         if evidence_level in {"exported_geometry", "live_cad_snapshot"}:
             if not topology_references.get("feature_count"):
                 missing_information.append("feature_graph evidence")
-            if not topology_references.get("faces"):
+            if not topology_references.get("faces") and not _built_model_has_faces(names, topology):
                 missing_information.append("topology face data")
-            if not load_candidates:
+            # An authored setup already says where the loads and supports act.
+            if not load_candidates and "simulation/cae_imports/parsed_loads.json" not in names:
                 missing_information.append("explicit load_candidates")
-            if not support_candidates:
+            if not support_candidates and "simulation/cae_imports/parsed_boundary_conditions.json" not in names:
                 missing_information.append("explicit support_candidates")
 
         warnings: list[str] = []

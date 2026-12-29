@@ -139,6 +139,50 @@ def _row(result: dict, metric: str) -> dict:
     return next(row for row in result["comparison"] if row["metric"] == metric)
 
 
+def test_an_unchanged_run_is_read_once_and_a_changed_record_is_read_again(tmp_path, monkeypatch) -> None:
+    from aieng import cae_run_comparison as comparison
+
+    read = []
+    extract = comparison._extract_run_metrics
+    monkeypatch.setattr(comparison, "_kept_metrics", {})
+    monkeypatch.setattr(comparison, "_extract_run_metrics",
+                        lambda package, run, staged: read.append(run["run_id"]) or extract(package, run, staged))
+    pkg = _package(tmp_path / "beam.aieng")
+    first = compare_runs(pkg)
+    assert read == ["run_001", "run_002"]
+    first["baseline"]["force_balance"]["status"] = "changed by the caller"
+
+    # Files outside the runs do not affect them.
+    with zipfile.ZipFile(pkg, "a") as zf:
+        zf.writestr("simulation/setup.yaml", "loads: []")
+    second = compare_runs(pkg)
+    assert read == ["run_001", "run_002"]
+    assert second["baseline"]["force_balance"]["status"] == "unknown"
+    assert second["comparison"] == first["comparison"]
+
+    # A new result, a changed deck record and another run each count as a change.
+    _package(pkg, current_disp=0.6)
+    assert _row(compare_runs(pkg), "max_displacement")["after"] == pytest.approx(0.6)
+    read.clear()
+    _package(pkg, current_disp=0.6, current_revision=2)
+    compare_runs(pkg)
+    assert read == ["run_001", "run_002"]
+    read.clear()
+    with zipfile.ZipFile(pkg, "a") as zf:
+        _run_members(zf, "run_003", displacement=0.1, stress=1.0, geometry_revision=3)
+    compare_runs(pkg, baseline_run="run_001", current_run="run_002")
+    assert read == ["run_001", "run_002"]
+
+
+def test_only_the_latest_runs_are_kept(tmp_path, monkeypatch) -> None:
+    from aieng import cae_run_comparison as comparison
+
+    monkeypatch.setattr(comparison, "_kept_metrics", {})
+    for i in range(comparison._KEPT_RUNS):
+        compare_runs(_package(tmp_path / f"{i}.aieng", current_disp=0.1 + i))
+    assert len(comparison._kept_metrics) == comparison._KEPT_RUNS
+
+
 def test_second_case_uses_unrounded_nodal_peaks(tmp_path: Path) -> None:
     pkg = tmp_path / "two_cases.aieng"
     first = _make_frd({1: [1, 0, 0]}, {1: [10, 0, 0, 0, 0, 0]})
@@ -207,6 +251,7 @@ def test_incompatible_nodal_peaks_are_not_subtracted(tmp_path, monkeypatch, key,
             metrics["load_cases"][0]["metrics"]["max_displacement"][key] = value
         return metrics
 
+    monkeypatch.setattr(comparison, "_kept_metrics", {})
     monkeypatch.setattr(comparison, "extract_computed_metrics", changed_metadata)
     row = _row(compare_runs(_package(tmp_path / "mixed.aieng")), "max_displacement")
     assert row["status"] == "incomparable"

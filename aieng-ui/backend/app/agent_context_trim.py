@@ -40,6 +40,9 @@ def trim_cae_block(cae: dict[str, Any]) -> dict[str, Any]:
         out["simulation_run_summary"] = _trim_runs(cae["simulation_run_summary"])
     if isinstance(cae.get("result_summary"), dict):
         out["result_summary"] = _trim_result(cae["result_summary"])
+        status, shown = out["result_summary"].get("status"), out.get("artifact_detection")
+        if isinstance(status, dict) and isinstance(shown, dict):
+            out["result_summary"]["status"] = {k: v for k, v in status.items() if k not in shown or shown[k] != v}
     if isinstance(cae.get("mapping"), dict):
         out["mapping"] = _trim_mapping(cae["mapping"])
     return out
@@ -60,16 +63,23 @@ def _trim_mapping(mapping: dict[str, Any]) -> dict[str, Any]:
 
 
 def _trim_preprocessing(summary: dict[str, Any], cae: dict[str, Any]) -> dict[str, Any]:
+    status = summary.get("status")
+    if isinstance(status, dict) and status.get("ready_for_solver") is True:
+        # Nothing the solver needs is missing, so the list only names optional files.
+        summary = {**summary, "status": {
+            k: v for k, v in status.items() if k != "missing_items" and not k.startswith("has_")}}
     artifacts = summary.get("artifacts")
     if not isinstance(artifacts, dict):
         return summary
-    shown_above = {"cae_mapping": cae.get("mapping")} | {
-        key: cae.get(key) for key in ("materials", "loads", "boundary_conditions")
-    }
+    shown_above = {key: cae.get(key) for key in ("materials", "loads", "boundary_conditions")}
     kept = {
         key: value for key, value in artifacts.items()
         if value and not (key in shown_above and value == shown_above[key])
     }
+    # Compare the bindings alone: the block above may have cleared an outdated stale flag.
+    raw, shown = kept.get("cae_mapping"), cae.get("mapping")
+    if isinstance(raw, dict) and isinstance(shown, dict) and raw.get("mappings") == shown.get("mappings"):
+        del kept["cae_mapping"]
     if isinstance(kept.get("mesh_metadata"), dict):
         kept["mesh_metadata"] = _trim_mesh(kept["mesh_metadata"])
     return {**summary, "artifacts": kept}

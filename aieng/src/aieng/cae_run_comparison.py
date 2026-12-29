@@ -32,10 +32,10 @@ import json
 import math
 import re
 import tempfile
+import threading
 import zipfile
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+import zlib
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -50,7 +50,6 @@ __all__ = [
     "list_runs",
     "metrics_link_check",
     "metrics_link_mismatch",
-    "report_run_metrics",
 ]
 
 RUNS_PREFIX = "simulation/runs/"
@@ -361,22 +360,34 @@ def _stage_frd(zf: zipfile.ZipFile, member: str, into: Path) -> Path:
     return target
 
 
-_report_metrics: ContextVar[dict | None] = ContextVar("report_metrics", default=None)
+# The analysis, the comparison and the report each ask for the same archived runs.
+_KEPT_RUNS = 8
+_kept_metrics: dict[tuple, dict] = {}
+_keeping = threading.Lock()
 
 
-@contextmanager
-def report_run_metrics() -> Iterator[None]:
-    """Reuse raw field extractions only within one engineering report."""
-    token = _report_metrics.set({})
+def _metrics_key(package: Path, run: dict, staged: Path) -> tuple | None:
+    """Everything the extraction reads, or None when the archive cannot be read.
+
+    Checking a run also reads the other runs' records.
+    """
+    if not isinstance(run["analysis_type"], (str, type(None))):
+        return None
+    own = f"{RUNS_PREFIX}{run['run_id']}/"
     try:
-        yield
-    finally:
-        _report_metrics.reset(token)
-
-
-def _file_digest(path: Path) -> bytes:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").digest()
+        with zipfile.ZipFile(package) as zf:
+            members = zf.infolist()
+            # Reading the run's own records also detects a damaged archive.
+            records = tuple(
+                (m.filename, m.file_size, m.CRC, _sha256(zf, m.filename) if m.filename.startswith(own) else None)
+                for m in members if m.filename.startswith(RUNS_PREFIX) or m.filename == "manifest.json"
+            )
+    except (zipfile.BadZipFile, zlib.error, OSError):
+        return None
+    duplicates = len(members) != len({m.filename for m in members})
+    with staged.open("rb") as stream:
+        result = hashlib.file_digest(stream, "sha256").digest()
+    return records, duplicates, result, run["run_id"], run["frd_member"], run["analysis_type"]
 
 
 def _extract_run_metrics(package: Path, run: dict, staged: Path) -> dict:
@@ -397,17 +408,17 @@ def _extract_run_metrics(package: Path, run: dict, staged: Path) -> dict:
 
 
 def _run_metrics(package: Path, run: dict, staged: Path, *, for_comparison: bool = False) -> dict:
-    cache = _report_metrics.get()
-    if cache is None or not isinstance(run["analysis_type"], (str, type(None))):
-        metrics = _extract_run_metrics(package, run, staged)
-    else:
-        # Verification also reads the archived deck, provenance and units.
-        key = (package, _file_digest(package), _file_digest(staged),
-               run["run_id"], run["frd_member"], run["analysis_type"])
-        if key not in cache:
-            cache[key] = _extract_run_metrics(package, run, staged)
-        # Geometry promotion and downstream annotations are caller-specific.
-        metrics = deepcopy(cache[key])
+    key = _metrics_key(package, run, staged)
+    kept = _kept_metrics.get(key) if key else None
+    if kept is None:
+        kept = _extract_run_metrics(package, run, staged)
+        if key:
+            with _keeping:
+                while len(_kept_metrics) >= _KEPT_RUNS:
+                    del _kept_metrics[next(iter(_kept_metrics))]
+                _kept_metrics[key] = kept
+    # Geometry promotion and downstream annotations are caller-specific.
+    metrics = deepcopy(kept)
     # Case evidence compares entire metric dictionaries with persisted metrics.
     if not for_comparison:
         for case in metrics["load_cases"]:

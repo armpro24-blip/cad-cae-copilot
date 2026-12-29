@@ -67,6 +67,14 @@ def _state_topology_change_once(out: dict[str, Any]) -> None:
             k: v for k, v in verification.items() if k not in risk or v is not risk[k]}
 
 
+def without_empty(value: Any) -> Any:
+    """Drop keys holding an empty list or object. ``null`` stays: it means "not recorded"."""
+    if isinstance(value, dict):
+        kept = {key: without_empty(item) for key, item in value.items()}
+        return {key: item for key, item in kept.items() if item != [] and item != {}}
+    return [without_empty(item) for item in value] if isinstance(value, list) else value
+
+
 def _other_actions(actions: list[Any], shown: list[Any]) -> list[Any]:
     """The actions no entry of ``shown`` already names, as calls."""
     named = [(a.get("tool"), a.get("input")) for a in shown if isinstance(a, dict)]
