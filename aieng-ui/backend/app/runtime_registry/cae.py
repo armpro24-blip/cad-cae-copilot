@@ -3872,7 +3872,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "tool": "cae.run_solver",
                 "status": "error",
                 "code": "stale_topology_references",
-                "message": (
+                "message": " ".join(topology_validation.get("outer_group_mismatch") or []) or (
                     "CAE face references do not match the current topology (the geometry "
                     "changed since the setup was bound). Re-run cae.setup_static with the "
                     "same words, or with the faces' new @face: ids, then solve again; "
