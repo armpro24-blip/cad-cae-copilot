@@ -25,13 +25,52 @@ def compare(tmp_path, before, after):
     return (tmp_path / "new part.changes.md").read_text(encoding="utf-8")
 
 
-def plate(radius=2, depth=3):
+def plate(radius=2, depth=3, positions=(-15, 0, 15)):
     part = Box(50, 20, 10)
-    for x in (-15, 0, 15):
+    for x in positions:
         part -= Pos(x, 2, 0) * Cylinder(radius if x == 15 else 2, 12)
         d = depth if x == 15 else 3
         part -= Pos(x, 2, 5 - d / 2) * Cylinder(5, d)
     return part
+
+
+def test_missing_stepped_walls(tmp_path):
+    from app.step_change_list import render_changes
+
+    report = compare(tmp_path, plate(), plate(positions=(0,)))
+    assert report.count("\n- ") == 4
+    for x in (-15, 15):
+        location = f"Z axis at X={x:.4f}, Y=2.0000, original Z="
+        for span, diameter in [("[-5.0000, 2.0000]", 4), ("[2.0000, 5.0000]", 10)]:
+            assert f"{location}{span}: full inward diameter {diameter:.4f} mm" in report
+    assert report.count("not measured at this site in edited STEP") == 4
+    assert "closure and edit history unknown" in report
+    reverse = render_changes(tmp_path / "new part.step", tmp_path / "source.step")
+    assert "\n- " not in reverse
+
+
+def test_missing_wall_limit(tmp_path):
+    from app.step_change_list import render_changes
+
+    stock = Box(140, 10, 10)
+    edited = tmp_path / "edited.step"
+    original = tmp_path / "original.step"
+    export_step(stock, edited)
+    part = stock
+    for i in range(33):
+        part -= Pos(4 * i - 64, 0, 0) * Cylinder(1, 12)
+        if i >= 31:
+            export_step(part, original)
+            assert render_changes(original, edited).count("\n- ") == (32 if i == 31 else 0)
+
+
+@pytest.mark.parametrize("cut_before", [True, False])
+def test_interrupted_wall_not_reported_as_missing(tmp_path, cut_before):
+    stock = Box(20, 20, 10)
+    bore = stock - Cylinder(2, 12)
+    interrupted = bore - Pos(2, 0, 0) * Rot(0, 90, 0) * Cylinder(1, 6)
+    before, after = (interrupted, stock) if cut_before else (bore, interrupted)
+    assert "\n- " not in compare(tmp_path, before, after)
 
 
 def test_one_pilot_among_counterbored_peers(tmp_path):
@@ -182,6 +221,7 @@ def test_split_to_full_site_difference(tmp_path):
         for y in (-5, 5):
             part -= Cylinder(2, 12) & (Pos(0, y, 0) * Box(20, 10, 20))
     report = compare(tmp_path, part, Box(20, 20, 10) - Pos(-3, 4, 0) * Cylinder(2, 12))
+    assert report.count("\n- ") == 1
     assert "Z=[-5.0000, 5.0000], diameter 4.0000" in report
     assert "original X=0.0000, Y=0.0000 → edited X=-3.0000, Y=4.0000" in report
     assert "offset X=-3.0000, Y=+4.0000, distance 5.0000 mm" in report
@@ -278,6 +318,7 @@ def test_half_walls_on_separate_solids_are_not_a_match(tmp_path):
 
 def test_counterbore_depth(tmp_path):
     report = compare(tmp_path, plate(), plate(depth=4))
+    assert report.count("\n- ") == 1
     assert "mouth Z=5.0000, original Z=[2.0000, 5.0000], edited Z=[1.0000, 5.0000]" in report
     assert "counterbore depth (diameter 10.0000) 3.0000 → 4.0000 mm" in report
 
