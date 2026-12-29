@@ -417,11 +417,24 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
                     _render(bc.get("target")),
                 )
             )
+    # Entries of one torque, remote force or bearing load each carry its whole size:
+    # listed one by one, 2000 N on two lugs read as 4000 N.
+    together: dict[str, list[Any]] = {}
+    for load in (loads.get("loads") or []):
+        if isinstance(load, dict) and load.get("load_group"):
+            together.setdefault(str(load["load_group"]), []).append(load.get("target"))
     for load in (loads.get("loads") or []):
         if isinstance(load, dict):
             special = _intent.describe_load(load)
             if special:
-                where = "" if load.get("type") == "gravity" else f" on {_render(load.get('target'))}"
+                targets = [load.get("target")]
+                if load.get("load_group"):
+                    targets = together.pop(str(load["load_group"]), [])
+                    if not targets:
+                        continue
+                where = "" if load.get("type") == "gravity" else f" on {'; '.join(map(_render, targets))}"
+                if len(targets) > 1:
+                    where += " (one load shared by these faces)"
                 lines.append(f"load: {special}{where}")
                 continue
             newtons, direction = _load_magnitude_and_direction(load)

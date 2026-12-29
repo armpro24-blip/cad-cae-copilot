@@ -520,6 +520,13 @@ def test_bore_and_outer_cylinder(phrase, picked) -> None:
     assert (hit["status"] == "ok") is bool(picked)
 
 
+def test_a_single_hole_among_sizes_is_refused_with_words_that_work() -> None:
+    part = _plate(_hole("a", -40, 0, 3.5), _hole("b", 40, 0, 3.5), _hole("pin", 0, 0, 8))
+    hit = resolve_face_intent(part, "pin hole")
+    assert hit["status"] == "ambiguous" and '"8 mm radius holes"' in hit["reason"] and "pin hole" in hit["reason"]
+    assert resolve_face_intent(part, "8 mm radius holes")["face_ids"] == ["pin"]
+
+
 def test_cylinders_on_different_axes_are_not_one_surface() -> None:
     pins = {"entities": [_round("a", 5, "b1"), _round("b", 5, "b1", point=(40, 0, 0))]}
     assert resolve_face_intent(pins, "outer cylinder")["status"] == "ambiguous"

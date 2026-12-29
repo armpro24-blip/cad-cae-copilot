@@ -577,6 +577,9 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                          holes, body_names)
         holes = sided
         if len(holes) > 1 and (qualifier := _HOLE_QUALIFIER.search(rest)):
+            if len({round(f["radius"], 4) for f in holes}) > 1:
+                return _fail(f"cannot tell which of {len(holes)} hole walls {text!r} means: "
+                             + _hole_sizes(holes, body_names), holes, body_names)
             return _fail(f"cannot tell which of {len(holes)} hole walls {qualifier[0]!r} means; name the part, a side "
                          "(left/right/front/back) or a size, or use @face: pointers", holes, body_names)
         radius = holes[0]["radius"]

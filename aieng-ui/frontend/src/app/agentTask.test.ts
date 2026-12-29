@@ -75,6 +75,19 @@ it("states each kind of load in its own unit", () => {
   expect(items[2].detail).toBe("whole part · load_003");
 });
 
+it("lists one load on two faces once", () => {
+  const pin = { type: "bearing", total_force_n: 2000, direction: [0, 0, 1], load_group: "load_001" };
+  const share = { type: "force", direction: [0, 0, -1], load_group: "load_003" };
+  const loads = [
+    { ...pin, id: "load_001", target: "@face:f1" }, { ...pin, id: "load_002", target: "@face:f2" },
+    { ...share, id: "load_003", target: "@face:f1", value_n: 300 }, { ...share, id: "load_004", target: "@face:f2", value_n: 200 },
+  ];
+  const items = setupItems(setupFromSummary({ ...cae, loads, boundary_conditions: [] } as unknown as ProjectSummary["cae"], brep));
+  expect(items.map((item) => [item.label, item.faceIds])).toEqual([
+    ["bearing 2000 N +Z", ["f1", "f2"]], ["300 N −Z", ["f1"]], ["200 N −Z", ["f2"]],
+  ]);
+});
+
 it("says whether a hot spot marks the peak or only the centre of its region", () => {
   const cluster = { id: "cluster_001", location: { x: 1, y: 2, z: 3 }, magnitude: { value: 8.7955, unit: "MPa" } };
   const items = hotspotItems({

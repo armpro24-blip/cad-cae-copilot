@@ -58,6 +58,15 @@ function makeCubeObject(): THREE.Object3D {
 }
 
 describe("buildCaeSetupGroup", () => {
+  it("draws one load on two faces with two arrows and one size", () => {
+    const setup = makeOverlay();
+    const [face] = setup.loads![0].faces!;
+    setup.loads![0].faces = [face, { ...face, face_id: "face_load_2", center_mm: [-1, 0, 0] }];
+    const group = buildCaeSetupGroup(setup, new Map(), makeCubeObject(), null, IDENTITY_TRANSFORM);
+    expect(group.getObjectsByProperty("type", "ArrowHelper").length || group.getObjectsByProperty("type", "Line").length).toBe(2);
+    expect(group.getObjectsByProperty("type", "Sprite")).toHaveLength(1);
+  });
+
   it("points down at a reviewed plate with the label above the load, clear of the center", () => {
     const plate = new THREE.Mesh(new THREE.BoxGeometry(180, 120, 10));
     const camera = new THREE.PerspectiveCamera(45, 1.8);

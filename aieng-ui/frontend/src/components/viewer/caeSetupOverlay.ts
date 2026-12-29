@@ -72,6 +72,7 @@ function createLoadArrow(
   load: CaeSetupOverlayLoad,
   transform: DisplayTransform,
   scaleHint: number,
+  labelled: boolean,
 ): THREE.Object3D {
   const group = new THREE.Group();
   const origin = displayCenter(face, transform) ?? new THREE.Vector3();
@@ -91,7 +92,7 @@ function createLoadArrow(
   }
 
   const text = load.label ?? (magnitude > 0 ? `${magnitude.toPrecision(3)} N` : null);
-  if (text) {
+  if (text && labelled) {
     const label = createLabelSprite(text);
     label.position.copy(origin);
     group.add(label);
@@ -168,6 +169,7 @@ export function buildCaeSetupGroup(
   const seenFaces = new Set<string>();
 
   for (const load of overlay.loads ?? []) {
+    let labelled = false;
     for (const face of load.faces ?? []) {
       if (!face.face_id) continue;
       seenFaces.add(face.face_id);
@@ -189,7 +191,9 @@ export function buildCaeSetupGroup(
         const center = displayCenter(face, transform);
         if (center) group.add(createStaleMarker(center, scaleHint));
       } else {
-        group.add(createLoadArrow(face, load, transform, scaleHint));
+        // The label gives the size of the whole load, so only its first arrow carries it.
+        group.add(createLoadArrow(face, load, transform, scaleHint, !labelled));
+        labelled = true;
       }
     }
   }
