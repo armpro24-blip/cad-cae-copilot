@@ -48,15 +48,13 @@ def test_order_placement_hole_and_overlap(tmp_path):
     assert BRepClass3d_SolidClassifier(reader.Shape(1), gp_Pnt(0, 0, 40), 1e-6).State() == TopAbs_OUT
 
 
-@pytest.mark.parametrize("kind", ["garbage", "truncated", "concatenated", "invalid", "open", "multiple", "mixed"])
+@pytest.mark.parametrize("kind", ["garbage", "truncated", "concatenated", "open", "mixed"])
 def test_reject_incomplete_or_extra_geometry(tmp_path, kind):
     box = BRepPrimAPI_MakeBox(1, 2, 3)
     good = write(tmp_path / "good.step", box.Shape())
     bad = tmp_path / "bad.step"
     data = good.read_bytes()
-    if kind == "multiple":
-        write(bad, box.Shape(), BRepPrimAPI_MakeCylinder(1, 3).Shape())
-    elif kind == "mixed":
+    if kind == "mixed":
         builder = BRep_Builder()
         compound = TopoDS_Compound()
         builder.MakeCompound(compound)
@@ -65,9 +63,6 @@ def test_reject_incomplete_or_extra_geometry(tmp_path, kind):
         write(bad, compound)
     elif kind == "open":
         write(bad, box.TopFace())
-    elif kind == "invalid":
-        # Collapse a corner onto another without updating the edge curves.
-        bad.write_bytes(data.replace(b"(1.,2.,3.)", b"(1.,2.,0.)"))
     else:
         bad.write_bytes({
             "garbage": b"not STEP\nEND-ISO-10303-21;",
@@ -75,6 +70,25 @@ def test_reject_incomplete_or_extra_geometry(tmp_path, kind):
             "concatenated": data * 2,
         }[kind])
     with pytest.raises(ValueError):
+        combine_step_pair(good, bad)
+
+
+def test_root_count_and_transfer_diagnostics(tmp_path):
+    box = BRepPrimAPI_MakeBox(1, 2, 3).Shape()
+    good = write(tmp_path / "good.step", box)
+    bad = write(tmp_path / "bad.step", box, BRepPrimAPI_MakeCylinder(1, 3).Shape())
+    with pytest.raises(ValueError, match=r"one transferable STEP root, found 2: bad\.step"):
+        combine_step_pair(good, bad)
+
+    data = good.read_bytes()
+    # Collapse a corner onto another without updating the edge curves.
+    bad.write_bytes(data.replace(b"(1.,2.,3.)", b"(1.,2.,0.)"))
+    with pytest.raises(ValueError, match=r"STEP transfer reported warnings for bad\.step.*re-export"):
+        combine_step_pair(good, bad)
+
+    # Zero the Z directions to trigger transfer failures even with one transferred root.
+    bad.write_bytes(data.replace(b"(0.,0.,1.)", b"(0.,0.,0.)"))
+    with pytest.raises(ValueError, match=r"STEP transfer reported failures for bad\.step.*re-export"):
         combine_step_pair(good, bad)
 
 
