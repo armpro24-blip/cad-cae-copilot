@@ -1,5 +1,5 @@
 name: Try it on your part
-description: Tell us where a CAD or simulation task went differently than expected.
+description: Share a completed CAD or simulation task or tell us where you got stuck.
 body:
   - type: markdown
     attributes:
@@ -8,21 +8,22 @@ body:
   - type: textarea
     id: request
     attributes:
-      label: What did you ask the agent to do?
+      label: What task did you try?
       placeholder: Enlarge one mounting hole from 6 to 8 mm.
     validations:
       required: true
   - type: textarea
     id: result
     attributes:
-      label: What happened?
-      placeholder: All four mounting holes changed.
+      label: What worked or where did you get stuck?
+      description: If you used it again, what did you do next?
+      placeholder: I resized one hole, checked the result and exported the STEP file.
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: What did you expect?
+      label: If something went wrong, what did you expect?
       placeholder: Only the selected hole should change.
     validations:
-      required: true
+      required: false
