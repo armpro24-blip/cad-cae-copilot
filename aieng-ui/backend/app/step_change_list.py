@@ -184,14 +184,49 @@ def _connected(faces, i, r, low, high, a, b, distance):
     return len(sides) == 2
 
 
-def _site_losses(before: dict, after: dict):
+def _center_sets(old: set, new: set):
+    missing, added = old - new, new - old
+    if not 2 <= len(missing) == len(added) <= 32:
+        return
+    # A retained axis line may instead reflect a resize or changed stack.
+    if {(i, c) for i, _, _, _, c in missing} & {(i, c) for i, _, _, _, c in added}:
+        return
+
+    def groups(sites):
+        result = defaultdict(list)
+        for site in sorted(sites):
+            result[site[:-1]].append(site[-1])
+        return result
+
+    def centers(points):
+        return "{" + ", ".join(f"({x:z.4f}, {y:z.4f})" for x, y in points) + "}"
+
+    original, edited = groups(missing), groups(added)
+    for key, points in original.items():
+        if len(points) < 2 or len(points) != len(edited[key]):
+            continue
+        i, diameter, low, high = key
+        axis = "XYZ"[i]
+        axes = "XYZ".replace(axis, "")
+        yield (f"- {axis} axis full inward walls, {axis}=[{low:z.4f}, {high:z.4f}], "
+               f"diameter {diameter:.4f} mm: distinct {axes} centers in STEP coordinates, "
+               f"original only {centers(points)}; edited only {centers(edited[key])}. "
+               "No correspondence inferred.")
+
+
+def _site_changes(before: dict, after: dict):
     for faces in (before, after):
         if (len(faces) > 1024 or {f["body_id"] for f in faces.values()} != {0}
                 or any(not f.get("bounding_box") for f in faces.values())):
             return
     old, new = _sites(before), _sites(after)
     missing = old - new
-    if not missing or not (frame := _outer_frame(before)) or frame != _outer_frame(after):
+    if not missing or not (frame := _outer_frame(before)) or not (other := _outer_frame(after)):
+        return
+    # Allow a one-ended extension, but not a translation of the entire solid.
+    if sum(a != b for a, b in zip(frame[0], other[0])) <= 1:
+        yield from _center_sets(old, new)
+    if frame != other:
         return
     yield from _slots(after, missing)
     # Require pure loss: no replacement sites or unaccounted partial cylinders.
@@ -240,7 +275,7 @@ def _slots(after: dict, missing: set):
 
 
 def _measurements(before: dict, after: dict):
-    yield from _site_losses(before, after)
+    yield from _site_changes(before, after)
     site = bore_site_difference(before, after)
     if site:
         axis = site["axis"]
