@@ -31,13 +31,15 @@ It installs the server and the CalculiX solver, connects them to your agent, and
 
 The command above tracks `main`. For a fixed version with the browser workbench, use the [alpha.7 install instructions](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7).
 
-**2. Restart your agent and try a STEP edit.** Open [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step), choose **Download raw file** and put it in an empty folder. Start your agent there and paste:
+**2. Restart your agent in an empty folder.** Paste this to try a STEP edit. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
 
 ```text
-Import slide.step into a new project. Preview extending both slots 14 mm
-toward +X. Keep the left ends, widths, rounded ends and mounting holes
-unchanged. How much material remains at the narrowest point between a
-slot and a mounting hole, including its counterbore? Don't save the edit.
+If slide.step is missing, download it from
+https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step
+Import it into a new project. Preview extending both slots 14 mm toward +X.
+Keep the left ends, widths, rounded ends and mounting holes unchanged.
+Including counterbores, where is the thinnest wall between slots and holes
+before and after? Give both thicknesses. Don't save the edit.
 ```
 
 The minimum thickness drops from **6.97 mm** at the left ends to **4.76 mm** between the upper slot and the upper-right counterbore. [Try the same plate with manufacturing tolerances](scripts/bench/agent_ab/everyday_commands/slots/README.md).
@@ -63,7 +65,7 @@ Check the largest downward deflection at the free end. Expect about 2.30 mm at 1
 
 </details>
 
-**3. Say "open the workbench"** to see the model in your browser and point at parts of it. The page follows the agent's work and stops when the agent session ends.
+**3. Say "open the workbench".** The browser shows the saved model while the agent session runs. For the slot preview, that's the original plate. To see the longer slots, say "Apply the previewed edit to the project and keep the original STEP file intact."
 
 Tried your own part? [Report what went wrong](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml) in a public GitHub issue. Leave out confidential geometry.
 
