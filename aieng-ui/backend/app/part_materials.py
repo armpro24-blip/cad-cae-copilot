@@ -45,9 +45,9 @@ def carry_assignments(prior_graph: Any, new_graph: dict[str, Any]) -> None:
 
 def library_record(name: str) -> dict[str, Any] | None:
     """A library material in the authoring shape, or None when it is not listed."""
-    from .materials_bridge import get_material_details
+    from .materials_bridge import get_material_details, library_name
 
-    details = get_material_details(name)
+    details = get_material_details(library_name(name) or name)
     if details.get("status") != "ok":
         return None
     props = details.get("properties") or {}

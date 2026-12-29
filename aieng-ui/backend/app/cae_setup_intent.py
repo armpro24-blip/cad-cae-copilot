@@ -143,6 +143,7 @@ def normalize_direction(value: Any) -> list[float] | None:
         "down": "-z", "downward": "-z", "向下": "-z", "下": "-z",
         "up": "+z", "upward": "+z", "向上": "+z", "上": "+z",
     }
+    key = re.sub(r"^(?:to|towards?) (?:the )?|(?<=ward)s$|^向(?=[左右前后]$)", "", key)
     key = aliases.get(key, key)
     if key in _AXIS_WORDS:
         axis, sign = _AXIS_WORDS[key]
@@ -805,6 +806,11 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
     ``type`` may be left out: the keys used say which load it is. ``size`` is in
     the authored unit (N, N·m, MPa or g) and ``direction`` a unit vector.
     """
+    known = {"type", "at", "direction", "point_mm", *_LOAD_SIZE_KEYS.values()}
+    if unknown := sorted(str(key) for key in spec.keys() - known):
+        raise SetupSpecError(
+            "bad_load", f"{label} has no key {', '.join(unknown)}. Its keys are at, direction, type, force_n (N), "
+            "torque_n_m (N·m), pressure_mpa (MPa), acceleration_g and point_mm ([x, y, z] in mm).")
     if spec.get("type"):
         kind = _word(spec["type"], _LOAD_KIND_WORDS, f"{label}.type")
     else:

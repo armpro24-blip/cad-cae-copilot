@@ -224,6 +224,44 @@ def test_a_load_on_a_sliding_support_is_allowed(beam) -> None:
     assert out["status"] == "ok", out
 
 
+@pytest.mark.parametrize(("load", "named"), [
+    ({"at": "right", "force_n": 100, "dir": "+X"}, "dir"),  # was ignored, and the force acted along -Z
+    ({"at": "right", "force_kn": 1}, "force_kn"),
+])
+def test_an_unknown_load_key_is_named(beam, load, named) -> None:
+    runtime, project_id, _ = beam
+    out = _setup(runtime, project_id, load)
+    assert out["code"] == "bad_load" and f"has no key {named}." in out["message"]
+
+
+@pytest.mark.parametrize(("words", "vector"), [
+    ("downwards", [0, 0, -1]), ("towards the left", [-1, 0, 0]), ("向右", [1, 0, 0]),
+])
+def test_directions_in_everyday_words(beam, tmp_path: Path, words, vector) -> None:
+    runtime, project_id, _ = beam
+    assert _setup(runtime, project_id, {"at": "right", "force_n": 100, "direction": words})["status"] == "ok"
+    assert _loads_in_package(project_id, tmp_path / "data")[0]["direction"] == vector
+
+
+def test_a_material_may_differ_in_spelling_but_not_in_temper(beam, tmp_path: Path) -> None:
+    runtime, project_id, _ = beam
+
+    def setup(material):
+        return runtime.invoke_tool("cae.setup_static", {
+            "project_id": project_id, "material": material, "fix": "left",
+            "load": {"at": "right", "force_n": 100, "direction": "-Z"}})
+
+    assert setup("aluminium 6061 T6")["status"] == "ok"
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    with zipfile.ZipFile(package) as zf:
+        [material] = json.loads(zf.read("simulation/cae_imports/parsed_materials.json"))["materials"]
+    assert material["name"] == "Al6061-T6"
+    refused = setup("6061")
+    assert refused["code"] == "material_not_found" and "Al6061-T6 (yield 276 MPa)" in refused["message"]
+    assert "Al6061-T6" not in setup("stainless steel")["message"]
+    assert "Call list_materials" in setup("S235")["message"]
+
+
 def test_forces_that_cancel_are_refused(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, [

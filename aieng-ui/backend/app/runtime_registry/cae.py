@@ -1704,15 +1704,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         if isinstance(material, str) and material.strip():
             material_record = _parts.library_record(material.strip())
             if material_record is None:
-                return {
-                    "status": "error",
-                    "code": "material_not_found",
-                    "message": (
-                        f"Material {material!r} is not in the library. "
-                        "Call list_materials, or pass explicit properties."
-                    ),
-                    "detail": _mb.get_material_details(material.strip()),
-                }
+                return _mb.get_material_details(material.strip())
         elif isinstance(material, dict) and material:
             material_record = dict(material)
             if modal and material.get("density") is None and material.get("density_kg_m3") is not None:

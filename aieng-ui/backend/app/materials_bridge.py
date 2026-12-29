@@ -4,6 +4,7 @@ Provides material query, comparison, and project-binding utilities.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from aieng.context.materials import (
@@ -55,15 +56,68 @@ def list_materials(category: str | None = None, query: str | None = None) -> dic
     }
 
 
+_FAMILIES = (  # first match wins, so "stainless steel" is not read as plain steel
+    (r"stainless|不锈钢", r"Stainless|AISI-304"),
+    (r"cast[ -]?iron|铸铁", r"Cast-Iron"),
+    (r"steel|钢", r"Steel"),
+    (r"alumini?um|\balu?\b|铝", r"Aluminum Alloy"),
+    (r"titanium|钛", r"Titanium"),
+    (r"magnesium|镁", r"Magnesium"),
+    (r"nickel|镍", r"Nickel"),
+    (r"brass|黄铜", r"brass"),
+    (r"bronze|青铜", r"bronze"),
+    (r"copper|铜", r"Copper"),
+    (r"carbon fib|cfrp|碳纤维", r"CFRP"),
+    (r"glass fib|gfrp|玻璃纤维", r"GFRP"),
+    (r"nylon|尼龙", r"Nylon"),
+    (r"plastic|polymer|塑料", r"Plastic"),
+)
+
+
+def _designation(text: str) -> str:
+    """``Al6061-T6`` / ``aluminium 6061 T6`` / ``6061-T6`` -> ``6061t6``: family words and spelling dropped."""
+    text = re.sub(r"alumini?um|\balloy\b|steel|\baisi\b|铝合金|铝|钢", " ", text.lower())
+    return re.sub(r"^al(?=\d)|[^a-z0-9]", "", text.strip())
+
+
+def library_name(text: str) -> str | None:
+    """The library material that ``text`` writes out in full, or None.
+
+    Only the spelling may differ. ``6061`` is not ``Al6061-T6``: the temper sets the strength.
+    """
+    if text in MATERIALS:
+        return text
+    wanted = _designation(text)
+    same = [name for name in MATERIALS if wanted and _designation(name) == wanted]
+    return same[0] if len(same) == 1 else None
+
+
+def material_refusal(text: str) -> str:
+    """Why ``text`` is refused, with the library materials closest by grade number or family."""
+    grades = re.findall(r"\d{3,}", text)
+    close = [name for name in MATERIALS if any(grade in name for grade in grades)]
+    family = next((names for words, names in _FAMILIES if re.search(words, text, re.IGNORECASE)), None)
+    if not close and family:
+        close = [name for name in MATERIALS if re.search(
+            family, f"{name} {MATERIAL_CATEGORIES.get(name, '')} {MATERIAL_DESCRIPTIONS.get(name, '')}")]
+    if close:
+        listed = ", ".join(f"{name} (yield {MATERIALS[name]['yield_strength_mpa']:g} MPa)" for name in sorted(close))
+        hint = f"The library has {listed}. Use one only if it is the user's material; otherwise pass"
+    else:
+        hint = "Call list_materials for the names, or pass"
+    return (f"Material {text!r} is not in the library. {hint} "
+            "{name, youngs_modulus_mpa, poisson_ratio, density_kg_m3, yield_strength_mpa}.")
+
+
 def get_material_details(material_name: str) -> dict[str, Any]:
     """Return full properties for a specific material."""
     try:
         props = get_material_properties(material_name)
-    except ValueError as exc:
+    except ValueError:
         return {
             "status": "error",
             "code": "material_not_found",
-            "message": str(exc),
+            "message": material_refusal(material_name),
         }
 
     return {
