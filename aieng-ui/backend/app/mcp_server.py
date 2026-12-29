@@ -186,11 +186,38 @@ def _open_workbench(app: Any, args: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - reported to the agent
             return {"status": "error", "code": "workbench_start_failed", "message": f"{type(exc).__name__}: {exc}"}
     url = workbench_server.page_url(_BACKEND_URL, args.get("project_id"))
+    # Routes are fixed at app creation. A later build (or a healthy API)
+    # doesn't mean the selected server actually serves the page.
+    if not _workbench_page_available(url):
+        return {
+            "status": "error",
+            "code": "workbench_unavailable",
+            "message": (
+                "The backend is not serving the workbench at /app/. Check the frontend build, "
+                "then restart the configured backend or, for the embedded server, restart MCP."
+            ),
+        }
     opened = args.get("open_browser") is not False and workbench_server.open_in_browser(url)
     return {"status": "ok", "url": url, "browser_opened": opened}
 
 
 _BACKEND_HEALTH_TIMEOUT_SECONDS = 5
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _workbench_page_available(url: str) -> bool:
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(url, timeout=_BACKEND_HEALTH_TIMEOUT_SECONDS) as resp:
+            return resp.status == 200 and resp.headers.get_content_type() == "text/html"
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return False
+    except OSError:
+        return False
 
 
 def _backend_is_responsive() -> bool:
