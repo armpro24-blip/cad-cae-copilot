@@ -57,6 +57,13 @@ _HOLE_QUALIFIER = re.compile(
     r"|\bwall\b|\bhole\b(?![\s-]+(?:walls|group|pattern)\b)"
     r"|中心|中间|中央|角|内侧|外侧|上方|下方"
     r"|(?<!每)[一单某]\s*[个处孔]|[单唯任某之其]一")
+# The floor, end or edge of a hole is not its wall.
+_HOLE_END = re.compile(
+    r"\bholes?\s+(?:floor|bottom|end|edge|rim|shoulder)s?\b"
+    r"|\b(?:floor|bottom|top|end|edge|rim|shoulder)s?\s+of\s+(?:the\s+|each\s+)?(?:\w+\s+)?holes?\b|孔底|孔口|孔边")
+# Only these words may stand beside "cylinder": any other could mean another face.
+_OUTER_CYLINDER = re.compile(
+    r"(?:(?:the|of|on|outer|outside|cylinder|cylindrical|face|surface|wall)\s*)+|(?:的|外)*圆柱(?:的|外|侧|表)*面?|的?外圆面?")
 _LARGEST_FLAT_WORDS = ("largest flat", "largest face", "largest planar", "最大平面", "最大面")
 # Qualifiers on a direction word for the two readings of "the top" (see below).
 _OUTERMOST_WORDS = ("outermost", "topmost", "bottommost", "leftmost", "rightmost",
@@ -325,6 +332,16 @@ def _hole_wall(face: dict[str, Any]) -> bool:
             or bool(face.get("axis") and face.get("centroid")))
 
 
+def _axis_line(face: dict[str, Any]) -> tuple[Any, ...]:
+    """The same key for every face on one axis; the face id when the axis is not recorded."""
+    axis, point = face.get("axis"), face.get("axis_point")
+    if not (isinstance(axis, list) and isinstance(point, list)):
+        return (face.get("id"),)
+    along = sum(a * p for a, p in zip(axis, point))
+    foot = [round(p - along * a, 3) + 0.0 for a, p in zip(axis, point)]
+    return (*foot, *(round(abs(a), 4) for a in axis))
+
+
 def _holes_on_side(holes: list[dict[str, Any]], pool: list[dict[str, Any]],
                    phrase: str) -> list[dict[str, Any]] | None:
     """Holes on each named side, or None when those of one side are not in line.
@@ -457,7 +474,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     Understood today: an explicit ``@face:`` pointer (verbatim), the six face
     directions (bottom/top/left/right/front/back and ±X/±Y/±Z, with Chinese
     aliases), all/both outermost faces in one direction, "largest flat face",
-    and bolt/mounting holes (returns the group).
+    bolt/mounting holes (returns the group), a bore, and an outer cylinder.
     Any of these may be scoped to a named part — "rib_main top", "肋的顶面".
     """
     faces = _faces(topology)
@@ -490,6 +507,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     # resolve via that selector. Leave ordinary hole patterns alone.
     scoped_body = _matching_body(text, body_names)
     phrase = _name_pattern(body_names[scoped_body]).sub(" ", lowered) if scoped_body else lowered
+    phrase = re.sub(r"\bbore(s?)\b", r"hole\1", phrase)
     group = _GROUP_WORD.search(phrase) and (
         not any(word in phrase for word in _HOLE_WORDS)
         or any(word in phrase for word in _AXIS_WORDS)
@@ -527,8 +545,11 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         return _outer_group(phrase, pool, body_names, scope_note)
 
     # 2. Hole walls. Never break ties by topology order or pattern size.
-    if any(word in lowered for word in _HOLE_WORDS):
+    if any(word in (phrase if phrase.strip() else lowered) for word in _HOLE_WORDS):
         holes = [f for f in pool if _hole_wall(f)]
+        if _HOLE_END.search(phrase):
+            return _fail(f"{text!r} is not a hole wall; pass the @face: pointer of the face you mean",
+                         sorted(pool, key=_area, reverse=True)[:6], body_names)
         size = _HOLE_SIZE.search(phrase)
         rest = phrase[:size.start()] + phrase[size.end():] if size else phrase
         largest, smallest = (any(word in rest for word in words) for words in (_LARGEST_WORDS, _SMALLEST_WORDS))
@@ -556,7 +577,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                          holes, body_names)
         holes = sided
         if len(holes) > 1 and (qualifier := _HOLE_QUALIFIER.search(rest)):
-            return _fail(f"cannot tell which of {len(holes)} hole walls {qualifier[0]!r} means; name a side "
+            return _fail(f"cannot tell which of {len(holes)} hole walls {qualifier[0]!r} means; name the part, a side "
                          "(left/right/front/back) or a size, or use @face: pointers", holes, body_names)
         radius = holes[0]["radius"]
         if any(not math.isclose(f["radius"], radius, abs_tol=1e-4)
@@ -571,7 +592,22 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             "candidates": [],
         }
 
-    # 3. Largest flat face.
+    # 3. The outside of a round part. Rounded edges are outward cylinders too, but sweep less than half a turn.
+    if _OUTER_CYLINDER.fullmatch(phrase.strip()) and re.search("cylind|圆", phrase):
+        outer = [f for f in pool if f.get("surface_type") == "cylinder" and f.get("cylinder_facing") == "outward"
+                 and (f.get("sweep_radians") or 0) >= math.pi - 1e-6]
+        round_faces = outer if re.search("out|外", phrase) else outer + [f for f in pool if _hole_wall(f)]
+        # An imported cylinder is often split into two halves of one surface.
+        if round_faces and len({(str(f.get("body_id")), round(f["radius"], 4), str(f.get("cylinder_facing")),
+                                 *_axis_line(f)) for f in round_faces}) == 1:
+            return {"status": "ok", "face_ids": [str(f["id"]) for f in round_faces], "confidence": "high",
+                    "reason": f"cylindrical surface{scope_note}: "
+                              + "; ".join(describe_face(f, body_names) for f in round_faces),
+                    "candidates": []}
+        return _fail(f"{len(round_faces)} cylindrical surfaces{scope_note} fit; say \"outer cylinder\" or \"bore\", "
+                     "name the part, or pass an @face: pointer", round_faces, body_names)
+
+    # 4. Largest flat face.
     if any(word in lowered for word in _LARGEST_FLAT_WORDS):
         planes = [f for f in pool if f.get("surface_type") == "plane"]
         if not planes:
@@ -588,7 +624,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                           + describe_face(planes[0], body_names),
                 "candidates": []}
 
-    # 4. Direction words → the planar face most aligned with that axis.
+    # 5. Direction words → the planar face most aligned with that axis.
     axis_hit: tuple[int, float] | None = None
     matched_word = ""
     for word, spec in _AXIS_WORDS.items():
@@ -603,7 +639,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             "reason": (
                 f"could not interpret {text!r}. Understood: a direction "
                 "(bottom/top/left/right/front/back, ±X/±Y/±Z), \"largest flat face\", "
-                "\"bolt holes\", any of those scoped to a part name, or an explicit "
+                "\"bolt holes\", \"bore\", \"outer cylinder\", any of those scoped to a part name, or an explicit "
                 "@face: pointer"
             ),
             "candidates": [describe_face(f, body_names) for f in sorted(pool, key=_area, reverse=True)[:6]],

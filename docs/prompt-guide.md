@@ -77,6 +77,8 @@ or coordinates — ordinary engineering words work, in Chinese or English:
 |---|---|
 | 底面固定 / fix the bottom | the downward-facing planar face |
 | 螺栓孔固定 / fixed at the bolt holes | the whole hole pattern of one size |
+| 轴承孔 / the bore of `bearing_boss` | the wall of that hole, not its floor |
+| 轴的外圆 / the outer cylinder of `shaft` | the round outside surface, when there is only one |
 | 肋的顶面加载 / load on `rib_main` top | that part's most upward-facing surface |
 | 最大平面 / the largest flat face | the biggest planar face |
 | 最上的顶面 / the outermost top | the top-facing face furthest up (an open housing's rim, not its inner floor) |
