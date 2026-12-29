@@ -36,10 +36,20 @@ The command above tracks `main`. For a fixed version with the browser workbench,
 **Your STEP file:** Put a copy you can share with your agent in an empty folder. Start the agent there and paste:
 
 ```text
-Import the only STEP file in this folder into a new project.
+Import the only STEP file in this folder into a new project and open the workbench.
 Report the solid count and overall X, Y and Z dimensions in mm.
 Leave the geometry and source file unchanged.
 ```
+
+**Preview a change on `main`.** For a part with two holes, adapt the location and diameter:
+
+```text
+Show me an unsaved preview in the workbench: enlarge the right-hand hole (+X) to 8.6 mm diameter.
+Check the diameter before and after and keep everything else unchanged.
+If the hole is ambiguous, ask me to point to it.
+```
+
+Look for **Unsaved proposal**. The 3D view keeps the saved part. Check small changes against the reported dimensions.
 
 **Sample edit:** Start in an empty folder and paste the prompt below. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
 

@@ -528,6 +528,23 @@ it("ignores an old project event while the user switch is loading the list", asy
   expect(result.current.summary?.project.id).toBe("p2");
 });
 
+it("shows only the current project's validation proposal without refreshing saved CAD", async () => {
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  const emit = (project_id: string, type: string, proposal_id?: string) =>
+    act(async () => FakeEventSource.current.onmessage?.({
+      data: JSON.stringify({ type, project_id, tool: "cad.validate_subpart", status: "ok", write_files: false, proposal_id }),
+    }));
+  await emit("p1", "tool_completed", "first");
+  await emit("p2", "tool_completed", "other");
+  expect(result.current.proposal?.url).toContain("/api/projects/p1/cad-proposal/first");
+  await emit("p1", "tool_started");
+  await emit("p1", "tool_completed");
+  expect(result.current.proposal).toBeNull();
+  expect(api.getProject).toHaveBeenCalledTimes(1);
+});
+
 it("catches up on a short stream outage without refetching on initial open", async () => {
   setup();
   const { result } = renderHook(useWorkbenchApp);

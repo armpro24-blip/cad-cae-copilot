@@ -169,13 +169,15 @@ export function useAgentActivityStream({
       const isViewerAssetChange = event.type === "viewer_asset_changed" && Boolean(event.project_id);
       const isForCurrent = !event.project_id || !current || event.project_id === current;
 
+      const validationPreview = event.tool === "cad.validate_subpart" && event.write_files === false;
       if (current && event.project_id === current && (isProjectChange || isViewerAssetChange ||
-          (event.tool === "cad.execute_build123d" && event.type === "tool_started"))) {
+          ((event.tool === "cad.execute_build123d" || validationPreview) && event.type === "tool_started"))) {
         setProposal(null);
       }
-      if (isBuildDone && event.write_files === false) {
-        if (current && event.project_id === current) {
-          setCadGenerationProgressRef.current(null);
+      if ((isBuildDone && event.write_files === false) ||
+          (validationPreview && event.type === "tool_completed" && event.status === "ok")) {
+        if (isBuildDone && event.project_id === current) setCadGenerationProgressRef.current(null);
+        if (current && event.project_id === current && event.proposal_id !== undefined) {
           setProposal({
             projectId: current,
             url: event.proposal_id

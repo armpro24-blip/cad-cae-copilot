@@ -5799,7 +5799,19 @@ def _validation_summary(shape):
     return {"entities": bodies, "face_count": len(shape.faces()), "brep_valid": brep_valid}
 
 
-Path(sys.argv[2]).write_text(json.dumps(_validation_summary(result)), encoding="utf-8")
+_preview_summary = _validation_summary(result)
+Path(sys.argv[2]).write_text(json.dumps(_preview_summary), encoding="utf-8")
+"""
+
+# Mesh the same normalized result in the runner's disposable directory.
+_VALIDATION_THUMBNAIL = """
+if _preview_summary["brep_valid"] is not False and _preview_summary["entities"]:
+    try:
+        from build123d import export_stl as _preview_stl
+        _preview_stl(result, sys.argv[3])
+    except Exception:
+        # Optional mesh unavailable; retain the measurements.
+        Path(sys.argv[3]).unlink(missing_ok=True)
 """
 
 
@@ -5878,11 +5890,13 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             return {"status": "error", "code": "package_unavailable",
                     "message": "Cannot read the project's .aieng package for imported_step."}
 
+    thumbnail = inp.get("thumbnail") is True
+    runner = _VALIDATION_RUNNER_TEMPLATE + (_VALIDATION_THUMBNAIL if thumbnail else "")
     printed: list[str] = []
     try:
-        _step, _stl, _glb, topo, _mesh_meta = _execute_build123d_code(
+        _step, stl, _glb, topo, _mesh_meta = _execute_build123d_code(
             code + inspection_exit, timeout=timeout, stdout_sink=printed,
-            runner_template=_VALIDATION_RUNNER_TEMPLATE, **inputs,
+            runner_template=runner, **inputs,
         )
     except DesignRuleViolation as exc:
         return {
@@ -5984,7 +5998,7 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
                 "and load it with imported_step(digest)."
             ),
         })
-    return {
+    response = {
         "status": "ok",
         "valid": valid,
         "executed": True,
@@ -6015,10 +6029,16 @@ def validate_subpart(settings: Any, inp: dict[str, Any]) -> dict[str, Any]:
             "Fix the preview geometry and validate again." if not valid else
             "Native validity is unknown; verify the preview geometry separately." if brep_valid is not True else
             "Commit via cad.execute_build123d (mode=append) or cad.replace_part only within "
-            "your approved modeling plan. For a visual, pass the same code to "
-            "cad.execute_build123d with write_files=false."
+            "your approved modeling plan."
         ),
     }
+    if thumbnail and valid:
+        image = render_mesh_thumbnail(stl)
+        if image:
+            response["thumbnail_png_base64"] = image
+        else:
+            response["preview_note"] = "No proposal image was generated. The saved model is unchanged."
+    return response
 
 
 def _resolve_package_for_assembly(settings: Any, project_id: str) -> tuple[Any, dict[str, Any] | None]:
