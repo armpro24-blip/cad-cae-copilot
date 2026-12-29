@@ -627,6 +627,13 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
                           + describe_face(planes[0], body_names),
                 "candidates": []}
 
+    # A slot has several walls. "left slot" must not fall through to the left face.
+    if re.search(r"\bslots?\b|槽", phrase):
+        ends = [f for f in pool if _hole_wall(f)]
+        return _fail("a slot cannot be picked by name" + (
+            "; its round ends count as hole walls: " + _hole_sizes(ends, body_names) if ends
+            else "; pass the @face: pointers of its walls"), ends, body_names)
+
     # 5. Direction words → the planar face most aligned with that axis.
     axis_hit: tuple[int, float] | None = None
     matched_word = ""
@@ -685,14 +692,16 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             len(aligned) > 1 and _area(aligned[1][1]) >= _area(aligned[0][1]) * _AMBIGUOUS_AREA_RATIO
         )
     component, best = aligned[0]
-    wants_outer = any(word in lowered for word in _OUTERMOST_WORDS)
+    wants_largest = any(word in lowered for word in _LARGEST_WORDS)
+    # "The right end" is the far one; "the right" alone keeps both readings.
+    wants_outer = any(word in lowered for word in _OUTERMOST_WORDS) or (
+        not wants_largest and bool(re.search(rf"{re.escape(matched_word)}(?:\s+(?:end|tip)\b|端)", phrase)))
 
     def outermost_hint() -> str:
         """Offer the outermost face only when those words pick exactly one."""
         words = f"outermost {matched_word}{scope_note}"
         return f"\"{words}\", " if resolve_face_intent(topology, words)["status"] == "ok" else ""
 
-    wants_largest = any(word in lowered for word in _LARGEST_WORDS)
     part_hint = "scope it to a part, " if len(body_names) > 1 else ""
 
     if wants_outer and not inclined:

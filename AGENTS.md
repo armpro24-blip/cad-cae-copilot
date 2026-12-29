@@ -2201,7 +2201,7 @@ Understood vocabulary: the six directions (`bottom`/`top`/`left`/`right`/
 whole pattern), holes by size (`largest hole`, `6 mm diameter holes`) or side
 (`left holes`; refused unless they are in line), any of those **scoped to a part name** (`"rib_main top"`),
 `outermost`/`largest` before a direction (`"outermost top"`, `"largest top"`,
-also `topmost`, `最上`, `最大`) to pick one reading when the outermost and the
+also `topmost`, `"right end"`, `最上`, `最大`) to pick one reading when the outermost and the
 largest face that way differ, and explicit `@face:` pointers. Chinese aliases work (`底面`, `顶面`, `螺栓孔`,
 `向下`) because that is what engineers here type.
 
