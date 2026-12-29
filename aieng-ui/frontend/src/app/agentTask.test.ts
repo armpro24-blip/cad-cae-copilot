@@ -103,6 +103,8 @@ it("hands over exact objects, units, load case and limits", () => {
   expect(text).toContain("Before resolving pointers, verify both geometry_id and revision_id against aieng_agent_context");
   expect(text).toContain("Without a live selection, matching explicit copied references may be checked for read-only measurement");
   expect(text).toContain("Follow the goal and required approvals");
+  expect(text).toContain("Confirm one plan before modeling changes.");
+  expect(text).toContain("read-only cad_validate_subpart (thumbnail=true) needs no plan confirmation and authorizes no changes.");
 
   // "Only the selection" means nothing without one.
   const open = agentTaskText({ ...task, selection: [], keepSetup: false, loadCase: null });

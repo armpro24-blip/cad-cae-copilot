@@ -51,7 +51,8 @@ export function agentTaskText(task: AgentTask): string {
       + "Stop and clarify stale, unverified or conflicting targets. Without a live selection, "
       + "matching explicit copied references may be checked for read-only measurement.",
     ] : []),
-    "Follow the goal and required approvals. Confirm one plan before modeling. "
+    "Follow the goal and required approvals. Confirm one plan before modeling changes. "
+      + "An explicitly requested unsaved preview via read-only cad_validate_subpart (thumbnail=true) needs no plan confirmation and authorizes no changes. "
       + "If the goal requires analysis after edits, re-mesh, solve into a new run and compare results.",
     "For analysis, report completion, credibility, target compliance and missing evidence separately.",
   ].join("\n");
