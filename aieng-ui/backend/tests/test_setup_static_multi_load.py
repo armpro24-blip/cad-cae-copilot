@@ -584,3 +584,28 @@ def test_a_new_setup_with_fewer_supports_and_loads_solves_like_a_fresh_one(beam)
     end = {"at": "right", "force_n": 100, "direction": "-Z"}
     solve(used, ["bottom", "left"], [{"at": "top", "force_n": 50, "direction": "-Z"}, end])
     assert solve(used, "left", end) == solve(fresh, "left", end)
+
+
+@pytest.mark.skipif(not _ccx_available(), reason="CalculiX is not installed")
+def test_buckling_under_tension_says_the_load_does_not_buckle_the_part(beam) -> None:
+    """The response led with a "lowest_buckling_factor" of -5673 and no remark."""
+    pytest.importorskip("gmsh")
+    runtime, project_id, _ = beam
+
+    def note(direction):
+        setup = runtime.invoke_tool("cae.setup_static", {
+            "project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "buckling",
+            "load": {"at": "right", "force_n": 1000, "direction": direction}})
+        assert setup["status"] == "ok", setup
+        out = runtime.invoke_tool("cae.run_simulation_pipeline", {"project_id": project_id, "mesh_size_mm": 10})
+        assert out["status"] == "ok", out
+        return out.get("buckling_note")
+
+    assert "Check the load direction" in note("+X")
+    assert note("-X") is None
+
+
+def test_an_axis_without_a_sign_is_refused_with_both_choices(beam) -> None:
+    runtime, project_id, _ = beam
+    out = _setup(runtime, project_id, {"at": "right", "force_n": 100, "direction": "z"})
+    assert out["code"] == "bad_direction" and '"+Z" or "-Z"' in out["message"]

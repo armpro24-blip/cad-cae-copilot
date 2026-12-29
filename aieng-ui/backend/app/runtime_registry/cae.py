@@ -5147,6 +5147,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     ],
                     "warnings": comparison.get("warnings") or [],
                 }
+        for case in findings["metrics"].values():
+            factors = (case.get("buckling_factors") or {}).get("value")
+            if factors and max(factors) <= 0:
+                findings["buckling_note"] = (
+                    f"None of the {len(factors)} computed modes buckles under the load as applied; negative factors "
+                    "belong to the reversed load. Check the load direction before quoting a factor.")
         # Whether the peak stress is a number at all. Without the workbench, agents
         # found the bracket's peak was a singularity with a three-mesh study; with
         # it they ran none and quoted it with a hedge. The geometry says so at no
