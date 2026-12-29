@@ -300,6 +300,44 @@ def test_validation_thumbnail_is_opt_in_and_transient(tmp_path: Path) -> None:
         assert missing["valid"] and missing["preview_note"]
 
 
+def test_pre_open_proposal_is_bound_to_app_project_and_saved_version(tmp_path: Path) -> None:
+    from app.main import get_project, project_dir, save_project
+
+    settings = _make_settings(tmp_path)
+    app = create_app(settings)
+    client = TestClient(app)
+    pid = _make_project(settings, "proposal")
+    project = get_project(settings, pid)
+    project["aieng_file"] = "placeholder.aieng"
+    package = project_dir(settings, pid) / project["aieng_file"]
+    package.touch()
+    project = save_project(settings, project)
+    latest = f"/api/projects/{pid}/cad-proposal"
+    result = {"status": "ok", "valid": True, "thumbnail_png_base64": "aW1hZ2U="}
+
+    def preview():
+        with patch.object(_rt, "invoke_tool", return_value=result) as invoke:
+            app.state.invoke_local_tool("cad.validate_subpart", {"project_id": pid, "thumbnail": True})
+            invoke.assert_called_once()
+        item = client.get(latest).json()
+        assert item["updated_at"] == project["updated_at"]
+        route = f"{latest}/{item['proposal_id']}"
+        assert client.get(route).content == b"image"
+        return route
+
+    route = preview()
+    assert client.get(latest.replace(pid, "other")).json() == {}
+    (tmp_path / "replacement").touch()
+    (tmp_path / "replacement").replace(package)
+    assert client.get(latest).json() == {}
+    assert client.get(route).status_code == 404
+    route = preview()
+    assert TestClient(create_app(settings)).get(latest).json() == {}
+    save_project(settings, project)
+    assert client.get(latest).json() == {}
+    assert client.get(route).status_code == 404
+
+
 def test_invoke_cad_execute_publishes_build_progress(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     client = TestClient(create_app(settings))

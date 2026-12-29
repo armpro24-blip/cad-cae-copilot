@@ -87,7 +87,7 @@ Check the largest downward deflection at the free end. Expect about 2.30 mm at 1
 
 **3. Say "open the workbench".** The browser shows the saved model while the agent session runs. For the slot preview, that's the original plate. To see the longer slots, say "Apply the previewed edit to the project and keep the original STEP file intact."
 
-Tried your own part? [Report what went wrong](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml) in a public GitHub issue. Leave out confidential geometry.
+Tried your own part? [Tell us what worked or where you got stuck](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml). Feedback is public. Leave out files and confidential details.
 
 ## What you can ask for
 
