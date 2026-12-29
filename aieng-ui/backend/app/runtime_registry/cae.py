@@ -4465,6 +4465,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             element_order = int(order_raw)
 
         options = {}
+        if inp.get("strict_jacobian", False) is not False:
+            options["strict_jacobian"] = inp["strict_jacobian"]
         if "refine_area_mismatches" in inp:
             token = inp["refine_area_mismatches"]
             if (not isinstance(token, str) or not token or type(mesh_size_raw) not in (int, float)

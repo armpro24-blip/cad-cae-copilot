@@ -2304,6 +2304,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "2 quadratic C3D10 or cheaper 1 linear C3D4 (unreliable in bending)."
                 ),
             },
+            "strict_jacobian": {
+                "type": "boolean",
+                "description": "C3D10 only: refine locally for positive minSJ or refuse (default off).",
+            },
             "refine_area_mismatches": {
                 "type": "string",
                 "description": "Only when offered: current input_hash for one local refinement at unchanged size and order.",

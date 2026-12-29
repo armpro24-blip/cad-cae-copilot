@@ -2008,6 +2008,52 @@ def test_cae_mesh_diagnostics_tool_handles_missing_mesh(tmp_path: Path) -> None:
     assert data["available"] is False
 
 
+def test_strict_jacobian_retries_solver_safe_folds_and_preserves_good_mesh(tmp_path, monkeypatch):
+    gmsh = pytest.importorskip("gmsh")
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project_id, pkg = _make_project(settings, "strict", "strict.aieng")
+    _build_real_step_package(pkg)
+
+    def invoke(**kwargs):
+        args = dict(project_id=project_id, mesh_size_mm=8, **kwargs)
+        return client.post("/api/agent/invoke-tool",
+                           json={"tool": "cae.generate_mesh", "input": args}).json()
+
+    # Inject one minSJ failure without changing the box's positive integration points.
+    mesh = gmsh.model.mesh
+    measure = mesh.getElementQualities
+    persistent = False
+
+    def folded(tags, metric):
+        values = measure(tags, metric)
+        if persistent or not len(mesh.field.list()):
+            values[0] = 0
+        return values
+
+    monkeypatch.setattr(mesh, "getElementQualities", folded)
+    default = invoke()
+    assert default["ok"] and default["quality_verdict"] == "warning"
+    assert "fold_retry" not in default["quality"]["jacobian"]
+
+    strict = invoke(strict_jacobian=True)
+    assert strict["ok"], strict
+    jacobian = strict["quality"]["jacobian"]
+    assert jacobian["fold_retry"]["attempts"] == 1
+    assert jacobian["min_scaled_jacobian"] > 0
+    good = pkg.read_bytes()
+
+    persistent = True
+    failed = invoke(strict_jacobian=True)
+    assert not failed["ok"] and failed["code"] == "inverted_elements"
+    assert failed["jacobian"]["fold_retry"]["attempts"] == 3
+    assert not failed["artifacts"] and pkg.read_bytes() == good
+    for options in (dict(element_order=1), dict(element_order=2, refine_area_mismatches="token")):
+        rejected = invoke(strict_jacobian=True, **options)
+        assert not rejected["ok"] and rejected["code"] == "bad_input"
+        assert pkg.read_bytes() == good
+
+
 def test_cae_generate_mesh_tool_meshes_via_invoke(tmp_path: Path) -> None:
     from app.simulation_runner import CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH
 
