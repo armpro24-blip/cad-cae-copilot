@@ -306,7 +306,7 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
             raise GmshCrashError(quality) from exc
 
 
-def _unfold_in_place(gmsh: Any, step_path: Path, work_dir: Path, quality: dict[str, Any]) -> None:
+def _unfold_in_place(gmsh: Any, step_path: Path, work_dir: Path, quality: dict[str, Any], heal: bool) -> None:
     """Move nodes along the CAD to unfold elements, keeping the mesh only when every one is valid."""
     from .mesh_fold_optimizer import optimized_nodes
 
@@ -318,7 +318,7 @@ def _unfold_in_place(gmsh: Any, step_path: Path, work_dir: Path, quality: dict[s
     mesh = gmsh.model.mesh
     before: dict[int, list[float]] = {}
     try:
-        moved = optimized_nodes(gmsh, step_path, work_dir)
+        moved = optimized_nodes(gmsh, step_path, work_dir, heal)
         before = {tag: list(mesh.getNode(tag)[0]) for tag in moved}
         for tag, xyz in moved.items():
             mesh.setNode(tag, xyz, [])
@@ -501,7 +501,22 @@ def _refine_face_boundaries(gmsh, faces: list[dict], size: float) -> None:
     field.setAsBackgroundMesh(local)
 
 
-def _mesh_with_gmsh(
+def _mesh_with_gmsh(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
+    """See :func:`_mesh_step`. Geometry that holds one point twice is healed and meshed again.
+
+    A round boss flush with a side face is an example: its circle and the straight
+    edge touch in two vertices at the same place, and no mesh size avoids that.
+    """
+    try:
+        return _mesh_step(step_path, work_dir, mesh_size_mm, **options)
+    except Exception as exc:
+        if "different curves share nodes" not in str(exc):
+            raise
+        LOGGER.warning("Healing the geometry of %s before meshing: %s", step_path, exc)
+        return _mesh_step(step_path, work_dir, mesh_size_mm, heal=True, **options)
+
+
+def _mesh_step(
     step_path: Path,
     work_dir: Path,
     mesh_size_mm: float,
@@ -515,6 +530,7 @@ def _mesh_with_gmsh(
     refine_faces: list[dict] | None = None,
     strict_jacobian: bool = False,
     algorithm_3d: int = 4,  # Frontal-Delaunay
+    heal: bool = False,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -560,6 +576,11 @@ def _mesh_with_gmsh(
                     "Mesh may contain disconnected bodies.", exc
                 )
             gmsh.model.occ.synchronize()
+
+        if heal:
+            from .mesh_fold_optimizer import heal_geometry
+
+            heal_geometry(gmsh)
 
         gmsh.option.setNumber("Mesh.CharacteristicLengthMax", mesh_size_mm)
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
@@ -660,7 +681,7 @@ def _mesh_with_gmsh(
                 if allow_folded and quality["inverted_element_count"]:
                     # After the curvature retry, not instead of it: without its finer
                     # hole edges, the stress at M3 holes in a plate came out 15 % lower.
-                    _unfold_in_place(gmsh, Path(step_path), work_dir, quality)
+                    _unfold_in_place(gmsh, Path(step_path), work_dir, quality, heal)
                 if quality["inverted_element_count"]:
                     _retry_netgen(gmsh, volumes, quality)
                 if allow_folded:

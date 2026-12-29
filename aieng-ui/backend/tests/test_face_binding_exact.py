@@ -125,6 +125,31 @@ def test_folds_the_curvature_retry_leaves_are_removed_without_new_elements() -> 
     _assert_radius(nodes, ids, 0, 7, 8)
 
 
+@pytest.mark.parametrize("size", [4.0, 2.0])
+def test_a_boss_flush_with_a_side_face_is_meshed(size) -> None:
+    """Its circle meets the straight edge in two vertices at one place: refused at every size before."""
+    from build123d import Box, Cylinder, Pos
+
+    text, nodes, quality = _mesh(Box(40, 30, 10) + Pos(0, 7, 10) * Cylinder(8, 10), size)
+
+    assert quality["inverted_element_count"] == 0 and quality["element_count"] > 500
+    ids, method = _FaceNodeResolver(nodes, text).nodes_for_face(_bore(0, 7, 8, 5, 15))
+    assert method == "mesh_surface" and ids
+    _assert_radius(nodes, ids, 0, 7, 8)
+
+
+def test_healing_that_would_change_a_solid_is_refused() -> None:
+    from unittest.mock import Mock
+
+    from app.mesh_fold_optimizer import heal_geometry
+
+    gmsh = Mock()
+    gmsh.model.occ.getEntities.return_value = [(3, 1)]
+    gmsh.model.occ.getMass.side_effect = [100.0, 99.0]
+    with pytest.raises(RuntimeError, match="change its solids"):
+        heal_geometry(gmsh)
+
+
 def test_an_optimizer_that_does_not_help_leaves_the_mesh_as_it_was(monkeypatch) -> None:
     from app import simulation_runner as sr
 

@@ -1296,6 +1296,10 @@ that the curvature retry had left folded. If one still remains, Netgen rebuilds 
 is kept only when the curved surface mesh is unchanged (`netgen_retry`). Measured
 on a plate with 40 pins at 3.4 mm: 93 inverted, then 1, then 0.
 
+A round boss flush with a side face touches its edge in two vertices at one place,
+which gmsh refuses at every mesh size. The mesher then heals the geometry
+(OpenCASCADE `healShapes`; refused if a solid's volume changes) and meshes again.
+
 What remains is judged at the four points where CalculiX evaluates a C3D10. If
 one is not positive, `cae.generate_mesh` halves the element size near the folded
 elements only, up to three times (`fold_retry`, stopping above 100,000 elements),
