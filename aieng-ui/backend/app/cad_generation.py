@@ -9186,6 +9186,14 @@ def execute_build123d_code(
                 generated_code=storage_code,
                 glb_bytes=glb_bytes,
             )
+            from .topology_identity import same_shape_and_names
+
+            if mode == "append" and previous[0] and same_shape_and_names(previous[0], topo):
+                handoff_warnings.append(
+                    "This change left every face as it was, so the shape is the same. If it should have "
+                    "changed, check that the cut or added shape reaches the part and that `result` holds the "
+                    "changed part."
+                )
             edit_diff = _write_last_edit_diff(
                 pkg_path, tool="cad.execute_build123d", previous=previous, topology=topo,
                 critique_diff=append_critique_diff,
