@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from aieng.cae_run_comparison import compare_runs, metrics_link_check, report_run_metrics
+from aieng.cae_run_comparison import compare_runs, metrics_link_check
 from aieng.converters.geometry_targets import _tolerance
 
 from .cae_load_cases import read_package_load_cases
@@ -1512,7 +1512,6 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
 """
 
 
-@report_run_metrics()
 def generate_engineering_report(
     settings: Settings, project_id: str, *, cad_review: dict[str, Any] | None = None,
     load_envelope: dict[str, Any] | None = None,
