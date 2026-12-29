@@ -292,9 +292,16 @@ def test_a_setup_without_a_load_does_not_keep_the_earlier_one(beam) -> None:
 def test_a_thermal_analysis_without_a_temperature_is_refused_before_the_solve(beam) -> None:
     pytest.importorskip("gmsh")
     runtime, project_id, _ = beam
-    out = runtime.invoke_tool("cae.setup_static", {
-        "project_id": project_id, "material": "Al6061-T6", "fix": "left", "analysis_type": "thermal"})
-    assert out["status"] == "ok", out
+    setup = {"project_id": project_id, "material": "Al6061-T6", "fix": "left"}
+    out = runtime.invoke_tool("cae.setup_static", {**setup, "analysis_type": "thermal"})
+    assert out["code"] == "missing_temperature", out
+    # A setup patched to thermal bypasses that check and meets the deck's own.
+    assert runtime.invoke_tool("cae.setup_static", {
+        **setup, "load": {"at": "right", "force_n": 1, "direction": "-Z"}})["status"] == "ok"
+    patched = runtime.invoke_tool("cae.apply_setup_patch", {"project_id": project_id, "patches": [{
+        "action_type": "merge_object", "path": "simulation/solver_settings.json",
+        "value": {"analysis_type": "thermal"}}]})
+    assert patched["status"] in ("ok", "completed"), patched
     runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 10})
     deck = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
     assert deck["status"] == "error" and "needs a temperature on at least one face" in json.dumps(deck)

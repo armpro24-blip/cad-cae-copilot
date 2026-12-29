@@ -170,7 +170,7 @@ block gives the part's size in mm, its bodies and the length unit the file
 declared: check the size before trusting a number (an inch file read as mm is
 25.4x off). A refusal after
 the project exists (e.g. ambiguous words) comes back with the `project_id`;
-call it again with that `project_id`, or continue step by step from there. The
+call it again with that `project_id`. The
 same STEP's import is reused only while it is still the meshed geometry and has
 real OCC topology; otherwise the refusal says which
 (`project_has_other_geometry`, `no_real_topology`) — follow it, usually by
