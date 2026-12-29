@@ -95,8 +95,16 @@ def _exact_key(face: dict[str, Any]) -> tuple | None:
         str(face.get("surface_type") or ""),
         _orientation(face, 6),
         _rounded(bbox, 4),
-        _rounded(face.get("area"), 3),
+        # An import records the full area and a rebuild four digits. Rounding both to
+        # four first keeps 628.31853 and 628.3185 equal.
+        _rounded(_rounded(face.get("area"), 4), 3),
     )
+
+
+def _place_key(face: dict[str, Any]) -> tuple | None:
+    """The exact key without the direction, for a curved face."""
+    key = _exact_key(face)
+    return None if key is None or key[0] in ("plane", "cylinder") else (key[0], *key[2:])
 
 
 def _character_key(face: dict[str, Any]) -> tuple | None:
@@ -234,6 +242,17 @@ def stabilize_topology_face_ids(
 
     # Tier 1: exact geometric identity.
     match = _unique_matches(old_faces, new_faces, _exact_key)
+
+    # An import records no direction for a cone, torus, sphere or free-form face; a
+    # rebuild does. A face that differs only by the missing direction is the same one.
+    directed = {str(f["id"]) for f in old_faces if _orientation(f, 6) is not None}
+    matched_old = set(match.values())
+    match.update({
+        new: old for new, old in _unique_matches(
+            [f for f in old_faces if str(f["id"]) not in matched_old],
+            [f for f in new_faces if str(f["id"]) not in match], _place_key).items()
+        if old not in directed
+    })
 
     # Tier 2: unique character among what is still unmatched on BOTH sides.
     matched_old = set(match.values())

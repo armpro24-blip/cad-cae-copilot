@@ -1625,27 +1625,32 @@ def _collect_parts(shape, include_assemblies=False):
     # assembly label: include it when topology asks for assemblies, then keep
     # descending so child labels remain referenceable. Mesh export leaves those
     # parents out to avoid duplicate triangles/z-fighting in thumbnails.
+    # A child's location is relative to its parent, so parts under a placed
+    # parent come back as copies moved to where they are in the model.
     out = []
 
-    def _walk(node):
+    def _walk(node, placement):
+        def _placed():
+            return node if placement == Location() else node.moved(placement)
+
         label = (getattr(node, "label", "") or "")
         children = list(getattr(node, "children", None) or [])
         labeled_descendants = bool(children) and _has_labeled_descendant(node)
         if label:
             is_assembly = labeled_descendants
             if include_assemblies or not is_assembly:
-                out.append((label, node, is_assembly))
+                out.append((label, _placed(), is_assembly))
             if is_assembly:
                 for c in children:
-                    _walk(c)
+                    _walk(c, placement * node.location)
             return
         if labeled_descendants:
             for c in children:
-                _walk(c)
+                _walk(c, placement * node.location)
             return
-        out.append((None, node, False))
+        out.append((None, _placed(), False))
 
-    _walk(shape)
+    _walk(shape, Location())
     return out
 
 
@@ -5750,11 +5755,6 @@ def _validation_summary(shape):
         if not name:
             continue
         for solid in part.solids():
-            # Child locations are relative; match the root's located OCC solids.
-            node = part
-            while node is not shape:
-                node = node.parent
-                solid = solid.moved(node.location)
             names[solid] = name
 
     bodies = []
