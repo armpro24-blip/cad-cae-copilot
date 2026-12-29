@@ -14,12 +14,15 @@ def _shapes(shape, kind):
     return [shapes.FindKey(i) for i in range(1, shapes.Size() + 1)]
 
 
-def _bbox(shape):
+def _bbox(shape, legacy):
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
 
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    if legacy:
+        BRepBndLib.Add_s(shape, box)
+    else:
+        BRepBndLib.AddOptimal_s(shape, box, False, False)
     return [round(x, 7) for x in box.Get()]
 
 
@@ -34,11 +37,12 @@ def _match(candidates, binding):
     # Recipe bindings round coordinates to seven decimals. IDs alone are
     # traversal-dependent and cannot disambiguate coincident geometry.
     matches = []
+    bbox = [round(x, 7) for x in binding["bbox"]]
     boundary = sorted([round(x, 7) for x in box] for box in binding["boundary"])
     for candidate in candidates:
         face = TopoDS.Face_s(candidate)
         surface = BRepAdaptor_Surface(face)
-        if surface.GetType() != GeomAbs_Plane or _bbox(face) != [round(x, 7) for x in binding["bbox"]]:
+        if surface.GetType() != GeomAbs_Plane:
             continue
         plane = surface.Plane()
         normal = np.array(plane.Axis().Direction().Coord())
@@ -49,8 +53,12 @@ def _match(candidates, binding):
         if (np.allclose(normal, binding["normal"], atol=1e-7, rtol=0)
                 and np.isclose(props.Mass(), binding["area_mm2"], atol=0, rtol=1e-9)):
             edges = _shapes(face, TopAbs_EDGE)
-            if edges and sorted(map(_bbox, edges)) == boundary:
-                matches.append((face, plane, edges))
+            # A face and all its trims must use the same topology convention.
+            for legacy in (False, True):
+                if (edges and _bbox(face, legacy) == bbox
+                        and sorted(_bbox(edge, legacy) for edge in edges) == boundary):
+                    matches.append((face, plane, edges))
+                    break
     if len(matches) != 1:
         raise ValueError(f"Expected one matching planar support for {binding['id']}, got {len(matches)}")
     return matches[0]
