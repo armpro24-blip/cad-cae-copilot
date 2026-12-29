@@ -46,7 +46,57 @@ def without_repeats(reply: dict[str, Any]) -> dict[str, Any]:
             out["receipt"]["next_actions"] = _other_actions(
                 receipt["next_actions"], [*(reply.get("next_actions") or []), *(recommended or [])])
     _state_topology_change_once(out)
+    _shorten_study(out)
     return out
+
+
+def _shorten_study(out: dict[str, Any]) -> None:
+    """Keep what tells the solves of a sizing or convergence study apart.
+
+    Three solves came with 12,000 characters, mostly the same mesh, balance and
+    credibility records. A failed balance and an inverted mesh stay whole.
+    """
+    if out.get("tool") in ("opt.sizing_sweep", "opt.doe_sizing_study") and isinstance(out.get("variants"), list):
+        overall = _claim(out.get("credibility"))
+        out["variants"] = [_short_solve(row, overall) for row in out["variants"]]
+        winner = out.get("recommended")
+        if isinstance(winner, dict) and any(row.get("value") == winner.get("value") for row in out["variants"]):
+            out["recommended"] = {k: winner[k] for k in ("value", "rank", "metrics") if k in winner}
+    elif out.get("tool") == "cae.mesh_convergence" and isinstance(out.get("solves"), list):
+        rows = [_short_solve(row, None) for row in out["solves"]]
+        for row in rows:  # each size was meshed for its own solve, so its age is no question
+            row["warnings"] = [w for w in row.get("warnings") or []
+                               if not w.startswith("The mesh records no geometry revision")]
+        shared = [w for w in rows[0]["warnings"] if all(w in row["warnings"] for row in rows)] if rows[1:] else []
+        if shared:
+            out["warnings_of_every_solve"] = shared
+            for row in rows:
+                row["warnings"] = [w for w in row["warnings"] if w not in shared]
+        out["solves"] = rows
+        if isinstance(out.get("convergence"), dict):
+            out["convergence"] = {
+                name: {**{k: v for k, v in metric.items() if k not in ("metric", "honesty")},
+                       "levels": [{k: v for k, v in level.items() if k != "node_count"}
+                                  for level in metric.get("levels") or []]}
+                for name, metric in out["convergence"].items()}
+
+
+def _claim(credibility: Any) -> dict[str, Any]:
+    return {k: v for k, v in (credibility or {}).items() if k in ("tier", "downgrade_reason", "qualifications") and v}
+
+
+def _short_solve(row: dict[str, Any], overall: dict[str, Any] | None) -> dict[str, Any]:
+    row = {k: v for k, v in row.items() if v is not None}
+    if overall is not None and "credibility" in row:
+        row["credibility"] = _claim(row["credibility"])
+        if row["credibility"] == overall:
+            del row["credibility"]
+    if (row.get("force_balance") or {}).get("status") == "balanced":
+        row["force_balance"] = {"status": "balanced"}
+    mesh = row.get("mesh_accuracy")
+    if isinstance(mesh, dict) and not (mesh.get("jacobian") or {}).get("inverted_element_count"):
+        row["mesh_accuracy"] = {k: mesh[k] for k in ("band", "reason", "recommended_action") if k in mesh}
+    return row
 
 
 def _state_topology_change_once(out: dict[str, Any]) -> None:

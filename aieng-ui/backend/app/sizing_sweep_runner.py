@@ -22,6 +22,7 @@ the real package-copy edit + :func:`simulation_runner.solve_package_static`.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import shutil
@@ -342,6 +343,45 @@ def record_from_solve(
     return record
 
 
+def setup_material(package: Path) -> dict[str, Any]:
+    """``{name, density_kg_m3, yield_mpa}`` when `cae.setup_static` bound one material, else ``{}``."""
+    try:
+        with zipfile.ZipFile(package) as zf:
+            document = json.loads(zf.read("simulation/cae_imports/parsed_materials.json"))
+        (material,) = document["materials"]
+        if document.get("authored_by") != "cae.setup_static" or document.get("part_materials"):
+            return {}
+        density, yield_mpa = material.get("density"), material.get("yield_strength")
+        return {
+            "name": material.get("name"),
+            "density_kg_m3": float(f"{density * 1e12:.8g}") if density else None,  # t/mm^3
+            "yield_mpa": yield_mpa or None,
+        }
+    except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+        return {}
+
+
+def withhold_above_yield(report: dict[str, Any], material: dict[str, Any]) -> None:
+    """Without a stress limit, a design whose peak is above yield is not recommended.
+
+    An aluminium bracket at 1283 MPa was recommended as "all constraints satisfied".
+    A given ``stress_limit`` is the caller's own judgement and is left alone.
+    """
+    winner = report.get("recommended")
+    peak = ((winner or {}).get("metrics") or {}).get("max_von_mises_stress")
+    limit = material.get("yield_mpa")
+    if not peak or not limit or peak <= limit or report["constraint"]["stress_limit"] is not None:
+        return
+    report.update(
+        recommended=None, safe_to_apply=False,
+        recommendation_reason=(
+            f"{report['recommendation_reason']}, but its peak stress of {peak:.4g} MPa is above the yield strength "
+            f"of {material['name']} ({limit:.4g} MPa). Give a stress_limit to rank the variants against it."),
+    )
+    if (refinement := report.get("refinement")) and "recommended" in refinement:
+        refinement["recommended"] = False
+
+
 def validate_density(density: Any) -> float | None:
     """``None`` (rank by volume) or a positive finite kg/m^3; anything else raises.
 
@@ -612,6 +652,8 @@ def run_sizing_sweep(
             range_metadata, density, rank([])["constraint"], cnc_access, mesh_size_mm, timeout,
         )
 
+    material = setup_material(Path(pkg))
+    density = density or material.get("density_kg_m3")
     convergence = WinnerConvergence(rank, check_margin) if verify_convergence or check_margin else None
     if evaluate_value is None:
         evaluate_value = make_default_evaluate_value(
@@ -673,6 +715,7 @@ def run_sizing_sweep(
         convergence.check_load(report, timeout, 1)
     else:
         report["load_margin"] = {"status": "unknown", "extra_solves": 0, "reason": "not_authorized"}
+    withhold_above_yield(report, material)
     if apply_winner and report.get("recommended") is not None and report.get("safe_to_apply"):
         from .cad_generation import edit_build123d_parameter
 

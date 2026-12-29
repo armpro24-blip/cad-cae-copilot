@@ -31,8 +31,8 @@ from aieng.converters.sizing_sweep import rank_sizing_sweep
 from .winner_convergence import MAX_EXTRA_SOLVES, WinnerConvergence, validate_verification
 
 from .sizing_sweep_runner import (
-    failed_build, folded_peak_warnings, record_from_solve, replace_constants, screen_variant, validate_density,
-    validate_sizing_access,
+    failed_build, folded_peak_warnings, record_from_solve, replace_constants, screen_variant, setup_material,
+    validate_density, validate_sizing_access, withhold_above_yield,
 )
 
 DesignPoint = dict[str, float]
@@ -406,6 +406,8 @@ def run_doe_sizing_study(
         return {"status": "error", "code": "bad_input",
                 "message": str(exc).removeprefix("bad_input: ")}
 
+    material = setup_material(Path(pkg))
+    density = density or material.get("density_kg_m3")
     convergence = WinnerConvergence(rank, check_margin) if verify_convergence or check_margin else None
     if evaluate_design_point is None:
         evaluate_design_point = make_default_evaluate_design_point(
@@ -429,6 +431,7 @@ def run_doe_sizing_study(
         convergence.check_load(report, timeout, remaining)
     else:
         report["load_margin"] = {"status": "unknown", "extra_solves": 0, "reason": "not_authorized"}
+    withhold_above_yield(report, material)
 
     warnings: list[str] = []
     if objective == "min_mass" and stress_limit is None and displacement_limit is None:
@@ -460,7 +463,7 @@ def run_doe_sizing_study(
             "Apply the recommended design point through approval-gated cad.edit_parameter "
             "calls (one per parameter). This study modified nothing."
             if report.get("recommended") is not None and report.get("safe_to_apply")
-            else "Screening winner not verified. See recommendation_reason."
+            else "No design point recommended. See recommendation_reason."
             if report["feasible_count"]
             else "No feasible design point found — see recommendation_reason."
         ),
