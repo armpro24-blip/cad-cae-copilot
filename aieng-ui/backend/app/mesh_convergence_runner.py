@@ -93,6 +93,25 @@ def _solve_row(size: float, solve: dict) -> dict:
     }
 
 
+def _out_of_order(solved: list[dict]) -> list[float]:
+    """Requested sizes that gave MORE elements than a finer one, so they are no coarser grid.
+
+    A mesh that folds at a small hole is rebuilt with extra elements around every
+    curve. Measured on a plate with bolt holes: 6525 elements at 8 mm, 4474 at 6 mm.
+    The analyzer orders grids by element count and took the 8 mm mesh for the finer one.
+    """
+    dropped, fewest = [], None
+    for row in sorted(solved, key=lambda s: s["size"]):
+        count = row.get("element_count")
+        if not count:
+            continue
+        if fewest is not None and count > fewest:
+            dropped.append(row["size"])
+        else:
+            fewest = count
+    return dropped
+
+
 def _positive(value: Any) -> bool:
     return type(value) in (float, int) and 0 < value <= sys.float_info.max
 
@@ -310,6 +329,7 @@ def run_mesh_convergence(
         solves = [evaluate_value(s) for s in clean_sizes]
     solved = [s for s in solves if s.get("solver_executed")]
 
+    dropped = [] if auto_order else _out_of_order(solved)
     missing_finest = []
     for metric in ([] if auto_order else metric_names):
         levels = [
@@ -320,7 +340,7 @@ def run_mesh_convergence(
                 "element_count": s.get("element_count"),
             }
             for s in solved
-            if isinstance((s.get("metrics") or {}).get(metric), (int, float))
+            if s["size"] not in dropped and isinstance((s.get("metrics") or {}).get(metric), (int, float))
         ]
         convergence[metric] = analyze_mesh_convergence(
             levels,
@@ -408,6 +428,15 @@ def run_mesh_convergence(
             _attach_strength(pkg, report, snapshot)
         if diagnosis["withhold_reinforcement"]:
             report["next_step"] = diagnosis["guidance"]
+    if dropped:
+        report["sizes_not_compared"] = dropped
+        if overall != "converged":
+            kept = [s["size"] for s in solved if s["size"] not in dropped]
+            while len(kept) < 3:
+                kept.append(round(kept[-1] * 0.75, 3))
+            report["next_step"] = (
+                f"The {', '.join(f'{s:g}' for s in dropped)} mm mesh has more elements than a finer one, as happens when small "
+                f"curved faces need extra elements. It was not compared. Re-run with mesh_sizes={kept}.")
     if missing_finest:
         report["next_step"] = (
             f"Retry the finest mesh ({clean_sizes[-1]:g} mm) and verify results for "
