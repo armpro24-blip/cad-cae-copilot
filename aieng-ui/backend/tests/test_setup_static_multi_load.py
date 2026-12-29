@@ -631,3 +631,15 @@ def test_a_negative_force_needs_a_direction_and_is_pointed_out(beam, tmp_path: P
 
     suction = _setup(runtime, project_id, {"at": "right", "pressure_mpa": -1})
     assert suction["status"] == "ok" and not suction["warnings"]
+
+
+def test_a_missing_direction_is_said(beam) -> None:
+    """The load acts along -Z then, which is not down in every model."""
+    runtime, project_id = beam[:2]
+    load = {"at": "right", "force_n": 10}
+
+    assumed = _setup(runtime, project_id, load)
+    given = _setup(runtime, project_id, {**load, "direction": "-Z"})
+
+    assert assumed["status"] == given["status"] == "ok", assumed
+    assert any("-Z" in w for w in assumed["warnings"]) and not any("-Z" in w for w in given["warnings"])
