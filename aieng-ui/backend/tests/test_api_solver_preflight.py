@@ -648,6 +648,62 @@ def test_prepare_solver_run_redirects_used_run_to_verified_input(tmp_path, monke
     assert fallback["tool"] == "cae.generate_solver_input" and fallback["input"]["run_id"] == "run_003"
 
 
+@pytest.mark.parametrize("case", ["warned", "normal", "other_mesh", "changed_deck", "used", "missing_quality"])
+def test_prepare_solver_run_linked_quality(tmp_path, monkeypatch, case):
+    from hashlib import sha256
+
+    from app import runtime, runtime_tool_registry, simulation_runner as sr
+
+    create_app(_make_patch_settings(tmp_path))
+    monkeypatch.setattr(runtime_tool_registry, "resolve_ccx_command", lambda: (["fake"], "stub"))
+    pkg = tmp_path / "quality.aieng"
+    _make_preflight_package(pkg, mesh=False)
+    mesh = (
+        b"*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n5,.3,0,0\n6,.5,.5,0\n"
+        b"7,0,.5,0\n8,0,0,.5\n9,.5,0,.5\n10,0,.5,.5\n"
+        b"*ELEMENT, TYPE=C3D10, ELSET=EALL\n1,1,2,3,4,5,6,7,8,9,10\n"
+    )
+    deck = mesh + b"*STEP\n*STATIC\n*END STEP\n"
+    prefix = "simulation/runs/run_001/"
+    member = prefix + "solver_input.inp"
+    hashes = {"mesh_sha256": sha256(mesh).hexdigest(), "step_sha256": sha256(b"step").hexdigest()}
+    link = dict(hashes, solver_input_sha256=sha256(deck).hexdigest())
+    if case == "other_mesh":
+        link["mesh_sha256"] = sha256(b"old mesh").hexdigest()
+    findings = [
+        {"code": "near_singular_c3d10", "severity": "warning", "count": 1, "message": "untrusted"},
+        {"code": "poor_tetrahedra", "severity": "warning", "count": 1},
+        {"code": "untrusted", "severity": "warning"},
+    ]
+    quality = {"verdict": "ok", "findings": []} if case == "normal" else {"verdict": "warning", "findings": findings}
+    meta = dict(hashes, generator="gmsh", geometry_revision=0, element_type="C3D10", element_count=1, quality=quality)
+    if case == "missing_quality":
+        del meta["quality"]
+    members = {
+        "geometry/normalized.step": b"step",
+        sr.CANONICAL_MESH_INP_PATH: mesh,
+        sr.MESH_METADATA_PATH: json.dumps(meta).encode(),
+        member: deck + (b"\n" if case == "changed_deck" else b""),
+        prefix + "deck_provenance.json": json.dumps({
+            "solver_input": member, "run_id": "run_001", "geometry_revision": 0, "geometry_link": link,
+        }).encode(),
+    }
+    if case == "used":
+        members[prefix + "solver_run.json"] = b"{}"
+    sr._write_members_to_package(pkg, members)
+    result = runtime.invoke_tool("cae.prepare_solver_run", {"package_path": str(pkg)})
+    assert result["ready_to_run"] == (case != "used")
+    assert result["preflight"]["deck_geometry_revision"] == 0
+    assert result["requires_approval"] and not result["solver_execution_performed"]
+    warnings = " ".join(result["warnings"])
+    assert "untrusted" not in warnings
+    for code in ("near_singular_c3d10", "poor_tetrahedra"):
+        if case == "warned":
+            assert f"{code} (1)" in warnings
+        else:
+            assert code not in warnings
+
+
 def test_prepare_solver_run_recommends_run_solver_when_ready(tmp_path: Path) -> None:
     """When all artifacts are present and ccx is available, the final recommendation is cae.run_solver."""
     from unittest.mock import patch

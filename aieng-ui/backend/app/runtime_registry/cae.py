@@ -961,6 +961,51 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
     }
 
 
+def _linked_quality_advisories(zf, member: str, element_count: int) -> list[str]:
+    """The deck hash passed _deck_checks. Verify its mesh link before citing current findings."""
+    from aieng.cae_run_comparison import _sha256
+    from aieng.simulation import GEOMETRY_STEP_MEMBERS
+    from ..simulation_runner import CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH
+    from ..step_load_cases import _unique_object
+
+    run = _run_id_from_deck_path(member)
+    prefix = f"simulation/runs/{run}/"
+    provenance = prefix + "deck_provenance.json"
+    names = zf.namelist()
+    # Only an unused generated run: no archived solver artifacts or ambiguous members.
+    if (not run or member != prefix + "solver_input.inp" or len(names) != len(set(names))
+            or {n for n in names if n.startswith(prefix) and not n.endswith("/")} != {member, provenance}):
+        return []
+    record = json.loads(zf.read(provenance), object_pairs_hook=_unique_object)
+    meta = json.loads(zf.read(MESH_METADATA_PATH), object_pairs_hook=_unique_object)
+    link = record["geometry_link"]
+    quality = meta["quality"]
+    if (record["solver_input"] != member or record["run_id"] != run
+            or meta["generator"] != "gmsh" or meta["element_type"] != "C3D10"
+            or meta["element_count"] != element_count or quality["verdict"] != "warning"
+            or meta["geometry_revision"] != record["geometry_revision"]
+            or meta["mesh_sha256"] != link["mesh_sha256"] or meta["step_sha256"] != link["step_sha256"]):
+        return []
+    step = next(n for n in GEOMETRY_STEP_MEMBERS if n in names and zf.getinfo(n).file_size)
+    if _sha256(zf, step) != link["step_sha256"] or _sha256(zf, CANONICAL_MESH_INP_PATH) != link["mesh_sha256"]:
+        return []
+
+    advice = {
+        "near_singular_c3d10": "Near-singular C3D10 Jacobians. Inspect curved edges and remesh locally before solving.",
+        "poor_tetrahedra": "Sliver or high-aspect tetrahedra. Refine the mesh and check result sensitivity.",
+    }
+    warnings = []
+    for finding in quality["findings"]:
+        if not isinstance(finding, dict) or finding.get("severity") != "warning":
+            continue
+        code = finding.get("code")
+        if isinstance(code, str) and code in advice:
+            count = finding.get("count")
+            suffix = f" ({count})" if type(count) is int and 0 < count <= element_count else ""
+            warnings.append(f"{code}{suffix}: {advice.pop(code)}")
+    return warnings
+
+
 def _deck_checks(zf, member: str, data: bytes | None = None, *, advisories: list[str] | None = None):
     """Share generated input checks between preflight and launch."""
     import hashlib
@@ -1006,6 +1051,13 @@ def _deck_checks(zf, member: str, data: bytes | None = None, *, advisories: list
         kind == "C3D4" for _, kind, _ in elements
     ):
         advisories.append(_LINEAR_LIMIT)
+    elif (advisories is not None and not status[2]
+          and (summary["status"] == "computed" or summary.get("reason") == "Non-midpoint C3D10 nodes")
+          and all(kind == "C3D10" for _, kind, _ in elements)):
+        try:
+            advisories.extend(_linked_quality_advisories(zf, member, len(elements)))
+        except Exception:  # Missing or unreadable optional evidence must not discard revision checks.
+            return (*status, None)
     return (*status, None)
 
 
