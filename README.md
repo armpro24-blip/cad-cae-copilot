@@ -83,6 +83,17 @@ To keep the change, tell your agent: "Validate the exact edit on its own, withou
 **Hand off the saved part.** When the project contains both the original and edited STEP, choose **Export → STEP + change list (ZIP)**. Send the ZIP to your colleague. It contains the saved `model.step` and a partial comparison in `model.changes.md`. Loads and simulation results stay in the project. Check fit on the model: a wider hole can still have a narrow ledge inside.
 
 <details>
+<summary>Which simulation matches the STEP I received?</summary>
+
+Ask for the `.aieng` project with the saved runs. Give your agent copies of the project and the separate STEP file:
+
+> Which run matches the STEP I received? Skip solving. Compare the STEP file's SHA-256 with the record for each saved run. List the loads and restraints. If the hashes differ, remeasure key dimensions and separate confirmed differences from unresolved ones. What evidence is still missing for sign-off?
+
+A re-export can change the hash. An exact match identifies the file used for the run, but you still need to check the load case and convergence.
+
+</details>
+
+<details>
 <summary>Received an .aieng project and need the previous geometry?</summary>
 
 Undo history stays in the sender's workspace. Ask your agent:
