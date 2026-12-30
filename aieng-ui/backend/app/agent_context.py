@@ -26,6 +26,7 @@ from .config import Settings, now_iso
 from .cae_payload_profile import compact_cae_block, profile_payload
 from .package_inspection import (
     PackageReadCache,
+    STEP_TOPOLOGY_WARNING,
     _detect_cae_artifacts,
     _generate_cae_preprocessing_summary,
     _generate_cae_result_summary,
@@ -98,6 +99,8 @@ def build_agent_context(
             warnings.append(package_error)
 
         cad = cad_observation.observe_cad_state(settings, project_id, package_reader=reader)
+        if cad.get("topology_unavailable"):
+            warnings.append(STEP_TOPOLOGY_WARNING)
         design_targets = _safe_call(
             lambda: design_targets_module.get_design_targets(settings, project_id, package_reader=reader),
             warnings,
@@ -170,7 +173,10 @@ def build_agent_context(
                 "summary_error": package_error,
             },
             "cad": cad,
-            "brep_graph": _brep_graph_block(package_path if package_exists else None, package_reader=reader),
+            "brep_graph": _brep_graph_block(
+                package_path if package_exists and not cad.get("topology_unavailable") else None,
+                package_reader=reader,
+            ),
             "assembly": _assembly_block(
                 package_path if package_exists else None, package_reader=reader,
                 solids=cad["topology_references"].get("solids"),

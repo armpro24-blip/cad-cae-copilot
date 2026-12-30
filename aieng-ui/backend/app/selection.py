@@ -16,7 +16,9 @@ from pydantic import BaseModel, Field, SkipValidation, StrictInt, field_validato
 from .agent_autopilot.simulation_readiness import load_simulation_setup
 from .config import Settings
 from .model_identity import model_snapshot
-from .package_inspection import PackageReadCache, read_package_json, read_package_json_candidates, read_package_text
+from .package_inspection import (
+    PackageReadCache, is_placeholder_topology, read_package_json, read_package_json_candidates, read_package_text,
+)
 from .project_io import project_dir, require_project_package
 
 
@@ -119,6 +121,9 @@ def _validate_items(selection: _SavedSelection, topology: dict, reader: PackageR
     bodies.update(e["id"] for e in entities if e.get("type") in ("solid", "body") and isinstance(e.get("id"), str))
     known = {"part": bodies}
     kinds = {item.kind for item in selection.items}
+    uses_geometry = kinds & {"face", "part", "group", "feature"} or any(item.face_ids for item in selection.items)
+    if uses_geometry and is_placeholder_topology(topology, reader.namelist()):
+        raise ValueError("Placeholder topology cannot identify model geometry")
     if kinds & {"part", "group", "feature"}:
         features = _rows(read_package_json(reader, "graph/feature_graph.json"), "features")
         groups = _rows(read_package_json(reader, "graph/brep_graph.json"), "selection_groups")

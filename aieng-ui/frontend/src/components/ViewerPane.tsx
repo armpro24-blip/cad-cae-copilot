@@ -84,6 +84,11 @@ export function ViewerPane({
   const incomplete = designReview?.status === "incomplete";
   return (
     <section className="viewer-pane">
+      {brepSnapshot?.topologyUnavailable && (
+        <div className="viewer-header" role="status">
+          STEP faces are unavailable. Enable CAD support, then reimport the original STEP file as a new project.
+        </div>
+      )}
       {designReview && (
         <div className="viewer-header">
           {!activeFieldDescriptor && effectiveViewerUrl && <span>Geometry only</span>}
@@ -134,7 +139,7 @@ export function ViewerPane({
           onViewChange={onViewChange}
           brepSnapshot={brepSnapshot}
         />
-        {onboarding}
+        {!brepSnapshot?.topologyUnavailable && onboarding}
       </div>
     </section>
   );

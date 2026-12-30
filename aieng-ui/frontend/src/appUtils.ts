@@ -386,6 +386,7 @@ export function parseBrepGraphSnapshot(raw: unknown): BrepGraphSnapshot {
   };
   if (!raw || typeof raw !== "object") return { faces, groups, featureFaces };
   const root = raw as Record<string, unknown>;
+  if (root.topology_unavailable === true) return { faces, groups, featureFaces, topologyUnavailable: true };
   const graph = (root.brep_graph ?? root) as Record<string, unknown>;
   const entities = (graph.entities ?? {}) as Record<string, unknown>;
   const faceList = Array.isArray(entities.faces) ? entities.faces : [];

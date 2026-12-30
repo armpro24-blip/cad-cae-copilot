@@ -474,6 +474,7 @@ export const zhLabels: Record<string, string> = {
   "STEP import complete": "STEP 导入完成",
   "Import failed": "导入失败",
   "No model could be read from this file": "无法从这个文件读出模型",
+  "STEP faces are unavailable. Enable CAD support, then reimport the original STEP file as a new project.": "无法读取 STEP 的面。请启用 CAD 支持，然后将原始 STEP 文件重新导入为新工程。",
   "Export it again from your CAD program as STEP with solid bodies, then choose the new file.": "请在 CAD 软件里重新导出为包含实体的 STEP，再选择新文件。",
   "Select a project first": "请先选择工程",
   "Choose a project before running design-study candidates.": "运行设计研究方案前请先选择工程。",

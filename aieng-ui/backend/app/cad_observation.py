@@ -555,6 +555,9 @@ def observe_cad_state(
         )
         feature_graph = _pi.read_package_json(zf, "graph/feature_graph.json")
         topology = _pi.read_package_json(zf, "geometry/topology_map.json")
+        placeholder = _pi.is_placeholder_topology(topology, names)
+        if placeholder:
+            topology = feature_graph = None
         last_edit = _summarize_last_edit_diff(
             _pi.read_package_json(zf, _LAST_EDIT_DIFF_PATH) if _LAST_EDIT_DIFF_PATH in names else None,
             zf,
@@ -754,6 +757,8 @@ def observe_cad_state(
                 missing_information.append("explicit support_candidates")
 
         warnings: list[str] = []
+        if placeholder:
+            warnings.append(_pi.STEP_TOPOLOGY_WARNING)
         if evidence_level == "metadata":
             warnings.append(
                 "CAD fixture metadata exists, but no real CAD geometry evidence is "
@@ -820,6 +825,7 @@ def observe_cad_state(
         broken_symmetry = _unique(broken_symmetry)
 
         observation = {
+            **({"topology_unavailable": True} if placeholder else {}),
             "schema_version": SCHEMA_VERSION,
             "status": status,
             "source_artifacts": _unique(source_artifacts),
