@@ -268,11 +268,14 @@ def face_owner(topology: dict[str, Any], face: dict[str, Any]) -> dict[str, str]
 
 
 def joined_into(topology: dict[str, Any], owner: dict[str, str]) -> dict[str, Any] | None:
-    """The solid an edit joined the part ``owner`` into, by the ids and names recorded then."""
+    """The solid an edit joined the part ``owner`` into, by the ids and names recorded then.
+
+    A part the setup knows without a name is found by its id: an edit can label it.
+    """
     return next((
         solid for solid in topology.get("entities") or []
         if isinstance(solid, dict) and any(
-            part["id"] == owner.get("body_id") and part.get("name") == owner.get("body_name")
+            part["id"] == owner.get("body_id") and owner.get("body_name") in (None, part.get("name"))
             for part in solid.get("joined_from") or [])
     ), None)
 
