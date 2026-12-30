@@ -142,6 +142,7 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 | **测量 STEP** | “量一下正面两个安装孔的孔径和中心距，不改原文件，也不用建工程。” |
 | **[对比两版 STEP](docs/prompt-guide.md#will-the-revised-flange-fit)** | “供应商改过的法兰，还能装上原夹具的六根定位销吗？” |
 | **[按约束改型](docs/prompt-guide.md#how-far-can-one-pin-travel-through-both-slots)** | “销能上下各走 4 mm 吗？如果不行，给我行程最大的可行方案。” |
+| **[检查装配路径](docs/prompt-guide.md#can-the-ring-reach-the-groove)** | “这个环能从管口套进槽里吗？如果套不进，怎样改去料最少？” |
 | **标准件** | “插入一个 M8 螺栓，列出零件清单。” |
 | **仿真** | “底面固定，轴端加 25 N·m 扭矩，考虑自重。” |
 | **优化** | “找出位移不超过 0.58 mm 的最小厚度。” |
