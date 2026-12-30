@@ -126,6 +126,7 @@ export const zhLabels: Record<string, string> = {
   "Load case": "工况",
   "Selected": "已选对象",
   "Whole model. Click something in it to narrow the task.": "整个模型。在模型上点选可缩小任务范围。",
+  "Select a target again or choose “Anything in the model” below.": "请重新选择目标，或在下方选择“整个模型”。",
   "Goal": "目标",
   "Start with an analysis setup": "先设置分析",
   "May change": "允许修改",
