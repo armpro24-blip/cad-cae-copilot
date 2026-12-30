@@ -8,6 +8,12 @@ from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
+from OCP.StepBasic import (
+    StepBasic_ConversionBasedUnitAndPlaneAngleUnit,
+    StepBasic_NamedUnit,
+    StepBasic_PlaneAngleUnit,
+    StepBasic_SiUnitAndPlaneAngleUnit,
+)
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.StepVisual import StepVisual_SurfaceStyleRendering
 from OCP.TColStd import TColStd_SequenceOfAsciiString as Units
@@ -15,16 +21,29 @@ from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
 
-def _has_model_errors(reader: STEPControl_Reader) -> bool:
+def _check_model(reader: STEPControl_Reader, path: Path) -> None:
     # Paired imports retain solids, not rendering styles. Unknown failures still block.
     checks = reader.WS().ModelCheckList()
     checks.Start()
     while checks.More():
         check = checks.Value()
         if check.NbFails() and not isinstance(check.Entity(), StepVisual_SurfaceStyleRendering):
-            return True
+            entity = check.Entity()
+            if isinstance(entity, (
+                StepBasic_PlaneAngleUnit,
+                StepBasic_ConversionBasedUnitAndPlaneAngleUnit,
+                StepBasic_SiUnitAndPlaneAngleUnit,
+            )):
+                reason = "angular unit definition"
+            elif isinstance(entity, StepBasic_NamedUnit):
+                reason = "unit definition"
+            else:
+                reason = "model data"
+            raise ValueError(
+                f"STEP model check failed for {path.name}: invalid {reason}. "
+                "Inspect separately for diagnostics only. Re-export with explicit units before pairing."
+            )
         checks.Next()
-    return False
 
 
 def _read_solid(path: Path) -> TopoDS_Shape:
@@ -34,9 +53,9 @@ def _read_solid(path: Path) -> TopoDS_Shape:
     if not data.rstrip().endswith(end) or data.count(end) != 1:
         raise ValueError(f"Expected one complete STEP file: {path.name}")
     reader = STEPControl_Reader()
-    if (reader.ReadStream("part.step", BytesIO(data)) != IFSelect_RetDone
-            or _has_model_errors(reader)):
+    if reader.ReadStream("part.step", BytesIO(data)) != IFSelect_RetDone:
         raise ValueError(f"Invalid STEP file: {path.name}")
+    _check_model(reader, path)
     reader.SetSystemLengthUnit(1.0)  # Convert declared lengths to mm.
     lengths = Units()
     reader.FileUnits(lengths, Units(), Units())

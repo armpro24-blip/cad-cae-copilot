@@ -116,5 +116,22 @@ def test_only_rendering_errors_can_be_ignored(tmp_path):
     assert reader.TransferRoots() == 2
 
     second.write_bytes(data.replace(b"DATA;", b"DATA;\n#993=CARTESIAN_POINT('',($,0.,0.));"))
-    with pytest.raises(ValueError, match="Invalid STEP"):
+    with pytest.raises(ValueError, match=r"STEP model check failed for second\.step: invalid model data"):
         combine_step_pair(first, second)
+
+
+@pytest.mark.parametrize("unit, reason", [
+    (b"PLANE_ANGLE_UNIT", "angular unit definition"),
+    (b"LENGTH_UNIT", "unit definition"),
+])
+def test_invalid_unit_diagnostics(tmp_path, unit, reason):
+    good = write(tmp_path / "good.step", BRepPrimAPI_MakeBox(1, 2, 3).Shape())
+    bad = tmp_path / "bad.step"
+    invalid = b"#993=(CONVERSION_BASED_UNIT('untrusted',$) " + unit + b"() NAMED_UNIT(*));"
+    bad.write_bytes(good.read_bytes().replace(b"DATA;", b"DATA;\n" + invalid))
+    with pytest.raises(ValueError) as error:
+        combine_step_pair(good, bad)
+    assert str(error.value) == (
+        f"STEP model check failed for bad.step: invalid {reason}. "
+        "Inspect separately for diagnostics only. Re-export with explicit units before pairing."
+    )
