@@ -1,0 +1,289 @@
+{
+ "yield_mpa": {
+  "slot": 276,
+  "milled": 276,
+  "printed": 228
+ },
+ "grams": {
+  "original": 219.4,
+  "slot": 169.7,
+  "milled": 184.7,
+  "printed": 166.1
+ },
+ "runs": {
+  "original": [
+   {
+    "mesh_mm": 3,
+    "elements": 122015,
+    "peak": {
+     "value_mpa": 173.9509,
+     "location": {
+      "x": 160.19,
+      "y": -0.5541,
+      "z": 14.0
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 173.9509,
+    "movement_mm": 1.208372
+   }
+  ],
+  "slot": [
+   {
+    "mesh_mm": 3,
+    "elements": 54497,
+    "peak": {
+     "value_mpa": 654.6029,
+     "location": {
+      "x": 137.557,
+      "y": 6.4135,
+      "z": 12.9556
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 654.6029,
+    "movement_mm": 3.137085
+   },
+   {
+    "mesh_mm": 2,
+    "elements": 77311,
+    "peak": {
+     "value_mpa": 667.1185,
+     "location": {
+      "x": 139.197,
+      "y": 5.914,
+      "z": 13.2766
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 667.1185,
+    "movement_mm": 3.139957
+   }
+  ],
+  "milled": [
+   {
+    "mesh_mm": 3,
+    "elements": 78467,
+    "peak": {
+     "value_mpa": 218.2331,
+     "location": {
+      "x": 34.1085,
+      "y": -14.8538,
+      "z": 1.7732
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 218.2331,
+    "movement_mm": 1.704734
+   },
+   {
+    "mesh_mm": 2,
+    "elements": 96869,
+    "peak": {
+     "value_mpa": 218.359,
+     "location": {
+      "x": 34.6731,
+      "y": 14.709,
+      "z": 1.8892
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 218.359,
+    "movement_mm": 1.705025
+   }
+  ],
+  "printed": [
+   {
+    "mesh_mm": 3,
+    "elements": 98259,
+    "peak": {
+     "value_mpa": 186.6441,
+     "location": {
+      "x": 160.19,
+      "y": -0.5541,
+      "z": 14.0
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 186.6441,
+    "movement_mm": 1.373106
+   },
+   {
+    "mesh_mm": 2,
+    "elements": 108167,
+    "peak": {
+     "value_mpa": 185.1353,
+     "location": {
+      "x": 160.048,
+      "y": 0.6358,
+      "z": 14.0
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 185.1353,
+    "movement_mm": 1.373248
+   }
+  ]
+ },
+ "calls": [
+  {
+   "tool": "aieng.create_project",
+   "input": {
+    "name": "Crank arm"
+   },
+   "seconds": 0.0
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {},
+   "seconds": 5.3
+  },
+  {
+   "tool": "cae.setup_static",
+   "input": {
+    "material": "Al6061-T6",
+    "fix": "largest hole",
+    "load": {
+     "at": "smallest hole",
+     "force_n": 1500,
+     "direction": "-Y",
+     "point_mm": [
+      170.0,
+      0,
+      64.0
+     ]
+    }
+   },
+   "seconds": 0.1
+  },
+  {
+   "tool": "cad.list_snapshots",
+   "input": {},
+   "seconds": 0.0
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 38.1
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {
+    "mode": "append"
+   },
+   "seconds": 2.2
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 25.0
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 2
+   },
+   "seconds": 24.5
+  },
+  {
+   "tool": "cad.restore_snapshot",
+   "input": {
+    "snapshot_id": "snap_0001",
+    "confirm": true
+   },
+   "seconds": 1.1
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {
+    "mode": "append"
+   },
+   "seconds": 2.4
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 28.2
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 2
+   },
+   "seconds": 33.2
+  },
+  {
+   "tool": "cad.restore_snapshot",
+   "input": {
+    "snapshot_id": "snap_0001",
+    "confirm": true
+   },
+   "seconds": 1.6
+  },
+  {
+   "tool": "cae.setup_static",
+   "input": {
+    "material": {
+     "name": "AlSi10Mg, laser powder bed, T6",
+     "youngs_modulus_mpa": 70000,
+     "poisson_ratio": 0.33,
+     "density_kg_m3": 2670,
+     "yield_strength_mpa": 228
+    },
+    "fix": "largest hole",
+    "load": {
+     "at": "smallest hole",
+     "force_n": 1500,
+     "direction": "-Y",
+     "point_mm": [
+      170.0,
+      0,
+      64.0
+     ]
+    }
+   },
+   "seconds": 16.2
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {
+    "mode": "append"
+   },
+   "seconds": 3.9
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 42.0
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 2
+   },
+   "seconds": 38.1
+  }
+ ]
+}

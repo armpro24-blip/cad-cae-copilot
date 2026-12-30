@@ -4,7 +4,7 @@ Say what you need. Your agent does the CAD and the simulation.
 
 Ask Claude Code, Codex, Cursor or another MCP agent to build a part or open a STEP file, change a hole or a wall, and check whether the part still holds. It models with [build123d](https://github.com/gumyr/build123d) and simulates with [CalculiX](http://www.calculix.de/) on your computer. You get STEP files and solver results.
 
-![Five sentences build and check an L-bracket](https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/main/docs/assets/images/say-it.gif)
+![A crank arm is slotted, fails under a rider, and holds again in two versions, one to mill and one to print](https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/main/docs/assets/images/crank.webp)
 
 ## Install
 
