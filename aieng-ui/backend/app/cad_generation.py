@@ -5957,12 +5957,35 @@ def _caption_preview(image: str, lines: list[str], view: str, box: list, project
 
     mesh = Image.open(io.BytesIO(base64.b64decode(image)))
     size = mesh.width // 36
-    font = ImageFont.load_default(size=size)
-    if any(font.getlength(line) > mesh.width - size for line in lines):
-        return image
-    canvas = Image.new("RGB", (mesh.width, mesh.height + 5 * size), "#15283c")
-    canvas.paste(mesh, (0, 0))
+    detail = ImageFont.load_default(size=size)
+    headline = ImageFont.load_default(size=size * 3 // 2)
+    baseline, result = lines[0].split(": ", 1)
+    rows = []
+    y = size // 2
+    for line, font, color in (
+        (result.capitalize(), headline, "#72e6d4"),
+        (baseline, detail, "white"),
+        (lines[1], detail, "white"),
+        (lines[2], detail, "#cad8e6"),
+    ):
+        row = ""
+        for word in line.split():
+            candidate = f"{row} {word}".strip()
+            if row and font.getlength(candidate) > mesh.width - 2 * size:
+                rows.append((y, row, font, color))
+                y += font.size + size // 3
+                row = word
+            else:
+                row = candidate
+        rows.append((y, row, font, color))
+        y += font.size + size // 3
+
+    header = y + size // 2
+    canvas = Image.new("RGB", (mesh.width, mesh.height + header), "#15283c")
+    canvas.paste(mesh, (0, header))
     draw = ImageDraw.Draw(canvas)
+    for y, row, font, color in rows:
+        draw.text((size, y), row, font=font, fill=color)
     # The axis view can superimpose opposite walls; iso shows their depth.
     for label in (view, "iso"):
         if label not in projections:
@@ -5975,12 +5998,10 @@ def _caption_preview(image: str, lines: list[str], view: str, box: list, project
         corners = product(*zip(box[:3], box[3:]))
         xs, ys = zip(*(transform.transform(proj3d.proj_transform(*p, matrix)[:2]) for p in corners))
         for x, dx in ((min(xs), -1), (max(xs), 1)):
-            for y, dy in ((mesh.height - max(ys), -1), (mesh.height - min(ys), 1)):
+            for y, dy in ((canvas.height - max(ys), -1), (canvas.height - min(ys), 1)):
                 u, v = round(x) + 5 * dx, round(y) + 5 * dy
                 for color, width in (("white", 5), ("#b92332", 3)):
                     draw.line([(u - 6 * dx, v), (u, v), (u, v - 6 * dy)], fill=color, width=width)
-    for n, line in enumerate(lines):
-        draw.text((size // 2, mesh.height + (3 * n + 1) * size // 2), line, font=font, fill="white")
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode("ascii")
