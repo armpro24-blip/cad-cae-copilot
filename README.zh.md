@@ -31,6 +31,20 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
 
+<details>
+<summary>只想修改 STEP？可以跳过求解器。</summary>
+
+把下面这段话发给助手，替代上面的安装请求。需要仿真时，请用上面的完整安装方式。
+
+```text
+请按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 安装 CAD/CAE Copilot。
+我只需要修改 STEP。把 [full] 换成 [cad]，去掉 cad-ccx 对应的 --with 选项和参数。
+自检和注册时都给 aieng-workbench-mcp 加上 --cad-tool-surface。
+自检中 [SKIP] solver 属于正常结果，其他检查照常。重启后用 README 的示例滑板试用，跳过悬臂梁仿真。
+```
+
+</details>
+
 **2. 打开一个零件。** 在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，或准备一份可以与助手共享的 STEP 副本。把文件单独放进空文件夹，在那里重启助手，粘贴：
 
 ```text
