@@ -11,22 +11,29 @@ from pathlib import Path
 
 import pytest
 
-from app import agent_activity, mcp_server, workbench_server
+from app import agent_activity, config, mcp_server, workbench_server
 
 
 @pytest.fixture
-def server(monkeypatch, tmp_path: Path):
+def environment(monkeypatch, tmp_path: Path):
     build = tmp_path / "workbench"
     build.mkdir()
-    (build / "index.html").write_text("<title>workbench</title>", encoding="utf-8")
+    monkeypatch.setattr(config, "PLATFORM_ROOT", tmp_path)
     monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(workbench_server, "_PACKAGED_BUILD", build)
     monkeypatch.setattr(workbench_server, "PREFERRED_PORT", 38210)
     monkeypatch.setattr(mcp_server, "_BACKEND_URL", "")
     opened: list[str] = []
     monkeypatch.setattr(workbench_server.webbrowser, "open", lambda url: opened.append(url) or True)
-    yield mcp_server._build_mcp_server(), opened, build
+    yield opened, build
     workbench_server.stop()
+
+
+@pytest.fixture
+def server(environment):
+    opened, build = environment
+    (build / "index.html").write_text("<title>workbench</title>", encoding="utf-8")
+    return mcp_server._build_mcp_server(), opened, build
 
 
 def _call(mcp, tool: str, **args):
@@ -40,6 +47,40 @@ def _get(url: str, **headers: str) -> tuple[int, str]:
             return r.status, r.read().decode()
     except urllib.error.HTTPError as exc:
         return exc.code, ""
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_build_after_start_requires_restart(environment, monkeypatch, configured) -> None:
+    from app.app_factory import create_app
+
+    opened, build = environment
+    mcp = mcp_server._build_mcp_server()
+    if configured:
+        base = workbench_server.serve(create_app())
+        monkeypatch.setattr(mcp_server, "_BACKEND_URL", base)
+    (build / "index.html").write_text("<title>workbench</title>", encoding="utf-8")
+    result = _call(mcp, "aieng_open_workbench")
+    if not configured:
+        base = mcp_server._BACKEND_URL
+    assert _get(base + "/api/health")[0] == 200
+    assert _get(base + "/app/")[0] == 404
+    assert result["status"] == "error" and "restart" in result["message"].lower()
+    assert not opened and mcp_server._BACKEND_URL == base
+
+    workbench_server.stop()
+    if configured:
+        base = workbench_server.serve(create_app())
+        monkeypatch.setattr(mcp_server, "_BACKEND_URL", base)
+        # The configured backend owns the build, not the MCP client.
+        monkeypatch.setattr(workbench_server, "_PACKAGED_BUILD", build / "absent")
+    else:
+        monkeypatch.setattr(mcp_server, "_BACKEND_URL", "")
+        mcp = mcp_server._build_mcp_server()
+    result = _call(mcp, "aieng_open_workbench")
+    assert result["status"] == "ok" and opened == [result["url"]]
+    assert _get(result["url"])[0] == 200
+    if configured:
+        assert result["url"] == base + "/app/"
 
 
 def test_opens_the_project_and_later_calls_reach_the_page(server) -> None:
