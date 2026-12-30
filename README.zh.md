@@ -50,6 +50,19 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 [工作台练习](docs/exercises.md#中文) · [仿真安装](INSTALL.md) · [完整文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
+## 不是只看截图
+
+根据工作流的不同，工程里可以包含：
+
+- 生成的 build123d 源码，尺寸有名称，可以直接修改，
+- STEP/STL/GLB 导出，以及 PDF 和 DXF 工程图，
+- 网格、求解输入、原始结果和[工程报告（英文）](https://armpro24-blip.github.io/cad-cae-copilot/report.html)，
+- 拓扑映射和稳定的 `@face:*` 指针，大多数修改之后，载荷仍作用在原来的面上。
+
+除了看静态渲染图，你还可以从[搬运叉的一页决策（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)打开可编辑的 `.aieng` 工程，复核三次求解记录。
+
+轻量多载荷交接包只带几何和检查条件，不含求解结果。详见[交接指南](docs/aieng-package-handoff.md)。
+
 ## 结果能信到什么程度
 
 结果供工程评审使用，未经生产认证。

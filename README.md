@@ -50,6 +50,19 @@ You can read the dimensions and passage check in chat. In the workbench, look fo
 
 [Workbench exercises](docs/exercises.md#english) · [Install with simulation](INSTALL.md) · [All docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
+## Proof, not just screenshots
+
+Depending on the workflow, a project can contain:
+
+- generated build123d source with named dimensions you can edit,
+- STEP/STL/GLB exports, plus drawings as PDF and DXF,
+- the mesh, solver input, raw results and an [engineering report](https://armpro24-blip.github.io/cad-cae-copilot/report.html),
+- topology maps and stable `@face:*` pointers, so a load stays on its face after most edits.
+
+A full `.aieng` project can serve as a portable engineering evidence passport. Open the [transfer fork decision](scripts/bench/agent_ab/transfer_fork/DECISION.md) to check three archived runs against the editable model instead of trusting a static render.
+
+A multi-load export carries geometry and check conditions by default. Include one retained run to let a colleague recheck the fields without solving. See [what to send and how to verify it](docs/aieng-package-handoff.md).
+
 ## How far to trust a result
 
 Results are for engineering review. They are not certified for production.
