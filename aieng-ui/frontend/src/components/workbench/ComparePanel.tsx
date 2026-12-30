@@ -16,6 +16,9 @@ type ComparePanelProps = {
 
 type Row = { label: string; unit: string; before: number | null; after: number | null; digits?: number };
 
+/** True of every ordinary before and after, so it is not a warning there. */
+const EXPECTED = /predates active revision|^Equal resultant forces|^Applied resultants match/;
+
 const format = (value: number, digits = 4) =>
   Math.abs(value) >= 10_000
     ? Math.round(value).toLocaleString("en-US")
@@ -96,6 +99,7 @@ function Comparison({ state, materials, outlineShown, onOutline }: {
     { label: "Solve time", unit: "s", before: cost.before.seconds, after: cost.after.seconds, digits: 3 },
     { label: "Elements", unit: "", before: cost.before.elements, after: cost.after.elements },
   ];
+  const expected = comparison.warnings.filter((warning) => EXPECTED.test(warning));
   const missing = <span className="wb-missing">not recorded</span>;
   const noGeometry = geometryError ? <span className="wb-missing">not read</span> : missing;
   const geometric = (row: Row) => row.label === "Mass" || row.label === "Volume" ? noGeometry : missing;
@@ -109,7 +113,9 @@ function Comparison({ state, materials, outlineShown, onOutline }: {
         <p className="wb-note is-warn">A run does not record its geometry, so whether the model changed is unknown.</p>
       )}
       {geometryError && <p className="wb-note is-bad" role="alert">The geometry of a run could not be read: {geometryError}</p>}
-      {comparison.warnings.map((warning) => <p className="wb-note is-warn" key={warning}>{warning}</p>)}
+      {comparison.warnings.filter((warning) => !EXPECTED.test(warning)).map((warning) => (
+        <p className="wb-note is-warn" key={warning}>{warning}</p>
+      ))}
       <table className="wb-table">
         <thead>
           <tr><th scope="col">Quantity</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr>
@@ -141,6 +147,12 @@ function Comparison({ state, materials, outlineShown, onOutline }: {
       >
         {outlineShown ? "Hide the earlier shape" : "Outline the earlier shape in 3D"}
       </button>
+      {expected.length > 0 && (
+        <details className="wb-more">
+          <summary>How the two runs were matched</summary>
+          {expected.map((note) => <p className="wb-hint" key={note}>{note}</p>)}
+        </details>
+      )}
       <p className="wb-hint">
         Each run's peak may sit at a different place. The colours in 3D show the latest run only.
         {density !== null && " Mass uses the current material for both runs."}

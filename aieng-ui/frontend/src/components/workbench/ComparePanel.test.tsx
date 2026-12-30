@@ -92,6 +92,13 @@ it("warns when both runs solved the same geometry", async () => {
   expect(await show().findByText(/not a before and after/)).toBeTruthy();
 });
 
+it("folds away what is true of every before and after, and keeps real warnings in view", async () => {
+  backend(0, { warnings: ["run_001: revision 0 predates active revision 1.", "The applied resultant force vectors differ between runs."] });
+  const view = show();
+  expect((await view.findByText(/force vectors differ/)).className).toContain("is-warn");
+  expect(view.getByText(/predates active/).closest("details")).toBeTruthy();
+});
+
 it("reports a refused comparison and never compares a single run", async () => {
   backend(0, { status: "error", message: "run_001 has no result" });
   const view = show();

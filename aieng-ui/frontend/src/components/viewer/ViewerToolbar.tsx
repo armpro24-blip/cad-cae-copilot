@@ -13,7 +13,7 @@ export type ViewerToggle = {
 
 const TOGGLES: Record<ViewerToggle["key"], [string, LucideIcon]> = {
   setup: ["Loads and supports", Weight],
-  regions: ["Hot spots", Flame],
+  regions: ["All hot spots", Flame],
   markers: ["Peak and minimum", Axis3d],
   mesh: ["Mesh", Grid3x3],
   assembly: ["Assembly problems", ShieldAlert],

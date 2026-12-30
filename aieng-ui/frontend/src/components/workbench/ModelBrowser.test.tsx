@@ -10,7 +10,6 @@ it("offers a read-only preview only for readable imported checks", () => {
   expect(view.getByText(/Imported checks: unverified/)).toBeTruthy();
   expect(view.getByText(/did not apply or run/)).toBeTruthy();
   expect(view.getByText(/read-only preview/)).toBeTruthy();
-  expect(view.queryByText("No analysis set up")).toBeNull();
 
   view.rerender(<ModelBrowser {...props} planStatus="embedded_unverified" />);
   expect(view.getByText(/Historical checks: unverified/)).toBeTruthy();
@@ -21,6 +20,7 @@ it("offers a read-only preview only for readable imported checks", () => {
   expect(view.queryByText(/read-only preview/)).toBeNull();
 
   view.rerender(<ModelBrowser {...props} />);
-  expect(view.getByText("No analysis set up")).toBeTruthy();
   expect(view.queryByText(/imported checks/i)).toBeNull();
+  // Nothing set up and nothing solved: no empty lists.
+  expect(view.queryByText(/Loads and supports|Hot spots/)).toBeNull();
 });

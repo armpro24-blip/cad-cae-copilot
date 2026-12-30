@@ -1430,6 +1430,7 @@ export type GeometryReportResponse = {
 export type RegressionChangedPart = {
   part: string;
   max_change_mm?: number;
+  size_delta_mm?: { x: number; y: number; z: number };
   /** false → this part changed but was NOT the edit's target (collateral). */
   expected?: boolean;
 };
@@ -1519,6 +1520,9 @@ export type ChangeRecord = {
   facts?: ChangeFact[];
   changed_face_ids?: string[];
   unexpected_parts?: string[];
+  /** null when the edit built the first model. */
+  from_geometry_id?: string | null;
+  regression_diff?: RegressionDiff | null;
 };
 
 export type UndoResponse = {

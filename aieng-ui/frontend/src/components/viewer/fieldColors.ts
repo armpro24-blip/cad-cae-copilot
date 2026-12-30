@@ -360,6 +360,7 @@ export function applyFieldColors(
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     node.material = new THREE.MeshStandardMaterial({
       vertexColors: true, metalness: 0.1, roughness: 0.65,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // Behind the edge lines.
       flatShading: !geo.attributes.normal, // Imported previews carry no normals and would render unlit.
     });
     registerAssetResource(object, node.material);

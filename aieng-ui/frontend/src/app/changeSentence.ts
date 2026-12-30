@@ -10,6 +10,7 @@ const WORDS = {
     removedShoulder: ", shoulder removed", addedShoulder: ", shoulder added",
     whole: "Model", diameter: "diameter", size: "size", moved: "moved", added: "added", removed: "removed", changed: "changed",
     along: (distance: string, axis: string | null) => (axis ? `moved ${distance} along ${axis}` : `moved ${distance}`),
+    resized: (distance: string, axis: string, larger: boolean) => `${distance} mm ${larger ? "larger" : "smaller"} along ${axis}`,
     places: (count: number) => ` (${count} places)`,
     colon: ": ", stop: ". ", list: ", ",
     more: (count: number) => `${count} more ${count === 1 ? "change" : "changes"}. `,
@@ -25,6 +26,7 @@ const WORDS = {
     removedShoulder: "，已移除台阶", addedShoulder: "，已新增台阶",
     whole: "模型", diameter: "直径", size: "尺寸", moved: "已移动", added: "已新增", removed: "已删除", changed: "已改动",
     along: (distance: string, axis: string | null) => (axis ? `沿 ${axis} 移动 ${distance}` : `移动 ${distance}`),
+    resized: (distance: string, axis: string, larger: boolean) => `沿 ${axis} ${larger ? "增大" : "减小"} ${distance} mm`,
     places: (count: number) => `（${count} 处）`,
     colon: "：", stop: "。", list: "、",
     more: (count: number) => `另有 ${count} 处改动。`,
@@ -69,6 +71,17 @@ function axisOnly(step: number[]): string | null {
   return label?.startsWith("[") ? null : label;
 }
 
+/** Parts the edit was meant to change, by how much their overall size grew or shrank. */
+function resizedParts(change: ChangeRecord, words: (typeof WORDS)["en"]): string[] {
+  return (change.regression_diff?.changed ?? []).filter((part) => part.expected !== false).flatMap((part) => {
+    const steps = (["x", "y", "z"] as const).flatMap((axis) => {
+      const step = part.size_delta_mm?.[axis] ?? 0;
+      return Math.abs(step) >= 0.001 ? [words.resized(quantity(Math.abs(step)), axis.toUpperCase(), step > 0)] : [];
+    });
+    return steps.length ? [part.part + words.colon + steps.join(words.list)] : [];
+  });
+}
+
 /**
  * What the last change did, in words. "Nothing else changed" is said only when the
  * record was verified and the change is the only one since the user last looked.
@@ -80,6 +93,11 @@ export function changeSentence(change: ChangeRecord, language: Language, missedE
   const earlier = missedEdits ? words.earlier : "";
   const unexpected = change.unexpected_parts?.length ? words.unexpected(change.unexpected_parts.join(words.list)) : "";
   const faces = change.changed_face_ids?.length ?? 0;
+  const resized = facts.length ? [] : resizedParts(change, words);
+  if (resized.length) {
+    const more = resized.length > MAX_FACTS ? words.more(resized.length - MAX_FACTS) : "";
+    return (resized.slice(0, MAX_FACTS).map((text) => text + words.stop).join("") + more + earlier + unexpected).trim();
+  }
   if (!facts.length && faces) return (words.faces(faces) + earlier + unexpected).trim();
   if (!facts.length) return (earlier + (unexpected || (verified ? words.none : words.unknown))).trim();
   const shown = facts.slice(0, MAX_FACTS).map((fact) => factText(fact, words) + words.stop).join("");

@@ -35,6 +35,12 @@ describe("useModelHistory", () => {
     expect(hook.result.current.shownChange).toMatchObject({ missedEdits: false, change: { to_revision_id: "x1" } });
   });
 
+  it("says nothing about the first model, which has no earlier one", () => {
+    const first = at("0", "0");
+    first.change = { from_revision_id: "0", to_revision_id: "0", from_geometry_id: null, certainty: "unknown", facts: [] };
+    expect(mount(first).result.current.shownChange).toBeNull();
+  });
+
   it("keeps dismissal across reopen only for the same project and edit", () => {
     const first = mount(at("r2", "r1", "dismissed"));
     act(() => first.result.current.dismissChange());

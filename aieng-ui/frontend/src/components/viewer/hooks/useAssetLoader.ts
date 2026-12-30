@@ -8,6 +8,7 @@ import type { ViewerLoadState } from "../../../appTypes";
 import { resolveAssetFormat } from "../../../appUtils";
 import { fitCameraToObject } from "../../viewer/camera";
 import { ownedAssetResources } from "../assetResources";
+import { addCadEdges } from "../cadEdges";
 import { assetDisplayTransforms, deriveGlbScale, inGlbFrame } from "../coordinateFrames";
 
 // Metallic GLBs get little diffuse light and have no environment to reflect.
@@ -79,6 +80,7 @@ export function useAssetLoader(
     const resolvedFormat = resolveAssetFormat(assetUrl, assetFormat);
 
     const attachObject = (nextObject: THREE.Object3D) => {
+      if (!isDisposed) addCadEdges(nextObject);
       const resources = ownedAssetResources(nextObject);
       if (isDisposed) {
         resources.dispose();

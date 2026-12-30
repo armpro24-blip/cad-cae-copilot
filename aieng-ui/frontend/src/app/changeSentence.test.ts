@@ -66,6 +66,17 @@ describe("changeSentence", () => {
     expect(changeSentence(faces, "zh-CN")).toBe("2 个面待核对。形状不变时，面编号也可能改变。");
   });
 
+  it("says how much a part grew when its faces alone are recorded", () => {
+    const change = record({ certainty: "partial", facts: [], changed_face_ids: ["face_011"], regression_diff: {
+      verdict: "clean", changed: [
+        { part: "rib_main", expected: true, size_delta_mm: { x: 0, y: 4, z: -1.5 } },
+        { part: "cap", expected: false, size_delta_mm: { x: 1, y: 0, z: 0 } },
+      ] }, unexpected_parts: ["cap"] });
+    expect(changeSentence(change, "en")).toBe(
+      "rib_main: 4 mm larger along Y, 1.5 mm smaller along Z. Also changed, though not asked for: cap.");
+    expect(changeSentence(change, "zh-CN")).toMatch(/^rib_main：沿 Y 增大 4 mm、沿 Z 减小 1.5 mm。/);
+  });
+
   it("keeps the warning about unexpected parts alongside a single flagged face", () => {
     const change = record({ certainty: "partial", facts: [], changed_face_ids: ["face_003"], unexpected_parts: ["cap"] });
     expect(changeSentence(change, "en")).toMatch(/^1 face flagged for review.*not asked for: cap\.$/);
