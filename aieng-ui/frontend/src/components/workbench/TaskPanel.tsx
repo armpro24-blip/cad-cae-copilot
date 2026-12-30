@@ -86,10 +86,6 @@ export function TaskPanel({
           <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
         )}
 
-        {selectionShared && selection.length > 0 && (
-          <p className="wb-hint">Selection shared for this project. Copy the task to include its project ID.</p>
-        )}
-
         <label className="wb-field">
           <span>Goal</span>
           <textarea
@@ -99,9 +95,6 @@ export function TaskPanel({
             onChange={(event) => onGoal(event.target.value)}
           />
         </label>
-        {!hasSetup && !goal && (
-          <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
-        )}
         <label className="wb-field">
           <span>May change</span>
           <select
@@ -122,6 +115,12 @@ export function TaskPanel({
           <Copy aria-hidden />
           <span>Copy task for agent</span>
         </button>
+        {!hasSetup && !goal && (
+          <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
+        )}
+        {selectionShared && selection.length > 0 && (
+          <p className="wb-hint">Selection shared for this project. Copy the task to include its project ID.</p>
+        )}
         {copyState?.ok && <p className="wb-hint" role="status">Copied. Paste it into your agent; its steps appear below as it works.</p>}
         {copyState && !copyState.ok && (
           <div role="status">
