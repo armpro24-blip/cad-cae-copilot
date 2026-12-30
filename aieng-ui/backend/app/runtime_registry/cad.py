@@ -17,8 +17,8 @@ from ..legacy_app_symbols import sync_main_symbols
 LOGGER = logging.getLogger("app.app_factory")
 
 _SHAPE_COMPARISON_HINT = (
-    "For shape comparisons, check both cut directions. "
-    "A cut can return a ShapeList: sum disjoint solid volumes (empty means zero)."
+    "Check both cut directions. ShapeList & and - are set operations. "
+    "For geometry, intersect or cut each solid separately. Sum disjoint volumes (None or empty = 0)."
 )
 
 STEP_EDIT_HINT = (
