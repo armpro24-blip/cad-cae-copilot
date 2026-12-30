@@ -19,4 +19,6 @@ From the repository root, run a focused test with `conda run -n aieng311 python 
 
 In the PR, give the command, outcome (including skips), and what remains untested. Stop when the acceptance check and affected regressions pass; do not lower a tolerance to make them pass. If a necessary check fails, report it and keep the change unverified.
 
+When a task is finished, check whether it is worth a release: see [When an agent releases](aieng/docs/release/v0.1.0-alpha_publish_runbook.md#when-an-agent-releases).
+
 For the next five PRs, record time from push to first actionable CI result and any defect first found after merge. Review the pair together: remove repeated work when feedback is slow, and strengthen the cheapest relevant check when a defect escapes.
