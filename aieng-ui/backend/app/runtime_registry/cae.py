@@ -2147,6 +2147,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "detail": patch_result,
             }
 
+        from ..cad_generation import _refresh_cad_handoff
+
+        setup_warnings.extend(_refresh_cad_handoff(_Path(package_path), active_settings.aieng_root))
+
         # ── Echo what was actually bound, in the same language ──────────────
         body_names = {
             str(e.get("id")): str(e.get("name"))
