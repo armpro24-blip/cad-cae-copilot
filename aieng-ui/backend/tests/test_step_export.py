@@ -265,6 +265,20 @@ def test_empty_project(project):
     assert runtime.invoke_tool("cad.export_step", {"project_id": pid, "output_path": "out.step"})["code"] == "no_geometry"
 
 
+def test_part_names_with_other_letters_reach_other_cad(project):
+    """"Träger" used to reach the exported file as "TrÃ¤ger"."""
+    _, _, pid = project
+    built = runtime.invoke_tool("cad.execute_build123d", {
+        "project_id": pid, "code": "from build123d import *\na = Box(30, 20, 10); a.label = 'Träger'\n"
+        "b = Pos(0, 0, 10) * Box(9, 9, 10); b.label = '支架'\nresult = Compound(children=[a, b])"})
+    assert built["status"] != "error", built
+    path = Path(runtime.invoke_tool("cad.export_step", {"project_id": pid, "output_path": "out.step"})["path"])
+
+    data = path.read_bytes()
+    assert data.isascii() and b"PRODUCT('Tr\\X2\\00E4\\X0\\ger'" in data
+    assert [part.label for part in cad.import_step(str(path)).children] == ["Träger", "支架"]
+
+
 def test_current_step_after_edit(project):
     settings, client, pid = project
     built = runtime.invoke_tool("cad.execute_build123d", {

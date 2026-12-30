@@ -347,6 +347,12 @@ from build123d import *
 # the shim as well.
 _AIENG_ORIGINAL_COMPOUND = Compound
 
+# build123d writes part names byte by byte, so the "ä" of "Träger" reached the STEP
+# file, and other CAD, as two wrong letters. The second argument reads UTF-8.
+import build123d.exporters3d as _aieng_exporters
+_aieng_extended_string = _aieng_exporters.TCollection_ExtendedString
+_aieng_exporters.TCollection_ExtendedString = lambda text: _aieng_extended_string(text, True)
+
 
 class Compound(_AIENG_ORIGINAL_COMPOUND):
     def __new__(cls, *args, **kwargs):
@@ -1837,6 +1843,14 @@ def _export(kind, obj, path, **kwargs):
 
 _aieng_mate_evidence = _aieng_verified_mates(result)
 _export("step", result, out_step)
+_aieng_step = out_step.read_bytes()
+if not _aieng_step.isascii():
+    # Letters outside ASCII in the notation every STEP edition has (ISO 10303-21).
+    out_step.write_bytes(re.sub(
+        "[\\x80-\\ud7ff\\ue000-\\uffff]+",
+        lambda run: "\\\\X2\\\\" + run[0].encode("utf-16-be").hex().upper() + "\\\\X0\\\\",
+        _aieng_step.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape"))
+del _aieng_step
 
 # Same rule and reasons as select_triangulation in providers/build123d_preview.py.
 import os as _aieng_os
