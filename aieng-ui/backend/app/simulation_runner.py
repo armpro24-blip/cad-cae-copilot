@@ -1467,6 +1467,7 @@ def get_run_mesh_diagnostics(package_path: Path, run_id: str) -> dict[str, Any]:
     """Inspect only the selected archived deck, never the active mesh or mapping."""
     import zlib
 
+    from aieng.simulation.force_balance import archived_cload_resultant
     from aieng.simulation.static_mesh_summary import mesh_summary
     from aieng.simulation.surface_loads import parse_mesh
     from .project_io import _is_safe_run_id
@@ -1503,8 +1504,16 @@ def get_run_mesh_diagnostics(package_path: Path, run_id: str) -> dict[str, Any]:
             if not isinstance(link, dict) or link.get("solver_input_sha256") != digest:
                 raise ValueError("Missing or mismatched solver input SHA-256 in deck provenance")
 
+            try:
+                manifest = json.loads(zf.read("manifest.json"), object_pairs_hook=_unique_object)
+                units = manifest["units"]
+                metric = names.count("manifest.json") == 1 and units["force"] == "N" and units["length"] == "mm"
+            except Exception:
+                # Optional unit evidence (even a corrupt ZIP entry) cannot invalidate mesh quality.
+                metric = False
+
         deck = data.decode("utf-8")
-        nodes, elements, _ = parse_mesh(deck, strict_nsets=True)
+        nodes, elements, sets = parse_mesh(deck, strict_nsets=True)
         summary = mesh_summary(deck, nodes, elements)
         # Curved edges preclude straight-sided volume, not sampled Jacobians.
         # Keep flat tets for the quality failure and its element IDs.
@@ -1525,9 +1534,16 @@ def get_run_mesh_diagnostics(package_path: Path, run_id: str) -> dict[str, Any]:
     except (ValueError, ArithmeticError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error) as exc:
         return {**result, "code": "invalid_run_mesh", "message": str(exc)}
 
+    try:
+        if not metric:
+            raise ValueError
+        resultant = archived_cload_resultant(deck, nodes, sets)
+    except (ValueError, KeyError, ArithmeticError):
+        resultant = {"status": "unavailable", "reason": "Requires manifest mm/N and simple static nodal CLOAD."}
     findings = quality["findings"]
     return {
         **result, **quality,
+        "applied_load": resultant,
         "available": quality["verdict"] != "unknown",
         "node_count": len(nodes),
         "warnings": [f["message"] for f in findings if f["severity"] == "warning"],
