@@ -510,6 +510,11 @@ def _refine_face_boundaries(gmsh, faces: list[dict], size: float) -> None:
 
 
 _HXT, _DELAUNAY, _FRONTAL = 10, 1, 4  # Mesh.Algorithm3D
+_FINER_CIRCLES = 48, 96  # Elements per circle for a narrow clearance.
+
+
+class _NoElementsError(ValueError):
+    """The mesh has no solid elements."""
 
 
 def _mesh_with_gmsh(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
@@ -543,6 +548,31 @@ def _mesh_with_gmsh(step_path: Path, work_dir: Path, mesh_size_mm: float, **opti
 
 
 def _mesh_healed(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
+    """See :func:`_mesh_step`. A part that gives no elements is meshed again with finer circles.
+
+    The coarse circles of a pin and its hole cross in a narrow clearance. With 0.05 to
+    0.2 mm around a 16 mm pin, 6 of 9 meshes had no elements. A Gmsh session that has
+    raised an error makes no further mesh, so each attempt gets its own.
+    """
+    quality = options.get("quality_out")
+    repeatable = not any(options.get(key) for key in ("local_grid", "refine_faces"))
+    for circle in (0, *_FINER_CIRCLES):
+        last = not repeatable or circle == _FINER_CIRCLES[-1]
+        try:
+            mesh = _mesh_or_heal(step_path, work_dir, mesh_size_mm, finer_circles=circle, **options)
+        except _NoElementsError:
+            if last:
+                raise
+            continue
+        if last or quality is None or quality["element_count"]:
+            return mesh
+        for record in (quality, options.get("mesh_diagnosis")):
+            if record is not None:
+                record.clear()  # Forget the failed attempt.
+    raise AssertionError("unreachable")
+
+
+def _mesh_or_heal(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
     """See :func:`_mesh_step`. Geometry that holds one point twice is healed and meshed again.
 
     A round boss flush with a side face is an example: its circle and the straight
@@ -572,6 +602,7 @@ def _mesh_step(
     strict_jacobian: bool = False,
     algorithm_3d: int = _FRONTAL,
     heal: bool = False,
+    finer_circles: int = 0,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -627,14 +658,15 @@ def _mesh_step(
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
         gmsh.option.setNumber("Mesh.Algorithm3D", algorithm_3d)
-        per_circle = sizing_patch.elements_per_circle if sizing_patch else 0
+        per_circle = finer_circles or (sizing_patch.elements_per_circle if sizing_patch else 0)
+        min_size = mesh_size_mm / (16 if finer_circles else 8)
         if algorithm_3d == _HXT or (per_circle and not local_grid):
             # The curvature retry below refines small holes only where elements fold. Without
             # refinement, the stress at an M3 hole in a 6 mm plate came out 13 % lower with HXT,
             # and in a 4 mm plate a sizing sweep gave 67 MPa where one analysis gives 77.
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", per_circle or 12)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size_mm / 8)
-            if algorithm_3d == _HXT:
+            gmsh.option.setNumber("Mesh.MeshSizeMin", min_size)
+            if algorithm_3d == _HXT or finer_circles:
                 # Small elements at a hole stay at the hole. By default they spread over the whole
                 # face: a 160 x 120 x 10 mm plate with 48 small holes had 307,939 elements, now 82,363.
                 # With 0 instead of -3 the volume is coarser still, but HXT's optimizer once took 80 s.
@@ -681,6 +713,8 @@ def _mesh_step(
             try:
                 gmsh.model.mesh.generate(3)
             except Exception as exc:  # noqa: BLE001 - gmsh reports geometry defects this way
+                if _gmsh_crashed(exc):
+                    raise  # Another attempt in this process could end it.
                 diagnosis += f"; Delaunay: {str(exc).strip() or type(exc).__name__}"
             if mesh_diagnosis is not None:
                 mesh_diagnosis["retried_with"] = "delaunay"
@@ -696,7 +730,7 @@ def _mesh_step(
         if quality["element_count"]:
             _check_volume_coverage(gmsh, volumes)
         elif solve_mesh is not None or quality_out is None or sizing_patch is not None:
-            raise ValueError("No solid elements in mesh")
+            raise _NoElementsError("No solid elements in mesh")
         if (quality_out is not None and solve_mesh is None and not local_grid and not refine_faces
                 and int(element_order) >= 2 and quality["element_count"] and not quality["inverted_element_count"]
                 and _bad_corners(gmsh)[1]):
@@ -709,8 +743,9 @@ def _mesh_step(
                 "initial_min_scaled_jacobian": quality["min_scaled_jacobian"],
                 "initial_inverted_element_count": quality["inverted_element_count"],
                 "initial_element_count": quality["element_count"],
-                "elements_per_circle": per_circle or 12,
-                "min_size_mm": mesh_size_mm / 8,
+                # A fold in a narrow clearance needs still finer circles.
+                "elements_per_circle": 2 * finer_circles or per_circle or 12,
+                "min_size_mm": min_size,
                 "target_size_mm": mesh_size_mm,
                 "status": "failed",
             }
