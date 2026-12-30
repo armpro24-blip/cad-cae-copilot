@@ -226,6 +226,7 @@ export function AppChrome({ app }: AppChromeProps) {
           <ViewerPane
             key={`viewer:${app.modelKey}`}
             selectedProject={app.selectedProject}
+            linked={app.linked}
             designReview={app.designReview}
             effectiveViewerFormat={app.effectiveViewerFormat}
             showSavedModel={app.savedStepPreview && app.proposal?.projectId === app.selectedId}
@@ -319,6 +320,9 @@ export function AppChrome({ app }: AppChromeProps) {
 
         {app.selectedProject && !app.designReview && (
           <StatusStrip
+            linked={app.linked}
+            externalStudy={app.externalStudy}
+            missingExternalField={app.missingExternalField}
             key={app.selectedProject.id}
             summary={app.summary?.project.id === app.selectedProject.id ? app.summary : null}
             loadCase={(app.loadCases?.length ?? 0) > 1 ? app.selectedLoadCaseId : null}

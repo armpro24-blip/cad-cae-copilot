@@ -63,6 +63,17 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 轻量多载荷交接包只带几何和检查条件，不含求解结果。详见[交接指南](docs/aieng-package-handoff.md)。
 
+<details>
+<summary>接入 text-to-cad 的仿真结果</summary>
+
+使用装有 CAD 依赖的工作台 Python 环境，与工作台共用工程目录。把可信的 text-to-cad 命令 `cad` 加入 PATH。在 `bracket.step` 和 `bracket.json` 所在目录运行 `python -m app.text_to_cad_import bracket --solve`，输出目录 `bracket` 必须尚未创建。已有 `bracket/ccx.inp` 和 `bracket/result.vtu` 时，去掉 `--solve` 即可导入。
+
+打开返回的工程，点选一个面，告诉本地 Agent 想怎么改。让它读取 `aieng.agent_context`，另存模型和工况，重新识别受力面与固定面。用原工程 ID 运行 `python -m app.text_to_cad_import revised --solve --previous PROJECT_ID`，在新工程的 **Compare** 查看差异。
+
+已测 text-to-cad 0.11.31 的单实体线静力工况：一个固定平面、一个受力平面，显式指定弹性参数、屈服强度和网格尺寸。峰值取自 VTU 角节点。比较前请核对载荷、约束、材料和网格是否可比。
+
+</details>
+
 ## 结果能信到什么程度
 
 结果供工程评审使用，未经生产认证。

@@ -58,6 +58,25 @@ function makeCubeObject(): THREE.Object3D {
 }
 
 describe("buildCaeSetupGroup", () => {
+  it("anchors STEP loads and supports on material, not the hole or origin", () => {
+    const setup = makeOverlay();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(3, 5, 32));
+    ring.position.z = 8;
+    const plane = { normal: [0, 0, 1], bounding_box_mm: [-5, -5, 8, 5, 5, 8] };
+    Object.assign(setup.loads![0].faces![0], plane, { center_mm: null });
+    Object.assign(setup.constraints![0].faces![0], plane, { center_mm: [0, 0, 8] });
+    const group = buildCaeSetupGroup(setup, new Map(), ring, null, IDENTITY_TRANSFORM);
+    const label = group.getObjectByProperty("type", "Sprite")!;
+    const cone = group.children.flatMap(child => child.children)
+      .find(child => child instanceof THREE.Mesh && child.geometry instanceof THREE.ConeGeometry)!;
+    for (const { x, y } of [label.position, cone.position]) {
+      expect(Math.hypot(x, y)).toBeGreaterThan(3);
+      expect(Math.hypot(x, y)).toBeLessThan(5);
+    }
+    expect(cone.position.z).toBeCloseTo(8, 1);
+    expect(label.position.z).toBeGreaterThan(8);
+  });
+
   it("draws one load on two faces with two arrows and one size", () => {
     const setup = makeOverlay();
     const [face] = setup.loads![0].faces!;

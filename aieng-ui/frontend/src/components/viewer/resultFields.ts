@@ -2,6 +2,18 @@
 // Mirrors the backend FIELD_CATALOG (aieng/simulation/field_derivation.py). Pure
 // (no THREE / React) so it is unit-testable in isolation.
 
+import type { SolverFieldDescriptor } from "../../types";
+
+/** Accept only complete imported VTU scalar data, never a preview. */
+export function hasVtuScalars(field: SolverFieldDescriptor): boolean {
+  const { values, node_coords } = field;
+  return field.source === "vtu" && field.format === "vertex_json" && field.basis === "vtu_point_data" &&
+    Number.isFinite(field.min_value) && Number.isFinite(field.max_value) && field.min_value <= field.max_value &&
+    Array.isArray(values) && values.length > 0 && values.every(Number.isFinite) &&
+    Array.isArray(node_coords) && node_coords.length === values.length &&
+    node_coords.every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite));
+}
+
 export type ResultFieldDef = { name: string; label: string; unit: string };
 export type ResultFieldGroup = { group: string; fields: ResultFieldDef[] };
 

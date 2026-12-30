@@ -206,6 +206,10 @@ def _read_vtu_member(package_path: Path) -> str | None:
                 return None
             # Prefer the lexicographically last run (run_002 > run_001).
             chosen = sorted(matches)[-1]
+            from .external_study import STAMP, SUMMARY, VTU, current_study
+
+            if chosen == VTU and (STAMP in names or SUMMARY in names) and not current_study(zf):
+                return None
             return zf.read(chosen).decode("utf-8", errors="replace")
     except (zipfile.BadZipFile, KeyError):
         return None

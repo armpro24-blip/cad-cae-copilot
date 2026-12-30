@@ -369,6 +369,11 @@ def _read_artifact_from_package(
                 info = archive.getinfo(artifact_path)
             except KeyError:
                 return response
+            from .external_study import SUMMARY, current_study
+
+            if artifact_path == SUMMARY and not current_study(archive):
+                response["warnings"].append("External study is stale; import a new solve.")
+                return response
             response["exists"] = True
             response["size_bytes"] = info.file_size
             data = archive.read(artifact_path)

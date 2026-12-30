@@ -14,7 +14,7 @@ import { ProjectTimelinePanel } from "../ProjectTimelinePanel";
 import { SizingSweepPanel } from "../SizingSweepPanel";
 import { StandardPartsPanel } from "../StandardPartsPanel";
 import { ToleranceStackupPanel } from "../ToleranceStackupPanel";
-import { ComparePanel } from "./ComparePanel";
+import { ComparePanel, StudyComparison } from "./ComparePanel";
 import { RunFeed } from "./RunFeed";
 import { TaskPanel } from "./TaskPanel";
 
@@ -102,14 +102,16 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
         )}
         {active === "compare" && (
           <>
-            <ComparePanel
+            {app.linked ? (
+              <StudyComparison study={app.externalStudy} projects={app.projects} onOpen={app.refreshProjects} />
+            ) : <ComparePanel
               projectId={app.selectedId}
               runs={runs}
               version={app.dataVersion}
               materials={cae?.materials ?? []}
               outlineShown={outlineShown}
               onOutline={onOutline}
-            />
+            />}
             <EditDiffPanel editDiff={app.editDiff} />
             <SizingSweepPanel report={app.sizingSweepReport} onUseInChat={draftGoal} />
             <OptimizationPanel

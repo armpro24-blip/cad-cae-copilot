@@ -663,6 +663,10 @@ def register_project_workflow_routes(
                     if is_placeholder_topology(topo, names):
                         return {"available": False, "reason": "placeholder_topology", "warnings": [STEP_TOPOLOGY_WARNING]}
                 setup = load_simulation_setup(lambda name: zf.read(name).decode("utf-8") if name in names else None)
+                from ..external_study import SUMMARY, current_study, overlay_setup
+
+                if not setup and SUMMARY in names and current_study(zf):
+                    setup = overlay_setup(zf)
                 mapping = None
                 if "simulation/cae_mapping.json" in names:
                     mapping = _json.loads(zf.read("simulation/cae_mapping.json").decode("utf-8"))

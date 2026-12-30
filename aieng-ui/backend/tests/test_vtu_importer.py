@@ -83,6 +83,25 @@ def _make_vtu_package(pkg_path: Path, vtu_text: str) -> None:
         zf.writestr("simulation/result.vtu", vtu_text)
 
 
+def test_external_study_hidden_after_geometry_change(tmp_path: Path) -> None:
+    from app.external_study import SUMMARY, STAMP, study_stamp
+    from app.project_io import _read_artifact_from_package
+    from app.vtu_importer import extract_vtu_field
+
+    package = tmp_path / "part.aieng"
+    _make_vtu_package(package, _ASCII_VTU)
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/source.step", "original")
+        archive.writestr(SUMMARY, '{"source":"text-to-cad","peak_mpa":40}')
+        archive.writestr(STAMP, study_stamp(archive))
+    assert extract_vtu_field(package, "von_mises")["max_value"] == 40
+    assert _read_artifact_from_package(package, SUMMARY)["parsed_json"]["peak_mpa"] == 40
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("geometry/generated.step", "edited")
+    assert extract_vtu_field(package, "von_mises") is None
+    assert not _read_artifact_from_package(package, SUMMARY)["exists"]
+
+
 def test_parse_vtu_points_and_point_data() -> None:
     from app.vtu_importer import parse_vtu
 

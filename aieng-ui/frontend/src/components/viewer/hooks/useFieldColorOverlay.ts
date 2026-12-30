@@ -3,10 +3,11 @@ import * as THREE from "three";
 
 import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
 import { applyFieldColors } from "../fieldColors";
+import { hasVtuScalars } from "../resultFields";
 
 /**
  * Paint the active solver field on the loaded object, and restore the CAD
- * materials when no field is active. Only real FRD data is painted. Returns
+ * materials when no field is active. Only FRD or VTU data is painted. Returns
  * true when the result coordinates do not match the displayed geometry.
  */
 export function useFieldColorOverlay(
@@ -26,7 +27,8 @@ export function useFieldColorOverlay(
     const saved = cadMaterials.current;
     const descriptor = fieldDescriptor;
     if (
-      !object || !descriptor || descriptor.format !== "vertex_json" || descriptor.source !== "frd" ||
+      !object || !descriptor || descriptor.format !== "vertex_json" ||
+      (descriptor.source !== "frd" && !hasVtuScalars(descriptor)) ||
       !descriptor.values?.length || !descriptor.node_coords?.length
     ) {
       saved.forEach((material, mesh) => { mesh.material = material; });

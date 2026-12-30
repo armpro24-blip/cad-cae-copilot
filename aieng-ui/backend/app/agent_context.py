@@ -24,6 +24,7 @@ from . import target_comparison as target_comparison_module
 from .agent_context_trim import SHORTENED_NOTE, trim_cae_block
 from .config import Settings, now_iso
 from .cae_payload_profile import compact_cae_block, profile_payload
+from .external_study import SUMMARY as EXTERNAL_STUDY
 from .package_inspection import (
     PackageReadCache,
     STEP_TOPOLOGY_WARNING,
@@ -202,6 +203,20 @@ def build_agent_context(
             context["computed_metrics"]["target_mapping_scope"] = (
                 "Archived scalar metric mapping only; use target_comparison for current acceptance."
             )
+        if reader and reader.has_member(EXTERNAL_STUDY):
+            # Archived inputs do not describe later edits. Never replay imported face numbers.
+            context["package"]["external_import"] = {
+                "scope": "original_import_only",
+                "members": [name for name in (
+                    "geometry/source.step", "simulation/study.json", "simulation/ccx.inp",
+                    "simulation/result.vtu", EXTERNAL_STUDY,
+                ) if reader.has_member(name)],
+                "next_variant": (
+                    "Recheck the current selection and match support and load faces on the edited STEP. "
+                    "For an authorized local solve, use python -m app.text_to_cad_import "
+                    "NEW_PREFIX --solve --previous PROJECT_ID with this project's ID."
+                ),
+            }
         if package_path and reader and (plan := inspection_plan(package_path, reader.namelist(), project_id)):
             context["package"]["inspection_plan"] = plan
         if package_exists:
