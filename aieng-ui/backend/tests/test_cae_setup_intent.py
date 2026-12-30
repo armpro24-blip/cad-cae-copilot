@@ -176,6 +176,19 @@ def test_holes_out_of_line_on_one_side_are_refused() -> None:
     assert resolve_face_intent(part, "right hole")["face_ids"] == ["c"]
 
 
+@pytest.mark.parametrize("phrase, picked", [
+    ("leftmost hole", ["a"]), ("最左边的孔", ["a"]), ("outermost right holes", ["d", "e"]),
+    ("rightmost hole", []), ("leftmost 3 mm radius hole", ["a"]), ("frontmost hole", ["d"]),
+    ("left holes", []), ("largest left hole", []),
+])
+def test_the_farthest_holes_of_a_row_are_chosen_by_most(phrase, picked) -> None:
+    """"left holes" of four in a row are two at different places; "leftmost hole" is one."""
+    part = _plate(_hole("a", -40, 0, 3), _hole("b", -15, 0, 3), _hole("c", 15, 0, 3),
+                  _hole("d", 40, -10, 3), _hole("e", 40, 0, 3))
+    hit = resolve_face_intent(part, phrase)
+    assert hit["face_ids"] == picked and (picked or hit["candidates"])
+
+
 @pytest.mark.parametrize("named", [True, False])
 def test_every_hole_phrase_a_refusal_suggests_picks_one_group(named) -> None:
     part = _plate(_hole("a", -40, 0, 5), _hole("b", 40, 0, 5, "body_002"), _hole("c", 0, 0, 3))
