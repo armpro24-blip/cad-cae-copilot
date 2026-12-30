@@ -161,6 +161,44 @@ Why stop there? The neighboring holes are 10 mm away. Subtract the two 2 mm radi
 
 </details>
 
+### Can you get more travel by cutting alone?
+
+Save wile-e1's [panel clip](https://raw.githubusercontent.com/VORONDesign/VoronUsers/8e5067f4f6457da8a552983dd210ec48c40be2ca/printer_mods/wile-e1/Deck_Panel_Support_Clips/wile.e-deck_panel_support_lower_adjustable%283-6mm%29.stp) as `clip.step` in an empty folder ([VoronUsers, GPL-3.0](https://github.com/VORONDesign/VoronUsers/blob/8e5067f4f6457da8a552983dd210ec48c40be2ca/LICENSE.md)). Pick one prompt.
+
+将上面的面板夹另存为 `clip.step`，放进空文件夹。任选一段发给助手。
+
+```text
+Import clip.step. A screw runs along X with a 3.2 mm shank and a
+6 mm diameter, 2 mm tall cylindrical head seated in the recess.
+Allow 0.1 mm radial clearance for both. How far can it slide along Y?
+Preview 4.6 mm total travel. Keep the midpoint, slot widths and seat
+depth. Leave at least 1 mm at both ends at the seat. Try cutting only.
+If that fails, you may also add material locally around the slot.
+Preserve the bounding box and other features. Verify insertion and
+the entire travel. Explain any limits. Do not save.
+```
+
+```text
+导入 clip.step。螺钉轴线沿 X，杆径 3.2 mm，圆柱头直径 6 mm、高 2 mm，
+头底贴在槽内台面。杆和头各留 0.1 mm 径向间隙，沿 Y 的总行程是多少？
+只预览把总行程增至 4.6 mm。保持中点、两层槽宽和台面深度，
+台面处槽两端各留至少 1 mm 边距。先试只切料；做不到时允许在槽边局部补料。
+保持外包尺寸和其他结构不变。验证装入路径和全行程，说明限制。不要保存。
+```
+
+<details>
+<summary>Check your answer · 核对答案</summary>
+
+**The head limits travel to 3.4 mm.** The shank allows 3.6 mm. For 4.6 mm, the head needs 5.4 mm on each side of the midpoint (2.3 travel + 3 radius + 0.1 clearance). At the seat, the sloped edge is only 5.357 mm away. Cutting alone would break through.
+
+[Two verified previews](https://github.com/armpro24-blip/cad-cae-copilot/issues/960#issuecomment-8145416086) add material at the slope. Insert the screw at the midpoint, then slide it. Insertion at the positive Y limit fails. The round pad leaves a minimum end margin of 1 mm and the rectangular pad leaves 1.1 mm. Both checks use nominal dimensions.
+
+**螺钉头把总行程限制在 3.4 mm**，螺杆本可走 3.6 mm。要走 4.6 mm，头部每侧需要 5.4 mm（单边行程 2.3 + 半径 3 + 间隙 0.1）。台面中点到斜边只有 5.357 mm，单靠切料会穿透。
+
+两种方案都在斜边局部补料。先从中点装入，再向两端滑动；在 Y 正向极限位置无法直接装入。圆形补块的最小边距为 1 mm，矩形补块为 1.1 mm。两者均按名义尺寸核验。
+
+</details>
+
 ## 4. Run a static analysis
 
 > 左端固定，右端加 50N 向下的力，用 6061 铝，跑一个静力学分析。
