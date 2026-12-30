@@ -31,6 +31,20 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 It installs the server and the CalculiX solver, connects them to your agent, and asks before anything that needs administrator rights. You can also follow [INSTALL.md](INSTALL.md) by hand.
 
+<details>
+<summary>Only editing STEP files? Skip the solver.</summary>
+
+Use this prompt instead of the one above. Choose the full setup above if you need simulation.
+
+```text
+Install CAD/CAE Copilot from https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
+I only need STEP editing. Use [cad] instead of [full] and omit the --with option for cad-ccx.
+Pass --cad-tool-surface to aieng-workbench-mcp for both the doctor and registration.
+Expect [SKIP] solver. Keep the other checks. After restart, try the README sample plate instead of the beam simulation.
+```
+
+</details>
+
 **2. Open one part.** Choose **Download raw file** on the [sample plate](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) page or use a STEP copy you can share with your agent. Put the file in an empty folder, restart your agent there and paste:
 
 ```text

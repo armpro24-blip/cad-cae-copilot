@@ -1453,7 +1453,7 @@ def main(argv: list[str] | None = None) -> int:
         help=(
             "Run setup diagnostics ('is everything wired?') and exit: check MCP "
             "config references aieng-workbench, the backend is reachable, and tools "
-            "are exposed — with fix hints. Exit code is non-zero on a failing check."
+            "are available. Show fixes and exit with a nonzero code if a check fails."
         ),
     )
     guide_group = parser.add_mutually_exclusive_group()
@@ -1488,7 +1488,7 @@ def main(argv: list[str] | None = None) -> int:
         "--compact-tool-surface",
         action="store_true",
         help=(
-            "Expose only the curated subset of high-frequency tools (≈36) for MCP "
+            "List only frequently used tools for MCP "
             "clients with a small active-tool budget such as Cursor. The full tool "
             "surface remains the default."
         ),

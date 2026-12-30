@@ -2224,6 +2224,21 @@ def test_build_mcp_server_idempotent() -> None:
     assert n1 == n2
 
 
+def test_cli_help_on_redirected_windows_stdout(monkeypatch) -> None:
+    import io
+    import sys
+
+    from app import mcp_server as ms
+
+    output = io.BytesIO()
+    stream = io.TextIOWrapper(output, encoding="cp1252", write_through=True)
+    monkeypatch.setattr(sys, "stdout", stream)
+    with pytest.raises(SystemExit) as exc:
+        ms.main(["--help"])
+    assert exc.value.code == 0
+    assert b"--compact-tool-surface" in output.getvalue()
+
+
 def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
     from app import mcp_server as ms
 
