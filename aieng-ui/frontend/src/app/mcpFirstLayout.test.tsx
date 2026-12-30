@@ -55,6 +55,7 @@ test("the unsaved proposal docks beside the viewer, can be collapsed and dismiss
   const viewer = view.getByTestId("viewer-pane");
   expect(view.getByRole("img").closest(".wb-side")?.parentElement).toBe(viewer.parentElement);
   const summary = view.getByText("Unsaved proposal");
+  expect(view.getByText(/Export uses the saved model.*ask your agent to verify and save it.*hides the preview/)).toBeTruthy();
   const guidance = /Exports use the saved model.*ask your agent to save it first/;
   fireEvent.click(view.getByText("Export"));
   expect(view.getByText(guidance)).toBeTruthy();
