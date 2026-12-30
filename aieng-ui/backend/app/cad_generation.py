@@ -5900,12 +5900,15 @@ def _caption_preview(image: str, lines: list[str], view: str, box: list, project
     canvas = Image.new("RGB", (mesh.width, mesh.height + 5 * size), "#15283c")
     canvas.paste(mesh, (0, 0))
     draw = ImageDraw.Draw(canvas)
-    if view in projections:
+    # The axis view can superimpose opposite walls; iso shows their depth.
+    for label in (view, "iso"):
+        if label not in projections:
+            continue
         from itertools import product
         from mpl_toolkits.mplot3d import proj3d
 
         # Frame the whole wall, including depth in the slightly tilted views.
-        matrix, transform = projections[view]
+        matrix, transform = projections[label]
         corners = product(*zip(box[:3], box[3:]))
         xs, ys = zip(*(transform.transform(proj3d.proj_transform(*p, matrix)[:2]) for p in corners))
         for x, dx in ((min(xs), -1), (max(xs), 1)):
