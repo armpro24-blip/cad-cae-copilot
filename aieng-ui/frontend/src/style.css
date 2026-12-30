@@ -1297,101 +1297,6 @@ input[type="file"] {
 }
 
 /* ── Local Agent adapter list ─────────────────────────────────────────────── */
-.local-agent-adapter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.local-agent-adapter-item {
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(71, 85, 105, 0.3);
-  background: rgba(15, 23, 42, 0.5);
-}
-
-.local-agent-adapter-item.available {
-  border-color: rgba(45, 212, 191, 0.25);
-  background: rgba(13, 148, 136, 0.08);
-}
-
-.local-agent-adapter-item.missing,
-.local-agent-adapter-item.error,
-.local-agent-adapter-item.blocked {
-  border-color: rgba(239, 68, 68, 0.2);
-  background: rgba(153, 27, 27, 0.08);
-  opacity: 0.85;
-}
-
-.local-agent-adapter-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.local-agent-adapter-head strong {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.local-agent-status {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(71, 85, 105, 0.4);
-}
-
-.local-agent-status.available {
-  color: #ccfbf1;
-  border-color: rgba(45, 212, 191, 0.35);
-  background: rgba(13, 148, 136, 0.14);
-}
-
-.local-agent-status.missing,
-.local-agent-status.error,
-.local-agent-status.blocked {
-  color: #fecaca;
-  border-color: rgba(239, 68, 68, 0.3);
-  background: rgba(153, 27, 27, 0.12);
-}
-
-.local-agent-adapter-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  font-size: 11px;
-  color: rgba(148, 163, 184, 0.85);
-}
-
-.local-agent-adapter-meta code {
-  font-size: 11px;
-  background: rgba(30, 41, 59, 0.6);
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-
-.local-agent-badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(71, 85, 105, 0.3);
-  color: rgba(203, 213, 225, 0.8);
-}
-
-.local-agent-adapter-diagnostic {
-  margin-top: 6px;
-  font-size: 11px;
-  color: rgba(148, 163, 184, 0.7);
-  line-height: 1.45;
-}
-
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -9507,18 +9412,6 @@ textarea:focus,
 }
 
 /* Local agent adapter */
-.local-agent-adapter-item.available {
-  border-color: rgba(45, 212, 191, 0.15);
-  background: rgba(13, 148, 136, 0.04);
-}
-
-.local-agent-adapter-item.missing,
-.local-agent-adapter-item.error,
-.local-agent-adapter-item.blocked {
-  border-color: rgba(239, 68, 68, 0.12);
-  background: rgba(153, 27, 27, 0.04);
-}
-
 /* CAD progress panel */
 /* Face tooltips */
 .viewer-face-tooltip {

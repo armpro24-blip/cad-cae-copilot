@@ -350,6 +350,14 @@
 .settings-drawer .drawer-section-heading h3 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .settings-drawer :is(.drawer-section-heading p, .api-key-hint, .summary-note) { padding: 0; border: 0; background: none; color: var(--text-secondary); font-size: 12px; }
 .settings-drawer .llm-readiness-pill { padding: 0; border: 0; background: none; color: var(--text-secondary); font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.settings-section { padding: 4px 0; }
+.settings-section > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; cursor: pointer; list-style: none; }
+.settings-section > summary h3 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.settings-section > summary span { color: var(--text-secondary); font-size: 12px; }
+.settings-section > summary:hover span { color: var(--text-primary); }
+.settings-section[open] { padding-bottom: 20px; }
+.settings-section > :not(summary) { margin-top: 10px; }
+.settings-drawer a.summary-note { margin-top: 20px; }
 .settings-drawer .llm-template-panel { padding: 0; border: 0; background: none; }
 .settings-drawer .form-field > span { color: var(--text-secondary); font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .settings-drawer .form-field :is(input, select) { min-height: 30px; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; background-color: var(--btn-secondary-bg); font-family: inherit; font-size: 13px; }

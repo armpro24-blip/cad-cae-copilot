@@ -54,9 +54,7 @@ class Build123dPreviewProvider:
         ocp_available, ocp_error = self._module_importable("OCP.STEPControl")
 
         issues: list[str] = []
-        if build123d_available:
-            issues.append("build123d ready for STEP preview export and agent CAD execution.")
-        else:
+        if not build123d_available:
             issues.append(f"build123d import failed; STEP preview export is unavailable. {build123d_error}")
         if not ocp_available:
             issues.append(f"OCP STEP runtime is unavailable; topology extraction will degrade to mock mode. {ocp_error}")

@@ -1115,10 +1115,6 @@ export type LLMConfig = {
   output_price_per_million_tokens?: number | null;
 };
 
-export type LocalAgentConfig = {
-  preferredAdapterId: string | null;
-};
-
 export type BenchmarkScenario = {
   id: string;
   name: string;

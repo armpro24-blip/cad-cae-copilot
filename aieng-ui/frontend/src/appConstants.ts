@@ -9,7 +9,6 @@ export const BASE_STAGES: StageItem[] = [
 ];
 
 export const LLM_CONFIG_STORAGE_KEY = "aieng-ui.llm-config";
-export const LOCAL_AGENT_CONFIG_STORAGE_KEY = "aieng-ui.local-agent-config";
 export const CHAT_CONNECTION_ID_STORAGE_KEY = "aieng-ui.chat-connection-id";
 export const LLM_PROVIDER_SUGGESTIONS = ["openai-compatible", "anthropic", "openai", "azure-openai"] as const;
 export const LLM_CONFIG_TEMPLATES = [
@@ -56,9 +55,6 @@ export const DEFAULT_LLM_CONFIG: LLMConfig = {
   seed: null,
   input_price_per_million_tokens: null,
   output_price_per_million_tokens: null,
-};
-export const DEFAULT_LOCAL_AGENT_CONFIG = {
-  preferredAdapterId: null as string | null,
 };
 export const EMPTY_CAE_FIELDS: string[] = [];
 

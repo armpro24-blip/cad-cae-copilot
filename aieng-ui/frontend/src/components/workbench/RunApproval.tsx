@@ -18,7 +18,6 @@ export function RunApproval({ entries, runningId, onApprove, onReject }: RunAppr
         <div className="pending-approval-card" key={entry.id}>
           <div className="pending-approval-head">
             <strong>{entry.sourceRunId === runningId ? "Running" : "Approve this run?"}</strong>
-            <code>{entry.tool}</code>
           </div>
           <p className="pending-approval-text">
             {entries.find((item) => item.id === `${entry.sourceRunId}:run`)?.title ?? entry.title}

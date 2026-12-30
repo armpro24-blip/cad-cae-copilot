@@ -125,8 +125,6 @@ function createMockApp(overrides: Partial<Parameters<typeof AppChrome>[0]["app"]
     handleLlmTestResult: vi.fn(),
     runRuntimeTask: vi.fn(),
     restoreRuntimeDefaults: vi.fn(),
-    localAgentConfig: {},
-    setLocalAgentConfig: vi.fn(),
     optimizationStudy: null,
     optimizationConvergence: null,
     ...overrides,

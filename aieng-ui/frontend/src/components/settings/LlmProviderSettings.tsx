@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { DEFAULT_LLM_CONFIG, LLM_CONFIG_TEMPLATES, LLM_PROVIDER_SUGGESTIONS } from "../../appConstants";
 import type { LLMConfig } from "../../types";
 import { ActionIcon } from "../common";
+import { SettingsSection } from "./SettingsSection";
 
 type LlmProviderSettingsProps = {
   llmConfig: LLMConfig;
@@ -95,17 +96,11 @@ export function LlmProviderSettings({
         : null;
 
   return (
-    <section className="drawer-section">
-      <div className="drawer-section-heading">
-        <div>
-          <h3>LLM Provider (optional)</h3>
-          <p>Your connected agent does not need this. It is for the workbench's own AI features.</p>
-        </div>
-        <div className={`llm-readiness-pill ${llmReady ? "ready" : "degraded"}`}>
-          {llmReady ? "Configured" : "Not set"}
-        </div>
-      </div>
-
+    <SettingsSection
+      title="LLM Provider (optional)"
+      status={llmReady ? "Configured" : "Not set"}
+      about="Your connected agent does not need this. It is for the workbench's own AI features."
+    >
       <div className="llm-template-panel">
         <label className="form-field llm-template-select">
           <span>Template</span>
@@ -253,6 +248,6 @@ export function LlmProviderSettings({
           {testMessage}
         </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }

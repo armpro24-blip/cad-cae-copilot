@@ -1,8 +1,9 @@
 import type { Notice } from "../../appTypes";
-import type { LLMConfig, LocalAgentCapability, LocalAgentConfig, RuntimeConfig, RuntimeConfigSnapshot } from "../../types";
+import type { LLMConfig, RuntimeConfig, RuntimeConfigSnapshot } from "../../types";
 import { ActionIcon } from "../common";
 import { LanguageSetting } from "./LanguageSetting";
 import { LlmProviderSettings } from "./LlmProviderSettings";
+import { SettingsSection } from "./SettingsSection";
 
 type RuntimeSettingsDrawerProps = {
   open: boolean;
@@ -25,87 +26,7 @@ type RuntimeSettingsDrawerProps = {
   onTest(): void;
   onSave(): void;
   onRestore(): void;
-  localAgentConfig?: LocalAgentConfig;
-  localAdapters?: LocalAgentCapability[];
-  onLocalAgentChange?(key: keyof LocalAgentConfig, value: LocalAgentConfig[typeof key]): void;
-  onProbeLocalAgents?(): void;
 };
-
-function LocalAgentSection({ localAdapters, localAgentConfig, onLocalAgentChange, onProbeLocalAgents }: {
-  localAdapters?: LocalAgentCapability[];
-  localAgentConfig?: LocalAgentConfig;
-  onLocalAgentChange?(key: keyof LocalAgentConfig, value: LocalAgentConfig[typeof key]): void;
-  onProbeLocalAgents?(): void;
-}) {
-  const hasAvailable = localAdapters?.some((a) => a.status === "available");
-
-  return (
-    <section className="drawer-section">
-      <div className="drawer-section-heading">
-        <div>
-          <h3>Local agent</h3>
-          <p>Claude Code or Codex CLI must be installed and in PATH.</p>
-        </div>
-        <div className={`llm-readiness-pill ${hasAvailable ? "ready" : "degraded"}`}>
-          {hasAvailable ? "Available" : "Not ready"}
-        </div>
-      </div>
-
-      {localAdapters?.length ? (
-        <>
-          <div className="runtime-config-grid">
-            <label className="form-field runtime-config-span">
-              <span>Preferred Adapter</span>
-              <select
-                value={localAgentConfig?.preferredAdapterId ?? ""}
-                onChange={(e) => onLocalAgentChange?.("preferredAdapterId", e.target.value || null)}
-              >
-                <option value="">Auto</option>
-                {localAdapters.map((adapter) => (
-                  <option key={adapter.adapter_id} value={adapter.adapter_id}>
-                    {adapter.label} {adapter.status === "available" ? "" : `(${adapter.status})`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="local-agent-adapter-list">
-            {localAdapters.map((adapter) => (
-              <div key={adapter.adapter_id} className={`local-agent-adapter-item ${adapter.status}`}>
-                <div className="local-agent-adapter-head">
-                  <strong>{adapter.label}</strong>
-                  <span className={`local-agent-status ${adapter.status}`}>{adapter.status}</span>
-                </div>
-                <div className="local-agent-adapter-meta">
-                  {adapter.command_path ? <code>{adapter.command_path}</code> : <code>{adapter.command}</code>}
-                  {adapter.version ? <span>v{adapter.version}</span> : null}
-                  {adapter.supports_json ? <span className="local-agent-badge">JSON</span> : null}
-                  {adapter.supports_json_schema ? <span className="local-agent-badge">Schema</span> : null}
-                  {adapter.supports_non_interactive ? <span className="local-agent-badge">Non-interactive</span> : null}
-                </div>
-                {adapter.diagnostic ? (
-                  <p className="local-agent-adapter-diagnostic">{adapter.diagnostic}</p>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </>
-      ) : (
-        <p className="summary-note summary-muted">
-          No local agent detected. Install Claude Code or Codex CLI.
-        </p>
-      )}
-
-      <div className="action-row runtime-config-actions">
-        <button type="button" className="ghost-button" onClick={() => onProbeLocalAgents?.()}>
-          <ActionIcon name="test" />
-          Refresh
-        </button>
-      </div>
-    </section>
-  );
-}
 
 function PreviewAdapterSection({
   runtimeDraft,
@@ -129,14 +50,11 @@ function PreviewAdapterSection({
   onRestore(): void;
 }) {
   return (
-    <section className="drawer-section">
-      <div className="drawer-section-heading">
-        <div>
-          <h3>Preview</h3>
-          <p>Previews are built with build123d/OCP.</p>
-        </div>
-      </div>
-
+    <SettingsSection
+      title="Preview"
+      status={runtimeReady ? "Ready" : "Needs config"}
+      about="Previews are built with build123d/OCP."
+    >
       <div className="runtime-config-grid">
         <label className="form-field">
           <span>Topology backend</span>
@@ -194,7 +112,7 @@ function PreviewAdapterSection({
           <strong>{runtimeReady ? "Available" : "Not found"}</strong>
         </div>
       </div>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -219,10 +137,6 @@ export function RuntimeSettingsDrawer({
   onTest,
   onSave,
   onRestore,
-  localAgentConfig,
-  localAdapters,
-  onLocalAgentChange,
-  onProbeLocalAgents,
 }: RuntimeSettingsDrawerProps) {
   if (!open) return null;
 
@@ -245,14 +159,6 @@ export function RuntimeSettingsDrawer({
         </div>
 
         <div className="drawer-body">
-          <a
-            className="summary-note"
-            href="https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Report a task on your own part (public GitHub issue)
-          </a>
           <LanguageSetting />
 
           <LlmProviderSettings
@@ -264,13 +170,6 @@ export function RuntimeSettingsDrawer({
             onPreset={onLlmPreset}
             onRestore={onLlmRestore}
             onTestResult={onLlmTestResult}
-          />
-
-          <LocalAgentSection
-            localAdapters={localAdapters}
-            localAgentConfig={localAgentConfig}
-            onLocalAgentChange={onLocalAgentChange}
-            onProbeLocalAgents={onProbeLocalAgents}
           />
 
           <PreviewAdapterSection
@@ -305,6 +204,15 @@ export function RuntimeSettingsDrawer({
               <span>{runtimeNotice.detail}</span>
             </div>
           ) : null}
+
+          <a
+            className="summary-note"
+            href="https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Report a task on your own part (public GitHub issue)
+          </a>
         </div>
       </aside>
     </div>
