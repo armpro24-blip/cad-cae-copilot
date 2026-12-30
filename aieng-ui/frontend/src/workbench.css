@@ -186,7 +186,7 @@
 .wb .viewer-legend :is(input, select) { width: 100%; min-width: 0; padding: 3px 5px; font-size: 12px; }
 .wb .viewer-legend details button { margin-top: 8px; padding: 3px 8px; font-size: 12px; }
 
-.wb .viewer-tools { position: absolute; bottom: 12px; left: 50%; z-index: 6; display: grid; justify-items: center; gap: 6px; max-width: calc(100% - 24px); transform: translateX(-50%); }
+.wb .viewer-tools { position: absolute; bottom: 12px; left: 50%; z-index: 6; display: grid; width: max-content; justify-items: center; gap: 6px; max-width: calc(100% - 24px); transform: translateX(-50%); }
 .wb .viewer-toolbar, .wb .viewer-dock { display: flex; align-items: center; border-radius: 7px; background: var(--float); }
 .wb .viewer-change { display: flex; align-items: center; gap: 6px; max-width: 560px; padding: 3px 4px 3px 12px; border-radius: 7px; background: var(--float); font-size: 12.5px; line-height: 1.45; }
 .wb .viewer-change::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: #f0c36a; }

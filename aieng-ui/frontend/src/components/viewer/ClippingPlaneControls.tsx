@@ -37,7 +37,7 @@ export function ClippingPlaneControls({
         aria-label="Clipping plane position"
       />
       <span className="wb-num">{(position * 100).toFixed(0)}%</span>
-      <button type="button" aria-pressed={flip} onClick={() => onFlipChange(!flip)}>Flip side</button>
+      <button type="button" onClick={() => onFlipChange(!flip)}>Flip side</button>
     </div>
   );
 }

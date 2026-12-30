@@ -17,7 +17,7 @@ import { ViewerToolbar, type ViewerToggle, type ViewName } from "./viewer/Viewer
 import { CHANGE_COLOR, SELECTION_COLOR } from "./viewer/highlights";
 import { DeformationControls } from "./viewer/DeformationControls";
 import { ClippingPlaneControls } from "./viewer/ClippingPlaneControls";
-import type { ClipAxis } from "./viewer/clippingPlane";
+import { viewerIsBeyond, type ClipAxis } from "./viewer/clippingPlane";
 import {
   useThreeScene,
   useAssetLoader,
@@ -421,6 +421,13 @@ export function ModelViewer({
     };
   }, [onViewChange, objectReadyKey, controlsRef, cameraRef, displayTransformRef]);
 
+  // Take away the half nearer the viewer, so that the cut can be seen at once.
+  const cutAcross = (axis: ClipAxis) => {
+    setClipAxis(axis);
+    if (objectRef.current && cameraRef.current) {
+      setClipFlip(viewerIsBeyond(objectRef.current, axis, cameraRef.current.position));
+    }
+  };
   const flip = (set: (update: (on: boolean) => boolean) => void) => () => set((on) => !on);
   const toggles = ([
     [caeSetupAvailable, "setup", showCaeSetup, () => setSetupChoice(!showCaeSetup)],
@@ -429,7 +436,7 @@ export function ModelViewer({
     [meshPreviewAvailable, "mesh", showMeshPreview, flip(setShowMeshPreview)],
     [assemblyAlerts.total > 0, "assembly", showAssemblyCheck, flip(setShowAssemblyCheck)],
     [deformationAvailable, "deform", showDeformedShape, () => setShowDeformedShape(!showDeformedShape)],
-    [objectReadyKey > 0, "section", clipEnabled, flip(setClipEnabled)],
+    [objectReadyKey > 0, "section", clipEnabled, () => { cutAcross(clipAxis); setClipEnabled(!clipEnabled); }],
   ] as Array<[boolean, ViewerToggle["key"], boolean, () => void]>)
     .filter(([available]) => available)
     .map(([, key, on, onToggle]) => ({ key, on, onToggle }));
@@ -471,7 +478,7 @@ export function ModelViewer({
           {clipEnabled && (
             <ClippingPlaneControls
               axis={clipAxis}
-              onAxisChange={setClipAxis}
+              onAxisChange={cutAcross}
               position={clipPosition}
               onPositionChange={setClipPosition}
               flip={clipFlip}

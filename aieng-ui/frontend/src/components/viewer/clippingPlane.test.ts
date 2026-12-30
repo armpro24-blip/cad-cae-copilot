@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
+import { assetDisplayTransforms } from "./coordinateFrames";
 import type { SolverFieldDescriptor } from "../../types";
 import {
   applyClippingPlane,
-  buildClipCapMesh,
+  buildClipCap,
   buildClipPlane,
   clipCoordinate,
-  clipNormal,
-  disposeClipCapMesh,
+  disposeClipCap,
   removeClippingPlane,
+  viewerIsBeyond,
 } from "./clippingPlane";
 
 function makeBoxObject(min: number, max: number): THREE.Object3D {
@@ -40,20 +41,6 @@ function makeDescriptor(): SolverFieldDescriptor {
     ],
   };
 }
-
-describe("clipNormal", () => {
-  it("points along the positive axis by default", () => {
-    expect(clipNormal("x", false)).toEqual(new THREE.Vector3(1, 0, 0));
-    expect(clipNormal("y", false)).toEqual(new THREE.Vector3(0, 1, 0));
-    expect(clipNormal("z", false)).toEqual(new THREE.Vector3(0, 0, 1));
-  });
-
-  it("negates when flipped", () => {
-    expect(clipNormal("x", true)).toEqual(new THREE.Vector3(-1, 0, 0));
-    expect(clipNormal("y", true)).toEqual(new THREE.Vector3(0, -1, 0));
-    expect(clipNormal("z", true)).toEqual(new THREE.Vector3(0, 0, -1));
-  });
-});
 
 describe("clipCoordinate", () => {
   it("maps normalized position to the object bbox along the requested axis", () => {
@@ -118,44 +105,65 @@ describe("applyClippingPlane / removeClippingPlane", () => {
   });
 });
 
-describe("buildClipCapMesh", () => {
-  it("returns null when the object has no geometry", () => {
-    const descriptor = makeDescriptor();
-    expect(buildClipCapMesh(new THREE.Object3D(), "x", 0.5, descriptor)).toBeNull();
+/** A 10 x 20 x 30 mm model (Z up) as a GLB preview shows it: Y up, in metres. */
+function glbBlock(): THREE.Object3D {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.03, 0.02), new THREE.MeshStandardMaterial());
+  mesh.geometry.translate(0.005, 0.015, -0.01);
+  assetDisplayTransforms.set(mesh, { isGlb: true, scale: 0.001 });
+  return mesh;
+}
+
+describe("a GLB preview", () => {
+  it("is cut across the model's own axes, in millimetres", () => {
+    const block = glbBlock();
+    expect(clipCoordinate(block, "y", 0.25)).toBeCloseTo(5);
+    expect(clipCoordinate(block, "z", 0.5)).toBeCloseTo(15);
+    const plane = buildClipPlane(block, "z", 0.5, false);
+    expect(plane.normal.y).toBeCloseTo(1); // Up on the screen.
+    expect(plane.distanceToPoint(new THREE.Vector3(0, 0.02, 0))).toBeCloseTo(0.005);
+    expect(viewerIsBeyond(block, "y", new THREE.Vector3(0, 0, 1))).toBe(false); // In front: -Y.
+    expect(viewerIsBeyond(block, "z", new THREE.Vector3(0, 1, 0))).toBe(true);
   });
 
-  it("returns null when the descriptor lacks values or coordinates", () => {
-    const object = makeBoxObject(0, 10);
-    const descriptor = { ...makeDescriptor(), values: null } as unknown as SolverFieldDescriptor;
-    expect(buildClipCapMesh(object, "x", 0.5, descriptor)).toBeNull();
-  });
-
-  it("returns a double-sided mesh with per-vertex colors", () => {
-    const object = makeBoxObject(0, 10);
-    const descriptor = makeDescriptor();
-    const mesh = buildClipCapMesh(object, "x", 0.5, descriptor);
-    expect(mesh).not.toBeNull();
-    if (!mesh) return;
-
-    expect(mesh.name).toBe("clip-cap");
-    expect(mesh.material).toMatchObject({ side: THREE.DoubleSide, vertexColors: true });
-    expect(mesh.geometry.attributes.position.count).toBeGreaterThan(0);
-    expect(mesh.geometry.attributes.color.count).toBe(mesh.geometry.attributes.position.count);
+  it("shows on the cut the values at the cut", () => {
+    const block = glbBlock();
+    // The value grows with the height alone.
+    const heights = [0, 10, 20, 30];
+    const descriptor = {
+      ...makeDescriptor(), min_value: 0, max_value: 30, colormap: "grayscale",
+      node_coords: heights.map((z) => [5, 10, z]), values: heights,
+    } as SolverFieldDescriptor;
+    const plane = buildClipPlane(block, "x", 0.5, false);
+    const fill = buildClipCap(block, "x", 0.5, plane, descriptor)!.getObjectByName("clip-fill") as THREE.Mesh;
+    const { position, color } = fill.geometry.attributes;
+    const shades = (up: number) => new Set(Array.from({ length: position.count }, (_, i) => i)
+      .filter((i) => Math.abs(position.getY(i) - up) < 1e-6).map((i) => color.getX(i)));
+    const [bottom, top] = [[...shades(0)], [...shades(0.03)]];
+    expect([bottom.length, top.length]).toEqual([1, 1]);
+    expect(top[0]).not.toBeCloseTo(bottom[0]);
+    expect(new THREE.Box3().setFromObject(fill).min.x).toBeCloseTo(0.005);
   });
 });
 
-describe("disposeClipCapMesh", () => {
-  it("disposes the geometry and material", () => {
-    const object = makeBoxObject(0, 10);
-    const mesh = buildClipCapMesh(object, "x", 0.5, makeDescriptor());
-    expect(mesh).not.toBeNull();
-    if (!mesh) return;
+describe("buildClipCap", () => {
+  const plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), -5);
 
-    const geometrySpy = vi.spyOn(mesh.geometry, "dispose");
-    const materialSpy = vi.spyOn(mesh.material as THREE.Material, "dispose");
+  it("returns null when the object has no geometry", () => {
+    expect(buildClipCap(new THREE.Object3D(), "x", 0.5, plane, makeDescriptor())).toBeNull();
+  });
 
-    disposeClipCapMesh(mesh);
-    expect(geometrySpy).toHaveBeenCalled();
-    expect(materialSpy).toHaveBeenCalled();
+  it("fills the cut plainly when there is no result", () => {
+    const fill = buildClipCap(makeBoxObject(0, 10), "x", 0.5, plane)!.getObjectByName("clip-fill") as THREE.Mesh;
+    expect(new Set(fill.geometry.attributes.color.array).size).toBe(1);
+  });
+
+  it("frees the fill but not the model's geometry", () => {
+    const object = makeBoxObject(0, 10) as THREE.Mesh;
+    const cap = buildClipCap(object, "x", 0.5, plane, makeDescriptor())!;
+    const kept = vi.spyOn(object.geometry, "dispose");
+    const freed = vi.spyOn((cap.getObjectByName("clip-fill") as THREE.Mesh).geometry, "dispose");
+    disposeClipCap(cap);
+    expect(freed).toHaveBeenCalled();
+    expect(kept).not.toHaveBeenCalled();
   });
 });

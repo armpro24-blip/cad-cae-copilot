@@ -5,20 +5,18 @@ import type { FieldOverlayConfig, SolverFieldDescriptor } from "../../../types";
 import type { ClipAxis } from "../clippingPlane";
 import {
   applyClippingPlane,
-  buildClipCapMesh,
+  buildClipCap,
   buildClipPlane,
-  disposeClipCapMesh,
+  disposeClipCap,
   removeClippingPlane,
 } from "../clippingPlane";
-
-const CLIP_CAP_GROUP_NAME = "clip-cap-group";
 
 /**
  * Manage an axis-aligned clipping plane for the loaded model.
  *
  * When enabled, every mesh material under `objectRef` is clipped by the plane,
- * and a colored cap plane showing the active field on the cut face is added to
- * the scene. Disabling restores materials and removes the cap.
+ * and the cut is filled, showing the active field on it. Disabling restores
+ * materials and removes the fill.
  */
 export function useClippingPlane(
   rendererRef: React.MutableRefObject<THREE.WebGLRenderer | null>,
@@ -38,17 +36,6 @@ export function useClippingPlane(
     const object = objectRef.current;
     if (!renderer || !scene || !object) return;
 
-    // Clean up any previously-created cap group.
-    const existingGroup = scene.getObjectByName(CLIP_CAP_GROUP_NAME);
-    if (existingGroup) {
-      scene.remove(existingGroup);
-      existingGroup.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.name === "clip-cap") {
-          disposeClipCapMesh(child);
-        }
-      });
-    }
-
     if (!enabled) {
       renderer.localClippingEnabled = false;
       removeClippingPlane(object);
@@ -58,28 +45,15 @@ export function useClippingPlane(
     const plane = buildClipPlane(object, axis, position, flip);
     applyClippingPlane(object, plane);
     renderer.localClippingEnabled = true;
-
-    if (fieldDescriptor) {
-      const cap = buildClipCapMesh(object, axis, position, fieldDescriptor, config);
-      if (cap) {
-        const group = new THREE.Group();
-        group.name = CLIP_CAP_GROUP_NAME;
-        group.add(cap);
-        scene.add(group);
-      }
-    }
+    const cap = buildClipCap(object, axis, position, plane, fieldDescriptor, config);
+    if (cap) scene.add(cap);
 
     return () => {
       renderer.localClippingEnabled = false;
       removeClippingPlane(object);
-      const group = scene.getObjectByName(CLIP_CAP_GROUP_NAME);
-      if (group) {
-        scene.remove(group);
-        group.traverse((child) => {
-          if (child instanceof THREE.Mesh && child.name === "clip-cap") {
-            disposeClipCapMesh(child);
-          }
-        });
+      if (cap) {
+        scene.remove(cap);
+        disposeClipCap(cap);
       }
     };
     // Rebuild whenever the object, clip parameters, active field, or legend
