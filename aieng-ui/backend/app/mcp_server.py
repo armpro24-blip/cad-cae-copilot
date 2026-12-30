@@ -1450,6 +1450,34 @@ def _run_doctor_cli(mcp: FastMCP, *, cad_surface: bool) -> int:
     return 1 if report["overall"] == "fail" else 0
 
 
+def _tool_schemas(args: argparse.Namespace) -> dict[str, Any]:
+    import tempfile
+    from unittest.mock import patch
+
+    # Registration initializes a database, logs and runtime state. Never use
+    # the operator's data directories for discovery.
+    with tempfile.TemporaryDirectory() as root, patch.dict(
+        os.environ, AIENG_PLATFORM_DATA=root, AIENG_RUNTIME_STATE_DIR=root
+    ):
+        try:
+            server = _build_mcp_server(
+                compact_surface=args.compact_tool_surface,
+                cad_surface=args.cad_tool_surface,
+                experimental_tools=args.experimental_tools or mcp_tool_surface.experimental_tools_enabled(),
+            )
+            return {
+                tool.name: tool.model_dump(mode="json", by_alias=True, exclude_none=True)["inputSchema"]
+                for tool in anyio.run(server.list_tools) if tool.name in args.tool_schema
+            }
+        finally:
+            # Windows cannot remove an open backend log.
+            log = logging.getLogger("app")
+            for handler in list(log.handlers):
+                if getattr(handler, "_aieng_managed", False):
+                    log.removeHandler(handler)
+                    handler.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aieng-workbench-mcp", description=__doc__.splitlines()[0])
     parser.add_argument("--http", action="store_true", help="Run over HTTP (SSE) instead of stdio.")
@@ -1535,9 +1563,20 @@ def main(argv: list[str] | None = None) -> int:
             "IR, engineering templates, ai_preprocessing). Hidden by default."
         ),
     )
+    parser.add_argument(
+        "--tool-schema", action="extend", nargs="+", metavar="NAME",
+        help="Print input schemas as JSON keyed by public MCP name (e.g. cad_get_source) and exit.",
+    )
     args = parser.parse_args(argv)
     if args.cad_tool_surface and (args.compact_tool_surface or args.experimental_tools):
         parser.error("--cad-tool-surface cannot be combined with --compact-tool-surface or --experimental-tools")
+    if args.tool_schema:
+        schemas = _tool_schemas(args)
+        for name in args.tool_schema:
+            if name not in schemas:
+                parser.error(f"unknown or hidden MCP tool: {name}")
+        print(json.dumps(schemas))
+        return 0
     _apply_cli_runtime_options(
         backend_url=args.backend_url,
         approval_mode=args.approval_mode,

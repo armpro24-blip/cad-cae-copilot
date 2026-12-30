@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import pytest
 import re
@@ -59,6 +61,38 @@ def test_python_module_entrypoint_uses_existing_mcp_server_main() -> None:
     from aieng_workbench_mcp.__main__ import main as branded_main
 
     assert branded_main is server_main
+
+
+def test_cli_tool_schemas(monkeypatch, tmp_path: Path, capsys) -> None:
+    from app import mcp_server as ms
+
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(tmp_path / "reference"))
+    monkeypatch.setenv("AIENG_RUNTIME_STATE_DIR", str(tmp_path / "runs"))
+    monkeypatch.delenv("AIENG_MCP_COMPACT_SURFACE", raising=False)
+    monkeypatch.delenv("AIENG_MCP_EXPERIMENTAL_TOOLS", raising=False)
+    advertised = {
+        t.name: t.model_dump(mode="json", by_alias=True, exclude_none=True)["inputSchema"]
+        for t in asyncio.run(ms._build_mcp_server(experimental_tools=True).list_tools())
+    }
+    data = tmp_path / "untouched"
+    monkeypatch.setenv("AIENG_PLATFORM_DATA", str(data))
+    monkeypatch.setenv("AIENG_RUNTIME_STATE_DIR", str(data))
+    for flags, names in [
+        (["--cad-tool-surface"], ["cad_get_source"]),
+        (["--experimental-tools"], ["cad_get_source", "cad_define_part"]),
+    ]:
+        assert ms.main([*flags, "--tool-schema", *names]) == 0
+        assert json.loads(capsys.readouterr().out) == {name: advertised[name] for name in names}
+    for flags, name in [
+        ([], "missing_tool"), ([], "cad_define_part"),
+        (["--cad-tool-surface"], "cae_run_solver"),
+        (["--compact-tool-surface"], "opt_sizing_sweep"),
+    ]:
+        with pytest.raises(SystemExit) as exc:
+            ms.main([*flags, "--tool-schema", "cad_get_source", name])
+        output = capsys.readouterr()
+        assert exc.value.code != 0 and not output.out and name in output.err
+    assert not data.exists()
 
 
 def test_cli_runtime_options_configure_headless_modes(monkeypatch, tmp_path: Path) -> None:
