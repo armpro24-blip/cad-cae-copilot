@@ -8,7 +8,7 @@ import { useEditDiff, type ModelRevision } from "./useEditDiff";
 import { useModelHistory } from "./useModelHistory";
 import { useSharedSelection } from "./useSharedSelection";
 
-vi.mock("../api", () => ({ api: { undo: vi.fn(), putSelection: vi.fn(), getEditDiff: vi.fn() } }));
+vi.mock("../api", () => ({ api: { undo: vi.fn(), putSelection: vi.fn(), getSelection: vi.fn(), getEditDiff: vi.fn() } }));
 
 const at = (revisionId: string, from?: string, projectId = "p1"): ModelRevision => ({
   projectId, version: "v", geometryId: "g", revisionId, canUndo: true, canRedo: false,
@@ -93,11 +93,20 @@ it("shows the backend's own words for a refusal it does not know", async () => {
 describe("useSharedSelection", () => {
   const hole: PickedFace = { pointer: "@face:face_009", label: "face_009", surface_type: "cylinder", roles: [], detail: "cylinder" };
   type Props = Parameters<typeof useSharedSelection>[0];
+  const defaults = {
+    touched: true, selectionVersion: 0, restoreSelection: vi.fn(),
+    brepSnapshot: { faces: { face_009: { id: "face_009" } }, groups: {}, featureFaces: {} },
+  };
+  const saved = {
+    geometry_id: "g", revision_id: "r1", selection_state: "current",
+    selection: { items: [{ pointer: hole.pointer, kind: "face", face_ids: ["face_009"] }] },
+  } satisfies Awaited<ReturnType<typeof api.getSelection>>;
   const mount = (props: Partial<Props>) => renderHook((next: Props) => useSharedSelection(next), {
-    initialProps: { revision: at("r1"), selection: [hole], view: { right: [1, 0, 0], up: [0, 0, 1] }, ready: true, ...props },
+    initialProps: { ...defaults, revision: at("r1"), selection: [hole], view: { right: [1, 0, 0], up: [0, 0, 1] }, ready: true, ...props },
   });
 
   it("stores the selection with the revision it was made on, then its clearing", async () => {
+    vi.mocked(api.getSelection).mockResolvedValue(saved);
     vi.mocked(api.putSelection).mockResolvedValue({});
     const hook = mount({});
     expect(hook.result.current).toBe(false);
@@ -106,7 +115,7 @@ describe("useSharedSelection", () => {
       revision_id: "r1", view: { right: [1, 0, 0], up: [0, 0, 1] },
       items: [{ pointer: "@face:face_009", kind: "face", label: "face_009", face_ids: ["face_009"], detail: "cylinder" }],
     }), expect.anything());
-    hook.rerender({ revision: at("r1"), selection: [], view: null, ready: true });
+    hook.rerender({ ...defaults, revision: at("r1"), selection: [], view: null, ready: true });
     expect(hook.result.current).toBe(false);
     await waitFor(() => expect(api.putSelection).toHaveBeenLastCalledWith("p1", expect.objectContaining({ items: [] }), expect.anything()));
   });
@@ -121,12 +130,24 @@ describe("useSharedSelection", () => {
     expect(api.putSelection).not.toHaveBeenCalled();
   });
 
-  it("clears the agent's copy when a selection could not be stored, and does not claim it is seen", async () => {
-    vi.mocked(api.putSelection).mockRejectedValue(new Error("404"));
-    const hook = mount({});
-    await waitFor(() => expect(api.putSelection).toHaveBeenLastCalledWith("p1", expect.objectContaining({ items: [] }), expect.anything()));
+  it("reconciles a conflict without clearing the winner", async () => {
+    vi.mocked(api.putSelection).mockRejectedValue(new Error("409"));
+    vi.mocked(api.getSelection).mockResolvedValue(saved);
+    const loser = [{ ...hole, pointer: "@face:other" }];
+    const hook = mount({ selection: loser });
+    await waitFor(() => expect(defaults.restoreSelection).toHaveBeenCalledWith(loser, [
+      expect.objectContaining({ pointer: hole.pointer }),
+    ]));
+    expect(hook.result.current).toBe(false);
+    expect(api.putSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("never confirms or restores a response for another revision", async () => {
+    vi.mocked(api.getSelection).mockResolvedValue({ ...saved, revision_id: "r2" });
+    const hook = mount({ touched: false });
     await act(async () => undefined);
     expect(hook.result.current).toBe(false);
-    expect(api.putSelection).toHaveBeenCalledTimes(2);
+    expect(defaults.restoreSelection).not.toHaveBeenCalled();
+    expect(api.putSelection).not.toHaveBeenCalled();
   });
 });

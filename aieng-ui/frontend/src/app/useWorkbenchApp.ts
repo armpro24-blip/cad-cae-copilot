@@ -121,10 +121,10 @@ export function useWorkbenchApp() {
     highlightedFaceIds,
     brepSnapshot,
     pointerContextValue,
-    selectionChecked,
+    checkedModel,
+    restoreSelection,
     selectionTouched,
   } = useGeometryPointers({
-    projectId: selectedId,
     selectedId: modelId,
     modelKey,
     geometryVersion,
@@ -152,14 +152,6 @@ export function useWorkbenchApp() {
   }, [dismissChange, clearItems]);
   const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
   useEffect(() => setViewAxes(null), [modelKey]);
-  const selectionReady = selectionChecked && revision?.projectId === selectedId && revision.version === geometryVersion;
-  const selectionShared = useSharedSelection({
-    revision,
-    selection,
-    view: viewAxes,
-    // PUT replaces the entire selection, even when only the camera changed.
-    ready: selectionReady && selectionTouched,
-  });
   const { sizingSweepReport } = useSizingSweepReport({ selectedId, geometryVersion });
   const { meshConvergenceReport } = useMeshConvergenceReport({ selectedId, geometryVersion });
   const { toleranceStackupReport } = useToleranceStackupReport({ selectedId, geometryVersion });
@@ -205,6 +197,7 @@ export function useWorkbenchApp() {
     liveSyncStatus,
     liveSyncDetail,
     liveSyncLastEventAt,
+    selectionVersion,
     proposal,
     dismissProposal,
   } = useAgentActivityStream({
@@ -249,6 +242,13 @@ export function useWorkbenchApp() {
     setChatHistory: (() => undefined) as Dispatch<SetStateAction<ChatHistoryItem[]>>,
     setCadGenerationProgress,
     clearStreamingState: () => undefined,
+  });
+
+  const selectionReady = !!checkedModel && revision?.projectId === selectedId && revision.version === geometryVersion
+    && checkedModel.geometryId === revision.geometryId && checkedModel.revisionId === revision.revisionId;
+  const selectionShared = useSharedSelection({
+    revision, selection, view: viewAxes, ready: selectionReady, touched: selectionTouched,
+    restoreSelection, brepSnapshot, selectionVersion,
   });
 
   useEffect(() => {
