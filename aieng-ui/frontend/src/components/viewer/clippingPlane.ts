@@ -53,7 +53,7 @@ export function buildClipPlane(object: THREE.Object3D, axis: ClipAxis, position:
  */
 export function applyClippingPlane(object: THREE.Object3D, plane: THREE.Plane): void {
   object.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
+    if (!(node instanceof THREE.Mesh || node instanceof THREE.LineSegments)) return;
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     for (const material of materials) {
       material.clippingPlanes = [plane];
@@ -66,7 +66,7 @@ export function applyClippingPlane(object: THREE.Object3D, plane: THREE.Plane): 
  */
 export function removeClippingPlane(object: THREE.Object3D): void {
   object.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
+    if (!(node instanceof THREE.Mesh || node instanceof THREE.LineSegments)) return;
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     for (const material of materials) {
       material.clippingPlanes = [];

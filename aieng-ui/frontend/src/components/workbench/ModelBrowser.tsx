@@ -69,7 +69,7 @@ export function ModelBrowser({ brep, planStatus, setup, regions, selection, onSe
         })}
         {!parts.length && <p className="wb-empty">No parts listed</p>}
       </Section>
-      <Section title="Loads and supports" count={physics.length}>
+      {(physics.length > 0 || planStatus) && <Section title="Loads and supports" count={physics.length}>
         {physics.map((item) => row(item))}
         {planStatus === "unverified" ? (
           <div className="wb-note">
@@ -81,12 +81,11 @@ export function ModelBrowser({ brep, planStatus, setup, regions, selection, onSe
           <p className="wb-note">Historical checks: unverified. These describe the exported setup, not the current analysis.</p>
         ) : planStatus === "invalid_or_unreadable" ? (
           <p className="wb-note">Cannot read imported checks. Ask the sender for a fresh export.</p>
-        ) : !physics.length && <p className="wb-empty">No analysis set up</p>}
-      </Section>
-      <Section title="Hot spots" count={hotspots.length}>
-        {hotspots.map((item) => row(item))}
-        {!hotspots.length && <p className="wb-empty">None extracted</p>}
-      </Section>
+        ) : null}
+      </Section>}
+      {hotspots.length > 0 && (
+        <Section title="Hot spots" count={hotspots.length}>{hotspots.map((item) => row(item))}</Section>
+      )}
     </nav>
   );
 }

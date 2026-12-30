@@ -55,3 +55,16 @@ it("fits three coincident labels near the top edge and ignores hidden groups", (
   expect(rows[1] - rows[0]).toBeGreaterThan(1);
   expect(rows[2] - rows[1]).toBeGreaterThan(1);
 });
+
+it("hides an optional value that would crowd another one, until there is room", () => {
+  const group = new THREE.Group();
+  const peak = label(group, 5);
+  const lower = label(group, 5);
+  lower.position.x = 2.5;
+  lower.userData.optional = true;
+  layout([group], 400);
+  expect(lower.material.opacity).toBe(0);
+  expect(peak.center.y).toBeCloseTo(-0.35);
+  layout([group], 1600);
+  expect(lower.material.opacity).toBe(1);
+});

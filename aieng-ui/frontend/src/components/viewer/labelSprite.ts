@@ -52,6 +52,15 @@ export function layoutLabels(camera: THREE.Camera, width: number, height: number
     const x = (1 + point.x) * width / 2;
     const anchorY = (1 - point.y) * height / 2;
     const halfWidth = aspect * HEIGHT / 2;
+    // An optional value is shown when there is room for it. Its marker stays, and the browser lists it.
+    if (sprite.userData.optional) {
+      const y = anchorY - 0.85 * HEIGHT;
+      const crowded = placed.some(p => Math.abs(x - p.x) < halfWidth + p.halfWidth + GAP &&
+        Math.abs(y - p.y) < 2 * HEIGHT);
+      sprite.material.opacity = crowded ? 0 : 1;
+      if (!crowded) placed.push({ x, y, halfWidth });
+      return;
+    }
     // Prefer the usual position above, then below, then progressively farther rows.
     for (let offset = 0.85 * HEIGHT; offset <= height; offset += HEIGHT + GAP) {
       for (const y of [anchorY - offset, anchorY + offset]) {

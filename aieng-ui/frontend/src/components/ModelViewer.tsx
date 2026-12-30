@@ -101,8 +101,20 @@ export function ModelViewer({
   const [showAssemblyCheck, setShowAssemblyCheck] = useState(false);
   const [markersChoice, setMarkersChoice] = useState<boolean | null>(null);
   const [fieldProbe, setFieldProbe] = useState<FieldProbe | null>(null);
-  const [showCaeSetup, setShowCaeSetup] = useState(true);
-  const [showFieldRegions, setShowFieldRegions] = useState(true);
+  const [setupChoice, setSetupChoice] = useState<boolean | null>(null);
+  // A result shows its colours and its highest value. Loads and supports appear with it only on
+  // request: by their button, or by selecting one in the model browser.
+  const showCaeSetup = setupChoice
+    ?? (!fieldDescriptor || selection.some((item) => item.kind === "load" || item.kind === "support"));
+  const [showAllRegions, setShowAllRegions] = useState(false);
+  const selectedPointers = selection.map((item) => item.pointer).join("\n");
+  const shownRegions = useMemo(() => {
+    if (!fieldRegions || showAllRegions) return fieldRegions ?? null;
+    const highest = Math.max(...fieldRegions.clusters.map((cluster) => cluster.magnitude.value));
+    const selected = selectedPointers.split("\n");
+    return { ...fieldRegions, clusters: fieldRegions.clusters.filter(
+      (cluster) => cluster.magnitude.value === highest || selected.includes(cluster.id)) };
+  }, [fieldRegions, showAllRegions, selectedPointers]);
 
   // Clear the probe readout when the active field or project changes.
   useEffect(() => {
@@ -305,8 +317,8 @@ export function ModelViewer({
   // 12. Field-region cluster markers
   useFieldRegionOverlay(
     fieldRegionGroupRef,
-    showFieldRegions && fieldRegionsAvailable,
-    fieldRegions ?? null,
+    fieldRegionsAvailable,
+    shownRegions,
     objectRef,
     displayTransformRef,
     objectReadyKey,
@@ -320,7 +332,7 @@ export function ModelViewer({
     const host = hostRef.current;
     const camera = cameraRef.current;
     const group = fieldRegionGroupRef.current;
-    if (!host || !camera || !group || !showFieldRegions || !fieldRegions) return;
+    if (!host || !camera || !group || !fieldRegions) return;
     const raycaster = new THREE.Raycaster();
     const onClick = (event: MouseEvent) => {
       const rect = host.getBoundingClientRect();
@@ -338,7 +350,7 @@ export function ModelViewer({
     };
     host.addEventListener("click", onClick, true);
     return () => host.removeEventListener("click", onClick, true);
-  }, [showFieldRegions, fieldRegions, brepSnapshot, onSelect, fieldRegionGroupRef, cameraRef]);
+  }, [fieldRegions, brepSnapshot, onSelect, fieldRegionGroupRef, cameraRef]);
 
   // Centre on a hot spot when it is selected, here or in the model browser.
   const focus = selection.at(-1)?.point;
@@ -411,8 +423,8 @@ export function ModelViewer({
 
   const flip = (set: (update: (on: boolean) => boolean) => void) => () => set((on) => !on);
   const toggles = ([
-    [caeSetupAvailable, "setup", showCaeSetup, flip(setShowCaeSetup)],
-    [fieldRegionsAvailable, "regions", showFieldRegions, flip(setShowFieldRegions)],
+    [caeSetupAvailable, "setup", showCaeSetup, () => setSetupChoice(!showCaeSetup)],
+    [(fieldRegions?.clusters.length ?? 0) > 1, "regions", showAllRegions, flip(setShowAllRegions)],
     [fieldMarkersAvailable, "markers", showFieldMarkers, () => setMarkersChoice(!showFieldMarkers)],
     [meshPreviewAvailable, "mesh", showMeshPreview, flip(setShowMeshPreview)],
     [assemblyAlerts.total > 0, "assembly", showAssemblyCheck, flip(setShowAssemblyCheck)],

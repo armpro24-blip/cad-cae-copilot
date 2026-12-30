@@ -21,6 +21,7 @@ function createClusterMarker(
   scaleHint: number,
   maxMagnitude: number,
   field: string,
+  isPeak: boolean,
 ): THREE.Object3D {
   const group = new THREE.Group();
   group.name = `cluster-${cluster.id}`;
@@ -58,6 +59,7 @@ function createClusterMarker(
   if (cluster.peak_location) {
     const label = createLabelSprite(`${cluster.magnitude.value.toPrecision(3)} ${cluster.magnitude.unit}`);
     label.position.copy(center);
+    label.userData.optional = !isPeak;
     group.add(label);
   }
 
@@ -88,9 +90,11 @@ export function buildFieldRegionMarkerGroup(
     1e-12,
     ...document.clusters.map((c) => c.magnitude.value),
   );
-  for (const cluster of document.clusters) {
-    group.add(createClusterMarker(cluster, transform, scaleHint, maxMagnitude, document.field));
-  }
+  // The highest value is placed first, so that a lower one gives way to it.
+  const highestFirst = [...document.clusters].sort((a, b) => b.magnitude.value - a.magnitude.value);
+  highestFirst.forEach((cluster, index) => {
+    group.add(createClusterMarker(cluster, transform, scaleHint, maxMagnitude, document.field, index === 0));
+  });
   return group;
 }
 

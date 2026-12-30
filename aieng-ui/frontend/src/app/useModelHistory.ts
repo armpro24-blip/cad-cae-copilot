@@ -40,7 +40,9 @@ export function useModelHistory({ revision, setNotice, refresh }: UseModelHistor
   const dismissChange = useCallback(() => {
     if (projectId && identity) setDismissed(previous => ({ ...previous, [projectId]: identity }));
   }, [projectId, identity, setDismissed]);
-  const shownChange = revision?.change && dismissed?.[revision.projectId] !== identity
+  // A first model has nothing to be compared with.
+  const isFirstModel = revision?.change?.from_geometry_id === null && !revision.change.facts?.length;
+  const shownChange = revision?.change && !isFirstModel && dismissed?.[revision.projectId] !== identity
     ? { change: revision.change, missedEdits } : null;
 
   async function step(redo: boolean) {
