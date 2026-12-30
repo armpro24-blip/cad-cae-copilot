@@ -31,10 +31,10 @@ pytest.importorskip("gmsh", reason="exact binding is read off a real gmsh mesh")
 build123d = pytest.importorskip("build123d", reason="the geometry comes from the CAD kernel")
 
 
-def _mesh(part, size: float) -> tuple[str, dict, dict]:
+def _mesh(part, size: float, work: Path | None = None) -> tuple[str, dict, dict]:
     from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes
 
-    work = Path(tempfile.mkdtemp(prefix="aieng_binding_"))
+    work = work or Path(tempfile.mkdtemp(prefix="aieng_binding_"))
     step = work / "part.step"
     build123d.export_step(part, str(step))
     quality: dict = {}
@@ -136,6 +136,25 @@ def test_a_boss_flush_with_a_side_face_is_meshed(size) -> None:
     ids, method = _FaceNodeResolver(nodes, text).nodes_for_face(_bore(0, 7, 8, 5, 15))
     assert method == "mesh_surface" and ids
     _assert_radius(nodes, ids, 0, 7, 8)
+
+
+@pytest.mark.parametrize("rib_height, size", [(40, 2.5), (40, 3.0), (40, 3.5), (28, 3.0)])
+def test_one_flat_element_does_not_have_a_ribbed_plate_refused(rib_height, size) -> None:
+    """Which of these meshes has a flat element differs by platform. The 28 mm rib had one after a remesh."""
+    from build123d import Axis, Box, Compound, Cylinder, Pos, SortBy, fillet
+
+    from app.simulation_runner import _parse_inp_elements, compute_mesh_quality
+
+    plate = Box(80, 50, 14)
+    for x, y in ((-26, -11), (-26, 11), (26, -11), (26, 11)):
+        plate -= Pos(x, y, 0) * Cylinder(5.5, 14)
+    plate = fillet(plate.edges().filter_by(Axis.Z).group_by(SortBy.LENGTH)[0], 3)
+    part = Compound(children=[plate, Pos(0, 0, 7 + rib_height / 2) * Box(40, 6, rib_height)])
+    work = Path(tempfile.mkdtemp(prefix="aieng_flat_"))
+    _, nodes, quality = _mesh(part, size, work)
+
+    assert quality["inverted_element_count"] == 0
+    assert compute_mesh_quality(nodes, _parse_inp_elements(work / "mesh.inp"))["verdict"] != "fail"
 
 
 def test_healing_that_would_change_a_solid_is_refused() -> None:
@@ -312,8 +331,9 @@ def test_a_collapsed_element_left_by_the_retries_is_meshed_again(monkeypatch, fa
     monkeypatch.setattr(sr, "_validate_element_jacobians",
                         lambda gmsh: {**measure(gmsh), "inverted_element_count": next(retries, 0)})
     corner = np.array([20.0, 15, 6]) - [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2]]
+    # Still collapsed after Netgen, which is tried first.
     monkeypatch.setattr(sr, "_bad_corners",
-                        lambda _gmsh: (corner[None], len(checks) == 0 and not checks.append(None)))
+                        lambda _gmsh: (corner[None], len(checks) < 2 and not checks.append(None)))
     part = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
     if fails:
         # An incomplete mesh has no folds to refuse it, so the failure itself must.

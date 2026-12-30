@@ -35,8 +35,9 @@ restores older geometry but keeps the setup, which can name faces of the undone 
 Solids are numbered by enumeration too: the first edit of an imported three-part
 assembly listed the assembly as ``body_001`` and moved every part up by one, and
 loads bound to a part were refused. A solid keeps its id when it and one earlier
-solid share re-identified faces only with each other. Merged and split solids get
-fresh ids.
+solid share re-identified faces only with each other. An edit that moves every face,
+such as a thicker centred plate, leaves no such face: then a name that one solid had
+before and one has now decides. Merged and split solids get fresh ids.
 
 Edges are NOT stabilized (nothing binds to edges today); their references are
 remapped so they keep pointing at the right faces and solids.
@@ -171,6 +172,13 @@ def _replace_ids(value: Any, remap: dict[str, str]) -> Any:
     return remap.get(value, value) if isinstance(value, str) else value
 
 
+def _solids_by_unique_name(topology: dict[str, Any]) -> dict[str, str]:
+    solids = [e for e in topology.get("entities") or []
+              if isinstance(e, dict) and e.get("type") == "solid" and e.get("id") and e.get("name")]
+    count = Counter(str(e["name"]) for e in solids)
+    return {str(e["name"]): str(e["id"]) for e in solids if count[str(e["name"])] == 1}
+
+
 def _stabilize_solid_ids(
     previous: dict[str, Any], new: dict[str, Any], feature_graph: dict[str, Any] | None,
     match: dict[str, str], certain: Collection[str], report: dict[str, Any],
@@ -197,6 +205,11 @@ def _stabilize_solid_ids(
     pairs = {(a, b) for sure, a, b in ties if sure}
     settled = {a for a, _ in pairs}, {b for _, b in pairs}
     merged = {a: sorted(b for x, b in pairs if x == a) for a in settled[0]}
+    earlier_names, names = _solids_by_unique_name(previous), _solids_by_unique_name(new)
+    named = {(names[n], earlier_names[n]) for n in names.keys() & earlier_names.keys()
+             if names[n] not in settled[0] and earlier_names[n] not in settled[1]}
+    pairs |= named
+    settled = {a for a, _ in pairs}, {b for _, b in pairs}
     pairs |= {(a, b) for _, a, b in ties if a not in settled[0] and b not in settled[1]}
     now, before = Counter(a for a, _ in pairs), Counter(b for _, b in pairs)
     same = {a: b for a, b in pairs if now[a] == before[b] == 1}

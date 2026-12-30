@@ -274,6 +274,18 @@ def test_a_single_solid_keeps_its_id_when_no_face_matches() -> None:
     assert new["entities"][0]["id"] == new["entities"][1]["body_id"] == "body_001"
 
 
+@pytest.mark.parametrize("names, kept", [
+    (("plate", "rib"), ["body_001", "body_002"]), (("pin", "pin"), ["body_003", "body_004"])])
+def test_a_solid_whose_faces_all_moved_is_known_by_its_unique_name(names, kept) -> None:
+    """A thicker centred plate moves every face; the new id then had the bolt hole supports refused."""
+    old, new = _solids(("body_001", [1]), ("body_002", [2])), _solids(("body_001", [5]), ("body_002", [7]))
+    for topology in (old, new):
+        for solid, name in zip((e for e in topology["entities"] if e["type"] == "solid"), names):
+            solid["name"] = name
+    stabilize_topology_face_ids(old, new)
+    assert [e["id"] for e in new["entities"] if e["type"] == "solid"] == kept
+
+
 def test_solid_ids_stay_when_faces_do_not_record_their_solid() -> None:
     old, new = _solids(("body_001", [1]), ("body_002", [2])), _solids(("body_001", [1]), ("body_002", [2]))
     for entity in old["entities"] + new["entities"]:

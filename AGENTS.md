@@ -1301,6 +1301,10 @@ A round boss flush with a side face touches its edge in two vertices at one plac
 which gmsh refuses at every mesh size. The mesher then heals the geometry
 (OpenCASCADE `healShapes`; refused if a solid's volume changes) and meshes again.
 
+A mesh without a fold can still hold a flat element (almost no volume), which the
+quality check refuses. `cae.generate_mesh` then runs the same Netgen step, also
+after each remesh.
+
 What remains is judged at the four points where CalculiX evaluates a C3D10. If
 one is not positive, `cae.generate_mesh` halves the element size near the folded
 elements only, up to three times (`fold_retry`, stopping above 100,000 elements),
