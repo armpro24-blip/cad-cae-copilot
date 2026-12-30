@@ -334,7 +334,9 @@ def test_archived_stress_peak(empty_receiver, mcp_server):
 
     call, project = empty_receiver
     tool = "aieng_inspect_package"
-    assert "stress_peak_run" in _tool_dict(mcp_server)[tool].parameters["properties"]
+    props = _tool_dict(mcp_server)[tool].parameters["properties"]
+    assert "stress_peak_run" in props
+    assert props["include_static_setup"]["type"] == "boolean"
     metadata = project / "metadata.json"
     package = project / "test.aieng"
     metadata.write_text(json.dumps(dict(json.loads(metadata.read_text()), aieng_file=package.name)))
@@ -360,12 +362,42 @@ def test_archived_stress_peak(empty_receiver, mcp_server):
     assert peak["peak_nodes"] == [{"node_id": 2, "undeformed_global_xyz": [3, 4, 0]}]
     assert peak["frd_member"] == prefix + "outputs/result.frd"
     assert peak["geometry_link"]["status"] == "unverified"
+    assert inspect(include_static_setup=True) == peak
+    for value in (True, False):
+        assert "requires stress_peak_run" in call(tool, project_id=project.name, include_static_setup=value)["message"]
+    for value in (1, "true", None):
+        assert "must be boolean" in inspect(include_static_setup=value)["message"]
     for run in ("../static", "", "missing"):
         assert inspect(run)["status"] == "error"
     for conflict in (dict(face_query={}), dict(compare_step_pair=True), dict(compare_step_to={}),
                      dict(displacement_peak_run="static")):
         assert "Cannot combine" in inspect(**conflict)["message"]
+        assert "Cannot combine" in inspect(include_static_setup=True, **conflict)["message"]
     assert package.read_bytes() == before
+
+
+def test_archived_stress_peak_static_setup(empty_receiver, tmp_path):
+    from pathlib import Path
+
+    call, project = empty_receiver
+    fixture = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/step_handover/package_audit/named_cases.aieng"
+    source = tmp_path / "received.aieng"
+    source.write_bytes(fixture.read_bytes())
+    received = call("aieng_convert", project_id=project.name, sourcePath=str(source))
+    active = Path(received["out_path"])
+    before = active.read_bytes()
+
+    def inspect(**args):
+        return call("aieng_inspect_package", project_id=project.name, **args)
+
+    peak = inspect(displacement_peak_run="run_001")
+    setup = {key: peak[key] for key in ("static_model", "force_balance")}
+    stress = inspect(stress_peak_run="run_001")
+    assert "max_von_mises_mpa" in stress
+    assert stress.keys().isdisjoint(setup.keys() | {"load_set_displacements", "load_set_displacement_bounds"})
+    assert inspect(stress_peak_run="run_001", include_static_setup=False) == stress
+    assert inspect(stress_peak_run="run_001", include_static_setup=True) == stress | setup
+    assert active.read_bytes() == before
 
 
 def test_archived_displacement_peak(empty_receiver, tmp_path) -> None:
