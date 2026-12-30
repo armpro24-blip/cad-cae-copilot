@@ -1793,8 +1793,53 @@ def _aieng_verified_mates(shape):
     return evidence
 
 
+def _aieng_joined_parts(parts):
+    \"\"\"For each part, the parts of the step before that were joined into it.
+
+    A part counts when over half its material lies inside the new one, so a
+    removed part never does.
+    \"\"\"
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopTools import TopTools_ListOfShape
+
+    def shared(a, b):
+        args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+        args.Append(a.wrapped)
+        tools.Append(b.wrapped)
+        common, props = BRepAlgoAPI_Common(), GProp_GProps()
+        common.SetArguments(args)
+        common.SetTools(tools)
+        common.SetNonDestructive(True)  # The model is still to be exported.
+        common.Build()
+        BRepGProp.VolumeProperties_s(common.Shape(), props)
+        return abs(props.Mass())
+
+    def shape_key(part):
+        return _bbox_list(part.bounding_box()), round(part.volume, 4)
+
+    try:
+        before = [(part, shape_key(part)) for _, part, _ in _collect_parts(previous_result)]
+        now = [shape_key(part) for part in parts]
+        changed = [item for item in before if item[1] not in now]
+        joined = []
+        for part, key in zip(parts, now):
+            into = [] if len(changed) < 2 or any(key == item[1] for item in before) else [
+                {"bounding_box": box, "volume": volume}
+                for old, (box, volume) in changed
+                if _aieng_bbox_overlap(old.bounding_box(), part.bounding_box()) > 0
+                and shared(old, part) > 0.5 * volume
+            ]
+            joined.append(into if len(into) > 1 else [])
+        return joined
+    except Exception:  # No step before, or no answer: the setup then asks for its faces again.
+        return [[] for _ in parts]
+
+
 def _extract_topology(shape):
     entities = []
+    joined_parts = iter(_aieng_joined_parts([part for _, part, assembly in _collect_parts(shape) if not assembly]))
     face_counter = 0
     edge_counter = 0
     for pi, (name, part, is_assembly) in enumerate(_collect_parts(shape, include_assemblies=True)):
@@ -1821,6 +1866,8 @@ def _extract_topology(shape):
         if standard_part:
             body.update(standard_part)
             body["standard_part_metadata"] = dict(standard_part)
+        if not is_assembly and (joined := next(joined_parts, None)):
+            body["joined_from"] = joined
         if is_assembly:
             body["assembly"] = True
         elif id(part) in _aieng_mate_evidence:
@@ -4094,6 +4141,7 @@ def _finish_execute_build123d_response(
         "response_detail": response_detail,
         "named_parts": named_parts,
         "parts_added": parts_added,
+        **_parts_joined(topo, prior_named_parts),
         "topology_summary": {
             "face_count": face_count,
             "feature_count": feature_count,
@@ -4468,6 +4516,16 @@ def _unknown_face_survival(
     if referenced_ids is not None:
         out["referenced"] = [{"id": str(rid), "status": "unknown"} for rid in referenced_ids]
     return out
+
+
+def _parts_joined(topology: dict[str, Any], prior_names: list[str]) -> dict[str, Any]:
+    """``{"parts_joined": {part: the parts this edit joined into it}}``, when there are any."""
+    joined = {
+        str(solid.get("name") or solid.get("id")): names
+        for solid in topology.get("entities") or [] if solid.get("type") == "solid"
+        if len(names := [e["name"] for e in solid.get("joined_from") or [] if e.get("name") in prior_names]) > 1
+    }
+    return {"parts_joined": joined} if joined else {}
 
 
 def _topology_entity_ids(topology_map: dict[str, Any], entity_type: str) -> set[str]:
@@ -7522,7 +7580,9 @@ def _write_cad_artifacts(
     if pkg_path.exists():
         try:
             from .part_materials import carry_assignments
-            from .topology_identity import referenced_face_ids, stabilize_topology_face_ids
+            from .topology_identity import (
+                referenced_face_ids, stabilize_topology_face_ids, trace_joined_solids,
+            )
 
             with zipfile.ZipFile(pkg_path, "r") as _prev_zf:
                 _names = set(_prev_zf.namelist())
@@ -7542,6 +7602,7 @@ def _write_cad_artifacts(
             id_stability = stabilize_topology_face_ids(
                 previous_topology, topology_map, feature_graph, referenced_ids
             )
+            trace_joined_solids(previous_topology, topology_map)
             if previous_graph and id_stability["preserved"]:
                 _carry_interface_faces(previous_graph, feature_graph, previous_topology, topology_map)
         except Exception as _stab_exc:  # noqa: BLE001 - never block a CAD write
@@ -9353,6 +9414,7 @@ def execute_build123d_code(
         "response_detail": response_detail,
         "named_parts": named_parts,
         "parts_added": parts_added,
+        **_parts_joined(topo, prior_named_parts),
         "topology_summary": {
             "face_count": face_count,
             "feature_count": feature_count,

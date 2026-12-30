@@ -241,6 +241,36 @@ def _stabilize_solid_ids(
         report["merged_solids"] = merged
 
 
+def trace_joined_solids(previous: dict[str, Any] | None, new: dict[str, Any]) -> None:
+    """Give each part in ``joined_from`` the id it had, and carry earlier joins along.
+
+    A solid that keeps its id keeps its record too, until a cut could have taken the
+    joined part out again.
+    """
+    def solids(topology: dict[str, Any]) -> list[dict[str, Any]]:
+        return [e for e in topology.get("entities") or [] if e.get("type") == "solid" and not e.get("assembly")]
+
+    earlier = solids(previous or {})
+    for solid in solids(new):
+        joined: list[dict[str, Any]] = []
+        for part in solid.pop("joined_from", []):
+            for old in earlier:
+                if _same_extent(old, part):  # An unnamed part reads back under its assembly's name.
+                    joined += [{"id": old["id"], "name": old.get("name"), "volume": part["volume"]},
+                               *(old.get("joined_from") or [])]
+        if not joined:
+            same = next((old for old in earlier if old["id"] == solid["id"]), {})
+            lost = (same.get("volume") or 0) - (solid.get("volume") or 0)
+            joined = [part for part in same.get("joined_from") or [] if lost < 0.5 * part["volume"]]
+        if joined:
+            solid["joined_from"] = joined
+
+
+def _same_extent(solid: dict[str, Any], part: dict[str, Any]) -> bool:
+    return (abs((solid.get("volume") or 0) - part["volume"]) <= 1e-4 * part["volume"]
+            and all(abs(a - b) <= 1e-3 for a, b in zip(solid["bounding_box"], part["bounding_box"])))
+
+
 def referenced_face_ids(package: zipfile.ZipFile) -> set[str]:
     """Face ids the stored analysis and assembly setup names, live or not."""
     return {

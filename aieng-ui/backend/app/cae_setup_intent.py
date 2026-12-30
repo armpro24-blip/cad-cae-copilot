@@ -267,6 +267,16 @@ def face_owner(topology: dict[str, Any], face: dict[str, Any]) -> dict[str, str]
     return owner
 
 
+def joined_into(topology: dict[str, Any], owner: dict[str, str]) -> dict[str, Any] | None:
+    """The solid an edit joined the part ``owner`` into, by the ids and names recorded then."""
+    return next((
+        solid for solid in topology.get("entities") or []
+        if isinstance(solid, dict) and any(
+            part["id"] == owner.get("body_id") and part.get("name") == owner.get("body_name")
+            for part in solid.get("joined_from") or [])
+    ), None)
+
+
 def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | None:
     """The character of a face, recorded so a binding can find it after an edit.
 

@@ -767,6 +767,13 @@ shouldn't have. Read its `verdict` before trusting the result:
 (For edits to a `Global Parameters` constant, collateral is not judged — shared
 dims are *meant* to move many parts.)
 
+**Joined parts (`parts_joined`).** `previous_result + extrude(...)` on touching
+parts makes one solid of them. The build response then names the parts under
+`parts_joined`, and loads and supports set on them stay, with one warning per
+binding at deck generation. This needs over half of the old part's material
+inside the new solid, so a removed part still refuses, and so does joining parts
+of different materials. To change one part only, use `cad.replace_part`.
+
 The `regression_diff` verdict (`clean` / `collateral_change` / `topology_changed`
 / `identical`, with changed and collateral parts named) is returned in the
 `cad.edit_parameter` tool response for the driving agent to read. The former in-UI

@@ -73,6 +73,11 @@ def rebind_warnings_for(source_deck_synthesis: Any) -> list[str]:
             f"longer exists; {found_by} is now @face:{entry.get('face_id')} and "
             "the binding was moved to it. Confirm that is the face you intend."
         )
+    for entry in (source_deck_synthesis or {}).get("joined_parts") or []:
+        warnings.append(
+            f"{entry['id']}: an edit joined its part {entry['part']!r} into {entry['into']!r}. It now acts on "
+            f"@face:{entry['face_id']} of the joined part. Confirm that is what you intend."
+        )
     # Re-split area shares are the same kind of signal: the newtons on each face
     # are no longer the ones the setup recorded.
     for group in (source_deck_synthesis or {}).get("area_shares") or []:

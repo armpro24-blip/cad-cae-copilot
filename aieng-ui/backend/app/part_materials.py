@@ -190,6 +190,17 @@ def solids_with_materials(package_path: Path, setup: dict[str, Any]) -> list[dic
             )
     if not part_materials:
         return None
+    for solid in solids:
+        solved = part_materials.get(str(solid.get("name") or ""), default)
+        joined = {str(p.get("name") or p["id"]): part_materials.get(str(p.get("name") or ""), default)
+                  for p in solid.get("joined_from") or []}
+        if any(str(m).upper() != str(solved).upper() for m in joined.values()):
+            raise PartMaterialError(
+                f"An edit joined parts into {solid.get('name') or solid['id']!r}, which would be solved as "
+                f"{solved} throughout. They were set up as "
+                f"{', '.join(f'{part}: {material}' for part, material in sorted(joined.items()))}. Re-run "
+                "cae.setup_static with the joined part's material, or keep the parts separate."
+            )
     return [
         {"box": s.get("bounding_box"), "volume": s.get("volume"),
          "name": str(s.get("name") or ""),
