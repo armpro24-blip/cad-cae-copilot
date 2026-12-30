@@ -66,6 +66,12 @@ _HOLE_END = re.compile(
 _RECESS = re.compile(
     r"\b(?:slot|pocket|groove|keyway|keyseat|notch|recess|cavity|cavities|counterbore)(?:e?s)?\b"
     r"|\b(?:inside|inner|interior|internal)\b|槽|口袋|凹|腔|内")
+# These phrases name one face or hole to describe another place, or only a part of a face.
+_INDIRECT = re.compile(
+    r"\b(?:not|except|without|excluding|opposite|near|beside|adjacent|but|other than|away from|next to)\b"
+    r"|\b(?:edges?|half|quarter|portion|middle|cent(?:er|re)) of\b"
+    r"|\b(?:face|surface|plane)s? (?:with|containing|around|that|the)\b.*\bholes?\b"
+    r"|除了|除.*外|以外|之外|不是|对面|相对|靠近|附近|旁边|一半|部分|(?:中心|中间|中央)(?!的?孔)")
 # Only these words may stand beside "cylinder": any other could mean another face.
 _OUTER_CYLINDER = re.compile(
     r"(?:(?:the|of|on|outer|outside|cylinder|cylindrical|face|surface|wall)\s*)+|(?:的|外)*圆柱(?:的|外|侧|表)*面?|的?外圆面?")
@@ -582,6 +588,10 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         return {"status": "not_found", "face_ids": [], "confidence": "none",
                 "reason": f"no faces{scope_note}", "candidates": []}
 
+    if (indirect := _INDIRECT.search(phrase)) and _named((*_HOLE_WORDS, *_AXIS_WORDS, *_LARGEST_FLAT_WORDS), phrase):
+        return _fail(f"{indirect[0]!r} describes a place by another one, or only a part of a face; loads and "
+                     "supports act on whole faces: name the face itself, or pass an @face: pointer",
+                     sorted(pool, key=_area, reverse=True), body_names)
     if not scoped_body and len({f.get("body_id") for f in faces}) > 1 and (why := _unclear_part(phrase, body_names)):
         return _fail(why, sorted(pool, key=_area, reverse=True), body_names)
     if scoped_body and list(body_names.values()).count(body_names[scoped_body]) > 1:

@@ -182,6 +182,26 @@ def test_a_place_word_inside_another_word_names_no_place(phrase, picked) -> None
     assert hit["face_ids"] == picked
 
 
+@pytest.mark.parametrize("phrase", [
+    "not the top", "everything except the top", "the face opposite the top", "edge of the top face",
+    "centre of the top face", "half of the top", "face with the holes", "the face the holes go through",
+    "除了顶面", "顶面以外", "顶面的一半", "靠近孔的面", "顶面中心",
+])
+def test_a_face_described_by_another_one_is_refused(phrase) -> None:
+    """"Everything except the top" bound the top, and "face with the holes" the hole walls."""
+    hit = resolve_face_intent(_FOUR, phrase)
+    assert not hit["face_ids"] and "name the face itself" in hit["reason"] and hit["candidates"]
+
+
+@pytest.mark.parametrize("phrase, picked", [
+    ("top edge", ["face_100"]), ("walls of the holes", ["fl", "fr", "bl", "br"]),
+    ("left side bolt holes", ["fl", "bl"]), ("中心孔", ["one"]),
+])
+def test_a_face_named_directly_is_still_bound(phrase, picked) -> None:
+    part = _plate(_hole("one", 0, 0, 3)) if picked == ["one"] else _FOUR
+    assert resolve_face_intent(part, phrase)["face_ids"] == picked
+
+
 def test_holes_out_of_line_on_one_side_are_refused() -> None:
     part = _plate(_hole("a", -40, 0, 3), _hole("b", -30, 10, 3), _hole("c", 40, 0, 3))
     assert resolve_face_intent(part, "left holes")["status"] == "ambiguous"
