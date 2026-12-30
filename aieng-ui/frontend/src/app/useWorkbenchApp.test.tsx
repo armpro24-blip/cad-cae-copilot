@@ -319,10 +319,16 @@ it("copies a face with both IDs only once its graph and revision are current", a
 
 it("offers one file picker in the empty viewer and imports the chosen file", async () => {
   setup().clearProjects();
-  const create = vi.spyOn(api, "createProject").mockResolvedValue({
+  const project: ProjectRecord = {
     id: "p1", name: "plate", status: "ready", created_at: "v0", updated_at: "v1",
+  };
+  vi.mocked(api.getProject).mockResolvedValue({ project, members: [] } as ProjectSummary);
+  const create = vi.spyOn(api, "createProject").mockImplementation(async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([project]);
+    return project;
   });
-  const upload = vi.spyOn(api, "uploadFile");
+  const pending = deferred<Awaited<ReturnType<typeof api.uploadFile>>>();
+  const upload = vi.spyOn(api, "uploadFile").mockReturnValueOnce(pending.promise);
   const view = render(<TestViewer />);
   const picker = await view.findByLabelText("Choose a STEP or .aieng file");
   expect(picker.closest(".viewer-pane")).toBeTruthy();
@@ -332,6 +338,17 @@ it("offers one file picker in the empty viewer and imports the chosen file", asy
   fireEvent.change(picker, { target: { files: [file] } });
   await waitFor(() => expect(upload).toHaveBeenCalledWith("p1", file));
   expect(create).toHaveBeenCalledWith("plate");
+  expect(view.getByText("Importing…").closest('[role="status"]')).toBeTruthy();
+  expect(view.queryByText("Open a model to start")).toBeNull();
+  expect(view.queryByText("This project has no model yet")).toBeNull();
+  expect(view.queryByText(/Build a CNC/)).toBeNull();
+  await act(async () => pending.reject(new Error("Upload failed")));
+  expect(view.getByText("Operation failed")).toBeTruthy();
+  expect(view.getByText("This project has no model yet")).toBeTruthy();
+  const retry = view.getByLabelText("Choose a STEP or .aieng file");
+  fireEvent.change(retry, { target: { files: [file] } });
+  await view.findByText("STEP import complete");
+  expect(view.queryByText("Importing…")).toBeNull();
 });
 
 it("refreshes the selected project's edit sidecar on sweep completion without a timestamp change", async () => {

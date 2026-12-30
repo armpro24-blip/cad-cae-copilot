@@ -8,6 +8,7 @@ import { ConnectAgentLink } from "./ConnectAgentLink";
 type OnboardingGuideProps = {
   guide: Exclude<Guide, { kind: "none" }>;
   projectId: string | null;
+  importing: boolean;
   children: ReactNode;
 };
 
@@ -18,7 +19,10 @@ const TITLES = {
 };
 
 /** The two ways to get a model into an empty workbench. */
-export function OnboardingGuide({ guide, projectId, children }: OnboardingGuideProps) {
+export function OnboardingGuide({ guide, projectId, importing, children }: OnboardingGuideProps) {
+  if (importing) {
+    return <section className="wb-start" role="status"><h2>Importing…</h2></section>;
+  }
   const prompt = translateText(EMPTY_PROJECT_PROMPT);
   return (
     <section className="wb-start">
