@@ -301,7 +301,7 @@ export function AppChrome({ app }: AppChromeProps) {
                 </button>
                 <details open>
                   <summary>Unsaved proposal</summary>
-                  <p role="status">Saved model unchanged.</p>
+                  <p role="status">Export uses the saved model. To keep this change, ask your agent to verify and save it. × hides the preview. It may return on reload.</p>
                   {app.proposal.url ? (
                     <img src={app.proposal.url} alt="Unsaved CAD proposal views" onError={app.dismissProposal} />
                   ) : <p>No proposal image available.</p>}
