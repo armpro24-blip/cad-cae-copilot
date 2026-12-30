@@ -74,6 +74,7 @@ _OUTERMOST_WORDS = ("outermost", "topmost", "bottommost", "leftmost", "rightmost
                     "frontmost", "backmost", "最外", "最上", "最下", "最左", "最右")
 _LARGEST_WORDS = ("largest", "biggest", "最大")
 _SMALLEST_WORDS = ("smallest", "最小")
+_FARTHEST = re.compile(r"\b\w+most\b|最(?![大小])")
 _GROUP_WORD = re.compile(r"\b(?:all|both)\b|所有|全部|两[个块处片张]?")
 _GROUP_OUTER = (*_OUTERMOST_WORDS, "最前", "最后", "最顶", "最底")
 
@@ -370,8 +371,10 @@ def _holes_on_side(holes: list[dict[str, Any]], pool: list[dict[str, Any]],
                    phrase: str) -> list[dict[str, Any]] | None:
     """Holes on each named side, or None when those of one side are not in line.
 
+    "leftmost" takes the farthest line of holes, so a row of holes has one too.
     A direction along a hole's own axis names the face it opens on, not a side.
     """
+    farthest = _FARTHEST.search(phrase)
     boxes = [f["bounding_box"] for f in pool if f.get("bounding_box")]
     chosen = holes
     for axis, sign in {spec for word, spec in _AXIS_WORDS.items() if word in phrase}:
@@ -386,7 +389,8 @@ def _holes_on_side(holes: list[dict[str, Any]], pool: list[dict[str, Any]],
                 beyond[face["id"]] = sign * ((box[axis] + box[axis + 3]) / 2 - middle)
         if not beyond:
             continue
-        side = {fid: d for fid, d in beyond.items() if d > _LEVEL_TOLERANCE_MM}
+        near = max(beyond.values()) - _LEVEL_TOLERANCE_MM if farthest else 0.0
+        side = {fid: d for fid, d in beyond.items() if d > max(near, _LEVEL_TOLERANCE_MM)}
         if len(beyond) < len(holes) or not side or max(side.values()) - min(side.values()) > _LEVEL_TOLERANCE_MM:
             return None
         chosen = [f for f in chosen if f["id"] in side]
@@ -607,7 +611,8 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
             holes = [f for f in holes if math.isclose(f["radius"], extreme, abs_tol=1e-4)]
         sided = _holes_on_side(holes, pool, rest)
         if sided is None:
-            return _fail("the holes on that side are not in one line, or there are none; use @face: pointers",
+            return _fail("the holes on that side are not in one line, or there are none; say for example "
+                         "\"leftmost holes\" for the farthest ones, or use @face: pointers",
                          holes, body_names)
         holes = sided
         if len(holes) > 1 and (qualifier := _HOLE_QUALIFIER.search(rest)):
