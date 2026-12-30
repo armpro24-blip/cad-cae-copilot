@@ -12,7 +12,7 @@
 
 </div>
 
-You describe the part, the load or the change in plain words. Claude Code, Codex, Cursor, Copilot or another MCP agent does the modeling with [build123d](https://github.com/gumyr/build123d) and the simulation with [CalculiX](http://www.calculix.de/). You get real STEP files and solver results. Everything runs on your computer, and your agent's provider sees what the agent reads.
+You describe the part, the load or the change in plain words. Claude Code, Codex, Cursor, Copilot or another MCP agent does the modeling with [build123d](https://github.com/gumyr/build123d) and the simulation with [CalculiX](http://www.calculix.de/). You get real STEP files and solver results. CAD and simulation run locally. A cloud agent may send tool results to its provider.
 
 <sub>The geometry and numbers above come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. Movement is drawn 100 times larger.</sub>
 
@@ -60,7 +60,7 @@ Expect one solid, 120 × 72 × 8 mm. The bore widens from 8 to 8.6 mm. The count
 
 You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
 
-**3. Try your own STEP.** Restart your agent in a new folder containing one STEP copy you can share with it. Send this to your agent:
+**3. Try your own STEP.** CAD runs locally, but your agent's provider may receive dimensions. If sharing is unclear, use the sample. Otherwise restart your agent in a new folder containing one STEP copy and send:
 
 ```text
 Import the only STEP file in this folder into a new project and open the workbench.
