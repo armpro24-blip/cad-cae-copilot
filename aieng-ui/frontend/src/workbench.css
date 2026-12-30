@@ -237,9 +237,15 @@
 .wb-chips small { flex: 1; color: var(--text-secondary); font-size: 11px; }
 .wb .wb-task-text { display: block; max-height: 200px; margin: 6px 0 0; padding: 8px; overflow: auto; border-radius: 5px; background: var(--bg-root); font: 11.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 .wb-more summary { color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.wb .ep-name { display: grid; flex: 1; margin: 0; font-size: 12.5px; font-weight: 500; cursor: default; }
-.wb .ep-name small { overflow: hidden; color: var(--text-secondary); font-size: 11px; font-weight: 400; text-overflow: ellipsis; }
-.wb .ep-row { padding: 4px 0; border: 0; }
+.wb .ep-name { flex: 1; margin: 0; font-size: 12.5px; font-weight: 400; cursor: default; }
+.wb .ep-row { padding: 3px 0; border: 0; }
+.wb .ep-unit { width: 20px; color: var(--text-secondary); font-size: 11px; }
+.wb .parametric-proposal-card { display: grid; gap: 6px; margin: 4px 0 8px; padding: 10px; border-radius: 6px; background: var(--bg-elevated); font-size: 12.5px; }
+.wb .parametric-proposal-card :is(p, ul) { margin: 0; color: var(--text-secondary); font-size: 12px; }
+.wb .parametric-proposal-card ul { display: grid; gap: 4px; padding: 0; list-style: none; }
+.wb .parametric-proposal-error { color: var(--warning); font-size: 12px; white-space: pre-wrap; }
+.wb .parametric-proposal-actions { display: flex; gap: 8px; margin-top: 4px; }
+.wb .wb-section .parametric-proposal-actions .wb-button.is-primary { min-height: 0; }
 
 .wb-feed summary { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12.5px; cursor: pointer; list-style: none; }
 .wb-feed summary .wb-ellipsis { flex: 1; }
@@ -259,8 +265,7 @@
 .wb :is(.material-library-panel, .standard-parts-panel, .bom-panel) { display: block; height: auto; padding: 14px 12px; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .wb .wb-section > .insp-panel { margin: 0 -12px; }
 
-.wb .editparams-scope { padding: 0; border: 0; color: var(--text-secondary); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
-.wb .editparams-scope-global { color: var(--warning); }
+.wb .editparams-scope { padding: 6px 0 0; border: 0; color: var(--text-secondary); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
 
 .wb-compare-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .wb-compare-pick label { display: grid; gap: 3px; color: var(--text-secondary); font-size: 12px; }

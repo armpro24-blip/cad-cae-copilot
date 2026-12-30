@@ -1,34 +1,13 @@
-/**
- * Pure shaping helpers for the Editable Parameters panel. No React, no I/O.
- *
- * Turns the backend `cad.list_editable_parameters` / `/editable-parameters`
- * listing into the display model the panel renders: parameters grouped by editing
- * scope (local / global / unscoped) with a stable, user-meaningful order, and
- * small formatting helpers for values and ranges.
- */
+/** Pure shaping helpers for the "Edit dimensions" panel. No React, no I/O. */
 
 import type { EditableParameter } from "../types";
 
 export type ParameterScope = "local" | "global" | "unscoped";
 
-const SCOPE_ORDER: ParameterScope[] = ["local", "global", "unscoped"];
-
-export const SCOPE_LABEL: Record<ParameterScope, string> = {
-  local: "Local",
-  global: "Global (shared)",
-  unscoped: "Unscoped",
-};
-
-/** One-line human hint about the editing risk of a scope. */
-export const SCOPE_HINT: Record<ParameterScope, string> = {
-  local: "Belongs to one part — a safe, local edit.",
-  global: "Shared constant — editing ripples across parts.",
-  unscoped: "Not matched to a specific part.",
-};
-
 export type ParameterGroup = {
-  scope: ParameterScope;
-  /** Parameters in this group, ordered by feature then parameter name. */
+  title: string;
+  /** A part's own name is shown as written; other titles are translated. */
+  isPart: boolean;
   parameters: EditableParameter[];
 };
 
@@ -36,31 +15,26 @@ function normalizeScope(scope: string): ParameterScope {
   return scope === "global" || scope === "unscoped" ? scope : "local";
 }
 
-/**
- * Group a flat parameter listing by scope, in display order (local → global →
- * unscoped), each group sorted by feature name then parameter name. Empty groups
- * are omitted. Pure and total.
- */
-export function groupParametersByScope(parameters: EditableParameter[]): ParameterGroup[] {
-  const buckets = new Map<ParameterScope, EditableParameter[]>();
-  for (const param of parameters ?? []) {
-    const scope = normalizeScope(param.scope);
-    const list = buckets.get(scope) ?? [];
-    list.push(param);
-    buckets.set(scope, list);
-  }
-  const groups: ParameterGroup[] = [];
-  for (const scope of SCOPE_ORDER) {
-    const list = buckets.get(scope);
-    if (!list || list.length === 0) continue;
-    list.sort(
-      (a, b) =>
-        (a.feature_name || "").localeCompare(b.feature_name || "") ||
-        (a.parameter_name || "").localeCompare(b.parameter_name || ""),
-    );
-    groups.push({ scope, parameters: list });
-  }
-  return groups;
+/** The dimensions of each part by name, then the shared ones, then those that match no part. */
+export function groupParameters(parameters: EditableParameter[]): ParameterGroup[] {
+  const inScope = (scope: ParameterScope) => parameters.filter((param) => normalizeScope(param.scope) === scope);
+  const local = inScope("local");
+  const parts = [...new Set(local.map((param) => param.feature_name || ""))].sort((a, b) => a.localeCompare(b));
+  return [
+    ...parts.map((title) => ({ title, isPart: true, parameters: local.filter((param) => (param.feature_name || "") === title) })),
+    { title: "Shared by several parts", isPart: false, parameters: inScope("global") },
+    { title: "Other dimensions", isPart: false, parameters: inScope("unscoped") },
+  ].filter((group) => group.parameters.length > 0);
+}
+
+/** The name its author gave a dimension, e.g. PLATE_THICKNESS -> "Plate thickness". */
+export function dimensionName(param: EditableParameter): string {
+  const words = (param.cad_parameter_name || param.parameter_name).replace(/_(mm|deg)$/i, "").replace(/_/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function dimensionUnit(param: EditableParameter): string {
+  return /_(mm|deg)$/.exec(param.parameter_name)?.[1] ?? "";
 }
 
 /** Format a numeric value compactly (drops a trailing `.0`). Empty for null. */
@@ -92,7 +66,7 @@ export function parameterEditWarning(param: EditableParameter, value: number): s
     warns.push(`above the allowed maximum ${formatNumber(param.max_value)}`);
   }
   if (normalizeScope(param.scope) === "global") {
-    warns.push("global constant — the edit ripples across parts");
+    warns.push("shared: this changes several parts");
   }
   return warns.length ? warns.join("; ") : null;
 }

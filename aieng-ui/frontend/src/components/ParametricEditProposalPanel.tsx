@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api";
+import { formatNumber } from "../app/editableParameters";
 import type { EditableParameter, ParametricEditProposal } from "../types";
 
 type ParametricEditProposalPanelProps = {
@@ -8,6 +9,8 @@ type ParametricEditProposalPanelProps = {
   param: EditableParameter;
   value: number;
   reason?: string;
+  /** Loads and supports exist, so there may be results that the change outdates. */
+  hasSetup?: boolean;
   onApplied?: () => void;
   onCancelled?: () => void;
 };
@@ -15,8 +18,8 @@ type ParametricEditProposalPanelProps = {
 /**
  * Review card for a structured parametric edit proposal (#432).
  *
- * Displays the old/new value diff, scope, protected-feature risks, design-target
- * impacts, and expected-impact summary before the user approves the edit. The
+ * Shows the old and new value and what the change may affect before the user
+ * applies it. The
  * proposal is requested on open: it changes nothing. The
  * actual CAD mutation is applied only after explicit approval via the backend
  * apply endpoint, which records a pre-edit snapshot and marks downstream CAE
@@ -27,6 +30,7 @@ export function ParametricEditProposalPanel({
   param,
   value,
   reason = "",
+  hasSetup = false,
   onApplied,
   onCancelled,
 }: ParametricEditProposalPanelProps) {
@@ -79,112 +83,34 @@ export function ParametricEditProposalPanel({
     }
   };
 
-  if (!proposal) {
-    return (
-      <div className="parametric-proposal-card">
-        <div className="parametric-proposal-row">
-          <span className="parametric-proposal-label">Parameter</span>
-          <code>{param.parameter_name}</code>
-        </div>
-        <div className="parametric-proposal-row">
-          <span className="parametric-proposal-label">Change</span>
-          <span>
-            {param.current_value} → {value} {param.scope === "global" ? "(global)" : ""}
-          </span>
-        </div>
-        {reason ? (
-          <div className="parametric-proposal-row">
-            <span className="parametric-proposal-label">Reason</span>
-            <span>{reason}</span>
-          </div>
-        ) : null}
-        <div className="parametric-proposal-actions">
-          {loading
-            ? <span role="status">Checking what this change affects…</span>
-            : <button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button>}
-          <button type="button" onClick={onCancelled}>
-            Cancel
-          </button>
-        </div>
-        {error ? <div className="parametric-proposal-error">{error}</div> : null}
-      </div>
-    );
-  }
-
-  const risks = proposal.risks.protected_features;
-  const impacts = proposal.risks.design_target_impacts;
-  const scopeLabel = proposal.scope_risk
-    ? `${proposal.scope_risk.scope} — ${proposal.scope_risk.reason}`
-    : proposal.scope;
+  const why = proposal?.change.reason || reason;
+  const concerns = proposal ? [
+    ...(proposal.scope_risk ? [proposal.scope_risk.reason] : []),
+    ...proposal.risks.protected_features.map((risk) => risk.message),
+    ...proposal.risks.design_target_impacts.map((impact) => `${impact.label ?? impact.target_id} (${impact.metric}): ${impact.reason}`),
+    ...(proposal.warnings ?? []),
+  ] : [];
 
   return (
     <div className="parametric-proposal-card">
-      <div className="parametric-proposal-row">
-        <span className="parametric-proposal-label">Target</span>
-        <code>
-          {proposal.target.feature_name ?? proposal.target.feature_id} / {proposal.target.parameter_name}
-          {proposal.target.cad_parameter_name ? ` (${proposal.target.cad_parameter_name})` : null}
-        </code>
-      </div>
-      <div className="parametric-proposal-row">
-        <span className="parametric-proposal-label">Diff</span>
-        <span className="parametric-proposal-diff">
-          {String(proposal.change.old_value ?? "—")} → {String(proposal.change.new_value ?? "—")}{" "}
-          {proposal.change.unit}
-        </span>
-      </div>
-      <div className="parametric-proposal-row">
-        <span className="parametric-proposal-label">Scope</span>
-        <span>{scopeLabel}</span>
-      </div>
-      {proposal.change.reason ? (
-        <div className="parametric-proposal-row">
-          <span className="parametric-proposal-label">Reason</span>
-          <span>{proposal.change.reason}</span>
-        </div>
-      ) : null}
-      {risks.length > 0 ? (
-        <div className="parametric-proposal-section">
-          <strong>Protected-feature risks</strong>
-          <ul>
-            {risks.map((risk, i) => (
-              <li key={i}>{risk.message}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {impacts.length > 0 ? (
-        <div className="parametric-proposal-section">
-          <strong>Design-target impacts</strong>
-          <ul>
-            {impacts.map((impact, i) => (
-              <li key={i}>
-                {impact.label ?? impact.target_id} ({impact.metric}): {impact.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      <div className="parametric-proposal-section">
-        <strong>Expected impact</strong>
-        <p>{proposal.expected_impact.summary}</p>
-      </div>
-      {proposal.warnings?.length ? (
-        <div className="parametric-proposal-warnings">
-          {proposal.warnings.map((w, i) => (
-            <div key={i}>⚠ {w}</div>
-          ))}
-        </div>
-      ) : null}
+      <strong>
+        {formatNumber(param.current_value)} → {formatNumber(value)} {proposal?.change.unit}
+      </strong>
+      {why && <p>{why}</p>}
+      {loading && <p role="status">Checking what this change affects…</p>}
+      {concerns.length > 0 && <ul>{concerns.map((concern) => <li key={concern}>{concern}</li>)}</ul>}
+      {proposal && hasSetup && <p>Results will describe the old size until you solve again.</p>}
+      {error && <div className="parametric-proposal-error" role="alert">{error}</div>}
       <div className="parametric-proposal-actions">
-        <button type="button" onClick={apply} disabled={applying}>
-          {applying ? "Applying…" : "Approve and apply"}
-        </button>
-        <button type="button" onClick={onCancelled} disabled={applying}>
-          Reject
-        </button>
+        {proposal ? (
+          <button type="button" className="wb-button is-primary" onClick={apply} disabled={applying}>
+            {applying ? "Applying…" : "Apply"}
+          </button>
+        ) : !loading && (
+          <button type="button" className="wb-button" onClick={() => setAttempt(attempt + 1)}>Try again</button>
+        )}
+        <button type="button" className="wb-button" onClick={onCancelled} disabled={applying}>Cancel</button>
       </div>
-      {error ? <div className="parametric-proposal-error">{error}</div> : null}
     </div>
   );
 }
