@@ -14,6 +14,10 @@ type TaskPanelProps = {
   project: ProjectRecord;
   goal: string;
   onGoal(goal: string): void;
+  scope: ChangeScope;
+  onScope(scope: ChangeScope): void;
+  keepSetup: boolean;
+  onKeepSetup(keepSetup: boolean): void;
   selection: PickedFace[];
   selectionRevision: AgentTask["selectionRevision"];
   /** The connected agent can read the selection itself. */
@@ -35,11 +39,10 @@ const SETUP_GOAL =
 
 /** State a goal about the selected objects and hand it to the connected agent. */
 export function TaskPanel({
-  project, goal, onGoal, selection, selectionRevision, selectionShared, onSelect, loadCase, brep,
+  project, goal, onGoal, scope, onScope, keepSetup, onKeepSetup,
+  selection, selectionRevision, selectionShared, onSelect, loadCase, brep,
   parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
 }: TaskPanelProps) {
-  const [scope, setScope] = useState<ChangeScope>("adjacent");
-  const [keepSetup, setKeepSetup] = useState(true);
   const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
   const [edit, setEdit] = useState<{ param: EditableParameter; value: number } | null>(null);
 
@@ -100,14 +103,14 @@ export function TaskPanel({
           <select
             value={selection.length ? scope : "model"}
             disabled={!selection.length}
-            onChange={(event) => setScope(event.target.value as ChangeScope)}
+            onChange={(event) => onScope(event.target.value as ChangeScope)}
           >
             {Object.entries(CHANGE_SCOPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
         {hasSetup && (
           <label className="wb-check">
-            <input type="checkbox" checked={keepSetup} onChange={(event) => setKeepSetup(event.target.checked)} />
+            <input type="checkbox" checked={keepSetup} onChange={(event) => onKeepSetup(event.target.checked)} />
             <span>Keep loads, supports and material</span>
           </label>
         )}
