@@ -584,6 +584,20 @@ def test_a_caller_without_diagnostics_cannot_receive_an_inverted_mesh(monkeypatc
     assert quality["inverted_element_count"] == 1
 
 
+@pytest.mark.parametrize("clearance", [0.2, 0.05])
+def test_a_pin_in_a_narrow_clearance_is_meshed(clearance) -> None:
+    """The coarse circles of the pin and its hole crossed, and the mesh had no elements."""
+    b = build123d
+    block = b.Pos(0, 0, 10) * b.Box(60, 40, 20) - b.Pos(0, 0, 16) * b.Cylinder(8 + clearance, 10)
+    _text, nodes, quality = _mesh(block + b.Pos(0, 0, 12) * b.Cylinder(8, 24), 5.0)
+    assert quality["element_count"] and not quality["inverted_element_count"]
+    # The clearance is still open: between its floor and the top face nothing lies inside it.
+    in_gap = [p for p in nodes.values() if 11.1 < p[2] < 19.9
+              and 8 + 0.2 * clearance < (p[0] ** 2 + p[1] ** 2) ** 0.5 < 8 + 0.8 * clearance]
+    assert not in_gap
+    _mesh_without_quality(block + b.Pos(0, 0, 12) * b.Cylinder(8, 24), 5.0)  # As a sizing study calls it.
+
+
 def _mesh_without_quality(part, size: float) -> None:
     from app.simulation_runner import _mesh_with_gmsh
 
