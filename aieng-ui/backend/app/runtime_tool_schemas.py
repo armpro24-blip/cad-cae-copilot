@@ -2330,8 +2330,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "cae.mesh_diagnostics": {
         "type": "object",
         "description": (
-            "Current tet quality/set coverage or archived deck quality only (sampled C3D10 Jacobians). "
-            "No fallback or validation."
+            "Tet quality + current sets or run_id deck CLOAD force (N) and global-origin moment (N mm). "
+            "No validation."
         ),
         "properties": {
             "run_id": {

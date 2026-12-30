@@ -244,6 +244,66 @@ def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float]
     return [math.fsum(row) for row in terms], math.fsum(abs(t) for row in terms for t in row)
 
 
+def archived_cload_resultant(deck: str, nodes: dict, sets: dict) -> dict:
+    """Sum explicit generated static loads on a checked mm/N deck mesh."""
+    # _cards intentionally skips unknown cards/options. Admit only generated
+    # model cards, a single static step and plain global nodal forces.
+    model = re.compile(
+        r"\*(?:HEADING|NODE|ELEMENT,TYPE=C3D(?:4|10)(?:,ELSET=[\w-]+)?|"
+        r"NSET,NSET=[\w-]+|ELSET,ELSET=[\w-]+|SOLIDSECTION,ELSET=[\w-]+,MATERIAL=[\w.-]+|"
+        r"MATERIAL,NAME=[\w.-]+|ELASTIC|DENSITY|BOUNDARY)"
+    )
+    section = ""
+    sequence = []
+    loaded_step = ["*STEP", "*STATIC", "*CLOAD"]
+    static_data = False
+    for raw in deck.splitlines():
+        line = raw.strip().upper()
+        if not line or line.startswith("**"):
+            continue
+        if line.startswith("*"):
+            section = line.split(",")[0].strip()
+            if not sequence and model.fullmatch(line.replace(" ", "")):
+                continue
+            if line in {"*CLOAD", "*NODE FILE", "*EL FILE"} and sequence == loaded_step:
+                continue
+            if line != section and not re.fullmatch(r"\*STEP,\s*NAME=[\w.-]+", line):
+                raise ValueError
+            sequence.append(section)
+        elif section == "*STATIC":
+            if static_data or list(map(float, line.split(","))) != [1, 1]:
+                raise ValueError
+            static_data = True
+        elif section in {"*STEP", "*END STEP"} or (section == "*NODE" and "_" in line):
+            raise ValueError
+    if sequence != [*loaded_step, "*END STEP"] or min(nodes) <= 0:
+        raise ValueError
+
+    terms = defaultdict(list)
+    for key, fields in _cards(deck):
+        if key == "*BOUNDARY":
+            target, first, last, *value = fields
+            ids = [int(target)] if target.isdecimal() else sets[target]
+            if (not ids or not set(ids) <= nodes.keys() or not 1 <= int(first) <= int(last) <= 3
+                    or value and (len(value) != 1 or float(value[0]) != 0)):
+                raise ValueError
+        elif key == "*CLOAD":
+            target, axis, value = fields
+            if (not target.isdecimal() or int(target) not in nodes or axis not in {"1", "2", "3"}
+                    or "_" in value or not math.isfinite(float(value))):
+                raise ValueError
+            terms[int(target), int(axis) - 1].append(float(value))
+    if not terms:
+        raise ValueError
+    loads = {dof: math.fsum(values) for dof, values in terms.items()}
+    force = [math.fsum(v for (_, i), v in loads.items() if i == axis) for axis in range(3)]
+    moment, _ = _moment(nodes, loads, [0, 0, 0])
+    if not all(map(math.isfinite, force + moment)):
+        raise ValueError
+    return {"status": "available", "force_n": force, "moment_about_origin_n_mm": moment,
+            "scope": "Archived CLOAD, global XYZ, undeformed coordinates; manifest mm/N."}
+
+
 def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] | None = None) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
