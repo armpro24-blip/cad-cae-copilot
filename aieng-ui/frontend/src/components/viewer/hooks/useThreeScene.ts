@@ -114,6 +114,7 @@ export function useThreeScene(
     // ── Controls ──
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.zoomToCursor = true;
     controls.target.set(0.5, 0.5, 0.5);
     controlsRef.current = controls;
 

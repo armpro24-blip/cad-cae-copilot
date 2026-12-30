@@ -1,101 +1,22 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import { createElement, useState } from "react";
+import { createElement } from "react";
 import { renderToString } from "react-dom/server";
+import { renderHook as mountHook } from "@testing-library/react";
+import { Vector3 } from "three";
 
 import { useThreeScene } from "./useThreeScene";
 
-// Provide a minimal document stub for the Node test environment.
-const mockDocument = {
-  createElement: (tag: string) => {
-    const el = { tagName: tag, style: {} as Record<string, string>, childNodes: [] as unknown[] };
-    return el as unknown as HTMLElement;
+vi.mock("three", async (importOriginal) => ({
+  ...await importOriginal<typeof import("three")>(),
+  WebGLRenderer: class {
+    domElement = document.createElement("canvas");
+    setPixelRatio() {}
+    setSize() {}
+    render() {}
+    dispose() {}
   },
-};
-// @ts-expect-error — polyfill document in node tests
-globalThis.document = mockDocument;
-
-// Mock Three.js so the hook can run in a Node test environment.
-vi.mock("three", () => {
-  const Vector3 = vi.fn(function (this: unknown, x = 0, y = 0, z = 0) {
-    (this as Record<string, number>).x = x;
-    (this as Record<string, number>).y = y;
-    (this as Record<string, number>).z = z;
-  });
-  const Color = vi.fn(function (this: unknown, c: string) {
-    (this as Record<string, unknown>).color = c;
-  });
-  const Scene = vi.fn(function (this: unknown) {
-    (this as Record<string, unknown>).children = [];
-    (this as Record<string, unknown>).background = null;
-    (this as Record<string, unknown>).add = vi.fn((child: unknown) => {
-      (this as { children: unknown[] }).children.push(child);
-    });
-  });
-  const PerspectiveCamera = vi.fn(function (this: unknown) {
-    (this as Record<string, unknown>).position = new Vector3();
-    (this as Record<string, unknown>).aspect = 1;
-    (this as Record<string, unknown>).updateProjectionMatrix = vi.fn();
-  });
-  const WebGLRenderer = vi.fn(function (this: unknown) {
-    (this as Record<string, unknown>).domElement = mockDocument.createElement("canvas");
-    (this as Record<string, unknown>).setPixelRatio = vi.fn();
-    (this as Record<string, unknown>).setSize = vi.fn();
-    (this as Record<string, unknown>).render = vi.fn();
-    (this as Record<string, unknown>).dispose = vi.fn();
-  });
-  const Group = vi.fn(function (this: unknown) {
-    (this as Record<string, unknown>).children = [];
-    (this as Record<string, unknown>).add = vi.fn((child: unknown) => {
-      (this as { children: unknown[] }).children.push(child);
-    });
-    (this as Record<string, unknown>).remove = vi.fn((child: unknown) => {
-      const arr = (this as { children: unknown[] }).children;
-      const idx = arr.indexOf(child);
-      if (idx >= 0) arr.splice(idx, 1);
-    });
-  });
-  const AmbientLight = vi.fn();
-  const DirectionalLight = vi.fn(function (this: unknown) {
-    (this as Record<string, unknown>).position = new Vector3();
-  });
-  const GridHelper = vi.fn();
-
-  return {
-    __esModule: true,
-    default: {
-      Scene,
-      PerspectiveCamera,
-      WebGLRenderer,
-      Group,
-      AmbientLight,
-      DirectionalLight,
-      GridHelper,
-      Color,
-      Vector3,
-      SRGBColorSpace: "srgb",
-    },
-    Scene,
-    PerspectiveCamera,
-    WebGLRenderer,
-    Group,
-    AmbientLight,
-    DirectionalLight,
-    GridHelper,
-    Color,
-    Vector3,
-    SRGBColorSpace: "srgb",
-  };
-});
-
-vi.mock("three/examples/jsm/controls/OrbitControls.js", () => {
-  const OrbitControls = vi.fn(function (this: unknown) {
-    (this as Record<string, unknown>).target = { set: vi.fn() };
-    (this as Record<string, unknown>).enableDamping = false;
-    (this as Record<string, unknown>).update = vi.fn();
-    (this as Record<string, unknown>).dispose = vi.fn();
-  });
-  return { OrbitControls };
-});
+}));
 
 /**
  * Lightweight server-render helper.  useEffect does **not** run, but we can
@@ -112,8 +33,31 @@ function renderHook<T>(hook: () => T): { result: { current: T } } {
 }
 
 describe("useThreeScene", () => {
+  it("keeps an off-center point at target depth under the wheel cursor", () => {
+    const hostRef = { current: document.createElement("div") };
+    const { result, unmount } = mountHook(() => useThreeScene(hostRef));
+    const { cameraRef, controlsRef, rendererRef } = result.current;
+    const camera = cameraRef.current!;
+    const controls = controlsRef.current!;
+    const canvas = rendererRef.current!.domElement;
+    canvas.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+    camera.updateMatrixWorld();
+    const depth = controls.target.clone().project(camera).z;
+    const point = new Vector3(0.5, 0, depth).unproject(camera);
+    const distance = camera.position.distanceTo(point);
+
+    // happy-dom's WheelEvent omits mouse coordinates.
+    const wheel = new WheelEvent("wheel", { deltaY: -120 });
+    canvas.dispatchEvent(Object.assign(wheel, { clientX: 450, clientY: 300 }));
+    camera.updateMatrixWorld();
+
+    expect(camera.position.distanceTo(point)).toBeLessThan(distance);
+    expect(point.project(camera).x).toBeCloseTo(0.5);
+    unmount();
+  });
+
   it("returns the expected ref objects", () => {
-    const host = mockDocument.createElement("div") as HTMLDivElement;
+    const host = document.createElement("div") as HTMLDivElement;
     host.style.width = "800px";
     host.style.height = "600px";
     const hostRef = { current: host };
