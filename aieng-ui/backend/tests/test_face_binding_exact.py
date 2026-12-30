@@ -187,6 +187,19 @@ def test_a_small_hole_gets_enough_elements_for_its_stress(tmp_path, per_circle) 
     assert len(on_edge) >= 2 * (per_circle or 12)  # Each quadratic edge has a corner and a midside node.
 
 
+def test_many_small_holes_do_not_make_the_whole_plate_fine() -> None:
+    """Every hole edge keeps its elements, and the default size still gives about the count it aims at."""
+    from app.simulation_runner import AUTO_MESH_TARGET_ELEMENTS
+
+    holes = build123d.GridLocations(20, 20, 8, 6) * build123d.Cylinder(2.5, 20)
+    _, nodes, quality = _mesh(build123d.Box(160, 120, 10) - holes, 2.5)
+    on_edge = [p for p in nodes.values() if abs(p[2] - 5) < 1e-6 and abs(math.hypot(p[0] - 10, p[1] - 10) - 2.5) < 1e-3]
+
+    assert quality["algorithm_3d"] == "hxt"
+    assert len(on_edge) >= 24  # Twelve quadratic edges round the hole.
+    assert quality["element_count"] < 1.5 * AUTO_MESH_TARGET_ELEMENTS
+
+
 @pytest.mark.parametrize("problem", ["raises", "folded", "flat"])
 def test_hxt_is_used_only_when_all_its_elements_are_good(monkeypatch, problem) -> None:
     from app import simulation_runner as sr

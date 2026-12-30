@@ -629,6 +629,11 @@ def _mesh_step(
             # and in a 4 mm plate a sizing sweep gave 67 MPa where one analysis gives 77.
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", per_circle or 12)
             gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size_mm / 8)
+            if algorithm_3d == _HXT:
+                # Small elements at a hole stay at the hole. By default they spread over the whole
+                # face: a 160 x 120 x 10 mm plate with 48 small holes had 307,939 elements, now 82,363.
+                # With 0 instead of -3 the volume is coarser still, but HXT's optimizer once took 80 s.
+                gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", -3)
 
         volumes = gmsh.model.getEntities(3)
         if not volumes:
