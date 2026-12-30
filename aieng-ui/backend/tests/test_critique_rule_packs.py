@@ -91,6 +91,13 @@ def test_fdm_passes_same_wall() -> None:
     assert not findings
 
 
+def test_metal_printing_is_not_judged_by_the_plastic_rules() -> None:
+    result = critique_geometry(_thin_wall_topology(), _hole_feature_graph(7.2), mode="engineering", process="metal 3d printing")
+    assert result["process"] == "metal_powder_bed"
+    assert result["rules_applied"]["min_wall_mm"] == 1.0
+    assert not [f for f in result["findings"] if f["rule"] in ("min_wall_thickness", "standard_hole_size")]
+
+
 def test_sheet_metal_intermediate_threshold() -> None:
     result = critique_geometry(
         _thin_wall_topology(),
