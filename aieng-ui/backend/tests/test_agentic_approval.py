@@ -384,6 +384,7 @@ def test_managed_stdio_bridge_private_session_and_failed_calls(viewer, monkeypat
                 "AIENG_AUTOPILOT_SESSION_ID", "AIENG_AUTOPILOT_RUN_ID"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(ms, "_BACKEND_URL", "http://testserver")
+    monkeypatch.setattr(ms, "_reserve_stdin_for_protocol", lambda: None)
     monkeypatch.setattr(ms, "_reserve_stdout_for_protocol", lambda: None)
     monkeypatch.setattr(ms, "_preload_native_runtime", lambda: None)
     sessions, prompts, attempts = [], [], []

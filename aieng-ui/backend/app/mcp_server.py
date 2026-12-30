@@ -1189,6 +1189,7 @@ def _build_mcp_server(
                 effect; now it is explicit, and scoped per project so unrelated
                 projects still proceed in parallel.
                 """
+                _native_stack_loaded.wait()
                 if not is_mutation:
                     return _execute(args, scoped)
                 key = str(
@@ -1303,22 +1304,15 @@ def _build_mcp_server(
 
 
 def _preload_native_runtime() -> None:
-    """Import the heavy C-extension stack BEFORE the stdio event loop starts.
+    """Import the heavy C-extension stack (numpy, build123d/OCP, gmsh).
 
-    On Windows, importing a large native extension (numpy, build123d/OCP, gmsh)
-    for the first time INSIDE a running FastMCP stdio server deadlocks in the
-    Windows DLL loader and the tool call never returns. Measured 2026-08-10
-    with a minimal reproduction (bare FastMCP server + a tool whose body is
-    `import numpy`): the call hangs indefinitely, while the same import done at
-    module scope before `mcp.run()` makes the tool return instantly. numpy,
-    build123d (OCP), and gmsh each deadlock independently; PIL and trimesh are
-    safe to import lazily once numpy is in.
-
-    This bites exactly the zero-config headless path we advertise — Windows +
-    no live backend (in-process fallback) + real CAD — so the imports happen
-    here, single-threaded, before anyio spawns the loop. Each import is
-    best-effort: a missing optional dependency (base package without the [cad]
-    extra) just means the corresponding tools degrade as they already do.
+    On Windows these imports never return while another thread blocks reading
+    fd 0, as a stdio MCP server always does: each library's C runtime asks for
+    the type of the inherited stdin pipe, and that call waits for the read.
+    ``_reserve_stdin_for_protocol`` takes the pipe off fd 0, so the stack can
+    load while the server already answers. Each import is best-effort: a missing
+    optional dependency just means the corresponding tools degrade as they
+    already do.
 
     Set AIENG_MCP_PRELOAD_NATIVE=0 to skip (faster startup when the server is
     only ever used against a live backend that does the real work).
@@ -1351,6 +1345,41 @@ def _preload_native_runtime() -> None:
     finally:
         if cap_blas:
             del os.environ["OPENBLAS_NUM_THREADS"]
+
+
+# Clear only while the stack loads in the background; tool calls wait for it.
+_native_stack_loaded = threading.Event()
+_native_stack_loaded.set()
+
+
+def _preload_native_runtime_in_background() -> None:
+    """Load the native stack while the server already answers the client.
+
+    build123d alone takes seconds, and clients drop a server that does not
+    answer ``initialize`` in time.
+    """
+    _native_stack_loaded.clear()
+
+    def load() -> None:
+        try:
+            _preload_native_runtime()
+        finally:
+            _native_stack_loaded.set()
+
+    threading.Thread(target=load, name="native-preload", daemon=True).start()
+
+
+def _reserve_stdin_for_protocol() -> None:
+    """Give the JSON-RPC stream a private copy of stdin and point fd 0 at null.
+
+    See ``_preload_native_runtime``: native libraries and child processes that
+    look at fd 0 would otherwise wait for the client's next message.
+    """
+    protocol_fd = os.dup(0)
+    null_fd = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null_fd, 0)
+    os.close(null_fd)
+    sys.stdin = io.TextIOWrapper(io.BufferedReader(io.FileIO(protocol_fd, "rb")), encoding="utf-8")
 
 
 def _reserve_stdout_for_protocol() -> None:
@@ -1533,11 +1562,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.doctor:
         return _run_doctor_cli(mcp, cad_surface=args.cad_tool_surface)
 
-    if not args.http:
-        _reserve_stdout_for_protocol()
-    _preload_native_runtime()
-
     if args.http:
+        _preload_native_runtime()
         # FastMCP's SSE app provides /sse + /messages.
         import uvicorn
 
@@ -1545,6 +1571,9 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(mcp.sse_app(), host=args.host, port=args.port, log_level=args.log_level.lower())
     else:
         # Default: stdio transport. FastMCP's blocking entry point.
+        _reserve_stdin_for_protocol()
+        _reserve_stdout_for_protocol()
+        _preload_native_runtime_in_background()
         try:
             mcp.run("stdio")
         finally:
