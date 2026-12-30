@@ -16,6 +16,12 @@ export const zhLabels: Record<string, string> = {
   "Export": "导出",
   "Export files": "导出文件",
   "Export failed": "导出失败",
+  "Unsaved proposal": "未保存的方案",
+  "Dismiss proposal": "关闭方案预览",
+  "Saved model unchanged.": "已保存的模型没有变化。",
+  "No proposal image available.": "暂无方案预览图。",
+  "Exports use the saved model. To export the proposal, ask your agent to save it first.":
+    "导出的是已保存的模型。如需导出预览中的方案，请先让助手保存该方案。",
   "Model (STEP)": "模型 (STEP)",
   "STEP + change list (ZIP)": "STEP + 变更清单 (ZIP)",
   "Cannot measure STEP changes. Save valid original and edited STEP solids, or download STEP alone.":

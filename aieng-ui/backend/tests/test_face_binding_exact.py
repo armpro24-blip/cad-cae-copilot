@@ -31,14 +31,17 @@ pytest.importorskip("gmsh", reason="exact binding is read off a real gmsh mesh")
 build123d = pytest.importorskip("build123d", reason="the geometry comes from the CAD kernel")
 
 
-def _mesh(part, size: float, work: Path | None = None) -> tuple[str, dict, dict]:
+FRONTAL = {"algorithm_3d": 4}  # For tests of one repair step. By default HXT is tried first.
+
+
+def _mesh(part, size: float, work: Path | None = None, **options) -> tuple[str, dict, dict]:
     from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes
 
     work = work or Path(tempfile.mkdtemp(prefix="aieng_binding_"))
     step = work / "part.step"
     build123d.export_step(part, str(step))
     quality: dict = {}
-    inp = _mesh_with_gmsh(step, work, size, quality_out=quality)
+    inp = _mesh_with_gmsh(step, work, size, quality_out=quality, **options)
     return inp.read_text(), _parse_inp_nodes(inp), quality
 
 
@@ -157,6 +160,35 @@ def test_one_flat_element_does_not_have_a_ribbed_plate_refused(rib_height, size)
     assert compute_mesh_quality(nodes, _parse_inp_elements(work / "mesh.inp"))["verdict"] != "fail"
 
 
+def test_a_long_channel_gets_no_more_elements_than_its_length_asks_for() -> None:
+    from build123d import Box, Pos
+
+    counts = [_mesh(Box(length, 40, 100) - Pos(0, 7, 0) * Box(length, 40, 86), 4.0)[2]["element_count"]
+              for length in (300, 350)]
+    assert counts[1] / counts[0] < 1.3  # 350/300 = 1.17
+
+
+@pytest.mark.parametrize("problem", ["raises", "folded", "flat"])
+def test_hxt_is_used_only_when_all_its_elements_are_good(monkeypatch, problem) -> None:
+    from app import simulation_runner as sr
+
+    part = build123d.Box(20, 20, 10)
+    assert _mesh(part, 5)[2]["algorithm_3d"] == "hxt"
+    _, *plain = _mesh(part, 5, **FRONTAL)
+    measure, corners, meshes = sr._validate_element_jacobians, sr._bad_corners, []
+
+    def first_is_bad(gmsh):
+        meshes.append(None)
+        if len(meshes) == 1 and problem == "raises":
+            raise RuntimeError("HXT 3D mesh failed")
+        return {**measure(gmsh), **({"inverted_element_count": 1} if (len(meshes), problem) == (1, "folded") else {})}
+
+    monkeypatch.setattr(sr, "_validate_element_jacobians", first_is_bad)
+    monkeypatch.setattr(sr, "_bad_corners",
+                        lambda gmsh: (corners(gmsh)[0], (len(meshes), problem) == (1, "flat")))
+    assert _mesh(part, 5)[1:] == tuple(plain)
+
+
 def test_healing_that_would_change_a_solid_is_refused() -> None:
     from unittest.mock import Mock
 
@@ -171,7 +203,7 @@ def test_healing_that_would_change_a_solid_is_refused() -> None:
 
 def test_the_optimizer_is_not_started_where_netgen_is_enough() -> None:
     """On a torus Netgen takes 0.3 s; the optimizer ran for 50 s and found nothing."""
-    quality = _mesh(build123d.Torus(30, 5), 5.0)[2]
+    quality = _mesh(build123d.Torus(30, 5), 5.0, **FRONTAL)[2]
 
     assert quality["netgen_retry"]["status"] == "positive", quality
     assert "fold_optimization" not in quality
@@ -241,7 +273,7 @@ def test_generate_mesh_tries_netgen_when_the_curvature_retry_leaves_an_inversion
     monkeypatch.setattr(sr, "_validate_element_jacobians", leave_one_inverted)
     _without_optimizer(monkeypatch)
     block = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
-    text, nodes, quality = _mesh(block, 4.0)
+    text, nodes, quality = _mesh(block, 4.0, **FRONTAL)
 
     assert quality["curvature_retry"]["status"] == "inverted"
     assert quality["netgen_retry"]["status"] == "positive", quality
@@ -303,12 +335,12 @@ def test_a_fold_at_a_solver_point_refines_the_mesh_near_it_only(monkeypatch, out
     monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
         "nonpositive_element_count": 1, "min_det_ratio": -0.1, "folded_locations_mm": [[0, 0, 0]]})
     part = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
-    plain = _mesh(part, 4.0)[1] if outcome == "positive" else {}
+    plain = _mesh(part, 4.0, **FRONTAL)[1] if outcome == "positive" else {}
     calls.clear()
     # One folded tetrahedron with 2 mm edges at a corner of the box.
     corner = np.array([20.0, 15, 6]) - [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2]]
     monkeypatch.setattr(sr, "_bad_corners", lambda _gmsh: (corner[None], False))
-    _text, nodes, quality = _mesh(part, 4.0)
+    _text, nodes, quality = _mesh(part, 4.0, **FRONTAL)
 
     retry = quality["fold_retry"]
     attempts = 3 if outcome == "inverted" else 2
@@ -339,9 +371,9 @@ def test_a_collapsed_element_left_by_the_retries_is_meshed_again(monkeypatch, fa
         # An incomplete mesh has no folds to refuse it, so the failure itself must.
         monkeypatch.setattr(sr, "_refine_near", lambda *_args: 1 / 0)
         with pytest.raises(ZeroDivisionError):
-            _mesh(part, 4.0)
+            _mesh(part, 4.0, **FRONTAL)
         return
-    quality = _mesh(part, 4.0)[2]
+    quality = _mesh(part, 4.0, **FRONTAL)[2]
     assert (quality["fold_retry"]["status"], quality["fold_retry"]["attempts"]) == ("positive", 1)
 
 
@@ -423,6 +455,7 @@ def test_a_gmsh_crash_is_meshed_again_in_a_new_process(tmp_path, monkeypatch, cr
             return generate(dim)
         return crashed()
 
+    monkeypatch.setattr(sr, "_mesh_with_gmsh", sr._mesh_healed)  # Without the HXT attempt before the repairs.
     monkeypatch.setattr(mesh, "generate", generate_until_crash)
     monkeypatch.setattr(mesh, "optimize", crashed)
     monkeypatch.setattr(sr, "_validate_element_jacobians",

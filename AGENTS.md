@@ -1282,6 +1282,14 @@ Celik, Ghia, Roache & Freitas (J. Fluids Eng. 130(7):078001, 2008), Table 1:
   element apart, or when the new one is `singular`. On a hook of unchanged shape,
   mesh sizes of 2.4, 2.5 and 2.6 mm gave peaks of 0.198, 0.211 and 0.195 MPa.
 
+**The interior is meshed with gmsh's HXT, or Frontal-Delaunay if HXT leaves a bad element.**
+Frontal overfills long parts: a 400 mm channel at 2.5 mm got 265,230 elements and
+took 93 s, against 139,400 and 38 s with HXT, for a displacement 0.1 % apart. HXT
+failed on 4 of 70 STEP parts that Frontal meshed. A folded or flat HXT element is not
+repaired; Frontal and the repairs below take over. `mesh_metadata.json` names the one
+used (`algorithm_3d`). Recipes, sizing and convergence studies, refined faces and
+strict repairs keep Frontal.
+
 **Inverted elements are repaired or refused at mesh time.** `setOrder(2)`
 curves boundary mid-side nodes onto the CAD surface, and next to small holes
 and fillets that can fold an element inside out — measured on a plate with M3
