@@ -108,6 +108,7 @@ it.each([
   ["both previews", ["geometry/source.step", "geometry/normalized.step", "geometry/preview.stl", "geometry/preview.glb"], "glb"],
   ["archived edit", ["geometry/source.step", "geometry/generated.step", "geometry/source.py", "geometry/preview.stl", "geometry/preview.glb"], "glb"],
   ["generated STL", ["geometry/generated.step", "geometry/preview.stl"], "stl"],
+  ["preview alone", ["geometry/preview.glb"], "glb"],
   ["edit without preview", ["geometry/source.step", "geometry/normalized.step", "geometry/generated.step"], null],
   ["no CAD", ["manifest.json"], null],
   ["edited base", ["geometry/source.step", "geometry/normalized.step", "geometry/source.py"], null],
@@ -123,6 +124,7 @@ it.each([
     loadProjectSummary(id, get as unknown as Parameters<typeof loadProjectSummary>[1]));
   const { result } = renderHook(useWorkbenchApp);
   await waitFor(() => expect(result.current.summary?.summary_mode).toBe("composed"));
+  expect(result.current.savedStepPreview).toBe(Boolean(preview && paths.some(path => path.endsWith(".step"))));
   if (preview) {
     expect(result.current.effectiveViewerUrl).toContain("/api/projects/p1/cad-preview");
     expect(result.current.effectiveViewerFormat).toBe(preview);
@@ -130,6 +132,17 @@ it.each([
     expect(result.current.effectiveViewerUrl).toBeNull();
   }
   expect(get).not.toHaveBeenCalledWith("/api/projects/p1");
+});
+
+it.each([{ id: "p2" }, { updated_at: "old" }])("does not label a mismatched STEP summary %o", async mismatch => {
+  setup();
+  const summary = await api.getProject("p1");
+  Object.assign(summary.project, mismatch);
+  summary.members = ["geometry/generated.step", "geometry/preview.glb"];
+  vi.mocked(api.getProject).mockResolvedValueOnce(summary);
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary).toBe(summary));
+  expect(result.current.savedStepPreview).toBe(false);
 });
 
 it("drops the packaged edit preview when switching to a project without one", async () => {

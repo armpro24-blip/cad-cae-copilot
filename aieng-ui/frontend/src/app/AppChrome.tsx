@@ -228,6 +228,7 @@ export function AppChrome({ app }: AppChromeProps) {
             selectedProject={app.selectedProject}
             designReview={app.designReview}
             effectiveViewerFormat={app.effectiveViewerFormat}
+            showSavedModel={app.savedStepPreview && app.proposal?.projectId === app.selectedId}
             dataVersion={app.dataVersion}
             activeFieldDescriptor={app.activeFieldDescriptor}
             selectedCaeField={app.selectedCaeField}
