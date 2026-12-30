@@ -244,6 +244,41 @@ def _moment(nodes: dict, forces: dict, origin: list[float]) -> tuple[list[float]
     return [math.fsum(row) for row in terms], math.fsum(abs(t) for row in terms for t in row)
 
 
+def _cload_resultant(nodes: dict, loads: dict) -> dict:
+    force = [math.fsum(v for (_, i), v in loads.items() if i == axis) for axis in range(3)]
+    moment, _ = _moment(nodes, loads, [0, 0, 0])
+    if not all(map(math.isfinite, force + moment)):
+        raise ValueError
+    return {"force_n": force, "moment_about_origin_n_mm": moment}
+
+
+def _archived_load_sets(nodes: dict, sets: dict, loads: dict) -> dict:
+    # Check every explicit target, even when repeated components cancel.
+    unassigned = {node for node, _ in loads}
+    by_set = {}
+    for name, ids in sets.items():
+        if not name.upper().startswith("LOAD_"):
+            continue
+        if len(by_set) >= 32 or len(name) > 80:
+            return {"load_sets_reason": "Archived load sets exceed reporting limits"}
+        if (not re.fullmatch(r"LOAD_[0-9]+", name) or not ids
+                or len(set(ids)) != len(ids) or not all(node in nodes for node in ids)):
+            return {"load_sets_reason": "Invalid archived load set name or membership"}
+        subset = {(node, axis): loads[node, axis] for node in ids for axis in range(3)
+                  if (node, axis) in loads}
+        members = {node for node, _ in subset}
+        if not members <= unassigned:
+            return {"load_sets_reason": "Loaded node shared by archived load sets"}
+        unassigned -= members
+        try:
+            by_set[name] = _cload_resultant(nodes, subset)
+        except (ValueError, ArithmeticError):
+            return {"load_sets_reason": "Non-finite archived load set resultant"}
+    if unassigned:
+        return {"load_sets_reason": "Loaded node outside archived load sets"}
+    return {"load_sets": by_set}
+
+
 def archived_cload_resultant(deck: str, nodes: dict, sets: dict) -> dict:
     """Sum explicit generated static loads on a checked mm/N deck mesh."""
     # _cards intentionally skips unknown cards/options. Admit only generated
@@ -296,12 +331,10 @@ def archived_cload_resultant(deck: str, nodes: dict, sets: dict) -> dict:
     if not terms:
         raise ValueError
     loads = {dof: math.fsum(values) for dof, values in terms.items()}
-    force = [math.fsum(v for (_, i), v in loads.items() if i == axis) for axis in range(3)]
-    moment, _ = _moment(nodes, loads, [0, 0, 0])
-    if not all(map(math.isfinite, force + moment)):
-        raise ValueError
-    return {"status": "available", "force_n": force, "moment_about_origin_n_mm": moment,
-            "scope": "Archived CLOAD, global XYZ, undeformed coordinates; manifest mm/N."}
+    return {"status": "available", **_cload_resultant(nodes, loads),
+            **_archived_load_sets(nodes, sets, loads),
+            "scope": "Archived CLOAD, global XYZ, undeformed coordinates; manifest mm/N. "
+                     "Archived node sets only; not CAD face forces, areas or proof of uniformity."}
 
 
 def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] | None = None) -> dict:

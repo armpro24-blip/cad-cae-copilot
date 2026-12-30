@@ -1946,6 +1946,28 @@ def test_mesh_diagnostics_archived_run(tmp_path: Path) -> None:
     assert loaded["solver_input_sha256"] == loaded_digest
     assert loaded["applied_load"]["force_n"] == [3, 0, 4]
     assert loaded["applied_load"]["moment_about_origin_n_mm"] == [5, -4, 2]
+    assert "load_sets" not in loaded["applied_load"]
+    first = "*NSET,NSET=LOAD_001\n1,2,3\n"
+    second = "*NSET,NSET=LOAD_002\n"
+    archive(mesh + first + second + "1,4\n*NSET,NSET=BC_001\n2\n", step)
+    applied = inspect_run("old")["applied_load"]
+    assert "Archived node sets only" in applied["scope"]
+    assert applied["load_sets"] == {
+        "LOAD_001": {"force_n": [3, 5, 4], "moment_about_origin_n_mm": [0, -4, 2]},
+        "LOAD_002": {"force_n": [0, -5, 0], "moment_about_origin_n_mm": [5, 0, 0]},
+    }
+    at_limit = second + "4\n" + "".join(f"*NSET,NSET=LOAD_{i:075d}\n1\n" for i in range(3, 33))
+    archive(mesh + first + at_limit, step)
+    assert len(inspect_run("old")["applied_load"]["load_sets"]) == 32
+    for other in (second + "2,4\n", second + "1\n", second + "4,99\n", second + "4,4\n",
+                  second, "*NSET,NSET=LOAD_END\n4\n", f"*NSET,NSET=LOAD_{2:076d}\n4\n",
+                  at_limit + "*NSET,NSET=LOAD_033\n1\n"):
+        archive(mesh + first + other, step)
+        total = inspect_run("old")["applied_load"]
+        assert total["status"] == "available" and total["force_n"] == [3, 0, 4]
+        assert total["moment_about_origin_n_mm"] == [5, -4, 2]
+        assert total["load_sets_reason"] and "load_sets" not in total
+
     for unsupported in ("*DLOAD\n11,P1,2", "*TRANSFORM", "*CLOAD,OP=NEW\n2,1,1",
                         "*CLOAD\n2,4,1", "*CLOAD\n99,1,1", "*CLOAD\n2,1,nan",
                         "*END STEP\n*STEP\n*STATIC"):
