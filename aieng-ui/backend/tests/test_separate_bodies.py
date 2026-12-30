@@ -1,4 +1,4 @@
-"""Parts that do not touch pass no load, so each separate body needs its own support."""
+"""Loads pass only between parts that share a face; every other body needs to be held."""
 from __future__ import annotations
 
 import json
@@ -13,8 +13,11 @@ pytest.importorskip("gmsh")
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _deck(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, height: float, fix) -> tuple[dict, str]:
-    """A block above a plate whose top is at 10 mm; the solver input and its deck."""
+def _deck(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, height: float, fix, between=None) -> tuple[dict, str]:
+    """A block above a plate whose top is at 10 mm; the solver input and its deck.
+
+    ``between`` makes further parts to put between them.
+    """
     from build123d import Align, Box, Compound, Pos, export_step
 
     from app import runtime
@@ -28,7 +31,7 @@ def _deck(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, height: float, fix) -
     align = (Align.CENTER, Align.CENTER, Align.MIN)
     plate, block = Box(60, 40, 10, align=align), Pos(0, 0, height) * Box(20, 20, 20, align=align)
     plate.label, block.label = "plate", "block"
-    export_step(Compound(children=[plate, block]), str(tmp_path / "pair.step"))
+    export_step(Compound(children=[plate, block, *(between() if between else [])]), str(tmp_path / "pair.step"))
     project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "pair"})["id"]}
     runtime.invoke_tool("aieng.convert", {**project, "sourcePath": str(tmp_path / "pair.step")})
     setup = runtime.invoke_tool("cae.setup_static", {
@@ -65,3 +68,34 @@ def test_a_separate_body_must_be_held_in_every_direction(tmp_path, monkeypatch) 
     out, deck = _deck(tmp_path, monkeypatch, 12, ["plate bottom", {"at": "block bottom", "type": "sliding"}])
     assert not deck
     assert "block: it can still slide along any direction perpendicular to [0, 0, 1]" in json.dumps(out)
+
+
+def _rods(*places: float):
+    """Rods of 10 mm diameter lying on the plate."""
+    def build() -> list:
+        from build123d import Cylinder, Pos, Rot
+
+        rods = [Pos(x, 0, 15) * Rot(90, 0, 0) * Cylinder(5, 20) for x in places]
+        for index, rod in enumerate(rods, 1):
+            rod.label = f"rod_{index}"
+        return rods
+
+    return build
+
+
+@pytest.mark.parametrize(("places", "motion"), [
+    ((0,), "rod_1: it can still turn about [0, 1, 0]"),
+    ((-6, 6), "rod_2: it can still turn about [0, 1, 0]"),  # The block rolls sideways on both.
+])
+def test_parts_that_touch_along_a_line_are_refused(tmp_path, monkeypatch, places, motion) -> None:
+    """A rod between two parts solved to 2.6e10 mm, reported as a completed run."""
+    out, deck = _deck(tmp_path, monkeypatch, 20, "plate bottom", _rods(*places))
+    message = json.dumps(out)
+    assert not deck and out["status"] == "error", out
+    assert motion in message and "block: it can still move with its neighbours" in message
+    assert "only along a line" in message
+
+
+def test_a_rod_held_along_two_lines_is_solved(tmp_path, monkeypatch) -> None:
+    out, deck = _deck(tmp_path, monkeypatch, 20, ["plate bottom", "block bottom"], _rods(0))
+    assert "*STATIC" in deck, out
