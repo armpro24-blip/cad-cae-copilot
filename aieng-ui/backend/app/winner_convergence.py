@@ -114,6 +114,7 @@ class WinnerConvergence:
                 result = solve_package_static(
                     package, mesh_size_mm=size, timeout=timeout, rebind_faces=True,
                     baseline_package_path=baseline, repair_marginal_tets=True,
+                    elements_per_circle=round(12 * self.initial["mesh_size_mm"] / size),
                     refinement_counts=(previous, _MAX_ELEMENTS),
                     allow_crash_retry=not self.check_margin,
                 )

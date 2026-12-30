@@ -168,18 +168,23 @@ def test_a_long_channel_gets_no_more_elements_than_its_length_asks_for() -> None
     assert counts[1] / counts[0] < 1.3  # 350/300 = 1.17
 
 
-def test_a_small_hole_gets_enough_elements_for_its_stress(tmp_path) -> None:
-    """With the plain element size, the peak stress at this hole was 13 % lower."""
-    from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes
+@pytest.mark.parametrize("per_circle", [None, 12, 24])
+def test_a_small_hole_gets_enough_elements_for_its_stress(tmp_path, per_circle) -> None:
+    """With the plain element size, the peak stress at this hole was 13 % lower.
+
+    A sizing study passes the number, and doubles it when its convergence check halves the size.
+    """
+    from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes, _SizingPatch
 
     step, quality = tmp_path / "part.step", {}
     build123d.export_step(build123d.Box(100, 40, 6) - build123d.Cylinder(1.7, 6), str(step))
-    nodes = _parse_inp_nodes(_mesh_with_gmsh(step, tmp_path, 2.5, quality_out=quality))
+    nodes = _parse_inp_nodes(_mesh_with_gmsh(step, tmp_path, 2.5, quality_out=quality,
+                                               sizing_patch=_SizingPatch(per_circle) if per_circle else None))
     on_edge = [p for p in (nodes.values() if isinstance(nodes, dict) else nodes)
                if abs(p[2] - 3) < 1e-6 and abs(math.hypot(p[0], p[1]) - 1.7) < 1e-3]
 
-    assert quality["algorithm_3d"] == "hxt"
-    assert len(on_edge) >= 24  # 12 quadratic edges
+    assert per_circle or quality["algorithm_3d"] == "hxt"
+    assert len(on_edge) >= 2 * (per_circle or 12)  # Each quadratic edge has a corner and a midside node.
 
 
 @pytest.mark.parametrize("problem", ["raises", "folded", "flat"])
@@ -516,7 +521,7 @@ def test_gripper_cad_retry_and_marginal_control(tmp_path, size):
     faces = [_bore(x, y, r, 0, 12) for x, y, r in holes]
     mapping = {"mappings": [{"cae_entity": f["id"], "face_ids": [f["id"]]} for f in faces]}
     state = sr._SolveMesh({"entities": faces}, mapping)
-    patch = sr._SizingPatch()
+    patch = sr._SizingPatch(elements_per_circle=0)  # Leave the folds for the repair.
     inp = sr._mesh_with_gmsh(step, tmp_path, size, sizing_patch=patch, solve_mesh=state)
     q = state.quality
     assert q["min_scaled_jacobian"] >= 0.1 and q["straightened_element_count"] == 0

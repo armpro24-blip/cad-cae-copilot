@@ -1289,7 +1289,8 @@ failed on 4 of 70 STEP parts that Frontal meshed. HXT puts 12 elements around ev
 circle: without them the stress at an M3 hole in a 6 mm plate came out 13 % lower. A folded or flat HXT element is not
 repaired; Frontal and the repairs below take over. `mesh_metadata.json` names the one
 used (`algorithm_3d`). Recipes, sizing and convergence studies, refined faces and
-strict repairs keep Frontal.
+strict repairs keep Frontal. Sizing studies also put 12 elements around a circle, and
+their convergence check raises that number as the size shrinks.
 
 **Inverted elements are repaired or refused at mesh time.** `setOrder(2)`
 curves boundary mid-side nodes onto the CAD surface, and next to small holes
