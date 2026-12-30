@@ -5756,10 +5756,25 @@ def _shapelist_volume_hint(error: str) -> str:
 
 # Package topology records selectable groups, not physical bodies. Share the
 # runner's normalization and label recovery, then measure the actual BRep.
-_VALIDATION_RUNNER_TEMPLATE = """\
+_VALIDATION_PREFIX = """\
 import sys
 # Flush newline checkpoints before a timeout can kill the validation process.
 sys.stdout.reconfigure(line_buffering=True)
+"""
+
+_VALIDATION_RUNNER_TEMPLATE = _VALIDATION_PREFIX + """
+# OCCT can widen operand tolerances during a comparison, hiding a defect
+# from the final BRepCheck. Keep build123d's Boolean dispatch and cleanup.
+from build123d import Shape as _PreviewShape
+_preview_bool_op = _PreviewShape._bool_op
+
+
+def _preview_non_destructive(self, args, tools, operation):
+    operation.SetNonDestructive(True)
+    return _preview_bool_op(self, args, tools, operation)
+
+
+_PreviewShape._bool_op = _preview_non_destructive
 """ + _RUNNER_PREFIX + """
 def _validation_summary(shape):
     names = {}

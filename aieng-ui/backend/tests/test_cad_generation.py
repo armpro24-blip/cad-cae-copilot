@@ -2630,6 +2630,31 @@ def test_validate_subpart_accepts_valid_solid() -> None:
     assert "BRepCheck_Analyzer" in check["detail"] and "preview" in check["detail"]
 
 
+def test_validate_subpart_boolean_comparison_does_not_repair_result() -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import validate_subpart
+
+    # Move a vertex beyond its tolerance. A destructive cut against a nearly
+    # coincident box widens that tolerance and hides the defect from BRepCheck.
+    code = """
+from build123d import *
+from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.gp import gp_Vec
+result = Box(2, 2, 2)
+vertex = max(result.vertices(), key=lambda v: v.X).wrapped
+delta = 1.5e-7
+point = BRep_Tool.Pnt_s(vertex).Translated(gp_Vec(0, delta, 0))
+BRep_Builder().UpdateVertex(vertex, point, 1e-7)
+assert not result.is_valid
+reference = Pos(1, delta, 0) * Box(2, 2, 2)
+print(round((reference - result).volume, 3))
+"""
+    out = validate_subpart(None, {"code": code})
+    assert out["stdout"].strip() == "4.0"
+    assert next(c for c in out["checks"] if c["name"] == "brep_validity")["status"] == "fail"
+    assert out["valid"] is False
+
+
 def test_validate_subpart_checks_whole_preview_not_just_solids() -> None:
     pytest.importorskip("build123d")
     from app.cad_generation import validate_subpart
@@ -2769,7 +2794,7 @@ def fragment_runner_without_cad(monkeypatch):
     from app import cad_generation as cad
 
     # PIRA: fixture topology stands in for CAD exports, not real geometry evidence.
-    validation_prefix = cad._VALIDATION_RUNNER_TEMPLATE.partition(cad._RUNNER_PREFIX)[0]
+    validation_prefix = cad._VALIDATION_PREFIX
     monkeypatch.setattr(cad, "_RUNNER_TEMPLATE", '''\
 import json, sys
 from pathlib import Path
