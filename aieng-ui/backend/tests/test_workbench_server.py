@@ -131,3 +131,21 @@ def test_says_so_when_the_package_has_no_workbench(server, monkeypatch) -> None:
     result = _call(mcp, "aieng_open_workbench")
     assert result["code"] == "workbench_not_installed"
     assert not opened and not workbench_server.is_running()
+
+
+def test_a_window_already_open_is_switched_instead_of_adding_a_tab(server) -> None:
+    from app import agent_activity
+
+    mcp, opened, _ = server
+    project = _call(mcp, "aieng_create_project", name="Bracket")["id"]
+    assert _call(mcp, "aieng_open_workbench", project_id=project)["browser_opened"] and len(opened) == 1
+    window = agent_activity.subscribe()
+    try:
+        shown = _call(mcp, "aieng_open_workbench", project_id=project)
+        assert shown["shown_in_open_window"] and not shown["browser_opened"] and len(opened) == 1
+        assert window.get_nowait()["type"] == "show_project"
+        # Asked for outright, a new tab still opens.
+        assert _call(mcp, "aieng_open_workbench", project_id=project, open_browser=True)["browser_opened"]
+        assert len(opened) == 2
+    finally:
+        agent_activity.unsubscribe(window)

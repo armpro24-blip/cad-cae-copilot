@@ -47,8 +47,9 @@
 .wb .wb-icon-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .wb .wb-icon-button[aria-pressed="true"] { color: var(--text-primary); }
 .wb .wb-button.is-primary:disabled { background: var(--btn-primary-bg-disabled); color: var(--btn-primary-fg-disabled); opacity: 1; }
-.wb .wb-link { padding: 0; border: 0; background: none; color: var(--text-secondary); text-decoration: underline; text-decoration-color: var(--border-medium); text-underline-offset: 3px; font-size: 12px; }
-.wb .wb-link:hover:not(:disabled) { background: none; color: var(--text-primary); }
+:is(.wb, .notification-copy) .wb-link { padding: 0; border: 0; background: none; color: var(--text-secondary); text-decoration: underline; text-decoration-color: var(--border-medium); text-underline-offset: 3px; font-size: 12px; }
+.notification-copy .wb-link { align-self: start; min-height: 0; }
+:is(.wb, .notification-copy) .wb-link:hover:not(:disabled) { background: none; color: var(--text-primary); }
 .wb :is(select, textarea, input[type="search"], input[type="number"]) {
   padding: 5px 8px;
   border: 1px solid transparent;

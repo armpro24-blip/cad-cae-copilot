@@ -21,7 +21,7 @@ vi.mock("./useRuntimeSettings", () => ({ useRuntimeSettings: () => ({
 vi.mock("../api", async (original) => {
   const actual = await original<typeof import("../api")>();
   return { api: { ...actual.api, runtime: vi.fn(async () => ({})),
-    listProjects: vi.fn(), getProject: vi.fn(), getFieldDescriptor: vi.fn(), getCaeSetupOverlay: vi.fn(), listAgenticGrants: vi.fn(),
+    listProjects: vi.fn(), getProject: vi.fn(), getFieldDescriptor: vi.fn(), getCaeSetupOverlay: vi.fn(), listAgenticGrants: vi.fn(), putViewing: vi.fn(async () => ({})),
   } };
 });
 
@@ -858,4 +858,46 @@ it("offers undo only when the backend can do it, and explains the change that fo
   await waitFor(() => expect(undo).toHaveProperty("disabled", false));
   fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
+
+it("reports the project on screen, again when the window is returned to", async () => {
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(api.putViewing).toHaveBeenLastCalledWith("p1"));
+  await act(async () => result.current.refreshProjects("p2"));
+  expect(api.putViewing).toHaveBeenLastCalledWith("p2");
+  vi.mocked(api.putViewing).mockClear();
+  window.dispatchEvent(new Event("focus"));
+  expect(api.putViewing).toHaveBeenCalledWith("p2");
+});
+
+it("switches when the agent shows a project, and a reload stays there", async () => {
+  history.replaceState(null, "", "/?project=p1&embed=vscode");
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  await activity("show_project", "p2");
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p2"));
+  expect(location.search).toBe("?project=p2&embed=vscode");
+});
+
+it("offers a model built elsewhere without taking the user's view", async () => {
+  setup([], {} as ProjectSummary["design_review"]);
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.effectiveViewerUrl).toContain("/preview.stl"));
+  await activity("viewer_asset_changed", "p2");
+  await waitFor(() => expect(result.current.notice?.action?.label).toBe("Show it"));
+  expect(result.current.notice?.detail).toBe("p2");
+  expect(result.current.selectedId).toBe("p1");
+  await act(async () => result.current.notice?.action?.run());
+  await waitFor(() => expect(result.current.selectedId).toBe("p2"));
+});
+
+it("follows the agent when there is no model to look at", async () => {
+  setup();
+  const { result } = renderHook(useWorkbenchApp);
+  await waitFor(() => expect(result.current.summary?.project.id).toBe("p1"));
+  await activity("viewer_asset_changed", "p2");
+  await waitFor(() => expect(result.current.selectedId).toBe("p2"));
+  expect(result.current.notice).toBeNull();
 });

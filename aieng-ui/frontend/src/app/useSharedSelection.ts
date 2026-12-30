@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { BrepGraphSnapshot, PickedFace } from "../appTypes";
 import type { ViewAxes } from "../types";
-import { faceItem } from "./modelTree";
+import { faceItem, partNodes } from "./modelTree";
 import type { ModelRevision } from "./useEditDiff";
 import { faceIdsOf } from "./useGeometryPointers";
 
@@ -86,8 +86,10 @@ export function useSharedSelection({
       }
       restoreSelection(selection, items.map(({ pointer, kind, face_ids }) => {
         if (kind === "face") return faceItem(brepSnapshot!.faces[face_ids[0]]);
+        const part = kind === "part" && partNodes(brepSnapshot).find(node => node.item.pointer === pointer);
+        if (part) return part.item;
         return {
-          pointer, label: pointer, surface_type: kind, roles: [], faceIds: face_ids,
+          pointer, label: brepSnapshot?.groups[pointer.replace(/^@\w+:/, "")]?.label ?? pointer, surface_type: kind, roles: [], faceIds: face_ids,
           kind: kind === "feature" || kind === "group" ? undefined : kind,
         };
       }));
