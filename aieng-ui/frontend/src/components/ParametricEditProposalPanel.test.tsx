@@ -170,6 +170,19 @@ describe("ParametricEditProposalPanel", () => {
     expect(onCancelled).toHaveBeenCalled();
   });
 
+  it("says so when the check finds that a listed local dimension is shared", async () => {
+    vi.mocked(api.createParametricEditProposal).mockResolvedValue(makeProposal({
+      scope: "global",
+      scope_risk: { scope: "global", reason: "also positions the rib", confirmation_field: "confirmScopeRisk" },
+    }));
+    const view = render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} />);
+    expect(await screen.findByText("also positions the rib")).toBeTruthy();
+    view.unmount();
+    render(<ParametricEditProposalPanel projectId="proj_001" param={param({ scope: "global" })} value={200} />);
+    await screen.findByRole("button", { name: "Apply" });
+    expect(screen.queryByText("also positions the rib")).toBeNull();
+  });
+
   it("passes confirmScopeRisk=true for global parameters", async () => {
     const proposal = makeProposal({
       scope: "global",

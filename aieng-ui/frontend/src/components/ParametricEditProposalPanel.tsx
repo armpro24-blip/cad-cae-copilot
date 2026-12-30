@@ -85,7 +85,8 @@ export function ParametricEditProposalPanel({
 
   const why = proposal?.change.reason || reason;
   const concerns = proposal ? [
-    ...(proposal.scope_risk ? [proposal.scope_risk.reason] : []),
+    // The dimension's own row already warns about the scope it is listed under.
+    ...(proposal.scope_risk && proposal.scope_risk.scope !== param.scope ? [proposal.scope_risk.reason] : []),
     ...proposal.risks.protected_features.map((risk) => risk.message),
     ...proposal.risks.design_target_impacts.map((impact) => `${impact.label ?? impact.target_id} (${impact.metric}): ${impact.reason}`),
     ...(proposal.warnings ?? []),
