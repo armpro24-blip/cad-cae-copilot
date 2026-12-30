@@ -60,7 +60,7 @@ Expect one solid, 120 × 72 × 8 mm. The bore widens from 8 to 8.6 mm. The count
 
 You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
 
-**3. Try your own STEP.** Restart your agent in a new folder containing one STEP copy you can share with it. Send the first prompt, then adapt the location and diameter in the second.
+**3. Try your own STEP.** Restart your agent in a new folder containing one STEP copy you can share with it. Send this to your agent:
 
 ```text
 Import the only STEP file in this folder into a new project and open the workbench.
@@ -68,16 +68,17 @@ Report the solid count and overall X, Y and Z dimensions in mm.
 Leave the geometry and source file unchanged.
 ```
 
+Zoom in and click the inner wall of the through hole. Check the highlight. In **Goal**, paste this example and replace **4.4 mm** with your target diameter:
+
 ```text
-Preview widening just the mounting through hole (X=96 Y=22 mm) to 8.6 mm.
-Keep its counterbore and everything else unchanged. Do not save.
-Report both diameters. Check whether an 8.6 mm pin passes along the axis through the entire part. Contact is OK.
-If the location is ambiguous, ask me to point to it first.
+Preview widening this through hole to 4.4 mm. Keep any counterbore and everything else unchanged.
+Report the old and new diameters. Check that a pin of the new diameter passes all the way through, allowing contact.
+If the selection is unclear, ask me to point again. Do not save.
 ```
 
-To point, select the inside wall in the workbench, enter the request under **Goal**, click **Copy task for agent** and paste it into your agent.
+Click **Copy task for agent** and paste the full task into your agent. It includes the selected face. Check the marked hole in **Unsaved proposal** before asking to save.
 
-To keep the change, tell your agent: "Apply the previewed edit to the project and keep the original STEP file intact."
+To keep the change, tell your agent: "Validate the exact edit on its own, without comparison code. Stop if it fails or differs from the preview. Otherwise apply it to the project and keep the original STEP file intact."
 
 **Hand off the saved part.** When the project contains both the original and edited STEP, choose **Export → STEP + change list (ZIP)**. Send the ZIP to your colleague. It contains the saved `model.step` and a partial comparison in `model.changes.md`. Loads and simulation results stay in the project. Check fit on the model: a wider hole can still have a narrow ledge inside.
 
