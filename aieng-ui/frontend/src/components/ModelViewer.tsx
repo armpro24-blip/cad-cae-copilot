@@ -6,7 +6,8 @@ import { hotspotItems } from "../app/modelTree";
 import { meshDiagnosticsSummary } from "../app/meshDiagnostics";
 import { useGeometryReport } from "../app/useGeometryReport";
 import { useMeshPreview } from "../app/useMeshPreview";
-import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace, ViewerLoadState } from "../appTypes";
+import type { BrepGraphSnapshot, CadGenerationProgress, PickedFace } from "../appTypes";
+import type { ViewerState } from "./viewer/hooks/useAssetLoader";
 import { resolveAssetFormat } from "../appUtils";
 import type { CaeSetupOverlayResponse, FieldOverlayConfig, FieldProbe, FieldRegionCluster, FieldRegionsDocument, MeshDiagnosticsResponse, SolverFieldDescriptor, ViewAxes } from "../types";
 import { fitCameraToObject } from "./viewer/camera";
@@ -45,6 +46,7 @@ const VIEW_KEYS: Record<string, ViewName> = { "1": "iso", "2": "front", "3": "ri
 export function ModelViewer({
   assetUrl,
   assetFormat,
+  showSavedModel,
   dataVersion,
   fieldDescriptor,
   fieldOverlayConfig,
@@ -65,6 +67,7 @@ export function ModelViewer({
 }: {
   assetUrl?: string | null;
   assetFormat?: string | null;
+  showSavedModel?: boolean;
   /** Changes when the package's mesh or results may have changed. */
   dataVersion?: string | null;
   fieldDescriptor?: SolverFieldDescriptor | null;
@@ -90,7 +93,7 @@ export function ModelViewer({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const objectRef = useRef<THREE.Object3D | null>(null);
   const [objectReadyKey, setObjectReadyKey] = useState(0);
-  const [viewerState, setViewerState] = useState<{ status: ViewerLoadState; detail: string }>({
+  const [viewerState, setViewerState] = useState<ViewerState>({
     status: "idle",
     detail: "Waiting for preview asset",
   });
@@ -424,6 +427,10 @@ export function ModelViewer({
       <div className="viewer-canvas" ref={hostRef} />
       {!webglMissing && assetUrl && (
         <ViewerToolbar toggles={toggles} onView={look} onFit={() => look()}>
+          {showSavedModel && !compareGlb && !fieldDescriptor && viewerState.status === "ready" &&
+            viewerState.assetUrl === assetUrl && viewerState.assetFormat === assetFormat && (
+              <strong className="viewer-dock">3D view: saved model</strong>
+            )}
           {changeNote}
           {showMeshPreview && meshPreview && (
             <div className="viewer-dock viewer-mesh-facts">

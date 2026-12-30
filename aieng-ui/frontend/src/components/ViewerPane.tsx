@@ -22,6 +22,7 @@ type ViewerPaneProps = {
   designReview?: DesignReview;
   selectedProject: ProjectRecord | null;
   effectiveViewerFormat: string | null;
+  showSavedModel: boolean;
   dataVersion: string;
   activeFieldDescriptor: SolverFieldDescriptor | null;
   selectedCaeField: string;
@@ -54,6 +55,7 @@ export function ViewerPane({
   designReview,
   selectedProject,
   effectiveViewerFormat,
+  showSavedModel,
   dataVersion,
   activeFieldDescriptor,
   selectedCaeField,
@@ -121,6 +123,7 @@ export function ViewerPane({
         <ModelViewer
           assetUrl={effectiveViewerUrl}
           assetFormat={effectiveViewerFormat}
+          showSavedModel={showSavedModel && !designReview}
           dataVersion={dataVersion}
           fieldDescriptor={activeFieldDescriptor}
           fieldOverlayConfig={fieldOverlayConfig}

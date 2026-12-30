@@ -583,6 +583,9 @@ export function useWorkbenchApp() {
     revokeGrant,
     resolveApproval,
     effectiveViewerFormat,
+    savedStepPreview: Boolean(packageFormat && modelId && selectedProject?.id === modelId &&
+      selectedProject.updated_at && summary?.project.updated_at === selectedProject.updated_at &&
+      (members.includes("geometry/source.step") || members.includes("geometry/generated.step"))),
     activeFieldDescriptor,
     selectedCaeField,
     setSelectedCaeField,

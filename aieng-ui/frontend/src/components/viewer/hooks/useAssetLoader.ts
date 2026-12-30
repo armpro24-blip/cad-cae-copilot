@@ -31,6 +31,13 @@ function lightCadMesh(node: THREE.Object3D) {
   }
 }
 
+export type ViewerState = {
+  status: ViewerLoadState;
+  detail: string;
+  assetUrl?: string | null;
+  assetFormat?: string | null;
+};
+
 /**
  * Load a GLB or STL preview asset into the scene, fit the camera, and report
  * load state. Result fields are painted by `useFieldColorOverlay`, so switching
@@ -44,7 +51,7 @@ export function useAssetLoader(
   assetUrl: string | null | undefined,
   assetFormat: string | null | undefined,
   onObjectReady: () => void,
-  setViewerState: (state: { status: ViewerLoadState; detail: string }) => void,
+  setViewerState: (state: ViewerState) => void,
 ) {
   // Stable callback refs so the effect can read the latest callbacks
   // without adding them to the dependency array.
@@ -94,7 +101,7 @@ export function useAssetLoader(
         return;
       }
 
-      setSafeViewerState("ready", "");
+      setViewerStateRef.current({ status: "ready", detail: "", assetUrl, assetFormat });
       onObjectReadyRef.current();
     };
 

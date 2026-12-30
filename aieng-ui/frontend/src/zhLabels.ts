@@ -17,6 +17,7 @@ export const zhLabels: Record<string, string> = {
   "Export files": "导出文件",
   "Export failed": "导出失败",
   "Unsaved proposal": "未保存的方案",
+  "3D view: saved model": "3D 视图：已保存的模型",
   "Dismiss proposal": "关闭方案预览",
   "Export uses the saved model. To keep this change, ask your agent to verify and save it. × hides the preview. It may return on reload.":
     "导出使用已保存的模型。要保留这次修改，请让 Agent 核验后保存。点 × 仅隐藏预览，刷新后可能再次显示。",
