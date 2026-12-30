@@ -89,6 +89,47 @@ normally are; if the response says there are no editable parameters, ask:
 
 > 这个模型有哪些尺寸是可以直接改的？
 
+### How far can one pin travel through both slots?
+
+Download the [hanger STEP](https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/398e28462638aa1ce4d234d187b169a271d557bf/Industrial%20Design/Connectors/Ironsmith%20Parts/SAET200_L64_H83.step) by BERSERK from the FreeCAD Parts Library ([CC BY 3.0](https://github.com/FreeCAD/FreeCAD-library/blob/398e28462638aa1ce4d234d187b169a271d557bf/LICENSE-Assets)). Import it into a new project. Choose one prompt below. No solver needed.
+
+下载上面的吊架 STEP，导入新工程。任选下方一条指令，无需仿真。
+
+```text
+On each side of the hanger, turn just the middle hole in the row of three
+into a symmetric through slot along Z. Keep the original hole diameter as
+the slot width. One straight 3.6 mm pin along X passes through both slots.
+Can its center travel 4 mm either way from the original nominal center?
+Keep at least 0.2 mm radial clearance throughout and 2.5 mm of material
+between each slot and its neighboring holes. Each slot and neighboring
+hole can shift independently by ±0.2 mm along Z. Everything else is exact.
+If necessary, reduce travel in 0.1 mm steps. Preview the shortest slots
+for the maximum guaranteed travel. Check that nothing else changes.
+Do not save.
+```
+
+```text
+两侧耳板各有一排三个孔。
+请只把各排中间孔改成沿 Z 的对称长圆通槽，宽度等于原孔径，两侧共用一根沿 X 的直径 3.6 mm 销。
+希望销心从原名义中点上下各走 4 mm，整个行程中销和槽壁至少留 0.2 mm 径向间隙，槽与上下邻孔之间至少留 2.5 mm 材料。
+每条槽和每个邻孔可各自独立沿 Z 平移 ±0.2 mm，其余尺寸准确，销不倾斜。
+若做不到，请给出以 0.1 mm 为步长的最大保证单边行程，预览能实现它的最短对称槽，核对其余结构不变。
+只看预览，不落盘改型。
+```
+
+<details>
+<summary>Check your answer · 核对答案</summary>
+
+**2.9 mm each way.** Both slots are 4 mm wide and 10.2 mm long overall. The 3.6 mm pin plus clearance fills the width. The straight section extends 3.1 mm each way from the center. A 0.2 mm shift leaves 2.9 mm of guaranteed travel.
+
+Why stop there? The neighboring holes are 10 mm away. Subtract the two 2 mm radii, 3.1 mm to the slot end center and 0.4 mm for opposing shifts. That leaves exactly 2.5 mm of material. Another 0.1 mm of travel would leave 2.4 mm.
+
+**上下各 2.9 mm。** 两槽均宽 4 mm、总长 10.2 mm。直径 3.6 mm 的销加上两侧间隙正好占满槽宽。槽中心到圆头中心为 3.1 mm，扣除 0.2 mm 的位置偏差，保证行程为单边 2.9 mm。
+
+相邻孔中心距为 10 mm。减去两个 2 mm 的半径、3.1 mm 的延伸量和相向偏移的 0.4 mm，刚好剩 2.5 mm 材料。行程再增加 0.1 mm，最薄处就只剩 2.4 mm。
+
+</details>
+
 ## 4. Run a static analysis
 
 > 左端固定，右端加 50N 向下的力，用 6061 铝，跑一个静力学分析。

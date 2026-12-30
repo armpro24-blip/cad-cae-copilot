@@ -142,6 +142,7 @@ Tried your own part? [Tell us what worked or where you got stuck](https://github
 | **Change** | "Make the wall 12 mm thick." "Undo that." |
 | **Measure a STEP file** | "Measure the diameters and center spacing of the two mounting holes on the front face. Leave the file unchanged and skip project creation." |
 | **[Compare two STEP files](docs/prompt-guide.md#will-the-revised-flange-fit)** | "Will the supplier's revised flange still fit the six pins on our fixture?" |
+| **[Design within limits](docs/prompt-guide.md#how-far-can-one-pin-travel-through-both-slots)** | "Can the pin move 4 mm each way? If not, show me the longest travel that fits." |
 | **Standard parts** | "Insert an M8 bolt and list the parts." |
 | **Simulate** | "Fix the bottom, put 25 N·m on the shaft end, include its own weight." |
 | **Optimize** | "Find the lightest thickness that moves 0.58 mm at most." |
