@@ -12,7 +12,7 @@
 
 </div>
 
-用平常的话说出零件、载荷或要改的地方。Claude Code、Codex、Cursor、Copilot 等支持 MCP 的 AI 助手会用 [build123d](https://github.com/gumyr/build123d) 建模，用 [CalculiX](http://www.calculix.de/) 仿真。你得到的是真实的 STEP 文件和求解结果。所有计算都在你的电脑上进行，AI 服务商能看到助手读取的内容。
+用平常的话说出零件、载荷或要改的地方。Claude Code、Codex、Cursor、Copilot 等支持 MCP 的 AI 助手会用 [build123d](https://github.com/gumyr/build123d) 建模，用 [CalculiX](http://www.calculix.de/) 仿真。你得到的是真实的 STEP 文件和求解结果。建模和仿真在本机运行。云端助手可能会把工具返回的结果传给服务商。
 
 <sub>上图的几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，变形放大了 100 倍。</sub>
 
@@ -60,7 +60,7 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 可以直接看助手报告的尺寸和通行检查结果。工作台的 **未保存的方案**（Unsaved proposal） 显示预览，三维视图仍是已保存的零件。
 
-**3. 换成自己的 STEP。** 把一份可以和助手共享的副本单独放进新文件夹，在那里重启助手。先发给助手：
+**3. 换成自己的 STEP。** 建模在本机运行，但助手的服务商可能收到零件尺寸。不确定能否共享时，请继续用示例。确认后把一份 STEP 副本单独放进新文件夹，在那里重启助手，发给它：
 
 ```text
 将这个文件夹里唯一的 STEP 文件导入新工程，打开工作台。
