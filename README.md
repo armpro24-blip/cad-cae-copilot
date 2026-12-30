@@ -87,7 +87,7 @@ To keep the change, tell your agent: "Validate the exact edit on its own, withou
 
 Undo history stays in the sender's workspace. Ask your agent:
 
-> Keep the received project intact. Find the STEP that matches the geometry revision immediately before the last edit. Show the evidence. If you can verify the match, open that STEP in a new project and check the changed dimension. Otherwise stop and tell me what to request from the sender.
+> Keep the received project intact. Show which STEP matches the revision immediately before the last edit and how you know. Check the last edit and match STEP hashes against the geometry revisions in saved solver inputs, if available. If unsure, stop and tell me what to request from the sender. Otherwise export that STEP using a new filename without a folder prefix. Verify its hash, open it in a new project and remeasure the changed dimension.
 
 The original STEP can be several edits behind. A new STEP import recovers geometry only. Ask the sender for a saved copy of the earlier project if you also need its loads or results.
 
