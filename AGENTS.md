@@ -420,10 +420,10 @@ single-part edit.
   fed by `useEditableParameters` → `GET /api/projects/{id}/editable-parameters`,
   shaped by the pure
   [`editableParameters.ts`](aieng-ui/frontend/src/app/editableParameters.ts)). It
-  groups parameters by scope (local / global-shared / unscoped, color-coded),
-  shows each parameter's current value + allowed range + editable constant, and a
-  **Review** opens a proposal (`parametric-edit-proposals`) with the change, its
-  scope and risks. The model changes only on **Approve and apply**.
+  lists each part's dimensions under its name, then those shared by several parts.
+  After typing a value, **Review** opens a proposal (`parametric-edit-proposals`)
+  below the dimension with the change and its risks. The model changes only on
+  **Apply**.
 - **Sibling read-only panels (Checks tab).** Their action buttons put a sentence
   into the Task tab's goal field. They surface backend audits the agent already produces:
   - **Critique panel** ([`CritiquePanel.tsx`](aieng-ui/frontend/src/components/CritiquePanel.tsx),

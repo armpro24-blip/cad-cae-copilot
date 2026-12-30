@@ -108,8 +108,7 @@ def _protected_feature_risks(
             "kind": "protected_geometry_signal",
             "matched_tokens": matched,
             "message": (
-                f"Parameter name signals protected geometry ({', '.join(matched)}); "
-                "confirm the change does not break bolt patterns, interfaces, or fits."
+                f"Check that bolts, mating faces and fits still match ({', '.join(matched)})."
             ),
         })
 

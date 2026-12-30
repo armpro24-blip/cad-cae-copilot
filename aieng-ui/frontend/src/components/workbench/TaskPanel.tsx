@@ -89,8 +89,6 @@ export function TaskPanel({
           </ul>
         ) : missingTarget ? (
           <p className="wb-hint" role="status">Select a target again or choose “Anything in the model” below.</p>
-        ) : !selectionShared ? (
-          <p className="wb-hint" role="status">Project selection unconfirmed.</p>
         ) : (
           <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
         )}
@@ -127,9 +125,10 @@ export function TaskPanel({
         {!hasSetup && !goal && (
           <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
         )}
-        {!selectionShared && selection.length > 0 && <p className="wb-hint" role="status">Project selection unconfirmed.</p>}
-        {selectionShared && selection.length > 0 && (
-          <p className="wb-hint">Selection shared for this project. Copy the task to include its project ID.</p>
+        {selection.length > 0 && (
+          <p className="wb-hint" role="status">
+            {selectionShared ? "Your agent can see this selection." : "Your agent cannot see this selection yet."}
+          </p>
         )}
         {copyState?.ok && <p className="wb-hint" role="status">Copied. Paste it into your agent; its steps appear below as it works.</p>}
         {copyState && !copyState.ok && (
@@ -154,16 +153,24 @@ export function TaskPanel({
 
       <section className="wb-section" aria-label="Do it yourself">
         <h3><span>Without an agent</span></h3>
-        <EditableParametersPanel parameters={relevant} onPreview={(param, value) => setEdit({ param, value })} />
-        {edit && (
-          <ParametricEditProposalPanel
-            projectId={project.id}
-            param={edit.param}
-            value={edit.value}
-            onApplied={() => { setEdit(null); onGeometryEdited(); }}
-            onCancelled={() => setEdit(null)}
-          />
-        )}
+        <EditableParametersPanel
+          parameters={relevant}
+          onPreview={(param, value) => setEdit({ param, value })}
+          onReviewOutdated={() => setEdit(null)}
+          review={edit && {
+            param: edit.param,
+            card: (
+              <ParametricEditProposalPanel
+                projectId={project.id}
+                param={edit.param}
+                value={edit.value}
+                hasSetup={hasSetup}
+                onApplied={() => { setEdit(null); onGeometryEdited(); }}
+                onCancelled={() => setEdit(null)}
+              />
+            ),
+          }}
+        />
         {hasSetup ? (
           <button type="button" className="wb-button" disabled={solvePending} onClick={onRequestSolve}>
             <Play aria-hidden />

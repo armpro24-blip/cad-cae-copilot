@@ -74,9 +74,8 @@ describe("ParametricEditProposalPanel", () => {
     expect(screen.getByText(/120 → 200/)).toBeTruthy();
 
     await waitFor(() => {
-      expect(document.body.textContent).toContain("Approve and apply");
+      expect(document.body.textContent).toContain("Apply");
     });
-    expect(document.body.textContent).toMatch(/BODY_LENGTH/);
     expect(document.body.textContent).toMatch(/Make it longer/i);
     expect(api.createParametricEditProposal).toHaveBeenCalledWith("proj_001", {
       featureId: "feat_001",
@@ -94,7 +93,7 @@ describe("ParametricEditProposalPanel", () => {
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={900} />);
     await screen.findByText("Above the allowed maximum");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("button", { name: "Approve and apply" });
+    await screen.findByRole("button", { name: "Apply" });
   });
 
   it("displays protected-feature risks and design-target impacts", async () => {
@@ -127,9 +126,9 @@ describe("ParametricEditProposalPanel", () => {
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} onApplied={onApplied} />);
     await waitFor(() => {
-      expect(document.body.textContent).toContain("Approve and apply");
+      expect(document.body.textContent).toContain("Apply");
     });
-    fireEvent.click(screen.getByText(/Approve and apply/i));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     await waitFor(() => {
       expect(onApplied).toHaveBeenCalled();
@@ -148,9 +147,9 @@ describe("ParametricEditProposalPanel", () => {
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} onApplied={onApplied} />);
     await waitFor(() => {
-      expect(document.body.textContent).toContain("Approve and apply");
+      expect(document.body.textContent).toContain("Apply");
     });
-    fireEvent.click(screen.getByText(/Approve and apply/i));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     await waitFor(() => {
       expect(document.body.textContent).toContain("Scope risk confirmation required");
@@ -165,10 +164,23 @@ describe("ParametricEditProposalPanel", () => {
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} onCancelled={onCancelled} />);
     await waitFor(() => {
-      expect(document.body.textContent).toContain("Approve and apply");
+      expect(document.body.textContent).toContain("Apply");
     });
-    fireEvent.click(screen.getByRole("button", { name: /Reject/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancelled).toHaveBeenCalled();
+  });
+
+  it("says so when the check finds that a listed local dimension is shared", async () => {
+    vi.mocked(api.createParametricEditProposal).mockResolvedValue(makeProposal({
+      scope: "global",
+      scope_risk: { scope: "global", reason: "also positions the rib", confirmation_field: "confirmScopeRisk" },
+    }));
+    const view = render(<ParametricEditProposalPanel projectId="proj_001" param={param()} value={200} />);
+    expect(await screen.findByText("also positions the rib")).toBeTruthy();
+    view.unmount();
+    render(<ParametricEditProposalPanel projectId="proj_001" param={param({ scope: "global" })} value={200} />);
+    await screen.findByRole("button", { name: "Apply" });
+    expect(screen.queryByText("also positions the rib")).toBeNull();
   });
 
   it("passes confirmScopeRisk=true for global parameters", async () => {
@@ -181,9 +193,9 @@ describe("ParametricEditProposalPanel", () => {
 
     render(<ParametricEditProposalPanel projectId="proj_001" param={param({ scope: "global" })} value={200} />);
     await waitFor(() => {
-      expect(document.body.textContent).toContain("Approve and apply");
+      expect(document.body.textContent).toContain("Apply");
     });
-    fireEvent.click(screen.getByText(/Approve and apply/i));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     await waitFor(() => {
       expect(api.applyParametricEditProposal).toHaveBeenCalledWith("proj_001", "pep_abc123", true);
