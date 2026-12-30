@@ -161,3 +161,34 @@ def test_explicit_override_trumps_rule_pack() -> None:
     assert result["rules_applied"]["min_wall_mm"] == 5.0
     findings = [f for f in result["findings"] if f["rule"] == "min_wall_thickness"]
     assert findings
+
+
+def test_edit_that_seals_a_cavity_is_reported_and_an_open_pocket_is_not(tmp_path):
+    pytest.importorskip("build123d")
+    from app import app_factory, cad_generation
+    from test_parametric_edit_proposal import _make_project, _make_settings
+
+    settings = _make_settings(tmp_path)
+    app_factory.create_app(settings)
+    pid = _make_project(settings, "arm")
+
+    def run(code, mode):
+        return cad_generation.execute_build123d_code(settings, pid, {
+            "code": f"from build123d import *\nresult = {code}\nresult.label = 'arm'", "mode": mode, "thumbnail": False})
+
+    run("Box(100, 30, 14)", "replace")
+    pocket = run("previous_result - Pos(0, 0, 5) * Box(80, 20, 8)", "append")
+    assert "closed_cavity" not in str(pocket["critique_diff"])
+    sealed = run("previous_result - Pos(0, 0, -4) * Box(80, 20, 2)", "append")
+    assert sealed["critique_diff"]["verdict"] == "fail"
+    assert sealed["critique_diff"]["introduced"][0]["rule"] == "closed_cavity"
+
+
+def test_imported_step_keeps_its_sealed_cavity(tmp_path):
+    build123d = pytest.importorskip("build123d")
+    from aieng.geometry.backend import _extract_topology_ocp
+
+    step = tmp_path / "hollow.step"
+    build123d.export_step(build123d.Box(100, 30, 14) - build123d.Box(80, 20, 8), str(step))
+    solids = [e for e in _extract_topology_ocp(step.read_bytes())["entities"] if e["type"] == "solid"]
+    assert [s["closed_cavities"] for s in solids] == [1]

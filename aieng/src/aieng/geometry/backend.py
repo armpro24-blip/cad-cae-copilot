@@ -435,7 +435,7 @@ def _build_entities_ocp(
     for orientation-independent, stable edge→face adjacency mapping.
     """
     from OCP.TopExp import TopExp_Explorer, TopExp
-    from OCP.TopAbs import TopAbs_SOLID, TopAbs_FACE, TopAbs_EDGE
+    from OCP.TopAbs import TopAbs_SOLID, TopAbs_SHELL, TopAbs_FACE, TopAbs_EDGE
     from OCP.TopoDS import TopoDS
     from OCP.TopTools import (
         TopTools_IndexedMapOfShape,
@@ -551,6 +551,14 @@ def _build_entities_ocp(
         bb = bbox_of(solid)
         if bb:
             entity["bounding_box"] = bb
+        # A solid has one outer shell. Every further shell bounds a sealed cavity.
+        cavities = -1
+        shells = TopExp_Explorer(solid, TopAbs_SHELL)
+        while shells.More():
+            cavities += 1
+            shells.Next()
+        if cavities > 0:
+            entity["closed_cavities"] = cavities
         faces = TopExp_Explorer(solid, TopAbs_FACE)
         while faces.More():
             index = face_map.FindIndex(faces.Current())
