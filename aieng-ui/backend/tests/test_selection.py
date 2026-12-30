@@ -68,6 +68,25 @@ def test_model_without_change_record_accepts_viewer_selection(viewer):
     assert client.put(url + "/selection", json=payload).status_code == 200
 
 
+def test_viewer_reads_current_selection_after_conflict_and_rebuild(viewer, monkeypatch):
+    from app import agent_activity
+
+    events = []
+    monkeypatch.setattr(agent_activity, "publish", events.append)
+    client, url, package = viewer
+    endpoint = url + "/selection"
+    payload = {**model_identity(package), "items": [FACE], "selected_at": "2026-01-01T12:00:01Z"}
+    assert client.put(endpoint, json=payload).status_code == 200
+    assert events[-1] == {"type": "selection_changed", "project_id": url.split("/")[-1]}
+    earlier = {**payload, "items": [], "selected_at": "2026-01-01T12:00:00Z"}
+    assert client.put(endpoint, json=earlier).status_code == 409
+    current = client.get(endpoint).json()
+    assert current["selection_state"] == "current"
+    assert current["selection"] == client.get(url + "/agent-context").json()["selection"]
+    write_package(package, 1)
+    assert client.get(endpoint).json() == {**model_identity(package), "selection_state": "stale", "selection": None}
+
+
 def test_selected_face_uses_stored_topology(viewer):
     client, url, package = viewer
     facts = {
@@ -291,6 +310,7 @@ print(json.dumps([c['selection_state'], c['selection'], c['view']]))
     assert cleared["view"] == VIEW
     assert "selected_face" not in cleared
     assert "clarification" in cleared["selection_guidance"]
+    assert "last pick or clear" in cleared["selection_guidance"]
 
     write_package(package, 12)
     assert context()["view"] is None

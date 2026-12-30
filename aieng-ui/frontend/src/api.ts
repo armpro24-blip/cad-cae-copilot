@@ -217,6 +217,8 @@ export const api = {
       body: JSON.stringify({ expected_revision_id: expectedRevisionId, redo }),
       timeoutMs: 120000,
     }),
+  getSelection: (projectId: string, signal?: AbortSignal) =>
+    request<import("./types").SelectionSnapshot>(`/api/projects/${encodeURIComponent(projectId)}/selection`, { signal }),
   putSelection: (projectId: string, selection: SharedSelection, signal?: AbortSignal) =>
     request<unknown>(`/api/projects/${encodeURIComponent(projectId)}/selection`, {
       method: "PUT",
