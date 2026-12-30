@@ -934,7 +934,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "stress_peak_run": {
             "type": "string",
-            "description": "Exclusive. Exact run ID: static FRD nodal von Mises peak (MPa), node and undeformed XYZ (mm).",
+            "description": "Exact run ID: static FRD nodal von Mises peak (MPa), node and undeformed XYZ (mm).",
+        },
+        "include_static_setup": {
+            "type": "boolean",
+            "description": "stress_peak_run only: add available static_model and force_balance.",
         },
         "displacement_peak_run": {
             "type": "string",

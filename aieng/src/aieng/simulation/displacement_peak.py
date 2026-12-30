@@ -215,12 +215,12 @@ def archived_displacement_peak(package: Path, run_id: str) -> dict:
     return _archived_peak(package, run_id, "DISP")
 
 
-def archived_stress_peak(package: Path, run_id: str) -> dict:
-    """Return bounded global nodal von Mises evidence for one archived static run."""
-    return _archived_peak(package, run_id, "STRESS")
+def archived_stress_peak(package: Path, run_id: str, *, include_static_setup: bool = False) -> dict:
+    """Return archived nodal von Mises evidence, optionally with static model and force balance."""
+    return _archived_peak(package, run_id, "STRESS", include_static_setup=include_static_setup)
 
 
-def _archived_peak(package: Path, run_id: str, field: str) -> dict:
+def _archived_peak(package: Path, run_id: str, field: str, *, include_static_setup: bool = False) -> dict:
     if not isinstance(run_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", run_id):
         raise ValueError("Expected a run ID containing only letters, digits, underscores or hyphens")
     prefix = f"simulation/runs/{run_id}/"
@@ -266,12 +266,15 @@ def _archived_peak(package: Path, run_id: str, field: str) -> dict:
             evidence = _static_run_evidence(package, archive, run_id, meta, path)
             if stress:
                 peak["warnings"].extend(evidence.pop("warnings", []))
+                evidence.pop("load_set_displacements", None)
+                evidence.pop("load_set_displacement_bounds", None)
+                if not include_static_setup:
+                    evidence.pop("force_balance", None)
+                    evidence.pop("static_model", None)
                 return {
                     "run_id": run_id, "frd_member": frd, "static_deck_member": deck,
                     "length_unit": unit, "unit_source": "manifest.json:units.length,units.stress",
-                    **peak, **{k: v for k, v in evidence.items() if k not in (
-                        "force_balance", "load_set_displacements", "load_set_displacement_bounds", "static_model",
-                    )},
+                    **peak, **evidence,
                 }
             data, coords, lines = _field(path, "DISP")
             values = data["node_data"]

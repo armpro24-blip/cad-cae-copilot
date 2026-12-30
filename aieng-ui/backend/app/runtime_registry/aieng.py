@@ -331,7 +331,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             )
         from ..project_io import require_project_package
 
-        if "stress_peak_run" in inp and inp.keys() - {"project_id", "stress_peak_run"}:
+        if "include_static_setup" in inp:
+            if "stress_peak_run" not in inp:
+                raise HTTPException(422, "include_static_setup requires stress_peak_run")
+            if not isinstance(inp["include_static_setup"], bool):
+                raise HTTPException(422, "include_static_setup must be boolean")
+        if "stress_peak_run" in inp and inp.keys() - {"project_id", "stress_peak_run", "include_static_setup"}:
             raise HTTPException(422, "Cannot combine stress_peak_run with other options")
         if "compare_step_pair" in inp:
             if inp["compare_step_pair"] is not True:
@@ -373,7 +378,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             package = require_project_package(active_settings, pid)
             try:
                 if "stress_peak_run" in inp:
-                    return archived_stress_peak(package, inp["stress_peak_run"])
+                    return archived_stress_peak(
+                        package, inp["stress_peak_run"], include_static_setup=inp.get("include_static_setup", False)
+                    )
                 return archived_displacement_peak(package, inp["displacement_peak_run"])
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -1995,8 +2002,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_inspect_package,
         read_only=True,
         description=(
-            "Inspect setup, geometry and results. Pass project_id alone for an overview or add ONE option "
-            "per call. Query faces and run peaks separately. With permission import each .aieng: "
+            "project_id alone: setup, geometry and results. One query per call. With permission import each .aieng: "
             "aieng_create_project, aieng_guide package once, aieng_convert(project_id, sourcePath). "
             "Use project_id=original, compare_step_to={project_id:edited, reference_member:source} for STEP "
             "changes and nominal mass when available. Map assemblies via body_map. compare_step_pair "
