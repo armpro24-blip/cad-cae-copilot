@@ -5633,7 +5633,11 @@ def _runner_subprocess_env() -> dict[str, str]:
     executes at all (measured 2026-08-10 — even ``python -c "print('hi')"``
     hangs until its timeout; with DEVNULL it returns instantly).
     """
-    return dict(os.environ)
+    env = dict(os.environ)
+    if sys.platform == "linux":
+        # BLAS thread stacks can exhaust the CAD address-space limit during preview.
+        env.setdefault("OPENBLAS_NUM_THREADS", "1")
+    return env
 
 
 _IMPORTED_STEP = "geometry/source.step"

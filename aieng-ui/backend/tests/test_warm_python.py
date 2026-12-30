@@ -21,6 +21,15 @@ build123d.marked = True
 """
 
 
+def test_linux_cad_threads_respect_the_operator(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+    assert cad._runner_subprocess_env()["OPENBLAS_NUM_THREADS"] == "1"
+    assert "OPENBLAS_NUM_THREADS" not in os.environ
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "3")
+    assert cad._runner_subprocess_env()["OPENBLAS_NUM_THREADS"] == "3"
+
+
 @pytest.fixture
 def env(tmp_path: Path):
     """An environment whose build123d is an empty stub, so no CAD stack is needed."""
