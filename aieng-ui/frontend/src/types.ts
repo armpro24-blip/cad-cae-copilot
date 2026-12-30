@@ -1531,6 +1531,19 @@ export type UndoResponse = {
 /** Screen right and up, as directions in model coordinates. */
 export type ViewAxes = { right: number[]; up: number[] };
 
+type SelectionItem = {
+  pointer: string;
+  kind: "face" | "group" | "feature" | "part" | "load" | "support" | "hotspot";
+  face_ids: string[];
+};
+
+export type SelectionSnapshot = {
+  geometry_id: string | null;
+  revision_id: string | null;
+  selection_state: "current" | "none" | "stale";
+  selection: { items: SelectionItem[] } | null;
+};
+
 export type SharedSelection = {
   geometry_id: string | null;
   revision_id: string;

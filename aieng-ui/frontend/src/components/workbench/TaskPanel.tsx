@@ -89,6 +89,8 @@ export function TaskPanel({
           </ul>
         ) : missingTarget ? (
           <p className="wb-hint" role="status">Select a target again or choose “Anything in the model” below.</p>
+        ) : !selectionShared ? (
+          <p className="wb-hint" role="status">Project selection unconfirmed.</p>
         ) : (
           <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
         )}
@@ -125,6 +127,7 @@ export function TaskPanel({
         {!hasSetup && !goal && (
           <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
         )}
+        {!selectionShared && selection.length > 0 && <p className="wb-hint" role="status">Project selection unconfirmed.</p>}
         {selectionShared && selection.length > 0 && (
           <p className="wb-hint">Selection shared for this project. Copy the task to include its project ID.</p>
         )}

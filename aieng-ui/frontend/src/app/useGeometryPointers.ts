@@ -7,7 +7,6 @@ import type { PointerToken } from "../components/PointerText";
 import { faceItem } from "./modelTree";
 
 type UseGeometryPointersArgs = {
-  projectId: string | null;
   selectedId: string | null;
   modelKey: string;
   // Changes when the selected project's geometry is rebuilt; triggers a
@@ -23,27 +22,28 @@ export const faceIdsOf = (item: PickedFace): string[] =>
   item.faceIds ?? [faceIdOf(item)].filter((id): id is string => id !== null);
 
 /** The one selection shared by the 3D view, the model browser and the agent task. */
-export function useGeometryPointers({ projectId, selectedId, modelKey, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
-  const viewer = useMemo(() => Symbol(modelKey), [modelKey]);
-  const [picks, setPicks] = useState({ viewer, projectId, touched: false, selection: [] as PickedFace[] });
-  const { selection } = picks;
+export function useGeometryPointers({ selectedId, modelKey, geometryVersion = null, setNotice }: UseGeometryPointersArgs) {
   const [brepSnapshot, setBrepSnapshot] = useState<BrepGraphSnapshot | null>(null);
-  const [checkedFor, setCheckedFor] = useState<string | null>(null);
+  const [checkedFor, setCheckedFor] = useState<{ version: string; geometryId: unknown; revisionId: unknown } | null>(null);
+  const viewer = useMemo(() => Symbol(modelKey), [modelKey, checkedFor?.geometryId, checkedFor?.revisionId]);
+  const [picks, setPicks] = useState({ viewer, modelKey, touched: false, selection: [] as PickedFace[] });
+  const { selection } = picks;
 
   // Reset before rendering children; a recycled face ID is not a surviving pick.
   if (picks.viewer !== viewer) {
-    // A conversion invalidates our picks; opening another project is not a clear.
-    setPicks({ viewer, projectId, touched: picks.projectId === projectId && picks.touched, selection: [] });
-    setBrepSnapshot(null);
-    setCheckedFor(null);
+    setPicks({ viewer, modelKey, touched: false, selection: [] });
+    if (picks.modelKey !== modelKey) {
+      setBrepSnapshot(null);
+      setCheckedFor(null);
+    }
   }
 
-  const setSelection = useCallback((update: (items: PickedFace[]) => PickedFace[]) => {
+  const setSelection = useCallback((update: (items: PickedFace[]) => PickedFace[], touched = true) => {
     // A pick-face request from the previous viewer can finish after replacement.
     setPicks(current => {
       if (current.viewer !== viewer) return current;
       const selection = update(current.selection);
-      return selection === current.selection ? current : { ...current, selection, touched: true };
+      return selection === current.selection ? current : { ...current, selection, touched };
     });
   }, [viewer]);
 
@@ -62,11 +62,11 @@ export function useGeometryPointers({ projectId, selectedId, modelKey, geometryV
         const next = parseBrepGraphSnapshot(raw);
         setBrepSnapshot(next);
         // A rebuild can retire faces; a selection must never name one that is gone.
-        setSelection((items) => {
-          const kept = items.filter((item) => faceIdsOf(item).every((id) => next.faces[id]));
-          return kept.length === items.length ? items : kept;
+        setPicks(current => {
+          const kept = current.selection.filter(item => faceIdsOf(item).every(id => next.faces[id]));
+          return kept.length === current.selection.length ? current : { ...current, selection: kept, touched: false };
         });
-        setCheckedFor(`${selectedId}:${geometryVersion}`);
+        setCheckedFor({ version: `${selectedId}:${geometryVersion}`, geometryId: raw.geometry_id, revisionId: raw.revision_id });
       } catch {
         if (!controller.signal.aborted) setBrepSnapshot(null);
       }
@@ -76,7 +76,7 @@ export function useGeometryPointers({ projectId, selectedId, modelKey, geometryV
     };
     // geometryVersion re-fetches the graph after an in-place geometry rebuild
     // (e.g. agent cad.execute_build123d) so highlight + pick track new faces.
-  }, [selectedId, geometryVersion, setSelection]);
+  }, [selectedId, geometryVersion, modelKey]);
 
   /** Replace the selection, or with `additive` add/remove one object. */
   const select = useCallback((picked: PickedFace, additive = false) => {
@@ -90,6 +90,9 @@ export function useGeometryPointers({ projectId, selectedId, modelKey, geometryV
   }, [brepSnapshot, setSelection]);
 
   const clearSelection = useCallback(() => setSelection(() => []), [setSelection]);
+  const restoreSelection = useCallback((expected: PickedFace[], saved: PickedFace[]) => {
+    setSelection(items => items === expected ? saved : items, false);
+  }, [setSelection]);
 
   const highlightedFaceIds = useMemo(
     () => new Set(selection.flatMap(faceIdsOf)),
@@ -128,7 +131,8 @@ export function useGeometryPointers({ projectId, selectedId, modelKey, geometryV
   return {
     selection, select, clearSelection, highlightedFaceIds, brepSnapshot, pointerContextValue,
     selectionTouched: picks.touched,
+    restoreSelection,
     /** False while the faces of a new geometry are still being read. */
-    selectionChecked: checkedFor === `${selectedId}:${geometryVersion}`,
+    checkedModel: checkedFor?.version === `${selectedId}:${geometryVersion}` ? checkedFor : null,
   };
 }

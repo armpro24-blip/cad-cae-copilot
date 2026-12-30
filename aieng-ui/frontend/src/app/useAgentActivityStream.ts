@@ -70,6 +70,7 @@ export function useAgentActivityStream({
   const selectedIdRef = useRef<string | null>(selectedId);
   const [proposal, setProposal] = useState<{ projectId: string; id: string | null; version?: string } | null>(null);
   const [subscribed, setSubscribed] = useState(false);
+  const [selectionVersion, setSelectionVersion] = useState(0);
   const lookup = useRef<AbortController | null>(null);
   const dismissed = useRef<string[]>([]);
 
@@ -180,6 +181,7 @@ export function useAgentActivityStream({
       }
       setLiveSyncLastEventAt(new Date().toISOString());
       if (event.type === "connected") {
+        setSelectionVersion(value => value + 1);
         setSubscribed(true);
         setLiveSyncStatus("live");
         setLiveSyncDetail("Live updates connected");
@@ -187,6 +189,10 @@ export function useAgentActivityStream({
       }
 
       const current = selectedIdRef.current;
+      if (event.type === "selection_changed") {
+        if (event.project_id === current) setSelectionVersion(value => value + 1);
+        return;
+      }
       const currentSession = activeSessionIdRef.current;
       const isBuildDone =
         event.type === "tool_completed" &&
@@ -342,6 +348,7 @@ export function useAgentActivityStream({
     const timer = window.setInterval(() => {
       const current = selectedIdRef.current;
       if (current) {
+        setSelectionVersion(value => value + 1);
         void refreshProjectsRef.current(current).then(
           () => setLiveSyncStatus((status) => (status === "offline" ? "polling" : status)),
           () => setLiveSyncStatus((status) => (status === "live" ? status : "offline")),
@@ -380,5 +387,6 @@ export function useAgentActivityStream({
     liveSyncStatus,
     liveSyncDetail,
     liveSyncLastEventAt,
+    selectionVersion,
   };
 }

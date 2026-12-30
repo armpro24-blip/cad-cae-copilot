@@ -295,7 +295,7 @@ it("hands off a setup task to the connected agent and keeps it selectable if cop
 
 it("copies a face with both IDs only once its graph and revision are current", async () => {
   const { refresh } = setup();
-  const graph = { entities: { faces: [{ id: "f", radius_mm: 3 }] } };
+  const graph = { geometry_id: "g", revision_id: "r1", entities: { faces: [{ id: "f", radius_mm: 3 }] } };
   const getGraph = vi.spyOn(api, "getBrepGraph").mockResolvedValue(graph);
   const diff = vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, geometry_id: "g", revision_id: "r1" });
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
@@ -315,8 +315,9 @@ it("copies a face with both IDs only once its graph and revision are current", a
   diff.mockReturnValueOnce(pendingDiff.promise);
   await refresh("v2");
   expect(result.current.selectionRevision).toBeNull();
-  await act(async () => pendingGraph.resolve(graph));
+  await act(async () => pendingGraph.resolve({ ...graph, revision_id: "r2" }));
   expect(result.current.selectionRevision).toBeNull();
+  expect(result.current.selection).toEqual([]);
   await act(async () => pendingDiff.resolve({ available: false, geometry_id: "g", revision_id: "r2" }));
   expect(result.current.selectionRevision?.revisionId).toBe("r2");
 
@@ -326,7 +327,7 @@ it("copies a face with both IDs only once its graph and revision are current", a
   await refresh("v3");
   expect(result.current.revision?.revisionId).toBe("r3");
   expect(result.current.selectionRevision).toBeNull();
-  await act(async () => unchecked.resolve(graph));
+  await act(async () => unchecked.resolve({ ...graph, revision_id: "r3" }));
   expect(result.current.selectionRevision?.revisionId).toBe("r3");
 });
 
@@ -472,29 +473,45 @@ async function activity(type: string, project_id?: string, tool = "cae.run_solve
   }));
 }
 
-it("does not clear a saved pick on open or camera changes, but shares an explicit clear", async () => {
+it("restores shared picks on open, activity and return without echoing them or camera changes", async () => {
   setup([], ready);
-  vi.spyOn(api, "getBrepGraph").mockResolvedValue({ entities: { faces: [{ id: "f" }] } });
-  vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, revision_id: "r1" });
+  const identity = { geometry_id: "g", revision_id: "r1" };
+  vi.spyOn(api, "getBrepGraph").mockResolvedValue({ ...identity, entities: { faces: [{ id: "f" }] } });
+  vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, ...identity });
   const put = vi.spyOn(api, "putSelection").mockResolvedValue({});
+  const saved = {
+    ...identity, selection_state: "current",
+    selection: { items: [{ pointer: "@face:f", kind: "face", face_ids: ["f"] }] },
+  } satisfies Awaited<ReturnType<typeof api.getSelection>>;
+  const get = vi.spyOn(api, "getSelection").mockResolvedValue(saved);
   vi.useFakeTimers();
   const { result } = renderHook(useWorkbenchApp);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(result.current.brepSnapshot?.faces.f).toBeTruthy();
+  expect(result.current.highlightedFaceIds.has("f")).toBe(true);
+  expect(result.current.selectionShared).toBe(true);
   act(() => result.current.setViewAxes({ right: [1, 0, 0], up: [0, 0, 1] }));
   await act(async () => vi.advanceTimersByTimeAsync(1000));
+  const empty = { ...identity, selection_state: "none", selection: null } as const;
+  get.mockResolvedValue(empty);
+  await activity("selection_changed", "p1");
+  expect(result.current.selection).toEqual([]);
+  get.mockResolvedValue(saved);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(result.current.highlightedFaceIds.has("f")).toBe(true);
   expect(put).not.toHaveBeenCalled();
-  expect(result.current.selectionShared).toBe(false);
+  get.mockResolvedValue(empty);
   act(() => result.current.clearSelection());
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(put).toHaveBeenCalledWith("p1", expect.objectContaining({ items: [] }), expect.anything());
+  expect(put).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a pick through an edit but never shares it across a conversion or project switch", async () => {
   const { refresh } = setup([], ready);
-  const graph = vi.spyOn(api, "getBrepGraph").mockResolvedValue({ entities: { faces: [{ id: "f", radius_mm: 3 }] } });
-  const diff = vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, revision_id: "r1" });
+  const graph = vi.spyOn(api, "getBrepGraph").mockResolvedValue({ geometry_id: "g", revision_id: "r1", entities: { faces: [{ id: "f", radius_mm: 3 }] } });
+  const diff = vi.spyOn(api, "getEditDiff").mockResolvedValue({ available: false, geometry_id: "g", revision_id: "r1" });
   const put = vi.spyOn(api, "putSelection").mockResolvedValue({});
+  const get = vi.spyOn(api, "getSelection").mockRejectedValue(new Error("offline"));
   const { result } = renderHook(useWorkbenchApp);
   await waitFor(() => expect(result.current.brepSnapshot?.faces.f).toBeTruthy());
   const pick = { pointer: "@face:f", label: "bore", surface_type: "cylinder", roles: [] };
@@ -508,8 +525,8 @@ it("keeps a pick through an edit but never shares it across a conversion or proj
   const pending = deferred<ProjectSummary>();
   const snapshot = result.current.summary!;
   vi.mocked(api.getProject).mockReturnValueOnce(pending.promise);
-  graph.mockResolvedValue({ entities: { faces: [{ id: "f", radius_mm: 7 }] } });
-  diff.mockResolvedValue({ available: false, revision_id: "r2" });
+  graph.mockResolvedValue({ geometry_id: "g", revision_id: "r2", entities: { faces: [{ id: "f", radius_mm: 7 }] } });
+  diff.mockResolvedValue({ available: false, geometry_id: "g", revision_id: "r2" });
   const oldPick = result.current.select;
   await activity("project_changed", "p1", "aieng.convert");
   expect(result.current.selection).toEqual([]);
@@ -518,7 +535,7 @@ it("keeps a pick through an edit but never shares it across a conversion or proj
   expect(result.current.effectiveViewerUrl).toContain("/preview.stl");
   expect(result.current.brepSnapshot?.faces.f.radius_mm).toBe(7);
   act(() => oldPick(pick));
-  await waitFor(() => expect(put).toHaveBeenCalledWith("p1", expect.objectContaining({ revision_id: "r2", items: [] }), expect.anything()));
+  expect(put).not.toHaveBeenCalledWith("p1", expect.objectContaining({ revision_id: "r2" }), expect.anything());
   act(() => result.current.select(pick));
   expect(result.current.highlightedFaceIds.has("f")).toBe(true);
   await waitFor(() => expect(put).toHaveBeenCalledWith("p1", expect.objectContaining({
@@ -537,6 +554,10 @@ it("keeps a pick through an edit but never shares it across a conversion or proj
   expect(result.current.selection).toEqual([]);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(put).not.toHaveBeenCalled();
+  get.mockResolvedValue({
+    geometry_id: "g", revision_id: "r2", selection_state: "current",
+    selection: { items: [{ pointer: "@face:f", kind: "face", face_ids: ["f"] }] },
+  });
   act(() => result.current.select(pick));
   expect(result.current.selectionShared).toBe(false);
   await act(async () => vi.advanceTimersByTimeAsync(1000));

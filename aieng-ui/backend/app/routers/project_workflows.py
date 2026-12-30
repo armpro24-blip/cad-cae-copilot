@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 from ..package_inspection import STEP_TOPOLOGY_WARNING, is_placeholder_topology
-from ..selection import Selection, save_selection
+from ..selection import Selection, save_selection, selection_context
 
 LOGGER = logging.getLogger("app.app_factory")
 
@@ -131,10 +131,26 @@ def register_project_workflow_routes(
         Idempotent-ish: 404s only if the project metadata doesn't exist."""
         return _delete_project_everywhere(project_id)
 
+    @app.get("/api/projects/{project_id}/selection")
+    def get_selection(project_id: str) -> dict[str, Any]:
+        """Return the same validated pointers the agent can see, without building full context."""
+        from ..package_inspection import PackageReadCache
+        from ..project_io import project_dir, require_project_package
+
+        with PackageReadCache(require_project_package(active_settings, project_id)) as reader:
+            context = selection_context(project_dir(active_settings, project_id), reader)
+        return {key: context[key] for key in ("geometry_id", "revision_id", "selection_state", "selection")}
+
     @app.put("/api/projects/{project_id}/selection")
     def put_selection(project_id: str, payload: Selection) -> dict[str, Any]:
         """Publish the current viewer faces, or clear them with an empty list."""
-        return save_selection(active_settings, project_id, payload)
+        from .. import agent_activity
+
+        try:
+            return save_selection(active_settings, project_id, payload)
+        finally:
+            # A rejected invalid pointer can also invalidate the previous selection.
+            agent_activity.publish({"type": "selection_changed", "project_id": project_id})
 
     @app.get("/api/projects/{project_id}/agent-context")
     def get_project_agent_context(project_id: str) -> dict[str, Any]:
