@@ -51,10 +51,9 @@ Choose one tier:
    live project mirroring and workbench-managed approval cards.
 
 Headless run directly from this Git repository without cloning it first —
-**this is the install path** (pinned to the published release tag). PyPI
-publication is **not planned**, so a bare `uvx aieng-workbench-mcp` does not
-resolve; the name is also unregistered on PyPI, so do not install it from
-there:
+**this is the install path** (pinned to the published release tag). The
+package is not on PyPI yet and the name is unregistered there, so do not
+install it by name:
 
 ```bash
 uvx \
@@ -119,7 +118,7 @@ Two behavioural differences matter if you write client code against this server:
 blocks), and its `ToolAnnotations` fields are snake_case with camelCase aliases.
 The legacy FreeCAD adapter under `legacy/` stays pinned to `mcp<2`.
 
-PyPI publication is not planned, so the per-client snippets below use the Git
+The package is not on PyPI yet, so the per-client snippets below use the Git
 `uvx --from ... --with ...` no-clone form pinned to the published release tag —
 that is the supported form, not a placeholder. If dependency resolution for native CAD wheels fails on your
 platform, retry with `uvx --python 3.12` (the CAD kernel ships wheels for

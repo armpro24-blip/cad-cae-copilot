@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.armpro24-blip/cad-cae-copilot",
+  "title": "CAD/CAE Copilot",
+  "description": "Edit CAD parts and STEP files in plain language, then check them with CalculiX simulation.",
+  "websiteUrl": "https://armpro24-blip.github.io/cad-cae-copilot/",
+  "repository": {
+    "url": "https://github.com/armpro24-blip/cad-cae-copilot",
+    "source": "github",
+    "subfolder": "packaging/cad-cae-copilot"
+  },
+  "version": "0.1.0a8",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "cad-cae-copilot",
+      "version": "0.1.0a8",
+      "transport": {"type": "stdio"}
+    }
+  ]
+}

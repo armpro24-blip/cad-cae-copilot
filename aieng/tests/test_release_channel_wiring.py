@@ -33,7 +33,7 @@ _WORKFLOW = _REPO / ".github" / "workflows" / "release.yml"
 _BASELINE_DOC = _REPO / "aieng" / "docs" / "release" / "embedding_depth_baseline.md"
 _CAPTURE_SCRIPT = _REPO / "scripts" / "capture_embedding_depth_baseline.py"
 _PUBLISH_JOBS = ("publish-aieng-format", "publish-aieng-workbench-mcp",
-                 "verify-published-install")
+                 "publish-cad-cae-copilot", "verify-published-install")
 
 
 def _workflow() -> dict:
@@ -53,8 +53,7 @@ def _dispatch_inputs() -> dict:
 def test_a_release_can_be_cut_without_publishing_to_an_index() -> None:
     target = _dispatch_inputs()["target"]
     assert "none" in target["options"], (
-        "there must be a way to run the release workflow without publishing — "
-        "PyPI is out of scope (#273) and a tag must still be able to cut a release"
+        "there must be a way to cut a release without publishing to an index"
     )
     assert target["default"] == "none", (
         "the default must be the supported path; defaulting to an index publish "

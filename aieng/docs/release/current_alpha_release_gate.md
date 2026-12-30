@@ -28,21 +28,18 @@ release credentials. Do not infer completion from green CI alone.
 1. Record baseline embedding-depth metrics.
 2. Confirm the GitHub release the workflow created reads correctly for the tag.
 
-**PyPI is out of scope, by owner decision (2026-09-01).** Distribution is the
-Git tag; `aieng-format` and `aieng-workbench-mcp` are not
-published to PyPI or TestPyPI and are not planned to be. Neither name is
-registered there, so an install snippet naming a public index would point at
-someone else's upload — the READMEs and `MCP_SETUP.md` therefore document the
-`pip`/`uvx`-from-tag form as the install path, not as a stopgap. The publish
-jobs in [`release.yml`](../../../.github/workflows/release.yml) remain, unused
-and dispatch-only: they need Trusted Publishing configured before they could
-run at all, which is the one-time owner action nobody is taking. Reversing the
-decision means doing that setup, then updating the snippets and the guard list
-in `aieng-ui/backend/tests/test_release_semantic_surfaces.py`.
+**PyPI is planned, by owner decision (2026-12-30).** It replaces the decision of
+2026-09-01 not to use an index, so that `uvx cad-cae-copilot` installs
+everything. Nothing is uploaded yet and the three names are unregistered, so
+install docs keep the Git form until the first upload. That upload needs the
+one-time Trusted Publishing setup in the
+[runbook](v0.1.0-alpha_publish_runbook.md). Afterwards, update the install
+snippets, this table and the guard list in
+`aieng-ui/backend/tests/test_release_semantic_surfaces.py`.
 
 Steps that used to be listed here and are now mechanised by
 [`.github/workflows/release.yml`](../../../.github/workflows/release.yml):
-building both dists, `twine check`, publishing in dependency order,
+building all dists, `twine check`, publishing in dependency order,
 **verifying a clean install from the published artifacts outside the source
 tree**, and creating the prerelease. Mechanised does not mean unattended — the
 workflow only starts from a tag push or manual dispatch, and the publish jobs
@@ -53,14 +50,14 @@ sit behind environments that can require an approval click.
 | Channel | State |
 |---|---|
 | GHCR `ghcr.io/armpro24-blip/aieng-workbench` | **retired** — the Docker path was removed (#579); images already pushed stay on GHCR but are no longer updated |
-| PyPI `aieng-format` | **not published, and not planned** — name unregistered |
-| PyPI `aieng-workbench-mcp` | **not published, and not planned** — name unregistered |
-| TestPyPI (both) | not published, and not planned |
+| PyPI `cad-cae-copilot` | **not published yet, planned** — name unregistered |
+| PyPI `aieng-format` | **not published yet, planned** — name unregistered |
+| PyPI `aieng-workbench-mcp` | **not published yet, planned** — name unregistered |
+| TestPyPI (all) | not published yet, planned |
+| MCP registry `io.github.armpro24-blip/cad-cae-copilot` | not published yet, planned — follows PyPI |
 | Git tag / GitHub release | **published** — `v0.1.0-alpha.3` to `v0.1.0-alpha.6` prereleases |
 
-The shipped channel — the Git tag — is externally usable, so there is no
-unpublished channel blocking use. PyPI is a channel this project
-has chosen not to use, not an outstanding gap.
+The Git tag is externally usable today.
 
 ## Minimum Pre-Tag Verification
 

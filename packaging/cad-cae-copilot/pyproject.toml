@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+# The short name people install: `uvx cad-cae-copilot`. It adds the CAD kernel, the
+# mesher and CalculiX to aieng-workbench-mcp, which holds the code.
+[project]
+name = "cad-cae-copilot"
+version = "0.1.0a8"
+description = "Your AI agent edits CAD parts and runs the simulation. MCP server for STEP, build123d and CalculiX."
+readme = "README.md"
+license = "MIT"
+# The CAD dependencies do not resolve on Python 3.14. uv picks a matching Python itself.
+requires-python = ">=3.11,<3.14"
+authors = [{name = "Libin Mao"}, {name = "Yinan Wang"}]
+keywords = ["cad", "cae", "fea", "mcp", "step", "build123d", "calculix", "text-to-cad", "ai-agent"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "aieng-workbench-mcp[cad]==0.1.0a8",
+    # GPL-2.0, run as a separate program. No build exists for Windows on Arm.
+    "cad-ccx==2.23.0; sys_platform != 'win32' or platform_machine == 'AMD64'",
+]
+
+[project.scripts]
+cad-cae-copilot = "cad_cae_copilot:main"
+
+[project.urls]
+Homepage = "https://armpro24-blip.github.io/cad-cae-copilot/"
+Repository = "https://github.com/armpro24-blip/cad-cae-copilot"
+Issues = "https://github.com/armpro24-blip/cad-cae-copilot/issues"
+
+[tool.setuptools]
+py-modules = ["cad_cae_copilot"]

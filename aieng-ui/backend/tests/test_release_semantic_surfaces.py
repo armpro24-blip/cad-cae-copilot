@@ -134,7 +134,7 @@ def test_readmes_explain_proof_not_just_screenshots() -> None:
 
 # ── install snippets must name a channel that exists ─────────────────────────
 #
-# Distributions this project does NOT publish. `aieng/README.md` carried
+# Distributions this project has NOT published yet. `aieng/README.md` carried
 # `pip install aieng-format` as its first Quick Start line for the whole alpha:
 # the name is unregistered on PyPI, so anyone following it would have installed
 # whatever a stranger uploads under that name — a documented path nothing
@@ -147,6 +147,7 @@ def test_readmes_explain_proof_not_just_screenshots() -> None:
 _UNPUBLISHED_DISTRIBUTIONS: tuple[str, ...] = (
     "aieng-format",
     "aieng-workbench-mcp",
+    "cad-cae-copilot",
 )
 
 # An installer invocation, however it is spelled. The first version matched only
@@ -338,7 +339,7 @@ def test_the_guard_recognises_every_spelling_of_an_index_install() -> None:
 def test_the_release_gate_records_the_distribution_decision() -> None:
     """The docs above are only honest while the gate doc says why (#273/#152).
 
-    Asserting the channel ROWS, not loose phrases: a stray "not planned"
+    Asserting the channel ROWS, not loose phrases: a stray "not published"
     elsewhere in the document would otherwise keep this green while the table
     that carries the actual claim had been edited away.
     """
@@ -354,10 +355,10 @@ def test_the_release_gate_records_the_distribution_decision() -> None:
         for line in gate.splitlines()
         if line.startswith("|") and line.count("|") >= 3
     }
-    for channel in ("pypi aieng-format", "pypi aieng-workbench-mcp"):
+    for channel in (f"pypi {name}" for name in _UNPUBLISHED_DISTRIBUTIONS):
         state = rows.get(channel, "")
-        assert "not planned" in state, (
-            f"the gate doc's channel table must record {channel} as not planned; "
+        assert "not published" in state, (
+            f"the gate doc's channel table must record {channel} as not published; "
             f"found: {state!r}"
         )
     # Named exactly, not matched loosely: a substring match would fold in rows of
@@ -365,7 +366,6 @@ def test_the_release_gate_records_the_distribution_decision() -> None:
     for channel in ("git tag / github release",):
         state = rows.get(channel, "")
         assert "published" in state, (
-            f"the table must record {channel} as published, or 'not planned' on "
-            f"the PyPI rows reads as an outstanding gap rather than a decision; "
+            f"the table must record {channel} as published; "
             f"found: {state!r}"
         )
