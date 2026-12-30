@@ -40,8 +40,8 @@ Context should come from the package. Execution and engineering validation still
 
 ## Quick Start
 
-> **Not on PyPI, by decision.** `aieng-format` is distributed from this
-> repository (source checkout, or a release tag via `pip`/`uvx`) — publishing to PyPI is not planned. The name is unregistered there,
+> **Not on PyPI yet.** `aieng-format` is distributed from this
+> repository (source checkout, or a release tag via `pip`/`uvx`). The name is unregistered on PyPI,
 > so do **not** run `pip install aieng-format`: it would resolve to whatever
 > someone else uploads under that name, not to this project.
 

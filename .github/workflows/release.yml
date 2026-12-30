@@ -1,14 +1,12 @@
 name: Release
 
-# Publishes `aieng-format` and `aieng-workbench-mcp` to (Test)PyPI and cuts the
-# GitHub release. Nothing here fires on an ordinary push or PR.
+# Publishes `aieng-format`, `aieng-workbench-mcp` and `cad-cae-copilot` to
+# (Test)PyPI, lists the server in the MCP registry and cuts the GitHub release.
+# Nothing here fires on an ordinary push or PR.
 #
-# STANDING DECISION (2026-09-01): this project does NOT publish to PyPI. Its
-# channel is the git tag; the publish jobs below are kept
-# working but unused, and Trusted Publishing has deliberately not been set up,
-# so a dispatch would fail at the publish step. See
-# aieng/docs/release/current_alpha_release_gate.md. Do not point install docs at
-# a package index — neither name is registered there.
+# PyPI is planned (owner decision, 2026-12-30) and needs the one-time Trusted
+# Publishing setup below. Until the first upload the names are unregistered, so
+# install docs must not name them.
 #
 # Owner-gated by design, in two independent ways:
 #   1. It only starts from a manual dispatch — an explicit owner action.
@@ -26,6 +24,7 @@ name: Release
 # One-time setup per project on PyPI: Publishing -> Add a new pending publisher
 #   Owner: armpro24-blip   Repository: cad-cae-copilot
 #   Workflow: release.yml  Environment: pypi   (repeat with testpypi)
+# The MCP registry accepts this repository's OIDC token without any setup.
 
 on:
   workflow_dispatch:
@@ -35,6 +34,10 @@ on:
         type: choice
         options: [none, testpypi, pypi]
         default: none
+      version:
+        description: "Version to build, e.g. 0.1.0a9 (blank = the version in the repository)"
+        type: string
+        default: ""
       create_github_release:
         description: "Also create the GitHub release"
         type: boolean
@@ -64,35 +67,24 @@ jobs:
       - name: Resolve publish target
         id: target
         run: |
-          # A tag push defaults to publishing NOTHING: PyPI is out of scope
-          # (#273), and a tag must still be able to cut a release.
+          # A tag push defaults to publishing NOTHING.
           if [ "${{ github.event_name }}" = "push" ]; then
             echo "target=none" >> "$GITHUB_OUTPUT"
           else
             echo "target=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
           fi
 
-      # aieng-workbench-mcp depends on aieng-format, so a version skew between
-      # the two ships a package that cannot resolve its own dependency.
-      - name: Check both projects declare the same version
+      # The packages pin each other, so a version skew ships an install that
+      # cannot resolve.
+      - name: Set and check the shared version
         id: version
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import tomllib, pathlib, sys
-          projects = {
-              "aieng-format": "aieng/pyproject.toml",
-              "aieng-workbench-mcp": "aieng-ui/backend/pyproject.toml",
-          }
-          versions = {}
-          for name, path in projects.items():
-              data = tomllib.loads(pathlib.Path(path).read_text())
-              versions[name] = data["project"]["version"]
-              print(f"{name} {path} -> {versions[name]}", file=sys.stderr)
-          distinct = set(versions.values())
-          if len(distinct) != 1:
-              sys.exit(f"version skew across projects: {versions}")
-          print(f"version={distinct.pop()}")
-          PY
+          set -euo pipefail
+          if [ -n "$VERSION" ]; then python scripts/set_version.py "$VERSION"; fi
+          version=$(python scripts/set_version.py --check)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Show tag / version mapping
         run: |
@@ -115,7 +107,7 @@ jobs:
           else
             base="https://test.pypi.org/pypi"
           fi
-          for pkg in aieng-format aieng-workbench-mcp; do
+          for pkg in aieng-format aieng-workbench-mcp cad-cae-copilot; do
             code=$(curl -sS -o /dev/null -w '%{http_code}' "$base/$pkg/$version/json" || true)
             if [ "$code" = "200" ]; then
               echo "::error::$pkg $version already exists on ${{ steps.target.outputs.target }}. Bump the version; indexes do not allow re-uploads."
@@ -129,6 +121,7 @@ jobs:
           python -m pip install --upgrade pip build twine
           python -m build --outdir dist/aieng-format ./aieng
           python -m build --outdir dist/aieng-workbench-mcp ./aieng-ui/backend
+          python -m build --outdir dist/cad-cae-copilot ./packaging/cad-cae-copilot
 
       - name: Verify browser workbench in backend sdist and wheel
         run: |
@@ -188,6 +181,12 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp-registry
+          path: packaging/cad-cae-copilot/server.json
+          if-no-files-found: error
+
   # Strictly ordered: aieng-workbench-mcp declares a floor on aieng-format, so
   # publishing the dependent first leaves a window where it cannot be installed.
   publish-aieng-format:
@@ -228,13 +227,32 @@ jobs:
           packages-dir: dist/aieng-workbench-mcp/
           repository-url: ${{ needs.build.outputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || '' }}
 
+  publish-cad-cae-copilot:
+    name: Publish cad-cae-copilot
+    needs: [build, publish-aieng-workbench-mcp]
+    if: needs.build.outputs.target != 'none'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.build.outputs.target }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dists
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/cad-cae-copilot/
+          repository-url: ${{ needs.build.outputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || '' }}
+
   # Item 2 of the owner-gated list in
   # aieng/docs/release/current_alpha_release_gate.md: prove the *published*
   # artifacts install and run outside a source checkout. A green build job does
   # not prove this - only pulling from the index does.
   verify-published-install:
     name: Verify install from ${{ needs.build.outputs.target }}
-    needs: [build, publish-aieng-workbench-mcp]
+    needs: [build, publish-cad-cae-copilot]
     if: needs.build.outputs.target != 'none'
     runs-on: ubuntu-latest
     steps:
@@ -258,7 +276,7 @@ jobs:
           # New releases can take a minute to appear on the index CDN.
           for attempt in 1 2 3 4 5 6; do
             if /tmp/verify/bin/pip install --pre $INDEX \
-                 "aieng-format==$VERSION" "aieng-workbench-mcp==$VERSION"; then
+                 "aieng-format==$VERSION" "aieng-workbench-mcp==$VERSION" "cad-cae-copilot==$VERSION"; then
               echo "installed on attempt $attempt"
               exit 0
             fi
@@ -280,10 +298,46 @@ jobs:
           print('packaged schema present')
           "
           /tmp/verify/bin/aieng-workbench-mcp-smoke
+          sudo apt-get update -qq && sudo apt-get install -y -qq libglu1-mesa
+          PATH="/tmp/verify/bin:$PATH" cad-cae-copilot --doctor
+
+  # The registry reads the server name from the README on PyPI, so the package
+  # must be public first.
+  publish-mcp-registry:
+    name: List in the MCP registry
+    needs: [build, verify-published-install]
+    if: needs.build.outputs.target == 'pypi'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    env:
+      PUBLISHER: v1.8.61
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mcp-registry
+
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER"
+          curl -fsSL -O "$base/$archive" -O "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$PUBLISHER" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
+          tar xzf "$archive" mcp-publisher
+
+      - name: Publish server.json
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
 
   # Cutting the release must NOT depend on publishing to an index. It used to:
   # this job needed `verify-published-install`, which needs the publish jobs,
-  # which need Trusted Publishing that is deliberately not configured — so the
+  # which need Trusted Publishing that was not configured — so the
   # documented release automation could not produce a release at all, and both
   # alphas were cut by hand. `!cancelled()` lets it run when the publish chain
   # is skipped (target `none`) while still refusing to run if it failed.
