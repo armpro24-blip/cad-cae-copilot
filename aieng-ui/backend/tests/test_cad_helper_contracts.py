@@ -274,6 +274,15 @@ def test_invalid_input_is_refused_naming_the_parameter(h: dict, call: str, param
         eval(call, h)
 
 
+@pytest.mark.parametrize("fractions, faces", [((0.2, 0.3), 8), ((0.15, 0), 8), ((0, 0.3), 3)])
+def test_a_fuselage_ends_in_points_not_in_tiny_discs(h: dict, fractions: tuple, faces: int) -> None:
+    """Discs of 0.001 mm radius at both ends crashed gmsh at most mesh sizes."""
+    body = h["fuselage_profile"](400, 60, *fractions)
+    assert len(body.faces()) == faces and min(f.area for f in body.faces()) > 1
+    box = body.bounding_box()
+    assert (box.size.Z, box.size.X) == pytest.approx((400, 60), abs=1e-3)
+
+
 # -- substitutions are reported, not silent ------------------------------------
 
 def test_organic_blend_reports_an_unfilleted_join(h: dict, adjustments: list) -> None:

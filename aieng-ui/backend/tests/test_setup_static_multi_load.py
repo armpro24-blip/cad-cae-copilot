@@ -50,6 +50,46 @@ def _loads_in_package(project_id: str, data_root: Path) -> list[dict]:
         return json.loads(zf.read("simulation/cae_imports/parsed_loads.json"))["loads"]
 
 
+@pytest.mark.parametrize("beam", ["split"], indirect=True)
+@pytest.mark.parametrize("edited", [False, True])
+def test_static_setup_handoff(beam, tmp_path: Path, edited: bool) -> None:
+    from app.project_io import write_artifact_to_package
+
+    runtime, project_id, _ = beam
+    package = next((tmp_path / "data" / "projects" / project_id).rglob("*.aieng"))
+    paths = ("README_FOR_AI.md", "ai/summary.md")
+    with zipfile.ZipFile(package) as zf:
+        assert b"no simulation intent" in zf.read(paths[0])
+        for path in paths:
+            assert b"No imported CAE deck scaffold" in zf.read(path)
+    if edited:
+        notes = tmp_path / "notes.md"
+        notes.write_bytes(b"Manual review notes")
+        write_artifact_to_package(package, paths[0], notes)
+
+    out = runtime.invoke_tool("cae.setup_static", {
+        "project_id": project_id, "material": "Al6061-T6", "fix": "right",
+        "load": {"at": "all outermost left faces", "force_n": 100, "direction": "+X"},
+    })
+    assert out["status"] == "ok", out
+    with zipfile.ZipFile(package) as zf:
+        loads = json.loads(zf.read("simulation/cae_imports/parsed_loads.json"))["loads"]
+        assert len(loads) == 2 and len({row["load_group"] for row in loads}) == 1
+        if edited:
+            assert zf.read(paths[0]) == notes.read_bytes()
+            assert any("preserved" in warning for warning in out["warnings"])
+            return
+        for path in paths:
+            text = zf.read(path).decode()
+            assert "cae.setup_static" in text
+            for kind in ("materials", "boundary_conditions", "loads"):
+                assert f"simulation/cae_imports/parsed_{kind}.json" in text
+            assert "load_group" in text and "total_force_n" in text
+            assert "no simulation intent" not in text and "no analysis intent" not in text
+            assert "No imported CAE deck scaffold" not in text
+            assert "provide_simulation_setup" not in text
+
+
 def test_one_load_keeps_the_single_object_shape(beam) -> None:
     runtime, project_id, _ = beam
     out = _setup(runtime, project_id, {"at": "right", "force_n": 100, "direction": "-Z"})
