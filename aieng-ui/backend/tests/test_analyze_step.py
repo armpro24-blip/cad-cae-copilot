@@ -702,6 +702,23 @@ result = Compound(children=parts) if len(parts) > 1 else parts[0]
     assert "left every face as it was" not in warnings_for(-50, "renamed")
 
 
+@pytest.mark.parametrize("parts", ["plate", "plate, pin"])
+def test_adding_to_the_whole_model_keeps_the_part_names(runtime, parts) -> None:
+    """`previous_result + boss` named the plate ASSEMBLY, and the next analysis refused the missing part."""
+    pytest.importorskip("build123d")
+    project = {"project_id": runtime.invoke_tool("aieng.create_project", {"name": "added"})["id"]}
+    for mode, code in (("replace", f"""plate = Box(40, 30, 6)
+plate.label = "base_plate"
+pin = Pos(60, 0, 0) * Cylinder(3, 20)
+pin.label = "pin"
+result = Compound(label="ASSEMBLY", children=[{parts}])
+"""), ("append", "model = previous_result\nresult = model + Pos(0, 0, 4) * Cylinder(4, 4)")):
+        out = runtime.invoke_tool("cad.execute_build123d", {
+            **project, "mode": mode, "thumbnail": False, "code": "from build123d import *\n" + code})
+        assert out["status"] == "ok"
+    assert set(out["named_parts"]) - {"ASSEMBLY"} == set(parts.replace("plate", "base_plate").split(", "))
+
+
 @pytest.mark.parametrize("model, name", [
     ("Compound(label='ASSEMBLY', children=[plate, pin])", "base_plate"),
     ("plate", "base_plate"),

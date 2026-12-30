@@ -2016,6 +2016,12 @@ metric no solver writes, so its default `min_mass` objective could never
 recommend. Verified against Euler-Bernoulli beam theory in
 `aieng-ui/backend/tests/test_sizing_cantilever_vv.py`.
 
+**A solve that does not fit in memory is not started.** Before every CalculiX
+launch the free memory is compared with an estimate from the node count. Too
+little returns `code: "not_enough_memory"` (batch solves: a `SolverMemoryError`
+on that variant) with a mesh size that should fit. Solves estimated under 4 GB
+always run. The estimate is for static solves and on the lower side.
+
 **A silent CalculiX crash is not a mesh verdict.** ccx 2.23 on Windows
 intermittently exits with 0xFFFFFFFF (0xC0000090 when started without conda, seen
 with 2.24) after printing its size estimates — no

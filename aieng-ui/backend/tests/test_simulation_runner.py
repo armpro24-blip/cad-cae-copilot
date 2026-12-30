@@ -345,6 +345,7 @@ def test_run_calculix_keeps_undecodable_process_diagnostics(tmp_path, monkeypatc
     monkeypatch.setattr(sr, "_find_ccx", lambda: [sys.executable, "-c", code])
     monkeypatch.setattr(subprocess, "run", run_utf8)
 
+    (tmp_path / "job.inp").write_text("*NODE\n")
     rc, log, frd = sr._run_calculix(tmp_path / "job.inp", tmp_path, timeout=10)
 
     assert rc == returncode

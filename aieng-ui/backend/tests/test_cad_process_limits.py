@@ -180,6 +180,7 @@ def test_solver_behind_a_launcher_yields_to_the_users_programs(tmp_path, monkeyp
     launcher.write_text(f'@"{sys.executable}" "{report}"\n')
     monkeypatch.setattr(sr, "_find_ccx", lambda: [str(launcher)])
 
+    (tmp_path / "deck.inp").write_text("*NODE\n")
     code, log, _ = sr._run_calculix(tmp_path / "deck.inp", tmp_path)
 
     assert code == 0 and f"priority {subprocess.BELOW_NORMAL_PRIORITY_CLASS}" in log
