@@ -1806,6 +1806,10 @@ def _extract_topology(shape):
             body["area"] = round(float(part.area), 4)
         except Exception:
             pass
+        # A solid has one outer shell. Every further shell bounds a sealed cavity.
+        cavities = sum(len(solid.shells()) - 1 for solid in part.solids())
+        if cavities:
+            body["closed_cavities"] = cavities
         if name:
             body["name"] = name
         standard_part = _aieng_standard_part_metadata(part, name)
@@ -5633,7 +5637,11 @@ def _runner_subprocess_env() -> dict[str, str]:
     executes at all (measured 2026-08-10 — even ``python -c "print('hi')"``
     hangs until its timeout; with DEVNULL it returns instantly).
     """
-    return dict(os.environ)
+    env = dict(os.environ)
+    if sys.platform == "linux":
+        # BLAS thread stacks can exhaust the CAD address-space limit during preview.
+        env.setdefault("OPENBLAS_NUM_THREADS", "1")
+    return env
 
 
 _IMPORTED_STEP = "geometry/source.step"

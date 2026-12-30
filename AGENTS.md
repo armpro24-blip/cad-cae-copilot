@@ -1021,6 +1021,9 @@ CNC aluminium is the default):
 - Minimum hole-edge distance ≥ **2 × hole radius**.
 - Through-holes prefer multiples of standard drill sizes for CNC/sheet metal; additive processes skip this check.
 - Avoid undercuts unless the user explicitly asks for them (machinable from one side).
+- No sealed cavity in a milled, cast, sheet or resin-printed part. An edit that
+  creates one is reported in its `critique_diff` as `closed_cavity`. Tell the
+  user, and ask how the part is made if they have not said.
 
 `cad.critique` accepts `process: cnc | sheet_metal | fdm | sla`. Each pack changes
 which thresholds trigger a finding; the finding itself reports the pack name and
