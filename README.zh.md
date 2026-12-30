@@ -149,7 +149,7 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 | | 比如这样说 |
 | :--- | :--- |
 | **建模** | “做一个 L 形支架，120 × 80 × 80 mm，厚 8 mm，开四个 9 mm 的孔。” |
-| **修改** | “立板加厚到 12 mm。”“撤销刚才那步。” |
+| **修改** | “立板加厚到 12 mm。”“撤销刚才那步。” [试改 STEP 孔距](docs/prompt-guide.md#move-two-holes-on-an-imported-step) |
 | **测量 STEP** | “量一下正面两个安装孔的孔径和中心距，不改原文件，也不用建工程。” |
 | **[对比两版 STEP](docs/prompt-guide.md#will-the-revised-flange-fit)** | “供应商改过的法兰，还能装上原夹具的六根定位销吗？” |
 | **[按约束改型](docs/prompt-guide.md#how-far-can-one-pin-travel-through-both-slots)** | “销能上下各走 4 mm 吗？如果不行，给我行程最大的可行方案。” |
