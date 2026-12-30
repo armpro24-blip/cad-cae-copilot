@@ -35,6 +35,10 @@ type UseAgentActivityStreamArgs = {
   onChatSessionChange(session: ChatSession, action?: string | null): void;
   onChatSessionDelete(sessionId: string): void;
   onAgentEvent(event: AgentTranscriptEvent): void;
+  /** The agent asked this window to show a project. */
+  onShowProject(projectId: string): void;
+  /** The agent built a model in a project this window does not show. */
+  onBuiltElsewhere(projectId: string): void;
   setAgentBusy: Dispatch<SetStateAction<boolean>>;
   setNotice: Dispatch<SetStateAction<Notice | null>>;
   setChatHistory: Dispatch<SetStateAction<ChatHistoryItem[]>>;
@@ -58,6 +62,8 @@ export function useAgentActivityStream({
   onChatSessionChange,
   onChatSessionDelete,
   onAgentEvent,
+  onShowProject,
+  onBuiltElsewhere,
   setAgentBusy,
   setNotice,
   setChatHistory,
@@ -84,6 +90,8 @@ export function useAgentActivityStream({
   const onChatSessionChangeRef = useRef(onChatSessionChange);
   const onChatSessionDeleteRef = useRef(onChatSessionDelete);
   const onAgentEventRef = useRef(onAgentEvent);
+  const onShowProjectRef = useRef(onShowProject);
+  const onBuiltElsewhereRef = useRef(onBuiltElsewhere);
   // The SSE connection below is created once (deps []) and lives for the hook's
   // whole lifetime, so it must invoke the LATEST props — not the ones captured
   // on mount. Route every externally-supplied callback/setter through a ref that
@@ -137,6 +145,8 @@ export function useAgentActivityStream({
     onChatSessionChangeRef.current = onChatSessionChange;
     onChatSessionDeleteRef.current = onChatSessionDelete;
     onAgentEventRef.current = onAgentEvent;
+    onShowProjectRef.current = onShowProject;
+    onBuiltElsewhereRef.current = onBuiltElsewhere;
     refreshProjectsRef.current = refreshProjects;
     refreshViewerAssetRef.current = refreshViewerAsset;
     stopAutopilotPollRef.current = stopAutopilotPoll;
@@ -193,6 +203,10 @@ export function useAgentActivityStream({
         if (event.project_id === current) setSelectionVersion(value => value + 1);
         return;
       }
+      if (event.type === "show_project") {
+        if (event.project_id && event.project_id !== current) onShowProjectRef.current(event.project_id);
+        return;
+      }
       const currentSession = activeSessionIdRef.current;
       const isBuildDone =
         event.type === "tool_completed" &&
@@ -223,17 +237,9 @@ export function useAgentActivityStream({
         setCadGenerationProgressRef.current((prev) => applyAgentActivityEvent(prev, event));
       }
 
-      if (isBuildDone && !isForCurrent) {
+      if ((isBuildDone || isViewerAssetChange) && !isForCurrent && event.project_id) {
         void refreshProjectsRef.current(selectedIdRef.current);
-        setChatHistoryRef.current((curr) => [
-          ...curr,
-          {
-            id: createChatId(),
-            role: "assistant",
-            body: `An agent finished building a model in project ${event.project_id}. Select that project to view it.`,
-            createdAt: new Date().toISOString(),
-          },
-        ]);
+        onBuiltElsewhereRef.current(event.project_id);
         return;
       }
 

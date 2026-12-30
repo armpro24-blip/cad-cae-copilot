@@ -28,11 +28,11 @@ QUICKSTART = """\
 # aieng Workbench — MCP Quickstart
 
 The `aieng-workbench` MCP tools are the interface. Do not browse `aieng/src/`
-to discover capabilities; it is not the runtime.
+for capabilities; it is not the runtime.
 
 ## Start
 
-1. `aieng.agent_readme` — this page. It includes the CAD and CAE contracts;
+1. `aieng.agent_readme` — this page, with the CAD and CAE contracts;
    reading it satisfies the server's guide requirement for `cad.*`, `cae.*`,
    `opt.*` and `postprocess.*` tools (a skipped read returns
    `code: "guide_required"` with the exact `next_call`).
@@ -66,8 +66,8 @@ global convergence.
 
 Saved multi-load: `cae.export_recipe` → upload → preview `imported=true`, budget 0.
 
-Long tools (CAD builds, solves) keep running; do not repeat a call that has not
-returned. CAD responses are compact over MCP; pass `response_detail: "full"` for
+Long tools (CAD builds, solves) keep running; do not repeat an unreturned
+call. CAD responses are compact over MCP; pass `response_detail: "full"` for
 the full geometry report and feature graph.
 
 On demand: `aieng.guide {topic}`:

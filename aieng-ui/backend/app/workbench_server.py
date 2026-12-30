@@ -8,13 +8,15 @@ makes the open page follow the agent's work.
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
 import webbrowser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
 
 HOST = "127.0.0.1"
 #: The browser keeps language and theme per address, so prefer the same port each time.
@@ -94,6 +96,16 @@ def stop() -> None:
 
 def page_url(base: str, project_id: str | None) -> str:
     return f"{base}/app/" + (f"?{urlencode({'project': project_id})}" if project_id else "")
+
+
+def show_in_open_window(base: str, project_id: str) -> bool:
+    """Switch a workbench that is already open, wherever it is, instead of adding a tab."""
+    request = Request(f"{base}/api/workbench/show/{quote(project_id, safe='')}", method="POST")
+    try:
+        with urlopen(request, timeout=5) as response:  # noqa: S310 - our own local address
+            return json.load(response)["windows"] > 0
+    except Exception:  # noqa: BLE001 - an older backend; the caller opens the browser
+        return False
 
 
 def open_in_browser(url: str) -> bool:

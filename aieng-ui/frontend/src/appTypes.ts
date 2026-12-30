@@ -16,6 +16,7 @@ export type Notice = {
   detail: string;
   /** When set, a drafted `/command` rendered as a one-click copy chip (Read+Handoff). */
   command?: string;
+  action?: { label: string; run(): void };
 };
 
 export type ChatHistoryItem = {

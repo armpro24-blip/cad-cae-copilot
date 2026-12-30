@@ -426,11 +426,15 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
 
     def _tool_agent_context(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import agent_context
+        from ..viewing import last_viewed
 
-        pid = inp.get("project_id")
-        if not pid:
-            raise ValueError("project_id is required for aieng.agent_context")
-        return agent_context.build_agent_context(active_settings, str(pid))
+        if pid := inp.get("project_id"):
+            return agent_context.build_agent_context(active_settings, str(pid))
+        viewed = last_viewed(active_settings)
+        if viewed is None:
+            return {"status": "error", "code": "no_project_on_screen",
+                    "message": "No project was opened in the workbench yet. Pass a project_id from aieng.list_projects."}
+        return {**agent_context.build_agent_context(active_settings, viewed["project_id"]), "on_screen": viewed}
 
     def _tool_refresh_semantics(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         pid = inp.get("project_id")
@@ -1690,7 +1694,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 continue  # missing project_id — would cause 404 downstream
             projects.append(normalize_project(metadata))
         projects.sort(key=lambda p: p.get("updated_at", ""), reverse=True)
-        return {"projects": projects, "count": len(projects)}
+        from ..viewing import last_viewed
+
+        viewed = last_viewed(active_settings)
+        return {"projects": projects, "count": len(projects), **({"on_screen": viewed} if viewed else {})}
 
     rt.register_tool(
         "aieng.list_projects",
@@ -1698,7 +1705,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         read_only=True,
         description=(
             "Find project_id by name, status, modification time and agent-built part labels/counts. For "
-            "labels also use aieng.find_projects_by_part."
+            "labels also use aieng.find_projects_by_part. on_screen is the one the user last viewed."
         ),
         input_schema=_schema("aieng.list_projects"),
     )
@@ -2025,6 +2032,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         read_only=True,
         description=(
             "Read pointers, stale warnings, setup, results, targets and next steps at project start. "
+            "For \"this\" or no named project, omit project_id: you get the project and selection on the user's screen. "
             "Reuse unchanged reads. Refresh before edits/solves, after changes and on possible external "
             "changes or reselection."
         ),
@@ -2063,8 +2071,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_open_workbench,
         read_only=True,
         description=(
-            "When asked to show the model open local interactive 3D viewer for this session. Share "
-            "returned url if browser fails."
+            "When asked to show the model open local interactive 3D viewer for this session. A window "
+            "already open switches to project_id. Share returned url if browser fails."
         ),
         input_schema={
             "type": "object",
