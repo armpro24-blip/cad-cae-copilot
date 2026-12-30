@@ -503,7 +503,40 @@ def _refine_face_boundaries(gmsh, faces: list[dict], size: float) -> None:
     field.setAsBackgroundMesh(local)
 
 
+_HXT, _DELAUNAY, _FRONTAL = 10, 1, 4  # Mesh.Algorithm3D
+
+
 def _mesh_with_gmsh(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
+    """Mesh with HXT, or with Frontal-Delaunay and its repairs unless every HXT element is good.
+
+    Frontal overfills long parts: 263,990 elements for a 350 mm channel, where HXT
+    made 123,040 on the same surface mesh. On 70 STEP parts HXT failed on 4 that
+    Frontal meshed. HXT is not repaired: a part with one HXT fold went from 47,145
+    elements to 92,309. Recipes, sizing and convergence studies, refined faces and
+    strict repairs keep Frontal, because their recorded results depend on it.
+    See :func:`_mesh_step` for the arguments.
+    """
+    quality = options.get("quality_out")
+    if any(options.get(key) for key in ("algorithm_3d", "solve_mesh", "sizing_patch", "local_grid",
+                                        "refine_faces", "strict_jacobian")):
+        return _mesh_healed(step_path, work_dir, mesh_size_mm, **options)
+    try:
+        mesh = _mesh_healed(step_path, work_dir, mesh_size_mm, algorithm_3d=_HXT, **options)
+        if quality is not None:
+            quality["algorithm_3d"] = "hxt"
+        return mesh
+    except MemoryError:
+        raise
+    except Exception as exc:
+        if _gmsh_crashed(exc):
+            raise
+        LOGGER.info("HXT did not give a good mesh of %s, using Frontal-Delaunay: %s", step_path, exc)
+    if quality is not None:
+        quality.clear()  # Forget the failed attempt.
+    return _mesh_healed(step_path, work_dir, mesh_size_mm, **options)
+
+
+def _mesh_healed(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
     """See :func:`_mesh_step`. Geometry that holds one point twice is healed and meshed again.
 
     A round boss flush with a side face is an example: its circle and the straight
@@ -531,7 +564,7 @@ def _mesh_step(
     local_grid: LocalGrid | None = None,
     refine_faces: list[dict] | None = None,
     strict_jacobian: bool = False,
-    algorithm_3d: int = 4,  # Frontal-Delaunay
+    algorithm_3d: int = _FRONTAL,
     heal: bool = False,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
@@ -620,7 +653,7 @@ def _mesh_step(
         gmsh.model.mesh.generate(3)
         if local_grid:
             local_grid.check_count(_volume_element_count(gmsh))
-        elif not refine_faces and not _volume_element_count(gmsh):
+        elif not refine_faces and algorithm_3d != _HXT and not _volume_element_count(gmsh):
             # Frontal-Delaunay can return zero tetrahedra with no error at all
             # (measured on a 1018-face STEP part). Delaunay sometimes succeeds
             # where it fails, and when it does not, it names the bad surface.
@@ -638,6 +671,10 @@ def _mesh_step(
             # Promote to quadratic AFTER generation (gmsh's documented order).
             gmsh.model.mesh.setOrder(2)
         quality = _validate_element_jacobians(gmsh)
+        if algorithm_3d == _HXT and (
+                not quality["element_count"] or quality["inverted_element_count"]
+                or int(element_order) >= 2 and _bad_corners(gmsh)[1]):
+            raise InvertedElementsError(quality)
         if quality["element_count"]:
             _check_volume_coverage(gmsh, volumes)
         elif solve_mesh is not None or quality_out is None or sizing_patch is not None:
@@ -781,7 +818,7 @@ def _run_mesh_request() -> None:
     quality: dict[str, Any] = {}
     error = ""
     try:
-        _mesh_with_gmsh(Path(step_path), Path(work_dir), size, quality_out=quality, algorithm_3d=1, **options)
+        _mesh_with_gmsh(Path(step_path), Path(work_dir), size, quality_out=quality, algorithm_3d=_DELAUNAY, **options)
     except Exception as exc:  # noqa: BLE001 - the parent process reports it
         error = str(exc) or type(exc).__name__
     reply.write_text(json.dumps({"quality": quality, "error": error}), encoding="utf-8")
@@ -2082,7 +2119,8 @@ def generate_mesh_for_package(
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
         "min_size_mm": (jacobian.get("fold_retry") or jacobian.get("curvature_retry")
                         or {}).get("min_size_mm", size / 4.0),
-        "algorithm_3d": "delaunay" if diagnosis.get("retried_with") else "frontal_delaunay",
+        "algorithm_3d": ("delaunay" if diagnosis.get("retried_with") or jacobian.get("new_process")
+                         else jacobian.get("algorithm_3d", "frontal_delaunay")),
         "quality": quality,
         "accuracy": accuracy,
     }
