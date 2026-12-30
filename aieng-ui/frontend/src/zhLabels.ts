@@ -43,6 +43,7 @@ export const zhLabels: Record<string, string> = {
   "ready": "就绪",
   "Approvals": "审批",
   "Settings": "设置",
+  "Report a task on your own part (public GitHub issue)": "反馈零件试用情况（公开的 GitHub Issue）",
   "Ready": "就绪",
   "missing": "缺失",
   "Compare runs": "对比求解",

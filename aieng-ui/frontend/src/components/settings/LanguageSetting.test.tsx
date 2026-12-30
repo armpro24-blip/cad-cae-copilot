@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, translateText } from "../../i18n";
 import { RuntimeSettingsDrawer } from "./RuntimeSettingsDrawer";
 
 vi.mock("./LlmProviderSettings", () => ({ LlmProviderSettings: () => null }));
@@ -27,6 +27,7 @@ it("links to the public task form without setup or workbench context", () => {
   render(<I18nProvider><RuntimeSettingsDrawer {...props} /></I18nProvider>);
   const link = screen.getByRole("link", { name: /task on your own part .*public GitHub issue/i });
   expect(link.getAttribute("href")).toBe("https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml");
+  expect(translateText(link.textContent ?? "", "zh-CN")).toMatch(/反馈.*公开.*GitHub/);
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")?.split(/\s+/)).toContain("noreferrer");
 });
