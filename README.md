@@ -118,6 +118,7 @@ Tried your own part? [Tell us what worked or where you got stuck](https://github
 | **Model** | "Make an L-bracket, 120 × 80 × 80 mm, 8 mm thick, with four 9 mm holes." |
 | **Change** | "Make the wall 12 mm thick." "Undo that." |
 | **Measure a STEP file** | "Measure the diameters and center spacing of the two mounting holes on the front face. Leave the file unchanged and skip project creation." |
+| **[Compare two STEP files](docs/prompt-guide.md#will-the-revised-flange-fit)** | "Will the supplier's revised flange still fit the six pins on our fixture?" |
 | **Standard parts** | "Insert an M8 bolt and list the parts." |
 | **Simulate** | "Fix the bottom, put 25 N·m on the shaft end, include its own weight." |
 | **Optimize** | "Find the lightest thickness that moves 0.58 mm at most." |

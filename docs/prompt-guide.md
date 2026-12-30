@@ -41,6 +41,35 @@ edge distances, floating parts, missing mounting interfaces — each finding
 naming the rule and threshold it used. It is a heuristic DfM check, not a GD&T
 solver, and it says so.
 
+### Will the revised flange fit?
+
+Save [D.step](https://github.com/armpro24-blip/cad-cae-copilot/blob/358151f8182eec6c25a4c68fb04e9e084f67122a/scripts/bench/agent_ab/plate_revision/D.step) and [E.step](https://github.com/armpro24-blip/cad-cae-copilot/blob/358151f8182eec6c25a4c68fb04e9e084f67122a/scripts/bench/agent_ab/plate_revision/E.step) together using **Download raw file**. Open that folder with your CAD agent and ask:
+
+```text
+D.step is the original flange. The supplier says E.step fits the same fixture.
+Compare the two files. Can all six 5 mm pins at the original hole centers
+enter E together? Keep the flange center and orientation fixed.
+Use nominal dimensions. Explain your decision and leave both files unchanged.
+```
+
+**改版法兰还能装上吗？** 用 **Download raw file** 下载上面两个文件，放在同一文件夹。用已连接工作台的助手打开该文件夹，问：
+
+```text
+D.step 是原法兰。供应商说 E.step 还能装在原夹具上。
+比较两份文件。原来六个孔中心各有一根直径 5 mm 的定位销，
+法兰中心和朝向不变，六根销能同时插进 E 吗？
+按名义尺寸说明判断依据，不修改文件。
+```
+
+<details>
+<summary>Check your answer · 核对答案</summary>
+
+**No.** Both flanges have six 6 mm holes and the same volume. The bolt circle grew from 54 to 58 mm in diameter, moving each hole 2 mm outward. Each 5 mm pin has just 0.5 mm of radial clearance. All six interfere by 1.5 mm.
+
+**装不上。** 两版体积相同，六个孔的直径也都是 6 mm。分度圆直径从 54 mm 增至 58 mm，每个孔心向外移了 2 mm。直径 5 mm 的销只有 0.5 mm 径向间隙，六处都干涉 1.5 mm。
+
+</details>
+
 ## 3. Change a dimension
 
 > 把壁厚改成 5mm。
