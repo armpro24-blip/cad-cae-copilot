@@ -32,6 +32,7 @@ export function AppChrome({ app }: AppChromeProps) {
   const embed = isEmbedMode();
   const [inspectorOpen, setInspectorOpen] = useBrowserStorageState("aieng.inspector.open", true, { storage: "local" });
   const [reviewPacketExporting, setReviewPacketExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [compareGlb, setCompareGlb] = useState<ArrayBuffer | null>(null);
   const change = app.shownChange?.change;
   const focus = useMemo(() => diameterFocus(change, app.brepSnapshot), [change, app.brepSnapshot]);
@@ -66,6 +67,16 @@ export function AppChrome({ app }: AppChromeProps) {
   const showInspector = Boolean(app.selectedProject) && !app.designReview && inspectorOpen;
   const showBrowser = !embed && !app.sidebarCollapsed && Boolean(app.brepSnapshot) && guide.kind !== "unreadable";
   const result = app.summary?.cae?.result_summary;
+
+  // Busy also covers project management, and the import notice can be dismissed.
+  async function importFile(file: File, projectId?: string | null) {
+    setImporting(true);
+    try {
+      await app.runWorkbenchImportFlow(file, projectId);
+    } finally {
+      setImporting(false);
+    }
+  }
 
   async function exportReviewSupportPacket() {
     if (!app.selectedId) return;
@@ -130,7 +141,7 @@ export function AppChrome({ app }: AppChromeProps) {
               busy={app.busy}
               runBusyTask={app.runBusyTask}
               refreshProjects={app.refreshProjects}
-              onImport={(file) => void app.runWorkbenchImportFlow(file)}
+              onImport={(file) => void importFile(file)}
               setNotice={app.setNotice}
             />
             {app.revision && app.revision.canUndo !== undefined && (
@@ -248,7 +259,7 @@ export function AppChrome({ app }: AppChromeProps) {
             onViewChange={app.setViewAxes}
             brepSnapshot={app.brepSnapshot}
             onboarding={guide.kind !== "none" && (
-              <OnboardingGuide guide={guide} projectId={app.selectedId}>
+              <OnboardingGuide guide={guide} projectId={app.selectedId} importing={importing}>
                 {!embed && (
                   <div className="wb-start-import">
                     <label className="wb-button is-primary">
@@ -258,10 +269,10 @@ export function AppChrome({ app }: AppChromeProps) {
                         disabled={app.busy}
                         onChange={(event) => {
                           const file = event.target.files?.[0];
-                          if (file) void app.runWorkbenchImportFlow(file, app.selectedId);
+                          if (file) void importFile(file, app.selectedId);
                         }}
                       />
-                      <span>{app.busy ? "Importing…" : "Choose a STEP or .aieng file"}</span>
+                      <span>Choose a STEP or .aieng file</span>
                     </label>
                   </div>
                 )}
