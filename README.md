@@ -73,7 +73,9 @@ Report the solid count and overall X, Y and Z dimensions in mm.
 Leave the geometry and source file unchanged.
 ```
 
-Zoom in and click the inner wall of the through hole. Check the highlight and wait for **Selection shared for this project**. In the **same chat that opened this project**, ask directly. Replace **4.4 mm** with your target diameter:
+Use **one tab per project**. Another tab can change the shared selection while this tab still highlights the old hole. After a reload, select again.
+
+Zoom in, click the inner wall and wait for **Selection shared for this project**. Keep the hole selected. In the **chat that opened the project**, describe its location and replace **4.4 mm** with your target diameter:
 
 ```text
 Preview widening this through hole to 4.4 mm. Keep any counterbore and everything else unchanged.
@@ -83,7 +85,7 @@ If the selection is unclear, ask me to point again. Do not save.
 
 **New chat?** Enter the request in **Goal**, click **Copy task for agent** and paste the full task into the chat. It includes the project ID and selected face.
 
-After reloading, select the hole again. Keep it selected until the preview appears. Check the marked hole in **Unsaved proposal** before asking to save.
+Before saving, check that **Unsaved proposal** marks the intended hole.
 
 To keep the change, tell your agent: "Validate the exact edit on its own, without comparison code. Stop if it fails or differs from the preview. Otherwise apply it to the project and keep the original STEP file intact."
 
