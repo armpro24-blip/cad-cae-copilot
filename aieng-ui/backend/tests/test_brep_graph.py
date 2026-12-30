@@ -3,6 +3,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -13,8 +14,10 @@ from app.brep_graph import (
     BREP_GRAPH_MEMBER,
     ENTITY_INDEX_MEMBER,
     build_brep_graph_from_topology,
+    load_or_build_digest,
 )
 from app.config import Settings
+from app.model_identity import model_identity
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -301,6 +304,53 @@ def test_build_brep_graph_infers_face_adjacency() -> None:
         and r["virtual"] is True
         for r in relations
     )
+
+
+@pytest.mark.parametrize("metadata,persisted", [
+    ({"extraction_backend": "mock"}, False),
+    ({"real_step_parsing": False}, True),
+])
+def test_placeholder_step_is_not_viewer_or_agent_geometry(tmp_path, metadata, persisted):
+    settings = _make_settings(tmp_path)
+    topology = dict(_sample_topology(), metadata=metadata)
+    pid, package = _make_project_with_package(settings, {
+        "geometry/source.step": b"source",
+        "simulation/setup.yaml": b"loads: [{id: load_001, target_face_ids: [face_001]}]",
+        "geometry/topology_map.json": json.dumps(topology).encode(),
+        "graph/feature_graph.json": json.dumps(_feature_graph()).encode(),
+    })
+    identity = model_identity(package)
+    if persisted:
+        old = build_brep_graph_from_topology(topology)
+        with zipfile.ZipFile(package, "a") as archive:
+            archive.writestr(BREP_GRAPH_MEMBER, json.dumps(dict(old["brep_graph"], **identity)))
+            archive.writestr(ENTITY_INDEX_MEMBER, json.dumps(old["entity_index"]))
+            archive.writestr(BREP_DIGEST_MEMBER, old["digest"])
+    selection = dict(identity, selected_at="2026-01-01T00:00:00Z",
+                     items=[dict(kind="face", pointer="@face:face_001", face_ids=["face_001"])])
+    (package.parent.parent / "selection.json").write_text(json.dumps(selection))
+    original = package.read_bytes()
+    client = TestClient(create_app(settings))
+    url = f"/api/projects/{pid}"
+    response = client.get(url + "/brep-graph")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["topology_unavailable"] and data["geometry_id"] == identity["geometry_id"]
+    assert not any(data["brep_graph"]["entities"].values())
+    assert not data["entity_index"] and not data["digest"] and not data["brep_graph"]["selection_groups"]
+    for route in ("/geometry-report", "/cae-setup-overlay"):
+        overlay = client.get(url + route).json()
+        assert not overlay["available"] and overlay["reason"] == "placeholder_topology"
+    assert client.post(url + "/brep-graph/build", json={}).status_code == 422
+    assert client.post(url + "/brep/pick-face", json={"x": 50, "y": 25, "z": 0}).status_code == 404
+    assert load_or_build_digest(package) is None
+    context = client.get(url + "/agent-context").json()
+    assert not context["brep_graph"]["present"] and not context["brep_graph"].get("digest")
+    assert context["cad"]["geometry_report_summary"] is None
+    assert not context["cad"]["topology_references"]["feature_ids"]
+    assert not context["selection"] and "selected_face" not in context
+    assert any("STEP" in w and "OCP" in w for w in context["warnings"])
+    assert package.read_bytes() == original
 
 
 def test_brep_graph_endpoint_writes_artifacts(tmp_path: Path) -> None:

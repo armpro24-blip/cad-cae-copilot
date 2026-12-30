@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
+from ..package_inspection import STEP_TOPOLOGY_WARNING, is_placeholder_topology
 from ..selection import Selection, save_selection
 
 LOGGER = logging.getLogger("app.app_factory")
@@ -573,6 +574,8 @@ def register_project_workflow_routes(
                 if "geometry/topology_map.json" not in zf.namelist():
                     return {"available": False, "reason": "no_topology"}
                 topo = _json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
+                if is_placeholder_topology(topo, zf.namelist()):
+                    return {"available": False, "reason": "placeholder_topology", "warnings": [STEP_TOPOLOGY_WARNING]}
         except Exception:
             return {"available": False, "reason": "read_failed"}
 
@@ -625,6 +628,8 @@ def register_project_workflow_routes(
                 topo = None
                 if "geometry/topology_map.json" in names:
                     topo = _json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
+                    if is_placeholder_topology(topo, names):
+                        return {"available": False, "reason": "placeholder_topology", "warnings": [STEP_TOPOLOGY_WARNING]}
                 setup = load_simulation_setup(lambda name: zf.read(name).decode("utf-8") if name in names else None)
                 mapping = None
                 if "simulation/cae_mapping.json" in names:

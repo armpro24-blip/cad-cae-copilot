@@ -200,6 +200,7 @@ export type CadGenerationProgress = {
 };
 
 export type BrepGraphSnapshot = {
+  topologyUnavailable?: boolean;
   faces: Record<string, BrepFaceEntity>;
   groups: Record<string, BrepSelectionGroup>;
   // feature_id -> list of face_ids (for @feature: pointer expansion)

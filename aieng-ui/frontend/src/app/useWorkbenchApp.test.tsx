@@ -195,6 +195,22 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it("shows STEP recovery on reopening a marked project, but retains unmarked geometry", async () => {
+  const { refresh } = setup();
+  const entities = { faces: [{ id: "f", body_id: "body", area_mm2: 42 }] };
+  const graph = vi.spyOn(api, "getBrepGraph").mockResolvedValue({ topology_unavailable: true, entities });
+  const view = render(<TestViewer />);
+  await view.findByText(/Enable CAD support, then reimport the original STEP file as a new project/);
+  expect(view.queryByText("1 faces")).toBeNull();
+  expect(view.queryByText("This project has no model yet")).toBeNull();
+
+  graph.mockResolvedValue({ entities });
+  await refresh("v2");
+  fireEvent.click(await view.findByRole("button", { name: "Faces of body" }));
+  expect(view.getByText("42 mm²")).toBeTruthy();
+  expect(view.queryByText(/Enable CAD support/)).toBeNull();
+});
+
 it.each([
   ["executed_solver_result", "setup_changed", "Setup changed", "analysis setup changed"],
   ["stale_geometry", "setup_changed", "Outdated: model changed", "last model change"],

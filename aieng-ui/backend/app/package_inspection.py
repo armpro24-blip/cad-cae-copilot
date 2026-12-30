@@ -6,6 +6,7 @@ import sys
 import zipfile
 import zlib
 from collections import Counter
+from collections.abc import Container
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -16,6 +17,26 @@ from .config import Settings, ensure_aieng_on_path
 from .core_diagnostics import record_core_source_mismatch
 
 PackageArchiveLike = Any
+
+STEP_TOPOLOGY_WARNING = (
+    "STEP topology is a placeholder, not a real STEP extraction. Measurements and face pointers "
+    "are unavailable. Check the CAD dependency (OCP) and re-import the original STEP."
+)
+
+
+def is_placeholder_topology(topology: Any, members: Container[str]) -> bool:
+    """Reject explicit mock or unparsed STEP, not unmarked builds or Shape IR projections."""
+    meta = topology.get("metadata") if isinstance(topology, dict) else None
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("extraction_backend") == "mock" or meta.get("extraction_mode") == "mock_generated":
+        return True
+    return (
+        meta.get("real_step_parsing") is False
+        and meta.get("extraction_backend") != "shape_ir"
+        and (str(meta.get("source_geometry")).lower().endswith((".step", ".stp"))
+             or "geometry/source.step" in members or "geometry/normalized.step" in members)
+    )
 
 
 def inspection_plan(package_path: Path, members: list[str], project_id: str) -> dict[str, Any] | None:
