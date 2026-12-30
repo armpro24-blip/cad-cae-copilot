@@ -331,8 +331,9 @@ def test_a_collapsed_element_left_by_the_retries_is_meshed_again(monkeypatch, fa
     monkeypatch.setattr(sr, "_validate_element_jacobians",
                         lambda gmsh: {**measure(gmsh), "inverted_element_count": next(retries, 0)})
     corner = np.array([20.0, 15, 6]) - [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2]]
+    # Still collapsed after Netgen, which is tried first.
     monkeypatch.setattr(sr, "_bad_corners",
-                        lambda _gmsh: (corner[None], len(checks) == 0 and not checks.append(None)))
+                        lambda _gmsh: (corner[None], len(checks) < 2 and not checks.append(None)))
     part = build123d.Box(40, 30, 12) - build123d.Cylinder(5, 12)
     if fails:
         # An incomplete mesh has no folds to refuse it, so the failure itself must.
