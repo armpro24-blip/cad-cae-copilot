@@ -235,6 +235,7 @@ def _volume_element_count(gmsh: Any) -> int:
 
 @dataclass
 class _SizingPatch:
+    elements_per_circle: int = 12  # 0 refines round edges only when elements fold.
     report: dict[str, Any] = field(default_factory=dict)
     original_max_node: int | None = None
 
@@ -621,10 +622,12 @@ def _mesh_step(
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
         gmsh.option.setNumber("Mesh.Algorithm3D", algorithm_3d)
-        if algorithm_3d == _HXT:
-            # HXT rarely folds at a small hole, so the curvature retry below would not refine it:
-            # the stress at an M3 hole in a 6 mm plate came out 13 % lower.
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 12)
+        per_circle = sizing_patch.elements_per_circle if sizing_patch else 0
+        if algorithm_3d == _HXT or (per_circle and not local_grid):
+            # The curvature retry below refines small holes only where elements fold. Without
+            # refinement, the stress at an M3 hole in a 6 mm plate came out 13 % lower with HXT,
+            # and in a 4 mm plate a sizing sweep gave 67 MPa where one analysis gives 77.
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", per_circle or 12)
             gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size_mm / 8)
 
         volumes = gmsh.model.getEntities(3)
@@ -696,7 +699,7 @@ def _mesh_step(
                 "initial_min_scaled_jacobian": quality["min_scaled_jacobian"],
                 "initial_inverted_element_count": quality["inverted_element_count"],
                 "initial_element_count": quality["element_count"],
-                "elements_per_circle": 12,
+                "elements_per_circle": per_circle or 12,
                 "min_size_mm": mesh_size_mm / 8,
                 "target_size_mm": mesh_size_mm,
                 "status": "failed",
@@ -4578,6 +4581,7 @@ def solve_package_static(
     rebind_faces: bool = False,
     baseline_package_path: Path | str | None = None,
     repair_marginal_tets: bool = False,
+    elements_per_circle: int = 12,
     refinement_counts: tuple[int | None, int] | None = None,
     element_order: int | None = None,
     allow_crash_retry: bool = True,
@@ -4606,6 +4610,8 @@ def solve_package_static(
             count). Use None for the previous count to cap the first grid only.
         repair_marginal_tets: Internal sizing sweep / DOE opt-in. Refuse the
             variant if local reconstruction cannot clear positive minSJ < 0.1.
+        elements_per_circle: With ``repair_marginal_tets``, the elements around a round
+            edge. Double it when halving the size, or small holes are not refined.
         rebind_faces: If True and the package's CAE face references are stale,
             attempt a geometric rebind against ``baseline_package_path`` before
             refusing the solve. The baseline package is never mutated; a throwaway
@@ -4670,6 +4676,7 @@ def solve_package_static(
             rebind_faces=rebind_faces,
             baseline_package_path=work_baseline,
             repair_marginal_tets=repair_marginal_tets,
+            elements_per_circle=elements_per_circle,
             refinement_counts=refinement_counts,
             element_order=element_order,
             allow_crash_retry=allow_crash_retry,
@@ -4688,6 +4695,7 @@ def _solve_package_static_normalized(
     rebind_faces: bool,
     baseline_package_path: Path | None,
     repair_marginal_tets: bool = False,
+    elements_per_circle: int = 12,
     refinement_counts: tuple[int | None, int] | None = None,
     element_order: int | None = None,
     allow_crash_retry: bool = True,
@@ -4797,7 +4805,7 @@ def _solve_package_static_normalized(
                 "solver_executed": False, "status": "no_step", "metrics": {}, "warnings": setup_warnings,
                 "error": "no STEP geometry in package",
             }
-        patch = _SizingPatch() if repair_marginal_tets else None
+        patch = _SizingPatch(elements_per_circle) if repair_marginal_tets else None
         solve_mesh = _SolveMesh(topology, cae_mapping, scoped_recipe=bool(recipe_intent and "distance_mm" in recipe_intent),
                                 recipe_local=recipe_intent.get("local") if recipe_intent else None,
                                 multi_load_recipe=bool(recipe_intent and "reserve_multi" in recipe_intent),

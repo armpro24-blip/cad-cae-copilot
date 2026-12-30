@@ -381,7 +381,7 @@ def run_edit_review(settings: Any, source: Path, project_id: str, feature_id: st
                 result = solve_package_static(
                     pkg, mesh_size_mm=size, timeout=timeout, allow_crash_retry=False,
                     inspect_stress_peak=True, refinement_counts=(previous, MAX_ELEMENTS),
-                    repair_marginal_tets=True,
+                    repair_marginal_tets=True, elements_per_circle=12 * 2 ** len(grids),
                 )
                 if result.get("mesh_size_mm", size) != size:
                     result = {"error": "returned grid differs from requested grid"}

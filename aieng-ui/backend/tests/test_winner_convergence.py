@@ -88,6 +88,10 @@ def test_exact_winner_only(study, kind):
         assert options["refinement_counts"] == (previous, 90000)
         assert options["repair_marginal_tets"] and options["rebind_faces"]
         assert options["baseline_package_path"] == study.baseline
+    first, second = (options for _, options in study.checks)
+    assert first["elements_per_circle"] > 12  # Small holes are refined with the rest of the mesh.
+    assert second["elements_per_circle"] / first["elements_per_circle"] == pytest.approx(
+        first["mesh_size_mm"] / second["mesh_size_mm"], rel=0.05)
     if kind == "sweep":
         study.apply.assert_called_once()
         assert study.apply.call_args.args[4] == 2
