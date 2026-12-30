@@ -330,6 +330,41 @@ the workbench verifies is that the joints are geometrically possible and
 correctly bound — not that the assembly's stresses are right. Treat an assembly
 result as a layout and load-path check, not as a qualified analysis.
 
+### Can the ring reach the groove?
+
+Save [schlank's 100 mm adapter](https://raw.githubusercontent.com/VORONDesign/VoronUsers/8e5067f4f6457da8a552983dd210ec48c40be2ca/legacy_printers/printer_mods/schlank/turbocharger/step/hose_adapter_100mm.stp) in an empty folder ([VORONDesign/VoronUsers](https://github.com/VORONDesign/VoronUsers/tree/8e5067f4f6457da8a552983dd210ec48c40be2ca/legacy_printers/printer_mods/schlank/turbocharger), [GPL-3.0](https://github.com/VORONDesign/VoronUsers/blob/8e5067f4f6457da8a552983dd210ec48c40be2ca/LICENSE.md)). This exercise adds a rigid ring to a flexible hose design.
+
+将上面的转接头保存到空文件夹，任选一段发给已连接工作台的助手。
+
+```text
+Can a rigid ring slide straight over the round end of hose_adapter_100mm.stp
+and sit centered in the groove? ID 99.4, OD 106, width 10 mm. Keep at least
+0.10 mm radial clearance throughout. If blocked, preview the smallest cut
+on the outside between the mouth and the groove. Keep everything else intact.
+Check the full path and report the removed volume. Use nominal sizes. Do not save.
+```
+
+```text
+hose_adapter_100mm.stp 圆管端外面的环槽要放一个刚性闭合环，内径99.4、外径106、宽10 mm，槽内居中。
+安装时从圆口外沿轴直推，不开环、不变形，全程单边径向至少留0.10 mm。现在能装吗？
+如果不能，只许车削圆口到槽之间的外部材料，按名义尺寸最少去料，槽底、远侧挡肩、内流道和其余结构都保留。
+给出可行预览，核对完整套入路径和去料量。不要保存。
+```
+
+<details>
+<summary>Check your result · 核对结果</summary>
+
+The ring has 0.30 mm radial clearance in the groove, but the 100 mm entry blocks it.
+Turn the entry to 99.2 mm, trimming both adjacent chamfers. Removing about
+1,777.22 mm³ leaves 0.10 mm minimum radial clearance along the path.
+Measure the removed solid directly. Volume estimates from different tools can differ.
+
+环在槽内有 0.30 mm 单边间隙，却套不过直径 100 mm 的入口。
+把入口侧外径车到 99.2 mm，两端倒角随之缩短，去料约 1,777.22 mm³。
+全程最小单边间隙为 0.10 mm。请直接测量切除体，避免用不同工具计算的总体积相减。
+
+</details>
+
 ### Can the screw slide the full millimeter? · 螺钉能滑满 1 mm 吗？
 
 Start with the original [slide.step](../scripts/bench/agent_ab/everyday_commands/slots/slide.step) in an empty folder. Choose either prompt.
