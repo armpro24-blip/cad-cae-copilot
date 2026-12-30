@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { translateText } from "../../i18n";
+import type { ChangeScope } from "../../app/agentTask";
 import { useBrowserStorageState } from "../../app/useBrowserStorageState";
 import type { useWorkbenchApp } from "../../app/useWorkbenchApp";
 import { BOMPanel } from "../BOMPanel";
@@ -31,7 +32,13 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
   const [tab, setTab] = useBrowserStorageState<Tab>("aieng.inspector.tab", "task", { storage: "session" });
   const active = tab in TABS ? tab : "task";
   const [goal, setGoal] = useState("");
-  useEffect(() => setGoal(""), [app.selectedId]);
+  const [scope, setScope] = useState<ChangeScope>("adjacent");
+  const [keepSetup, setKeepSetup] = useState(true);
+  useEffect(() => {
+    setGoal("");
+    setScope("adjacent");
+    setKeepSetup(true);
+  }, [app.selectedId]);
 
   // Suggestions from checks and studies become the goal of the next task.
   const draftGoal = (draft: string) => {
@@ -62,6 +69,10 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               project={app.selectedProject}
               goal={goal}
               onGoal={setGoal}
+              scope={scope}
+              onScope={setScope}
+              keepSetup={keepSetup}
+              onKeepSetup={setKeepSetup}
               selection={app.selection ?? []}
               selectionRevision={app.selectionRevision}
               selectionShared={Boolean(app.selectionShared)}
