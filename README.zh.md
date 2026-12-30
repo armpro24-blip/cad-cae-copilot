@@ -20,7 +20,7 @@
 
 **免安装体验：** [回放支架扩孔（英文）](https://armpro24-blip.github.io/cad-cae-copilot/#operations)。在第二句和第三句之间切换，看四个孔从 9 mm 扩到 11 mm。接下来，在示例滑板或自己的 STEP 上只改一个孔。
 
-**1. 让助手安装。** 要在工作台看到第 3 步的 **Unsaved proposal** 预览图，请用 `main`。只需打开和测量 STEP 时，也可按 [alpha.7 发布页](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 的安装提示操作。该版不显示预览图，单装两个 `.whl` 文件会缺少 CAD 引擎。
+**1. 让助手安装。** 要在工作台看到第 2 步的 **Unsaved proposal** 预览图，请用 `main`。只需打开和测量 STEP 时，也可按 [alpha.7 发布页](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 的安装提示操作。该版不显示预览图，单装两个 `.whl` 文件会缺少 CAD 引擎。
 
 <details>
 <summary>只打开、测量或修改 STEP，跳过仿真</summary>
@@ -43,7 +43,24 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
 
-**2. 打开一个零件。** 在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，或准备一份可以与助手共享的 STEP 副本。把文件单独放进空文件夹，在那里重启助手，粘贴：
+**2. 试改示例滑板。** 在空文件夹里重启助手，粘贴下面这段话即可。离线使用时，在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，放入该文件夹。
+
+```text
+若没有 slide.step，从以下网址下载：
+https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step
+不要覆盖文件。检查 slide.step 的 SHA-256，若与下列值不符就停止：
+67eb6df56f4a0a25f4ece43035ff521100a36ea0cd0ee6c3b69a64f1f944cac5
+将 slide.step 导入新工程，打开工作台。报告实体数量和 X、Y、Z 三个方向的尺寸（毫米）。
+只预览把 X=96、Y=22 mm 处的安装通孔扩到直径 8.6 mm。
+保持沉孔和其他结构不变。不要保存。
+报告前后孔径，检查直径 8.6 mm 的直销能否沿孔轴贯穿整个零件，允许相切。
+```
+
+示例滑板是一个 120 × 72 × 8 mm 的实体。小孔从 8 mm 扩到 8.6 mm，沉孔仍为 14 mm。按名义尺寸，直销恰好能通过，没有预留间隙。
+
+可以直接看助手报告的尺寸和通行检查结果。工作台的 **Unsaved proposal** 显示预览，三维视图仍是已保存的零件。
+
+**3. 换成自己的 STEP。** 把一份可以和助手共享的副本单独放进新文件夹，在那里重启助手。先发第一段，再把第二段的孔位和目标直径换成你的要求。
 
 ```text
 将这个文件夹里唯一的 STEP 文件导入新工程，打开工作台。
@@ -51,20 +68,14 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 不要修改几何或原文件。
 ```
 
-**3. 预览扩孔（`main` 版）。** 示例滑板是一个 120 × 72 × 8 mm 的实体。用自己的零件时，换成实际孔位和目标直径。
-
 ```text
-预览把右上角（X=96、Y=22 mm）的安装通孔扩到直径 8.6 mm。
+预览把 X=96、Y=22 mm 处的安装通孔扩到直径 8.6 mm。
 保持沉孔和其他结构不变。不要保存。
 报告前后孔径，检查直径 8.6 mm 的直销能否沿孔轴贯穿整个零件，允许相切。
 如果位置不明确，先让我点选。
 ```
 
-示例中，小孔从 8 mm 扩到 8.6 mm，沉孔仍为 14 mm。按名义尺寸，直销恰好能通过，没有预留间隙。
-
 需要指明位置时，在工作台点选孔内壁，在 **目标** 里写明要求，点击 **复制任务给 AI**，粘贴给助手。
-
-可以直接看助手报告的尺寸和通行检查结果。工作台的 **Unsaved proposal** 显示预览，三维视图仍是已保存的零件。
 
 确认要保存时，再告诉助手：“把刚才预览的改动应用到工程里，保留原始 STEP 文件。”
 
