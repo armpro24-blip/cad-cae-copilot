@@ -1,0 +1,2 @@
+# Preserve the SHA-256 printed in the Quick start.
+/scripts/bench/agent_ab/everyday_commands/slots/slide.step text eol=lf
