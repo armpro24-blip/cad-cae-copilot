@@ -580,6 +580,34 @@ def test_execute_build123d_code_success(tmp_path: Path) -> None:
     assert topo["format_version"] == "0.1"
 
 
+@pytest.mark.parametrize(("comparison", "warn"), [
+    ("probe = Box(20, 20, 20) - result", True),
+    ("probe = result & Box(20, 20, 20)\nresult = Box(5, 5, 5)", False),
+    ("probe = result & Box(1, 1, 1)\nassert not result.is_valid\nbuilder.UpdateVertex(vertex, 0.002)", False),
+])
+def test_boolean_validity_change(comparison: str, warn: bool) -> None:
+    pytest.importorskip("build123d")
+    from app.cad_generation import _add_build_notes, _execute_build123d_code
+
+    # Offset a vertex without widening its tolerance. A Boolean with an
+    # enclosing box raises the tolerance, but one with an inner box doesn't.
+    code = """
+from OCP.BRep import BRep_Builder, BRep_Tool
+result = Box(10, 10, 10)
+vertex = result.vertices()[0].wrapped
+point = BRep_Tool.Pnt_s(vertex)
+point.SetX(point.X() + 0.001)
+builder = BRep_Builder()
+builder.UpdateVertex(vertex, point, 1e-7)
+assert not result.is_valid
+""" + comparison + "\nassert result.is_valid"
+    *_, meta = _execute_build123d_code(code)
+    assert "invalid_solid" not in meta
+    response = {}
+    _add_build_notes(response, meta)
+    assert ("before a Boolean operation" in " ".join(response.get("warnings", []))) is warn
+
+
 def test_execute_build123d_code_failure() -> None:
     from app.cad_generation import _execute_build123d_code
 
