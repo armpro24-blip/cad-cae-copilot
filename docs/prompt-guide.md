@@ -260,6 +260,36 @@ the workbench verifies is that the joints are geometrically possible and
 correctly bound — not that the assembly's stresses are right. Treat an assembly
 result as a layout and load-path check, not as a qualified analysis.
 
+### Can the screw slide the full millimeter? · 螺钉能滑满 1 mm 吗？
+
+Start with the original [slide.step](../scripts/bench/agent_ab/everyday_commands/slots/slide.step) in an empty folder. Choose either prompt.
+
+```text
+In slide.step, turn the small bore at X=96, Y=22 mm into a round-ended slot
+of the same width. Keep the original center and put the other center 1 mm
+along +X. Keep the counterbore and everything else unchanged. Preview only.
+A 7.8 mm shank passes through the plate. Its cylindrical head is 13.6 mm
+across and 2 mm tall, seated on the counterbore floor. At nominal dimensions,
+allowing tangency, how far can it slide? Can I insert it axially from the
+counterbore side at the far end? Check both paths for the shank and head.
+```
+
+```text
+用原始 slide.step。把 X=96、Y=22 mm 处的小孔沿 +X 改成等宽圆端槽，
+两端中心距 1 mm，原孔心为起点。保留沉孔和其他结构，只预览。
+螺杆直径 7.8 mm，穿过板厚。圆柱头直径 13.6 mm、高 2 mm，贴在沉孔底。
+按名义尺寸，允许相切。从起点能滑多远？能从沉孔侧沿轴向直接装到终点吗？
+分别检查螺杆和螺钉头的完整路径。
+```
+
+**Check your answer:** The shank clears the full slot. The 14 mm counterbore gives the head only **0.20 mm** of travel: half the diameter difference. At the far end the head hits the plate before it seats.
+
+**核对结果：** 螺杆能走完 1 mm，但直径 14 mm 的沉孔只给螺钉头留了 **0.20 mm** 的径向空间。在终点直接装入时，螺钉头会被板面挡住。
+
+For your own part, specify the head dimensions, which side you insert from and how far you lift the screw before adjusting it.
+
+换成自己的零件时，说明螺钉头尺寸、装入方向和调节前抬起的距离。
+
 ---
 
 ## A full specification to copy
