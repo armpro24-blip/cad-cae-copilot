@@ -2571,9 +2571,11 @@ def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkey
     code += '\nprint("diameter 99")\nresult -= Pos(-8, 2, 0) * Cylinder(2.5, 10)'
     captions = []
     render = cad._caption_preview
+    inputs = []
 
     def capture(image, lines, *locator):
         captions.extend(lines)
+        inputs.append((image, locator))
         return render(image, lines, *locator)
 
     monkeypatch.setattr(cad, "_caption_preview", capture)
@@ -2589,6 +2591,39 @@ def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkey
         "Z axis at X=-8, Y=2; Z=-3 to 3 mm",
         "One measured wall only; not a fit check or full diff.",
     ]
+    from PIL import ImageDraw
+
+    image, locator = inputs[0]
+    mesh = Image.open(io.BytesIO(base64.b64decode(image))).convert("RGB")
+    long_axis = "Z axis at X=-123456.1234, Y=234567.2345; Z=-345678.3456 to -345672.3456 mm"
+    rows = []
+    draw_text = ImageDraw.ImageDraw.text
+
+    def record(draw, xy, text, *args, **kwargs):
+        font = kwargs["font"]
+        rows.append((text, font.size, draw.textbbox(xy, text, font=font)))
+        return draw_text(draw, xy, text, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ImageDraw.ImageDraw, "text", record)
+        wrapped = render(image, [captions[0], long_axis, captions[2]], *locator)
+    long = Image.open(io.BytesIO(base64.b64decode(wrapped)))
+    assert long.height > first.height > mesh.height
+    assert " ".join(row[0] for row in rows) == (
+        f"Bore diameter 4 to 5 mm Original STEP to preview {long_axis} {captions[2]}"
+    )
+    assert rows[0][1] > max(row[1] for row in rows[1:])
+    previous = 0
+    for _, _, (left, top, right, bottom) in rows:
+        assert 0 < left < right < mesh.width
+        assert previous < top < bottom < long.height - mesh.height
+        previous = bottom
+
+    def views(img):
+        return img.crop((0, img.height - mesh.height, img.width, img.height))
+
+    assert views(first).size == views(long).size == mesh.size
+    assert views(first).tobytes() == views(long).tobytes()
     captions.clear()
     both = preview(code + "\nresult -= Pos(8, 2, 0) * Cylinder(2.5, 10)")
     assert not captions
@@ -2602,7 +2637,9 @@ def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkey
             return (rgb[..., 0] > 150) & (rgb[..., 1] < 80)
 
         # Both top and iso bracket the left bore, not its right-hand neighbor.
+        first = views(first)
         marks = marker(first)
+        assert first.crop((0, 0, 480, 240)).tobytes() == mesh.crop((0, 0, 480, 240)).tobytes()
         y, x = np.where(marks[:, :240])
         assert 55 < x.min() < 85 < x.max() < 110
         assert 320 < y.min() < 348 < y.max() < 375
