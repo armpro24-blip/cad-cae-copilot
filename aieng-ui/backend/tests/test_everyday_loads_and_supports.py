@@ -389,3 +389,20 @@ result = Compound(children=[plate, rib])
         last = deflection()
     # The rib bends as a cantilever: about (40/30)^3 = 2.4, less the shear and the plate.
     assert 1.8 < last / first < 2.5
+
+
+def test_a_solve_that_does_not_fit_in_memory_stops_and_can_be_repeated(bench, monkeypatch) -> None:
+    from app import solver_memory
+
+    pid, pkg = _build(bench, _bar(100.0), "memory bar")
+    assert _setup(bench, pid, fix="left", load={"at": "right", "force_n": 100, "direction": "-Z"})["status"] == "ok"
+    monkeypatch.setattr(solver_memory, "ALWAYS_RUN_GB", 0.0)
+    monkeypatch.setattr(solver_memory, "available_gb", lambda: 0.001)
+
+    def solve() -> dict:
+        return bench["runtime"].invoke_tool("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 5.0})
+
+    refused = solve()
+    assert refused["code"] == "not_enough_memory" and "Not started" in refused["message"]
+    monkeypatch.setattr(solver_memory, "available_gb", lambda: 64.0)
+    assert solve()["status"] in ("ok", "completed")

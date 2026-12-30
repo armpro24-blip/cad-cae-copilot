@@ -29,6 +29,7 @@ from .. import next_actions as _next_actions
 from .. import operation_receipt as _receipt
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
+from ..solver_memory import SolverMemoryError, note_solver, require_memory
 
 LOGGER = logging.getLogger("app.app_factory")
 
@@ -3998,6 +3999,18 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "solver_execution_performed": False,
             })
 
+        try:
+            require_memory(inp_data)
+        except SolverMemoryError as exc:
+            return _with_run_solver_receipt({
+                "ok": False,
+                "tool": "cae.run_solver",
+                "status": "error",
+                "code": "not_enough_memory",
+                "message": str(exc),
+                "solver_execution_performed": False,
+            })
+
         # Run solver in a temp directory
         started_at = datetime.now(timezone.utc).isoformat()
         start_ts = _time.monotonic()
@@ -4066,6 +4079,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 return_code = proc.returncode
                 stdout = proc.stdout or ""
                 stderr = proc.stderr or ""
+                note_solver(stdout)
             except _subprocess.TimeoutExpired as exc:
                 timed_out = True
                 return_code = -1
