@@ -89,6 +89,37 @@ normally are; if the response says there are no editable parameters, ask:
 
 > 这个模型有哪些尺寸是可以直接改的？
 
+### Move two holes on an imported STEP
+
+Save ByteChild's [ESP32_bracket.step](https://raw.githubusercontent.com/VORONDesign/VoronUsers/8e5067f4f6457da8a552983dd210ec48c40be2ca/printer_mods/ByteChild/ESP32_DIN_Rail_Bracket/ESP32_bracket.step) in an empty folder ([VORONDesign/VoronUsers, GPL-3.0](https://github.com/VORONDesign/VoronUsers/blob/8e5067f4f6457da8a552983dd210ec48c40be2ca/LICENSE.md)). This exercise uses a new board spacing. Pick one prompt.
+
+将上面的支架文件放进空文件夹。假设要适配一块孔距不同的新板，任选一段发给助手。
+
+```text
+Import ESP32_bracket.step into a new project. Preview moving the two
+positive-X corner mounting holes to 23.6 mm center spacing. Keep their
+midpoint and direction. Move both chamfers with each hole. Leave the
+outline and everything else unchanged. Measure the old and new spacing.
+Does each top opening leave at least 0.15 mm to the outer edge?
+Show how you checked the original holes are gone. Do not save.
+```
+
+```text
+将 ESP32_bracket.step 导入新工程。只预览把正 X 侧两个角部安装孔的
+中心距改为 23.6 mm。保持中点和排列方向，两端倒角随孔移动。
+外轮廓和其余结构不动。复测前后孔距和两个上孔口到外边缘的
+最小净边距，是否都至少有 0.15 mm？说明如何确认没留下旧孔。不要保存。
+```
+
+<details>
+<summary>Check your answer · 核对答案</summary>
+
+**0.20 mm at each rim.** Moving each hole 0.30 mm outward along Y increases the spacing from 23.0 to 23.6 mm. Each 3.5 mm top opening keeps 0.05 mm more material than required. Cutting over the old holes would leave slots. Check for round 1.9 mm bores between the chamfers.
+
+**两个上孔口各剩 0.20 mm。** 两孔沿 Y 向两侧各移 0.30 mm，中心距从 23.0 增至 23.6 mm。直径 3.5 mm 的上孔口各有 0.05 mm 余量。直接叠加切孔会留下长槽，应确认两端倒角之间仍是直径 1.9 mm 的圆孔。
+
+</details>
+
 ### How far can one pin travel through both slots?
 
 Download the [hanger STEP](https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/398e28462638aa1ce4d234d187b169a271d557bf/Industrial%20Design/Connectors/Ironsmith%20Parts/SAET200_L64_H83.step) by BERSERK from the FreeCAD Parts Library ([CC BY 3.0](https://github.com/FreeCAD/FreeCAD-library/blob/398e28462638aa1ce4d234d187b169a271d557bf/LICENSE-Assets)). Import it into a new project. Choose one prompt below. No solver needed.
