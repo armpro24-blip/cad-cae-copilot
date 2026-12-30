@@ -1908,13 +1908,13 @@ def test_mesh_diagnostics_archived_run(tmp_path: Path) -> None:
             "tool": "cae.mesh_diagnostics", "input": {"project_id": project_id, "run_id": run_id},
         }).json()
 
-    def archive(mesh: str, **overrides) -> str:
-        data = (mesh + "*STEP\n*STATIC\n*END STEP\n").encode()
+    def archive(mesh: str, step: str = "*STEP\n*STATIC\n*END STEP\n", force_unit="N", **overrides) -> str:
+        data = (mesh + step).encode()
         digest = hashlib.sha256(data).hexdigest()
         provenance = {"run_id": "old", "solver_input": member,
                       "geometry_link": {"solver_input_sha256": digest}, **overrides}
         with zipfile.ZipFile(pkg, "w") as zf:
-            zf.writestr("manifest.json", "{}")
+            zf.writestr("manifest.json", json.dumps({"units": {"force": force_unit, "length": "mm"}}))
             zf.writestr(CANONICAL_MESH_INP_PATH, _HIGH_ASPECT_TET_MESH_INP)
             zf.writestr("simulation/mesh/mesh_metadata.json", '{"element_size_mm": 123}')
             zf.writestr(member, data)
@@ -1935,6 +1935,29 @@ def test_mesh_diagnostics_archived_run(tmp_path: Path) -> None:
     assert result["solver_input_sha256"] == digest
     assert result["claim_advancement"] == "none"
     assert "set_coverage" not in result and "element_size_mm" not in result
+    assert "applied_load" not in active
+    assert result["applied_load"]["status"] == "unavailable"
+
+    step = ("*BOUNDARY\n1,1,3,0\n*STEP, NAME=static\n*STATIC\n1,1\n*CLOAD\n"
+            "2,2,7\n2,2,-2\n2,3,4\n3,1,3\n4,2,-5\n*END STEP\n")
+    loaded_digest = archive(mesh, step)
+    loaded = inspect_run("old")
+    assert loaded["verdict"] == "ok" and loaded["claim_advancement"] == "none"
+    assert loaded["solver_input_sha256"] == loaded_digest
+    assert loaded["applied_load"]["force_n"] == [3, 0, 4]
+    assert loaded["applied_load"]["moment_about_origin_n_mm"] == [5, -4, 2]
+    for unsupported in ("*DLOAD\n11,P1,2", "*TRANSFORM", "*CLOAD,OP=NEW\n2,1,1",
+                        "*CLOAD\n2,4,1", "*CLOAD\n99,1,1", "*CLOAD\n2,1,nan",
+                        "*END STEP\n*STEP\n*STATIC"):
+        archive(mesh, step.replace("*END STEP", unsupported + "\n*END STEP"))
+        withheld = inspect_run("old")
+        assert withheld["available"] and withheld["verdict"] == "ok", unsupported
+        assert withheld["applied_load"]["status"] == "unavailable", unsupported
+        assert "force_n" not in withheld["applied_load"]
+    archive(mesh, step, force_unit="lbf")
+    assert inspect_run("old")["applied_load"]["status"] == "unavailable"
+    archive(mesh, step, geometry_link={"solver_input_sha256": digest})
+    assert "applied_load" not in inspect_run("old")
 
     archive(mesh.replace("4, 0.0, 0.0, 1.0", "4, 0.0, 0.0, 0.0"))
     flat = inspect_run("old")
