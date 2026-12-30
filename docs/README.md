@@ -21,6 +21,7 @@ the way the directory it describes did.
 | Doc | What it covers |
 |---|---|
 | [architecture/active_paths.md](architecture/active_paths.md) | Current component ownership within the single checkout |
+| [exercises.md](exercises.md) | STEP edits, handover and simulation exercises in English and Chinese |
 | [prompt-guide.md](prompt-guide.md) | **User entry point** — the sentences that drive the workbench |
 | [../INSTALL.md](../INSTALL.md) | Install guide an agent follows from the repository link |
 | [aieng-agent-workflow.md](aieng-agent-workflow.md) | The reusable evidence-backed agent workflow |

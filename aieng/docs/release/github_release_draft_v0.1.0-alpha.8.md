@@ -1,6 +1,9 @@
 ## Check a STEP edit under load
 
-Open a received STEP part, select a bore and ask your agent to enlarge it. Export the revised STEP with a measured change list. Reopen the project to check which geometry and loads each solver result used.
+- Select a bore in the workbench and ask your agent to widen it. Reopening the project restores the shared target when it is still current.
+- Preview the diameter change and check whether a pin clears the full depth before saving.
+- Export the saved STEP with a measured change list. The list covers the features the comparison could verify.
+- Reopen the project to check which geometry and loads each solver result used.
 
 In the [four-hole plate trial](https://github.com/armpro24-blip/cad-cae-copilot/issues/960#issuecomment-8179463507), one bore grew from 4.0 to 4.4 mm. The original mesh used to stop the comparison. The workbench now retries with Netgen when eligible and checks the boundary and element quality again. Both versions solved under 100 N of tension.
 
