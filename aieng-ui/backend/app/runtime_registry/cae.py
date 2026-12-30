@@ -1814,6 +1814,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             load_specs = _intent.load_specs(inp.get("load"))
             parsed_loads: list[dict[str, Any]] = []
             reversed_loads: list[str] = []
+            assumed_directions: list[str] = []
             held = {f for s in supports if s["type"] == "fixed" for f in s["hit"]["face_ids"]}
             for index, spec in enumerate(load_specs):
                 label = "load" if len(load_specs) == 1 else f"load[{index}]"
@@ -1824,6 +1825,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             "bad_direction", f"{label} is negative and has no direction. Give a positive size and "
                             "the direction it acts in, e.g. \"-Z\" or \"+Z\".")
                     reversed_loads.append(label)
+                if parsed["kind"] != "pressure" and "direction" not in spec:
+                    assumed_directions.append(label)
                 hit = None
                 if parsed["kind"] != "gravity":
                     hit = _intent.resolve_face_intent(topology, spec.get("at"))
@@ -1966,7 +1969,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         loads: list[dict[str, Any]] = []
         share_bases: list[str] = []
         setup_warnings: list[str] = [
-            f"{label} is negative, so it acts opposite to the direction given." for label in reversed_loads]
+            f"{label} is negative, so it acts opposite to the direction given." for label in reversed_loads
+        ] + [f"{label} has no direction, so it acts along -Z. Pass direction if that is not down in this model."
+             for label in assumed_directions]
         if modal and not any(s["type"] == "fixed" for s in supports):
             setup_warnings.append(
                 "Partial supports may leave rigid-body modes. Check restraints before interpreting frequencies."
