@@ -1995,9 +1995,10 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_inspect_package,
         read_only=True,
         description=(
-            "Inspect setup, geometry and results. With permission import each .aieng: aieng_create_project, "
-            "aieng_guide package once, aieng_convert(project_id, sourcePath). Compare projects: "
-            "project_id=original, compare_step_to={project_id:edited, reference_member:source} for STEP "
+            "Inspect setup, geometry and results. Pass project_id alone for an overview or add ONE option "
+            "per call. Query faces and run peaks separately. With permission import each .aieng: "
+            "aieng_create_project, aieng_guide package once, aieng_convert(project_id, sourcePath). "
+            "Use project_id=original, compare_step_to={project_id:edited, reference_member:source} for STEP "
             "changes and nominal mass when available. Map assemblies via body_map. compare_step_pair "
             "compares source/generated. Neither proves history. For archived runs read "
             "cae.simulation_run_summary. cae.solver_status with execution_scope=aieng_core covers core only. "
