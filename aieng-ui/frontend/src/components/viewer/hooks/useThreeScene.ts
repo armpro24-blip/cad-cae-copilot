@@ -47,7 +47,7 @@ export function useThreeScene(
     // rest of the workbench keeps working.
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
     } catch {
       onUnavailable?.();
       return;
