@@ -807,12 +807,12 @@ def fuselage_profile(length, max_diameter, nose_frac=0.2, tail_frac=0.3, label=N
     ns = 6
     for i in range(ns + 1):
         f = i / ns
-        pts.append((max(0.001, R * (f ** 0.5)), f * nose))
+        pts.append((R * (f ** 0.5), f * nose))
     pts.append((R, max(nose, L - tail)))
     ts = 6
     for i in range(1, ts + 1):
         f = i / ts
-        pts.append((max(0.001, R * (1 - f)), (L - tail) + f * tail))
+        pts.append((R * (1 - f), (L - tail) + f * tail))
     return revolved_profile(pts, label=label, color=color)
 
 
