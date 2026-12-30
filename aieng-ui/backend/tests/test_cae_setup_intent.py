@@ -170,6 +170,18 @@ def test_a_part_or_direction_that_is_unclear_is_refused(phrase, says) -> None:
     assert resolve_face_intent(part, "sleeve_left左侧")["face_ids"] == ["face_11"]
 
 
+@pytest.mark.parametrize("phrase, picked", [
+    ("the whole top surface", ["face_100"]), ("whole top", ["face_100"]), ("upper surface", ["face_100"]),
+    ("the upper flat face", ["face_100"]), ("plate顶面", ["face_100"]),
+    ("lower face", []), ("the stop face", []), ("the upright", []), ("upper bearing seat", []),
+    ("whole pattern of bolt holes", ["fl", "fr", "bl", "br"]), ("through-holes", ["fl", "fr", "bl", "br"]),
+])
+def test_a_place_word_inside_another_word_names_no_place(phrase, picked) -> None:
+    """"The whole top surface" bound the walls of every hole, and "stop" meant the top."""
+    hit = resolve_face_intent(_FOUR, phrase)
+    assert hit["face_ids"] == picked
+
+
 def test_holes_out_of_line_on_one_side_are_refused() -> None:
     part = _plate(_hole("a", -40, 0, 3), _hole("b", -30, 10, 3), _hole("c", 40, 0, 3))
     assert resolve_face_intent(part, "left holes")["status"] == "ambiguous"

@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
 __all__ = [
@@ -88,6 +89,13 @@ _INCLINED_MIN = 0.2
 _AMBIGUOUS_AREA_RATIO = 0.9
 # Faces closer than this along the requested axis sit at the same level.
 _LEVEL_TOLERANCE_MM = 1e-3
+
+
+def _named(words: Iterable[str], phrase: str) -> list[str]:
+    """The place words in a phrase: "whole" names no hole, "stop" no top and "upright" no right."""
+    return [word for word in words
+            if re.search((r"(?<!\bw)" if word.startswith("hole") else r"(?<![a-z])" if re.match("[a-z]", word) else "")
+                         + re.escape(word), phrase)]
 
 
 def _faces(topology: dict[str, Any]) -> list[dict[str, Any]]:
@@ -345,7 +353,7 @@ def match_hole_group(topology: dict[str, Any], phrase: Any, signatures: list[Any
     For a phrase such as "bolt holes" that a new hole of another size made
     ambiguous. The caller compares the number of walls with the recorded one.
     """
-    if not (isinstance(phrase, str) and any(word in phrase.lower() for word in _HOLE_WORDS)):
+    if not (isinstance(phrase, str) and _named(_HOLE_WORDS, phrase.lower())):
         return []
     recorded = {(s.get("body_id"), s.get("radius")) if isinstance(s, dict) else (None, None) for s in signatures}
     bodies, radii = {b for b, _ in recorded}, {r for _, r in recorded}
@@ -374,7 +382,7 @@ def _holes_on_side(holes: list[dict[str, Any]], pool: list[dict[str, Any]],
     """
     boxes = [f["bounding_box"] for f in pool if f.get("bounding_box")]
     chosen = holes
-    for axis, sign in {spec for word, spec in _AXIS_WORDS.items() if word in phrase}:
+    for axis, sign in {_AXIS_WORDS[word] for word in _named(_AXIS_WORDS, phrase)}:
         middle = (min(b[axis] for b in boxes) + max(b[axis + 3] for b in boxes)) / 2 if boxes else 0.0
         beyond = {}
         for face in holes:
@@ -441,7 +449,7 @@ def _outer_group(phrase: str, pool: list[dict[str, Any]], body_names: dict[str, 
     # Parse only the supported group vocabulary. Never let a second selector
     # (e.g. "largest", another direction or a part we didn't match) disappear.
     counts = _GROUP_WORD.findall(phrase)
-    directions = {spec for word, spec in _AXIS_WORDS.items() if word in phrase}
+    directions = {_AXIS_WORDS[word] for word in _named(_AXIS_WORDS, phrase)}
     outer = is_outer_group_selector(phrase)
     rest = _GROUP_WORD.sub(" ", phrase)
     for word in sorted(_AXIS_WORDS, key=len, reverse=True):
@@ -449,8 +457,8 @@ def _outer_group(phrase: str, pool: list[dict[str, Any]], body_names: dict[str, 
     rest = re.sub(r"\b(?:outermost|most|the|of|on|planar|flat|faces?|planes?|surfaces?)\b"
                   r"|最外?|侧|的|平面|表面|面|\s", "", rest)
     if len(counts) != 1 or len(directions) != 1 or not outer or rest:
-        return _fail("specify all or both outermost planar faces in one direction, "
-                     "or use @face: pointers", pool, body_names)
+        return _fail("specify all or both outermost planar faces in one direction, for example "
+                     "\"all outermost bottom faces\", or use @face: pointers", pool, body_names)
 
     axis, sign = directions.pop()
     # The singular alignment cone admits slopes. Only axis-parallel normals
@@ -542,9 +550,11 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     phrase = _name_pattern(body_names[scoped_body]).sub(" ", lowered) if scoped_body else lowered
     phrase = re.sub(r"\bbore(s?)\b", r"hole\1", phrase)
     phrase = re.sub(r"\b(?:inner|inside)\s+cylind(?:er|rical\s+(?:face|surface|wall))\b", "hole", phrase)
+    phrase = re.sub(r"\b(upper|lower)(?=(?:\s+(?:flat|planar|horizontal|end))?\s+(?:face|surface|side|end)s?\b)",
+                    lambda m: "top" if m[0] == "upper" else "bottom", phrase)
     group = _GROUP_WORD.search(phrase) and (
-        not any(word in phrase for word in _HOLE_WORDS)
-        or any(word in phrase for word in _AXIS_WORDS)
+        not _named(_HOLE_WORDS, phrase)
+        or _named(_AXIS_WORDS, phrase)
         or any(word in phrase for word in _GROUP_OUTER)
     )
 
@@ -579,7 +589,7 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
         return _outer_group(phrase, pool, body_names, scope_note)
 
     # 2. Hole walls. Never break ties by topology order or pattern size.
-    if any(word in (phrase if phrase.strip() else lowered) for word in _HOLE_WORDS):
+    if _named(_HOLE_WORDS, phrase if phrase.strip() else lowered):
         holes = [f for f in pool if _hole_wall(f)]
         if _HOLE_END.search(phrase):
             return _fail(f"{text!r} is not a hole wall; pass the @face: pointer of the face you mean",
@@ -683,10 +693,10 @@ def resolve_face_intent(topology: dict[str, Any], intent: Any) -> dict[str, Any]
     # 5. Direction words → the planar face most aligned with that axis.
     axis_hit: tuple[int, float] | None = None
     matched_word = ""
-    for word, spec in _AXIS_WORDS.items():
-        if word in phrase and len(word) > len(matched_word):
-            axis_hit, matched_word = spec, word
-    if len({spec for word, spec in _AXIS_WORDS.items() if word in phrase}) > 1:
+    for word in _named(_AXIS_WORDS, phrase):
+        if len(word) > len(matched_word):
+            axis_hit, matched_word = _AXIS_WORDS[word], word
+    if len({_AXIS_WORDS[word] for word in _named(_AXIS_WORDS, phrase)}) > 1:
         return _fail(f"{text!r} names more than one direction; name one, or pass an @face: pointer",
                      sorted(pool, key=_area, reverse=True), body_names)
     # A recess has several walls. "left slot" or "pocket bottom" must not become a face of the outside.
