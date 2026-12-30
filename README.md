@@ -20,7 +20,7 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 **Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Next, try changing one hole on the sample plate or your own STEP.
 
-**1. Install with your agent.** For the **Unsaved proposal** preview in step 3, use `main`. The [fixed alpha.7 release](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) can open and measure STEP files but does not show that preview in the workbench.
+**1. Install with your agent.** For the **Unsaved proposal** preview in step 3, use `main`. Use the install prompt on the [alpha.7 release page](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) to open and measure STEP files without the preview. The two `.whl` files alone omit the CAD engine.
 
 Paste this into your agent to install from `main`:
 

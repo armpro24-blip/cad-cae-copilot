@@ -20,7 +20,7 @@
 
 **免安装体验：** [回放支架扩孔（英文）](https://armpro24-blip.github.io/cad-cae-copilot/#operations)。在第二句和第三句之间切换，看四个孔从 9 mm 扩到 11 mm。接下来，在示例滑板或自己的 STEP 上只改一个孔。
 
-**1. 让助手安装。** 要在工作台看到第 3 步的 **Unsaved proposal** 预览图，请用 `main`。[固定版本 alpha.7](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 可以打开和测量 STEP，但工作台不显示这张预览图。
+**1. 让助手安装。** 要在工作台看到第 3 步的 **Unsaved proposal** 预览图，请用 `main`。只需打开和测量 STEP 时，也可按 [alpha.7 发布页](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 的安装提示操作。该版不显示预览图，单装两个 `.whl` 文件会缺少 CAD 引擎。
 
 把下面这段话发给助手，安装 `main` 版：
 
