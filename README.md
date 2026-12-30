@@ -20,7 +20,7 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 **Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Next, try changing one hole on the sample plate or your own STEP.
 
-**1. Install with your agent.** For the **Unsaved proposal** preview in step 3, use `main`. Use the install prompt on the [alpha.7 release page](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) to open and measure STEP files without the preview. The two `.whl` files alone omit the CAD engine.
+**1. Install with your agent.** For the **Unsaved proposal** preview in step 2, use `main`. Use the install prompt on the [alpha.7 release page](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) to open and measure STEP files without the preview. The two `.whl` files alone omit the CAD engine.
 
 <details>
 <summary>Open, measure or edit STEP without simulation</summary>
@@ -43,7 +43,24 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 
 It installs the server and the CalculiX solver, connects them to your agent, and asks before anything that needs administrator rights. You can also follow [INSTALL.md](INSTALL.md) by hand.
 
-**2. Open one part.** Choose **Download raw file** on the [sample plate](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) page or use a STEP copy you can share with your agent. Put the file in an empty folder, restart your agent there and paste:
+**2. Try the sample plate.** Restart your agent in an empty folder and paste this once. For offline use, choose **Download raw file** on the [sample page](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) and save the file in that folder.
+
+```text
+If slide.step is missing, download it from
+https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step
+Never overwrite a file. Stop unless the SHA-256 of slide.step matches
+67eb6df56f4a0a25f4ece43035ff521100a36ea0cd0ee6c3b69a64f1f944cac5
+Import slide.step into a new project and open the workbench. Report solid count and XYZ dimensions in mm.
+Preview widening just the mounting through hole at X=96 Y=22 mm to 8.6 mm.
+Keep its counterbore and everything else unchanged. Do not save.
+Report both diameters. Check whether an 8.6 mm pin passes through the entire part along the axis. Contact is OK.
+```
+
+Expect one solid, 120 × 72 × 8 mm. The bore widens from 8 to 8.6 mm. The counterbore stays at 14 mm. The pin passes at nominal dimensions with zero clearance.
+
+You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
+
+**3. Try your own STEP.** Restart your agent in a new folder containing one STEP copy you can share with it. Send the first prompt, then adapt the location and diameter in the second.
 
 ```text
 Import the only STEP file in this folder into a new project and open the workbench.
@@ -51,20 +68,14 @@ Report the solid count and overall X, Y and Z dimensions in mm.
 Leave the geometry and source file unchanged.
 ```
 
-**3. Preview a through-hole edit on `main`.** The sample is one solid, 120 × 72 × 8 mm. For your own part, change the location and target diameter.
-
 ```text
-Preview widening just the upper-right mounting through hole (X=96 Y=22 mm) to 8.6 mm.
+Preview widening just the mounting through hole (X=96 Y=22 mm) to 8.6 mm.
 Keep its counterbore and everything else unchanged. Do not save.
 Report both diameters. Check whether an 8.6 mm pin passes along the axis through the entire part. Contact is OK.
 If the location is ambiguous, ask me to point to it first.
 ```
 
-On the sample, the bore widens from 8 to 8.6 mm. The counterbore stays at 14 mm. The pin passes at nominal dimensions with zero clearance.
-
 To point, select the inside wall in the workbench, enter the request under **Goal**, click **Copy task for agent** and paste it into your agent.
-
-You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
 
 To keep the change, tell your agent: "Apply the previewed edit to the project and keep the original STEP file intact."
 
