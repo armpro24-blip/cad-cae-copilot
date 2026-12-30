@@ -107,6 +107,19 @@ _DFM_RULE_PACKS: dict[str, DfMRulePack] = {
             "scarring, or build orientation.",
         ),
     ),
+    "metal_print": DfMRulePack(
+        name="metal_powder_bed",
+        min_wall_mm=1.0,
+        min_corner_radius_mm=0.0,
+        max_unsupported_overhang_from_vertical_deg=45.0,
+        check_standard_holes=False,
+        notes=(
+            "Assumes laser powder-bed fusion in metal. Uses explicit unsupported-overhang "
+            "metadata when present; powder-hole size, support access, distortion and "
+            "finish machining of fits are not checked. A printed alloy has its own "
+            "strength: do not reuse the value of the wrought alloy.",
+        ),
+    ),
 }
 
 _OPEN_OR_SPLIT = (
@@ -120,6 +133,7 @@ _CLOSED_CAVITY: dict[str, tuple[str, str, str]] = {
     "casting": ("high", "A core inside it could not be held or removed.", _OPEN_OR_SPLIT),
     "fdm": ("low", "Supports printed inside it stay there.", "Choose a print direction that needs no support inside, or add an opening."),
     "sla": ("high", "Liquid resin stays trapped inside.", "Add at least two drain holes."),
+    "metal_print": ("high", "Loose metal powder stays trapped inside.", "Add openings at both ends of the cavity to let the powder out."),
 }
 
 _DFM_RULE_PACK_ALIASES: dict[str, str] = {
@@ -148,6 +162,14 @@ _DFM_RULE_PACK_ALIASES: dict[str, str] = {
     "resin": "sla",
     "resin_printing": "sla",
     "stereolithography": "sla",
+    "metal_printing": "metal_print",
+    "metal_3d_print": "metal_print",
+    "metal_3d_printing": "metal_print",
+    "powder_bed_fusion": "metal_print",
+    "laser_powder_bed_fusion": "metal_print",
+    "lpbf": "metal_print",
+    "slm": "metal_print",
+    "dmls": "metal_print",
 }
 
 
