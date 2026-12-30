@@ -85,13 +85,11 @@ export function useWorkbenchApp() {
     runtimeBusy,
     llmConfig,
     llmReady,
-    localAgentConfig,
     apiKey,
     apiKeyHydrated,
     runtimeReady,
     runtimeProvider,
     setRuntimeNotice,
-    setLocalAgentConfig,
     applyRuntimeSnapshot,
     updateApiKey,
     updateRuntimeDraft,
@@ -436,13 +434,8 @@ export function useWorkbenchApp() {
 
   async function rejectTimelineRun(runId: string) {
     try {
-      const run = await api.rejectRun(runId);
-      setTimelineRefreshKey((value) => value + 1);
-      setNotice({
-        tone: "info",
-        title: "Runtime approval denied",
-        detail: run.summary || run.errors?.join("; ") || runId,
-      });
+      await api.rejectRun(runId);
+      setTimelineRefreshKey((value) => value + 1); // The card leaves; that is the answer.
     } catch (error) {
       setNotice({
         tone: "error",
@@ -627,8 +620,6 @@ export function useWorkbenchApp() {
     handleLlmTestResult,
     runRuntimeTask,
     restoreRuntimeDefaults,
-    localAgentConfig,
-    setLocalAgentConfig,
     optimizationStudy,
     editComparison,
     optimizationConvergence,

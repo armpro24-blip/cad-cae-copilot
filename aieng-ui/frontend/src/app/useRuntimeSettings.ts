@@ -3,10 +3,8 @@ import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } 
 import { api } from "../api";
 import {
   DEFAULT_LLM_CONFIG,
-  DEFAULT_LOCAL_AGENT_CONFIG,
   LLM_CONFIG_STORAGE_KEY,
   LLM_CONFIG_TEMPLATES,
-  LOCAL_AGENT_CONFIG_STORAGE_KEY,
 } from "../appConstants";
 import type { Notice } from "../appTypes";
 import {
@@ -17,14 +15,12 @@ import {
 } from "../appUtils";
 import type {
   LLMConfig,
-  LocalAgentConfig,
   ProjectSummary,
   RuntimeConfig,
   RuntimeConfigSnapshot,
 } from "../types";
 
 const LLM_CONFIG_KEY = "llm_config";
-const LOCAL_AGENT_CONFIG_KEY = "local_agent_config";
 const API_KEY_BACKEND_KEY = "api_key";
 const API_KEY_LOCALSTORAGE_KEY = "aieng_api_key";
 const SETTINGS_RETRY_SCHEDULE_MS = [1000, 2000, 4000, 8000] as const;
@@ -39,7 +35,6 @@ export function useRuntimeSettings({ setSummary }: UseRuntimeSettingsArgs) {
   const [runtimeNotice, setRuntimeNotice] = useState<Notice | null>(null);
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [llmConfig, setLlmConfigState] = useState<LLMConfig>(DEFAULT_LLM_CONFIG);
-  const [localAgentConfig, setLocalAgentConfigState] = useState<LocalAgentConfig>(DEFAULT_LOCAL_AGENT_CONFIG);
   const [apiKey, setApiKeyState] = useState<string>("");
   const [apiKeyHydrated, setApiKeyHydrated] = useState(false);
 
@@ -92,26 +87,10 @@ export function useRuntimeSettings({ setSummary }: UseRuntimeSettingsArgs) {
           void api.updateSetting(LLM_CONFIG_KEY, legacyLlm).catch(() => {});
         }
       }
-
-      const savedLocal = settings[LOCAL_AGENT_CONFIG_KEY];
-      if (savedLocal && typeof savedLocal === "object") {
-        const parsed = savedLocal as Partial<LocalAgentConfig>;
-        const normalized = { preferredAdapterId: parsed.preferredAdapterId ?? null };
-        setLocalAgentConfigState(normalized);
-        writeLegacyLocalAgentConfig(normalized);
-      } else {
-        const legacyLocal = readLegacyLocalAgentConfig();
-        if (legacyLocal) {
-          setLocalAgentConfigState(legacyLocal);
-          void api.updateSetting(LOCAL_AGENT_CONFIG_KEY, legacyLocal).catch(() => {});
-        }
-      }
       return true;
     } catch {
       const legacyLlm = readLegacyLlmConfig();
-      const legacyLocal = readLegacyLocalAgentConfig();
       if (legacyLlm) setLlmConfigState(legacyLlm);
-      if (legacyLocal) setLocalAgentConfigState(legacyLocal);
       return false;
     }
   }, []);
@@ -161,15 +140,6 @@ export function useRuntimeSettings({ setSummary }: UseRuntimeSettingsArgs) {
       const next = typeof value === "function" ? value(prev) : value;
       writeLegacyLlmConfig(next);
       void api.updateSetting(LLM_CONFIG_KEY, next).catch(() => {});
-      return next;
-    });
-  }
-
-  function setLocalAgentConfig(value: LocalAgentConfig | ((prev: LocalAgentConfig) => LocalAgentConfig)) {
-    setLocalAgentConfigState((prev) => {
-      const next = typeof value === "function" ? value(prev) : value;
-      writeLegacyLocalAgentConfig(next);
-      void api.updateSetting(LOCAL_AGENT_CONFIG_KEY, next).catch(() => {});
       return next;
     });
   }
@@ -263,13 +233,11 @@ export function useRuntimeSettings({ setSummary }: UseRuntimeSettingsArgs) {
     runtimeBusy,
     llmConfig,
     llmReady,
-    localAgentConfig,
     apiKey,
     apiKeyHydrated,
     runtimeReady,
     runtimeProvider,
     setRuntimeNotice,
-    setLocalAgentConfig,
     applyRuntimeSnapshot,
     updateApiKey,
     updateRuntimeDraft,
@@ -293,17 +261,6 @@ function readLegacyLlmConfig(): LLMConfig | null {
   }
 }
 
-function readLegacyLocalAgentConfig(): LocalAgentConfig | null {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_AGENT_CONFIG_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LocalAgentConfig>;
-    return { preferredAdapterId: parsed.preferredAdapterId ?? null };
-  } catch {
-    return null;
-  }
-}
-
 function writeLegacyLlmConfig(config: LLMConfig) {
   try {
     window.localStorage.setItem(LLM_CONFIG_STORAGE_KEY, JSON.stringify(config));
@@ -312,10 +269,3 @@ function writeLegacyLlmConfig(config: LLMConfig) {
   }
 }
 
-function writeLegacyLocalAgentConfig(config: LocalAgentConfig) {
-  try {
-    window.localStorage.setItem(LOCAL_AGENT_CONFIG_STORAGE_KEY, JSON.stringify(config));
-  } catch {
-    // Storage may be unavailable or full.
-  }
-}

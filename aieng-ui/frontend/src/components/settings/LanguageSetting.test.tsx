@@ -31,3 +31,11 @@ it("links to the public task form without setup or workbench context", () => {
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")?.split(/\s+/)).toContain("noreferrer");
 });
+
+it("shows a problem only when the preview runtime has one", () => {
+  const runtime = (issues: string[]) => ({ probe: { issues } }) as unknown as typeof props.runtime;
+  const view = render(<I18nProvider><RuntimeSettingsDrawer {...props} runtime={runtime([])} /></I18nProvider>);
+  expect(screen.queryByText("Issues")).toBeNull();
+  view.rerender(<I18nProvider><RuntimeSettingsDrawer {...props} runtime={runtime(["build123d import failed"])} /></I18nProvider>);
+  expect(screen.getByText("build123d import failed")).toBeTruthy();
+});

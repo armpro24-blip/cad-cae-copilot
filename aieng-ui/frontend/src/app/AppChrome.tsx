@@ -348,10 +348,6 @@ export function AppChrome({ app }: AppChromeProps) {
         onTest={() => void app.runRuntimeTask("test", () => api.testRuntimeConfig(app.runtimeDraft!))}
         onSave={() => void app.runRuntimeTask("save", () => api.updateRuntimeConfig(app.runtimeDraft!))}
         onRestore={app.restoreRuntimeDefaults}
-        localAgentConfig={app.localAgentConfig}
-        localAdapters={[]}
-        onLocalAgentChange={(key, value) => app.setLocalAgentConfig((prev) => ({ ...prev, [key]: value }))}
-        onProbeLocalAgents={() => undefined}
       />
     </PointerProvider>
   );
