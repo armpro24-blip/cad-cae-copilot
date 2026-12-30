@@ -22,19 +22,8 @@
 
 **1. 让助手安装。** 要在工作台看到第 3 步的 **Unsaved proposal** 预览图，请用 `main`。只需打开和测量 STEP 时，也可按 [alpha.7 发布页](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 的安装提示操作。该版不显示预览图，单装两个 `.whl` 文件会缺少 CAD 引擎。
 
-把下面这段话发给助手，安装 `main` 版：
-
-```text
-Install the CAD/CAE Copilot MCP server by following
-https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
-```
-
-它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
-
 <details>
-<summary>只想修改 STEP？可以跳过求解器。</summary>
-
-把下面这段话发给助手，替代上面的安装请求。需要仿真时，请用上面的完整安装方式。
+<summary>只打开、测量或修改 STEP，跳过仿真</summary>
 
 ```text
 请按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 安装 CAD/CAE Copilot。
@@ -44,6 +33,15 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 </details>
+
+**需要仿真：** 把下面这段话发给助手，安装 `main` 版：
+
+```text
+Install the CAD/CAE Copilot MCP server by following
+https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
+```
+
+它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
 
 **2. 打开一个零件。** 在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，或准备一份可以与助手共享的 STEP 副本。把文件单独放进空文件夹，在那里重启助手，粘贴：
 
