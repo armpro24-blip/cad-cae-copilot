@@ -1356,7 +1356,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "process": {
                 "type": "string",
-                "enum": ["cnc", "sheet_metal", "fdm", "sla"],
+                "enum": ["cnc", "sheet_metal", "casting", "fdm", "sla", "metal_print"],
                 "description": (
                     "Process thresholds. Only CNC and sheet metal check standard drills."
                 ),

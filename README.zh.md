@@ -5,7 +5,7 @@
 ### 说出你要什么，AI 助手替你完成建模和仿真。
 
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
-  <img src="docs/assets/images/say-it.zh.gif" width="100%" alt="五句话做出一个 L 形支架：新建、底板加厚、扩孔、加筋、用螺栓固定并施加 800 N 拉力。第六句要求检查：顶部移动 0.101 mm，助手把立板加厚，再查为 0.068 mm，低于 0.08 mm 的上限。"/>
+  <img src="docs/assets/images/crank.zh.webp" width="100%" alt="从 STEP 文件打开一根自行车曲柄，重 219 克。开槽后 170 克，人踩上去 1500 N 时应力达到 667 MPa，超过材料的屈服强度 276 MPa，会永久变形。要求“撑住，但要轻”后给出两种做法：用铣床把两面各铣低 2 mm，185 克，应力 218 MPa；用金属 3D 打印做成空心，166 克，应力 185 MPa，这种材料的屈服强度是 228 MPa。两种都撑住了。"/>
 </a>
 
 **[在浏览器里看演示（英文）](https://armpro24-blip.github.io/cad-cae-copilot/)** · [快速开始](#快速开始) · [可以怎么说](docs/prompt-guide.md) · [English](README.md)
@@ -14,7 +14,7 @@
 
 用平常的话说出零件、载荷或要改的地方。Claude Code、Codex、Cursor、Copilot 等支持 MCP 的 AI 助手会用 [build123d](https://github.com/gumyr/build123d) 建模，用 [CalculiX](http://www.calculix.de/) 仿真。你得到的是真实的 STEP 文件和求解结果。建模和仿真在本机运行。云端助手可能会把工具返回的结果传给服务商。
 
-<sub>上图的几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，变形放大了 100 倍。</sub>
+<sub>上图的几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，铣削件用 Al 6061-T6，打印件用 AlSi10Mg，变形放大了 6 倍。这里只算了踩踏一次的受力，没有算疲劳。</sub>
 
 ## 快速开始
 

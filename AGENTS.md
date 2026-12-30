@@ -141,7 +141,7 @@ If several like features fit and none is selected, ask which.
 - Any geometry change invalidates CAE results: re-analyse per the CAE contract.
 
 **Checks before calling a part done.** `cad.critique {process: cnc|sheet_metal|
-fdm|sla}` for manufacturability, `cad.design_review` for critique + symmetry +
+casting|fdm|sla|metal_print}` for manufacturability, `cad.design_review` for critique + symmetry +
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict.
 
@@ -1016,16 +1016,17 @@ can query later:
 
 **Manufacturing rules to honor** (`cad.critique` selects rule packs by process;
 CNC aluminium is the default):
-- Minimum wall thickness ≥ **3 mm** (CNC), ≥ **2 mm** (sheet metal), ≥ **1.2 mm** (FDM), ≥ **0.8 mm** (SLA).
+- Minimum wall thickness ≥ **3 mm** (CNC), ≥ **2 mm** (sheet metal), ≥ **1.2 mm** (FDM), ≥ **0.8 mm** (SLA), ≥ **1 mm** (metal print).
 - Minimum internal corner radius ≥ **2 mm** (CNC), ≥ **0.5 mm** (sheet metal), ≥ **1 mm** (FDM), ≥ **0.4 mm** (SLA).
 - Minimum hole-edge distance ≥ **2 × hole radius**.
 - Through-holes prefer multiples of standard drill sizes for CNC/sheet metal; additive processes skip this check.
 - Avoid undercuts unless the user explicitly asks for them (machinable from one side).
-- No sealed cavity in a milled, cast, sheet or resin-printed part. An edit that
+- No sealed cavity in a milled, cast, sheet, resin-printed or metal-printed part. An edit that
   creates one is reported in its `critique_diff` as `closed_cavity`. Tell the
   user, and ask how the part is made if they have not said.
 
-`cad.critique` accepts `process: cnc | sheet_metal | fdm | sla`. Each pack changes
+`cad.critique` accepts `process: cnc | sheet_metal | casting | fdm | sla |
+metal_print` (laser powder bed). Each pack changes
 which thresholds trigger a finding; the finding itself reports the pack name and
 thresholds used. Explicit `min_wall_mm` or `min_corner_radius_mm` overrides the
 selected pack. This is a deterministic heuristic audit, not a GD&T solver.
@@ -1913,7 +1914,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.author_brief` | Author the **pre-code CAD brief** + validation-target list (units, model_type, parts, key dimensions) BEFORE `cad.execute_build123d`. Stored as a project sidecar; auto-derives `validation_targets` that `cad.validate_targets` checks the built model against — the plan→build→verify loop. Planning artifact only (no approval, no geometry) |
 | `cad.get_brief` | Read-only: return the project's authored CAD brief (or `not_found`) |
 | `cad.diagnose` | Read-only **diagnostic snapshot + repair verdict**: composes `cad.design_review` (critique + symmetry + fidelity + fix targets), structural checks (no floating / deep overlap), and the brief's `validation_targets` into one snapshot with risk `triggers`, a `ready` / `needs_repair` `verdict`, and prioritized `repair_actions`. Repair-loop contract: for a high-risk build, fix every blocking issue and re-diagnose until `ready` before presenting. Mutates nothing |
-| `cad.critique` | Deterministic engineering audit with process-aware DfM rule packs (`cnc`, `sheet_metal`, `fdm`, `sla`). Checks min wall, standard hole sizes (CNC/sheet_metal only), floating components, and missing mounting interfaces. Also returns a separate **`fidelity`** block (modeling quality: `designed`/`basic`/`crude` + score) flagging primitive-stacking, no edge-breaking, bare boxes, and hidden parts. Each finding cites the rule pack/thresholds. Read-only. |
+| `cad.critique` | Deterministic engineering audit with process-aware DfM rule packs (`cnc`, `sheet_metal`, `casting`, `fdm`, `sla`, `metal_print`). Checks min wall, standard hole sizes (CNC/sheet_metal only), floating components, and missing mounting interfaces. Also returns a separate **`fidelity`** block (modeling quality: `designed`/`basic`/`crude` + score) flagging primitive-stacking, no edge-breaking, bare boxes, and hidden parts. Each finding cites the rule pack/thresholds. Read-only. |
 | `cad.design_review` | Read-only self-review: `cad.critique` + the left/right **symmetry** checks critique lacks + a concrete `cad.edit_parameter` **fix target** (featureId/parameterName/range) bound to each fixable finding, **plus the modeling-`fidelity`** verdict (separate axis from DfM — a crude-but-manufacturable part is flagged so you don't present it as done). Returns a severity-ranked `actions` list + merged verdict. Changes nothing; fixes still go through approval. Use it to self-correct before presenting a result |
 | `cad.list_snapshots` | List the recent CAD undo timeline. A snapshot is recorded automatically after each successful `execute_build123d`/`edit_parameter`/`replace_part`/`remove_part`. Returns tiny metadata only (`snapshot_id`, `created_at`, `tool_name`, `part_count`, `named_parts`) — pair with `cad.restore_snapshot` |
 
