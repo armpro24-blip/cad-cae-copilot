@@ -2903,13 +2903,15 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
 
     def _missing_part(item: dict[str, Any]) -> str | None:
         """Say so when the part this entry was bound to has left the model."""
-        from .cae_setup_intent import _body_names
+        from .cae_setup_intent import _body_names, joined_into
 
         signature = item.get("target_signature")
         part = signature.get("body_name") if isinstance(signature, dict) else None
         parts = sorted(set(_body_names(topology).values()))
         if not part or not parts or part in parts:
             return None
+        if whole := joined_into(topology, signature):
+            return f"its part {part!r} was joined into {whole.get('name') or whole['id']!r}"
         return f"its part {part!r} is no longer in the model. Parts: {', '.join(parts[:12])}"
 
     def _explain_words(item: dict[str, Any]) -> None:
@@ -3005,8 +3007,9 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
 
     # Check the final assignment before writing anything, including for shared
     # sets and reused face IDs. Ownership is a veto, never a tie-breaker.
-    from .cae_setup_intent import face_owner, follow_surface
+    from .cae_setup_intent import face_owner, follow_surface, joined_into
 
+    joined: list[dict[str, Any]] = []
     for item in bindings:
         signature = item.get("target_signature")
         if not isinstance(signature, dict):
@@ -3014,9 +3017,20 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         owner = {k: signature[k] for k in ("body_id", "body_name") if k in signature}
         if not owner:  # Legacy signatures carry no ownership evidence.
             continue
+        whole = joined_into(topology, owner)
         for fid in _held_faces(item):
             current = face_owner(topology, faces_by_id.get(fid, {}))
             if any(current.get(k) != v for k, v in owner.items()):
+                if whole and current.get("body_id") == whole["id"]:
+                    # Its material is all still there: the setup now belongs to the joined part.
+                    for key in ("body_id", "body_name"):
+                        signature.pop(key, None)
+                    signature.update(current)
+                    joined.append({"id": item.get("id"), "part": owner.get("body_name") or owner["body_id"],
+                                   "into": whole.get("name") or whole["id"], "face_id": fid})
+                    bcs_changed = bcs_changed or item in (bcs or [])
+                    loads_changed = loads_changed or item in (loads or [])
+                    continue
                 if gone := _missing_part(item):
                     raise FaceOwnerMismatch(f"{item.get('id')}: {gone}. Select a face with cae.setup_static.")
                 raise FaceOwnerMismatch(
@@ -3106,6 +3120,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         # gone and another one is carrying the load now. It is the right answer
         # and the user still has to be able to see that it happened.
         "rebound_from_selector": rebound,
+        "joined_parts": joined,
         "unresolved_selectors": unresolved,
         # A force split by area whose per-face shares changed with the geometry
         # (`recomputed`), or could not be re-checked (`not_recomputed`, shares
@@ -3279,6 +3294,7 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
                 # vanish just because nothing changed since the last call.
                 "area_shares": normalization.get("area_shares") or [],
                 "rebound_from_selector": normalization.get("rebound_from_selector") or [],
+                "joined_parts": normalization["joined_parts"],
             }
         # else: inputs changed -> fall through and re-synthesize.
 
@@ -3358,6 +3374,7 @@ def ensure_source_deck_from_mesh(package_path: Path) -> dict[str, Any]:
         "derived_entities": normalization["derived_entities"],
         "unresolved_selectors": normalization.get("unresolved_selectors") or [],
         "rebound_from_selector": normalization.get("rebound_from_selector") or [],
+        "joined_parts": normalization["joined_parts"],
         "area_shares": normalization.get("area_shares") or [],
         "loads_promoted": normalization["loads_promoted"],
         "input_hash": input_hash,
