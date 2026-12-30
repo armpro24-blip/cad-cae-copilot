@@ -1729,7 +1729,47 @@ def _collect_parts(shape, include_assemblies=False):
 
 """
 
-_RUNNER_TEMPLATE = _RUNNER_PREFIX + """\
+_PRODUCTION_CODE = """\
+from OCP.BRepCheck import BRepCheck_Analyzer as _AiengBRepCheck
+
+_aieng_bool_op = _aieng_build123d.Shape._bool_op
+_aieng_changed_operand = None
+
+
+def _aieng_observe_boolean(self, args, tools, operation):
+    # OCCT may raise operand tolerances. Observe, don't change the operation:
+    # stored scripts rely on its original geometry, including later comparisons.
+    global _aieng_changed_operand
+    current = globals().get("result")
+    wrapped = current.wrapped if isinstance(current, _aieng_build123d.Shape) else None
+    if wrapped is None:
+        return _aieng_bool_op(self, args, tools, operation)
+
+    args, tools = list(args), list(tools)
+    # Subtraction unwraps the right operand into fresh top-level shapes.
+    operands = set(args + tools)
+    involved = current in operands or (
+        isinstance(current, _AIENG_ORIGINAL_COMPOUND)
+        and not operands.isdisjoint(current.get_top_level_shapes())
+    )
+    invalid = involved and not _AiengBRepCheck(wrapped).IsValid()
+    value = _aieng_bool_op(self, args, tools, operation)
+    if invalid and _AiengBRepCheck(wrapped).IsValid():
+        _aieng_changed_operand = wrapped
+    return value
+
+
+_aieng_build123d.Shape._bool_op = _aieng_observe_boolean
+__AIENG_GENERATED_CODE__
+_aieng_build123d.Shape._bool_op = _aieng_bool_op
+# Check before label recovery can repackage a compound.
+_aieng_validity_changed = (
+    _aieng_changed_operand is not None and isinstance(result, _aieng_build123d.Shape)
+    and result.wrapped is not None and _aieng_changed_operand.IsSame(result.wrapped)
+)
+"""
+
+_RUNNER_TEMPLATE = _RUNNER_PREFIX.replace("__AIENG_GENERATED_CODE__", _PRODUCTION_CODE) + """\
 def _aieng_verified_mates(shape):
     evidence = {}
     if not _aieng_mates:
@@ -1947,11 +1987,12 @@ else:
 # substitutions ride on it to reach the tool response.
 if _AIENG_HELPER_ADJUSTMENTS:
     _aieng_mesh_meta["helper_adjustments"] = _AIENG_HELPER_ADJUSTMENTS
-from OCP.BRepCheck import BRepCheck_Analyzer as _AiengBRepCheck
 if not _AiengBRepCheck(result.wrapped).IsValid():
     _aieng_base = getattr(globals().get("previous_result"), "wrapped", None)
     _aieng_mesh_meta["invalid_solid"] = (
         "inherited" if _aieng_base is not None and not _AiengBRepCheck(_aieng_base).IsValid() else "new")
+elif _aieng_validity_changed:
+    _aieng_mesh_meta["boolean_validity_changed"] = True
 (out_stl.with_name("mesh_meta.json")).write_text(json.dumps(_aieng_mesh_meta, indent=2))
 
 try:
@@ -3930,6 +3971,13 @@ def _add_build_notes(result: dict[str, Any], mesh_meta: Any) -> None:
         result["helper_adjustments"] = adjustments
     if warning := _INVALID_SOLID_WARNINGS.get(mesh_meta.get("invalid_solid")):
         result["warnings"] = [*(result.get("warnings") or []), warning]
+    elif mesh_meta.get("boolean_validity_changed"):
+        result["warnings"] = [
+            *(result.get("warnings") or []),
+            "The result failed the OpenCASCADE validity check before a Boolean operation but passes "
+            "now. The operation may have widened tolerances without repairing the geometry. "
+            "Check the material added or removed before relying on this result.",
+        ]
 
 
 def _finish_execute_build123d_response(
