@@ -20,10 +20,7 @@
 
 **免安装体验：** [回放支架扩孔（英文）](https://armpro24-blip.github.io/cad-cae-copilot/#operations)。在第二句和第三句之间切换，看四个孔从 9 mm 扩到 11 mm。接下来，在示例滑板或自己的 STEP 上只改一个孔。
 
-**1. 让助手安装。** 要在工作台看到第 2 步的 **未保存的方案**（Unsaved proposal） 预览图，请用 `main`。只需打开和测量 STEP 时，也可按 [alpha.7 发布页](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 的安装提示操作。该版不显示预览图，单装两个 `.whl` 文件会缺少 CAD 引擎。
-
-<details>
-<summary>只打开、测量或修改 STEP，跳过仿真</summary>
+**1. 安装 STEP 编辑功能。** 把下面这段话发给助手，安装 `main` 版。试改示例不需要仿真求解器。
 
 ```text
 请按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 安装 CAD/CAE Copilot。
@@ -32,9 +29,8 @@
 自检中 [SKIP] solver 属于正常结果，其他检查照常。重启后用 README 的示例滑板试用，跳过悬臂梁仿真。
 ```
 
-</details>
-
-**需要仿真：** 把下面这段话发给助手，安装 `main` 版：
+<details>
+<summary>还需要仿真？改用含 CalculiX 的安装方式</summary>
 
 ```text
 Install the CAD/CAE Copilot MCP server by following
@@ -42,6 +38,15 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 它会装好服务器和 CalculiX 求解器，并连接到你的助手。需要管理员权限的步骤会先问你。你也可以按 [INSTALL.md](INSTALL.md) 自己安装。
+
+</details>
+
+<details>
+<summary>已经安装了 alpha.7？</summary>
+
+要在工作台看到第 2 步的 **未保存的方案**（Unsaved proposal） 预览图，请用 `main`。只需打开和测量 STEP 时，也可按 [alpha.7 发布页](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) 的安装提示操作。该版不显示预览图，单装两个 `.whl` 文件会缺少 CAD 引擎。
+
+</details>
 
 **2. 试改示例滑板。** 在空文件夹里重启助手，粘贴下面这段话即可。离线使用时，在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，放入该文件夹。
 

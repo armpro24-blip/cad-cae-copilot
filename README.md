@@ -20,10 +20,7 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 **Try it without installing:** [Replay the bracket edit](https://armpro24-blip.github.io/cad-cae-copilot/#operations). Switch between the second and third sentences to see all four holes widen from 9 to 11 mm. Next, try changing one hole on the sample plate or your own STEP.
 
-**1. Install with your agent.** For the **Unsaved proposal** preview in step 2, use `main`. Use the install prompt on the [alpha.7 release page](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) to open and measure STEP files without the preview. The two `.whl` files alone omit the CAD engine.
-
-<details>
-<summary>Open, measure or edit STEP without simulation</summary>
+**1. Edit STEP files.** Paste this into your agent to install from `main`. The sample needs no simulation solver.
 
 ```text
 Install CAD/CAE Copilot from https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
@@ -32,9 +29,8 @@ Pass --cad-tool-surface to aieng-workbench-mcp for both the doctor and registrat
 Expect [SKIP] solver. Keep the other checks. After restart, try the README sample plate instead of the beam simulation.
 ```
 
-</details>
-
-**With simulation:** Paste this into your agent to install from `main`:
+<details>
+<summary>Need simulation too? Install with CalculiX instead</summary>
 
 ```text
 Install the CAD/CAE Copilot MCP server by following
@@ -42,6 +38,15 @@ https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
 It installs the server and the CalculiX solver, connects them to your agent, and asks before anything that needs administrator rights. You can also follow [INSTALL.md](INSTALL.md) by hand.
+
+</details>
+
+<details>
+<summary>Already using alpha.7?</summary>
+
+For the **Unsaved proposal** preview in step 2, use `main`. Use the install prompt on the [alpha.7 release page](https://github.com/armpro24-blip/cad-cae-copilot/releases/tag/v0.1.0-alpha.7) to open and measure STEP files without the preview. The two `.whl` files alone omit the CAD engine.
+
+</details>
 
 **2. Try the sample plate.** Restart your agent in an empty folder and paste this once. For offline use, choose **Download raw file** on the [sample page](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) and save the file in that folder.
 
