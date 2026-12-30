@@ -83,6 +83,17 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 **交给同事复核。** 工程里同时有原始和改后的 STEP 时，选择 **导出 → STEP + 变更清单 (ZIP)**。把压缩包发给同事，里面有已保存的成品 `model.step` 和部分尺寸的对比清单 `model.changes.md`。载荷和仿真结果留在原工程里。装配前还要用模型检查配合：孔口扩大了，里面的台阶仍可能挡住销钉。
 
 <details>
+<summary>收到 .aieng 工程，想找回上一次修改前的几何？</summary>
+
+撤销历史留在发送方的工作区。可以这样问助手：
+
+> 保留收到的工程不动。找出最后一次修改前一版的 STEP，说明版本匹配的依据。确认匹配后，用它新建工程并复测改动过的尺寸。无法确认就停下，告诉我该向同事索取什么。
+
+原始 STEP 可能比上一版早好几次修改。重新导入 STEP 只能找回几何。如果还需要当时的载荷或仿真结果，请同事提供当时保存的工程副本。
+
+</details>
+
+<details>
 <summary>进阶练习：延长滑板上的两条槽</summary>
 
 **用示例试改：** 在空文件夹中启动助手，粘贴下面的指令。如果助手无法联网，先把 [slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) 下载到这个文件夹。
@@ -143,7 +154,7 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 <img src="docs/assets/images/workbench.webp" width="100%" alt="工作台里已求解的支架。左侧列出载荷和约束，中间是位移云图，右侧填写交给助手的任务。底栏显示：已求解，结果有保留，1 项要求中 1 项合格。"/>
 
-点一个孔，对助手说“这个改成 13 mm”。工作台会标出变化的面，写明改前和改后的尺寸。点一下就能撤销。
+点一个孔，对助手说“这个改成 13 mm”。工作台会标出变化的面，写明改前和改后的尺寸。只要快照还在，就能在原工作区撤销这次修改。
 
 <table>
   <tr>

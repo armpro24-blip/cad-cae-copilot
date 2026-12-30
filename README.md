@@ -83,6 +83,17 @@ To keep the change, tell your agent: "Validate the exact edit on its own, withou
 **Hand off the saved part.** When the project contains both the original and edited STEP, choose **Export → STEP + change list (ZIP)**. Send the ZIP to your colleague. It contains the saved `model.step` and a partial comparison in `model.changes.md`. Loads and simulation results stay in the project. Check fit on the model: a wider hole can still have a narrow ledge inside.
 
 <details>
+<summary>Received an .aieng project and need the previous geometry?</summary>
+
+Undo history stays in the sender's workspace. Ask your agent:
+
+> Keep the received project intact. Find the STEP that matches the geometry revision immediately before the last edit. Show the evidence. If you can verify the match, open that STEP in a new project and check the changed dimension. Otherwise stop and tell me what to request from the sender.
+
+The original STEP can be several edits behind. A new STEP import recovers geometry only. Ask the sender for a saved copy of the earlier project if you also need its loads or results.
+
+</details>
+
+<details>
 <summary>Next challenge: extend both slots on the plate</summary>
 
 **Sample edit:** Start in an empty folder and paste the prompt below. If your agent is offline, [download slide.step](scripts/bench/agent_ab/everyday_commands/slots/slide.step) into the folder first.
@@ -144,7 +155,7 @@ The workbench shows the model, loads and results in your browser. Three question
 
 <img src="docs/assets/images/workbench.webp" width="100%" alt="The workbench with a solved bracket. Loads and supports are listed on the left, coloured movement fills the middle, the task for the agent is on the right. The bottom bar reads: solved, trusted with reservations, 1 of 1 pass."/>
 
-Click a hole and tell your agent "make this 13 mm". The workbench marks the faces that changed and states the old and new size. One click undoes the edit.
+Click a hole and tell your agent "make this 13 mm". The workbench marks the faces that changed and states the old and new size. You can undo the edit in the same workspace while its snapshot is available.
 
 <table>
   <tr>
