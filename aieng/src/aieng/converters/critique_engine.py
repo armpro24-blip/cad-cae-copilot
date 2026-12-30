@@ -109,6 +109,19 @@ _DFM_RULE_PACKS: dict[str, DfMRulePack] = {
     ),
 }
 
+_OPEN_OR_SPLIT = (
+    "Open the cavity to the outside, remove material from the outside instead, "
+    "or make the part in two pieces and check the joint."
+)
+# Severity, what goes wrong and what to do about a cavity with no opening.
+_CLOSED_CAVITY: dict[str, tuple[str, str, str]] = {
+    "cnc": ("high", "No cutter can reach it.", _OPEN_OR_SPLIT),
+    "sheet_metal": ("high", "Bending a sheet cannot form it.", _OPEN_OR_SPLIT),
+    "casting": ("high", "A core inside it could not be held or removed.", _OPEN_OR_SPLIT),
+    "fdm": ("low", "Supports printed inside it stay there.", "Choose a print direction that needs no support inside, or add an opening."),
+    "sla": ("high", "Liquid resin stays trapped inside.", "Add at least two drain holes."),
+}
+
 _DFM_RULE_PACK_ALIASES: dict[str, str] = {
     "machining": "cnc",
     "machine": "cnc",
@@ -554,6 +567,17 @@ def critique_geometry(
             },
             "credibility": classify_credibility("critique"),
         }
+
+    for body_id, body in bodies.items():
+        cavities = body.get("closed_cavities")
+        if not cavities or body.get("assembly"):
+            continue
+        severity, problem, fix = _CLOSED_CAVITY[process_key]
+        name = body.get("name", body_id)
+        counter = _add_finding(
+            findings, counter, severity, "manufacturing_rule", "closed_cavity", name, body_id,
+            f"{name}: {cavities} sealed cavity(ies) inside the part. {problem}", fix,
+        )
 
     if body_count >= 2:
         body_data: list[tuple[str, dict[str, Any], tuple[float, float, float], float]] = []

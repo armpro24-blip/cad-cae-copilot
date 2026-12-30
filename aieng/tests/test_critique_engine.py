@@ -1,6 +1,8 @@
 """Tests for the deterministic critique engine shared with cad.critique."""
 from __future__ import annotations
 
+import pytest
+
 from aieng.converters.critique_engine import critique_geometry, resolve_rule_pack_key
 
 
@@ -332,3 +334,10 @@ def test_sheet_metal_aliases_resolve_to_sheet_metal_rule_pack():
     result = critique_geometry(_topo(), _feature_graph(), process="laser cut sheet")
     assert result["rules_applied"]["process_key"] == "sheet_metal"
     assert result["rules_applied"]["process"] == "sheet_metal"
+
+
+@pytest.mark.parametrize("process, severity", [("milling", "high"), ("casting", "high"), ("fdm", "low"), ("sla", "high")])
+def test_sealed_cavity_is_judged_by_how_the_part_is_made(process, severity):
+    hollow = {**_body("b1", "arm", [0, 0, 0, 100, 30, 14]), "closed_cavities": 1}
+    findings = critique_geometry(_topo(hollow), _feature_graph(), process=process)["findings"]
+    assert [(f["rule"], f["severity"]) for f in findings] == [("closed_cavity", severity)]

@@ -1806,6 +1806,10 @@ def _extract_topology(shape):
             body["area"] = round(float(part.area), 4)
         except Exception:
             pass
+        # A solid has one outer shell. Every further shell bounds a sealed cavity.
+        cavities = sum(len(solid.shells()) - 1 for solid in part.solids())
+        if cavities:
+            body["closed_cavities"] = cavities
         if name:
             body["name"] = name
         standard_part = _aieng_standard_part_metadata(part, name)
