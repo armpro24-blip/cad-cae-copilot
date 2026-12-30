@@ -1384,15 +1384,19 @@ def _aieng_recover_boolean_labels(result):
         # Collect labeled candidate operands from the user's namespace.
         _candidates = []
         _previous = []
+        _assembly_labels = {""}
         for _name, _value in list(globals().items()):
-            if _name.startswith("_") or _name in ("result", "build123d", "__builtins__"):
+            if _name.startswith("_") or _name in ("result", "build123d", "__builtins__") or isinstance(_value, type):
                 continue
             _hint = _AIENG_SOURCE_LABEL_HINTS.get(_name, {})
             _label = getattr(_value, "label", "") or _hint.get("label") or ""
             _color_hint = _hint.get("color")
-            _children = list(getattr(_value, "children", None) or []) if _name == "previous_result" else []
+            _children = list(getattr(_value, "children", None) or [])
             if any(getattr(_c, "label", "") for _c in _children):
+                _assembly_labels.add(getattr(_value, "label", "") or "")
                 _label = _color_hint = None  # The assembly's name is not a part's name.
+            if _name != "previous_result":
+                _children = []
             if _label or _color_hint:
                 _cand = _collect_candidate(_value, _label)
                 if _cand is not None:
@@ -1443,7 +1447,8 @@ def _aieng_recover_boolean_labels(result):
                 return False
             _clabel, _ccolor = _match
             _changed = False
-            if not (getattr(_solid, "label", "") or ""):
+            # build123d's `+` gives the solid the name of the assembly it came from.
+            if (getattr(_solid, "label", "") or "") in _assembly_labels:
                 _solid.label = _clabel
                 _changed = True
             if _ccolor is not None and getattr(_solid, "color", None) is None:
