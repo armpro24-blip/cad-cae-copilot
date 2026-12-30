@@ -15,7 +15,11 @@ from build123d import (Axis, BuildPart, BuildSketch, Circle, Hole, Locations, Po
                        extrude, fillet, import_step)
 
 LENGTH, THICKNESS = 170.0, 14.0
-YIELD_MPA, GRAMS_PER_MM3 = 276, 2.7e-3
+# Printed: AlSi10Mg after T6. Supplier data sheets give 228 to 250 MPa, so the lowest is used.
+PRINTED_ALUMINIUM = {"name": "AlSi10Mg, laser powder bed, T6", "youngs_modulus_mpa": 70000, "poisson_ratio": 0.33,
+                     "density_kg_m3": 2670, "yield_strength_mpa": 228}
+YIELD_MPA = {"slot": 276, "milled": 276, "printed": 228}
+GRAMS_PER_MM3 = {"original": 2.7e-3, "slot": 2.7e-3, "milled": 2.7e-3, "printed": 2.67e-3}
 IMPORT = """from build123d import *
 result = import_step({step!r})
 result.label = "crank"
@@ -32,11 +36,26 @@ with BuildPart() as cut:
 result = cut.part
 result.label = "crank"
 """
-HOLLOW = """from build123d import *
+MILLED = """from build123d import *
+FROM = 28.0
+TO = 150.0
+DEPTH = 2.0
+RADIUS = 8.0
+result = previous_result
+for z, side in ((14 - DEPTH, 1), (DEPTH, -1)):
+    block = Pos((FROM + TO) / 2, 0, z + side * 15) * Box(TO - FROM, 60, 30)
+    floor = block.edges().filter_by(Axis.Y).group_by(Axis.Z)[0 if side > 0 else -1]
+    result = result - fillet(floor, RADIUS)
+result.label = "crank"
+"""
+
+PRINTED = """from build123d import *
 CAVITY_LENGTH = 108.0
 CAVITY_WIDTH = 20.0
 CAVITY_HEIGHT = 9.0
 CAVITY_RADIUS = 3.0
+AXLE_OPENING = 5.0
+PEDAL_OPENING = 4.0
 with BuildPart() as cavity:
     with BuildSketch(Plane.XY.offset((14 - CAVITY_HEIGHT) / 2)):
         with Locations((91, 0)):
@@ -44,6 +63,9 @@ with BuildPart() as cavity:
     extrude(amount=CAVITY_HEIGHT)
     fillet(cavity.faces().filter_by(Axis.Z).edges(), CAVITY_RADIUS)
 result = previous_result - cavity.part
+# Loose powder leaves through the axle hole and the pedal hole.
+for x, y, diameter, length in ((24, -5, AXLE_OPENING, 34), (24, 5, AXLE_OPENING, 34), (152, 0, PEDAL_OPENING, 30)):
+    result = result - Pos(x, y, 7) * Rot(0, 90, 0) * Cylinder(diameter / 2, length)
 result.label = "crank"
 """
 
@@ -73,9 +95,13 @@ def main(work: Path) -> None:
     r = Recorder(work)
     project = r.call("aieng.create_project", name="Crank arm")["id"]
     r.call("cad.execute_build123d", project_id=project, code=IMPORT.format(step=step.as_posix()))
-    # The rider pushes on the middle of the pedal, 50 mm outside the arm.
-    r.call("cae.setup_static", project_id=project, material="Al6061-T6", fix="largest hole",
-           load={"at": "smallest hole", "force_n": 1500, "direction": "-Y", "point_mm": [LENGTH, 0, THICKNESS + 50]})
+
+    def stand_on_pedal(material: str | dict) -> None:
+        """The rider pushes on the middle of the pedal, 50 mm outside the arm."""
+        r.call("cae.setup_static", project_id=project, material=material, fix="largest hole",
+               load={"at": "smallest hole", "force_n": 1500, "direction": "-Y", "point_mm": [LENGTH, 0, THICKNESS + 50]})
+
+    stand_on_pedal("Al6061-T6")
     before = r.call("cad.list_snapshots", project_id=project)["snapshots"][0]["snapshot_id"]
     facts = {"yield_mpa": YIELD_MPA, "grams": {}, "runs": {}}
 
@@ -90,15 +116,19 @@ def main(work: Path) -> None:
         with_step = work / f"{name}.step"
         with zipfile.ZipFile(next((work / "data/projects" / project).glob("*.aieng"))) as package:
             with_step.write_bytes(package.read("geometry/generated.step"))
-        facts["grams"][name] = round(import_step(str(with_step)).volume * GRAMS_PER_MM3, 1)
+        facts["grams"][name] = round(import_step(str(with_step)).volume * GRAMS_PER_MM3[name], 1)
         print(name, facts["grams"][name], "g", facts["runs"].get(name), flush=True)
 
     keep("original", 3)
     r.call("cad.execute_build123d", project_id=project, code=SLOT, mode="append")
     keep("slot", 3, 2)
     r.call("cad.restore_snapshot", project_id=project, snapshot_id=before, confirm=True)
-    r.call("cad.execute_build123d", project_id=project, code=HOLLOW, mode="append")
-    keep("hollow", 3, 2)
+    r.call("cad.execute_build123d", project_id=project, code=MILLED, mode="append")
+    keep("milled", 3, 2)
+    r.call("cad.restore_snapshot", project_id=project, snapshot_id=before, confirm=True)
+    stand_on_pedal(PRINTED_ALUMINIUM)
+    r.call("cad.execute_build123d", project_id=project, code=PRINTED, mode="append")
+    keep("printed", 3, 2)
     facts["calls"] = r.log
     (work / "crank.json").write_text(json.dumps(facts, indent=1, default=str), "utf-8")
 

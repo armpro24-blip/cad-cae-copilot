@@ -20,19 +20,21 @@ The sentences were written for the demo. Claude chose the tool calls, and the sc
 
 ## Crank arm
 
-Al 6061-T6, 170 mm between the axle and the pedal, 14 mm thick. The axle hole is fixed. A rider pushes down with 1,500 N on the middle of the pedal, 50 mm outside the arm, so the arm bends and twists. The metal yields at 276 MPa.
+Al 6061-T6, 170 mm between the axle and the pedal, 14 mm thick. The axle hole is fixed. A rider pushes down with 1,500 N on the middle of the pedal, 50 mm outside the arm, so the arm bends and twists. The metal yields at 276 MPa. The printed arm is AlSi10Mg after T6 heat treatment, with a yield strength of 228 MPa. Excerpts from the EOS and GKN data sheets give 228 to 250 MPa, and the lowest is used. Confirm the value with your print supplier.
 
 | Shape | Mass | Mesh size | Elements | Peak stress | Peak displacement | Verdict |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
 | Original | 219.4 g | 3 mm | 122,015 | 174 MPa | 1.21 mm | Holds |
 | Slot, 104 × 13 mm | 169.7 g | 3 mm | 54,497 | 655 MPa | 3.14 mm | Yields |
 | | | 2 mm | 77,311 | 667 MPa | 3.14 mm | Yields |
-| Hollow, 108 × 20 × 9 mm cavity | 171.5 g | 3 mm | 84,640 | 179 MPa | 1.38 mm | Holds |
-| | | 2 mm | 96,098 | 177 MPa | 1.38 mm | Holds |
+| To mill: both faces 2 mm lower | 184.7 g | 3 mm | 78,467 | 218 MPa | 1.70 mm | Holds |
+| | | 2 mm | 96,869 | 218 MPa | 1.71 mm | Holds |
+| To print: 108 × 20 × 9 mm cavity with powder holes | 166.1 g | 3 mm | 98,259 | 187 MPa | 1.37 mm | Holds |
+| | | 2 mm | 108,167 | 185 MPa | 1.37 mm | Holds |
 
 The animation shows the 2 mm results and draws movement 6 times larger. The axle, the pedal and the camera were added to the picture.
 
-Claude tried other slots, pockets and cavities before choosing this one, and the film leaves those out. A closed cavity cannot be milled from one piece. It needs two joined halves or 3D printing, and the joint was not checked. The check covers one static push. A real crank also needs a fatigue check.
+Claude tried other slots, pockets and cavities before choosing these two, and the film leaves those out. The cutter check found an approach to every sampled point of the milled arm for a 12 mm tool. A sealed hollow arm failed that check. The printed arm's cavity opens through two 5 mm holes at the axle and one 4 mm hole at the pedal, so loose powder can leave. Print supports, distortion and finishing of the two holes were not checked. The check covers one static push. A real crank also needs a fatigue check.
 
 ## Bracket
 

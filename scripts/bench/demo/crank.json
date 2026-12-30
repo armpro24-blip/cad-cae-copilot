@@ -1,9 +1,14 @@
 {
- "yield_mpa": 276,
+ "yield_mpa": {
+  "slot": 276,
+  "milled": 276,
+  "printed": 228
+ },
  "grams": {
   "original": 219.4,
   "slot": 169.7,
-  "hollow": 171.5
+  "milled": 184.7,
+  "printed": 166.1
  },
  "runs": {
   "original": [
@@ -61,12 +66,48 @@
     "movement_mm": 3.139957
    }
   ],
-  "hollow": [
+  "milled": [
    {
     "mesh_mm": 3,
-    "elements": 84640,
+    "elements": 78467,
     "peak": {
-     "value_mpa": 178.5997,
+     "value_mpa": 218.2331,
+     "location": {
+      "x": 34.1085,
+      "y": -14.8538,
+      "z": 1.7732
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 218.2331,
+    "movement_mm": 1.704734
+   },
+   {
+    "mesh_mm": 2,
+    "elements": 96869,
+    "peak": {
+     "value_mpa": 218.359,
+     "location": {
+      "x": 34.6731,
+      "y": 14.709,
+      "z": 1.8892
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 218.359,
+    "movement_mm": 1.705025
+   }
+  ],
+  "printed": [
+   {
+    "mesh_mm": 3,
+    "elements": 98259,
+    "peak": {
+     "value_mpa": 186.6441,
      "location": {
       "x": 160.19,
       "y": -0.5541,
@@ -76,25 +117,25 @@
      "causes": [],
      "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
     },
-    "stress_mpa": 178.5997,
-    "movement_mm": 1.380373
+    "stress_mpa": 186.6441,
+    "movement_mm": 1.373106
    },
    {
     "mesh_mm": 2,
-    "elements": 96098,
+    "elements": 108167,
     "peak": {
-     "value_mpa": 177.3439,
+     "value_mpa": 185.1353,
      "location": {
-      "x": 160.305,
-      "y": -0.1636,
+      "x": 160.048,
+      "y": 0.6358,
       "z": 14.0
      },
      "singular": false,
      "causes": [],
      "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
     },
-    "stress_mpa": 177.3439,
-    "movement_mm": 1.380571
+    "stress_mpa": 185.1353,
+    "movement_mm": 1.373248
    }
   ]
  },
@@ -109,7 +150,7 @@
   {
    "tool": "cad.execute_build123d",
    "input": {},
-   "seconds": 4.2
+   "seconds": 5.3
   },
   {
    "tool": "cae.setup_static",
@@ -139,7 +180,7 @@
    "input": {
     "mesh_size_mm": 3
    },
-   "seconds": 34.8
+   "seconds": 38.1
   },
   {
    "tool": "cad.execute_build123d",
@@ -153,14 +194,14 @@
    "input": {
     "mesh_size_mm": 3
    },
-   "seconds": 24.3
+   "seconds": 25.0
   },
   {
    "tool": "cae.run_simulation_pipeline",
    "input": {
     "mesh_size_mm": 2
    },
-   "seconds": 23.8
+   "seconds": 24.5
   },
   {
    "tool": "cad.restore_snapshot",
@@ -168,28 +209,81 @@
     "snapshot_id": "snap_0001",
     "confirm": true
    },
-   "seconds": 1.0
+   "seconds": 1.1
   },
   {
    "tool": "cad.execute_build123d",
    "input": {
     "mode": "append"
    },
-   "seconds": 2.7
+   "seconds": 2.4
   },
   {
    "tool": "cae.run_simulation_pipeline",
    "input": {
     "mesh_size_mm": 3
    },
-   "seconds": 27.5
+   "seconds": 28.2
   },
   {
    "tool": "cae.run_simulation_pipeline",
    "input": {
     "mesh_size_mm": 2
    },
-   "seconds": 31.3
+   "seconds": 33.2
+  },
+  {
+   "tool": "cad.restore_snapshot",
+   "input": {
+    "snapshot_id": "snap_0001",
+    "confirm": true
+   },
+   "seconds": 1.6
+  },
+  {
+   "tool": "cae.setup_static",
+   "input": {
+    "material": {
+     "name": "AlSi10Mg, laser powder bed, T6",
+     "youngs_modulus_mpa": 70000,
+     "poisson_ratio": 0.33,
+     "density_kg_m3": 2670,
+     "yield_strength_mpa": 228
+    },
+    "fix": "largest hole",
+    "load": {
+     "at": "smallest hole",
+     "force_n": 1500,
+     "direction": "-Y",
+     "point_mm": [
+      170.0,
+      0,
+      64.0
+     ]
+    }
+   },
+   "seconds": 16.2
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {
+    "mode": "append"
+   },
+   "seconds": 3.9
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 42.0
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 2
+   },
+   "seconds": 38.1
   }
  ]
 }
