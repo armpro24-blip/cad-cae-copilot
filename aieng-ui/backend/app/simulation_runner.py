@@ -304,6 +304,8 @@ def _retry_netgen(gmsh: Any, volumes: list, quality: dict) -> None:
         report["error"] = str(exc) or type(exc).__name__
         if _gmsh_crashed(exc):
             raise GmshCrashError(quality) from exc
+        if not quality["inverted_element_count"]:  # Nothing else would refuse the changed mesh.
+            raise RuntimeError(f"Could not repair a flat element: {report['error']}") from exc
 
 
 def _unfold_in_place(gmsh: Any, step_path: Path, work_dir: Path, quality: dict[str, Any], heal: bool) -> None:
@@ -435,7 +437,7 @@ def _judge_folded(gmsh: Any, volumes: list, quality: dict, mesh_size_mm: float, 
                 raise ValueError("No solid elements after refining near folds")
             _check_volume_coverage(gmsh, volumes)
             quality.update(candidate)
-            if quality["inverted_element_count"]:
+            if quality["inverted_element_count"] or _bad_corners(gmsh)[1]:
                 _retry_netgen(gmsh, volumes, quality)
                 points = judge()
             corners, collapsed = _bad_corners(gmsh)
@@ -645,8 +647,6 @@ def _mesh_step(
                 and _bad_corners(gmsh)[1]):
             # One flat element in 24,065 had the mesh of an ordinary ribbed plate refused at 2.5, 3 and 3.5 mm.
             _retry_netgen(gmsh, volumes, quality)
-            if quality["netgen_retry"]["status"] == "failed":
-                raise RuntimeError(f"Could not repair a flat element: {quality['netgen_retry']['error']}")
         if not local_grid and not refine_faces and int(element_order) >= 2 and quality["inverted_element_count"]:
             # Preserve the fragmented OCC model and physical tags, not the mesh.
             # Moving midsides to chords would change holes and shared interfaces.
@@ -685,7 +685,7 @@ def _mesh_step(
                 solve_mesh.multi_load_recipe and not solve_mesh.scoped_recipe
                 and solve_mesh.recipe_local is None)
             if netgen_allowed and (sizing_patch is None or allow_folded) and element_order == 2:
-                if quality["inverted_element_count"]:
+                if quality["inverted_element_count"] or (allow_folded and _bad_corners(gmsh)[1]):
                     _retry_netgen(gmsh, volumes, quality)
                 # After the curvature retry, not instead of it: without its finer
                 # hole edges, the stress at M3 holes in a plate came out 15 % lower.
