@@ -621,6 +621,11 @@ def _mesh_step(
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
         gmsh.option.setNumber("Mesh.Algorithm3D", algorithm_3d)
+        if algorithm_3d == _HXT:
+            # HXT rarely folds at a small hole, so the curvature retry below would not refine it:
+            # the stress at an M3 hole in a 6 mm plate came out 13 % lower.
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 12)
+            gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size_mm / 8)
 
         volumes = gmsh.model.getEntities(3)
         if not volumes:
@@ -2134,7 +2139,7 @@ def generate_mesh_for_package(
         "size_basis": size_basis,
         **({"algorithm_3d_fallback": diagnosis} if diagnosis else {}),
         "min_size_mm": (jacobian.get("fold_retry") or jacobian.get("curvature_retry")
-                        or {}).get("min_size_mm", size / 4.0),
+                        or {}).get("min_size_mm", size / (8.0 if jacobian.get("algorithm_3d") == "hxt" else 4.0)),
         "algorithm_3d": ("delaunay" if diagnosis.get("retried_with") or jacobian.get("new_process")
                          else jacobian.get("algorithm_3d", "frontal_delaunay")),
         "quality": quality,

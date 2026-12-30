@@ -1285,7 +1285,8 @@ Celik, Ghia, Roache & Freitas (J. Fluids Eng. 130(7):078001, 2008), Table 1:
 **The interior is meshed with gmsh's HXT, or Frontal-Delaunay if HXT leaves a bad element.**
 Frontal overfills long parts: a 400 mm channel at 2.5 mm got 265,230 elements and
 took 93 s, against 139,400 and 38 s with HXT, for a displacement 0.1 % apart. HXT
-failed on 4 of 70 STEP parts that Frontal meshed. A folded or flat HXT element is not
+failed on 4 of 70 STEP parts that Frontal meshed. HXT puts 12 elements around every
+circle: without them the stress at an M3 hole in a 6 mm plate came out 13 % lower. A folded or flat HXT element is not
 repaired; Frontal and the repairs below take over. `mesh_metadata.json` names the one
 used (`algorithm_3d`). Recipes, sizing and convergence studies, refined faces and
 strict repairs keep Frontal.
