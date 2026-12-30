@@ -48,6 +48,10 @@ from fastapi import HTTPException
 
 # ── Tool availability ─────────────────────────────────────────────────────────
 
+#: Windows: the solver yields to the programs the user is working in.
+SOLVER_CREATION_FLAGS = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+
+
 def _subprocess_env() -> dict[str, str]:
     """Environment for solver subprocesses.
 
@@ -4375,6 +4379,7 @@ def _run_calculix(
             errors="replace",
             timeout=timeout,
             env=_subprocess_env(),
+            creationflags=SOLVER_CREATION_FLAGS,
             # Never inherit the parent's stdin: under the MCP stdio server the
             # parent's stdin is the JSON-RPC protocol pipe, and on Windows a child
             # that inherits it blocks at startup and never runs (measured — same

@@ -167,3 +167,19 @@ def test_streaming_timeout_and_early_close_reap_child_and_descendant(
     while any(psutil.pid_exists(pid) for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not any(psutil.pid_exists(pid) for pid in pids)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="priority classes are a Windows feature")
+def test_solver_behind_a_launcher_yields_to_the_users_programs(tmp_path, monkeypatch) -> None:
+    from app import simulation_runner as sr
+
+    report = tmp_path / "solver.py"
+    report.write_text("import ctypes as c\nk = c.windll.kernel32\nk.GetCurrentProcess.restype = c.c_void_p\n"
+                      "print('priority', k.GetPriorityClass(c.c_void_p(k.GetCurrentProcess())))\n")
+    launcher = tmp_path / "ccx.cmd"
+    launcher.write_text(f'@"{sys.executable}" "{report}"\n')
+    monkeypatch.setattr(sr, "_find_ccx", lambda: [str(launcher)])
+
+    code, log, _ = sr._run_calculix(tmp_path / "deck.inp", tmp_path)
+
+    assert code == 0 and f"priority {subprocess.BELOW_NORMAL_PRIORITY_CLASS}" in log
