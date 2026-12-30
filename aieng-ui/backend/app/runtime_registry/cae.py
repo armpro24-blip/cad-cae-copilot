@@ -4019,7 +4019,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             local_inp = work_dir / f"{stem}.inp"
             local_inp.write_bytes(inp_data)
             from ..simulation_runner import (
-                MAX_CRASH_RETRIES, _diagnose_solver_log, _interactive_retry, _solver_log_error_line,
+                MAX_CRASH_RETRIES, SOLVER_CREATION_FLAGS, _diagnose_solver_log, _interactive_retry, _solver_log_error_line,
             )
 
             def launch(timeout: float):
@@ -4035,6 +4035,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     # block that children inherit, so a run_simulation_pipeline
                     # that meshed first would otherwise fail to launch ccx.
                     env=_solver_subprocess_env(),
+                    creationflags=SOLVER_CREATION_FLAGS,
                     # Never inherit the parent's stdin. Under the MCP stdio
                     # server that handle IS the JSON-RPC protocol pipe, and a
                     # child that inherits it blocks before running any code
