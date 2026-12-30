@@ -10,6 +10,7 @@ Graceful degradation: if Gmsh or CalculiX are not installed, returns
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -509,8 +510,38 @@ def _refine_face_boundaries(gmsh, faces: list[dict], size: float) -> None:
     field.setAsBackgroundMesh(local)
 
 
+def _refine_clearances(gmsh) -> float:
+    """Keep the chords of two cylinders from crossing in the clearance between them.
+
+    Returns the smallest element size set. A chord of length h lies h^2/8r inside its
+    arc. That is an eighth of the clearance here; at a third, elements still folded.
+    """
+    occ, field, sizes = gmsh.model.occ, gmsh.model.mesh.field, {}
+    faces = [(tag, 1 / max(gmsh.model.getCurvature(2, tag, gmsh.model.getParametrization(
+                  2, tag, occ.getCenterOfMass(2, tag)))), gmsh.model.getBoundingBox(2, tag))
+             for _, tag in gmsh.model.getEntities(2) if gmsh.model.getType(2, tag) == "Cylinder"]
+    for (a, radius, box), (b, other, box_b) in itertools.combinations(faces, 2):
+        small = min(radius, other)
+        if abs(radius - other) < 0.2 * small and all(
+                box[i] < box_b[i + 3] and box_b[i] < box[i + 3] for i in range(3)):
+            gap = occ.getDistance(2, a, 2, b)[0]
+            if 1e-6 < gap < 0.2 * small:
+                for tag in (a, b):
+                    sizes[tag] = min(sizes.get(tag, math.inf), math.sqrt(small * gap))
+    fields = []
+    for tag, size in sizes.items():
+        fields.append(field.add("Constant"))
+        field.setNumbers(fields[-1], "SurfacesList", [tag])
+        field.setNumber(fields[-1], "IncludeBoundary", 1)
+        field.setNumber(fields[-1], "VIn", size)
+    if fields:
+        smallest = field.add("Min")
+        field.setNumbers(smallest, "FieldsList", fields)
+        field.setAsBackgroundMesh(smallest)
+    return min(sizes.values(), default=math.inf)
+
+
 _HXT, _DELAUNAY, _FRONTAL = 10, 1, 4  # Mesh.Algorithm3D
-_FINER_CIRCLES = 48, 96  # Elements per circle for a narrow clearance.
 
 
 class _NoElementsError(ValueError):
@@ -548,28 +579,24 @@ def _mesh_with_gmsh(step_path: Path, work_dir: Path, mesh_size_mm: float, **opti
 
 
 def _mesh_healed(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
-    """See :func:`_mesh_step`. A part that gives no elements is meshed again with finer circles.
+    """See :func:`_mesh_step`. A part that gives no elements is meshed again with fine narrow clearances.
 
     The coarse circles of a pin and its hole cross in a narrow clearance. With 0.05 to
     0.2 mm around a 16 mm pin, 6 of 9 meshes had no elements. A Gmsh session that has
-    raised an error makes no further mesh, so each attempt gets its own.
+    raised an error makes no further mesh, so the second attempt gets its own.
     """
     quality = options.get("quality_out")
-    repeatable = not any(options.get(key) for key in ("local_grid", "refine_faces"))
-    for circle in (0, *_FINER_CIRCLES):
-        last = not repeatable or circle == _FINER_CIRCLES[-1]
-        try:
-            mesh = _mesh_or_heal(step_path, work_dir, mesh_size_mm, finer_circles=circle, **options)
-        except _NoElementsError:
-            if last:
-                raise
-            continue
-        if last or quality is None or quality["element_count"]:
+    try:
+        mesh = _mesh_or_heal(step_path, work_dir, mesh_size_mm, **options)
+        if (quality is None or quality["element_count"]
+                or options.get("local_grid") or options.get("refine_faces")):
             return mesh
-        for record in (quality, options.get("mesh_diagnosis")):
-            if record is not None:
-                record.clear()  # Forget the failed attempt.
-    raise AssertionError("unreachable")
+    except _NoElementsError:
+        pass
+    for record in (quality, options.get("mesh_diagnosis")):
+        if record is not None:
+            record.clear()  # Forget the failed attempt.
+    return _mesh_or_heal(step_path, work_dir, mesh_size_mm, refine_clearances=True, **options)
 
 
 def _mesh_or_heal(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
@@ -602,7 +629,7 @@ def _mesh_step(
     strict_jacobian: bool = False,
     algorithm_3d: int = _FRONTAL,
     heal: bool = False,
-    finer_circles: int = 0,
+    refine_clearances: bool = False,
 ) -> Path:
     """Mesh the STEP file with Gmsh and export a CalculiX-format .inp mesh.
 
@@ -658,15 +685,17 @@ def _mesh_step(
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", mesh_size_mm / 4.0)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
         gmsh.option.setNumber("Mesh.Algorithm3D", algorithm_3d)
-        per_circle = finer_circles or (sizing_patch.elements_per_circle if sizing_patch else 0)
-        min_size = mesh_size_mm / (16 if finer_circles else 8)
-        if algorithm_3d == _HXT or (per_circle and not local_grid):
+        per_circle = sizing_patch.elements_per_circle if sizing_patch else 0
+        min_size = mesh_size_mm / 8
+        if refine_clearances:
+            min_size = min(min_size, _refine_clearances(gmsh))
+        if algorithm_3d == _HXT or refine_clearances or (per_circle and not local_grid):
             # The curvature retry below refines small holes only where elements fold. Without
             # refinement, the stress at an M3 hole in a 6 mm plate came out 13 % lower with HXT,
             # and in a 4 mm plate a sizing sweep gave 67 MPa where one analysis gives 77.
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", per_circle or 12)
             gmsh.option.setNumber("Mesh.MeshSizeMin", min_size)
-            if algorithm_3d == _HXT or finer_circles:
+            if algorithm_3d == _HXT or refine_clearances:
                 # Small elements at a hole stay at the hole. By default they spread over the whole
                 # face: a 160 x 120 x 10 mm plate with 48 small holes had 307,939 elements, now 82,363.
                 # With 0 instead of -3 the volume is coarser still, but HXT's optimizer once took 80 s.
@@ -743,8 +772,7 @@ def _mesh_step(
                 "initial_min_scaled_jacobian": quality["min_scaled_jacobian"],
                 "initial_inverted_element_count": quality["inverted_element_count"],
                 "initial_element_count": quality["element_count"],
-                # A fold in a narrow clearance needs still finer circles.
-                "elements_per_circle": 2 * finer_circles or per_circle or 12,
+                "elements_per_circle": per_circle or 12,
                 "min_size_mm": min_size,
                 "target_size_mm": mesh_size_mm,
                 "status": "failed",
