@@ -85,7 +85,7 @@ def test_inverted_quadratic_elements_are_repaired_before_the_solver_sees_them() 
         with Locations((35, 20, 0), (-35, 20, 0), (35, -20, 0), (-35, -20, 0)):
             Hole(radius=1.6)
         fillet(bp.edges().filter_by(Axis.Z), radius=1.0)
-    text, nodes, quality = _mesh(bp.part, 3.0)
+    text, nodes, quality = _mesh(bp.part, 3.0, **FRONTAL)
 
     assert quality["inverted_element_count"] == 0, quality
     assert quality["min_scaled_jacobian"] > 0
@@ -166,6 +166,20 @@ def test_a_long_channel_gets_no_more_elements_than_its_length_asks_for() -> None
     counts = [_mesh(Box(length, 40, 100) - Pos(0, 7, 0) * Box(length, 40, 86), 4.0)[2]["element_count"]
               for length in (300, 350)]
     assert counts[1] / counts[0] < 1.3  # 350/300 = 1.17
+
+
+def test_a_small_hole_gets_enough_elements_for_its_stress(tmp_path) -> None:
+    """With the plain element size, the peak stress at this hole was 13 % lower."""
+    from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes
+
+    step, quality = tmp_path / "part.step", {}
+    build123d.export_step(build123d.Box(100, 40, 6) - build123d.Cylinder(1.7, 6), str(step))
+    nodes = _parse_inp_nodes(_mesh_with_gmsh(step, tmp_path, 2.5, quality_out=quality))
+    on_edge = [p for p in (nodes.values() if isinstance(nodes, dict) else nodes)
+               if abs(p[2] - 3) < 1e-6 and abs(math.hypot(p[0], p[1]) - 1.7) < 1e-3]
+
+    assert quality["algorithm_3d"] == "hxt"
+    assert len(on_edge) >= 24  # 12 quadratic edges
 
 
 @pytest.mark.parametrize("problem", ["raises", "folded", "flat"])
