@@ -54,7 +54,7 @@ _UNSAFE_MARKERS = (
 def _sweepable() -> list[str]:
     return sorted(
         name for name, schema in TOOL_SCHEMAS.items()
-        if "project_id" in (schema.get("required") or [])
+        if "project_id" in (schema.get("properties") or {})
         and not any(marker in name for marker in _UNSAFE_MARKERS)
     )
 

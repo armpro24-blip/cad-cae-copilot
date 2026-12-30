@@ -20,6 +20,7 @@ import type {
 } from "../types";
 import { useAgentActivityStream } from "./useAgentActivityStream";
 import { requestedProjectId } from "./embed";
+import { useOnScreen } from "./useOnScreen";
 import { setupFromSummary } from "./modelTree";
 import { useFieldRegions } from "./useFieldRegions";
 import { runOutcome, toolTitle, withRuns } from "./runFeed";
@@ -235,12 +236,31 @@ export function useWorkbenchApp() {
         setReviewRevision(value => value + 1);
       }
     },
+    onShowProject: (projectId) => void refreshProjects(projectId, runtime),
+    onBuiltElsewhere: (projectId) => void offerProject(projectId),
     setAgentBusy: (() => undefined) as Dispatch<SetStateAction<boolean>>,
     setNotice,
     setChatHistory: (() => undefined) as Dispatch<SetStateAction<ChatHistoryItem[]>>,
     setCadGenerationProgress,
     clearStreamingState: () => undefined,
   });
+
+  useOnScreen(selectedId);
+  const offered = useRef<string | null>(null);
+  async function offerProject(projectId: string) {
+    // Nothing to look at here, so follow the agent; otherwise leave the user's view alone.
+    const loaded = !selectedId || summary?.project.id === selectedId;
+    if (loaded && !effectiveViewerUrl) return refreshProjects(projectId, runtime);
+    if (offered.current === projectId) return;
+    offered.current = projectId;
+    const project = (await api.listProjects().catch(() => [])).find((item) => item.id === projectId);
+    setNotice({
+      tone: "info",
+      title: "Your agent built a model in another project",
+      detail: project?.name ?? "",
+      action: { label: "Show it", run: () => void refreshProjects(projectId, runtime) },
+    });
+  }
 
   const selectionReady = !!checkedModel && revision?.projectId === selectedId && revision.version === geometryVersion
     && checkedModel.geometryId === revision.geometryId && checkedModel.revisionId === revision.revisionId;

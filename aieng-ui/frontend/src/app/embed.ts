@@ -15,3 +15,11 @@ export function isEmbedMode(): boolean {
 export function requestedProjectId(): string | null {
   return params()?.get("project") ?? null;
 }
+
+/** Keep the address on the project shown, so a reload or a copied link opens that one. */
+export function rememberInAddress(projectId: string): void {
+  const query = params();
+  if (!query?.has("project") || query.get("project") === projectId) return;
+  query.set("project", projectId);
+  window.history.replaceState(window.history.state, "", `?${query}${window.location.hash}`);
+}

@@ -185,7 +185,8 @@ def _open_workbench(app: Any, args: dict[str, Any]) -> dict[str, Any]:
             _BACKEND_URL = workbench_server.serve(app)
         except Exception as exc:  # noqa: BLE001 - reported to the agent
             return {"status": "error", "code": "workbench_start_failed", "message": f"{type(exc).__name__}: {exc}"}
-    url = workbench_server.page_url(_BACKEND_URL, args.get("project_id"))
+    project_id = args.get("project_id")
+    url = workbench_server.page_url(_BACKEND_URL, project_id)
     # Routes are fixed at app creation. A later build (or a healthy API)
     # doesn't mean the selected server actually serves the page.
     if not _workbench_page_available(url):
@@ -197,7 +198,10 @@ def _open_workbench(app: Any, args: dict[str, Any]) -> dict[str, Any]:
                 "then restart the configured backend or, for the embedded server, restart MCP."
             ),
         }
-    opened = args.get("open_browser") is not False and workbench_server.open_in_browser(url)
+    wanted = args.get("open_browser")
+    if project_id and wanted is None and workbench_server.show_in_open_window(_BACKEND_URL, project_id):
+        return {"status": "ok", "url": url, "browser_opened": False, "shown_in_open_window": True}
+    opened = wanted is not False and workbench_server.open_in_browser(url)
     return {"status": "ok", "url": url, "browser_opened": opened}
 
 
@@ -362,7 +366,8 @@ For a requested STEP simulation, cae.analyze_step imports, sets up, meshes,
 solves with CalculiX and returns results in one call (approval required).
 
 aieng.open_workbench shows the live 3D model in the user's browser. Offer it after
-the first build.
+the first build. When the user says "this" or names no project, call
+aieng.agent_context without project_id: it returns what is on their screen.
 
 CAD responses are compact over MCP and include a 4-view thumbnail
 (front/side/top/iso, ~300 image tokens): look at it. Set `.label` and

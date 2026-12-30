@@ -145,8 +145,8 @@ casting|fdm|sla|metal_print}` for manufacturability, `cad.design_review` for cri
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict.
 
-**"This"** is `selection` in `aieng.agent_context` while `selection_state` is
-`current`; else ask. **STEP**: `cad.export_step`. **Drawing**:
+**"This"** is `selection` in `aieng.agent_context {}` (project on
+screen) while `selection_state` is `current`; else ask. **STEP**: `cad.export_step`. **Drawing**:
 `cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids

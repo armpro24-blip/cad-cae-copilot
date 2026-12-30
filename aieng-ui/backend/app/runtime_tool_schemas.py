@@ -980,7 +980,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
     }}),
-    "aieng.agent_context": _project_id_schema(),
+    "aieng.agent_context": {
+        "type": "object",
+        "properties": {"project_id": {"type": "string", "description": "Default: the project on the user's screen."}},
+        "additionalProperties": True,
+    },
     "aieng.read_audit_log": {
         "type": "object",
         "required": ["project_id"],

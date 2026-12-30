@@ -16,6 +16,9 @@ export function NoticeCenter({ notice, onDismiss }: { notice: Notice | null; onD
           <strong>{notice.title}</strong>
           {notice.detail ? <span>{notice.detail}</span> : null}
           {notice.command ? <CommandChip command={notice.command} /> : null}
+          {notice.action ? (
+            <button type="button" className="wb-link" onClick={() => { notice.action?.run(); onDismiss(); }}>{notice.action.label}</button>
+          ) : null}
         </div>
         <button type="button" className="notification-close" onClick={onDismiss} aria-label="Dismiss notification">
           ×

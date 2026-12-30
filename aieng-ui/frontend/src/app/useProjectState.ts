@@ -92,7 +92,7 @@ export function useProjectState() {
 
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), notice.action ? 15000 : 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 

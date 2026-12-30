@@ -131,6 +131,22 @@ def register_project_workflow_routes(
         Idempotent-ish: 404s only if the project metadata doesn't exist."""
         return _delete_project_everywhere(project_id)
 
+    @app.put("/api/workbench/viewing/{project_id}")
+    def put_viewing(project_id: str) -> dict[str, Any]:
+        """A workbench window reports the project it shows."""
+        from ..viewing import save_viewing
+
+        return save_viewing(active_settings, project_id)
+
+    @app.post("/api/workbench/show/{project_id}")
+    def show_project(project_id: str) -> dict[str, Any]:
+        """Switch the open workbench windows to a project; `windows` is how many there are."""
+        from .. import agent_activity
+
+        get_project(active_settings, project_id)
+        agent_activity.publish({"type": "show_project", "project_id": project_id})
+        return {"windows": agent_activity.subscriber_count()}
+
     @app.get("/api/projects/{project_id}/selection")
     def get_selection(project_id: str) -> dict[str, Any]:
         """Return the same validated pointers the agent can see, without building full context."""

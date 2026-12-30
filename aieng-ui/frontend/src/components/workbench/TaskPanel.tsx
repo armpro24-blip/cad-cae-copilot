@@ -45,6 +45,9 @@ export function TaskPanel({
   parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
 }: TaskPanelProps) {
   const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
+  const [writeOpen, setWriteOpen] = useState(false);
+  // A goal filled in from a check, or a lost target, has to be seen.
+  const writing = writeOpen || Boolean(goal.trim()) || missingTarget;
   const [edit, setEdit] = useState<{ param: EditableParameter; value: number } | null>(null);
 
   const text = missingTarget || !goal.trim() ? null : agentTaskText({
@@ -90,65 +93,68 @@ export function TaskPanel({
         ) : missingTarget ? (
           <p className="wb-hint" role="status">Select a target again or choose “Anything in the model” below.</p>
         ) : (
-          <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
-        )}
-
-        <label className="wb-field">
-          <span>Goal</span>
-          <textarea
-            rows={3}
-            value={goal}
-            placeholder={hasSetup ? "e.g. Cut the peak stress by 30% without adding more than 50 g" : "e.g. Add two M6 holes on the left side"}
-            onChange={(event) => onGoal(event.target.value)}
-          />
-        </label>
-        <label className="wb-field">
-          <span>May change</span>
-          <select
-            value={selection.length || missingTarget ? scope : "model"}
-            disabled={!selection.length && !missingTarget}
-            onChange={(event) => onScope(event.target.value as ChangeScope)}
-          >
-            {Object.entries(CHANGE_SCOPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>
-        {hasSetup && (
-          <label className="wb-check">
-            <input type="checkbox" checked={keepSetup} onChange={(event) => onKeepSetup(event.target.checked)} />
-            <span>Keep loads, supports and material</span>
-          </label>
-        )}
-        <button type="button" className="wb-button is-primary" disabled={!text} onClick={() => void copy()}>
-          <Copy aria-hidden />
-          <span>Copy task for agent</span>
-        </button>
-        {!hasSetup && !goal && (
-          <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
+          <p className="wb-empty">Click a part or face, then tell your agent what to do with “this”.</p>
         )}
         {selection.length > 0 && (
           <p className="wb-hint" role="status">
-            {selectionShared ? "Your agent can see this selection." : "Your agent cannot see this selection yet."}
+            {selectionShared ? "Tell your agent what to do with “this”. It sees your selection." : "Your agent cannot see this selection yet."}
           </p>
         )}
-        {copyState?.ok && <p className="wb-hint" role="status">Copied. Paste it into your agent; its steps appear below as it works.</p>}
-        {copyState && !copyState.ok && (
-          <div role="status">
-            <p className="wb-hint">Copy the text below manually.</p>
-            <code className="wb-task-text">{text}</code>
-          </div>
-        )}
-        {!copyState && text && (
-          <p className="wb-hint">
-            <span>Paste it into your agent; the workbench cannot start one.</span>{" "}
-            <ConnectAgentLink />
-          </p>
-        )}
-        {text && (
-          <details className="wb-more">
-            <summary>What the agent receives</summary>
-            <pre className="wb-task-text" data-i18n-skip>{text}</pre>
-          </details>
-        )}
+
+        <details className="wb-more" open={writing} onToggle={(event) => setWriteOpen(event.currentTarget.open)}>
+          <summary>Write the task here instead</summary>
+          <label className="wb-field">
+            <span>Goal</span>
+            <textarea
+              rows={3}
+              value={goal}
+              placeholder={hasSetup ? "e.g. Cut the peak stress by 30% without adding more than 50 g" : "e.g. Add two M6 holes on the left side"}
+              onChange={(event) => onGoal(event.target.value)}
+            />
+          </label>
+          <label className="wb-field">
+            <span>May change</span>
+            <select
+              value={selection.length || missingTarget ? scope : "model"}
+              disabled={!selection.length && !missingTarget}
+              onChange={(event) => onScope(event.target.value as ChangeScope)}
+            >
+              {Object.entries(CHANGE_SCOPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          {hasSetup && (
+            <label className="wb-check">
+              <input type="checkbox" checked={keepSetup} onChange={(event) => onKeepSetup(event.target.checked)} />
+              <span>Keep loads, supports and material</span>
+            </label>
+          )}
+          <button type="button" className="wb-button is-primary" disabled={!text} onClick={() => void copy()}>
+            <Copy aria-hidden />
+            <span>Copy task for agent</span>
+          </button>
+          {!hasSetup && !goal && (
+            <button type="button" className="wb-link" onClick={() => onGoal(translateText(SETUP_GOAL))}>Start with an analysis setup</button>
+          )}
+          {copyState?.ok && <p className="wb-hint" role="status">Copied. Paste it into your agent; its steps appear below as it works.</p>}
+          {copyState && !copyState.ok && (
+            <div role="status">
+              <p className="wb-hint">Copy the text below manually.</p>
+              <code className="wb-task-text">{text}</code>
+            </div>
+          )}
+          {!copyState && text && (
+            <p className="wb-hint">
+              <span>Paste it into your agent; the workbench cannot start one.</span>{" "}
+              <ConnectAgentLink />
+            </p>
+          )}
+          {text && (
+            <details className="wb-more">
+              <summary>What the agent receives</summary>
+              <pre className="wb-task-text" data-i18n-skip>{text}</pre>
+            </details>
+          )}
+        </details>
       </section>
 
       <section className="wb-section" aria-label="Do it yourself">
