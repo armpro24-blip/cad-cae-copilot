@@ -275,7 +275,10 @@ def face_signature(topology: dict[str, Any], face_id: str) -> dict[str, Any] | N
     # A surviving twin can become unique when the selected face is deleted.
     # Keep the owner veto but never offer an ambiguous signature for recovery.
     if match_face_signature(topology, signature) != str(face_id):
-        return face_owner(topology, face) or None
+        owner = face_owner(topology, face)
+        if owner and "radius" in signature:
+            owner["radius"] = signature["radius"]  # For match_hole_group. Without an area it matches no face alone.
+        return owner or None
     return signature
 
 
@@ -334,6 +337,23 @@ def _hole_wall(face: dict[str, Any]) -> bool:
             return False
     return ("mounting_candidate" in (face.get("roles") or [])
             or bool(face.get("axis") and face.get("centroid")))
+
+
+def match_hole_group(topology: dict[str, Any], phrase: Any, signatures: list[Any]) -> list[str]:
+    """The hole walls with the radius and the part that every signature records.
+
+    For a phrase such as "bolt holes" that a new hole of another size made
+    ambiguous. The caller compares the number of walls with the recorded one.
+    """
+    if not (isinstance(phrase, str) and any(word in phrase.lower() for word in _HOLE_WORDS)):
+        return []
+    recorded = {(s.get("body_id"), s.get("radius")) if isinstance(s, dict) else (None, None) for s in signatures}
+    bodies, radii = {b for b, _ in recorded}, {r for _, r in recorded}
+    if len(bodies) != 1 or None in bodies or None in radii or max(radii) - min(radii) > 1e-4:
+        return []
+    return [str(f["id"]) for f in _faces(topology)
+            if _hole_wall(f) and f.get("body_id") in bodies
+            and math.isclose(f["radius"], min(radii), abs_tol=1e-4)]
 
 
 def _axis_line(face: dict[str, Any]) -> tuple[Any, ...]:

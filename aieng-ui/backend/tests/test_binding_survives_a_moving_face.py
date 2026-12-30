@@ -610,6 +610,33 @@ def test_four_holes_becoming_three_is_refused(tmp_path: Path) -> None:
     assert result["rebound_from_selector"] == []
 
 
+@pytest.mark.parametrize("radii, recovered", [
+    ([5, 5, 6], 2),     # a larger hole was added
+    ([5, 6, 6], 0),     # one of the two was enlarged
+    ([5, 5, 5, 6], 0),  # a third of the same size: which two were meant?
+])
+def test_a_new_hole_of_another_size_keeps_the_bolt_holes(tmp_path: Path, radii: list[int], recovered: int) -> None:
+    from app.cae_setup_intent import face_signature
+
+    ids = [f"face_{11 + i:03d}" for i in range(len(radii))]
+    pkg = _bolted_package(tmp_path / "added.aieng", hole_ids=ids, mapped_faces=["face_007", "face_008"])
+    topology = _holes_topology(ids)
+    for face, radius in zip(topology["entities"][1:], radii):
+        face["radius"] = float(radius)
+    _replace_member(pkg, "geometry/topology_map.json", json.dumps(topology))
+    with zipfile.ZipFile(pkg) as zf:
+        setup = json.loads(zf.read("simulation/cae_imports/parsed_boundary_conditions.json"))
+    before = _holes_topology(["face_007", "face_008"])
+    for bc, face in zip(setup["boundary_conditions"], ("face_007", "face_008")):
+        bc["target_signature"] = face_signature(before, face)
+    _replace_member(pkg, "simulation/cae_imports/parsed_boundary_conditions.json", json.dumps(setup))
+
+    result = normalize_cae_bindings(pkg)
+
+    assert [r["face_id"] for r in result["rebound_from_selector"]] == ids[:recovered]
+    assert bool(result.get("unresolved_selectors")) == (not recovered)
+
+
 def test_entries_sharing_a_phrase_but_not_the_physics_are_refused(tmp_path: Path) -> None:
     """Interchangeability is what makes the assignment immaterial.
 

@@ -62,6 +62,8 @@ def rebind_warnings_for(source_deck_synthesis: Any) -> list[str]:
         found_by = (
             "the only face with the same type, normal and area"
             if entry.get("matched_by") == "signature"
+            else f"{str(entry.get('selector'))!r} names holes of several sizes, and one with the recorded radius"
+            if entry.get("matched_by") == "hole_size"
             else f"{str(entry.get('selector'))!r}"
         )
         warnings.append(

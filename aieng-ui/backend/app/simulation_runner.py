@@ -2626,7 +2626,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
         selector = item.get("target_selector")
         try:
             from .cae_setup_intent import (
-                is_outer_group_selector, match_face_signature, resolve_face_intent,
+                is_outer_group_selector, match_face_signature, match_hole_group, resolve_face_intent,
             )
         except Exception:  # noqa: BLE001 - never break deck generation on an import
             return None, "selector"
@@ -2644,6 +2644,11 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             if is_outer_group_selector(selector):
                 # One matching signature cannot prove group membership.
                 return None, "selector"
+            siblings = _interchangeable_siblings(item)
+            if hit.get("status") == "ambiguous" and len(siblings) > 1:
+                # A hole of another size was added, so "bolt holes" names two sizes now.
+                holes = match_hole_group(topology, selector, [s.get("target_signature") for s in siblings])
+                return _recover_group(item, holes), "hole_size"
             # No phrase, or one that names the face only by its retired id (an
             # explicit `@face:` pointer): fall back to the face's character as
             # recorded at authoring time. Measured 2026-11-05: an agent bound the
