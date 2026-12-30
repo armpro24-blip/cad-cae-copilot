@@ -2573,11 +2573,15 @@ def test_validate_subpart_captions_one_measured_bore_only(tmp_path: Path, monkey
             rgb = np.asarray(image.convert("RGB"))
             return (rgb[..., 0] > 150) & (rgb[..., 1] < 80)
 
-        # Only the left opening above the top tile's midline is bracketed.
-        y, x = np.where(marker(first))
+        # Both top and iso bracket the left bore, not its right-hand neighbor.
+        marks = marker(first)
+        y, x = np.where(marks[:, :240])
         assert 55 < x.min() < 85 < x.max() < 110
         assert 320 < y.min() < 348 < y.max() < 375
         assert first.getpixel((85, 348)) == (255, 255, 255)
+        y, x = np.where(marks[:, 240:])
+        assert 70 < x.min() < 98 < x.max() < 130
+        assert 300 < y.min() < 340 < y.max() < 375
         assert not marker(both).any()
 
 
