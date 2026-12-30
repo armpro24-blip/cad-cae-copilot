@@ -1,0 +1,195 @@
+{
+ "yield_mpa": 276,
+ "grams": {
+  "original": 219.4,
+  "slot": 169.7,
+  "hollow": 171.5
+ },
+ "runs": {
+  "original": [
+   {
+    "mesh_mm": 3,
+    "elements": 122015,
+    "peak": {
+     "value_mpa": 173.9509,
+     "location": {
+      "x": 160.19,
+      "y": -0.5541,
+      "z": 14.0
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 173.9509,
+    "movement_mm": 1.208372
+   }
+  ],
+  "slot": [
+   {
+    "mesh_mm": 3,
+    "elements": 54497,
+    "peak": {
+     "value_mpa": 654.6029,
+     "location": {
+      "x": 137.557,
+      "y": 6.4135,
+      "z": 12.9556
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 654.6029,
+    "movement_mm": 3.137085
+   },
+   {
+    "mesh_mm": 2,
+    "elements": 77311,
+    "peak": {
+     "value_mpa": 667.1185,
+     "location": {
+      "x": 139.197,
+      "y": 5.914,
+      "z": 13.2766
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 667.1185,
+    "movement_mm": 3.139957
+   }
+  ],
+  "hollow": [
+   {
+    "mesh_mm": 3,
+    "elements": 84640,
+    "peak": {
+     "value_mpa": 178.5997,
+     "location": {
+      "x": 160.19,
+      "y": -0.5541,
+      "z": 14.0
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 178.5997,
+    "movement_mm": 1.380373
+   },
+   {
+    "mesh_mm": 2,
+    "elements": 96098,
+    "peak": {
+     "value_mpa": 177.3439,
+     "location": {
+      "x": 160.305,
+      "y": -0.1636,
+      "z": 14.0
+     },
+     "singular": false,
+     "causes": [],
+     "note": "No sharp concave edge or fixed face at this peak. Check its location and trend with cae.mesh_convergence before using it."
+    },
+    "stress_mpa": 177.3439,
+    "movement_mm": 1.380571
+   }
+  ]
+ },
+ "calls": [
+  {
+   "tool": "aieng.create_project",
+   "input": {
+    "name": "Crank arm"
+   },
+   "seconds": 0.0
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {},
+   "seconds": 4.2
+  },
+  {
+   "tool": "cae.setup_static",
+   "input": {
+    "material": "Al6061-T6",
+    "fix": "largest hole",
+    "load": {
+     "at": "smallest hole",
+     "force_n": 1500,
+     "direction": "-Y",
+     "point_mm": [
+      170.0,
+      0,
+      64.0
+     ]
+    }
+   },
+   "seconds": 0.1
+  },
+  {
+   "tool": "cad.list_snapshots",
+   "input": {},
+   "seconds": 0.0
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 34.8
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {
+    "mode": "append"
+   },
+   "seconds": 2.2
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 24.3
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 2
+   },
+   "seconds": 23.8
+  },
+  {
+   "tool": "cad.restore_snapshot",
+   "input": {
+    "snapshot_id": "snap_0001",
+    "confirm": true
+   },
+   "seconds": 1.0
+  },
+  {
+   "tool": "cad.execute_build123d",
+   "input": {
+    "mode": "append"
+   },
+   "seconds": 2.7
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 3
+   },
+   "seconds": 27.5
+  },
+  {
+   "tool": "cae.run_simulation_pipeline",
+   "input": {
+    "mesh_size_mm": 2
+   },
+   "seconds": 31.3
+  }
+ ]
+}
