@@ -45,14 +45,14 @@ def stand(tmp_path, monkeypatch):
     pid = save_project(settings, default_project("stand"))["id"]
 
     def call(tool: str, **inp) -> dict:
-        return runtime.invoke_tool(tool, {"project_id": pid, **inp})
+        return runtime.invoke_tool(tool, {"project_id": call.project_id, **inp})
 
     def package(member: str) -> dict:
-        path = next((settings.projects_root / pid).rglob("*.aieng"))
+        path = next((settings.projects_root / call.project_id).rglob("*.aieng"))
         with zipfile.ZipFile(path) as zf:
             return json.loads(zf.read(member))
 
-    call.package = package
+    call.package, call.project_id = package, pid
     assert call("cad.execute_build123d", thumbnail=False, code=_TWO_PARTS)["status"] == "ok"
     return call
 
@@ -97,6 +97,24 @@ def test_joined_parts_keep_their_load_and_support(stand, then) -> None:
 
     # Confirmed once: the setup now belongs to the joined part.
     assert not [w for w in stand("cae.generate_solver_input", run_id="run_002")["warnings"] if "joined" in w]
+
+
+def test_parts_without_names_keep_their_setup_when_cut_and_then_joined(stand, tmp_path) -> None:
+    """The cut labelled both parts "ASSEMBLY", and the join then looked for parts without a name."""
+    from build123d import Box, Compound, Pos, export_step
+
+    foot = Box(60, 40, 10) + Pos(-25, 0, 15) * Box(10, 40, 40)
+    parts = [Compound(children=[part]) for part in (foot, Pos(5, 0, 15) * Box(20, 20, 20))]
+    export_step(Compound(children=parts), str(tmp_path / "bare.step"))
+    stand.project_id = runtime.invoke_tool("aieng.create_project", {"name": "bare"})["id"]
+    assert stand("aieng.convert", sourcePath=str(tmp_path / "bare.step"))["status"] in ("ok", "completed")
+    done = stand("cae.setup_static", material="Al6061-T6", fix="largest bottom",
+                 load={"at": "largest top", "force_n": 100, "direction": "-Z"})
+    assert done["status"] == "ok", done
+    _edit(stand, "from build123d import *\nresult = previous_result - Pos(5, 0, 0) * Cylinder(2, 80)\n")
+    _edit(stand, _JOIN)
+    deck = _deck(stand)
+    assert deck["status"] == "completed", deck
 
 
 def test_a_removed_part_inside_the_box_of_another_still_refuses(stand) -> None:

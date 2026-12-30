@@ -4523,7 +4523,7 @@ def _parts_joined(topology: dict[str, Any], prior_names: list[str]) -> dict[str,
     joined = {
         str(solid.get("name") or solid.get("id")): names
         for solid in topology.get("entities") or [] if solid.get("type") == "solid"
-        if len(names := [e["name"] for e in solid.get("joined_from") or [] if e.get("name") in prior_names]) > 1
+        if len(names := sorted({e["name"] for e in solid.get("joined_from") or [] if e.get("name") in prior_names})) > 1
     }
     return {"parts_joined": joined} if joined else {}
 
