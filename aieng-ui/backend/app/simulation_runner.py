@@ -43,6 +43,7 @@ from .config import ensure_aieng_on_path
 from .local_stress import LocalGrid
 from .part_materials import PartMaterialError, block_materials, solids_with_materials  # noqa: F401
 from .project_io import rebind_cae_faces, validate_cae_topology_references
+from .solver_memory import note_solver, require_memory
 from fastapi import HTTPException
 
 
@@ -4349,6 +4350,7 @@ def _run_calculix(
     ccx_cmd = _find_ccx()
     if not ccx_cmd:
         raise RuntimeError("CalculiX (ccx) not found")
+    require_memory(inp_path.read_bytes())
 
     frd = work_dir / f"{inp_path.stem}.frd"
     trace = os.environ.get("AIENG_CCX_TRACE") == "1"
@@ -4388,6 +4390,7 @@ def _run_calculix(
     if trace:
         _trace_ccx_attempt(inp_path, before, started, frd, ccx_cmd[0], result)
     log = result.stdout + "\n" + result.stderr
+    note_solver(log)
     return result.returncode, log, frd if frd.exists() else None
 
 
