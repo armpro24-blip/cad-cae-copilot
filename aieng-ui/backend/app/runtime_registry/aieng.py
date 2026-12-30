@@ -2151,7 +2151,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "switch without overwrite. Both omit overwrite/outPath/converterId. Check "
             "aieng.agent_context and revalidate conditions. Before STEP edits inspect face_query "
             "dimensions and cad.get_source has_base. Derive persistent require() checks from "
-            "parameters. Verify final export by cad.validate_subpart reimport."
+            "parameters. Verify final export by cad.validate_subpart reimport. "
+            "For assembly fit, state which parts you checked. If a protrusion enters unmodeled space, "
+            "give the required clearance and ask for the available distance before approving the assembly."
         ),
         input_schema=_schema("aieng.convert"),
     )
