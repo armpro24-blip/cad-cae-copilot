@@ -15,6 +15,7 @@ type TaskPanelProps = {
   goal: string;
   onGoal(goal: string): void;
   scope: ChangeScope;
+  missingTarget: boolean;
   onScope(scope: ChangeScope): void;
   keepSetup: boolean;
   onKeepSetup(keepSetup: boolean): void;
@@ -39,19 +40,20 @@ const SETUP_GOAL =
 
 /** State a goal about the selected objects and hand it to the connected agent. */
 export function TaskPanel({
-  project, goal, onGoal, scope, onScope, keepSetup, onKeepSetup,
+  project, goal, onGoal, scope, missingTarget, onScope, keepSetup, onKeepSetup,
   selection, selectionRevision, selectionShared, onSelect, loadCase, brep,
   parameters, hasSetup, solvePending, onGeometryEdited, onRequestSolve,
 }: TaskPanelProps) {
   const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
   const [edit, setEdit] = useState<{ param: EditableParameter; value: number } | null>(null);
 
-  const text = agentTaskText({
+  const text = missingTarget || !goal.trim() ? null : agentTaskText({
     projectId: project.id, projectName: project.name, goal, selection, selectionRevision, scope, keepSetup: hasSetup && keepSetup, loadCase,
   });
   const copyState = copied?.text === text ? copied : null;
 
   async function copy() {
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopied({ text, ok: true });
@@ -85,6 +87,8 @@ export function TaskPanel({
               </li>
             ))}
           </ul>
+        ) : missingTarget ? (
+          <p className="wb-hint" role="status">Select a target again or choose “Anything in the model” below.</p>
         ) : (
           <p className="wb-empty">Whole model. Click something in it to narrow the task.</p>
         )}
@@ -101,8 +105,8 @@ export function TaskPanel({
         <label className="wb-field">
           <span>May change</span>
           <select
-            value={selection.length ? scope : "model"}
-            disabled={!selection.length}
+            value={selection.length || missingTarget ? scope : "model"}
+            disabled={!selection.length && !missingTarget}
             onChange={(event) => onScope(event.target.value as ChangeScope)}
           >
             {Object.entries(CHANGE_SCOPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -114,7 +118,7 @@ export function TaskPanel({
             <span>Keep loads, supports and material</span>
           </label>
         )}
-        <button type="button" className="wb-button is-primary" disabled={!goal.trim()} onClick={() => void copy()}>
+        <button type="button" className="wb-button is-primary" disabled={!text} onClick={() => void copy()}>
           <Copy aria-hidden />
           <span>Copy task for agent</span>
         </button>
@@ -131,13 +135,13 @@ export function TaskPanel({
             <code className="wb-task-text">{text}</code>
           </div>
         )}
-        {!copyState && goal.trim() && (
+        {!copyState && text && (
           <p className="wb-hint">
             <span>Paste it into your agent; the workbench cannot start one.</span>{" "}
             <ConnectAgentLink />
           </p>
         )}
-        {goal.trim() && (
+        {text && (
           <details className="wb-more">
             <summary>What the agent receives</summary>
             <pre className="wb-task-text" data-i18n-skip>{text}</pre>

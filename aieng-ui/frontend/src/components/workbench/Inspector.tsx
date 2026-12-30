@@ -34,8 +34,17 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
   const [goal, setGoal] = useState("");
   const [scope, setScope] = useState<ChangeScope>("adjacent");
   const [keepSetup, setKeepSetup] = useState(true);
+  const [draftHadSelection, setDraftHadSelection] = useState(false);
+  const hasSelection = Boolean(app.selection?.length);
+  const hasGoal = Boolean(goal.trim());
+  useEffect(() => {
+    if (!hasGoal) setDraftHadSelection(false);
+    else if (hasSelection) setDraftHadSelection(true);
+  }, [hasGoal, hasSelection]);
+
   useEffect(() => {
     setGoal("");
+    setDraftHadSelection(false);
     setScope("adjacent");
     setKeepSetup(true);
   }, [app.selectedId]);
@@ -70,6 +79,7 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               goal={goal}
               onGoal={setGoal}
               scope={scope}
+              missingTarget={draftHadSelection && !hasSelection && scope !== "model"}
               onScope={setScope}
               keepSetup={keepSetup}
               onKeepSetup={setKeepSetup}
