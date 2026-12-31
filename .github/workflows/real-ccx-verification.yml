@@ -226,7 +226,7 @@ jobs:
           else
             pip install -e ./aieng-ui/backend[dev,cad,verification]
           fi
-          pip install gmsh
+          pip install gmsh meshio
 
       - name: Check CalculiX is on PATH
         run: command -v ccx
