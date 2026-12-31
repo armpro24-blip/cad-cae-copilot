@@ -136,12 +136,12 @@ If several like features fit and none is selected, ask which.
   wrong constant or a clamped value); `topology_changed` (a part appeared or
   disappeared).
 - One part: `cad.replace_part {label, code}` / `cad.remove_part {label}`.
-- How it is made: `made_by` once, for `critique_diff`.
+- User says how it is made ("we mill it"): pass `made_by` with the next edit.
 - Undo: `cad.undo {expected_revision_id}` (`revision_id` in
   `aieng.agent_context`; `redo: true` reapplies). Older: `cad.restore_snapshot`.
 - Geometry changes invalidate CAE results: re-analyse per the CAE contract.
 
-**Before calling a part done:** `cad.critique` for manufacturability, `cad.design_review` for it + symmetry +
+**Before calling a part done:** `cad.design_review` for manufacturability, symmetry and
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict.
 
@@ -1043,7 +1043,7 @@ it. From then on:
   before the edit and one is not now, the finding `cutter_access` names the
   point. A round hole no wider than the cutter that runs along a direction
   counts as drilled and is not checked, including what lies above its mouth.
-  `unknown` means not judged, for example above 5000 triangles;
+  `unknown` means not judged, for example above 40000 triangles or for a very detailed shape;
 - without a record CNC milling is assumed. `ask_how_made` appears only when an
   edit adds a finding that 3D printing would judge differently: ask then.
 

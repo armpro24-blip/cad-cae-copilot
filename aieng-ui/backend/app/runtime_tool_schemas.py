@@ -85,8 +85,8 @@ _CNC_ACCESS = {
 
 _MADE_BY = {
     "type": "object",
-    "description": "How the user makes the part, in their words. Saved: later edits are judged by it. "
-                   "For cnc add their cutter, with directions as in cnc_access.",
+    "description": "Pass once when the user has said how the part is made, such as milled or printed. Saved: "
+                   "every later edit is checked for it. For cnc add their cutter.",
     "required": ["process"],
     "properties": {
         "process": {"type": "string", "enum": ["cnc", "sheet_metal", "casting", "fdm", "sla", "metal_print"]},

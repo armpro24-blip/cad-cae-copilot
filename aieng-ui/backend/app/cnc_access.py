@@ -179,8 +179,8 @@ def screen_cnc_access(stl_bytes: bytes, config: dict, skip: Callable[[np.ndarray
         return dict(result, reason="Invalid STL or over 2 MB")
     try:
         data = trimesh.exchange.stl.load_stl(io.BytesIO(stl_bytes))
-        if not 4 <= len(data["faces"]) <= 5000:
-            return dict(result, reason="STL outside 4..5000 triangle budget")
+        if not 4 <= len(data["faces"]) <= 40_000:
+            return dict(result, reason="STL outside 4..40000 triangle budget")
         vertices = data["vertices"]
         if not np.isfinite(vertices).all() or abs(vertices).max() > 1e6:
             return dict(result, reason="Invalid or excessive coordinates")
