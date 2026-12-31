@@ -1,0 +1,259 @@
+"""Setups read from Abaqus and Nastran files bind the same faces, loads and material."""
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("build123d")
+pytest.importorskip("gmsh")
+
+from app import runtime
+from app.app_factory import create_app
+from app.config import Settings
+from app.project_io import get_project, resolve_project_path
+
+_CODE = """from build123d import *
+LENGTH = 60.0
+part = Pos(LENGTH / 2, 10, 5) * Box(LENGTH, 20, 10)
+part.label = "beam"
+result = Compound(children=[part])
+"""
+_BRICKS = (6, 2, 2)  # the block meshed by hand, independent of the workbench's mesher and writers
+
+
+@pytest.fixture(scope="module")
+def beam(tmp_path_factory):
+    root = tmp_path_factory.mktemp("read")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(root)
+        patch.setenv("AIENG_MCP_REQUIRE_GUIDES", "0")
+        settings = Settings(platform_root=root / "platform", workspace_root=root, data_root=root / "data",
+                            aieng_root=Path(__file__).resolve().parents[3] / "aieng", sample_step=root / "none.step")
+        create_app(settings)
+        pid = runtime.invoke_tool("aieng.create_project", {"name": "beam"})["id"]
+        built = runtime.invoke_tool("cad.execute_build123d", {"project_id": pid, "code": _CODE, "thumbnail": False})
+        assert built["status"] == "ok", built
+        yield pid, resolve_project_path(settings, pid, get_project(settings, pid)["aieng_file"])
+        runtime.set_after_write(None)
+
+
+def _bricks(scale: float = 1.0, shift: float = 0.0):
+    """Nodes and eight-node bricks of the 60 x 20 x 10 mm block."""
+    nx, ny, nz = _BRICKS
+    at = lambda i, j, k: 1 + i + (nx + 1) * (j + (ny + 1) * k)  # noqa: E731
+    nodes = {at(i, j, k): ((60 * i / nx + shift) * scale, 20 * j / ny * scale, 10 * k / nz * scale)
+             for i in range(nx + 1) for j in range(ny + 1) for k in range(nz + 1)}
+    cells = {}
+    for k in range(nz):
+        for j in range(ny):
+            for i in range(nx):
+                low = [at(i, j, k), at(i + 1, j, k), at(i + 1, j + 1, k), at(i, j + 1, k)]
+                cells[len(cells) + 1] = low + [n + (nx + 1) * (ny + 1) for n in low]
+    return nodes, cells
+
+
+def _pick(nodes, axis, value):
+    return [n for n, p in nodes.items() if abs(p[axis] - value) < 1e-9]
+
+
+def _rows(ids):
+    return "\n".join(", ".join(map(str, ids[i:i + 12])) for i in range(0, len(ids), 12))
+
+
+def _flat(tmp_path, support: str, load: str, extra: str = "", modulus: str = "210000., 0.3") -> Path:
+    nodes, cells = _bricks()
+    path = tmp_path / "flat.inp"
+    path.write_text(
+        "*NODE\n" + "\n".join(f"{n}, {x}, {y}, {z}" for n, (x, y, z) in nodes.items())
+        + "\n*ELEMENT, TYPE=C3D8, ELSET=ALL\n" + "\n".join(f"{e}, " + ", ".join(map(str, c)) for e, c in cells.items())
+        + f"\n*NSET, NSET=ROOT\n{_rows(_pick(nodes, 0, 0))}\n*NSET, NSET=TIP\n{_rows(_pick(nodes, 0, 60))}"
+        + f"\n*NSET, NSET=EDGE\n{_rows([n for n in _pick(nodes, 0, 60) if n in _pick(nodes, 2, 10)])}"
+        + f"\n*MATERIAL, NAME=STEEL\n*ELASTIC\n{modulus}\n*SOLID SECTION, ELSET=ALL, MATERIAL=STEEL\n{extra}"
+        + f"*STEP\n*STATIC\n*BOUNDARY\n{support}\n{load}\n*END STEP\n")
+    return path
+
+
+def _read(pid, path):
+    return runtime.invoke_tool("cae.setup_static", {"project_id": pid, "from_file": str(path)})
+
+
+def _stored(package):
+    with zipfile.ZipFile(package) as archive:
+        return {k: json.loads(archive.read(f"simulation/cae_imports/parsed_{k}.json"))[k]
+                for k in ("materials", "boundary_conditions", "loads")}
+
+
+def test_abaqus_cae_assembly_in_metres(beam, tmp_path) -> None:
+    """Parts, a moved instance, generated sets, a surface and SI units, as Abaqus/CAE writes them."""
+    pid, package = beam
+    nodes, cells = _bricks(scale=0.001, shift=-100.0)
+    top = [e for e, c in cells.items() if all(nodes[n][2] > 0.0099 for n in c[4:])]
+    root = _pick(nodes, 0, -0.1)
+    path = tmp_path / "job.inp"
+    path.write_text(f"""*Heading
+** Job name: job Model name: Model-1
+*Preprint, echo=NO, model=NO, history=NO, contact=NO
+*Part, name=Beam
+*Node
+{chr(10).join(f"{n:7d}, {x:.9f}, {y:.9f}, {z:.9f}" for n, (x, y, z) in nodes.items())}
+*Element, type=C3D8R
+{chr(10).join(f"{e}, " + ", ".join(map(str, c)) for e, c in cells.items())}
+*Nset, nset=Set-1, generate
+ 1, {len(nodes)}, 1
+*Elset, elset=Set-1, generate
+ 1, {len(cells)}, 1
+** Section: Section-1
+*Solid Section, elset=Set-1, material="Structural steel"
+,
+*End Part
+*Assembly, name=Assembly
+*Instance, name=Beam-1, part=Beam
+ 0.1, 0., 0.
+*End Instance
+*Nset, nset=Root, instance=Beam-1
+{_rows(root)}
+*Elset, elset=_Top_S2, internal, instance=Beam-1
+{_rows(top)}
+*Surface, type=ELEMENT, name=Top
+_Top_S2, S2
+*End Assembly
+*Material, name="Structural steel"
+*Density
+7850.,
+*Elastic
+ 2.1e+11, 0.3
+*Step, name=Step-1, nlgeom=NO
+*Static
+1., 1., 1e-05, 1.
+*Boundary
+Root, ENCASTRE
+*Dsload
+Top, P, 250000.
+*Dload
+, GRAV, 9.81, 0., 0., -1.
+*Restart, write, frequency=0
+*Output, field, variable=PRESELECT
+*End Step
+""")
+    result = _read(pid, path)
+    assert result["status"] == "ok", result
+    assert result["from_file"]["units"].startswith("m, N, Pa") and not result["from_file"]["notes"]
+    stored = _stored(package)
+    material = json.dumps(stored["materials"])
+    assert "Structural steel".upper() in material
+    kinds = {load["type"]: load for load in stored["loads"]}
+    assert kinds.keys() == {"pressure", "gravity"}
+    words = runtime.invoke_tool("cae.setup_static", {
+        "project_id": pid, "fix": "left", "load": [{"at": "top", "pressure_mpa": 0.25}, {
+            "type": "gravity", "acceleration_g": 9.81 / 9.80665}],
+        "material": {"name": "STRUCTURAL STEEL", "youngs_modulus_mpa": 210000, "poisson_ratio": 0.3, "density_kg_m3": 7850}})
+    assert words["status"] == "ok", words
+    said = _stored(package)
+    for key, numbers in (("boundary_conditions", ()), ("loads", ("pressure_mpa", "acceleration_g"))):
+        targets = [e.get("target") for e in stored[key]]
+        assert any(targets) and targets == [e.get("target") for e in said[key]]
+        for ours, theirs in zip(stored[key], said[key], strict=True):
+            for number in numbers:
+                assert (number in ours) == (number in theirs)
+                if theirs.get(number) is not None:
+                    assert ours[number] == pytest.approx(theirs[number], rel=1e-6)
+
+
+def test_nastran_bricks_with_case_control(beam, tmp_path) -> None:
+    """Free and fixed fields, a combined load, a pressure named by a diagonal and roller supports."""
+    pid, package = beam
+    nodes, cells = _bricks()
+    top = [(e, c) for e, c in cells.items() if all(nodes[n][2] == 10 for n in c[4:])]
+    path = tmp_path / "job.bdf"
+    path.write_text("\n".join([
+        "SOL 101", "CEND", "SPC = 5", "LOAD = 9", "BEGIN BULK", "PARAM,POST,-1",
+        *(f"GRID    {n:<8d}        {x:<8.3f}{y:<8.3f}{z:<8.3f}" for n, (x, y, z) in nodes.items()),
+        *(f"CHEXA,{e},1,{','.join(map(str, c[:6]))}\n+,{c[6]},{c[7]}" for e, c in cells.items()),
+        "PSOLID,1,7", "MAT1,7,2.1+5,,.3,7.85-9",
+        "SPCADD,5,1,2", *(f"SPC1,1,123456,{n}" for n in _pick(nodes, 0, 0)),
+        "SPC1,2,3," + ",".join(map(str, _pick(nodes, 2, 0)[:6])),
+        *(f"SPC1,2,3,{n}" for n in _pick(nodes, 2, 0)[6:]),
+        "LOAD,9,1.,2.,3", *(f"PLOAD4,3,{e},.25,,,,{c[4]},{c[6]}" for e, c in top),
+        "FORCE,4,1,0,1.,0.,0.,1.", "ENDDATA"]))
+    result = _read(pid, path)
+    assert result["status"] == "ok", result
+    stored = _stored(package)
+    assert [load["pressure_mpa"] for load in stored["loads"]] == [pytest.approx(0.5)]
+    assert len({bc["target"] for bc in stored["boundary_conditions"]}) == 2
+
+    # One brick whose property is missing: its material is unknown, not the others'.
+    path.write_text(path.read_text().replace("CHEXA,1,1,", "CHEXA,1,8,"))
+    result = _read(pid, path)
+    assert result["status"] == "needs_user_input" and "the material" in result["message"], result
+
+
+def test_force_on_a_node_set_keeps_its_total_and_moment(beam, tmp_path) -> None:
+    """Equal shares per node are common in decks and are not an even load."""
+    pid, package = beam
+    result = _read(pid, _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nTIP, 3, -10."))
+    assert result["status"] == "ok", result
+    assert any("unevenly" in note for note in result["from_file"]["notes"])
+    loads = _stored(package)["loads"]
+    assert len(loads) == 1 and loads[0]["value_n"] == pytest.approx(90)  # nine nodes
+
+
+def test_the_solver_gives_the_same_answer_for_the_file_and_the_project(beam, tmp_path) -> None:
+    """The file's own bricks, solved as they are, against the setup read from it on the workbench's mesh."""
+    import subprocess
+
+    from aieng.simulation.frd_result_extractor import extract_computed_metrics
+
+    from app.simulation_runner import _find_ccx, _subprocess_env
+
+    command = _find_ccx()
+    if not command:
+        pytest.skip("CalculiX is not runnable here")
+    pid, _ = beam
+    nodes, cells = _bricks()
+    top = [e for e, c in cells.items() if all(nodes[n][2] == 10 for n in c[4:])]
+    path = _flat(tmp_path, "ROOT, 1, 3", "*DLOAD\n" + "\n".join(f"{e}, P2, 0.5" for e in top))
+    # Incompatible modes: these bricks bend well even when there are few of them.
+    path.write_text(path.read_text().replace("TYPE=C3D8,", "TYPE=C3D8I,").replace(
+        "*END STEP", "*NODE FILE\nU\n*EL FILE\nS\n*END STEP"))
+    command = [command] if isinstance(command, str) else list(command)
+    subprocess.run([*command, path.stem], cwd=tmp_path, env=_subprocess_env(), capture_output=True, timeout=120, check=False)
+    parsed = extract_computed_metrics(tmp_path / "flat.frd", analysis_type="static")
+    metrics = parsed["load_cases"][0]["metrics"]
+    assert "max_displacement" in metrics, parsed
+
+    assert _read(pid, path)["status"] == "ok"
+    solved = runtime.invoke_tool("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 4})
+    ours = solved["metrics"]["load_case_001"]["max_displacement"]["value"]
+    assert ours == pytest.approx(metrics["max_displacement"]["value"], rel=0.03)
+    assert ours == pytest.approx(10 * 60**4 / (8 * 210000 * 20 * 10**3 / 12), rel=0.03)  # q L^4 / 8 E I
+
+
+@pytest.mark.parametrize(("support", "load", "extra", "reason"), [
+    ("ROOT, 1, 3", "*CLOAD\nEDGE, 3, -10.", "", "acts on an edge"),
+    ("EDGE, 1, 3", "*CLOAD\nTIP, 3, -10.", "", "they hold an edge"),
+    ("ROOT, 1, 3, 0.5", "*CLOAD\nTIP, 3, -10.", "", "moves by a given distance"),
+    ("ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.", "*TIE, NAME=T\nA, B\n", "*TIE"),
+])
+def test_what_has_no_counterpart_is_named_and_nothing_is_stored(beam, tmp_path, support, load, extra, reason) -> None:
+    pid, package = beam
+    before = package.read_bytes()
+    result = _read(pid, _flat(tmp_path, support, load, extra))
+    assert result["status"] == "needs_user_input" and reason in result["message"], result
+    assert result["read"]["material"]["youngs_modulus_mpa"] == 210000
+    assert package.read_bytes() == before
+
+
+def test_a_file_of_another_part_or_unit_is_refused(beam, tmp_path) -> None:
+    pid, _ = beam
+    path = _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.", modulus="2.1e11, 0.3")
+    result = _read(pid, path)
+    assert result["status"] == "error" and "units are unclear" in result["message"], result
+    path.write_text(path.read_text().replace("60.0,", "75.0,"))
+    result = _read(pid, path)
+    assert result["status"] == "error" and "does not lie on this part" in result["message"], result
+    two = _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.")
+    two.write_text(two.read_text() + "*STEP\n*STATIC\n*END STEP\n")
+    assert "2 steps" in _read(pid, two)["message"]

@@ -4967,6 +4967,36 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cae.map_results"),
     )
 
+    def _tool_cae_setup_static_or_file(inp: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        """``from_file`` supplies what the call leaves out; anything unclear in it stores nothing."""
+        source = inp.get("from_file")
+        if source in (None, ""):
+            return _tool_cae_setup_static(inp, ctx)
+        from pathlib import Path as _Path
+
+        from ..analysis_import import AnalysisImportError, read_analysis
+
+        package = inp.get("packagePath") or inp.get("package_path")
+        if not package and (project_id := inp.get("project_id")):
+            package = resolve_project_path(
+                active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
+        if not package or not _Path(package).is_file():
+            return {"status": "error", "code": "package_not_found",
+                    "message": "The project has no geometry yet. Import the part first."}
+        try:
+            read = read_analysis(_Path(package), _Path(str(source)))
+        except AnalysisImportError as exc:
+            return {"status": "error", "code": "analysis_file_not_read", "message": str(exc)}
+        setup = read.pop("setup")
+        if read["not_read"]:
+            return {"status": "needs_user_input", "code": "analysis_file_partly_read", "from_file": read,
+                    "read": setup,
+                    "message": "Nothing was stored, because this part of the file has no counterpart here: "
+                               + "; ".join(read["not_read"]) + ". Show it to the user. If they agree on a substitute, "
+                               "call again without from_file, using `read` and the substitute."}
+        given = {k: v for k, v in inp.items() if k != "from_file"}
+        return {**_tool_cae_setup_static({**setup, **given}, ctx), "from_file": read}
+
     rt.register_tool(
         "cae.author_load_case",
         _tool_cae_author_load_case,
@@ -4992,7 +5022,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     rt.register_tool(
         "cae.setup_static",
-        _tool_cae_setup_static,
+        _tool_cae_setup_static_or_file,
         description=(
             "Write static or modal setup and inspect returned face bindings (type, area, normal, "
             "owner). Rejects ambiguity with candidates and refuses zero force. For frequencies use "

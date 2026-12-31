@@ -43,3 +43,25 @@ Ansys documents [which commands its External Model system imports](https://ansys
 - `SPC1` and `FORCE` from Nastran files are imported too, so `analysis.bdf` is a second route into Ansys.
 - Step parameters are ignored. A modal analysis must be connected to a Modal system by hand.
 - A flat file is required, because [parts and assemblies are not supported](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_external_model_import_files.html). Our export is flat.
+
+## Reading files from other programs
+
+Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. SolidWorks, Inventor, Fusion, NX, Creo and CATIA have no open reader for their native files, so these are refused with the menu path to STEP.
+
+Analysis: `cae.setup_static` with `from_file` reads the material, supports and loads of an Abaqus or CalculiX `.inp` or a Nastran `.bdf` onto the faces of the imported part.
+
+- Six setups were exported to Abaqus and Nastran, read back and written again for CalculiX on the same mesh. Supports were identical and nodal forces agreed to 1e-8 in 11 of 12 cases. The twelfth is gravity with pressure in Nastran, which our export writes as forces on nodes. It is refused.
+- Two hand-written files use other layouts: an Abaqus/CAE assembly in metres and a Nastran model with bricks and case control.
+- A hand-written brick model was solved as it is and again through the workbench. The displacements agree within 3 % with each other and with beam theory.
+
+Three documents saved by FreeCAD were read, all from its own `data/examples`:
+
+| Document | Result |
+|---|---|
+| `FEMExample` | One box, at the position and size of the mesh FreeCAD stored beside it. The part is hidden there because the results are shown, so a hidden part is read when it is the only one. |
+| `PartDesignExample` | One screw with 46 faces. Volume, faces and bounds equal FreeCAD's last feature. |
+| `AssemblyExample` | 13 linked parts. At all 16 joints FreeCAD recorded, both parts have a cylinder axis through the joint. One link has a nearly self-touching outline, which OpenCASCADE reports as invalid after the STEP export. |
+
+Links to other files, link arrays and scaled links are refused.
+
+Not tested: files saved by Abaqus, Nastran or HyperMesh.

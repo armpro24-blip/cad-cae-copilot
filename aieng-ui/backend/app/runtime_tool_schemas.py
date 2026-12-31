@@ -2265,13 +2265,18 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "cae.setup_static": {
         "type": "object",
-        "required": ["project_id", "material", "fix"],
+        "required": ["project_id"],
         "description": (
             "Resolve support/load phrases to topology and save setup, e.g. fix:'bottom', "
             "load:{at:'rib_main top',force_n:500,direction:'-Z'}."
         ),
         "properties": {
             "project_id": {"type": "string"},
+            "from_file": {
+                "type": "string",
+                "description": "Absolute path of an Abaqus/CalculiX .inp or Nastran .bdf made from this part. "
+                               "Supplies material, fix and load. Without it material and fix are required.",
+            },
             "material": {
                 "description": (
                     "Library name (Al6061-T6) or "

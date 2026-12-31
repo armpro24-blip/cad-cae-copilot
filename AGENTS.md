@@ -1415,6 +1415,18 @@ written; re-run `cae.setup_static` to give it one.
 Forces on the same faces are summed into their resultant; after an edit it moves
 only if every phrase that contributed still picks the same faces.
 
+**A setup from another program (`from_file`).** `cae.setup_static {project_id,
+from_file}` reads the material, supports and loads of an Abaqus or CalculiX `.inp`
+or a Nastran `.bdf` and binds them to the faces of the project's part. The part's
+geometry must be imported first, in the same position as the mesh. The file's mesh
+is used only to find the faces; the workbench meshes the part again. The units are
+taken from the size of the mesh against the part and checked against Young's
+modulus. Whatever has no counterpart (contact, ties, supports on edges, a pressure
+on part of a face, several steps) is named under `not_read` and nothing is stored:
+show it to the user and agree on a substitute. `from_file.notes` says where the
+setup is only equivalent. Force on nodes that is not an even load is spread evenly
+with the same total and moment, so stresses right at that face differ.
+
 **Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
 `remote_force` and `bearing`; any other is refused by name.
 
