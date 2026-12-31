@@ -172,9 +172,26 @@ Nine small conversions used three tetrahedra under a 12-unit force. All 18 solid
 | [MYSTRAN triangle](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Build_Test_Cases/statics/ctria3_pshell_center.bdf), case 2, node 1013 | 832.3859 to 254.632 in CalculiX (−69.41%) | −1375 to −1375.0005 |
 | [CalculiX quadrilateral](https://github.com/SteveDoyle2/pyNastran/blob/dbe448e325e528121f875010b7b8ec9c0b2a41fd/pyNastran/converters/abaqus/models/force_cquad4.inp), nodes 2 and 3 | 0.00267289 to 0.002812544 in MYSTRAN (+5.22%) | −2 in both |
 
-The first two linear tests have one element each and deflections larger than the span. They test translation between solvers, not a physical design. The cause of the triangle discrepancy remains unresolved. A separate unit square with 12 by 12 quadrilaterals, clamped edges, thickness 0.04, modulus 1e7, Poisson ratio 0.3 and pressure −1 gave centre deflections of −2.18422e−5 (CalculiX) and −2.215088e−5 (MYSTRAN), versus −2.149875e−5 from thin plate theory.
+The first two linear tests have one element each and deflections larger than the span. They test translation between solvers, not a physical design. The triangle discrepancy persists when both solvers bypass the converter (see below). A separate unit square with 12 by 12 quadrilaterals, clamped edges, thickness 0.04, modulus 1e7, Poisson ratio 0.3 and pressure −1 gave centre deflections of −2.18422e−5 (CalculiX) and −2.215088e−5 (MYSTRAN), versus −2.149875e−5 from thin plate theory.
 
 Scope: static isotropic shells with ordered nodes, thickness, offset, uniform face pressure, point forces and zero restraints on degrees of freedom 1 to 6. S3/S4 map to CTRIA3/CQUAD4 and SHELL181. CalculiX S8 maps to SHELL281 without reducing the order. The converter asks before omitting unused thermal data, stress allowables or nonstructural mass. It refuses mixed solids, laminates and unsupported loads. No commercial solver was run.
+
+#### Why the triangle differs
+
+The discrepancy follows the solver for this single-element clamp. Rewriting the original pressure deck for MYSTRAN preserved the tip displacement. An independently written CalculiX deck reproduced the converted result. Replacing pressure with identical nodal forces in both solvers preserved the gap.
+
+| Case 2 input | Solver | Tip displacement along Z | Total support reaction along Z |
+|---|---|---:|---:|
+| Original PLOAD2 | MYSTRAN 20.0.0 | 832.3859 | −1375 |
+| Converter PLOAD4 | MYSTRAN | 832.3859 | −1375 |
+| Independent FORCE | MYSTRAN | 832.3859 | −1375 |
+| Converted pressure | CalculiX 2.24 | 254.632 | −1375.00048 |
+| Handwritten pressure | CalculiX | 254.632 | −1375.00048 |
+| Independent CLOAD | CalculiX | 254.632 | −1375.00067 |
+
+To reproduce, use the linked triangle deck above, load 1993. The ordered XY vertices are (0, 0), (50, 0) and (50, 50) at Z = 0. Clamp all six degrees of freedom at the first two vertices. Use thickness 0.1, zero offset, elastic modulus 1e7 and Poisson ratio 0.25. Pressure 1.1 along +Z acts over area 1250. For the nodal controls replace pressure with 1375/3 along +Z at **each** vertex, including the two supports. Subtract the applied share at the supports from their summed CalculiX FORC to recover the reaction. Both faces at the free vertex had the same vertical displacement.
+
+The [CalculiX manual, section 6.2.11](https://www.dhondt.de/ccx_2.24.pdf#page=104) describes expansion of S3 into a wedge. [MYSTRAN has separate triangular shell bending routines](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Source/EMG/EMG4/TRIANGULAR_SHELL_ELEMENTS.f03#L155-L174). The test isolates a difference in the discrete response of the element and its supports. It does not identify a specific internal mechanism or establish which displacement is more accurate. Check mesh convergence before relying on bending results.
 
 ## Reading files from other programs
 
