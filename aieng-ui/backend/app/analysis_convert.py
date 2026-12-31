@@ -378,8 +378,10 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
                     "with accept_not_read set to this list."}
         return _deliver(source, target, name, text.encode("ascii", errors="replace"), _page, record)
     except CadConvertError as exc:
-        return {"status": "error", "code": exc.code, "message": str(exc)}
+        return {"status": "error", "code": exc.code, "message": str(exc), **exc.details}
     except AnalysisImportError as exc:
+        if exc.cases:
+            return {"status": "needs_user_input", "code": "choose_case", "message": str(exc), "cases": exc.cases}
         return {"status": "error", "code": "not_converted", "message": str(exc).replace("from_file must be", "source_path must be")}
     except OSError as exc:
         return {"status": "error", "code": "not_written", "message": str(exc)}

@@ -1,0 +1,220 @@
+import { useEffect, useRef, useState } from "react";
+import { Download, X } from "lucide-react";
+
+import { api, type Conversion, type ConversionChoice, type ConversionTarget } from "../api";
+import { ACCEPT, facts, TARGETS, targetsFor } from "../app/conversion";
+
+const ADDRESS = "#convert";
+
+/** Opens at #convert, so a link can lead straight to it. */
+export function ConvertPage() {
+  const [open, setOpen] = useState(window.location.hash === ADDRESS);
+
+  useEffect(() => {
+    const follow = () => setOpen(window.location.hash === ADDRESS);
+    window.addEventListener("hashchange", follow);
+    window.addEventListener("popstate", follow);
+    return () => {
+      window.removeEventListener("hashchange", follow);
+      window.removeEventListener("popstate", follow);
+    };
+  }, []);
+
+  function close() {
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    setOpen(false);
+  }
+
+  return open ? <ConvertDialog onClose={close} /> : null;
+}
+
+type Answer = { target: ConversionTarget; result: Conversion };
+
+function ConvertDialog({ onClose }: { onClose(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const running = useRef<AbortController | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [working, setWorking] = useState<ConversionTarget | null>(null);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [over, setOver] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    return () => running.current?.abort();
+  }, []);
+
+  function choose(next: File | undefined) {
+    if (!next) return;
+    running.current?.abort();
+    setWorking(null);
+    setAnswer(null);
+    setFile(next);
+  }
+
+  async function convert(target: ConversionTarget, choice: ConversionChoice = {}) {
+    if (!file) return;
+    const call = new AbortController();
+    running.current?.abort();
+    running.current = call;
+    setWorking(target);
+    setAnswer(null);
+    let result: Conversion;
+    try {
+      result = await api.convertFile(file, target, choice, call.signal);
+    } catch (err) {
+      result = { status: "error", message: err instanceof Error ? err.message : String(err) };
+    }
+    if (call.signal.aborted) return;
+    setWorking(null);
+    setAnswer({ target, result });
+  }
+
+  const targets = file ? targetsFor(file.name) : [];
+
+  return (
+    <dialog
+      ref={dialog}
+      className={over ? "wb-convert is-over" : "wb-convert"}
+      aria-labelledby="convert-title"
+      onClose={onClose}
+      onDragOver={(event) => { event.preventDefault(); setOver(true); }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false); }}
+      onDrop={(event) => { event.preventDefault(); setOver(false); choose(event.dataTransfer.files[0]); }}
+    >
+      <div className="wb-convert-body">
+        <h2 id="convert-title">Convert a file for other software</h2>
+        <label className={file ? "wb-convert-file" : "wb-convert-file is-empty"}>
+          <input
+            type="file"
+            aria-label="File to convert"
+            // Creo's numbered names match no filter, so "all files" stays one click away in the file window.
+            accept={ACCEPT}
+            onChange={(event) => { choose(event.target.files?.[0]); event.target.value = ""; }}
+          />
+          {file ? (
+            <>
+              <strong className="wb-ellipsis" data-i18n-skip title={file.name}>{file.name}</strong>
+              <span>Choose another file</span>
+            </>
+          ) : (
+            <>
+              <strong>Drop a file here or choose one</strong>
+              <span>CAD part: SOLIDWORKS, Inventor, NX, CATIA, Fusion, FreeCAD or Creo</span>
+              <span>Analysis: Abaqus, CalculiX, Nastran or Ansys</span>
+            </>
+          )}
+        </label>
+
+        {typeof targets === "string" ? <p role="alert">{targets}</p> : targets.length > 0 && (
+          <div className="wb-convert-targets" role="group" aria-label="Convert to">
+            <span>Convert to</span>
+            {targets.map((target) => (
+              <button
+                key={target}
+                type="button"
+                className={answer ? "wb-button" : "wb-button is-primary"}
+                aria-pressed={(working ?? answer?.target) === target}
+                disabled={working !== null}
+                onClick={() => void convert(target)}
+              >
+                {TARGETS[target]}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div aria-live="polite">
+          {working && <p>Converting and checking…</p>}
+          {answer && <Result {...answer} onChoice={(choice) => void convert(answer.target, choice)} />}
+        </div>
+      </div>
+      <button type="button" className="wb-icon-button wb-convert-close" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
+        <X aria-hidden />
+      </button>
+    </dialog>
+  );
+}
+
+function Lines({ title, items, warn }: { title: string; items?: string[]; warn?: boolean }) {
+  if (!items?.length) return null;
+  return (
+    <section className={warn ? "wb-note is-warn" : undefined}>
+      <h3>{title}</h3>
+      <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
+    </section>
+  );
+}
+
+function Result({ target, result, onChoice }: Answer & { onChoice(choice: ConversionChoice): void }) {
+  // The case that was chosen has to survive the question about content that is left out.
+  const [fileCase] = useState(result.file_case);
+
+  if (result.code === "choose_case") {
+    return (
+      <div className="wb-convert-result">
+        <h3>Which load case do you need?</h3>
+        <div className="wb-convert-cases">
+          {result.cases?.map(({ id, title }) => (
+            <button key={id} type="button" className="wb-button" onClick={() => onChoice({ fileCase: id })}>
+              {title ? <span data-i18n-skip>{id}: {title}</span> : id}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (result.code === "not_read") {
+    return (
+      <div className="wb-convert-result">
+        <Lines title="These parts of the file cannot be carried over" items={result.not_read} warn />
+        <button type="button" className="wb-button" onClick={() => onChoice({ fileCase, accepted: result.not_read })}>
+          Leave them out and convert
+        </button>
+      </div>
+    );
+  }
+  if (result.code === "cadmpeg_missing") {
+    return (
+      <div className="wb-convert-result">
+        <h3>One more program is needed</h3>
+        <p>Native CAD files are read by cadmpeg, a free separate program.</p>
+        <ol>
+          <li><a href={result.url} target="_blank" rel="noreferrer">{`Download cadmpeg ${result.version}`}</a></li>
+          <li>Set AIENG_CADMPEG_CMD to the path of the program.</li>
+          <li>Restart the workbench.</li>
+        </ol>
+        <p>Without it, save the part as STEP in your CAD program.</p>
+      </div>
+    );
+  }
+  if (result.status !== "completed" || !result.download) {
+    return (
+      <div className="wb-convert-result" role="alert">
+        <h3>The file was not converted</h3>
+        {result.problems
+          ? <><Lines title="Other programs could not rely on the result" items={result.problems} warn /><p>Save the part as STEP in your CAD program.</p></>
+          : <p>{result.message}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="wb-convert-result">
+      <a className="wb-button is-primary" href={api.conversionUrl(result.download)} download>
+        <Download aria-hidden />
+        <span>Download</span>
+      </a>
+      <Lines title="Look at these" items={result.warnings} warn />
+      <dl>
+        {facts(result).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      <Lines title="Left out" items={[...(result.not_read ?? []), ...(result.not_carried ?? [])]} />
+      {result.notes?.length ? (
+        <details className="wb-more">
+          <summary>Good to know</summary>
+          <ul>{result.notes.map((note) => <li key={note}>{note}</li>)}</ul>
+        </details>
+      ) : null}
+      <p className="wb-hint">{`The file was checked here. It has not been opened in ${target === "step" ? "another CAD program" : TARGETS[target]}.`}</p>
+    </div>
+  );
+}

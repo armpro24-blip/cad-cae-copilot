@@ -8,6 +8,7 @@ import { PendingApprovals } from "../components/PendingApprovals";
 import { PointerProvider } from "../components/PointerText";
 import { RuntimeSettingsDrawer } from "../components/settings/RuntimeSettingsDrawer";
 import { ViewerPane } from "../components/ViewerPane";
+import { ConvertPage } from "../components/ConvertPage";
 import { ChangeNote } from "../components/workbench/ChangeNote";
 import { DesignRestrictions } from "../components/workbench/DesignRestrictions";
 import { ExportMenu } from "../components/workbench/ExportMenu";
@@ -122,6 +123,7 @@ export function AppChrome({ app }: AppChromeProps) {
         }}
       />
       <div className={embed ? "wb embed-mode" : "wb"}>
+        <ConvertPage />
         {!embed && (
           <header className="wb-top">
             <button
@@ -276,6 +278,7 @@ export function AppChrome({ app }: AppChromeProps) {
                       />
                       <span>Choose a CAD or .aieng file</span>
                     </label>
+                    <a className="wb-button" href="#convert">Convert a file</a>
                   </div>
                 )}
               </OnboardingGuide>

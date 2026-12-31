@@ -38,7 +38,11 @@ _UNITS = (
 
 
 class AnalysisImportError(ValueError):
-    """The file cannot be read; the message says why."""
+    """The file cannot be read; the message says why. ``cases`` lists the load cases to choose from."""
+
+    def __init__(self, message: str, cases: list[dict[str, Any]] | None = None) -> None:
+        super().__init__(message)
+        self.cases = cases or []
 
 
 class _File:
@@ -314,7 +318,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             file.skip(f"*{name}")
     if len(steps) > 1 and case is None or case is not None and not 1 <= case <= len(steps):
         listed = ", ".join(f"{i} ({title})" if title else str(i) for i, title in enumerate(steps, 1)) or "none"
-        raise AnalysisImportError(f"The file has these steps: {listed}. Name one with file_case.")
+        raise AnalysisImportError(f"The file has these steps: {listed}. Name one with file_case.",
+                                  [{"id": i, "title": title or ""} for i, title in enumerate(steps, 1)])
     # A flat file is one unnamed instance. An assembly's own sets already name their instance.
     flat = {**root, "nset": {}, "elset": {}}
     add_instance("", flat, [])
@@ -519,7 +524,8 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
             here.setdefault("title", m[1])
     if case is None and len(cases) > 1 or case is not None and str(case) not in cases:
         listed = ", ".join(f"{n} ({c['title']})" if "title" in c else n for n, c in cases.items()) or "none"
-        raise AnalysisImportError(f"The file has these load cases: {listed}. Name one with file_case.")
+        raise AnalysisImportError(f"The file has these load cases: {listed}. Name one with file_case.",
+                                  [{"id": int(n), "title": c.get("title", "")} for n, c in cases.items()])
     chosen = {**common, **(cases[str(case)] if case is not None else next(iter(cases.values()), {}))}
     if any(k.startswith("TEMP") for k in chosen):
         file.skip("temperatures")

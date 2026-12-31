@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, FileUp, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, FileOutput, FileUp, Plus, Trash2 } from "lucide-react";
 
 import { api } from "../../api";
 import { formatRelativeTime, projectStatusInfo } from "../../app/projectStatus";
@@ -99,6 +99,10 @@ export function ProjectSwitcher({
               <Plus aria-hidden />
               <span>New project</span>
             </button>
+            <a className="wb-button" href="#convert" onClick={() => setOpen(false)}>
+              <FileOutput aria-hidden />
+              <span>Convert a file for other software</span>
+            </a>
           </div>
           <ul className="wb-switcher-list">
             {shown.map((project) => {

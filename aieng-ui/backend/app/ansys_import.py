@@ -79,7 +79,8 @@ class _Reader:
         self.row = 0
         solves = [i for i, line in enumerate(self.lines) if re.match(r"\s*solve\b", line, re.I)]
         if len(solves) > 1 and case is None or case is not None and not 1 <= case <= max(len(solves), 1):
-            raise AnalysisImportError(f"The file has load steps 1 to {max(len(solves), 1)}. Name one with file_case.")
+            raise AnalysisImportError(f"The file has load steps 1 to {max(len(solves), 1)}. Name one with file_case.",
+                                      [{"id": i, "title": ""} for i in range(1, len(solves) + 1)])
         self.left = case or 1  # solutions still to come, the wanted one included
         before = self.lines[:solves[self.left - 1]] if solves else self.lines
         times = [m[1] for line in before if (m := re.match(r"\s*time\s*,\s*([\d.eE+-]+)", line, re.I))]
