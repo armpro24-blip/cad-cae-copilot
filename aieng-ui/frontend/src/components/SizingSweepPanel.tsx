@@ -2,10 +2,8 @@ import { useMemo } from "react";
 
 import {
   isSizingSweepReportMeaningful,
-  sizingSweepRunDraft,
   sizingSweepRows,
   sizingSweepSummary,
-  sizingSweepWinnerDraft,
   sizingSweepWithdrawal,
 } from "../app/sizingSweepReport";
 import type { SizingSweepReport } from "../types";
@@ -13,8 +11,6 @@ import { PanelShell } from "./PanelShell";
 
 type SizingSweepPanelProps = {
   report: SizingSweepReport | null;
-  /** Put "Set <param> to <winner>" into the agent task. */
-  onUseInChat?: (draft: string) => void;
 };
 
 function fmt(value: number | null | undefined): string {
@@ -31,10 +27,8 @@ const STATUS_CLASS: Record<string, string> = {
   error: "sizing-status-warn",
 };
 
-export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps) {
+export function SizingSweepPanel({ report }: SizingSweepPanelProps) {
   const rows = useMemo(() => (report ? sizingSweepRows(report) : []), [report]);
-  const winnerDraft = useMemo(() => (report ? sizingSweepWinnerDraft(report) : null), [report]);
-  const runDraft = useMemo(() => (report ? sizingSweepRunDraft(report) : null), [report]);
 
   if (!isSizingSweepReportMeaningful(report)) return null;
   const withdrawal = sizingSweepWithdrawal(report!);
@@ -52,33 +46,6 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
           <strong>No value is recommended.</strong> <span>{withdrawal}</span>
         </p>
       )}
-      {runDraft || winnerDraft ? (
-        <div className="insp-panel-actions">
-          {winnerDraft ? (
-            <button
-              type="button"
-              className="sizing-sweep-action"
-              onClick={() => onUseInChat?.(winnerDraft)}
-              disabled={!onUseInChat}
-              title="Put the winning value into the agent task"
-            >
-              Apply winner
-            </button>
-          ) : null}
-          {runDraft ? (
-            <button
-              type="button"
-              className="sizing-sweep-action"
-              onClick={() => onUseInChat?.(runDraft)}
-              disabled={!onUseInChat}
-              title="Draft an approval-gated opt.sizing_sweep run with the same parameter and values"
-            >
-              Run again
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
       <div className="sizing-sweep-table-wrap">
         <table className="sizing-sweep-table">
           <thead>
@@ -114,7 +81,7 @@ export function SizingSweepPanel({ report, onUseInChat }: SizingSweepPanelProps)
       </div>
 
       <div className="sizing-sweep-foot">
-        Applying a value changes the model only after you approve it.
+        Ask your agent to use a value. The model changes only after you approve it.
       </div>
     </PanelShell>
   );

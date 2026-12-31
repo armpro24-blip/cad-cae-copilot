@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { Notice } from "../../appTypes";
 import type { LLMConfig, RuntimeConfig, RuntimeConfigSnapshot } from "../../types";
 import { ActionIcon } from "../common";
@@ -138,6 +140,9 @@ export function RuntimeSettingsDrawer({
   onSave,
   onRestore,
 }: RuntimeSettingsDrawerProps) {
+  // Only for someone who stored a key earlier: the connected agent needs none.
+  const [keyStored, setKeyStored] = useState(false);
+  if (apiKey && !keyStored) setKeyStored(true);
   if (!open) return null;
 
   return (
@@ -161,7 +166,7 @@ export function RuntimeSettingsDrawer({
         <div className="drawer-body">
           <LanguageSetting />
 
-          <LlmProviderSettings
+          {keyStored && <LlmProviderSettings
             llmConfig={llmConfig}
             llmReady={llmReady}
             apiKey={apiKey}
@@ -170,7 +175,7 @@ export function RuntimeSettingsDrawer({
             onPreset={onLlmPreset}
             onRestore={onLlmRestore}
             onTestResult={onLlmTestResult}
-          />
+          />}
 
           <PreviewAdapterSection
             runtimeDraft={runtimeDraft}

@@ -20,6 +20,7 @@ const FILES: { file: ProjectFile; label: string }[] = [
   { file: "drawing.pdf", label: "Drawing (PDF)" },
   { file: "drawing.dxf", label: "Drawing (DXF)" },
   { file: "report.pdf", label: "Report (PDF)" },
+  { file: "bom?format=xlsx", label: "Parts list (Excel)" },
 ];
 
 /** Checked files with notes on what to verify after the import. */
@@ -52,7 +53,7 @@ export function ExportMenu({ projectId, members, hasResults, hasProposal, packet
       const url = URL.createObjectURL(await api.projectFile(projectId, file));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${projectId}-${file}`;
+      link.download = `${projectId}-${file.startsWith("bom") ? "parts-list.xlsx" : file}`;
       link.click();
       URL.revokeObjectURL(url);
       setOpen(false);

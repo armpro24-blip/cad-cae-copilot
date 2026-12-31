@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   isMeshConvergenceReportMeaningful,
   meshConvergenceRows,
-  meshConvergenceRefineDraft,
   meshConvergenceSummary,
 } from "./meshConvergenceReport";
 import type { MeshConvergenceReport } from "../types";
@@ -60,15 +59,6 @@ describe("meshConvergenceRows", () => {
   });
 });
 
-describe("meshConvergenceRefineDraft", () => {
-  it("drafts a finer mesh command", () => {
-    expect(meshConvergenceRefineDraft(makeReport())).toBe("Solve again with a 0.125 mm mesh and report whether the results converge");
-  });
-
-  it("returns null without mesh sizes", () => {
-    expect(meshConvergenceRefineDraft(makeReport({ mesh_sizes: [] }))).toBeNull();
-  });
-});
 
 describe("meshConvergenceSummary", () => {
   it("reports converged", () => {

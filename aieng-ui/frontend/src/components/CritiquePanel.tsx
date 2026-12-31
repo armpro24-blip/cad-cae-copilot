@@ -1,10 +1,8 @@
 import { useMemo } from "react";
 
 import {
-  fastenerPlanDraft,
   fastenerPlanHasMatches,
   fastenerPlanSummary,
-  fixDraftForFinding,
   groupFindingsBySeverity,
   SEVERITY_LABEL,
   type Severity,
@@ -18,23 +16,18 @@ type CritiquePanelProps = {
   standardFastenerPlan?: StandardFastenerPlanSummary | null;
   /** Shared V&V-40 credibility stamp for this critique (#218). */
   credibility?: CredibilityStamp | null;
-  /** Put the suggested fix into the agent task as its goal. */
-  onUseInChat?: (draft: string) => void;
 };
 
 /**
  * Read-only manufacturability/engineering critique (the audit behind cad.critique)
- * surfaced as an actionable panel: findings grouped by severity, each with a one-
- * click "Fix" that puts the finding's suggested_fix into the agent
- * task. The edit itself still runs through the approval-gated path — the panel
- * never mutates geometry.
+ * grouped by severity, each with its suggested fix. The agent proposes and makes
+ * the change; the panel never mutates geometry.
  */
-export function CritiquePanel({ findings, standardFastenerPlan, credibility, onUseInChat }: CritiquePanelProps) {
+export function CritiquePanel({ findings, standardFastenerPlan, credibility }: CritiquePanelProps) {
   const safeFindings = findings ?? [];
   const groups = useMemo(() => groupFindingsBySeverity(safeFindings), [safeFindings]);
   const fastenerPlan = fastenerPlanHasMatches(standardFastenerPlan) ? standardFastenerPlan : null;
   const fastenerSummary = fastenerPlanSummary(fastenerPlan);
-  const fastenerDraft = fastenerPlanDraft(fastenerPlan);
 
   if (!safeFindings.length && !fastenerPlan) return null;
 
@@ -60,17 +53,6 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
           <div className="critique-fastener-note">
             Advisory only. Geometry changes still go through your agent.
           </div>
-          {fastenerDraft ? (
-            <button
-              type="button"
-              className="critique-fix critique-fastener-action"
-              onClick={() => onUseInChat?.(fastenerDraft)}
-              disabled={!onUseInChat}
-              title="Draft standard fastener insertion for review"
-            >
-              Draft insertion
-            </button>
-          ) : null}
         </div>
       ) : null}
 
@@ -82,34 +64,19 @@ export function CritiquePanel({ findings, standardFastenerPlan, credibility, onU
           </div>
 
           {group.findings.map((finding: CritiqueFinding, index) => {
-            const draft = fixDraftForFinding(finding);
             return (
               <div key={`${finding.rule ?? "rule"}-${finding.feature ?? index}`} className="critique-row">
                 <div className="critique-row-main">
                   <span className="critique-rule">{finding.rule ?? finding.category ?? "finding"}</span>
                   {finding.feature ? <code className="critique-feature">{finding.feature}</code> : null}
                   <span className="critique-observation">{finding.observation}</span>
+                  {finding.suggested_fix ? <span className="critique-suggestion">{finding.suggested_fix}</span> : null}
                 </div>
-                {draft ? (
-                  <button
-                    type="button"
-                    className="critique-fix"
-                    onClick={() => onUseInChat?.(draft)}
-                    disabled={!onUseInChat}
-                    title={finding.suggested_fix}
-                  >
-                    Fix
-                  </button>
-                ) : null}
               </div>
             );
           })}
         </div>
       ))}
-
-      <div className="critique-foot">
-        <strong>Fix</strong> puts the change into the agent task.
-      </div>
     </PanelShell>
   );
 }

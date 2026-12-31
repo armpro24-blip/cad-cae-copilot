@@ -34,15 +34,6 @@ export function meshConvergenceRow(metric: string, item: MeshConvergenceMetricRe
   };
 }
 
-export function meshConvergenceRefineDraft(report: MeshConvergenceReport): string | null {
-  if (report.auto_order === true || report.stress_diagnosis?.withhold_reinforcement) return null;
-  const sizes = report.mesh_sizes ?? [];
-  if (sizes.length === 0) return null;
-  const finest = Math.min(...sizes);
-  const next = +(finest / 2).toFixed(4);
-  return `Solve again with a ${next} mm mesh and report whether the results converge`;
-}
-
 export function meshConvergenceSummary(report: MeshConvergenceReport): string {
   if (report.stress_diagnosis?.withhold_reinforcement) return "Stress peak needs review";
   const verdict = report.overall_verdict ?? "unknown";

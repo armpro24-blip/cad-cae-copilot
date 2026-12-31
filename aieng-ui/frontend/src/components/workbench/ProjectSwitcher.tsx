@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Diff, FileOutput, FileUp, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Diff, FileUp, Trash2 } from "lucide-react";
 
 import { api } from "../../api";
 import { OPEN_ACCEPT } from "../../app/conversion";
@@ -45,15 +45,6 @@ export function ProjectSwitcher({
     void refreshProjects(id);
   }
 
-  function create() {
-    setOpen(false);
-    void runBusyTask(async () => {
-      const created = await api.createProject("Untitled project");
-      await refreshProjects(created.id);
-      setNotice({ tone: "success", title: "Project created", detail: `Created ${created.name}.` });
-    });
-  }
-
   function remove(project: ProjectRecord) {
     setDeleting(null);
     void runBusyTask(async () => {
@@ -96,14 +87,6 @@ export function ProjectSwitcher({
                 }}
               />
             </label>
-            <button type="button" className="wb-button" disabled={busy} onClick={create}>
-              <Plus aria-hidden />
-              <span>New project</span>
-            </button>
-            <a className="wb-button" href="#convert" onClick={() => setOpen(false)}>
-              <FileOutput aria-hidden />
-              <span>Convert a file</span>
-            </a>
             <a className="wb-button" href="#compare" onClick={() => setOpen(false)}>
               <Diff aria-hidden />
               <span>Compare two files</span>

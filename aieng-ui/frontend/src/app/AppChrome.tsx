@@ -278,7 +278,6 @@ export function AppChrome({ app }: AppChromeProps) {
                       />
                       <span>Choose a CAD or .aieng file</span>
                     </label>
-                    <a className="wb-button" href="#convert">Convert a file</a>
                     <a className="wb-button" href="#compare">Compare two files</a>
                   </div>
                 )}

@@ -31,15 +31,6 @@ vi.mock("../components/workbench/Inspector", () => ({
 vi.mock("../components/ViewerPane", () => ({
   ViewerPane: () => <div data-testid="viewer-pane">Viewer</div>,
 }));
-vi.mock("../components/MaterialLibraryPanel", () => ({
-  MaterialLibraryPanel: () => null,
-}));
-vi.mock("../components/StandardPartsPanel", () => ({
-  StandardPartsPanel: () => null,
-}));
-vi.mock("../components/BOMPanel", () => ({
-  BOMPanel: () => null,
-}));
 vi.mock("../components/OptimizationPanel", () => ({
   OptimizationPanel: () => null,
 }));
@@ -335,6 +326,18 @@ test("Export downloads the current STEP model", async () => {
   await waitFor(() => expect(click).toHaveBeenCalledOnce());
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/projects/p%201/model.step"));
   expect(click.mock.contexts[0]).toMatchObject({ download: "p 1-model.step", href: "blob:model" });
+});
+
+test("Export downloads the parts list as an Excel file", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("xlsx"));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:list");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const { getByText } = render(<ExportMenu projectId="p1" packetBusy={false} onEvidencePacket={() => {}} setNotice={vi.fn()} />);
+  fireEvent.click(getByText("Export"));
+  fireEvent.click(getByText("Parts list (Excel)"));
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/projects/p1/bom?format=xlsx"));
+  expect(click.mock.contexts[0]).toMatchObject({ download: "p1-parts-list.xlsx" });
 });
 
 test("Export offers analysis files for other software only when results exist", async () => {

@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import {
-  acceptDraftForCandidate,
   FEASIBILITY_LABEL,
   formatMetricValue,
   groupCandidatesByFeasibility,
@@ -19,11 +18,6 @@ type OptimizationPanelProps = {
   editComparison?: unknown;
   /** Iterative-loop convergence history; rendered as a chart when available. */
   convergence?: OptimizationConvergence | null;
-  /** Execute candidate patches into derived workspaces; never accepts/promotes. */
-  onRunCandidates?: () => void | Promise<void>;
-  running?: boolean;
-  /** Put an approval-gated accept request into the agent task. */
-  onUseInChat?: (draft: string) => void;
 };
 
 /**
@@ -33,10 +27,6 @@ type OptimizationPanelProps = {
  *
  * Honesty signals are visible, not hidden: advisory_only, safe_to_accept,
  * baseline_modified, and missing-metric unknown states are all rendered.
- *
- * The Accept action puts the request into the agent task — the actual
- * accept still flows through the existing approval-gated path; this panel never
- * mutates geometry directly.
  *
  * Deepening additions:
  * - Study overview (objective, constraints, feasibility tally, best candidate, next action, acceptance).
@@ -65,9 +55,6 @@ export function OptimizationPanel(props: OptimizationPanelProps) {
 function StudyDetails({
   study,
   convergence,
-  onRunCandidates,
-  running = false,
-  onUseInChat,
 }: OptimizationPanelProps & { study: OptimizationStudy }) {
   const candidates = study.candidates;
   const groups = useMemo(() => groupCandidatesByFeasibility(candidates), [candidates]);
@@ -90,20 +77,6 @@ function StudyDetails({
 
   return (
     <>
-      {onRunCandidates && (
-        <div className="insp-panel-actions">
-          <button
-            type="button"
-            className="optimization-run"
-            onClick={() => { void onRunCandidates(); }}
-            disabled={running}
-            title="Run design-study candidate patches into derived workspaces only; baseline is not promoted."
-          >
-            {running ? "Running..." : "Run candidates"}
-          </button>
-        </div>
-      )}
-
       {/* Honesty banner */}
       {study.warnings.length > 0 && (
         <div className="optimization-warnings" role="alert">
@@ -209,8 +182,6 @@ function StudyDetails({
             <CandidateRow
               key={candidate.candidate_id}
               candidate={candidate}
-              safeToAccept={study.safe_to_accept}
-              onUseInChat={onUseInChat}
               expanded={expandedIds.has(candidate.candidate_id)}
               onToggleExpand={() => toggleExpand(candidate.candidate_id)}
             />
@@ -331,25 +302,16 @@ function StudyDetails({
           </div>
         </div>
       )}
-
-      <div className="optimization-foot">
-        <strong>Run candidates</strong> writes derived evidence only.{" "}
-        Click <strong>Accept</strong> to draft a <code>/design-study</code> — acceptance stays approval-gated.
-      </div>
     </>
   );
 }
 
 function CandidateRow({
   candidate,
-  safeToAccept,
-  onUseInChat,
   expanded,
   onToggleExpand,
 }: {
   candidate: OptimizationCandidate;
-  safeToAccept: boolean;
-  onUseInChat?: (draft: string) => void;
   expanded: boolean;
   onToggleExpand: () => void;
 }) {
@@ -360,9 +322,6 @@ function CandidateRow({
     (candidate.reasons && candidate.reasons.length > 0) ||
     (candidate.metrics_missing && candidate.metrics_missing.length > 0) ||
     candidate.execution_status != null;
-
-  const draft = acceptDraftForCandidate(candidate.candidate_id);
-  const canAccept = safeToAccept && candidate.feasibility === "feasible";
 
   return (
     <div className={`optimization-row ${candidate.has_unknown_metrics ? "optimization-row-unknown" : ""}`}>
@@ -475,31 +434,6 @@ function CandidateRow({
             </div>
           )}
         </div>
-      )}
-
-      {canAccept ? (
-        <button
-          type="button"
-          className="optimization-accept"
-          onClick={() => onUseInChat?.(draft)}
-          disabled={!onUseInChat}
-          title={`Draft a /design-study accept for ${candidate.candidate_id}`}
-        >
-          Accept
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="optimization-accept optimization-accept-disabled"
-          disabled
-          title={
-            candidate.feasibility !== "feasible"
-              ? "Only feasible candidates can be accepted"
-              : "Not safe to accept — review warnings"
-          }
-        >
-          Accept
-        </button>
       )}
     </div>
   );
