@@ -227,18 +227,26 @@ def _sections(deck: str) -> tuple[dict[str, dict[str, float]], dict[str, str], d
     return materials, sections, members
 
 
-def _model(deck: str) -> dict[str, Any]:
-    """Nodes, elements, materials, supports and nodal forces of one static step."""
+def _setup(deck: str) -> tuple[dict, dict, dict, dict, list, int]:
+    """Nodes, supports, nodal forces, equations, elements and mode count (0 = static) of one step."""
     from aieng.simulation.force_balance import _loads_and_supports
 
+    modal = re.search(r"^\*FREQUENCY.*\n\s*(\d+)", deck, re.M)
+    if modal:
+        # The reader accepts static steps only: give it one with a stand-in force, dropped below.
+        node = re.search(r"^\*NODE\b.*\n\s*(\d+)", deck, re.M)
+        deck = f"{deck[:deck.index('*STEP')]}*STEP\n*STATIC\n*CLOAD\n{node[1] if node else 0}, 1, 1.0\n*END STEP\n"
+    nodes, supports, forces, equations, _, _, elements = _loads_and_supports(deck, strict_nsets=True)
+    return nodes, supports, {} if modal else forces, equations, elements, int(modal[1]) if modal else 0
+
+
+def _model(deck: str) -> dict[str, Any]:
+    """Nodes, elements, materials, supports and nodal forces of one static or modal step."""
     try:
-        nodes, supports, forces, equations, _, _, elements = _loads_and_supports(deck, strict_nsets=True)
+        nodes, supports, forces, equations, elements, modes = _setup(deck)
     except (ValueError, KeyError) as exc:
-        raise HandoffError("unsupported_analysis", f"Nastran export needs one static step with fixed supports "
-                                                   f"and forces ({exc}).") from exc
-    if equations:
-        raise HandoffError("unsupported_analysis", "Nastran export does not support sliding, symmetry or hinge "
-                                                   "supports on slanted or curved faces.")
+        raise HandoffError("unsupported_analysis", f"Nastran export needs one static step with supports and "
+                                                   f"forces, or one modal step with supports ({exc}).") from exc
     if unknown := {kind for _, kind, _ in elements} - {"C3D4", "C3D10"}:
         raise HandoffError("unsupported_analysis", f"Nastran export does not support {', '.join(sorted(unknown))}.")
 
@@ -246,24 +254,30 @@ def _model(deck: str) -> dict[str, Any]:
     material_of = {eid: material for elset, material in sections.items() for eid in members.get(elset, ())}
     if any(eid not in material_of or "modulus" not in materials.get(material_of[eid], {}) for eid, _, _ in elements):
         raise HandoffError("unsupported_analysis", "Some elements have no elastic material.")
+    if modes and any("density" not in materials[name] for name in set(material_of.values())):
+        raise HandoffError("unsupported_analysis", "A modal analysis needs a density for every material.")
+    tied = {(node, axis) for node, rows in equations.items() for row in rows for axis in row}
     held = Counter()
-    for node, axis in set().union(*supports.values()):
+    for node, axis in set().union(*supports.values()) - tied:
         held[node] |= 1 << axis
     return {"nodes": nodes, "elements": elements, "materials": materials, "material_of": material_of,
-            "held": dict(held), "forces": {key: value for key, value in forces.items() if value}}
+            "held": dict(held), "forces": {key: value for key, value in forces.items() if value}, "modes": modes,
+            "ties": [(node, dict(row)) for node, rows in equations.items() for row in rows]}
 
 
 def _setup_summary(deck: str) -> dict[str, Any]:
     """What to enter by hand if the other program drops a support, load or material."""
-    from aieng.simulation.force_balance import _loads_and_supports
-
     materials, sections, _ = _sections(deck)
     summary: dict[str, Any] = {"materials": {name: materials[name] for name in sorted(set(sections.values()))}}
     try:
-        _, supports, forces, equations, *_ = _loads_and_supports(deck, strict_nsets=True)
+        _, supports, forces, equations, _, modes = _setup(deck)
     except (ValueError, KeyError):
-        return summary  # Modal, or a load whose total this reader cannot state exactly.
-    summary["total_force_n"] = _total(forces)
+        return summary  # A load whose total this reader cannot state exactly.
+    if modes:
+        summary["modes"] = modes
+    else:
+        summary["total_force_n"] = _total(forces)
+    summary["slanted_supports"] = bool(equations)
     if not equations:
         summary["held_directions"] = {
             name: "".join("XYZ"[i] for i in sorted({axis for _, axis in held})) for name, held in supports.items()}
@@ -286,13 +300,18 @@ def _narrow(name: str, *fields: Any) -> str:
 
 
 def _nastran_deck(model: dict[str, Any]) -> str:
-    """A linear static (SOL 101) bulk data file. C3D10 and CTETRA share one node order."""
+    """A static (SOL 101) or modal (SOL 103) bulk data file. C3D10 and CTETRA share one node order."""
     largest = max(max(model["nodes"]), max(eid for eid, _, _ in model["elements"]))
     if largest > 99_999_999:
         raise HandoffError("export_failed", "Node or element numbers exceed Nastran's 8 digits.")
     numbers = {name: i for i, name in enumerate(sorted(set(model["material_of"].values())), 1)}
-    lines = ["SOL 101", "CEND", "TITLE = CAD-CAE-Copilot handoff (mm, N, MPa, tonne)", "SPC = 1", "LOAD = 2",
-             "DISPLACEMENT(PLOT) = ALL", "SPCFORCES(PLOT) = ALL", "STRESS(PLOT) = ALL", "BEGIN BULK", "PARAM,POST,-1"]
+    modes = model["modes"]
+    lines = [f"SOL {103 if modes else 101}", "CEND", "TITLE = CAD-CAE-Copilot handoff (mm, N, MPa, tonne)",
+             *(["SPC = 1"] if model["held"] else []), *(["MPC = 3"] if model["ties"] else []),
+             "METHOD = 4" if modes else "LOAD = 2", "DISPLACEMENT(PLOT) = ALL",
+             *([] if modes else ["SPCFORCES(PLOT) = ALL", "STRESS(PLOT) = ALL"]), "BEGIN BULK", "PARAM,POST,-1"]
+    if modes:  # Consistent mass, as CalculiX uses. Nastran's default lumps it at the nodes.
+        lines += ["PARAM,COUPMASS,1", _narrow("EIGRL", 4, "", "", modes)]
     lines += [_wide("GRID", node, "", *map(float, xyz)) for node, xyz in model["nodes"].items()]
     lines += [_narrow("CTETRA", eid, numbers[model["material_of"][eid]], *ids) for eid, _, ids in model["elements"]]
     for name, number in numbers.items():
@@ -303,6 +322,13 @@ def _nastran_deck(model: dict[str, Any]) -> str:
     for bits in sorted(set(model["held"].values())):
         axes = "".join(str(i + 1) for i in range(3) if bits >> i & 1)
         lines.append(_narrow("SPC1", 1, axes, *sorted(n for n, b in model["held"].items() if b == bits)))
+    for node, row in model["ties"]:
+        terms = [(node, axis + 1, float(factor)) for axis, factor in row.items()]
+        first, *others = terms
+        cells = [3, *first]
+        for i, term in enumerate(others):
+            cells += [*term, ""] if i % 2 == 0 else ["", *term]
+        lines.append(_wide("MPC", *cells))
     for node in sorted({node for node, _ in model["forces"]}):
         vector = [float(model["forces"].get((node, axis), 0.0)) for axis in range(3)]
         lines.append(_wide("FORCE", 2, node, "", 1.0, *vector))
@@ -322,13 +348,19 @@ def _read_nastran(text: str) -> dict[str, Any]:
         else:
             entries.append((name.rstrip("*"), cells))
     held: dict[int, int] = {}
+    ties = []
     for name, cells in entries:
-        if name == "SPC1":
+        if name == "MPC":
+            terms = [cells[i:i + 3] for i in (1, 4, 9) if len(cells) > i]
+            ties.append((int(terms[0][0]), {int(axis) - 1: float(factor) for _, axis, factor in terms}))
+        elif name == "SPC1":
             held.update((int(n), sum(1 << int(a) - 1 for a in cells[1])) for n in cells[2:])
     return {
         "nodes": {int(c[0]): tuple(map(float, c[2:5])) for n, c in entries if n == "GRID"},
         "elements": {int(c[0]): [int(x) for x in c[2:]] for n, c in entries if n == "CTETRA"},
         "held": held,
+        "ties": ties,
+        "modes": next((int(c[3]) for n, c in entries if n == "EIGRL"), 0),
         "forces": {int(c[1]): [float(c[3]) * float(x) for x in c[4:7]] for n, c in entries if n == "FORCE"},
     }
 
@@ -358,9 +390,16 @@ def _check_analysis(deck: str, written: str, target: str, bounds: list[list[floa
         scale = max(math.fsum(map(abs, model["forces"].values())), 1e-30)
         rest = [
             _checked("supported nodes", len(model["held"]), len(back["held"]), back["held"] == model["held"]),
+            _checked("modes requested", model["modes"], back["modes"], back["modes"] == model["modes"])
+            if model["modes"] else
             _checked("total force (N)", want, [round(x, 6) for x in got],
                      all(abs(a - b) <= 1e-8 * scale for a, b in zip(want, got))),
         ]
+        if model["ties"]:
+            same = len(model["ties"]) == len(back["ties"]) and all(
+                a == b and u.keys() == v.keys() and all(abs(u[i] - v[i]) <= 1e-8 * max(map(abs, u.values())) for i in u)
+                for (a, u), (b, v) in zip(model["ties"], back["ties"]))
+            rest.append(_checked("slanted support equations", len(model["ties"]), len(back["ties"]), same))
     else:
         found_nodes, listed, _ = parse_mesh(written, strict_nsets=True)
         found_elements = {eid: ids for eid, _, ids in listed}
@@ -402,8 +441,10 @@ _TARGET_NOTES = {
         "If a load is missing, apply it again from the values below. The node sets keep the names BC_... and LOAD_...",
     ],
     "nastran": [
-        "analysis.bdf is a linear static (SOL 101) model with mesh, material, supports and loads.",
+        "analysis.bdf is a static (SOL 101) or modal (SOL 103) model with mesh, material, supports and loads.",
         "The format records no unit. Every number is in mm, N, MPa and tonne.",
+        "Test models written this way were solved in MYSTRAN 20.0.0, a free solver for Nastran files, with the same "
+        "displacements and frequencies as CalculiX.",
         "Pressure and gravity are written as the equal forces on nodes, so they do not follow a later change of shape.",
     ],
 }
@@ -435,6 +476,8 @@ def _notes(target: str, record: dict[str, Any]) -> str:
             lines.append(f"| Material {name} | E {m['modulus']:.6g} MPa, Poisson {m['poisson']:.4g}{density} |")
         for name, axes in setup.get("held_directions", {}).items():
             lines.append(f"| Support {name} | holds {', '.join(axes)} |")
+        if "modes" in setup:
+            lines.append(f"| Vibration modes requested | {setup['modes']} |")
         if "total_force_n" in setup:
             lines.append(f"| Total load (X, Y, Z) | {', '.join(f'{x:.6g}' for x in setup['total_force_n'])} N |")
     if record["expected_results"]:
@@ -482,6 +525,12 @@ def build_handoff(settings: Settings, project_id: str, target: str,
             files["analysis.bdf" if target == "nastran" else "analysis.inp"] = written.encode("ascii", "replace")
             record.update(run_id=run_id, setup=_setup_summary(deck), checks=_check_analysis(deck, written, target, bounds),
                           expected_results=_expected_results(archive, deck_member, raw))
+            if target == "ansys" and record["setup"].get("slanted_supports"):
+                record["warnings"].append("Supports on slanted or curved faces are written as *EQUATION, which is not in "
+                                          "Ansys's list of imported Abaqus commands. Apply them again in Mechanical.")
+            if target == "ansys" and record["setup"].get("modes"):
+                record["warnings"].append("Ansys ignores the analysis type in this file. Connect the External Model to a "
+                                          "Modal system.")
             if not record["expected_results"]:
                 record["warnings"].append(f"{run_id} has no verified results to compare with.")
     files["README.md"] = _notes(target, record).encode("utf-8")

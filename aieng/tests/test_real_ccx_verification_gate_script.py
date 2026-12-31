@@ -73,6 +73,16 @@ def test_parse_junit_summary_counts_testsuites_children(tmp_path: Path) -> None:
     assert summary.skipped == 1
 
 
+def test_no_target_silently_replaces_another() -> None:
+    """A repeated key drops the first group: eight handoff test files left the gate that way."""
+    import ast
+
+    tables = [node for node in ast.walk(ast.parse(_SCRIPT.read_text(encoding="utf-8"))) if isinstance(node, ast.Dict)]
+    for table in tables:
+        keys = [key.value for key in table.keys if isinstance(key, ast.Constant)]
+        assert len(keys) == len(set(keys)), keys
+
+
 def test_selected_targets() -> None:
     """"all" means every registered target, not a list that happens to match.
 

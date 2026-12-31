@@ -102,9 +102,10 @@ TARGETS: dict[str, PytestTarget] = {
         args=("aieng-ui/backend/tests/test_analyze_step.py", "-q"),
     ),
     # Files written for Abaqus and Nastran solve to the original displacement.
-    "handoff": PytestTarget(
+    # The comparison with MYSTRAN needs that solver and has its own workflow step.
+    "other-software": PytestTarget(
         label="Files for other software vs the original run",
-        args=("aieng-ui/backend/tests/test_software_handoff.py", "-q"),
+        args=("aieng-ui/backend/tests/test_software_handoff.py", "-q", "-k", "not agrees_with_calculix"),
     ),
     "cross-validation": PytestTarget(
         label="Independent scikit-fem C3D10/FRD and topology/traction cross-validation",
