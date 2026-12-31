@@ -212,6 +212,26 @@ The diagnostic required both absolute changes and the gap below 1% on two consec
 
 At 4,096 triangles MYSTRAN failed to allocate memory during factorization under a 2 GiB process limit. There is no paired result at that level. This test establishes neither a common limit nor a physically accurate deflection.
 
+#### Quadratic triangle trial
+
+At 561 input nodes, 256 CalculiX S6 elements gave a tip displacement of 420.902. With the same node positions, 1,024 MYSTRAN CTRIA3 elements gave 428.3999 and 1,024 CalculiX S3 elements gave 11.8977. S6 needed fewer elements for close agreement in this case. Equal input node counts do not imply equal computational cost.
+
+These are direct [CalculiX 2.24 S6](https://www.dhondt.de/ccx_2.24.pdf#page=104) runs, separate from the converter. The gap uses the same saved MYSTRAN value of 428.3999 throughout. Change is relative to the preceding S6 mesh.
+
+| S6 elements | Input nodes | Tip displacement | Change | Absolute gap |
+|---:|---:|---:|---:|---:|
+| 1 | 6 | 404.218 | — | 5.645% |
+| 4 | 15 | 358.128 | -11.402% | 16.403% |
+| 16 | 45 | 365.121 | +1.953% | 14.771% |
+| 64 | 153 | 398.239 | +9.070% | 7.040% |
+| 256 | 561 | 420.902 | +5.691% | 1.750% |
+| 1024 | 2145 | 425.202 | +1.022% | 0.746% |
+| 4096 | 8385 | 426.487 | +0.302% | 0.447% |
+
+Only the last valid refinement met both 1% thresholds. The preceding change was 1.022%, so the two-successive-refinement test remains open. At 16,384 elements the solver reported completion but returned zero vertical displacements, zero vertical forces and a zero clamp total under nonzero pressure. We rejected that run. Reported peak job memory was 2,468 MiB despite a configured 2,048 MiB limit. The cause is unknown.
+
+To reproduce, retain the previous plate and pressure, share the exact midpoints of edges 12, 23 and 31, and clamp the midside nodes along Y = 0 as well. For N intervals per leg, subtract the pressure share 1375/(3N) from the solver's clamp force total in the DAT file. All seven accepted reactions balanced the load within 0.006. At 16 elements, replacing pressure with consistent nodal forces gave 365.119 versus 365.121. These linear results exceed the plate span and serve only as a numerical comparison.
+
 ## Reading files from other programs
 
 Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.
