@@ -1,6 +1,8 @@
 """Files made for the user land beside the part they brought, and never over anything there."""
 from __future__ import annotations
 
+import csv
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -153,3 +155,28 @@ def test_a_second_export_replaces_only_its_own_unchanged_file(desk) -> None:
     (folder / "box.step").write_text("edited in another program")
     assert runtime.invoke_tool("cad.export_step", {**export, "overwrite": True})["code"] == "file_exists"
     assert (folder / "box.step").read_text() == "edited in another program"
+
+
+def test_a_parts_list_with_bought_screws_is_saved_for_excel(desk) -> None:
+    folder, _, _ = desk
+    pid = _build()
+    screws = {"part_name": "Schraube für Deckel", "quantity": 4, "designation": "ISO 4762 M3x10", "material": "8.8"}
+    asked = {"project_id": pid, "extra_items": [screws]}
+
+    table = runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.csv")})
+    assert table["user_files"] == [str(folder / "parts.csv")] and table["total_parts"] == 6
+    text = (folder / "parts.csv").read_bytes()
+    assert text.startswith(b"\xef\xbb\xbf")  # without it Excel garbles the umlaut
+    rows = list(csv.DictReader(text.decode("utf-8-sig").splitlines()))
+    assert [(row["part_name"], row["quantity"]) for row in rows] == [("base", "1"), ("top lid", "1"), ("Schraube für Deckel", "4")]
+    assert rows[2]["designation"] == "ISO 4762 M3x10"
+
+    book = runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.xlsx")})
+    assert "xlsx_base64" not in book
+    with zipfile.ZipFile(book["user_files"][0]) as archive:
+        assert "ISO 4762 M3x10" in archive.read("xl/worksheets/sheet1.xml").decode()
+
+    (folder / "parts.csv").write_text("mine")
+    again = runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.csv")})
+    assert again["user_files"] == [str(folder / "parts-2.csv")] and (folder / "parts.csv").read_text() == "mine"
+    assert runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.exe")})["code"] == "invalid_output_path"

@@ -10,7 +10,7 @@ from typing import Any
 
 from .config import Settings
 from .project_io import get_project, project_dir, save_project
-from .step_export import export_step, export_stl
+from .step_export import _destination, export_step, export_stl
 
 
 def is_users_file(settings: Settings, path: Path) -> bool:
@@ -60,6 +60,13 @@ def copies(settings: Settings, project_id: str, made: list[str], *, prefix: bool
     return _place(made, Path(original), prefix)
 
 
+def _copy_bytes(content: bytes, target: Path) -> str:
+    staged = target.with_name(f".{target.name}.new")
+    staged.write_bytes(content)
+    staged.replace(target)
+    return str(target)
+
+
 def _place(made: list[str], original: Path, prefix: bool, ours: frozenset[str] = frozenset()) -> dict[str, Any]:
     try:
         original.parent.mkdir(exist_ok=True)
@@ -69,6 +76,18 @@ def _place(made: list[str], original: Path, prefix: bool, ours: frozenset[str] =
             for path in made]}
     except OSError as exc:  # The file itself is finished; a read-only folder only costs the copy.
         return {"user_files_not_written": f"{original.parent}: {exc.strerror or exc}"}
+
+
+def save(settings: Settings, project_id: str, output_path: str, content: bytes) -> dict[str, Any]:
+    """Write a finished table to exports/ and place it where the user wants it, under a free name."""
+    wanted = Path(output_path)
+    if wanted.drive.startswith("\\\\"):
+        raise ValueError("Use a folder on a drive with a letter.")
+    named = is_users_file(settings, wanted)
+    target = _destination(settings, project_id, f"{wanted.stem if named else output_path.removesuffix(wanted.suffix)}.step")
+    target.parent.mkdir(exist_ok=True)
+    made = [_copy_bytes(content, target.with_suffix(wanted.suffix))]
+    return {"path": made[0], **(_place(made, wanted, prefix=False) if named else copies(settings, project_id, made))}
 
 
 def export(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
