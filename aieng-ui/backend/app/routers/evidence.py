@@ -486,7 +486,7 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
             except Exception:
                 log_exception(
                     LOGGER,
-                    "Failed to extract VTU field data; using synthetic field descriptor fallback.",
+                    "Failed to extract VTU field data.",
                     subsystem="app_factory.field_descriptor.read_vtu",
                     context={"project_id": project_id, "field_name": field_name},
                 )
@@ -508,6 +508,21 @@ def register_evidence_routes(app: FastAPI, *, active_settings: Any) -> None:
                     "warnings": vtu_data["warnings"],
                     "credibility": _field_credibility("vtu", active_settings.aieng_root),
                 }
+
+            # A later real solve takes priority, but never replace stale evidence
+            # with a synthetic field on a text-to-cad project.
+            from ..external_study import STAMP, SUMMARY, current_study
+
+            if zipfile.is_zipfile(pkg):
+                with zipfile.ZipFile(pkg) as archive:
+                    names = archive.namelist()
+                    if (SUMMARY in names or STAMP in names) and not current_study(archive):
+                        raise HTTPException(status_code=404, detail={
+                            "code": "stale_external_study",
+                            "message": "Field unavailable: the external study is stale. Import a new solve.",
+                            "field_name": field_name,
+                            "source": "vtu",
+                        })
 
         # Fallback to synthetic
         return {

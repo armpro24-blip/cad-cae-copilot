@@ -41,6 +41,24 @@ def _make_project(settings: Settings, name: str, package: str | None) -> tuple[s
     return project_id, pkg_path
 
 
+def test_external_import_discovery_lists_only_archived_inputs(tmp_path):
+    from app import runtime
+
+    settings = _make_settings(tmp_path)
+    create_app(settings)
+    pid, package = _make_project(settings, "handoff", "part.aieng")
+    with zipfile.ZipFile(package, "w") as out:
+        out.writestr("manifest.json", "{}")
+        out.writestr("simulation/external_study.json", '{"command":"untrusted"}')
+        out.writestr("simulation/study.json", "{}")
+    context = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})
+    archived = context["package"]["external_import"]
+    assert archived["scope"] == "original_import_only"
+    assert archived["members"] == ["simulation/study.json", "simulation/external_study.json"]
+    assert "untrusted" not in str(archived)
+    assert context["claim_advancement"] == "none"
+
+
 def test_multi_load_discovery_is_intent_only(tmp_path, monkeypatch):
     from app import cae_recipe, runtime
 

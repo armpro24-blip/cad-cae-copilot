@@ -19,6 +19,7 @@ type LoadCaseOption = {
 };
 
 type ViewerPaneProps = {
+  linked?: boolean;
   designReview?: DesignReview;
   selectedProject: ProjectRecord | null;
   effectiveViewerFormat: string | null;
@@ -52,6 +53,7 @@ type ViewerPaneProps = {
 };
 
 export function ViewerPane({
+  linked,
   designReview,
   selectedProject,
   effectiveViewerFormat,
@@ -106,7 +108,7 @@ export function ViewerPane({
       <div className="viewer-stage">
         {!designReview && caeResultsAvailable && (
           <div className="viewer-fields">
-            <FieldPicker value={selectedCaeField} onChange={onSelectCaeField} />
+            <FieldPicker linked={linked} value={selectedCaeField} onChange={onSelectCaeField} />
             {loadCases.length > 1 && (
               <LoadCasePicker value={selectedLoadCaseId} loadCases={loadCases} onChange={onSelectLoadCase} />
             )}

@@ -6,7 +6,7 @@ import {
   effectiveFieldRange,
   FIELD_COLORMAPS,
 } from "./viewer/fieldColors";
-import { formatFieldValue, legendTicks, resultFieldLabel } from "./viewer/resultFields";
+import { formatFieldValue, hasVtuScalars, legendTicks, resultFieldLabel } from "./viewer/resultFields";
 
 type FieldLegendProps = {
   descriptor: SolverFieldDescriptor | null;
@@ -34,7 +34,8 @@ export function FieldLegend({ descriptor, config, warning, onChange }: FieldLege
   const label = resultFieldLabel(descriptor.field_name);
   const unit = descriptor.unit ?? "";
   const hasRealData =
-    descriptor.source === "frd" && Array.isArray(descriptor.values) && descriptor.values.length > 0;
+    hasVtuScalars(descriptor) ||
+    (descriptor.source === "frd" && Array.isArray(descriptor.values) && descriptor.values.length > 0);
 
   if (!hasRealData) {
     return (

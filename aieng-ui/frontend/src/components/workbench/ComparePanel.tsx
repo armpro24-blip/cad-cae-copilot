@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { usePreviousShape, useRunComparison, type RunComparisonState } from "../../app/useRunComparison";
+import type { ExternalStudy } from "../../app/useExternalStudy";
+import type { ProjectRecord } from "../../types";
 import type { RunGeometry } from "../../app/runGeometry";
 import { resultFieldLabel } from "../viewer/resultFields";
 
@@ -23,6 +25,58 @@ const format = (value: number, digits = 4) =>
   Math.abs(value) >= 10_000
     ? Math.round(value).toLocaleString("en-US")
     : Number(value.toPrecision(digits)).toString();
+
+/** Compare archived imports without replacing the active geometry. */
+export function StudyComparison({ study, projects, onOpen }: {
+  study?: ExternalStudy | null;
+  projects: ProjectRecord[];
+  onOpen(id: string): void;
+}) {
+  if (!study) return null;
+  const before = study.previous;
+  const previous = projects.find(project => project.id === before?.project_id);
+  const rows = [
+    { label: "Peak von Mises", key: "peak_mpa", unit: "MPa" },
+    { label: "Max displacement", key: "peak_mm", unit: "mm" },
+    { label: "Volume", key: "volume_mm3", unit: "mm³" },
+  ] as const;
+  const force = (values: number[]) => values.map(value => format(value)).join(", ");
+  return (
+    <section className="wb-section" aria-label="Compare imports">
+      <h3><span>{before ? "Compare imports" : "Imported study"}</span></h3>
+      <table className="wb-table">
+        <thead>
+          <tr>
+            <th scope="col">Quantity</th>
+            {before && <th scope="col">Before</th>}
+            <th scope="col">{before ? "After" : "Value"}</th>
+            {before && <th scope="col">Change</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, key, unit }) => (
+            <tr key={key}>
+              <th scope="row">{label} <small>{unit}</small></th>
+              {before && <td>{format(before[key])}</td>}
+              <td>{format(study[key])}</td>
+              {before && <td><Change before={before[key]} after={study[key]} /></td>}
+            </tr>
+          ))}
+          <tr>
+            <th scope="row">Force XYZ <small>N</small></th>
+            {before && <td>{force(before.force_n)}</td>}
+            <td colSpan={before ? 2 : 1}>{force(study.force_n)}</td>
+          </tr>
+        </tbody>
+      </table>
+      {before && before.force_n.some((value, i) => value !== study.force_n[i]) &&
+        <p className="wb-note is-warn">Applied forces differ.</p>}
+      {before && (previous
+        ? <button className="wb-button" type="button" onClick={() => onOpen(previous.id)}>Open before: {previous.name}</button>
+        : <p className="wb-missing">Previous project unavailable</p>)}
+    </section>
+  );
+}
 
 /** Two solved runs: geometry, mass, stress, displacement and cost, side by side. */
 export function ComparePanel({ projectId, runs, version, materials, outlineShown, onOutline }: ComparePanelProps) {
