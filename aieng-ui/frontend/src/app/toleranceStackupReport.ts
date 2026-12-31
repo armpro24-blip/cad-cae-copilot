@@ -41,19 +41,6 @@ export function toleranceStackupSummary(report: ToleranceStackupReport): string 
   return `${report.contributors?.length ?? 0} contributors`;
 }
 
-export function toleranceStackupRunDraft(report: ToleranceStackupReport): string | null {
-  const rows = report.contributors ?? [];
-  if (rows.length === 0) return null;
-  const contributors = rows.map((row, index) => ({
-    name: row.name || `contrib_${index + 1}`,
-    nominal: row.nominal,
-    plus: row.plus,
-    minus: row.minus,
-    distribution: row.distribution || "normal",
-  }));
-  return `Run read-only cad.tolerance_stackup with contributors=${JSON.stringify(contributors)} confidence_level=${report.rss?.confidence_level ?? 0.95}`;
-}
-
 export function controllingNames(report: ToleranceStackupReport): string[] {
   const names = new Set<string>();
   for (const item of report.controlling_contributors?.worst_case ?? []) {

@@ -1,8 +1,8 @@
 /**
  * @vitest-environment happy-dom
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 
 import { CritiquePanel } from "./CritiquePanel";
 import { openPanel } from "../test/openPanel";
@@ -38,20 +38,15 @@ describe("CritiquePanel manufacturing hints", () => {
   });
 
   it("surfaces advisory fastener plans without mutating geometry", () => {
-    const onUseInChat = vi.fn();
-    render(<CritiquePanel findings={[]} standardFastenerPlan={fastenerPlan()} onUseInChat={onUseInChat} />);
+    render(<CritiquePanel findings={[]} standardFastenerPlan={fastenerPlan()} />);
     openPanel(/Engineering critique/i);
     expect(screen.getByText("Standard fasteners")).toBeTruthy();
     expect(screen.getByText("2 matched holes; 2 advisory fastener plans")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Draft insertion" }));
-    expect(onUseInChat).toHaveBeenCalledWith("Insert standard fasteners for matched mounting holes");
   });
 
-  it("keeps existing critique fix drafting intact", () => {
-    const onUseInChat = vi.fn();
-    render(<CritiquePanel findings={[finding()]} onUseInChat={onUseInChat} />);
+  it("reads the suggested fix out with its finding", () => {
+    render(<CritiquePanel findings={[finding()]} />);
     openPanel(/Engineering critique/i);
-    fireEvent.click(screen.getByRole("button", { name: "Fix" }));
-    expect(onUseInChat).toHaveBeenCalledWith("increase wall thickness");
+    expect(screen.getByText("increase wall thickness")).toBeTruthy();
   });
 });

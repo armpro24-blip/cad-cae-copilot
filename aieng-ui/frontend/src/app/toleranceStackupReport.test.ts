@@ -4,7 +4,6 @@ import {
   controllingNames,
   isToleranceStackupReportMeaningful,
   toleranceStackupRows,
-  toleranceStackupRunDraft,
   toleranceStackupSummary,
 } from "./toleranceStackupReport";
 import type { ToleranceStackupReport } from "../types";
@@ -54,18 +53,6 @@ describe("toleranceStackupSummary", () => {
   });
 });
 
-describe("toleranceStackupRunDraft", () => {
-  it("drafts a read-only cad.tolerance_stackup rerun", () => {
-    const draft = toleranceStackupRunDraft(makeReport());
-    expect(draft).toContain("Run read-only cad.tolerance_stackup");
-    expect(draft).toContain('"name":"link_a"');
-    expect(draft).toContain("confidence_level=0.95");
-  });
-
-  it("returns null without contributors", () => {
-    expect(toleranceStackupRunDraft(makeReport({ contributors: [] }))).toBeNull();
-  });
-});
 
 describe("controllingNames", () => {
   it("deduplicates controlling contributors", () => {

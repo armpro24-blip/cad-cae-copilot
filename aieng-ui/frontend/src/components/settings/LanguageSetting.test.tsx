@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { I18nProvider, translateText } from "../../i18n";
 import { RuntimeSettingsDrawer } from "./RuntimeSettingsDrawer";
 
-vi.mock("./LlmProviderSettings", () => ({ LlmProviderSettings: () => null }));
+vi.mock("./LlmProviderSettings", () => ({ LlmProviderSettings: () => "Model key" }));
 
 afterEach(cleanup);
 
@@ -21,6 +21,15 @@ it("offers the language in the settings panel and remembers it", () => {
   expect(Object.values(window.localStorage)).toContain("zh-CN");
   fireEvent.change(choice, { target: { value: "en" } });
   expect(document.documentElement.lang).toBe("en");
+});
+
+it("shows the model key only to someone who stored one, and lets them remove it", () => {
+  const view = render(<I18nProvider><RuntimeSettingsDrawer {...props} apiKey="" /></I18nProvider>);
+  expect(screen.queryByText(/Model key/)).toBeNull();
+  view.rerender(<I18nProvider><RuntimeSettingsDrawer {...props} apiKey="k" /></I18nProvider>);
+  expect(screen.getByText(/Model key/)).toBeTruthy();
+  view.rerender(<I18nProvider><RuntimeSettingsDrawer {...props} apiKey="" /></I18nProvider>);
+  expect(screen.getByText(/Model key/)).toBeTruthy();
 });
 
 it("links to the public task form without setup or workbench context", () => {

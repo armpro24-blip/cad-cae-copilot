@@ -57,11 +57,11 @@ export type RecentActivityResponse = {
   latest_ts?: number | null;
 };
 
-export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf"
+export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf" | "bom?format=xlsx"
   | "handoff-cad.zip" | "handoff-abaqus.zip" | "handoff-ansys.zip" | "handoff-nastran.zip";
 
-export type ConversionTarget = "step" | "freecad" | "abaqus" | "ansys" | "nastran" | "calculix";
-export type ConversionChoice = { fileCase?: number; accepted?: string[] };
+export type ConversionTarget = "step" | "freecad" | "flat" | "abaqus" | "ansys" | "nastran" | "calculix";
+export type ConversionChoice = { fileCase?: number; accepted?: string[]; kFactor?: number };
 
 /** One change, with its triangles packed as base64 32-bit floats. `count` says how often it occurs. */
 export type ComparisonChange = { kind: string; values: number[]; count: number; new: string; gone: string };
@@ -100,6 +100,7 @@ export type Conversion = {
   files?: string[];
   part?: { solids: number; faces: number; size_mm: number[]; volume_mm3: number };
   neighbours?: { touching: number };
+  sheet?: { thickness_mm: number; size_mm: number[]; bends: number; k_factor: number; cut_length_mm: number };
   checks?: { check: string; value: number | number[] }[];
   warnings?: string[];
   notes?: string[];
@@ -298,16 +299,6 @@ export const api = {
     request<ToleranceStackupReportResponse>(`/api/projects/${projectId}/tolerance-stackup-report`, { signal }),
   getDesignStudySummary: (projectId: string, signal?: AbortSignal) =>
     request<Record<string, unknown>>(`/api/projects/${projectId}/design-study/summary`, { signal }),
-  runDesignStudyCandidates: (
-    projectId: string,
-    payload: { candidate_ids?: string[]; compile?: boolean; max_candidates?: number } = {},
-  ) =>
-    request<Record<string, unknown>>(`/api/projects/${projectId}/design-study/run-candidates`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      timeoutMs: 120000,
-    }),
   exportReviewSupportPacket: (projectId: string, payload: { packet_id?: string; include_preview_markdown?: boolean } = {}) =>
     request<ReviewSupportPacketResponse>(`/api/projects/${projectId}/review-support-packet/export`, {
       method: "POST",
@@ -319,6 +310,7 @@ export const api = {
     form.append("file", file);
     form.append("target", target);
     if (choice.fileCase !== undefined) form.append("file_case", String(choice.fileCase));
+    if (choice.kFactor !== undefined) form.append("k_factor", String(choice.kFactor));
     form.append("accept_not_read", JSON.stringify(choice.accepted ?? []));
     // Large files take minutes: they are read, written and read back.
     return request<Conversion>("/api/conversions", { method: "POST", body: form, signal, timeoutMs: 900000 });

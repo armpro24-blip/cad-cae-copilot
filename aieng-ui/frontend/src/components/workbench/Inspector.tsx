@@ -1,24 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { translateText } from "../../i18n";
 import type { ChangeScope } from "../../app/agentTask";
 import { useBrowserStorageState } from "../../app/useBrowserStorageState";
 import type { useWorkbenchApp } from "../../app/useWorkbenchApp";
-import { BOMPanel } from "../BOMPanel";
 import { CritiquePanel } from "../CritiquePanel";
 import { EditDiffPanel } from "../EditDiffPanel";
-import { MaterialLibraryPanel } from "../MaterialLibraryPanel";
 import { MeshConvergencePanel } from "../MeshConvergencePanel";
 import { OptimizationPanel } from "../OptimizationPanel";
 import { ProjectTimelinePanel } from "../ProjectTimelinePanel";
 import { SizingSweepPanel } from "../SizingSweepPanel";
-import { StandardPartsPanel } from "../StandardPartsPanel";
 import { ToleranceStackupPanel } from "../ToleranceStackupPanel";
 import { ComparePanel, StudyComparison } from "./ComparePanel";
 import { RunFeed } from "./RunFeed";
 import { TaskPanel } from "./TaskPanel";
 
-const TABS = { task: "Task", compare: "Compare", checks: "Checks", library: "Library" } as const;
+const TABS = { task: "Task", compare: "Compare", checks: "Checks" } as const;
 type Tab = keyof typeof TABS;
 
 type InspectorProps = {
@@ -49,12 +45,6 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
     setKeepSetup(true);
   }, [app.selectedId]);
 
-  // Suggestions from checks and studies become the goal of the next task.
-  const draftGoal = (draft: string) => {
-    setGoal(translateText(draft.trim()));
-    setTab("task");
-  };
-  const notify = (title: string, detail: string) => app.setNotice({ tone: "info", title, detail });
   const cae = app.summary?.cae;
   const runs = useMemo(
     () => cae?.result_summary?.result_contract?.completed_solver_run_ids ?? [],
@@ -113,14 +103,11 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               onOutline={onOutline}
             />}
             <EditDiffPanel editDiff={app.editDiff} />
-            <SizingSweepPanel report={app.sizingSweepReport} onUseInChat={draftGoal} />
+            <SizingSweepPanel report={app.sizingSweepReport} />
             <OptimizationPanel
               study={app.optimizationStudy}
               editComparison={app.editComparison}
               convergence={app.optimizationConvergence}
-              onRunCandidates={app.runDesignStudyCandidates}
-              running={app.busy}
-              onUseInChat={draftGoal}
             />
           </>
         )}
@@ -132,14 +119,13 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
                 <p className="wb-empty">Nothing recorded yet. Ask your agent for a manufacturability check, a mesh convergence study or a tolerance stack-up.</p>
               </section>
             )}
-            <MeshConvergencePanel report={app.meshConvergenceReport} onUseInChat={draftGoal} />
+            <MeshConvergencePanel report={app.meshConvergenceReport} />
             <CritiquePanel
               findings={app.critiqueFindings ?? []}
               standardFastenerPlan={app.standardFastenerPlan}
               credibility={app.critiqueCredibility}
-              onUseInChat={draftGoal}
             />
-            <ToleranceStackupPanel report={app.toleranceStackupReport} onUseInChat={draftGoal} />
+            <ToleranceStackupPanel report={app.toleranceStackupReport} />
             <ProjectTimelinePanel
               timeline={app.projectTimeline}
               onRestoreSnapshot={app.restoreCadSnapshot}
@@ -147,13 +133,6 @@ export function Inspector({ app, outlineShown, onOutline }: InspectorProps) {
               onRejectRun={app.rejectTimelineRun}
               onCopyNextAction={app.copyPointerText}
             />
-          </>
-        )}
-        {active === "library" && (
-          <>
-            <MaterialLibraryPanel projectId={app.selectedId} onApplyAssignment={draftGoal} />
-            <StandardPartsPanel projectId={app.selectedId} onNotice={notify} />
-            <BOMPanel projectId={app.selectedId} onNotice={notify} />
           </>
         )}
       </div>

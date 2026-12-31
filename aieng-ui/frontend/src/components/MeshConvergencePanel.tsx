@@ -3,7 +3,6 @@ import { useMemo } from "react";
 import {
   isMeshConvergenceReportMeaningful,
   meshConvergenceRows,
-  meshConvergenceRefineDraft,
   meshConvergenceSummary,
 } from "../app/meshConvergenceReport";
 import type { MeshConvergenceReport } from "../types";
@@ -13,8 +12,6 @@ import { glossaryText } from "../app/glossary";
 
 type MeshConvergencePanelProps = {
   report: MeshConvergenceReport | null;
-  /** Put a re-run at a finer mesh into the agent task. */
-  onUseInChat?: (draft: string) => void;
 };
 
 function fmt(value: number | null | undefined): string {
@@ -32,9 +29,8 @@ const VERDICT_CLASS: Record<string, string> = {
   two_grid_relative_change_only: "mesh-verdict-warn",
 };
 
-export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePanelProps) {
+export function MeshConvergencePanel({ report }: MeshConvergencePanelProps) {
   const rows = useMemo(() => (report ? meshConvergenceRows(report) : []), [report]);
-  const refineDraft = useMemo(() => (report ? meshConvergenceRefineDraft(report) : null), [report]);
   const stress = report?.stress_diagnosis;
   const regions = Object.entries(report?.region_strength?.regions ?? {});
   const allConverged = report?.overall_verdict === "converged" && !stress?.withhold_reinforcement;
@@ -93,20 +89,6 @@ export function MeshConvergencePanel({ report, onUseInChat }: MeshConvergencePan
           <div>{report.next_step}</div>
         </div>
       )}
-      {refineDraft && !allConverged ? (
-        <div className="insp-panel-actions">
-          <button
-            type="button"
-            className="mesh-convergence-action"
-            onClick={() => onUseInChat?.(refineDraft)}
-            disabled={!onUseInChat}
-            title="Put a re-run at a finer mesh into the agent task"
-          >
-            Finer mesh
-          </button>
-        </div>
-      ) : null}
-
       <div className="mesh-convergence-table-wrap">
         <table className="mesh-convergence-table">
           <thead>

@@ -1171,6 +1171,8 @@ def test_experimental_tools_are_hidden_by_default_and_say_how_to_list_them(
 
     assert "AIENG_MCP_EXPERIMENTAL_TOOLS=1" in ms._server_instructions(False)
     assert "AIENG_MCP_EXPERIMENTAL_TOOLS" not in ms._server_instructions(True)
+    # Some clients cut longer instructions, and the end is lost without a word.
+    assert len(ms._SERVER_DESCRIPTION) < 2000
 
 
 def test_core_loop_and_kept_optimization_tools_stay_listed(mcp_server) -> None:
