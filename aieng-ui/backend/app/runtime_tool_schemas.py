@@ -1134,7 +1134,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "sourcePath": {
                 "type": "string",
-                "description": "Absolute path to .step, .stp, .FCStd, .shape.json, .shape_ir.json or a local .aieng package (empty project only, 512 MiB each compressed and expanded, 10000 entries maximum).",
+                "description": "Absolute path to .step, .stp, .igs, .iges, .brep, .FCStd, .shape.json, .shape_ir.json or a local .aieng package (empty project only, 512 MiB each compressed and expanded, 10000 entries maximum).",
             },
             "secondStepPath": {
                 "type": "string",
@@ -2597,7 +2597,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "contact and mesh_size_mm instead."
         ),
         "properties": {
-            "step_path": {"type": "string", "description": "Absolute path of the .step/.stp file to analyse."},
+            "step_path": {"type": "string", "description": "Absolute path of the STEP, IGES, BREP or FreeCAD file to analyse."},
             "contact": {
                 "type": "object", "additionalProperties": False,
                 "description": ("Frictionless planar pairs in mm STEP. Prescribe motions restraining each solid "

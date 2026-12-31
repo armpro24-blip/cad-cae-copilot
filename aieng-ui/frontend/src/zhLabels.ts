@@ -149,7 +149,7 @@ export const zhLabels: Record<string, string> = {
   "Mesh and solve\u2026": "划分网格并求解…",
   "Solving needs a material, a support and a load first. Your agent sets them from a plain sentence.": "求解前需要先有材料、约束和载荷。用一句话告诉 AI，它就能设置好。",
   "Importing\u2026": "正在导入…",
-  "Choose a STEP or .aieng file": "选择 STEP 或 .aieng 文件",
+  "Choose a CAD or .aieng file": "选择 CAD 或 .aieng 文件",
   "Did it solve?": "求解完成了吗？",
   "Loading results…": "正在加载结果…",
   "Results unavailable": "无法获取结果",

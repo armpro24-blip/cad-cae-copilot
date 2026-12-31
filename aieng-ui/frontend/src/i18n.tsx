@@ -190,7 +190,7 @@ const zhToEn: Record<string, string> = {
   "资源成员": "Package members",
   "最近更新": "Last updated",
   "环境": "Environment",
-  "选择 STEP 或 .aieng 文件": "Choose a STEP or .aieng file",
+  "选择 CAD 或 .aieng 文件": "Choose a CAD or .aieng file",
   "从模型开始": "Start with a model",
   "关闭欢迎页": "Dismiss welcome",
   "让智能体创建零件": "Build a part with your agent",

@@ -267,14 +267,14 @@ export function AppChrome({ app }: AppChromeProps) {
                     <label className="wb-button is-primary">
                       <input
                         type="file"
-                        accept=".step,.stp,.aieng"
+                        accept=".step,.stp,.igs,.iges,.brep,.brp,.FCStd,.aieng"
                         disabled={app.busy}
                         onChange={(event) => {
                           const file = event.target.files?.[0];
                           if (file) void importFile(file, app.selectedId);
                         }}
                       />
-                      <span>Choose a STEP or .aieng file</span>
+                      <span>Choose a CAD or .aieng file</span>
                     </label>
                   </div>
                 )}

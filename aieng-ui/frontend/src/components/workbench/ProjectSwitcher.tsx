@@ -85,7 +85,7 @@ export function ProjectSwitcher({
               <span>Import as new project</span>
               <input
                 type="file"
-                accept=".step,.stp,.aieng"
+                accept=".step,.stp,.igs,.iges,.brep,.brp,.FCStd,.aieng"
                 disabled={busy}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
