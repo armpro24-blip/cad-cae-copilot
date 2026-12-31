@@ -20,7 +20,7 @@
     "artifact_schemas": {
       "policy": "unstable",
       "sha256": "4f6fe1740e4ca34920630d1b3f1c8716bab84de4f86f561539f9589e6cbce7cd",
-      "version": "0.1.0-alpha.22"
+      "version": "0.1.0-alpha.144"
     },
     "mcp_tool_surface": {
       "policy": "unstable",
