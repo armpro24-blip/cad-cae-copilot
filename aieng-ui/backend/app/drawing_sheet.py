@@ -179,6 +179,52 @@ def _rounds(shape) -> tuple[list[Round], int]:
     return found, skipped
 
 
+def _shoulder_radii(shape) -> list[tuple[int, tuple, float, float, float, int]]:
+    """Fillets running round the outside of a turned part.
+
+    Each is its axis, centre, position along the axis, distance from it, radius and face count.
+    """
+    from build123d import GeomType
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    patches = defaultdict(list)
+    for face in shape.faces():
+        if face.geom_type != GeomType.TORUS:
+            continue
+        surface = BRepAdaptor_Surface(face.wrapped)
+        ring = surface.Torus()
+        line = ring.Axis()
+        d = (line.Direction().X(), line.Direction().Y(), line.Direction().Z())
+        axis = max(range(3), key=lambda i: abs(d[i]))
+        v0, v1 = surface.FirstVParameter(), surface.LastVParameter()
+        if abs(d[axis]) < 1 - 1e-6 or v1 - v0 > math.pi / 2 + 1e-6:
+            continue
+        p = (ring.Location().X(), ring.Location().Y(), ring.Location().Z())
+        at = surface.Value((surface.FirstUParameter() + surface.LastUParameter()) / 2, (v0 + v1) / 2)
+        at = (at.X(), at.Y(), at.Z())
+        normal = face.normal_at(at)
+        outward = [0.0 if i == axis else at[i] - p[i] for i in range(3)]
+        if _dot(outward, (normal.X, normal.Y, normal.Z)) <= 0:
+            continue  # inside a bore, where no outside view shows it
+        centre = tuple(0.0 if i == axis else round(p[i], 4) + 0.0 for i in range(3))
+        key = (axis, centre, round(at[axis], 3), round(math.hypot(*outward), 3), round(ring.MinorRadius(), 4))
+        patches[key].append(surface.LastUParameter() - surface.FirstUParameter())
+    return [(*key, len(turns)) for key, turns in patches.items() if sum(turns) >= math.tau * 0.99]
+
+
+def _chamfer(cone: Round, rounds: list[Round]) -> str | None:
+    """Length and angle of a small outside cone that starts at a dimensioned diameter."""
+    long, deep = cone.hi - cone.lo, abs(cone.r_hi - cone.r_lo)
+    joined = any(
+        not (r.concave or r.is_cone) and r.turn >= math.tau * 0.99 and (r.axis, r.centre) == (cone.axis, cone.centre)
+        and (abs(r.hi - cone.lo) < TOL and abs(r.r - cone.r_lo) < TOL
+             or abs(r.lo - cone.hi) < TOL and abs(r.r - cone.r_hi) < TOL)
+        for r in rounds)
+    if cone.concave or cone.turn < math.tau * 0.99 or not joined or max(long, deep) > cone.r / 2:
+        return None
+    return f"{_num(long)} x {_num(math.degrees(math.atan2(deep, long)))}%%d"
+
+
 def _thread(diameter: float, threads: list[dict]) -> str:
     """The thread the user gave for holes drilled at this diameter, as the callout starts."""
     named = next((t["thread"] for t in threads if abs(t["hole_diameter_mm"] - diameter) < 0.01), None)
@@ -392,11 +438,19 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     for stack, text in holes:
         specs[stack[0].axis, text].append((min((r for r in stack if not r.is_cone), key=lambda r: r.r), text))
     cones = 0
+    # Seen from the side: text -> where each chamfer or fillet sits along and away from its axis.
+    breaks: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
+    for axis, centre, along, away, radius, faces in _shoulder_radii(shape):
+        breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
+        freeform -= faces
     for r in rounds:
         if id(r) in in_hole:
             continue
         if r.is_cone:
-            cones += 1
+            if text := _chamfer(r, rounds):
+                breaks[r.axis, r.centre, text].append(((r.lo + r.hi) / 2, (r.r_lo + r.r_hi) / 2))
+            else:
+                cones += 1
         elif r.turn >= 2 * math.pi * 0.99:
             if not r.concave:
                 specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
@@ -419,6 +473,14 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         # The two half-round ends of a slot are located like holes.
         located = {r.centre for r, _ in group if r.turn >= math.pi * 0.99 and (r.concave or r.turn > math.pi * 1.98)}
         centres[axis] |= {p for p in located if (axis, p) not in round_centres}
+
+    for (axis, centre, text), places in breaks.items():
+        view = side if axis == front.axis else front
+        out = view.up if abs(view.right[axis]) > 0.5 else view.right
+        marks = [tuple(along if i == axis else centre[i] + away * out[i] for i in range(3)) for along, away in places]
+        mark = max(marks, key=view.flat)
+        count = f"{len(marks)}x " if len(marks) > 1 else ""
+        view.callouts.append(Callout(count + text, [mark], 0.0, mark))
 
     def offsets(view: View, horizontal: bool, flat: bool) -> list[float]:
         direction = view.right if horizontal else view.up
