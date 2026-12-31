@@ -148,7 +148,7 @@ fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 **"This"** is `selection` in `aieng.agent_context {}` (project on
 screen) while `selection_state` is `current`; else ask. **STEP**: `cad.export_step`; other
 software: `aieng.export_handoff`; one
-analysis file for another program: `aieng.convert_file`. **Drawing**:
+analysis file or native CAD part: `aieng.convert_file`. **Drawing**:
 `cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids
@@ -1976,7 +1976,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.undo` | Undo the latest CAD edit (`expected_revision_id` from `aieng.agent_context`), or reapply it with `redo: true`. One step. Returns `change` and `unbound` (loads and supports whose faces are gone). Solver runs are kept and marked stale |
 | `cad.export_step` | Write the current geometry as STEP into `<project>/exports/`. An existing file is refused unless `overwrite: true`, which needs the user's permission |
 | `aieng.export_handoff` | Files for another program in a new folder under `<project>/exports/`: `target: cad` gives the STEP; `abaqus`, `ansys` and `nastran` add the solved mesh, material, supports and loads (static or modal). `README.md` there lists units, the size, volume and results to compare after the import, and what does not travel. Every file is read back first: a difference exports nothing (`handoff_check_failed`), and a run of older geometry or an older setup is refused. The check covers the file, not the other program: `opened_in_target` is always `false`, so never say it was tested there |
-| `aieng.convert_file` | Rewrite an Abaqus, CalculiX, Nastran or Ansys file for another of these programs, without a project, remesh or solve. Linear static and modal files with solid elements. Writes `<name>-for-<target>/` beside the source with the file and a `README.md` that lists what was carried over. Bonded parts (`*TIE`, bonded Ansys contact, `MPC`, `*EQUATION`) are written as equations between nodes; other contact is named. Content it cannot carry stops it (`needs_user_input`, `not_read`); pass the list as `accept_not_read` only after the user agreed. The written file is read back and compared first. `warnings` name pieces of the mesh that touch without being connected, and pieces without a support. `opened_in_target` is always `false` |
+| `aieng.convert_file` | Rewrite an Abaqus, CalculiX, Nastran or Ansys file for another of these programs, without a project, remesh or solve. Linear static and modal files with solid elements. Writes `<name>-for-<target>/` beside the source with the file and a `README.md` that lists what was carried over. Target `step` turns a SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, FreeCAD or (often refused) Creo part into STEP with cadmpeg, an optional separate program (`cadmpeg_missing` says how to get it). The result must hold closed, valid solids that match the shape SOLIDWORKS and CATIA store in their files; otherwise nothing is written (`not_usable`). Solids with a small gap or overlap are named. Bonded parts (`*TIE`, bonded Ansys contact, `MPC`, `*EQUATION`) are written as equations between nodes; other contact is named. Content it cannot carry stops it (`needs_user_input`, `not_read`); pass the list as `accept_not_read` only after the user agreed. The written file is read back and compared first. `warnings` name pieces of the mesh that touch without being connected, and pieces without a support. `opened_in_target` is always `false` |
 | `cad.restore_snapshot` | Roll the CAD back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`) and republish the viewer. The current state is snapshotted first; solver runs are kept and marked stale. For the latest edit use `cad.undo` |
 
 ### Materials & standard parts (read-only)
@@ -3138,6 +3138,7 @@ cheap derived fact at read time; it is self-healing when the logic improves.
 | Variable | Purpose |
 |----------|---------|
 | `AIENG_BROWSER` | Browser executable that prints the PDF report (default: the installed Chrome, Edge or Chromium) |
+| `AIENG_CADMPEG_CMD` | Path of the cadmpeg executable that reads native CAD parts for `aieng.convert_file` (default: `cadmpeg` on PATH; tested with 0.7.19) |
 | `AIENG_PLATFORM_DATA` | Override the data directory (default `aieng-ui/data`) |
 | `AIENG_BACKEND_URL` | When set, forward tool calls to the running backend for live UI |
 | `AIENG_MCP_MANAGED_APPROVAL` | Set to `1` to route approval-gated external MCP calls through the workbench backend approval card; unavailable approval fails safe. When no approval surface (viewer) is connected, gated calls **fail fast** with `code: approval_surface_unavailable` instead of blocking to the approval timeout |

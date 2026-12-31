@@ -18,6 +18,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from .cad_convert import PROGRAMS
+
 IGES, BREP, FREECAD = {".igs", ".iges"}, {".brep", ".brp"}, {".fcstd"}
 READABLE = IGES | BREP | FREECAD
 # Formats only their own program can write, and where it offers STEP instead.
@@ -45,8 +47,9 @@ class CadImportError(ValueError):
 def refuse_native(path: Path) -> None:
     """Say how to get a STEP file out of the program that owns this format."""
     if hint := _EXPORT_STEP.get(path.suffix.lower()):
-        raise CadImportError(f"{path.suffix} files can only be read by their own program. Export the part as STEP and "
-                             f"import that. In {hint}.")
+        convert = " Or use aieng.convert_file with the target step." if path.suffix.lower() in PROGRAMS else ""
+        raise CadImportError(f"{path.suffix} files are not imported directly. Export the part as STEP and "
+                             f"import that. In {hint}.{convert}")
 
 
 def needs_conversion(path: Path) -> bool:

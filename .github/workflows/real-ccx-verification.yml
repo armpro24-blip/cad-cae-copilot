@@ -87,6 +87,9 @@ on:
       - "aieng-ui/backend/app/analysis_convert.py"
       - "aieng-ui/backend/app/mesh_links.py"
       - "aieng-ui/backend/tests/test_analysis_convert.py"
+      - "aieng-ui/backend/app/cad_convert.py"
+      - "aieng-ui/backend/app/step_check.py"
+      - "aieng-ui/backend/tests/test_cad_convert.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
       - "aieng-ui/backend/tests/test_requirement_verdict.py"
@@ -175,6 +178,9 @@ on:
       - "aieng-ui/backend/app/analysis_convert.py"
       - "aieng-ui/backend/app/mesh_links.py"
       - "aieng-ui/backend/tests/test_analysis_convert.py"
+      - "aieng-ui/backend/app/cad_convert.py"
+      - "aieng-ui/backend/app/step_check.py"
+      - "aieng-ui/backend/tests/test_cad_convert.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
       - "aieng-ui/backend/tests/test_requirement_verdict.py"
@@ -282,3 +288,15 @@ jobs:
         run: |
           python scripts/restore_solver_archives.py --check
           pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py aieng-ui/backend/tests/test_made_by.py aieng-ui/backend/tests/test_cad_import.py aieng-ui/backend/tests/test_analysis_import.py aieng-ui/backend/tests/test_analysis_convert.py -q -rs
+
+      # cadmpeg reads native CAD files. Users install it themselves, so it is no dependency here either.
+      - name: Native CAD parts read by cadmpeg
+        if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/cadmpeg.tar.xz" https://github.com/cadmpeg/cadmpeg/releases/download/v0.7.19/cadmpeg-x86_64-unknown-linux-gnu.tar.xz
+          echo "6d0c80c8c6f3b41cd8b7d9f2942237053f76d8d7e3d483d46125b26b8345bded  $RUNNER_TEMP/cadmpeg.tar.xz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/cadmpeg"
+          tar -xJf "$RUNNER_TEMP/cadmpeg.tar.xz" -C "$RUNNER_TEMP/cadmpeg"
+          export AIENG_CADMPEG_CMD="$(find "$RUNNER_TEMP/cadmpeg" -name cadmpeg -type f)"
+          pytest aieng-ui/backend/tests/test_cad_convert.py -q -rs | tee "$RUNNER_TEMP/cadmpeg.log"
+          grep -q "9 passed" "$RUNNER_TEMP/cadmpeg.log"
