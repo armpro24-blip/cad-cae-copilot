@@ -1055,6 +1055,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "aieng.compare_files": {
+        "type": "object",
+        "required": ["old_path", "new_path"],
+        "properties": {
+            "old_path": {"type": "string", "description": "Absolute path of the earlier version."},
+            "new_path": {"type": "string", "description": "Absolute path of the later version."},
+        },
+        "additionalProperties": False,
+    },
     "cad.generate_drawing": {
         "type": "object",
         "required": ["project_id"],

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 b3d = pytest.importorskip("build123d")
 
-from app import step_diff  # noqa: E402
+from app import file_compare, step_diff  # noqa: E402
 from app.app_factory import create_app  # noqa: E402
 from app.config import Settings  # noqa: E402
 
@@ -121,7 +121,68 @@ def test_the_route_compares_uploads_and_names_the_file_it_cannot_read(step, tmp_
     assert _said(send(("Träger 支架.STP", good), ("Träger 支架.STP", wider))) == [("hole_size", [6.6, 6.62], 4)]
     bad = send(("a.step", good), ("b.step", b"not a STEP file"))
     assert (bad["status"], bad["code"], bad["side"]) == ("error", "not_step", "new")
-    assert send(("a.dwg", b"x"), ("b.step", good)) == {"status": "error", "side": "old", "code": "file_type"}
+    drawing = send(("a.dwg", b"x"), ("b.step", good))
+    assert (drawing["status"], drawing["code"], drawing["side"]) == ("error", "file_type", "old") and "STEP" in drawing["message"]
     b3d.export_brep(_plate(diameter=6.62), str(tmp_path / "wider.brep"))
     assert _said(send(("a.step", good), ("b.brep", (tmp_path / "wider.brep").read_bytes()))) == [("hole_size", [6.6, 6.62], 4)]
     assert not list(tmp_path.glob("data/projects/*"))
+
+
+def test_an_agent_gets_words_and_the_page_gets_the_same_comparison_with_its_colours(step, tmp_path):
+    client = TestClient(create_app(Settings(platform_root=tmp_path / "platform", workspace_root=tmp_path, data_root=tmp_path / "data",
+                                            aieng_root=tmp_path / "missing", sample_step=tmp_path / "missing.step")))
+
+    def ask(old, new):
+        said = client.post("/api/agent/invoke-tool", json={"tool": "aieng.compare_files", "input": {"old_path": old, "new_path": new}})
+        assert said.status_code == 200, said.text
+        return said.json()
+
+    said = ask(step("old", _plate), step("wider_longer", lambda: _plate(diameter=8, length=130)))
+    said = said.get("result", said)
+    where = {change["what"]: change["box_mm"] for change in said["changes"]}
+    assert where["4 × Hole Ø 6.6 → 8 mm"] == [pytest.approx([-49, -29, 0], abs=0.02), pytest.approx([49, 29, 8], abs=0.02)]
+    assert where["2 × Flat face 5 mm further out"][1][0] == 65
+    assert said["overall"][0] == "Size 120 × 80 × 33 → 130 × 80 × 33 mm" and said["overall"][1].startswith("Volume +")
+    assert not said["same_shape"] and not said["cautions"]
+    assert len(str(said)) < 2000  # no triangles
+
+    shown = client.get(f"/api/comparisons/{said['comparison']}")
+    assert shown.status_code == 200 and shown.json()["names"] == ["old.step", "wider_longer.step"]
+    assert _area(shown.json()["changes"][0]["new"]) > 0
+    assert client.get("/api/comparisons/" + "0" * 32).status_code == 404
+    assert not list(tmp_path.glob("data/projects/*"))
+
+    gone = ask(step("old", _plate), str(tmp_path / "gone.step"))
+    gone = gone.get("result", gone)
+    assert (gone["code"], gone["side"]) == ("file_not_found", "new")
+
+
+@pytest.mark.parametrize("kind, values, text", [
+    ("hole_length", [8, 5, 6.5], "Hole Ø 8: depth 5 → 6.5 mm"),
+    ("solid_added", [1234.5, 20.04, 5], "New solid, 1,230 × 20 × 5 mm"),
+    ("shape", [30, 10, 2], "Area reshaped, 30 × 10 × 2 mm"),
+    ("rounding_size", [0.0004, 100000], "Rounding R 0.0004 → 100,000 mm"),
+])
+def test_a_change_is_worded_like_a_drawing(kind, values, text):
+    assert file_compare.sentence(kind, values) == text
+
+
+def test_every_kind_of_change_has_words():
+    import re
+    from pathlib import Path
+
+    source = Path(step_diff.__file__).read_text(encoding="utf-8")
+    named = set(re.findall(r'"((?:hole|pin|solid|face|rounding)_[a-z]+)"', source))
+    round_ones = {f"{a}_{b}" for a in ("hole", "pin") for b in ("size", "length", "moved", "added", "removed")}
+    for kind in named | round_ones | {"shape"}:
+        assert file_compare.sentence(kind, [1, 2, 3])
+
+
+def test_doubtful_comparisons_carry_a_caution(step):
+    from pathlib import Path
+
+    old = Path(step("old", _plate))
+    inch = file_compare.compare_files(old, Path(step("inch", lambda: b3d.scale(_plate(), 25.4))))
+    assert "25.4 times" in inch["cautions"][0]
+    other = file_compare.compare_files(old, Path(step("ball", lambda: b3d.Sphere(20))))
+    assert "almost no surface in common" in other["cautions"][0]

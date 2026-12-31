@@ -2090,6 +2090,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "type": "object",
             "properties": {
                 "project_id": {"type": "string", "description": "Project to show."},
+                "comparison": {"type": "string", "description": "Id from aieng.compare_files, to show in 3D."},
                 "open_browser": {"type": "boolean", "description": "Default true. false only returns the address."},
             },
         },

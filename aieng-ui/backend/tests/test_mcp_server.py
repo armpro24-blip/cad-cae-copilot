@@ -1091,6 +1091,7 @@ def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental)
             "aieng.guide",
             "aieng.convert",
             "aieng.convert_file",
+            "aieng.compare_files",
             "aieng.find_projects_by_part",
             "cad.tolerance_stackup",
             "list_materials",

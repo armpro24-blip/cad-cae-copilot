@@ -654,9 +654,14 @@ def compare(before: str, after: str) -> dict:
     shown = {"same": _pack(np.concatenate([f.corners if f.changed is None else f.corners[~f.changed] for f in new.faces]), centre),
              "edges": _pack(_edges(new.shape, diagonal * 1e-3), centre)}
     for number, row in enumerate(rows.rows):
+        row["box"] = []
         for name, part in (("gone", old), ("new", new)):
             pieces = [f.corners[f.changed] for f in part.faces if f.row == number and f.touched]
             row[name] = _pack(np.concatenate(pieces), centre) if pieces else ""
+            row["box"] += [p.reshape(-1, 3) for p in pieces]
+        if row["box"]:  # where the change lies, in the coordinates of the old file
+            points = np.concatenate(row["box"])
+            row["box"] = [[_mm(v) for v in end] for end in (points.min(axis=0), points.max(axis=0))]
     # Most telling first: whole solids, holes, faces, and then what has no simple name.
     order = ("solid", "hole", "pin", "face", "rounding", "shape")
     rows.rows.sort(key=lambda r: order.index(r["kind"].split("_")[0]))
