@@ -920,11 +920,13 @@ _LOAD_KIND_WORDS = {
     "重力": "gravity", "自重": "gravity", "加速度": "gravity",
     "torque": "torque", "moment": "torque", "扭矩": "torque", "力矩": "torque",
     "remote_force": "remote_force", "远程力": "remote_force",
+    "point_force": "point_force", "point_load": "point_force", "concentrated_force": "point_force",
+    "集中力": "point_force", "点力": "point_force",
     "bearing": "bearing", "bearing_load": "bearing", "轴承载荷": "bearing", "轴承力": "bearing",
 }
 #: The key that states each load's size; `point_mm` is the other telling key.
 _LOAD_SIZE_KEYS = {
-    "force": "force_n", "remote_force": "force_n", "bearing": "force_n",
+    "force": "force_n", "remote_force": "force_n", "point_force": "force_n", "bearing": "force_n",
     "torque": "torque_n_m", "pressure": "pressure_mpa", "gravity": "acceleration_g",
 }
 _LOAD_UNITS = {"force_n": "N", "torque_n_m": "N·m", "pressure_mpa": "MPa", "acceleration_g": "g"}
@@ -980,7 +982,7 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
              if key in spec), "force")
     size_key = _LOAD_SIZE_KEYS[kind]
     foreign = {*_LOAD_SIZE_KEYS.values(), "point_mm"} - {size_key}
-    if kind == "remote_force":
+    if kind in ("remote_force", "point_force"):
         foreign.discard("point_mm")
     if kind == "gravity":
         foreign.add("at")
@@ -1027,7 +1029,7 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
                 "word like \"-Z\" / \"down\" / \"向下\".")
         direction = [c / length for c in direction]
     point = None
-    if kind == "remote_force":
+    if kind in ("remote_force", "point_force"):
         try:
             point = [float(c) for c in spec["point_mm"]]
         except (KeyError, TypeError, ValueError):
@@ -1121,6 +1123,16 @@ def check_surfaces(topology: dict[str, Any], kind: str, face_ids: list[str]) -> 
              if f.get("surface_type") in needed and _surface_fields(f)][:12])
 
 
+def check_point_on_faces(topology: dict[str, Any], point: list[float], face_ids: list[str], label: str) -> None:
+    """Refuse a point force that is clearly beside its faces; the deck measures it exactly."""
+    boxes = [f.get("bounding_box") for f in _faces(topology) if str(f["id"]) in face_ids]
+    slack = 1e-3 * max((b[i + 3] - b[i] for b in boxes if b for i in range(3)), default=0.0)
+    if all(boxes) and not any(all(b[i] - slack <= point[i] <= b[i + 3] + slack for i in range(3)) for b in boxes):
+        raise SetupSpecError(
+            "bad_point", f"{label}.point_mm {point} is not on the chosen face. A point_force acts on the part's surface; "
+            "for a force that acts elsewhere and is carried by the whole face use type remote_force.")
+
+
 def _surface_fields(face: dict[str, Any]) -> dict[str, Any] | None:
     keys = {"plane": ("normal",), "cylinder": ("axis", "axis_point")}.get(str(face.get("surface_type")), ())
     return {k: face[k] for k in keys} if keys and all(face.get(k) for k in keys) else None
@@ -1154,7 +1166,7 @@ def describe_load(load: dict[str, Any]) -> str | None:
         if kind == "bearing":
             return f"bearing load {load['total_force_n']:g} N along {along}"
         point = ", ".join(f"{float(c):g}" for c in load["point_mm"])
-        return f"remote force {load['total_force_n']:g} N along {along} at point ({point}) mm"
+        return f"{kind.replace('_', ' ')} {load['total_force_n']:g} N along {along} at point ({point}) mm"
     except (KeyError, TypeError, ValueError):
         return f"{kind} (magnitude not recorded)"
 

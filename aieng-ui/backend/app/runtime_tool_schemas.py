@@ -125,9 +125,9 @@ _LOAD_PROPERTIES = {
         ),
     },
     "type": {
-        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "bearing"],
+        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "point_force", "bearing"],
         "description": (
-            "Required for bearing (pin force_n against cylinder) or gravity (whole-part acceleration), "
+            "Required for bearing (pin force_n against cylinder), point_force (acts at point_mm on the face) or gravity (whole-part acceleration), "
             "else inferred."
         ),
     },
@@ -135,7 +135,7 @@ _LOAD_PROPERTIES = {
     "pressure_mpa": {"type": "number", "description": "Normal pressure in MPa; positive pushes inward. Resultant depends on meshed area."},
     "point_mm": {
         "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
-        "description": "Remote force adds moment. Model coordinates fixed through edits.",
+        "description": "Remote force adds moment; point_force acts there. Model coordinates fixed through edits.",
     },
     "acceleration_g": {
         "type": "number",

@@ -93,6 +93,7 @@ function loadLabel(load: object): string {
     pressure: size("pressure_mpa", "MPa"),
     gravity: size("acceleration_mm_s2", "g", STANDARD_GRAVITY_MM_S2),
     "remote force": size("total_force_n", "N"),
+    "point force": size("total_force_n", "N"),
     bearing: size("total_force_n", "N"),
   }[type];
   return special ? `${type} ${special}` : (typeof values.value_n === "number" ? `${quantity(values.value_n)} N` : type);
@@ -199,7 +200,7 @@ export function setupFromSummary(
       faces: face_ids.map((id) => {
         const face = brep?.faces[id];
         return {
-          face_id: id, center_mm: face?.center, normal: face?.normal,
+          face_id: id, center_mm: entry.type === "point_force" ? (entry.point_mm as number[]) : face?.center, normal: face?.normal,
           bounding_box_mm: face?.bounding_box, surface_type: face?.surface_type, stale: !face,
         };
       }),
@@ -210,7 +211,7 @@ export function setupFromSummary(
     return { face_ids: each.flatMap((entry) => entry.face_ids), faces: each.flatMap((entry) => entry.faces) };
   };
   // A torque, remote force or bearing load on several faces is stored once per face, each with its whole size.
-  const wholeSize = (load: Row) => load.load_group && ["torque", "remote_force", "bearing"].includes(String(load.type));
+  const wholeSize = (load: Row) => load.load_group && ["torque", "remote_force", "point_force", "bearing"].includes(String(load.type));
   const rows = (cae?.loads ?? []) as Row[];
   const loads = rows.filter((load) => !wholeSize(load) || rows.find((other) => other.load_group === load.load_group) === load).map((load) => ({
     id: load.id as string,

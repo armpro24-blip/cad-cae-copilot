@@ -31,6 +31,13 @@ def test_a_peak_more_than_one_element_from_the_edge_is_not_blamed_on_it() -> Non
     assert "cae.mesh_convergence" in verdict["note"]
 
 
+def test_a_peak_under_a_point_force_is_singular() -> None:
+    near, far = (judge_stress_peak({"x": 0, "y": 0, "z": 0}, concave_samples=[], element_size_mm=2.0, restraint_id=None,
+                                   point_load_distance_mm=gap) for gap in (1.5, 2.5))
+    assert near["singular"] is True and near["causes"] == ["concentrated_load"]
+    assert far["singular"] is False
+
+
 def test_a_peak_on_a_fully_fixed_face_is_singular() -> None:
     verdict = judge_stress_peak({"x": 40.8, "y": 22.3, "z": 12.0}, concave_samples=[],
                                 element_size_mm=3.0, restraint_id="bc_004")

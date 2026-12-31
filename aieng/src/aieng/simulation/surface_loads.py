@@ -58,7 +58,7 @@ _Mesh = tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[i
 #: The element set of the whole part, which gravity acts on.
 WHOLE_PART = "EALL"
 #: Load types that are not one uniform traction in one direction.
-BODY_AND_RESULTANT_LOADS = ("gravity", "torque", "remote_force", "bearing")
+BODY_AND_RESULTANT_LOADS = ("gravity", "torque", "remote_force", "point_force", "bearing")
 
 
 @dataclass(frozen=True)
@@ -404,6 +404,49 @@ def resultant_forces(
     second = np.einsum("q,qi,qj->ij", surface.area, arm, arm)
     rotation = np.linalg.solve(np.trace(second) * np.eye(3) - second, moment)
     return surface.nodal_forces(force / total + np.cross(rotation, arm))
+
+
+def point_forces(
+    facets: Iterable[Facet], nodes: dict[int, Vec], force: Iterable[float], point: Iterable[float],
+) -> dict[int, np.ndarray]:
+    """Nodal forces of ``force`` acting at one ``point`` of the surface.
+
+    The work-equivalent forces are ``N_i(point) F`` on the element face that holds
+    the point, so the total force and moment are exact and the mesh needs no node there.
+    """
+    target, force = np.array(list(point), dtype=float), np.array(list(force), dtype=float)
+    # The face holding the point is among those whose corners are nearest for their size.
+    ranked = []
+    for facet in facets:
+        xyz = np.array([nodes[n] for n in facet.corners])
+        centre = xyz.mean(axis=0)
+        ranked.append((np.linalg.norm(target - centre) / np.linalg.norm(xyz - centre, axis=1).max(), facet))
+    ranked.sort(key=lambda item: item[0])
+    best = None
+    for ratio, facet in ranked:
+        if ratio > 1.2 and best is not None:
+            break
+        ids = facet.corners + facet.midsides
+        xyz = np.array([nodes[n] for n in ids])
+        lam = np.full(3, 1 / 3)
+        for _ in range(20):  # Gauss-Newton: the face may be curved
+            shape, grads = _t6_shape(tuple(lam)) if facet.midsides else (list(lam), list(_DL))
+            step = np.linalg.lstsq((np.array(grads).T @ xyz).T, target - np.array(shape) @ xyz, rcond=None)[0]
+            lam = lam + np.array([-step.sum(), *step])
+            if np.abs(step).max() < 1e-12:
+                break
+        lam = np.clip(lam, 0.0, None)
+        lam /= lam.sum()
+        shape = _t6_shape(tuple(lam))[0] if facet.midsides else list(lam)
+        gap = float(np.linalg.norm(target - np.array(shape) @ xyz))
+        if best is None or gap < best[0]:
+            best = (gap, ids, shape, float(np.ptp(xyz, axis=0).max()))
+    if best is None:
+        raise ValueError("the target covers no surface")
+    gap, ids, shape, size = best
+    if gap > 0.05 * size:  # a coarse mesh leaves a curved face by this much
+        raise ValueError(f"point_mm lies {gap:.4g} mm off the loaded surface; give a point on it")
+    return {node: value * force for node, value in zip(ids, shape) if abs(value) > 1e-9}
 
 
 def bearing_forces(

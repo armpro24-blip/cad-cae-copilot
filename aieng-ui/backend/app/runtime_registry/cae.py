@@ -330,6 +330,7 @@ def _attach_peak_singularity(package_path: Path, clusters: list[dict[str, Any]],
             peak, concave_samples=samples, element_size_mm=size,
             restraint_id=restraint, restraint_distance_mm=gap,
             restraints_examined=restraints_examined,
+            point_load_distance_mm=min((math.dist(point, p) for p in provenance.get("point_loads_mm") or []), default=None),
         )
         gap = min((math.dist(point, fold) for fold in folds), default=math.inf)
         if size is not None and gap <= size:
@@ -1857,6 +1858,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             "resolved": {"fix": supports[0]["hit"], "load": hit},
                         }
                     _intent.check_surfaces(topology, parsed["kind"], hit["face_ids"])
+                    if parsed["kind"] == "point_force":
+                        _intent.check_point_on_faces(topology, parsed["point"], hit["face_ids"], label)
                     if both := [f"@face:{f}" for f in hit["face_ids"] if f in held]:
                         # Solved before: 0 mm and 0 MPa, reported as a normal result.
                         raise _intent.SetupSpecError(
