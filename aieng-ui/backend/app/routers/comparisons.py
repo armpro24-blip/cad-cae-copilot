@@ -14,10 +14,11 @@ from typing import Any
 from fastapi import FastAPI, File, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
-from .. import step_diff
 from ..cad_convert import PROGRAMS, CadConvertError, plain_name, to_step
 
 SECONDS = 300
+# Started as its own process and never imported here: it needs the CAD kernel, and the server also runs without one.
+PROGRAM = Path(__file__).parents[1] / "step_diff.py"
 
 
 def _as_step(source: Path, target: Path) -> dict[str, Any] | None:
@@ -47,7 +48,7 @@ def compare_files(old: Path, new: Path) -> str:
                 return json.dumps({"status": "error", "side": side, **problem})
         answer = folder / "answer.json"
         try:
-            ran = subprocess.run([sys.executable, "-I", step_diff.__file__, str(steps["old"]), str(steps["new"]), str(answer)],
+            ran = subprocess.run([sys.executable, "-I", str(PROGRAM), str(steps["old"]), str(steps["new"]), str(answer)],
                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=SECONDS, cwd=folder)
         except subprocess.TimeoutExpired:
             return json.dumps({"status": "error", "code": "too_long"})
