@@ -191,17 +191,19 @@ def _neighbours(solids: list, volumes: list[float], near: float) -> dict:
     return found
 
 
-def check(source: str, target: str, dump: str | None = None) -> dict:
+def check(source: str, target: str, dump: str | None = None, *, stock: bool = False) -> dict:
     reader = STEPControl_Reader()
     if reader.ReadFile(source) != IFSelect_RetDone:
         return {"problems": ["The written STEP file cannot be read back."]}
-    reader.TransferRoots()
+    transferred = reader.TransferRoots()
+    if stock and transferred != reader.NbRootsForTransfer():
+        return {"problems": ["Not all STEP roots could be read."]}
     shape = reader.OneShape()
     if shape.IsNull():
         return {"problems": ["The file holds no geometry."]}
     state, repaired = _state(_parts(shape, TopAbs_SOLID)), False
     problems = _problems(state)
-    if problems:
+    if problems and not stock:
         try:
             fixed = _state(_repaired(shape))
         except Exception:  # OpenCASCADE raises many kinds; the unrepaired result is then judged as it is
@@ -235,9 +237,16 @@ def check(source: str, target: str, dump: str | None = None) -> dict:
             problems.append("The repaired solid could not be written.")
     if not problems:
         record["neighbours"] = _neighbours(state["solids"], state["volumes"], 0.005 * diagonal)
+    if stock and not problems and len(state["solids"]) == 1:
+        from OCP.BRepTools import BRepTools
+        from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
+
+        solid = state["solids"][0]
+        if all(len(_parts(shape, k)) == len(_parts(solid, k)) for k in (TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX)):
+            BRepTools.Write_s(solid, target)
     return {**record, "problems": problems}
 
 
 if __name__ == "__main__":
-    result = check(*sys.argv[1:])
+    result = check(*sys.argv[2:], stock=True) if sys.argv[1] == "--stock" else check(*sys.argv[1:])
     print("\n" + json.dumps(result))

@@ -202,3 +202,17 @@ def test_no_partial_brep_delivery(tmp_path):
     said = convert_file({"source_path": str(source), "target": "step"})
     assert said["code"] == "not_converted" and "Loose geometry" in said["message"]
     assert list(tmp_path.iterdir()) == [source]
+
+
+def test_freecad_requires_checked_step(tmp_path, monkeypatch):
+    monkeypatch.delenv("FREECAD_CMD", raising=False)
+    source = tmp_path / "plate.stp"
+    request = {"source_path": str(source), "target": "freecad"}
+    assert convert_file(request)["code"] == "bad_input"
+    source.write_bytes(b"not STEP")
+    assert convert_file(request)["code"] == "not_usable"
+    assert list(tmp_path.iterdir()) == [source]
+    b3d.export_step(_box(-3, 10, 4, 2), source)
+    said = convert_file(request)
+    assert said["target"] == "step" and "FREECAD_CMD" in said["warnings"][0]
+    assert (Path(said["path"]) / "plate.step").read_bytes() == source.read_bytes()

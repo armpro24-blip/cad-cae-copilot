@@ -122,4 +122,6 @@ def test_the_route_compares_uploads_and_names_the_file_it_cannot_read(step, tmp_
     bad = send(("a.step", good), ("b.step", b"not a STEP file"))
     assert (bad["status"], bad["code"], bad["side"]) == ("error", "not_step", "new")
     assert send(("a.dwg", b"x"), ("b.step", good)) == {"status": "error", "side": "old", "code": "file_type"}
+    b3d.export_brep(_plate(diameter=6.62), str(tmp_path / "wider.brep"))
+    assert _said(send(("a.step", good), ("b.brep", (tmp_path / "wider.brep").read_bytes()))) == [("hole_size", [6.6, 6.62], 4)]
     assert not list(tmp_path.glob("data/projects/*"))

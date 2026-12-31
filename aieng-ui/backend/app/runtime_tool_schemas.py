@@ -1044,8 +1044,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "source_path": {"type": "string", "description": "Absolute path. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
                                                               "Ansys ds.dat/.cdb. For step: .igs .iges .brep .brp .FCStd "
-                                                              ".sldprt .ipt .prt .CATPart .f3d."},
-            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step"]},
+                                                              ".sldprt .ipt .prt .CATPart .f3d. For freecad: .step .stp."},
+            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad"]},
             "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},
                                 "description": "not_read of the refused call, once the user agreed to leave it out."},
