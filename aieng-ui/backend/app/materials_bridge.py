@@ -77,6 +77,7 @@ _FAMILIES = (  # first match wins, so "stainless steel" is not read as plain ste
 def _designation(text: str) -> str:
     """``Al6061-T6`` / ``aluminium 6061 T6`` / ``6061-T6`` -> ``6061t6``: family words and spelling dropped."""
     text = re.sub(r"alumini?um|\balloy\b|steel|\baisi\b|铝合金|铝|钢", " ", text.lower())
+    text = re.sub(r"\b(s235|s355) ?(jr|j0|j2|k2)(\+\w+)?", r"\1", text)  # the impact class; the strength is the same
     return re.sub(r"^al(?=\d)|[^a-z0-9]", "", text.strip())
 
 

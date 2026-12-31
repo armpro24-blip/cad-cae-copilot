@@ -86,7 +86,8 @@ def _destination(settings: Settings, pid: str, output: str) -> Path:
     if (path.suffix.lower() not in (".step", ".stp") or path.is_reserved()
             or any(c in path.name for c in ":/\\\0")
             or not (output == path.name or (path.is_absolute() and path.parent == folder))):
-        raise ValueError("Use a .step or .stp filename directly in the project's exports folder.")
+        raise ValueError("Pass only a filename ending in .step or .stp. It is written to the project's exports folder, "
+                         "and a copy is placed beside the file the user imported.")
     target = folder / path.name
     for entry in (base, folder, target):
         try:

@@ -28,9 +28,11 @@ from .. import blocked_reason_codes as _blocked_reason_codes
 from .. import next_actions as _next_actions
 from .. import operation_receipt as _receipt
 from .. import setup_origin as _setup_origin
+from ..beside_original import is_users_file
 from ..cae_setup_intent import read_case_setup
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
+from ..project_io import save_project
 from ..solver_memory import SolverMemoryError, note_solver, require_memory
 
 try:
@@ -5874,6 +5876,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     smaller = _Path(folder) / step.name
                     smaller.write_bytes(step_bytes)
                     out = _rt.invoke_tool(tool, {**tool_input, "sourcePath": str(smaller)})
+                if out.get("status") == "completed" and is_users_file(active_settings, step):
+                    save_project(active_settings, {**get_project(active_settings, project_id),
+                                                   "original_file": str(step.resolve())})
             else:
                 out = _rt.invoke_tool(tool, tool_input)
             results[stage] = out

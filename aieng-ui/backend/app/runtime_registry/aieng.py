@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from fastapi import HTTPException
 from filelock import FileLock
 
+from ..beside_original import is_users_file
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 from ..runtime_tool_schemas import MAX_BODY_PAIRS
@@ -937,6 +938,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 "message": f"Source file not found: {source_path_str}",
             }
 
+        original_file = str(source_path.resolve()) if is_users_file(active_settings, source_path) else None
         cad_import.refuse_native(source_path)
         converted_from = None
         if cad_import.needs_conversion(source_path):
@@ -1228,6 +1230,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 if new_revision:
                     proj["previous_aieng_file"] = predecessor
                 proj["aieng_file"] = rel_out
+                if original_file:
+                    proj["original_file"] = original_file
                 if replacing_step:
                     # convert_asset prefers a cached source over extracting the active STEP.
                     proj.update(source_step=None, web_asset=None, web_asset_format=None, preview_info=None)

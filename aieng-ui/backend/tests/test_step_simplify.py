@@ -117,4 +117,6 @@ def test_a_hole_that_governs_is_named_after_the_solve(runtime, tmp_path) -> None
     assert place["at_mm"] == [0, 0, 0] and place["stress_mpa"] == pytest.approx(10, rel=0.03)
     assert place["possible_mpa"] == pytest.approx(30.6, rel=0.03)
     report = open(runtime.invoke_tool("report.generate", {"project_id": out["project_id"]})["report_path"], encoding="utf-8").read()
+    made = runtime.invoke_tool("cad.export_step", {"project_id": out["project_id"], "output_path": "simple.step"})
+    assert made["user_files"] == [str(tmp_path / "simple.step")]  # beside the part, not in the temporary folder
     assert "Details left out before meshing" in report and "hole Ø 4 mm" in report

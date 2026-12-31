@@ -13,6 +13,7 @@ from typing import Any
 from .. import operation_receipt as _receipt
 from fastapi import HTTPException
 
+from ..beside_original import copies
 from ..legacy_app_symbols import sync_main_symbols
 from ..made_by import remember
 
@@ -319,6 +320,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         from ..step_export import export_step
 
         result = export_step(active_settings, inp)
+        if result["status"] == "completed":
+            made = [result[key] for key in ("path", "change_list_path") if result.get(key)]
+            result.update(copies(active_settings, inp["project_id"], made))
         if inp.get("step_member") == "undo":
             result["drawing"] = None  # Suppress the runtime's live drawing refresh, even on rejection.
         return result
@@ -341,7 +345,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
     def _tool_export_handoff(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from ..software_handoff import export_handoff
 
-        return export_handoff(active_settings, inp)
+        result = export_handoff(active_settings, inp)
+        if result["status"] == "completed":
+            result.update(copies(active_settings, inp["project_id"], [result["path"]], prefix=True))
+        return result
 
     rt.register_tool(
         "aieng.export_handoff",
@@ -402,7 +409,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             made = drawings.generate(active_settings, str(inp.get("project_id") or ""), inp)
         except drawings.DrawingError as exc:
             return {"status": "error", "code": "drawing_failed", "message": str(exc)}
-        return {"status": "completed", "drawing": {k: v for k, v in made.items() if k not in ("options", "shown")}}
+        return {"status": "completed", "drawing": {k: v for k, v in made.items() if k not in ("options", "shown")},
+                **copies(active_settings, inp["project_id"], [made["pdf_path"], made["dxf_path"]], prefix=True)}
 
     from .. import drawings as _drawings
 
