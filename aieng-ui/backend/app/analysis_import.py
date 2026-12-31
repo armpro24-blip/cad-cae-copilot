@@ -56,6 +56,7 @@ class _File:
         self.material_of: dict[Any, str] = {}
         self.kinds: dict[Any, str] = {}  # Abaqus's element type, where the file is one of its own
         self.held: set[tuple[Any, int]] = set()
+        self.moving: dict[tuple[Any, int], float] = {}  # nonzero translations only, separate from fixed axes
         self.forces: list[dict[Any, list[float]]] = []  # one per load: the force on each node
         self.pressures: list[dict[frozenset, float]] = []  # one per load: the pressure on each element side
         self.tractions: list[tuple[set[frozenset], list[float]]] = []  # sides, force per area
@@ -69,6 +70,18 @@ class _File:
     def skip(self, what: str) -> None:
         if what not in self.unread:
             self.unread.append(what)
+
+    def prescribe(self, node: Any, axis: int, value: float) -> None:
+        """Store a translation without allowing a second support to change its value."""
+        key = node, axis
+        if not math.isfinite(value) or not 0 <= axis < 3:
+            raise AnalysisImportError("Only finite prescribed translations on axes 1 to 3 are read.")
+        if (key in self.held and value) or self.moving.get(key, value) != value:
+            raise AnalysisImportError(f"Conflicting prescribed displacements on node {node}, axis {axis + 1}.")
+        if value:
+            self.moving[key] = value
+        else:
+            self.held.add(key)
 
     def side(self, element: Any, number: int) -> frozenset:
         ids = self.elements[element]
@@ -176,6 +189,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     surfaces: dict[str, list[tuple[str, str]]] = {}
     material: dict[str, float] = {}
     steps: list[str] = []
+    plain_static = False
+    unresolved_node_set = False
     alone: set[int] = set()  # steps whose loads end with them (linear perturbation)
     late: list[tuple[int, str, dict, list]] = []
     bonds: list[tuple[str, list[str], float | None]] = []
@@ -261,6 +276,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                     found |= set(range(first, last + 1, step))
                 else:
                     for v in row:
+                        if kind == "nset" and not v.isdigit() and v.upper() not in here[kind]:
+                            unresolved_node_set = True
                         found |= {int(v)} if v.isdigit() else here[kind].get(v.upper(), set())
             if name == "NSET" and "ELSET" in options:
                 file.skip("a node set made from an element set")
@@ -298,6 +315,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                 continue
             if options.get("NLGEOM") == "YES" or "NLGEOM" in options and not options["NLGEOM"]:
                 file.skip("large deflection (NLGEOM): the analysis here is linear")
+        elif name == "STATIC":
+            plain_static = bool(steps) and not options
         elif name == "FREQUENCY":
             alone.add(len(steps))
             if len(steps) == wanted:
@@ -366,6 +385,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     spread: list[tuple[str, int, Any, str, Any]] = []  # keyword, step, what it acts on, kind, value
     force_steps: list[int] = []
     cleared: set[tuple[int, str]] = set()
+    boundary_ops = {opts.get("OP", "MOD") for s, card, opts, _ in late if s and card == "BOUNDARY"}
 
     def spread_load(name: str, step: int, target: Any, kind: str, value: Any) -> None:
         spread[:] = [e for e in spread if not (e[0] == name and e[1] < step and e[2] == target)]
@@ -378,6 +398,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             cleared.add((step, name))
             if name == "BOUNDARY":
                 file.held.clear()
+                file.moving.clear()
             elif name == "CLOAD":
                 file.forces.clear()
                 force_steps.clear()
@@ -395,7 +416,11 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             row = row + [""] * 4
             if name == "BOUNDARY":
                 word = row[1].upper()
+                value = float(row[3] or 0)
                 axes = _WORDS.get(word)
+                if value and (not plain_static or step != 1 or len(steps) != 1 or alone or not word.isdigit()
+                              or options.keys() - {"OP"} or boundary_ops not in ({"MOD"}, {"NEW"})):
+                    raise AnalysisImportError("Prescribed displacements need a plain numeric *BOUNDARY in one *STATIC step.")
                 if axes is None:
                     if not word.isdigit():
                         file.skip(f"*BOUNDARY {word}")
@@ -403,11 +428,17 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                     first, last = int(word), int(row[2] or word)
                     if last > 6:
                         file.skip("a temperature or other non-mechanical boundary condition")
-                    axes = [i - 1 for i in range(first, last + 1) if i <= 3]
-                    if float(row[3] or 0):
-                        file.skip("a support that moves by a given distance")
-                        continue
-                file.held |= {(n, i) for n in members("nset", row[0]) for i in axes}
+                    if value and not 1 <= first <= last <= 3:
+                        raise AnalysisImportError("Only prescribed translations on axes 1 to 3 are read.")
+                    axes = [i - 1 for i in range(first, min(last, 3) + 1)]
+                nodes = members("nset", row[0])
+                if value and unresolved_node_set:
+                    raise AnalysisImportError("A node set has unresolved members. Cannot verify prescribed displacements.")
+                if value and not nodes:
+                    raise AnalysisImportError("A prescribed displacement names an empty node set.")
+                for n in nodes:
+                    for i in axes:
+                        file.prescribe(n, i, value)
             elif name == "CLOAD":
                 axis = int(row[1])
                 if axis > 3:
@@ -576,9 +607,12 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
     for f in cards["SPC"]:
         for node, axes, value in (f[1:4], f[4:7]):
             if f[0] in spc and node:
-                if _real(value):
-                    file.skip("a support that moves by a given distance")
-                file.held |= {(int(node), int(c) - 1) for c in axes if c in "123"}
+                distance = _real(value)
+                if distance and (axes not in ("1", "2", "3") or solution != "101" or "SPC" not in chosen):
+                    raise AnalysisImportError("Prescribed displacements need a selected SOL 101 SPC on one translation.")
+                for c in axes:
+                    if c in "123":
+                        file.prescribe(int(node), int(c) - 1, distance)
 
     ties = pick("MPC", ("MPCADD",) if cards["MPCADD"] else ("MPC",)) if "MPC" in chosen or start is None else set()
     ties = ties | {v for f in cards["MPCADD"] if f[0] in ties for v in f[1:] if v}
@@ -993,6 +1027,8 @@ def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[
     from .simulation_runner import GEOMETRY_STEP_MEMBERS
 
     file, kind = read_file(source, case)
+    if file.moving:
+        file.skip("a support that moves by a given distance")
     with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as folder:
         names = set(archive.namelist())
         member = next((m for m in GEOMETRY_STEP_MEMBERS if m in names), None)
