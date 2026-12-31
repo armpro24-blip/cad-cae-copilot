@@ -39,7 +39,7 @@ def register_conversion_routes(app: FastAPI, *, active_settings: Any) -> None:
 
     @app.post("/api/conversions")
     async def convert(file: UploadFile = File(...), target: str = Form(...), file_case: int | None = Form(None),
-                      accept_not_read: str = Form("[]")) -> dict[str, Any]:
+                      accept_not_read: str = Form("[]"), k_factor: float | None = Form(None)) -> dict[str, Any]:
         """The answer of ``aieng.convert_file``, with a ``download`` id in place of the folder."""
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", file.filename or "")[-150:]
         try:
@@ -53,7 +53,8 @@ def register_conversion_routes(app: FastAPI, *, active_settings: Any) -> None:
                 while chunk := await file.read(1024 * 1024):
                     handle.write(chunk)
             said = await run_in_threadpool(convert_file, {
-                "source_path": str(source), "target": target, "file_case": file_case, "accept_not_read": accepted})
+                "source_path": str(source), "target": target, "file_case": file_case, "accept_not_read": accepted,
+                "k_factor": k_factor})
             if made := said.pop("path", None):
                 said["download"] = await run_in_threadpool(keep, Path(made))
         return said
