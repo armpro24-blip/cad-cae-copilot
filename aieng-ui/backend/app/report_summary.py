@@ -20,9 +20,11 @@ _NOT_USABLE = {
     "stale_geometry": "Do not use the saved results. They belong to an earlier shape of the part.",
     "geometry_link_mismatch": "Do not use the saved results. They do not belong to this part.",
 }
+_BUCKLING = "Ideal buckling load / applied load"
 _OTHER_RESULTS = {
     "first_natural_frequency_hz": ("First natural frequency", "Hz"),
-    "lowest_buckling_factor": ("Lowest buckling factor (times the applied load)", ""),
+    # A negative factor belongs to the reversed load.
+    "lowest_positive_buckling_factor": (_BUCKLING, ""),
     "max_temperature": ("Highest temperature", "in the unit of the applied temperatures"),
 }
 
@@ -139,6 +141,10 @@ def _headline(payload: dict[str, Any], checks: dict[str, Any], margin: dict[str,
         if margin["ratio"] < 1:
             return "The part yields in this calculation. " + numbers
         return "The part stays below yield in this calculation. " + numbers
+    if factor := dict(analysis.get("other_results") or []).get(_BUCKLING):
+        if float(factor.replace("\u00a0", "").replace(" ", "")) <= 1:
+            return "The part buckles under this load, even if it is perfectly straight."
+        return f"A perfectly straight part would buckle at {factor} times this load."
     return "The calculation is complete. No limit to compare it with is recorded."
 
 
@@ -147,10 +153,15 @@ def _cautions(analysis: dict[str, Any], items: list, held_back: list[str]) -> li
     found = list(held_back)
     study = analysis.get("convergence") or {}
     revision = study.get("geometry_revision")
+    results = dict(analysis.get("other_results") or [])
+    if _BUCKLING in results:
+        found.append("The buckling load is for a perfectly straight part, a centred load and material that does not "
+                     "yield. A real part buckles earlier, so use the reduction in your design code.")
+    finer = "change the result" if results else "give a higher stress"
     if not study or (revision is not None and revision != analysis.get("current_revision")):
-        found.append("No mesh study was run for this shape. A finer mesh can give a higher stress.")
+        found.append(f"No mesh study was run for this shape. A finer mesh can {finer}.")
     elif study.get("verdict") != "converged":
-        found.append("The mesh study did not settle on a value. A finer mesh can give a higher stress.")
+        found.append(f"The mesh study did not settle on a value. A finer mesh can {finer}.")
     elif revision is None:
         found.append("The mesh study does not record which shape of the part it used.")
     if analysis.get("peak_singular"):
