@@ -249,7 +249,27 @@
 .wb-convert-result dl div { display: flex; justify-content: space-between; gap: 16px; }
 .wb-convert-result dt { color: var(--text-secondary); }
 .wb-convert-result dd { margin: 0; font-variant-numeric: tabular-nums; }
-.wb-switcher-actions a { grid-column: 1 / -1; }
+.wb-diff-files { position: relative; display: grid; gap: 8px; }
+.wb .wb-diff-files .wb-icon-button { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); background: var(--bg-surface); }
+.wb .wb-diff-files .wb-convert-file.is-empty { padding: 28px 24px; }
+.wb .wb-diff-files .wb-convert-file:has(~ .wb-icon-button) { padding-right: 60px; }
+.wb .wb-diff.has-result { padding: 0; overflow: hidden; }
+.wb-diff.has-result .wb-convert-body { position: absolute; inset: 0 0 0 auto; box-sizing: border-box; align-content: start; width: min(360px, 45vw); padding: 48px 16px 24px; overflow: auto; background: var(--bg-surface); }
+.wb-diff.has-result .wb-convert-result { align-content: start; gap: 14px; }
+.wb-diff-view { position: fixed; inset: 0 min(360px, 45vw) 0 0; }
+.wb-diff [aria-live]:empty { display: none; }
+.wb-diff-view canvas { display: block; }
+.wb .wb-diff-overall { display: grid; gap: 4px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wb .wb-diff-list { display: grid; width: 100%; }
+.wb .wb-diff-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 32px; padding: 6px 8px; border: 0; border-radius: 5px; background: none; color: var(--text-primary); text-align: left; font-variant-numeric: tabular-nums; }
+.wb .wb-diff-list button:hover { background: var(--btn-secondary-bg-hover); }
+.wb .wb-diff-list button[aria-pressed="true"] { background: var(--picked); }
+.wb .wb-diff-list small { color: var(--text-secondary); }
+.wb-diff-key { display: flex; align-items: center; gap: 14px; width: 100%; color: var(--text-secondary); font-size: 12px; }
+.wb-diff-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.wb-diff-key i { width: 10px; height: 10px; border-radius: 2px; }
+.wb .wb-diff-key .wb-link { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.wb .wb-diff-key svg { width: 13px; height: 13px; }
 .wb a.wb-button { text-decoration: none; }
 
 /* Side column */

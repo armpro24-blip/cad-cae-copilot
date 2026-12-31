@@ -5,7 +5,7 @@ export const TARGETS: Record<ConversionTarget, string> = {
 };
 
 const ANALYSIS: ConversionTarget[] = ["abaqus", "ansys", "nastran", "calculix"];
-const CAD = [".sldprt", ".ipt", ".prt", ".catpart", ".f3d", ".fcstd"];
+export const CAD = [".sldprt", ".ipt", ".prt", ".catpart", ".f3d", ".fcstd"];
 /** A .inp or .dat file can come from two programs, so those offer every target. */
 const OWN: Record<string, ConversionTarget | null> = { ".inp": null, ".dat": null, ".bdf": "nastran", ".nas": "nastran", ".cdb": "ansys" };
 

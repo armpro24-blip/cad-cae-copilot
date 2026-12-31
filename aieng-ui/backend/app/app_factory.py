@@ -17,6 +17,7 @@ from .project_io import ensure_dirs
 from .routers.agent import register_agent_routes
 from .routers.cad_live import register_cad_live_routes
 from .routers.catalog import register_catalog_routes
+from .routers.comparisons import register_comparison_routes
 from .routers.conversions import register_conversion_routes
 from .routers.discovery import register_discovery_routes
 from .routers.evidence import register_evidence_routes
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_cad_live_routes(app, active_settings=active_settings, app_context=app_context)
     register_catalog_routes(app, active_settings=active_settings)
     register_conversion_routes(app, active_settings=active_settings)
+    register_comparison_routes(app)
     register_project_analysis_routes(app, active_settings=active_settings)
     register_project_chat_routes(
         app,

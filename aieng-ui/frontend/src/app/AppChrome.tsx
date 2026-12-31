@@ -8,6 +8,7 @@ import { PendingApprovals } from "../components/PendingApprovals";
 import { PointerProvider } from "../components/PointerText";
 import { RuntimeSettingsDrawer } from "../components/settings/RuntimeSettingsDrawer";
 import { ViewerPane } from "../components/ViewerPane";
+import { ComparePage } from "../components/ComparePage";
 import { ConvertPage } from "../components/ConvertPage";
 import { ChangeNote } from "../components/workbench/ChangeNote";
 import { DesignRestrictions } from "../components/workbench/DesignRestrictions";
@@ -119,6 +120,7 @@ export function AppChrome({ app }: AppChromeProps) {
       />
       <div className={embed ? "wb embed-mode" : "wb"}>
         <ConvertPage handed={intake.handed} onClosed={intake.clearHanded} onOpen={(file, result) => void intake.openConverted(file, result)} />
+        <ComparePage handed={intake.compared} onClosed={intake.clearCompared} />
         {intake.dragging && <div className="wb-drop" aria-hidden><span>Drop to open</span></div>}
         {!embed && (
           <header className="wb-top">
@@ -277,6 +279,7 @@ export function AppChrome({ app }: AppChromeProps) {
                       <span>Choose a CAD or .aieng file</span>
                     </label>
                     <a className="wb-button" href="#convert">Convert a file</a>
+                    <a className="wb-button" href="#compare">Compare two files</a>
                   </div>
                 )}
               </OnboardingGuide>
