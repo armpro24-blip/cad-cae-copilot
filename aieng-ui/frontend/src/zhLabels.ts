@@ -32,6 +32,7 @@ export const zhLabels: Record<string, string> = {
   "Drawing (DXF)": "工程图 (DXF)",
   "Report (PDF)": "报告 (PDF)",
   "Parts list (Excel)": "零件清单 (Excel)",
+  "For other software…": "用于其他软件…",
   "Preparing…": "正在生成…",
   "Evidence packet": "证据包",
   "Packet": "证据包",
