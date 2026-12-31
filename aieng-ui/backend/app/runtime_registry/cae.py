@@ -5753,7 +5753,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         from fastapi import HTTPException
 
         from ..cad_import import READABLE
-        from ..project_io import get_project, resolve_project_path
+        from ..project_io import get_project, resolve_project_path, write_json_artifact_to_package
 
         step = _Path(str(inp.get("step_path") or ""))
         plain = "load_cases" not in inp and "contact" not in inp
@@ -5780,6 +5780,25 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 validate_cases(inp)
             except (ValueError, OverflowError) as exc:
                 return {"status": "error", "code": "bad_input", "message": str(exc)}
+        below_mm, simplified = inp.get("remove_below_mm"), None
+        if below_mm is not None:
+            from ..step_simplify import SimplifyError, UnclearPlace, check_stress, simplify_for_setup
+
+            if (isinstance(below_mm, bool) or not isinstance(below_mm, (int, float)) or not 0 < below_mm < float("inf")
+                    or named or contact or inp.get("project_id") or step.suffix.lower() not in (".step", ".stp")):
+                return {"status": "error", "code": "bad_input",
+                        "message": "remove_below_mm is a positive size in mm. It takes a STEP file with load, starts a new "
+                                   "project (omit project_id) and does not combine with load_cases or contact."}
+            try:
+                step_bytes, wording, simplified = simplify_for_setup(
+                    step.read_bytes(), float(below_mm), inp["fix"], inp["load"])
+            except UnclearPlace as exc:
+                return {"status": "needs_user_input", "code": "place_unclear", "message": f"{exc} Nothing was left out or solved.",
+                        "candidates": exc.hit.get("candidates")}
+            except SimplifyError as exc:
+                return {"status": "error", "code": "not_simplified",
+                        "message": f"{exc} Nothing was solved. Try a smaller remove_below_mm or leave it out."}
+            inp = {**inp, **wording}
         project_id = str(inp.get("project_id") or "").strip()
         if not project_id:
             project_id = _rt.invoke_tool("aieng.create_project", {"name": inp.get("name") or step.stem})["id"]
@@ -5842,13 +5861,21 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             try:
                 package_now = resolve_project_path(
                     active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
-                return _imported_summary(package_now, step.read_bytes()) if package_now else None
+                return _imported_summary(package_now, step_bytes if simplified else step.read_bytes()) if package_now else None
             except (HTTPException, OSError):
                 return None
 
         imported = _summarise_import() if reused_import else None
         for stage, tool, tool_input in stages:
-            out = _rt.invoke_tool(tool, tool_input)
+            if stage == "import" and simplified:
+                import tempfile as _tempfile
+
+                with _tempfile.TemporaryDirectory(prefix="aieng-simplified-", ignore_cleanup_errors=True) as folder:
+                    smaller = _Path(folder) / step.name
+                    smaller.write_bytes(step_bytes)
+                    out = _rt.invoke_tool(tool, {**tool_input, "sourcePath": str(smaller)})
+            else:
+                out = _rt.invoke_tool(tool, tool_input)
             results[stage] = out
             if stage == "import":
                 # Real B-Rep faces or nothing: a placeholder topology would bind the
@@ -5873,10 +5900,19 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 ok = out.get("status") == "ok"
             if ok and stage == "import":
                 imported = _summarise_import()
+                if simplified:
+                    package = resolve_project_path(
+                        active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
+                    write_json_artifact_to_package(package, "geometry/simplification.json", simplified)
             if not ok:
                 return {**out, "tool": "cae.analyze_step", "stopped_at": stage, "project_id": project_id,
                         **({"imported": imported} if imported else {}),
-                        "next": f"Fix the {stage} input, or continue step by step from {tool}."}
+                        **({"simplified": simplified} if simplified else {}),
+                        "next": (f"Fix the {stage} input, or continue step by step from {tool}."
+                                 + (" If the part has many small holes or engraved text that do not matter here, ask the "
+                                    "user whether they may be left out, then call again without project_id and with "
+                                    "remove_below_mm." if out.get("code") == "mesh_failed" and below_mm is None and plain
+                                    else ""))}
         if named or contact:
             package = resolve_project_path(
                 active_settings, project_id, get_project(active_settings, project_id).get("aieng_file"))
@@ -5888,8 +5924,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"tool": "cae.analyze_step", "project_id": project_id, "reused_import": reused_import,
                     "imported": imported, **result}
         setup = results["setup"]
+        if simplified and results["analysis"].get("run_id"):
+            simplified["stress_check"] = check_stress(package, results["analysis"]["run_id"], simplified)
+            write_json_artifact_to_package(package, "geometry/simplification.json", simplified)
         return {
             **results["analysis"],
+            **({"simplified": simplified} if simplified else {}),
             "tool": "cae.analyze_step",
             "project_id": project_id,
             "reused_import": reused_import,
