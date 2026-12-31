@@ -15,6 +15,7 @@ import numpy as np
 
 from .analysis_import import (
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
+from .mesh_links import independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck
 
 TARGETS = {"abaqus": "Abaqus", "calculix": "CalculiX", "ansys": "Ansys Mechanical", "nastran": "Nastran"}
@@ -30,30 +31,11 @@ def _side_shares(xyz: np.ndarray, corners: int) -> tuple[np.ndarray, np.ndarray]
     r, s = (v.ravel() for v in np.meshgrid(g, g))
     weight = np.outer(w, w).ravel()
     if corners == 3:  # the square folded onto the triangle
-        a, b = (1 + r) * (1 - s) / 4, (1 + s) / 2
         weight = weight * (1 - s) / 8
-        c, one, zero = 1 - a - b, np.ones_like(a), np.zeros_like(a)
-        if straight:
-            shape, da, db = [c, a, b], [-one, one, zero], [-one, zero, one]
-        else:
-            shape = [c * (2 * c - 1), a * (2 * a - 1), b * (2 * b - 1), 4 * a * c, 4 * a * b, 4 * b * c]
-            da = [1 - 4 * c, 4 * a - 1, zero, 4 * (c - a), 4 * b, -4 * b]
-            db = [1 - 4 * c, zero, 4 * b - 1, -4 * a, 4 * a, 4 * (c - b)]
-    else:
-        at = ((-1, -1), (1, -1), (1, 1), (-1, 1))
-        if straight:
-            shape = [(1 + i * r) * (1 + j * s) / 4 for i, j in at]
-            da = [i * (1 + j * s) / 4 for i, j in at]
-            db = [j * (1 + i * r) / 4 for i, j in at]
-        else:
-            shape = [(1 + i * r) * (1 + j * s) * (i * r + j * s - 1) / 4 for i, j in at]
-            da = [i * (1 + j * s) * (2 * i * r + j * s) / 4 for i, j in at]
-            db = [j * (1 + i * r) * (i * r + 2 * j * s) / 4 for i, j in at]
-            shape += [(1 - r**2) * (1 - s) / 2, (1 + r) * (1 - s**2) / 2, (1 - r**2) * (1 + s) / 2, (1 - r) * (1 - s**2) / 2]
-            da += [-r * (1 - s), (1 - s**2) / 2, -r * (1 + s), -(1 - s**2) / 2]
-            db += [-(1 - r**2) / 2, -s * (1 + r), (1 - r**2) / 2, -s * (1 - r)]
-    normal = np.cross(np.array(da).T @ xyz, np.array(db).T @ xyz) * weight[:, None]
-    return np.array(shape) @ np.linalg.norm(normal, axis=1), np.array(shape) @ normal
+        r, s = (1 + r) * (1 - s) / 4, (1 + s) / 2
+    shape, da, db = side_shape(corners, straight, r, s)
+    normal = np.cross(da.T @ xyz, db.T @ xyz) * weight[:, None]
+    return shape @ np.linalg.norm(normal, axis=1), shape @ normal
 
 
 def _model(file: _File) -> dict[str, Any]:
@@ -85,6 +67,12 @@ def _model(file: _File) -> dict[str, Any]:
     for n, axis in file.held:
         if n in used:
             held[node[n]] |= 1 << axis
+    links = independent([{(node[n], i): v for (n, i), v in row.items()} for row in file.links],
+                        {(n, i) for n, bits in held.items() for i in range(3) if bits >> i & 1})
+    for row in links:
+        if len(row) == 1:  # it follows only nodes that are held, so it is held too
+            for n, axis in row:
+                held[n] |= 1 << axis
     side_of, sides = {}, {}
     pressed: dict[frozenset, float] = defaultdict(float)
     for load in file.pressures:
@@ -121,6 +109,7 @@ def _model(file: _File) -> dict[str, Any]:
         "forces": {(node[n], i): float(f[i]) for n, f in forces.items() for i in range(3) if f[i]},
         "pressures": {side_of[k]: v for k, v in pressed.items() if v},
         "rings": {side_of[k]: [node[n] for n in sides[k][0]] for k, v in pressed.items() if v},
+        "links": [row for row in links if len(row) > 1],
         "gravity": [g for g in file.gravity if any(g)], "modes": file.modes, "ties": [],
         "renumbered": any((k[1] if isinstance(k, tuple) else k) != v for k, v in node.items()),
     }
@@ -160,6 +149,9 @@ def _inp(model: dict[str, Any], target: str) -> str:
         name = "HELD_" + "".join("XYZ"[i - 1] for i in axes)
         lines += [f"*NSET, NSET={name}", *rows(n for n, b in model["held"].items() if b == bits)]
         boundary += [f"{name}, {i}, {i}" for i in axes]
+    for row in model["links"]:
+        terms = [f"{n}, {axis + 1}, {factor:.12G}" for (n, axis), factor in row.items()]
+        lines += ["*EQUATION", str(len(terms)), *(", ".join(terms[i:i + 4]) for i in range(0, len(terms), 4))]
     lines += ["*BOUNDARY", *boundary] if boundary else []
     lines += ["*STEP", *(["*FREQUENCY", str(model["modes"])] if model["modes"] else ["*STATIC"])]
     if model["forces"] and not model["modes"]:
@@ -194,11 +186,15 @@ def _compare(model: dict[str, Any], written: str, target: str) -> list[dict[str,
         by_name = {name: tuple(f"{v.get(k, 0):.8G}" for k in ("modulus", "poisson", "density")) for name, v in m["materials"].items()}
         return {e: by_name[name] for e, name in m["material_of"].items()}
 
+    def rows(m: dict[str, Any]) -> dict:
+        return {(next(iter(row)), entry): factor for row in m["links"] for entry, factor in row.items()}
+
     found = [
         ("nodes", len(back["nodes"]), back["nodes"].keys() == model["nodes"].keys() and all(
             math.dist(p, back["nodes"][n]) <= 1e-8 * size for n, p in model["nodes"].items())),
         ("elements", len(back["elements"]),
          {e: ids for e, _, ids in back["elements"]} == {e: ids for e, _, ids in model["elements"]}),
+        ("equations between nodes", len(back["links"]), near(rows(model), rows(back))),
         ("connected pieces of mesh", max(_pieces(back).values()), _pieces(back) == _pieces(model)),
         ("materials", len(model["materials"]), materials(back) == materials(model)),
         ("held nodes", len(back["held"]), back["held"] == model["held"]),
@@ -232,6 +228,16 @@ def _pieces(model: dict[str, Any]) -> dict[int, int]:
         first = root(ids[0])
         for n in ids[1:]:
             parent[root(n)] = first
+    along: dict[frozenset, set[int]] = defaultdict(set)
+    for row in model["links"]:
+        axes = {axis for _, axis in row}
+        first, *others = (root(n) for n, _ in row)
+        for other in others:
+            along[frozenset((first, other))] |= axes
+    for pair, axes in along.items():
+        if len(pair) == 2 and len(axes) == 3:  # joined along one axis only, they can still slide
+            a, b = map(root, pair)
+            parent[a] = b
     order: dict[int, int] = {}
     return {n: order.setdefault(root(n), len(order) + 1) for n in parent}
 
@@ -249,7 +255,7 @@ def _loose(model: dict[str, Any]) -> list[str]:
     label = np.array([piece[n] for n in nodes])
     pairs = cKDTree(points).query_pairs(1e-6 * float(np.ptp(points, axis=0).max()), output_type="ndarray")
     apart = int((label[pairs[:, 0]] != label[pairs[:, 1]]).sum())
-    found = [f"The mesh has {count} separate pieces, and nothing in the written file connects them."]
+    found = [f"The mesh has {count} separate pieces. No shared node or equation in the written file connects them."]
     if apart:
         found.append(f"{apart} pairs of nodes of different pieces lie at the same place without being connected. "
                      "The pieces touch there but move independently.")
@@ -275,6 +281,11 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
                      "formulation for bricks and wedges, so results can differ on a coarse mesh.")
     elif kinds and kind != "abaqus":
         notes.append(f"Bricks and wedges are written as {', '.join(kinds)}. Results can differ from the source program's on a coarse mesh.")
+    if model["links"]:
+        notes.append("Bonded surfaces and coupled nodes are written as equations between nodes, which every solver here reads. "
+                     "They act node by node, so a source program that spreads a bond over the surface can give slightly different results. "
+                     "The stress right at a bond can be uneven.")
+    notes += file.told
     if not model["held"]:
         notes.append("The source holds nothing. Add supports before you solve.")
     if not model["modes"] and not (model["forces"] or model["pressures"] or model["gravity"]):
@@ -291,6 +302,10 @@ def convert(source: Path, target: str, case: int | None = None,
     if target not in TARGETS:
         raise AnalysisImportError(f"Use one of {', '.join(TARGETS)}.")
     file, kind = read_file(source, case)
+    inside = {n for ids in file.elements.values() for n in ids}
+    if any(n not in inside for row in file.links for n, _ in row):
+        file.skip("nodes coupled to a point outside the solid elements")
+        file.links = [row for row in file.links if all(n in inside for n, _ in row)]
     unread = [*file.unread, *(f"the plastic curve of material {name}" for name in sorted(file.used)
                               if "yield" in file.materials.get(name, {}))]
     record: dict[str, Any] = {"source": source.name, "source_format": kind, "target": target, "not_read": unread,

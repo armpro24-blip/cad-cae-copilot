@@ -313,7 +313,7 @@ def test_what_the_user_agreed_to_leave_out_stays_on_record(beam, tmp_path) -> No
     assert [load["value_n"] for load in stored["loads"]] == [7] and stored["boundary_conditions"]
     origin, text = _origin(pid, package)
     assert origin["not_read"] == not_read and origin["replaced_by_caller"] == ["load"]
-    assert "in the file but not in this setup: " in text and "*TIE" in text and "not from the file" in text
+    assert "in the file but not in this setup: " in text and "the bond T" in text and "not from the file" in text
 
 
 def test_one_subcase_of_a_femap_file_is_chosen(beam, tmp_path) -> None:
@@ -344,7 +344,7 @@ def test_one_subcase_of_a_femap_file_is_chosen(beam, tmp_path) -> None:
         n for n, p in _bricks()[0].items() if p[2] == 10 and (p[1] in (0, 20) or p[0] == 0)]) + "\n", "acts on an edge"),
     ("EDGE, 1, 3", "*CLOAD\nTIP, 3, -10.", "", "they hold an edge"),
     ("ROOT, 1, 3, 0.5", "*CLOAD\nTIP, 3, -10.", "", "moves by a given distance"),
-    ("ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.", "*TIE, NAME=T\nA, B\n", "*TIE"),
+    ("ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.", "*TIE, NAME=T\nA, B\n", "the bond T"),
 ])
 def test_what_has_no_counterpart_is_named_and_nothing_is_stored(beam, tmp_path, support, load, extra, reason) -> None:
     pid, package = beam

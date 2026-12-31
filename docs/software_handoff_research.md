@@ -63,6 +63,17 @@ The two solvers use different brick formulations, which matters most for a thin 
 
 Parts can also look joined on the screen while their meshes share no nodes. Every conversion counts the separate pieces of the mesh. It warns about nodes of different pieces at the same place and about pieces without a support.
 
+Bonded parts are written as equations between nodes, because contact does not travel. [Ansys](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_import_mesh_dB_contact.html) imports no contact from Nastran files, but it [imports](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_import_mesh_dB_eq.html) `MPC` from Nastran and `*EQUATION` from Abaqus files. Each node of one surface follows the spot it touches on the other, so the two meshes need not match.
+
+| Bonded model | Check | Largest difference |
+|---|---|---|
+| Two layers with different meshes, 8-node and 20-node bricks | CalculiX: its own `*TIE` and the converted file | 1e-12 |
+| The same, as an Ansys contact pair and as an Abaqus `*TIE` | CalculiX, both converted | below 1e-6 |
+| `Hongcheng-Gao/EngiWorld` `tie.inp`, `ozil111/NovaFEA` `s64_1.inp` | CalculiX: source and converted file | 0 |
+| The two layers | CalculiX and MYSTRAN 20, run locally | 0.1 % to 1.7 % |
+
+In a public Ansys file with 952 bricks, `eigenhari/Traslover-CFD-car` `10x5_mm_plate_solid_185.dat`, all 41 nodes of the bonded pair were connected. That file is a transient analysis, so it is refused as a whole and its result was not compared. Contact that can open or slide, rigid couplings and bonds to shells are named as not read.
+
 The tests repeat the comparison with a block of bricks and wedges, for edge forces, pressure and gravity. Source and converted file agree within 1e-5 in CalculiX.
 
 Not tested: opening a converted file in Abaqus, Ansys or a commercial Nastran.

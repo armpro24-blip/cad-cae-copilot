@@ -362,7 +362,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "Rewrite an analysis file for another program without a project: same mesh, material, supports and loads "
+            "Rewrite an analysis file for another program without a project: same mesh, material, supports, loads and bonds "
             "(linear static or modal, solid elements). Writes the file and README.md into a new folder beside the "
             "source. Content it cannot carry stops it and is named in not_read. Never opened in the target: say so, and pass on warnings."
         ),

@@ -85,6 +85,7 @@ on:
       - "aieng-ui/backend/app/cad_import.py"
       - "aieng-ui/backend/tests/test_cad_import.py"
       - "aieng-ui/backend/app/analysis_convert.py"
+      - "aieng-ui/backend/app/mesh_links.py"
       - "aieng-ui/backend/tests/test_analysis_convert.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
@@ -172,6 +173,7 @@ on:
       - "aieng-ui/backend/app/cad_import.py"
       - "aieng-ui/backend/tests/test_cad_import.py"
       - "aieng-ui/backend/app/analysis_convert.py"
+      - "aieng-ui/backend/app/mesh_links.py"
       - "aieng-ui/backend/tests/test_analysis_convert.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
@@ -258,8 +260,8 @@ jobs:
 
       # MYSTRAN is a second, independent solver that reads Nastran files. The wheel only
       # carries its executable, so it goes to a folder of its own and not into this Python.
-      # This version, the newest with a Linux wheel, stops while reading the slanted supports.
-      # Version 20.0.0 for Windows solves them: run those two locally with AIENG_MYSTRAN_CMD.
+      # This version, the newest with a Linux wheel, stops while reading the slanted supports and bonds, which are MPC entries.
+      # Version 20.0.0 for Windows solves them: run those three locally with AIENG_MYSTRAN_CMD.
       - name: Exported Nastran files solved in MYSTRAN
         if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
         run: |
@@ -269,7 +271,7 @@ jobs:
           chmod +x "$AIENG_MYSTRAN_CMD"
           pytest aieng-ui/backend/tests/test_software_handoff.py -k "agrees_with_calculix and not slanted" -q -rs | tee "$RUNNER_TEMP/mystran.log"
           grep -q "2 passed" "$RUNNER_TEMP/mystran.log"
-          pytest aieng-ui/backend/tests/test_analysis_convert.py -k "a_nastran_solver" -q -rs | tee "$RUNNER_TEMP/converted.log"
+          pytest aieng-ui/backend/tests/test_analysis_convert.py -k "a_nastran_solver and not bonded" -q -rs | tee "$RUNNER_TEMP/converted.log"
           grep -q "4 passed" "$RUNNER_TEMP/converted.log"
 
       # The ordinary CI lanes have no CAD/mesh stack, so this test skips itself

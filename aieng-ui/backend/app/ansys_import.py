@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from .analysis_import import _EDGES, AnalysisImportError, _File
+from .analysis_import import _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File
 
 _UNITS = {"MKS": "m, N, Pa, kg", "SI": "m, N, Pa, kg", "MPA": "mm, N, MPa, t", "BIN": "in, lbf, psi"}
 _TETS, _BRICKS = {"92", "187", "285"}, {"45", "95", "185", "186"}
@@ -29,7 +29,7 @@ _TET_SIDES = ((0, 1, 2), (0, 1, 3), (1, 2, 3), (2, 0, 3))
 _AXES = {"X": 0, "Y": 1, "Z": 2}
 # Output, solver control and numbering: nothing here changes a linear result. Four letters decide in Ansys.
 _QUIET = {
-    "SHPP", "ETCO", "KEYW", "REAL", "SECN", "SECT", "SECD", "SECO", "SECB", "SECC", "RLBL", "R", "RMOD", "ESYS", "TOFF",
+    "SHPP", "ETCO", "KEYW", "SECN", "SECT", "SECD", "SECO", "SECB", "SECC", "RLBL", "R", "ESYS", "TOFF",
     "TREF", "MPTE", "FINI", "EQSL", "CNTR", "CNCH", "NLDI", "RESC", "NSUB", "DELT", "AUTO", "KBC", "KUSE", "OUTR", "OUTP",
     "DMPO", "XMLO", "NUMO", "DOF", "EXTO", "CRPL", "TIME", "NCNV", "NEQI", "ERES", "CGLO", "TSHA", "THOP", "TRNO", "LUMP",
     "MODC", "QRDO", "MXPA", "CSCI", "FC", "END", "SAVE", "SOLC", "NROP", "PRED", "LNSR", "CNVT", "EMAT", "LVSC", "KEEP",
@@ -87,8 +87,10 @@ class _Reader:
         self.post = False
         self.types: dict[str, str] = {}
         self.options: dict[tuple[str, int], str] = {}
-        self.now = {"TYPE": "1", "MAT": "1", "ESYS": "0"}
+        self.now = {"TYPE": "1", "MAT": "1", "ESYS": "0", "REAL": "1"}
         self.raw: dict[int, tuple[str, str, str, list[int]]] = {}  # element: type, material, axes, nodes as written
+        self.real: dict[int, str] = {}  # element: its set of real constants, which names a contact pair
+        self.reach: dict[str, float] = {}  # by contact pair; negative is a distance, positive a share of the element
         self.sets: dict[str, tuple[str, set[int]]] = {}
         self.nodes: Any = None  # selected nodes and elements; None is all
         self.elements: Any = None
@@ -198,6 +200,7 @@ class _Reader:
             else:
                 raise AnalysisImportError(f"An element block of the kind {style} is not read.")
             self.raw[name] = (kind, material, axes, nodes)
+            self.real[name] = self.now["REAL"] if style == "COMPACT" else str(f[2])
 
     def read_component(self, a: list[str]) -> None:
         wide, items = _widths(self.form()), []
@@ -424,8 +427,11 @@ class _Reader:
             self.options.update({(self.key(a[0]), i): self.key(v) for i, v in enumerate(a[2:], 1) if v.strip()})
         elif name == "KEYO":
             self.options[self.key(a[0]), int(self.key(padded[1]) or 0)] = self.key(padded[2]) or "0"
-        elif name in ("TYPE", "MAT", "ESYS"):
+        elif name in ("TYPE", "MAT", "ESYS", "REAL"):
             self.now[name] = self.key(a[0])
+        elif name == "RMOD":
+            if self.key(padded[1]) == "6":
+                self.reach[self.key(a[0])] = self.number(padded[2])
         elif name == "N":
             if self.key(a[0]).isdigit():
                 self.file.nodes[int(self.key(a[0]))] = tuple(self.number(v) for v in padded[1:4])
@@ -515,6 +521,25 @@ class _Reader:
         else:
             self.press(elements, int(self.key(number) or 1), values[0])
 
+    def connect(self, pairs: dict[str, tuple[list, list]]) -> None:
+        """Bonded contact pairs as equations between nodes. Other contact is only named."""
+        solid = {self.file.side(e, i + 1) for e, ids in self.file.elements.items() for i in range(len(_SIDES[_CORNERS[len(ids)]]))}
+        done: list[tuple[set, set]] = []
+        for number, (targets, contacts) in pairs.items():
+            target, contact = ({frozenset(nodes[:4]) for _, nodes in side} for side in (targets, contacts))
+            if not target or not contact or not target | contact <= solid:
+                self.file.skip("contact or a remote point")
+            elif any(self.options.get((kind, 12), "0") not in ("5", "6") for kind, _ in contacts):
+                self.file.skip("contact that can open or slide")
+            elif not any(target <= old and contact <= new for new, old in done):  # Ansys can write a pair from both sides
+                done.append((target, contact))
+                reach = self.reach.get(number, 0.0)
+                try:
+                    self.file.bond(f"of contact pair {number}", contact, target, -reach if reach < 0 else None,
+                                   reach if reach > 0 else 0.25, over=0.02)
+                except AnalysisImportError as exc:
+                    self.file.skip(f"bonded contact ({str(exc).rstrip('.')})")
+
     def run(self) -> _File:
         file = self.file
         while self.row < len(self.lines):
@@ -587,17 +612,21 @@ class _Reader:
             file.modes = 0
         elif not file.modes:
             file.modes = 6
+        pairs: dict[str, tuple[list, list]] = defaultdict(lambda: ([], []))  # target elements, contact elements
         for name, (kind, material, _, nodes) in self.raw.items():
             sort = self.types.get(kind, "")
             if sort in _TETS | _BRICKS:
                 file.elements[name] = _solid(sort, nodes)
                 file.material_of[name] = self.names.get(material, material)
                 file.used.add(file.material_of[name])
+            elif sort in ("170", "173", "174"):
+                pairs[self.real[name]][sort != "170"].append((kind, nodes))
             elif sort not in ("154", "200"):
                 file.skip(_OTHERS.get(sort, f"elements of the type {sort or kind}"))
         if not file.elements:
             raise AnalysisImportError(f"The file has no solid elements, only {', '.join(file.unread) or 'other ones'}.")
         file.materials = {self.names.get(k, k): v for k, v in file.materials.items()}
+        self.connect(pairs)
         self.spread()
         inside = {n for ids in file.elements.values() for n in ids}
         if any(n not in inside and any(f) for n, f in self.force.items()):

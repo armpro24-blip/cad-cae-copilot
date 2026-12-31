@@ -307,8 +307,9 @@ def _nastran_deck(model: dict[str, Any]) -> str:
     numbers = {name: i for i, name in enumerate(sorted(set(model["material_of"].values())), 1)}
     modes = model["modes"]
     gravity = [] if modes else model.get("gravity", [])
+    equations = [{(node, axis): factor for axis, factor in row.items()} for node, row in model["ties"]] + model.get("links", [])
     lines = [f"SOL {103 if modes else 101}", "CEND", f"TITLE = {model.get('title', 'CAD-CAE-Copilot handoff (mm, N, MPa, tonne)')}",
-             *(["SPC = 1"] if model["held"] else []), *(["MPC = 3"] if model["ties"] else []),
+             *(["SPC = 1"] if model["held"] else []), *(["MPC = 3"] if equations else []),
              "METHOD = 4" if modes else "LOAD = 2", "DISPLACEMENT(PLOT) = ALL",
              *([] if modes else ["SPCFORCES(PLOT) = ALL", "STRESS(PLOT) = ALL"]), "BEGIN BULK", "PARAM,POST,-1"]
     if modes:  # Consistent mass, as CalculiX uses. Nastran's default lumps it at the nodes.
@@ -328,8 +329,8 @@ def _nastran_deck(model: dict[str, Any]) -> str:
     for bits in sorted(set(model["held"].values())):
         axes = "".join(str(i + 1) for i in range(3) if bits >> i & 1)
         lines.append(_narrow("SPC1", 1, axes, *sorted(n for n, b in model["held"].items() if b == bits)))
-    for node, row in model["ties"]:
-        terms = [(node, axis + 1, float(factor)) for axis, factor in row.items()]
+    for row in equations:
+        terms = [(node, axis + 1, float(factor)) for (node, axis), factor in row.items()]
         first, *others = terms
         cells = [3, *first]
         for i, term in enumerate(others):

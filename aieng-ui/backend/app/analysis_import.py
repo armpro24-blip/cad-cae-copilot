@@ -5,7 +5,7 @@ import math
 import re
 import tempfile
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +56,8 @@ class _File:
         self.pressures: list[dict[frozenset, float]] = []  # one per load: the pressure on each element side
         self.tractions: list[tuple[set[frozenset], list[float]]] = []  # sides, force per area
         self.gravity: list[list[float]] = []
+        self.links: list[dict[tuple[Any, int], float]] = []  # equations between nodes, see mesh_links
+        self.told: list[str] = []
         self.modes = 0
         self.unit: str | None = None  # the units, where the file names them
         self.unread: list[str] = []
@@ -67,6 +69,36 @@ class _File:
     def side(self, element: Any, number: int) -> frozenset:
         ids = self.elements[element]
         return frozenset(ids[i] for i in _SIDES[_CORNERS[len(ids)]][number - 1])
+
+    def free_sides(self, elements: Any) -> set[frozenset]:
+        """The outside of these elements, without sides shared with any other element."""
+        count = Counter(frozenset(ids[i] for i in side) for ids in self.elements.values() for side in _SIDES[_CORNERS[len(ids)]])
+        return {k for e in elements for i in range(len(_SIDES[_CORNERS[len(self.elements[e])]]))
+                if count[k := self.side(e, i + 1)] == 1}
+
+    def bond(self, name: str, slaves: Any, masters: set[frozenset], reach: float | None = None, share: float = 0.05,
+             over: float = float("inf")) -> None:
+        """Make the slave nodes, or the nodes of the slave sides, follow the master sides."""
+        from .mesh_links import bond
+
+        rings = {}
+        for ids in self.elements.values():
+            corners = _CORNERS[len(ids)]
+            between = dict(zip(map(frozenset, _EDGES[corners]), ids[corners:], strict=False))
+            for side in _SIDES[corners]:
+                ring = [ids[i] for i in side]
+                if (key := frozenset(ring)) in masters or key in slaves:
+                    pairs = zip(side, side[1:] + side[:1], strict=True)
+                    rings[key] = (ring + ([between[frozenset(p)] for p in pairs] if between else []), len(ring))
+        nodes = {n for s in slaves for n in (rings[s][0] if isinstance(s, frozenset) else [s])}
+        rows, free, gap = bond(self.nodes, nodes, [rings[k] for k in masters], reach, share, over)
+        if not rows and free:
+            raise AnalysisImportError(f"The bonded surfaces of {name} do not touch, so nothing would be connected.")
+        self.links += rows
+        if free:
+            self.told.append(f"{free} of {len(nodes)} nodes of the bond {name} are too far from the other surface and stay free.")
+        if gap > 1e-6 * float(np.ptp(np.array(list(self.nodes.values())), axis=0).max()):
+            self.told.append(f"The bond {name} spans a gap of up to {gap:.3g}. The gap stays in the mesh.")
 
 
 # ── Abaqus and CalculiX ─────────────────────────────────────────────────────
@@ -142,6 +174,9 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     steps: list[str] = []
     alone: set[int] = set()  # steps whose loads end with them (linear perturbation)
     late: list[tuple[int, str, dict, list]] = []
+    bonds: list[tuple[str, list[str], float | None]] = []
+    equations: list[list[str]] = []
+    node_surfaces: dict[str, list[str]] = {}
 
     def add_instance(name: str, part: dict, rows: list) -> None:
         file.nodes.update({(name, n): p for n, p in _placed(part["nodes"], rows).items()})
@@ -229,8 +264,10 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             placed = {i if isinstance(i, tuple) else (inside, i) for i in found} if inside else found
             here[kind][options[name]] |= placed
         elif name == "SURFACE":
-            if options.get("TYPE", "ELEMENT") == "ELEMENT":
-                prefix = f"{instance[0]}." if instance else ""
+            prefix = f"{instance[0]}." if instance else ""
+            if options.get("TYPE", "ELEMENT") == "NODE":
+                node_surfaces[prefix + options["NAME"]] = [row[0] for row in rows]
+            elif options.get("TYPE", "ELEMENT") == "ELEMENT":
                 surfaces[prefix + options["NAME"]] = [(row[0], (row + [""])[1].upper()) for row in rows]
         elif name == "SOLID SECTION":
             here["sections"].append((options.get("ELSET", ""), options["MATERIAL"]))
@@ -261,6 +298,14 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             alone.add(len(steps))
             if len(steps) == wanted:
                 file.modes = int(float(rows[0][0])) if rows and rows[0][0] else 10
+        elif name == "TIE" and not options.keys() & {"CYCLIC SYMMETRY", "MULTISTAGE", "FLUID PERIODIC", "TIED NSET", "CONSTRAINT RATIO"}:
+            bonds += [(options.get("NAME", ""), row, float(options.get("POSITION TOLERANCE") or 0) or None) for row in rows]
+        elif name == "EQUATION" and here is root and "INPUT" not in options:
+            values = [v for row in rows for v in row if v]
+            while values:
+                size = 3 * int(values[0])
+                equations.append(values[1:1 + size])
+                values = values[1 + size:]
         elif name in ("BOUNDARY", "CLOAD", "DLOAD", "DSLOAD"):
             late.append((len(steps), name, options, rows))
         elif name == "TRANSFORM" and options.get("TYPE", "R") == "R" and _global_axes(rows):
@@ -284,10 +329,33 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             raise AnalysisImportError(f"The file uses the surface {label}, which is not defined by element sides.")
         found = set()
         for where, side in rows:
+            if members("elset", where) - file.elements.keys():
+                raise AnalysisImportError(f"The surface {label} lies on elements that are not solid.")
+            if not side:  # only the elements are named: their outside
+                found |= file.free_sides(members("elset", where))
+                continue
             if not re.fullmatch(r"S\d", side):
                 raise AnalysisImportError(f"The surface {label} does not name its element sides.")
             found |= {file.side(e, int(side[1])) for e in members("elset", where)}
         return found
+
+    for name, (slave, master, *_), reach in bonds:
+        nodes = node_surfaces.get(slave.upper())
+        try:
+            file.bond(name, set().union(*(members("nset", v) for v in nodes)) if nodes else sides(slave), sides(master), reach)
+        except AnalysisImportError as exc:
+            file.skip(f"the bond {name} ({str(exc).rstrip('.')})")
+    for values in equations:
+        row: dict[tuple[Any, int], float] = {}
+        for label, axis, factor in zip(values[::3], values[1::3], values[2::3], strict=True):
+            found = members("nset", label)
+            if len(found) != 1 or int(axis) > 3:
+                file.skip("an equation between sets of nodes" if len(found) != 1 else "an equation with rotations")
+                break
+            entry = (next(iter(found)), int(axis) - 1)
+            row[entry] = row.get(entry, 0.0) + float(factor)
+        else:
+            file.links.append(row)
 
     # A later step keeps what it does not restate, replaces what it does and drops everything with OP=NEW.
     spread: list[tuple[str, int, Any, str, Any]] = []  # keyword, step, what it acts on, kind, value
@@ -506,6 +574,21 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
                     file.skip("a support that moves by a given distance")
                 file.held |= {(int(node), int(c) - 1) for c in axes if c in "123"}
 
+    ties = pick("MPC", ("MPCADD",) if cards["MPCADD"] else ("MPC",)) if "MPC" in chosen or start is None else set()
+    ties = ties | {v for f in cards["MPCADD"] if f[0] in ties for v in f[1:] if v}
+    for f in cards["MPC"]:
+        if f[0] in ties:
+            row: dict[tuple[Any, int], float] = {}
+            for i in (j for first in range(1, len(f) - 5, 8) for j in (first, first + 3)):
+                if f[i]:
+                    if f[i + 1] not in ("1", "2", "3"):
+                        file.skip("an MPC with rotations")
+                        break
+                    entry = (int(f[i]), int(f[i + 1]) - 1)
+                    row[entry] = row.get(entry, 0.0) + _real(f[i + 2])
+            else:
+                file.links.append(row)
+
     load_cards = ("FORCE", "PLOAD4", "GRAV")
     modal = solution in ("3", "103", "SEMODES")
     if modal:
@@ -553,7 +636,7 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
             file.pressures.append({hits[0]: value})  # twice on the same side: both act
         pressed[value][hits[0]] = value
     file.pressures += pressed.values()
-    known = {"GRID", "CTETRA", "CPYRAM", "CPENTA", "CHEXA", "MAT1", "SPC", "SPC1", *load_cards, *_QUIET}
+    known = {"GRID", "CTETRA", "CPYRAM", "CPENTA", "CHEXA", "MAT1", "SPC", "SPC1", "MPC", "MPCADD", *load_cards, *_QUIET}
     for name in cards.keys() - known:
         if cards[name]:
             file.skip(name)
@@ -806,6 +889,8 @@ def _bind(file: _File, solid: Any, topology: dict[str, Any]) -> dict[str, Any]:
             f"{np.round(high, 3).tolist()} mm. Use the geometry the mesh was made from, in the same position.")
     name, length, stress, force, density, moduli = fitting[0]
     unread, notes = list(file.unread), []
+    if file.links:
+        unread.append("bonded or coupled parts")
     kinds = file.used  # an empty name is an element whose property gives no material
     if len(kinds) != 1 or not {"modulus", "poisson"} <= file.materials.get(next(iter(kinds)), {}).keys():
         material = None

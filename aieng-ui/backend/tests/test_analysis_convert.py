@@ -78,6 +78,15 @@ def _calculix(folder: Path, text: str) -> dict[int, np.ndarray]:
             for row in block.splitlines() if row.startswith(" -1")}
 
 
+def _mystran(folder: Path, command: str, text: str) -> dict[int, np.ndarray]:
+    (folder / "a.bdf").write_text(text.replace("(PLOT)", "(PRINT)"))
+    subprocess.run([command, "a.bdf"], cwd=folder, capture_output=True, timeout=120)
+    text = (folder / "a.F06").read_text(errors="replace")
+    table = text.split("D I S P L A C E M E N T S", 1)[1].split("S P C   F O R C E S", 1)[0]
+    return {int(row[1]): np.array([float(v) for v in row[2].split()[:3]])
+            for row in re.finditer(r"^\s+(\d+)\s+0((?:\s+\S+){6})\s*$", table, re.M)}
+
+
 def _gap(a: dict, b: dict) -> float:
     assert a.keys() == b.keys()
     return max(np.abs(a[n] - b[n]).max() for n in a) / max(np.abs(v).max() for v in a.values())
@@ -128,12 +137,7 @@ def test_a_nastran_solver_gets_the_same_answer(tmp_path, kind, load):
     if not mystran:
         pytest.skip("Set AIENG_MYSTRAN_CMD to a MYSTRAN executable")
     source = _source(tmp_path, kind, LOADS[load])
-    (tmp_path / "a.bdf").write_text(convert(source, "nastran")[1].replace("(PLOT)", "(PRINT)"))
-    subprocess.run([mystran, "a.bdf"], cwd=tmp_path, capture_output=True, timeout=120)
-    text = (tmp_path / "a.F06").read_text(errors="replace")
-    table = text.split("D I S P L A C E M E N T S", 1)[1].split("S P C   F O R C E S", 1)[0]
-    found = {int(row[1]): np.array([float(v) for v in row[2].split()[:3]])
-             for row in re.finditer(r"^\s+(\d+)\s+0((?:\s+\S+){6})\s*$", table, re.M)}
+    found = _mystran(tmp_path, mystran, convert(source, "nastran")[1])
     assert _gap(_calculix(tmp_path / "ccx", source.read_text()), found) < 0.02
 
 
@@ -226,3 +230,123 @@ def test_a_connected_mesh_gives_no_warning(tmp_path):
     record = convert(_two_blocks(tmp_path, shared=True), "abaqus")[2]
     assert record["warnings"] == []
     assert {"check": "connected pieces of mesh", "value": 1} in record["checks"]
+
+
+# ── Parts that are bonded together ──────────────────────────────────────────
+
+def _layer(counts: tuple[int, int, int], bottom: float, height: float, first: int, quadratic: bool):
+    """A 60 x 20 mm layer of bricks: its nodes, and its cells with the number of their row from below."""
+    nx, ny, nz = counts
+    at = lambda i, j, k: first + i + (nx + 1) * (j + (ny + 1) * k)  # noqa: E731
+    nodes = {at(i, j, k): (60 * i / nx, 20 * j / ny, bottom + height * k / nz)
+             for i in range(nx + 1) for j in range(ny + 1) for k in range(nz + 1)}
+    cells, middle = [], {}
+    for k, j, i in np.ndindex(nz, ny, nx):
+        low = [at(i, j, k), at(i + 1, j, k), at(i + 1, j + 1, k), at(i, j + 1, k)]
+        cell = low + [n + (nx + 1) * (ny + 1) for n in low]
+        for a, b in _EDGES[8] if quadratic else ():
+            key = frozenset((cell[a], cell[b]))
+            if key not in middle:
+                middle[key] = first + 5000 + len(middle)
+                nodes[middle[key]] = tuple((np.array(nodes[cell[a]]) + nodes[cell[b]]) / 2)
+            cell.append(middle[key])
+        cells.append((cell, k))
+    return nodes, cells
+
+
+def _glued(tmp_path: Path, quadratic: bool = False, held: str = "ROOT", link: str = "*TIE, NAME=GLUE\nUNDER, OVER\n",
+           gap: float = 0.0) -> Path:
+    """Two layers with different meshes. The lower one is held at one end, the upper one pulled at the other."""
+    low_nodes, low = _layer((6, 2, 2), 0, 6, 1, quadratic)
+    top_nodes, top = _layer((9, 3, 1), 6 + gap, 4, 20001, quadratic)
+    nodes = {**low_nodes, **top_nodes}
+    column = lambda ids: "".join(f"{n},\n" for n in ids)  # noqa: E731
+    text = "*NODE\n" + "".join(f"{n}, {x}, {y}, {z}\n" for n, (x, y, z) in nodes.items())
+    for name, cells, start in (("LOW", low, 1), ("TOP", top, 1001)):
+        text += f"*ELEMENT, TYPE={'C3D20R' if quadratic else 'C3D8I'}, ELSET={name}\n" + "".join(
+            f"{e}, " + ", ".join(map(str, c[:10])) + (",\n" + ", ".join(map(str, c[10:])) if quadratic else "") + "\n"
+            for e, (c, _) in enumerate(cells, start))
+    text += "*ELSET, ELSET=UPPER_ROW\n" + column(e for e, (_, k) in enumerate(low, 1) if k == 1)
+    text += "*NSET, NSET=ROOT\n" + column(n for n, p in low_nodes.items() if p[0] == 0)
+    text += "*NSET, NSET=BOTH\n" + column(n for n, p in nodes.items() if p[0] == 0)
+    text += "*NSET, NSET=END\n" + column(n for n, p in top_nodes.items() if p[0] == 60)
+    path = tmp_path / "glued.inp"
+    path.write_text(text + "*SURFACE, NAME=OVER\nUPPER_ROW, S2\n*SURFACE, NAME=UNDER\nTOP, S1\n" + link + STEEL
+                    + "*SOLID SECTION, ELSET=LOW, MATERIAL=STEEL\n*SOLID SECTION, ELSET=TOP, MATERIAL=STEEL\n"
+                    f"*STEP\n*STATIC\n*BOUNDARY\n{held}, 1, 3\n*CLOAD\nEND, 3, -1.\n*NODE FILE\nU\n*END STEP\n")
+    return path
+
+
+@pytest.mark.parametrize("target", ["calculix", "abaqus", "ansys", "nastran"])
+@pytest.mark.parametrize("held", ["ROOT", "BOTH"])  # BOTH also holds nodes of the bonded surface
+@pytest.mark.parametrize("quadratic", [False, True])
+def test_bonded_parts_stay_bonded(tmp_path, quadratic, held, target):
+    """CalculiX bonds the source itself. The converted file has equations, also after another program's format."""
+    source = _glued(tmp_path, quadratic, held)
+    name, text, record = convert(source, target)
+    assert record["warnings"] == record["not_read"] == []
+    assert {"check": "connected pieces of mesh", "value": 1} in record["checks"]
+    there = tmp_path / f"there{Path(name).suffix}"
+    there.write_text(text)
+    assert _gap(_calculix(tmp_path / "a", source.read_text()), _calculix(tmp_path / "b", convert(there, "calculix")[1])) < 1e-6
+
+
+def test_a_nastran_solver_keeps_bonded_parts_together(tmp_path):
+    mystran = os.environ.get("AIENG_MYSTRAN_CMD")
+    if not mystran:
+        pytest.skip("Set AIENG_MYSTRAN_CMD to a MYSTRAN executable")
+    source = _glued(tmp_path)
+    assert _gap(_calculix(tmp_path / "ccx", source.read_text()), _mystran(tmp_path, mystran, convert(source, "nastran")[1])) < 0.02
+
+
+def test_a_bond_across_a_wide_gap_is_not_invented(tmp_path):
+    record = convert(_glued(tmp_path, gap=5.0), "nastran")[2]
+    assert len(record["not_read"]) == 1 and "do not touch" in record["not_read"][0]
+
+
+def test_contact_and_couplings_that_cannot_be_carried_are_named(tmp_path):
+    link = "*SURFACE INTERACTION, NAME=I\n*CONTACT PAIR, INTERACTION=I\nUNDER, OVER\n"
+    assert "*CONTACT PAIR" in convert(_glued(tmp_path, link=link), "nastran")[2]["not_read"]
+
+
+def test_equations_of_the_source_are_kept(tmp_path):
+    """Two rows that share a node, one of them on a support: solvers refuse this unless it is sorted out first."""
+    link = "*EQUATION\n2\n20001, 3, 1., 20002, 3, -1.\n2\n20002, 3, 2., 1, 3, -2.\n*TIE, NAME=GLUE\nUNDER, OVER\n"
+    source = _glued(tmp_path, link=link)
+    moved = _calculix(tmp_path / "a", convert(source, "calculix")[1])
+    assert abs(moved[20001][2]) < 1e-12 and abs(moved[20002][2]) < 1e-12
+    assert max(abs(v).max() for v in moved.values()) > 1e-4
+
+
+def _ansys_glued(tmp_path: Path, behaviour: str) -> Path:
+    """The two layers of ``_glued`` as Workbench writes them, with a contact pair between them."""
+    low_nodes, low = _layer((6, 2, 2), 0, 6, 1, False)
+    top_nodes, top = _layer((9, 3, 1), 6, 4, 20001, False)
+    nodes = {**low_nodes, **top_nodes}
+    row = lambda *values: "".join(f"{v:9d}" for v in values)  # noqa: E731
+    lines = ["/units,MPA", "/prep7", "et,1,185", "keyo,1,2,2", f"nblock,3,,{len(nodes)}", "(1i9,3e20.9e3)"]
+    lines += [f"{n:9d}" + "".join(f"{v:20.9E}" for v in p) for n, p in nodes.items()] + ["-1"]
+    lines += [f"eblock,19,solid,,{len(low) + len(top)}", "(19i9)"]
+    lines += [row(1, 1, 1, 1, 0, 0, 0, 0, 8, 0, e, *c) for e, (c, _) in enumerate([*low, *top], 1)] + ["-1"]
+    lines += ["mp,ex,1,210000", "mp,nuxy,1,0.3", "*set,tid,3", "*set,cid,2", "et,tid,170", "et,cid,174",
+              f"keyo,cid,12,{behaviour}", "keyo,cid,2,0"]
+    contact = [c[:4] for c, _ in top]
+    target = [c[4:8] for c, k in low if k == 1]
+    lines += [f"eblock,10,,,{len(contact) + len(target)}", "(15i9)"]
+    lines += [row(501 + i, 2, 2, 2, 0, *c) for i, c in enumerate(contact)]
+    lines += [row(701 + i, 3, 2, 2, 0, *c) for i, c in enumerate(target)] + ["-1", "rmod,cid,6,0."]
+    lines += ["/solu", "antype,0"] + [f"d,{n},all,0" for n, p in low_nodes.items() if p[0] == 0]
+    lines += [f"f,{n},fz,-1" for n, p in top_nodes.items() if p[0] == 60] + ["solve"]
+    path = tmp_path / "ds.dat"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_bonded_contact_from_ansys_moves_like_the_same_bond_from_abaqus(tmp_path):
+    first, second = convert(_ansys_glued(tmp_path, "5"), "calculix"), convert(_glued(tmp_path), "calculix")
+    assert first[2]["not_read"] == first[2]["warnings"] == []
+    assert _gap(_calculix(tmp_path / "a", first[1]), _calculix(tmp_path / "b", second[1])) < 1e-6
+
+
+def test_contact_from_ansys_that_can_open_is_named(tmp_path):
+    assert convert(_ansys_glued(tmp_path, "0"), "abaqus")[2]["not_read"] == ["contact that can open or slide"]
