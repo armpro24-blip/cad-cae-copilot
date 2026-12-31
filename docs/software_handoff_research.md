@@ -193,6 +193,25 @@ To reproduce, use the linked triangle deck above, load 1993. The ordered XY vert
 
 The [CalculiX manual, section 6.2.11](https://www.dhondt.de/ccx_2.24.pdf#page=104) describes expansion of S3 into a wedge. [MYSTRAN has separate triangular shell bending routines](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Source/EMG/EMG4/TRIANGULAR_SHELL_ELEMENTS.f03#L155-L174). The test isolates a difference in the discrete response of the element and its supports. It does not identify a specific internal mechanism or establish which displacement is more accurate. Check mesh convergence before relying on bending results.
 
+#### Matched mesh refinement
+
+The two solvers did not converge together through 1,024 triangles. The table gives vertical tip displacement at (50, 50) in source length units. Changes use the previous mesh for each solver. The absolute gap uses MYSTRAN as the denominator, not as ground truth.
+
+| Triangles | MYSTRAN CTRIA3 | Change | CalculiX S3 | Change | Gap |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 832.3859 | — | 254.632 | — | 69.41% |
+| 4 | 540.6908 | -35.04% | 15.9695 | -93.73% | 97.05% |
+| 16 | 459.3186 | -15.05% | 1.2271 | -92.32% | 99.73% |
+| 64 | 436.649 | -4.94% | 0.905917 | -26.17% | 99.79% |
+| 256 | 430.2874 | -1.46% | 3.19416 | +252.59% | 99.26% |
+| 1024 | 428.3999 | -0.44% | 11.8977 | +272.48% | 97.22% |
+
+For case 2 above, divide each leg into 1, 2, 4, 8, 16 and 32 equal intervals. Split grid squares along the southwest to northeast diagonal and orient all faces toward +Z. Clamp all six degrees of freedom along Y = 0. Keep thickness and pressure unchanged. The converter wrote the CalculiX inputs from the corresponding MYSTRAN meshes. Checks covered node positions, ordered connectivity, material, offset, pressure and restraints. Total reaction balanced the applied 1375 within 0.001 at every level.
+
+The diagnostic required both absolute changes and the gap below 1% on two consecutive refinements. No level met all three conditions. MYSTRAN met its own change criterion once. CalculiX reached its lowest sampled displacement at 64 triangles and then rose sharply. An independent 64-triangle CalculiX input using equivalent nodal forces reproduced 0.905917 without conversion.
+
+At 4,096 triangles MYSTRAN failed to allocate memory during factorization under a 2 GiB process limit. There is no paired result at that level. This test establishes neither a common limit nor a physically accurate deflection.
+
 ## Reading files from other programs
 
 Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.
