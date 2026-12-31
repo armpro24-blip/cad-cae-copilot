@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -186,3 +187,29 @@ def test_doubtful_comparisons_carry_a_caution(step):
     assert "25.4 times" in inch["cautions"][0]
     other = file_compare.compare_files(old, Path(step("ball", lambda: b3d.Sphere(20))))
     assert "almost no surface in common" in other["cautions"][0]
+
+
+def test_a_move_says_which_way_unless_the_moves_differ(step):
+    one = file_compare.compare_files(Path(step("old", _plate)), Path(step("shifted_x", lambda: _plate(holes=(*CORNERS[:3], (-40, -25))))))
+    assert one["changes"][0]["by"] == [5, 0, 0]
+    apart = file_compare.compare_files(
+        Path(step("old", _plate)), Path(step("apart", lambda: _plate(holes=((40, 25), (-40, 25), *CORNERS[2:])))))
+    assert [(c["kind"], c["count"], "by" in c) for c in apart["changes"]] == [("hole_moved", 2, False)]
+
+
+def test_the_list_is_saved_as_a_page_and_never_over_a_file(step, tmp_path):
+    new = step("shifted_x", lambda: _plate(holes=(*CORNERS[:3], (-40, -25))))
+    wanted = tmp_path / "for the customer" / "changes.html"
+    ask = {"old_path": step("old", _plate), "new_path": new, "output_path": str(wanted)}
+    first = file_compare.tell_agent(tmp_path / "store", ask)
+    assert first["user_files"] == [str(wanted)]
+    page = wanted.read_text(encoding="utf-8")
+    assert "Hole Ø 6.6 moved by 5 mm" in page and "<td>5, 0, 0</td>" in page
+
+    wanted.write_text("mine", encoding="utf-8")
+    second = file_compare.tell_agent(tmp_path / "store", ask)
+    assert wanted.read_text(encoding="utf-8") == "mine"
+    assert second["user_files"] == [str(wanted.with_name("changes-2.html"))]
+
+    for path in ("changes.html", str(tmp_path / "changes.docx"), "\\\\server\\share\\changes.pdf"):
+        assert file_compare.tell_agent(tmp_path / "store", {**ask, "output_path": path})["code"] == "invalid_output_path"

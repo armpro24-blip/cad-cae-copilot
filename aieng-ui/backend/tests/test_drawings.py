@@ -202,11 +202,14 @@ def test_no_geometry_is_refused(workbench) -> None:
     assert workbench.get(f"/api/projects/{project_id}/drawing.exe").status_code == 404
 
 
-def test_report_pdf(workbench, monkeypatch) -> None:
+def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
     if html_pdf.find_browser():
         report = runtime.invoke_tool("report.generate", {"project_id": project_id, "format": "pdf"})
         assert report["format"] == "pdf", report["warnings"]
+        wanted = tmp_path / "customer" / "strength.pdf"
+        sent = runtime.invoke_tool("report.generate", {"project_id": project_id, "output_path": str(wanted)})
+        assert sent["user_files"] == [str(wanted)] and wanted.read_bytes().startswith(b"%PDF")
         assert Path(report["pdf_path"]).read_bytes().startswith(b"%PDF")
 
     monkeypatch.setattr(html_pdf, "find_browser", lambda: None)

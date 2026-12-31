@@ -5,6 +5,7 @@ A project lives inside the application's data folder, and nobody looks for a dra
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,22 @@ def save(settings: Settings, project_id: str, output_path: str, content: bytes) 
     target.parent.mkdir(exist_ok=True)
     made = [_copy_bytes(content, target.with_suffix(wanted.suffix))]
     return {"path": made[0], **(_place(made, wanted, prefix=False) if named else copies(settings, project_id, made))}
+
+
+def wanted_file(output_path: Any, suffixes: tuple[str, ...]) -> Path:
+    """The full path that the user gave for a finished document. ``ValueError`` says what is wrong with it."""
+    wanted = Path(str(output_path or ""))
+    if not wanted.is_absolute() or wanted.drive.startswith("\\\\") or wanted.suffix.lower() not in suffixes:
+        raise ValueError(f"output_path must be a full path on a drive with a letter, ending in {' or '.join(suffixes)}.")
+    return wanted
+
+
+def place(content: bytes, wanted: Path) -> dict[str, Any]:
+    """Write a finished document where the user wants it. A file that is already there stays: the next free name is used."""
+    with tempfile.TemporaryDirectory(prefix="aieng-document-") as folder:
+        made = Path(folder) / wanted.name
+        made.write_bytes(content)
+        return _place([str(made)], wanted, prefix=False)
 
 
 def export(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
