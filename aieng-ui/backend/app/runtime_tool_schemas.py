@@ -2623,6 +2623,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         ),
         "properties": {
             "step_path": {"type": "string", "description": "Absolute path of the STEP, IGES, BREP or FreeCAD file to analyse."},
+            "remove_below_mm": {
+                "type": "number", "exclusiveMinimum": 0,
+                "description": ("Leave out holes, recesses and raised details up to this size, when meshing fails or takes "
+                                "long. Details used by fix or load stay. Tell the user what `simplified` lists and every "
+                                "place in stress_check.need_a_look. New project only."),
+            },
             "contact": {
                 "type": "object", "additionalProperties": False,
                 "description": ("Frictionless planar pairs in mm STEP. Prescribe motions restraining each solid "
