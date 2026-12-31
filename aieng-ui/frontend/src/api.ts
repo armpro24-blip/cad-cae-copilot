@@ -101,6 +101,8 @@ export type Conversion = {
   checks?: { check: string; value: number | number[] }[];
   warnings?: string[];
   notes?: string[];
+  /** Where the loads and supports act on the mesh of the source file. */
+  surface_checks?: string[];
   not_carried?: string[];
   not_read?: string[];
   problems?: string[];

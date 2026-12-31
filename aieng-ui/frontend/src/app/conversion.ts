@@ -5,7 +5,7 @@ export const TARGETS: Record<ConversionTarget, string> = {
 };
 
 const ANALYSIS: ConversionTarget[] = ["abaqus", "ansys", "nastran", "calculix"];
-export const CAD = [".sldprt", ".ipt", ".prt", ".catpart", ".f3d", ".fcstd"];
+export const CAD = [".sldprt", ".ipt", ".prt", ".catpart", ".f3d", ".fcstd", ".igs", ".iges", ".brep", ".brp"];
 /** A .inp or .dat file can come from two programs, so those offer every target. */
 const OWN: Record<string, ConversionTarget | null> = { ".inp": null, ".dat": null, ".bdf": "nastran", ".nas": "nastran", ".cdb": "ansys" };
 
@@ -32,7 +32,7 @@ export function targetsFor(name: string): ConversionTarget[] | string {
   if (CAD.includes(suffix)) return ["step"];
   if (Object.hasOwn(OWN, suffix)) return ANALYSIS.filter((target) => target !== OWN[suffix]);
   if ([".step", ".stp"].includes(suffix)) return "Nearly every CAD program opens STEP files directly.";
-  if ([".sldasm", ".iam", ".catproduct", ".asm", ".f3z"].includes(suffix)) return "Assemblies are not read. Convert the parts one by one.";
+  if ([".sldasm", ".iam", ".catproduct", ".asm", ".f3z"].includes(suffix)) return "Assemblies are not read. Save the assembly as STEP in its CAD program, or convert the parts one by one.";
   return "This file type is not read.";
 }
 
