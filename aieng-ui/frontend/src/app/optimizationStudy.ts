@@ -362,14 +362,6 @@ export function groupCandidatesByFeasibility(
 }
 
 /**
- * A composer-ready accept draft for a candidate. The panel uses this to hand the
- * user a pre-filled command that flows through the existing approval-gated path.
- */
-export function acceptDraftForCandidate(candidateId: string): string {
-  return `/design-study accept candidate ${candidateId}`;
-}
-
-/**
  * Format a metric value for display. Numbers get 4-decimal rounding; null shows as "—".
  */
 export function formatMetricValue(value: number | string | null | undefined): string {

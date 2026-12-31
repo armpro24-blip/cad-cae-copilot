@@ -48,17 +48,6 @@ export function groupFindingsBySeverity(findings: CritiqueFinding[] | undefined)
   return groups;
 }
 
-/**
- * A fix draft for the agent task for a finding, or null when it carries no
- * `suggested_fix`. The suggested fix becomes the goal; the
- * the connected agent resolves it to a concrete edit.
- */
-export function fixDraftForFinding(finding: CritiqueFinding): string | null {
-  const fix = (finding.suggested_fix ?? "").trim();
-  if (!fix) return null;
-  return fix;
-}
-
 function safeCount(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
@@ -75,9 +64,4 @@ export function fastenerPlanSummary(plan: StandardFastenerPlanSummary | null | u
   if (planned <= 0) return matchLabel;
   const planLabel = planned === 1 ? "1 advisory fastener plan" : `${planned} advisory fastener plans`;
   return `${matchLabel}; ${planLabel}`;
-}
-
-export function fastenerPlanDraft(plan: StandardFastenerPlanSummary | null | undefined): string | null {
-  if (!fastenerPlanHasMatches(plan)) return null;
-  return "Insert standard fasteners for matched mounting holes";
 }

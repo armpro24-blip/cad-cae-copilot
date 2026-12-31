@@ -4,7 +4,6 @@ import {
   isSizingSweepReportMeaningful,
   sizingSweepRows,
   sizingSweepSummary,
-  sizingSweepWinnerDraft,
 } from "./sizingSweepReport";
 import type { SizingSweepReport } from "../types";
 
@@ -75,19 +74,6 @@ describe("sizingSweepRows", () => {
   });
 });
 
-describe("sizingSweepWinnerDraft", () => {
-  it("drafts the change when safe to apply", () => {
-    expect(sizingSweepWinnerDraft(makeReport())).toBe("Set thickness to 3");
-  });
-
-  it("returns null when no recommendation", () => {
-    expect(sizingSweepWinnerDraft(makeReport({ recommended: null, safe_to_apply: false }))).toBeNull();
-  });
-
-  it("returns null when parameter name is missing", () => {
-    expect(sizingSweepWinnerDraft(makeReport({ parameter_name: undefined }))).toBeNull();
-  });
-});
 
 describe("sizingSweepSummary", () => {
   it("summarizes recommendation", () => {

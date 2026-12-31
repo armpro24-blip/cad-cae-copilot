@@ -57,7 +57,7 @@ export type RecentActivityResponse = {
   latest_ts?: number | null;
 };
 
-export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf"
+export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf" | "bom?format=xlsx"
   | "handoff-cad.zip" | "handoff-abaqus.zip" | "handoff-ansys.zip" | "handoff-nastran.zip";
 
 export type ConversionTarget = "step" | "freecad" | "abaqus" | "ansys" | "nastran" | "calculix";
@@ -298,16 +298,6 @@ export const api = {
     request<ToleranceStackupReportResponse>(`/api/projects/${projectId}/tolerance-stackup-report`, { signal }),
   getDesignStudySummary: (projectId: string, signal?: AbortSignal) =>
     request<Record<string, unknown>>(`/api/projects/${projectId}/design-study/summary`, { signal }),
-  runDesignStudyCandidates: (
-    projectId: string,
-    payload: { candidate_ids?: string[]; compile?: boolean; max_candidates?: number } = {},
-  ) =>
-    request<Record<string, unknown>>(`/api/projects/${projectId}/design-study/run-candidates`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      timeoutMs: 120000,
-    }),
   exportReviewSupportPacket: (projectId: string, payload: { packet_id?: string; include_preview_markdown?: boolean } = {}) =>
     request<ReviewSupportPacketResponse>(`/api/projects/${projectId}/review-support-packet/export`, {
       method: "POST",

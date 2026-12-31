@@ -5644,11 +5644,6 @@ textarea {
   grid-column: 1 / -1;
 }
 
-.critique-fastener-action {
-  grid-column: 2;
-  grid-row: 1;
-}
-
 .critique-row-main {
   display: flex;
   align-items: center;
@@ -5675,7 +5670,10 @@ textarea {
   color: #9fb6d6;
 }
 
-.critique-fix,
+.critique-suggestion {
+  flex-basis: 100%;
+}
+
 .readiness-add {
   appearance: none;
   flex: 0 0 auto;
@@ -5690,24 +5688,20 @@ textarea {
   cursor: pointer;
 }
 
-.critique-fix:hover:not(:disabled),
 .readiness-add:hover:not(:disabled) {
   background: rgba(56, 189, 248, 0.2);
 }
 
-.critique-fix:disabled,
 .readiness-add:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.critique-foot,
 .readiness-foot {
   color: #7f93b4;
   font-size: 11px;
 }
 
-.critique-foot code,
 .readiness-foot code {
   padding: 0 4px;
   border-radius: 4px;
@@ -5913,35 +5907,6 @@ textarea {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-}
-
-.sizing-sweep-action,
-.mesh-convergence-action,
-.tolerance-stackup-action {
-  appearance: none;
-  flex: 0 0 auto;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  background: rgba(56, 189, 248, 0.1);
-  color: #bfe3ff;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.sizing-sweep-action:hover:not(:disabled),
-.mesh-convergence-action:hover:not(:disabled),
-.tolerance-stackup-action:hover:not(:disabled) {
-  background: rgba(56, 189, 248, 0.2);
-}
-
-.sizing-sweep-action:disabled,
-.mesh-convergence-action:disabled,
-.tolerance-stackup-action:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .sizing-sweep-table-wrap,
@@ -6155,29 +6120,6 @@ textarea {
   min-width: 0;
 }
 
-.optimization-run {
-  appearance: none;
-  flex: 0 0 auto;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(52, 211, 153, 0.45);
-  background: rgba(52, 211, 153, 0.1);
-  color: #b8f0d6;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.optimization-run:hover:not(:disabled) {
-  background: rgba(52, 211, 153, 0.2);
-}
-
-.optimization-run:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .optimization-warnings {
   display: flex;
   flex-direction: column;
@@ -6358,33 +6300,6 @@ textarea {
   font-weight: 650;
 }
 
-.optimization-accept {
-  appearance: none;
-  flex: 0 0 auto;
-  align-self: flex-start;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  background: rgba(56, 189, 248, 0.1);
-  color: #bfe3ff;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.optimization-accept:hover:not(:disabled) {
-  background: rgba(56, 189, 248, 0.2);
-}
-
-.optimization-accept-disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-  border-color: rgba(148, 163, 184, 0.3);
-  background: rgba(148, 163, 184, 0.08);
-  color: #94a3b8;
-}
-
 .optimization-recommendation {
   display: flex;
   flex-direction: column;
@@ -6447,17 +6362,6 @@ textarea {
   font-size: 11px;
   color: #b9c9e3;
   margin: 0;
-}
-
-.optimization-foot {
-  color: #7f93b4;
-  font-size: 11px;
-}
-
-.optimization-foot code {
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--surface-nested);
 }
 
 /* ── Optimization panel deepening ─────────────────────────────────────────── */
@@ -12930,13 +12834,6 @@ textarea:focus,
   color: var(--text-tertiary);
   white-space: nowrap;
 }
-/* Action row inside a panel body (moved out of headers, which are now toggles). */
-.insp-panel-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 /* Keep the 3D viewer (the product's hero) from being crowded out by a tall
    header (#401). On narrow/short viewports the workflow stepper + results hero
    can wrap tall enough to starve the flex:1 stage below it; cap the header and

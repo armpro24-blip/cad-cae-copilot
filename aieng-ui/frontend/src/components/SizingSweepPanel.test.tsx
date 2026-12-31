@@ -1,8 +1,8 @@
 /**
  * @vitest-environment happy-dom
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 
 import { SizingSweepPanel } from "./SizingSweepPanel";
 import { openPanel } from "../test/openPanel";
@@ -58,29 +58,15 @@ describe("SizingSweepPanel", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders the variant table and winner button", () => {
-    const onUseInChat = vi.fn();
-    render(<SizingSweepPanel report={makeReport()} onUseInChat={onUseInChat} />);
+  it("renders the variant table", () => {
+    render(<SizingSweepPanel report={makeReport()} />);
     expect(screen.getByText("Sizing sweep")).toBeTruthy();
     openPanel(/Sizing sweep/i);
-    expect(screen.getByRole("button", { name: "Run again" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Apply winner" })).toBeTruthy();
     expect(screen.getAllByRole("row")).toHaveLength(3); // header + 2 variants
   });
 
-  it("drafts a repeat sizing sweep with feature id, parameter, values, and constraints", () => {
-    const onUseInChat = vi.fn();
-    render(<SizingSweepPanel report={makeReport()} onUseInChat={onUseInChat} />);
-    openPanel(/Sizing sweep/i);
-    fireEvent.click(screen.getByRole("button", { name: "Run again" }));
-    expect(onUseInChat).toHaveBeenCalledWith(
-      "Run opt.sizing_sweep project_id=proj_1 featureId=feat_wall parameterName=thickness values=[2, 3] objective=min_mass stress_limit=250 safety_factor=1.5 apply_winner=false",
-    );
-  });
-
   it("says why a value that met the limits is not recommended", () => {
-    const onUseInChat = vi.fn();
-    render(<SizingSweepPanel onUseInChat={onUseInChat} report={{
+    render(<SizingSweepPanel report={{
       ...makeReport(), parameter_name: "thickness_mm", recommended: null, safe_to_apply: false,
       recommendation_reason: "Load sensitivity: no_margin. See load_margin.",
       load_margin: {
@@ -93,9 +79,6 @@ describe("SizingSweepPanel", () => {
     expect(screen.getByText(/thickness 3 mm passes under the load you gave\. With 10% more load, tilted 5°, displacement reaches 0.611 mm, above the 0.58 mm limit/)).toBeTruthy();
     expect(screen.getByText("withdrawn")).toBeTruthy();
     expect(screen.queryByText("feasible")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Apply winner" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Run again" }));
-    expect(onUseInChat).toHaveBeenCalledWith(expect.stringContaining("check_margin=true"));
   });
 
   it("says when the load check itself did not finish", () => {
@@ -117,13 +100,5 @@ describe("SizingSweepPanel", () => {
     openPanel(/Sizing sweep/i);
     expect(screen.getByText("Screening winner not verified: solver_error.")).toBeTruthy();
     expect(screen.getByText("withdrawn")).toBeTruthy();
-  });
-
-  it("drafts the winner on button click", () => {
-    const onUseInChat = vi.fn();
-    render(<SizingSweepPanel report={makeReport()} onUseInChat={onUseInChat} />);
-    openPanel(/Sizing sweep/i);
-    fireEvent.click(screen.getByRole("button", { name: "Apply winner" }));
-    expect(onUseInChat).toHaveBeenCalledWith("Set thickness to 3");
   });
 });

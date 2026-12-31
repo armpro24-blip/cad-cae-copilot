@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  acceptDraftForCandidate,
   formatMetricValue,
   groupCandidatesByFeasibility,
   isStudyMeaningful,
@@ -287,11 +286,6 @@ describe("groupCandidatesByFeasibility", () => {
   });
 });
 
-describe("acceptDraftForCandidate", () => {
-  it("returns a composer-ready draft", () => {
-    expect(acceptDraftForCandidate("candidate_42")).toBe("/design-study accept candidate candidate_42");
-  });
-});
 
 describe("formatMetricValue", () => {
   it("formats numbers compactly", () => {

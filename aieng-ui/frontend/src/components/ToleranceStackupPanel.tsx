@@ -5,7 +5,6 @@ import {
   formatCompact,
   isToleranceStackupReportMeaningful,
   toleranceStackupRows,
-  toleranceStackupRunDraft,
   toleranceStackupSummary,
 } from "../app/toleranceStackupReport";
 import type { ToleranceStackupReport } from "../types";
@@ -13,13 +12,10 @@ import { PanelShell } from "./PanelShell";
 
 type ToleranceStackupPanelProps = {
   report: ToleranceStackupReport | null;
-  /** Put a read-only cad.tolerance_stackup rerun into the agent task. */
-  onUseInChat?: (draft: string) => void;
 };
 
-export function ToleranceStackupPanel({ report, onUseInChat }: ToleranceStackupPanelProps) {
+export function ToleranceStackupPanel({ report }: ToleranceStackupPanelProps) {
   const rows = useMemo(() => (report ? toleranceStackupRows(report) : []), [report]);
-  const runDraft = useMemo(() => (report ? toleranceStackupRunDraft(report) : null), [report]);
   const drivers = useMemo(() => (report ? controllingNames(report) : []), [report]);
 
   if (!isToleranceStackupReportMeaningful(report)) return null;
@@ -30,20 +26,6 @@ export function ToleranceStackupPanel({ report, onUseInChat }: ToleranceStackupP
       title="Tolerance stack-up"
       summary={toleranceStackupSummary(report!)}
     >
-      {runDraft ? (
-        <div className="insp-panel-actions">
-          <button
-            type="button"
-            className="tolerance-stackup-action"
-            onClick={() => onUseInChat?.(runDraft)}
-            disabled={!onUseInChat}
-            title="Put a read-only cad.tolerance_stackup call into the agent task"
-          >
-            Recheck
-          </button>
-        </div>
-      ) : null}
-
       <div className="tolerance-stackup-metrics">
         <div>
           <span>Worst-case</span>

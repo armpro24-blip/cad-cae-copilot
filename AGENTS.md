@@ -336,6 +336,31 @@ changing code:
   hidden cross-file coupling. Use TypeScript build results and reference searches
   to prove that cleanup is safe.
 
+### Page or chat: decide before adding a control
+
+The user talks to an agent and looks at this page. Give each its own job:
+
+- **The page** is for what a person must see, point at or approve: the 3D model, results,
+  comparisons, the selection, approvals, undo and downloads.
+- **The chat** is for everything one sentence can say. The agent offers it at the end of its
+  answer, once, when it is useful. The wording lives in the server instructions
+  (`_SERVER_DESCRIPTION` in `aieng-ui/backend/app/mcp_server.py`, kept under 2,000
+  characters because some clients cut longer text).
+
+Before adding a button, panel, tab or page, answer two questions:
+
+1. Does the user look at, point at or approve something there? If not, do not add it.
+2. Does it only write a sentence for the agent, or ask for something the agent knows or can ask
+   in the chat? Then it belongs in the chat.
+
+So a new tool, file format or option needs an MCP tool and a clear answer, and usually no new
+control. A new download joins the **Export** menu. If a page is the only way to do something,
+say why in the pull request.
+
+Measured on this page (2026-12): a file-conversion page, a materials and parts library, and
+"Fix" / "Finer mesh" / "Apply winner" buttons had all been built although they only restated
+what the agent could offer in one sentence. Their entries were removed.
+
 ### Agent run display state
 
 > **Post-cutover note (#17, #8).** The in-UI chat and its run→transcript
@@ -381,7 +406,7 @@ Surviving pieces, still used and still accurate:
 **Workbench layout.** The model and its result fill the window. Left: parts,
 faces, loads, supports and hot spots
 ([`ModelBrowser.tsx`](aieng-ui/frontend/src/components/workbench/ModelBrowser.tsx)).
-Right: one inspector with Task / Compare / Checks / Library tabs
+Right: one inspector with Task / Compare / Checks tabs
 ([`Inspector.tsx`](aieng-ui/frontend/src/components/workbench/Inspector.tsx)).
 Bottom: three separate verdicts — did it solve, can it be trusted, does it pass
 ([`verdicts.ts`](aieng-ui/frontend/src/app/verdicts.ts)). They only word
@@ -402,7 +427,9 @@ reads "Solve again to know", because its comparison describes the earlier shape.
   snapshot reads "not recorded"; a neighbouring one is never substituted. It opens
   on the latest run against the last one that solved another geometry revision.
 - **Convert page** (`#convert`, [`ConvertPage.tsx`](aieng-ui/frontend/src/components/ConvertPage.tsx)).
-  One file in, one ZIP out, without a project or an agent. `POST /api/conversions` runs
+  One file in, one ZIP out, without a project or an agent. No button leads here: the connected
+  agent offers the file in the chat when a part or analysis is finished, and the page opens for a
+  dropped file that the workbench cannot show. `POST /api/conversions` runs
   `aieng.convert_file` on the upload and keeps the result for a day. The page only words that
   tool's answer. A file dropped anywhere goes through
   [`useFileIntake.ts`](aieng-ui/frontend/src/app/useFileIntake.ts): models open as a project,
@@ -437,28 +464,23 @@ single-part edit.
   After typing a value, **Review** opens a proposal (`parametric-edit-proposals`)
   below the dimension with the change and its risks. The model changes only on
   **Apply**.
-- **Sibling read-only panels (Checks tab).** Their action buttons put a sentence
-  into the Task tab's goal field. They surface backend audits the agent already produces:
+- **Sibling read-only panels (Checks and Compare tabs).** They show backend audits the agent
+  already produces and have no action buttons: the agent proposes the next step in the chat.
   - **Critique panel** ([`CritiquePanel.tsx`](aieng-ui/frontend/src/components/CritiquePanel.tsx),
     `useProjectCritique` → `GET /api/projects/{id}/critique`, shaped by
     [`critiqueFindings.ts`](aieng-ui/frontend/src/app/critiqueFindings.ts)) — the
-    deterministic `cad.critique` findings grouped by severity; each finding's
-    **Fix** button makes the suggested fix the task goal.
+    deterministic `cad.critique` findings grouped by severity, each with its
+    suggested fix.
   - **Sizing Sweep panel** ([`SizingSweepPanel.tsx`](aieng-ui/frontend/src/components/SizingSweepPanel.tsx),
     `useSizingSweepReport` → `GET /api/projects/{id}/sizing-sweep-report`,
     shaped by [`sizingSweepReport.ts`](aieng-ui/frontend/src/app/sizingSweepReport.ts)) —
     renders the latest `analysis/sizing_sweep_report.json` (written by
-    `opt.sizing_sweep`) as a ranked variant table; the **Apply winner** button
-    makes applying the winner the task goal.
+    `opt.sizing_sweep`) as a ranked variant table.
   - **Mesh Convergence panel** ([`MeshConvergencePanel.tsx`](aieng-ui/frontend/src/components/MeshConvergencePanel.tsx),
     `useMeshConvergenceReport` → `GET /api/projects/{id}/mesh-convergence-report`,
     shaped by [`meshConvergenceReport.ts`](aieng-ui/frontend/src/app/meshConvergenceReport.ts)) —
     renders the latest `analysis/mesh_convergence_report.json` (written by
-    `cae.mesh_convergence`) with per-metric GCI / apparent-order / verdict; a
-    **Finer mesh** button makes a study at half the finest size the task goal when
-    the result is not converged.
-  All are read-only (run no solver, mutate nothing); actions flow through the
-  existing plan-confirmed CAD-edit path or the approval-gated solver path.
+    `cae.mesh_convergence`) with per-metric GCI / apparent-order / verdict.
 - **Assembly-check viewer overlay (in-3D affordance).** The model viewer has a
   "Assembly problems" toggle ([`ModelViewer.tsx`](aieng-ui/frontend/src/components/ModelViewer.tsx),
   fed by `useGeometryReport` → `GET /api/projects/{id}/geometry-report`, shaped by

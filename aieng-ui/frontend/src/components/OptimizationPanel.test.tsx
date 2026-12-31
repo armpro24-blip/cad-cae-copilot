@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { describe, expect, it, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
 import { OptimizationPanel } from "./OptimizationPanel";
@@ -69,7 +69,7 @@ describe("OptimizationPanel", () => {
   };
 
   it("compares edits without ranking artifacts or promotion controls and discloses indexed grids", () => {
-    render(<OptimizationPanel study={null} editComparison={comparison} onRunCandidates={vi.fn()} />);
+    render(<OptimizationPanel study={null} editComparison={comparison} />);
     openPanel(/Optimization study/);
     const region = screen.getByRole("region", { name: "Edit comparison" });
     for (const text of ["rib · width", "Governing case: unknown", "pad: 500 N [0, 0, -1]", "Displacement change: +10%", "7 / 12", "Retained for review only",
@@ -105,19 +105,18 @@ describe("OptimizationPanel", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders candidate groups and accept button", () => {
+  it("renders candidate groups", () => {
     const study = makeStudy({
       candidates: [
         { candidate_id: "c1", rank: 1, feasibility: "feasible", score: 0.9, confidence: "high" },
       ],
       safe_to_accept: true,
     });
-    render(<OptimizationPanel study={study} onUseInChat={vi.fn()} />);
+    render(<OptimizationPanel study={study} />);
     expect(screen.getByText("Optimization study")).toBeTruthy();
     openPanel(/Optimization study/i);
     expect(screen.getByText("#1")).toBeTruthy();
     expect(screen.getByText("c1")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Accept/i })).toBeTruthy();
   });
 
   it("renders study overview with objective, constraints, and ranking summary", () => {
@@ -246,43 +245,6 @@ describe("OptimizationPanel", () => {
     expect(screen.getByText("c2")).toBeTruthy();
     expect(screen.getByText("compile_failed")).toBeTruthy();
     expect(screen.getByText("build error")).toBeTruthy();
-  });
-
-  it("drafts accept command via onUseInChat", () => {
-    const onUseInChat = vi.fn();
-    const study = makeStudy({
-      candidates: [{ candidate_id: "c1", rank: 1, feasibility: "feasible" }],
-      safe_to_accept: true,
-    });
-    render(<OptimizationPanel study={study} onUseInChat={onUseInChat} />);
-    openPanel(/Optimization study/i);
-    // There is only one enabled Accept button in this single-feasible-candidate study
-    const acceptBtn = screen.getAllByRole("button", { name: /Accept/i }).find((b) => !b.hasAttribute("disabled"));
-    expect(acceptBtn).toBeTruthy();
-    fireEvent.click(acceptBtn!);
-    expect(onUseInChat).toHaveBeenCalledWith("/design-study accept candidate c1");
-  });
-
-  it("runs candidate patches through the explicit derived-workspace action", () => {
-    const onRunCandidates = vi.fn();
-    const study = makeStudy({
-      candidates: [{ candidate_id: "c1", rank: 1, feasibility: "unknown" }],
-    });
-    render(<OptimizationPanel study={study} onRunCandidates={onRunCandidates} />);
-    openPanel(/Optimization study/i);
-
-    fireEvent.click(screen.getByRole("button", { name: /Run candidates/i }));
-    expect(onRunCandidates).toHaveBeenCalledTimes(1);
-  });
-
-  it("disables the run-candidates action while busy", () => {
-    const study = makeStudy({
-      candidates: [{ candidate_id: "c1", rank: 1, feasibility: "unknown" }],
-    });
-    render(<OptimizationPanel study={study} onRunCandidates={vi.fn()} running />);
-    openPanel(/Optimization study/i);
-
-    expect(screen.getByRole("button", { name: /Running/i }).hasAttribute("disabled")).toBe(true);
   });
 
   it("renders the convergence chart when convergence data is provided", () => {

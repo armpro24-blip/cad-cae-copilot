@@ -1,8 +1,8 @@
 /**
  * @vitest-environment happy-dom
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 
 import { MeshConvergencePanel } from "./MeshConvergencePanel";
 import { openPanel } from "../test/openPanel";
@@ -39,15 +39,6 @@ describe("MeshConvergencePanel", () => {
     expect(screen.getByText("Mesh convergence")).toBeTruthy();
     openPanel(/Mesh convergence/i);
     expect(screen.getByText("max_von_mises_stress")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Finer mesh" })).toBeNull();
-  });
-
-  it("offers a finer-mesh draft when not converged", () => {
-    const onUseInChat = vi.fn();
-    render(<MeshConvergencePanel report={makeReport("not_converged")} onUseInChat={onUseInChat} />);
-    openPanel(/Mesh convergence/i);
-    fireEvent.click(screen.getByRole("button", { name: "Finer mesh" }));
-    expect(onUseInChat).toHaveBeenCalledWith("Solve again with a 0.125 mm mesh and report whether the results converge");
   });
 
   it.each(["not_converged", "indeterminate"])("shows automatic order guidance for %s", (verdict) => {
@@ -62,7 +53,7 @@ describe("MeshConvergencePanel", () => {
       ],
       next_step: "Review the solver budget.",
     };
-    render(<MeshConvergencePanel report={report} onUseInChat={vi.fn()} />);
+    render(<MeshConvergencePanel report={report} />);
     openPanel(/Mesh convergence/i);
     expect(screen.getByText("Element orders tried: 1 → 1 → 2")).toBeTruthy();
     expect(screen.getByText("Initial elements: linear. Direct axial loading.")).toBeTruthy();
@@ -95,7 +86,7 @@ describe("MeshConvergencePanel", () => {
         withhold_reinforcement: true,
       },
     };
-    render(<MeshConvergencePanel report={report} onUseInChat={vi.fn()} />);
+    render(<MeshConvergencePanel report={report} />);
     openPanel(/Mesh convergence/i);
     expect(screen.getByText("Possible stress singularity")).toBeTruthy();
     expect(screen.getByText(report.stress_diagnosis!.guidance)).toBeTruthy();
