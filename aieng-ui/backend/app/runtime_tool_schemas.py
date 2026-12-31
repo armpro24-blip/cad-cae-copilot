@@ -1079,7 +1079,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "threads": {
                 "type": "array",
-                "description": "Threaded holes, modelled at tap drill size.",
+                "description": "Threaded holes, modelled at tap drill.",
                 "items": {
                     "type": "object",
                     "required": ["hole_diameter_mm", "thread"],
@@ -1093,7 +1093,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "fits": {
                 "type": "array",
-                "description": "Tolerance and roughness for a diameter.",
+                "description": "Tolerance, roughness of a diameter.",
                 "items": {
                     "type": "object",
                     "required": ["diameter_mm"],
