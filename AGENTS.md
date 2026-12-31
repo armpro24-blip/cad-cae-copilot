@@ -432,7 +432,7 @@ reads "Solve again to know", because its comparison describes the earlier shape.
   `aieng.convert_file` on the upload and keeps the result for a day. The page only words that
   tool's answer. A file dropped anywhere goes through
   [`useFileIntake.ts`](aieng-ui/frontend/src/app/useFileIntake.ts): models open as a project,
-  native CAD parts by way of STEP, and everything else opens this page.
+  native CAD parts and a ZIP with a CATIA V5 assembly by way of STEP, and everything else opens this page.
 - **Compare page** (`#compare`, [`ComparePage.tsx`](aieng-ui/frontend/src/components/ComparePage.tsx)).
   Two STEP or native CAD files in, a list of measured changes and a coloured 3D view out, without
   a project. An agent answers the question in the chat with `aieng.compare_files` and opens

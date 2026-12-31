@@ -1,9 +1,9 @@
 import type { Comparison } from "../api";
-import { CAD, wayIn } from "./conversion";
+import { CAD, isNativePart } from "./conversion";
 
 export const COMPARE_ACCEPT = [".step", ".stp", ...CAD].join(",");
 
-export const comparable = (name: string) => [".step", ".stp"].some((end) => name.toLowerCase().endsWith(end)) || wayIn(name) === "read";
+export const comparable = (name: string) => [".step", ".stp"].some((end) => name.toLowerCase().endsWith(end)) || isNativePart(name);
 
 /** The older file first, so that two files dropped together are in the likely order. */
 export const byAge = (files: File[]) =>
