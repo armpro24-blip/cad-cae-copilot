@@ -136,6 +136,7 @@ def test_generate_bom_csv_export_matches_schema(tmp_path: Path) -> None:
     assert [
         "line_no", "part_name", "part_type", "material", "quantity",
         "standard_part", "canonical_type", "designation", "source_library",
+        "size_mm", "volume_mm3", "unit_weight_kg",
     ] == list(rows[0].keys())
     bolt = next(r for r in rows if r["part_name"] == "mounting_bolt_M6")
     assert bolt["quantity"] == "2"
@@ -477,3 +478,45 @@ def test_an_imported_shape_without_named_parts_still_lists_its_features(tmp_path
 
     assert [i["part_name"] for i in result["items"]] == ["Hole pattern r=5.0mm (4 holes)"]
     assert "analysis_material" not in result["items"][0]
+
+
+def test_the_bodies_of_an_imported_assembly_are_its_parts(tmp_path: Path) -> None:
+    """A gear motor's list read "152 x Cylindrical hole candidate" and none of its 12 parts."""
+    import csv
+    import io
+    from app.standards_bridge import generate_bom
+
+    def body(number: int, volume: float, area: float, side: float, **more: str) -> dict:
+        return {"id": f"body_{number:03d}", "type": "solid", "volume": volume, "area": area,
+                "bounding_box": [0, 0, 0, side, 10, 5], **more}
+
+    settings = _make_patch_settings(tmp_path)
+    pkg_path = tmp_path / "motor.aieng"
+    _make_bom_package(pkg_path, [
+        {"id": f"h{i}", "type": "mounting_hole", "name": "Cylindrical hole candidate"} for i in range(9)])
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            body(1, 100000.0, 900.0, 20, name="housing"), body(2, 67.627, 80.0, 5.68), body(3, 67.6271, 80.0, 5.68),
+            body(4, 67.627, 95.0, 9), {"id": "face_001", "type": "face"}]}))
+
+    def listed(**asked: str) -> dict:
+        return generate_bom(settings, project_id=None, package_path=str(pkg_path), **asked)
+
+    result = listed(fmt="csv", material="S235")
+    rows = list(csv.DictReader(io.StringIO(result["csv"])))
+    assert [(row["part_name"], row["quantity"]) for row in rows] == [("housing", "1"), ("body_002", "2"), ("body_004", "1")]
+    assert (rows[0]["size_mm"], rows[0]["volume_mm3"], rows[0]["unit_weight_kg"]) == ("20 x 10 x 5", "100000.0", "0.785")
+    assert result["total_parts"] == 4 and [w["kind"] for w in result["warnings"]] == ["equal_bodies"]
+    assert not any("unit_weight_kg" in item for item in listed()["items"])
+    assert listed(material="Unobtainium")["code"] == "material_not_found"
+
+    # Naming one part's material turns it into a named part. The others stay listed.
+    _make_bom_package(tmp_path / "one.aieng", [
+        {"id": "f1", "type": "named_part", "name": "housing", "parameters": {"material": "Al6061-T6"}}])
+    with zipfile.ZipFile(tmp_path / "one.aieng", "a") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": [
+            body(1, 100000.0, 900.0, 20, name="housing"), body(2, 50000.0, 80.0, 5, name="lid")]}))
+    mixed = generate_bom(settings, project_id=None, package_path=str(tmp_path / "one.aieng"), material="S235")
+    assert [(i["part_name"], i["material"], i["unit_weight_kg"]) for i in mixed["items"]] == [
+        ("housing", "Al6061-T6", 0.27), ("lid", "S235", 0.3925)]
+    assert mixed["total_weight_kg"] == 0.6625 and "total_weight_kg" not in listed()

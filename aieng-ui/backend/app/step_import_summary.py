@@ -10,11 +10,16 @@ import zipfile
 from io import BytesIO
 from typing import Any
 
+from .part_table import part_rows
+
 _SI_LENGTH = re.compile(r"LENGTH_UNIT\(\)[^;]*?SI_UNIT\((\.[A-Z]+\.|\$),\.METRE\.\)")
 
 
 def _compact(step_bytes: bytes) -> str:
     return re.sub(r"\s+", "", step_bytes.decode("latin-1")).upper()
+
+
+MAX_LISTED_PARTS = 60
 
 
 def declared_length_unit(step_bytes: bytes) -> str | None:
@@ -91,6 +96,10 @@ def imported_summary(
         hi = [max(float(b[i + 3]) for b in boxes) for i in range(3)]
         summary["size_mm"] = [round(h - l, 3) for l, h in zip(lo, hi)]
         summary["bodies"] = len(boxes)
+        if len(boxes) > 1 and (rows := part_rows(topology)):
+            summary["parts"] = rows[:MAX_LISTED_PARTS]
+            if len(rows) > MAX_LISTED_PARTS:
+                summary["parts_not_listed"] = len(rows) - MAX_LISTED_PARTS
     unit = summary["declared_length_unit"]
     if unit and unit != "millimetre":
         summary["note"] = (f"The file declares lengths in {unit}; they were converted to mm. "
