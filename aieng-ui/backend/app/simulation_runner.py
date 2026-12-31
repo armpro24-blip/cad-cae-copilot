@@ -614,6 +614,42 @@ def _mesh_or_heal(step_path: Path, work_dir: Path, mesh_size_mm: float, **option
         return _mesh_step(step_path, work_dir, mesh_size_mm, heal=True, **options)
 
 
+def _overlaps(gmsh: Any, solids: list, pieces: list) -> str:
+    """Which solids occupy the same space, from the pieces that joining them made of each. Empty if none do.
+
+    A public assembly with 18 such places had no mesh at any size, although each of its 38 solids meshed alone.
+    """
+    owners: dict[int, list[int]] = {}
+    for (_, solid), made in zip(solids, pieces, strict=False):
+        for dim, piece in made:
+            if dim == 3:
+                owners.setdefault(piece, []).append(solid)
+    volumes: dict[tuple[int, ...], float] = {}
+    places: dict[tuple[int, ...], tuple[float, ...]] = {}
+    for piece, shared in owners.items():
+        if len(shared) > 1:
+            key = tuple(shared)
+            volumes[key] = volumes.get(key, 0.0) + gmsh.model.occ.getMass(3, piece)
+            places.setdefault(key, gmsh.model.occ.getCenterOfMass(3, piece))
+    if not volumes:
+        return ""
+
+    def called(solid: int) -> str:
+        # Gmsh gives a path such as Shapes/ASSEMBLY/=>[0:1:1:2]/plate/=>[0:1:1:3]/SOLID.
+        names = [part for part in gmsh.model.getEntityName(3, solid).split("/")
+                 if part not in ("", "Shapes", "ASSEMBLY", "COMPOUND", "SOLID")
+                 and not part.startswith(("=>[", "Open CASCADE STEP translator"))]
+        return f"{solid} ({names[-1]})" if names else str(solid)
+
+    worst = sorted(volumes, key=volumes.__getitem__, reverse=True)
+    listed = "; ".join(
+        f"{' and '.join(map(called, key))} share {volumes[key]:.3g} mm3 near "
+        f"({', '.join(f'{round(v, 2) + 0:g}' for v in places[key])})" for key in worst[:5])
+    more = f"; and {len(worst) - 5} more" if len(worst) > 5 else ""
+    return (f" Some solids overlap, which often prevents a mesh at every size. By their number in the file: {listed}{more}. "
+            "Correct them in the CAD program, or analyse the parts separately.")
+
+
 def _mesh_step(
     step_path: Path,
     work_dir: Path,
@@ -665,7 +701,10 @@ def _mesh_step(
         occ_volumes = gmsh.model.occ.getEntities(3)
         if len(occ_volumes) > 1:
             try:
-                gmsh.model.occ.fragment(occ_volumes, [])
+                # The names belong to the solids as imported, so they are read before the model is synchronized.
+                _, pieces = gmsh.model.occ.fragment(occ_volumes, [])
+                if mesh_diagnosis is not None and (overlaps := _overlaps(gmsh, occ_volumes, pieces)):
+                    mesh_diagnosis["overlaps"] = overlaps
             except Exception as exc:
                 # Fragment can fail on pathological geometry; fall back to meshing
                 # the volumes as-is rather than aborting the whole mesh, but warn
@@ -2079,7 +2118,7 @@ def generate_mesh_for_package(
             return {"status": "error", "code": "bad_input", "message": str(exc)}
         except InvertedElementsError as exc:
             return {"status": "mesh_failed", "code": "inverted_elements",
-                    "message": str(exc), "target_size_mm": size, "jacobian": exc.quality}
+                    "message": str(exc) + diagnosis.get("overlaps", ""), "target_size_mm": size, "jacobian": exc.quality}
         except Exception as exc:  # noqa: BLE001 — surface the mesher error honestly
             # A MemoryError has no text: the message read "Gmsh meshing failed: "
             # after 16 minutes on a 5 m assembly at 2.5 mm. Name the type.
@@ -2094,11 +2133,13 @@ def generate_mesh_for_package(
             return {
                 "status": "mesh_failed",
                 "code": "gmsh_error",
-                "message": f"Gmsh meshing failed at {size:g} mm ({type(exc).__name__}: {detail}). {hint}",
+                "message": f"Gmsh meshing failed at {size:g} mm ({type(exc).__name__}: {detail})."
+                           + (diagnosis.get("overlaps") or f" {hint}"),
                 "target_size_mm": size,
                 "size_basis": size_basis,
             }
 
+        overlaps = diagnosis.pop("overlaps", "")
         # Gmsh puts its temporary output filename under *Heading. Replace
         # only that title, before hashing the bytes that enter the package.
         mesh_bytes = re.sub(
@@ -2136,7 +2177,7 @@ def generate_mesh_for_package(
                 f"{jacobian['inverted_element_count']} element(s) have a non-positive "
                 "Jacobian; CalculiX would abort "
                 "with 'nonpositive jacobian'. Re-mesh with a different mesh_size_mm "
-                "or check the geometry for slivers."
+                "or check the geometry for slivers." + overlaps
             ),
             "target_size_mm": size,
             "jacobian": jacobian,
@@ -2166,7 +2207,7 @@ def generate_mesh_for_package(
                 f"Gmsh produced no solid elements for this geometry at {size:g} mm"
                 + (f" ({diagnosis['diagnosis']})" if diagnosis.get("diagnosis") else "")
                 + ". Check the target size against thin features and inspect the STEP geometry "
-                "for slivers or overlapping faces."),
+                "for slivers or overlapping faces." + overlaps),
             "target_size_mm": size,
             "size_basis": size_basis,
         }
