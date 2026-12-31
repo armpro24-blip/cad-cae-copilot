@@ -9,6 +9,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -26,16 +27,20 @@ _TYPES = {4: "C3D4", 10: "C3D10", 5: "C3D5", 6: "C3D6", 15: "C3D15", 8: "C3D8I",
 _CALCULIX = {"C3D4", "C3D10", "C3D10T", "C3D6", "C3D15", "C3D8", "C3D8R", "C3D8I", "C3D20", "C3D20R"}
 
 
-def _side_shares(xyz: np.ndarray, corners: int) -> tuple[np.ndarray, np.ndarray]:
-    """Integral of each node's shape function over one element side, by area and by area vector."""
-    straight = len(xyz) == corners
+@lru_cache(maxsize=4)
+def _quadrature(corners: int, straight: bool):
     g, w = np.polynomial.legendre.leggauss(4)
     r, s = (v.ravel() for v in np.meshgrid(g, g))
     weight = np.outer(w, w).ravel()
     if corners == 3:  # the square folded onto the triangle
         weight = weight * (1 - s) / 8
         r, s = (1 + r) * (1 - s) / 4, (1 + s) / 2
-    shape, da, db = side_shape(corners, straight, r, s)
+    return (*side_shape(corners, straight, r, s), weight)
+
+
+def _side_shares(xyz: np.ndarray, corners: int) -> tuple[np.ndarray, np.ndarray]:
+    """Integral of each node's shape function over one element side, by area and by area vector."""
+    shape, da, db, weight = _quadrature(corners, len(xyz) == corners)
     normal = np.cross(da.T @ xyz, db.T @ xyz) * weight[:, None]
     return shape @ np.linalg.norm(normal, axis=1), shape @ normal
 
@@ -101,6 +106,7 @@ def _model(file: _File) -> dict[str, Any]:
     for load in file.forces:
         for n, force in load.items():
             forces[n] = forces.get(n, 0.0) + np.array(force)
+    point_axes = {(node[n], i) for n, f in forces.items() for i in range(3) if f[i]}
     for key, vector in pulled.items():
         ring, mids = sides[key]
         for n, share in zip(ring + mids, _side_shares(np.array([file.nodes[n] for n in ring + mids]), len(ring))[0], strict=True):
@@ -114,6 +120,8 @@ def _model(file: _File) -> dict[str, Any]:
         "held": dict(held),
         "moving": {(node[n], i): value for (n, i), value in file.moving.items()},
         "forces": {(node[n], i): float(f[i]) for n, f in forces.items() for i in range(3) if f[i]},
+        "point_axes": point_axes,
+        "tractions": {side_of[k]: v for k, v in pulled.items() if v.any()},
         "pressures": {side_of[k]: v for k, v in pressed.items() if v},
         "rings": {side_of[k]: [node[n] for n in sides[k][0]] for k, v in pressed.items() if v},
         "links": [row for row in links if len(row) > 1],
@@ -280,6 +288,116 @@ def _loose(model: dict[str, Any]) -> list[str]:
     return found
 
 
+def _surface_checks(model: dict[str, Any]) -> list[str]:
+    """Source mesh evidence only: whole boundary sides, connected through complete edges."""
+    nodes = model["nodes"]
+    held = {(n, i) for n, bits in model["held"].items() for i in range(3) if bits >> i & 1}
+    constraints = {"Held": held, "Prescribed displacement": set(model["moving"])}
+    remaining = {label: keys.copy() for label, keys in constraints.items()}
+    loads = {} if model["modes"] else model["pressures"]
+    tractions = {} if model["modes"] else model["tractions"]
+    candidates = set(model["held"]) | {n for n, _ in model["moving"]}
+    loaded = {e for e, _ in loads.keys() | tractions.keys()}
+    # Count both owners even when only one element carries a load.
+    for e, _, ids in model["elements"]:
+        if e in loaded:
+            candidates.update(ids)
+    boundary = {}
+    for e, _, ids in model["elements"]:
+        corners = _CORNERS[len(ids)]
+        if not candidates.intersection(ids):
+            continue
+        between = dict(zip(map(frozenset, _EDGES[corners]), ids[corners:], strict=False))
+        for side, ring in enumerate(_SIDES[corners], 1):
+            face = [ids[j] for j in ring]
+            key = frozenset(face)
+            if not key <= candidates:
+                continue
+            if key in boundary:
+                boundary[key] = None
+                continue
+            if between:
+                face += [between[frozenset(p)] for p in zip(ring, ring[1:] + ring[:1], strict=True)]
+            boundary[key] = ((e, side), face)
+
+    def position(ids: set[int]) -> str:
+        xyz = np.array([nodes[n] for n in ids])
+        return ", ".join(f"{axis}={a:.9g}" if a == b else f"{axis}={a:.9g} to {b:.9g}"
+                         for axis, a, b in zip("XYZ", xyz.min(0), xyz.max(0), strict=True))
+
+    groups: dict[str, list] = defaultdict(list)
+    lines = []
+    seen = set()
+    for key, entry in boundary.items():
+        if entry is None:
+            continue
+        where, face = entry
+        labels = []
+        for label, keys in constraints.items():
+            axes = [i for i in range(3) if all((n, i) in keys for n in face)]
+            if axes:
+                labels.append(label + " " + "".join("XYZ"[i] for i in axes))
+                remaining[label].difference_update((n, i) for n in face for i in axes)
+        xyz = np.array([nodes[n] for n in face])
+        if where in loads:
+            normal = "".join(axis for axis, span in zip("XYZ", np.ptp(xyz, axis=0), strict=True) if not span)
+            labels.append("Pressure (normal" + (f" along {normal}" if len(normal) == 1 else "") + ")")
+        if where in tractions:
+            labels.append("Traction " + "".join("XYZ"[i] for i, v in enumerate(tractions[where]) if v))
+        if not labels:
+            continue
+        seen.add(where)
+        area = float(_side_shares(xyz - xyz[0], len(key))[0].sum())
+        for label in labels:
+            groups[label].append((face, len(key), area))
+
+    for label, faces in groups.items():
+        for patch, areas in _patches(faces):
+            estimate = f"approximately {sum(areas):.9g}" if all(0 < a < math.inf for a in areas) else "not verifiable"
+            count = "1 mesh side" if len(areas) == 1 else f"{len(areas)} mesh sides"
+            lines.append(f"{label}: {count}; {position(patch)}; area {estimate}.")
+    for label, sides in (("Pressure", loads), ("Traction", tractions)):
+        if missing := sides.keys() - seen:
+            count = "1 side" if len(missing) == 1 else f"{len(missing)} sides"
+            lines.append(f"{label}: {count} without a unique boundary face; area not verifiable.")
+    if not model["modes"]:
+        remaining["Nodal force"] = model["point_axes"]
+    for label, keys in remaining.items():
+        for i, axis in enumerate("XYZ"):
+            if ids := {n for n, a in keys if a == i}:
+                count = "1 node" if len(ids) == 1 else f"{len(ids)} nodes"
+                lines.append(f"{label} {axis}: {count}; {position(ids)}; surface area not verifiable.")
+    return lines
+
+
+def _patches(faces: list):
+    """Sides meeting at a point or sharing only part of a quadratic edge stay separate."""
+    neighbors: dict[frozenset, list[int]] = defaultdict(list)
+    edges = []
+    for j, (face, count, _) in enumerate(faces):
+        ring, mids = face[:count], face[count:]
+        edges.append([])
+        for i, n in enumerate(ring):
+            edge = frozenset([n, ring[(i + 1) % count], *mids[i:i + 1]])
+            edges[j].append(edge)
+            neighbors[edge].append(j)
+    todo = set(range(len(faces)))
+    while todo:
+        stack = [todo.pop()]
+        patch, areas = set(), []
+        while stack:
+            j = stack.pop()
+            face, _, area = faces[j]
+            patch.update(face)
+            areas.append(area)
+            for edge in edges[j]:
+                for other in neighbors.pop(edge, []):
+                    if other in todo:
+                        todo.remove(other)
+                        stack.append(other)
+        yield patch, areas
+
+
 def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[str]:
     notes = ["Names of sets and surfaces, output requests and material values that a linear analysis does not use are left out."]
     notes.append(f"The numbers are in {file.unit}, as in the source." if file.unit else
@@ -345,6 +463,7 @@ def convert(source: Path, target: str, case: int | None = None,
     except HandoffError as exc:
         raise AnalysisImportError(str(exc)) from exc
     record.update(checks=_compare(model, text, target), warnings=_loose(model), notes=_notes(file, model, kind, target))
+    record["surface_checks"] = _surface_checks(model)
     record["notes"] += [f"CalculiX has no element {old}, so {new} is used." for old, new in sorted(changed)]
     return f"{source.stem}.{'bdf' if target == 'nastran' else 'inp'}", text, record
 
@@ -353,6 +472,11 @@ def _page(name: str, record: dict[str, Any]) -> str:
     step = f", step or subcase {record['file_case']}" if "file_case" in record else ""
     lines = [f"# {name} for {TARGETS[record['target']]}", "", f"Converted from `{record['source']}`{step}. The mesh is the same.", "",
              "## Carried over and read back", "", *(f"- {c['check']}: {c['value']}" for c in record["checks"])]
+    if record.get("surface_checks"):
+        lines += ["", "## Loads and restraints on the source mesh", "",
+                  "Positions are node ranges in source length units. Areas are in squared source length units, "
+                  "integrated over mesh sides including midside nodes. Restraints cover a side only where all its "
+                  "nodes share the indicated axes.", "", *(f"- {line}" for line in record["surface_checks"])]
     if record["not_read"]:
         lines += ["", "## Left out", "", *(f"- {item}" for item in record["not_read"])]
     if record["warnings"]:
