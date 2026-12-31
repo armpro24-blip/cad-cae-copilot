@@ -6,6 +6,7 @@ Checked on 2026-12-31. The question was whether an existing converter could repl
 
 - Keep `aieng.export_handoff` as our own small writer. The converters tested here lost supports and loads, or failed on our models.
 - Test the Nastran export with MYSTRAN, a free solver that reads Nastran files. CI compares a static and a modal file with version 18, the newest Linux wheel on PyPI. That version stops while reading slanted supports, so those two are compared locally with version 20.
+- Convert between analysis programs with `aieng.convert_file`. This search found no open-source program that turns Abaqus, Nastran and Ansys files into each other with their loads and supports.
 - Use STEP for CAD programs. This search found no open-source writer for native SolidWorks, Creo or NX files.
 
 ## Converters
@@ -44,9 +45,42 @@ Ansys documents [which commands its External Model system imports](https://ansys
 - Step parameters are ignored. A modal analysis must be connected to a Modal system by hand.
 - A flat file is required, because [parts and assemblies are not supported](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_external_model_import_files.html). Our export is flat.
 
+## From one analysis program to another
+
+`aieng.convert_file` rewrites an Abaqus, CalculiX, Nastran or Ansys file for one of the other programs. It keeps the mesh, so it needs no CAD part and no solve. The written file is read back and compared with the source before it is delivered.
+
+20 public files were converted for CalculiX and Nastran. Nine were written for Abaqus, six for Nastran and five by Ansys. The converted files were then solved with CalculiX and MYSTRAN, two solvers that share no code.
+
+| Comparison | Largest difference, relative to the peak displacement |
+|---|---|
+| CalculiX: source and converted file, the two Abaqus files it could read as written | 0 |
+| MYSTRAN: source and converted file, one Nastran file with nodal forces | 0 |
+| CalculiX and MYSTRAN: seven files with tetrahedra | 1.2e-5 |
+| CalculiX and MYSTRAN: four files with 20-node bricks | 0.8 % |
+| CalculiX and MYSTRAN: six files with 8-node bricks, static | 15 % |
+
+The two solvers use different brick formulations, which matters most for a thin beam with few bricks. In the modal file, the first four frequencies differ by 1.7 %. The remaining file holds a single wedge, which CalculiX cannot hold still, so it gives no comparison. MYSTRAN does not read pressure on a named element side. For this check, pressure was replaced by the equal forces on nodes.
+
+Parts can also look joined on the screen while their meshes share no nodes. Every conversion counts the separate pieces of the mesh. It warns about nodes of different pieces at the same place and about pieces without a support.
+
+Bonded parts are written as equations between nodes, because contact does not travel. [Ansys](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_import_mesh_dB_contact.html) imports no contact from Nastran files, but it [imports](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_import_mesh_dB_eq.html) `MPC` from Nastran and `*EQUATION` from Abaqus files. Each node of one surface follows the spot it touches on the other, so the two meshes need not match.
+
+| Bonded model | Check | Largest difference |
+|---|---|---|
+| Two layers with different meshes, 8-node and 20-node bricks | CalculiX: its own `*TIE` and the converted file | 1e-12 |
+| The same, as an Ansys contact pair and as an Abaqus `*TIE` | CalculiX, both converted | below 1e-6 |
+| `Hongcheng-Gao/EngiWorld` `tie.inp`, `ozil111/NovaFEA` `s64_1.inp` | CalculiX: source and converted file | 0 |
+| The two layers | CalculiX and MYSTRAN 20, run locally | 0.1 % to 1.7 % |
+
+In a public Ansys file with 952 bricks, `eigenhari/Traslover-CFD-car` `10x5_mm_plate_solid_185.dat`, all 41 nodes of the bonded pair were connected. That file is a transient analysis, so it is refused as a whole and its result was not compared. Contact that can open or slide, rigid couplings and bonds to shells are named as not read.
+
+The tests repeat the comparison with a block of bricks and wedges, for edge forces, pressure and gravity. Source and converted file agree within 1e-5 in CalculiX.
+
+Not tested: opening a converted file in Abaqus, Ansys or a commercial Nastran.
+
 ## Reading files from other programs
 
-Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. SolidWorks, Inventor, Fusion, NX, Creo and CATIA have no open reader for their native files, so these are refused with the menu path to STEP.
+Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. Files saved by SolidWorks, Inventor, Fusion, NX, Creo and CATIA are refused with the menu path to STEP. For SolidWorks parts, [sldprt2step](https://github.com/BlinkingSun/sldprt2step) (Apache-2.0) offers a reader in plain Python that has not been tested here. This search found no usable open reader for the other five.
 
 Analysis: `cae.setup_static` with `from_file` reads the material, supports and loads of an Abaqus or CalculiX `.inp`, a Nastran `.bdf` or an Ansys `ds.dat` or `.cdb` onto the faces of the imported part.
 

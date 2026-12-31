@@ -1038,6 +1038,19 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "aieng.convert_file": {
+        "type": "object",
+        "required": ["source_path", "target"],
+        "properties": {
+            "source_path": {"type": "string", "description": "Absolute path. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
+                                                              "Ansys ds.dat/.cdb."},
+            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix"]},
+            "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
+            "accept_not_read": {"type": "array", "items": {"type": "string"},
+                                "description": "not_read of the refused call, once the user agreed to leave it out."},
+        },
+        "additionalProperties": False,
+    },
     "cad.generate_drawing": {
         "type": "object",
         "required": ["project_id"],

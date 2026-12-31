@@ -306,14 +306,21 @@ def _nastran_deck(model: dict[str, Any]) -> str:
         raise HandoffError("export_failed", "Node or element numbers exceed Nastran's 8 digits.")
     numbers = {name: i for i, name in enumerate(sorted(set(model["material_of"].values())), 1)}
     modes = model["modes"]
-    lines = [f"SOL {103 if modes else 101}", "CEND", "TITLE = CAD-CAE-Copilot handoff (mm, N, MPa, tonne)",
-             *(["SPC = 1"] if model["held"] else []), *(["MPC = 3"] if model["ties"] else []),
+    gravity = [] if modes else model.get("gravity", [])
+    equations = [{(node, axis): factor for axis, factor in row.items()} for node, row in model["ties"]] + model.get("links", [])
+    lines = [f"SOL {103 if modes else 101}", "CEND", f"TITLE = {model.get('title', 'CAD-CAE-Copilot handoff (mm, N, MPa, tonne)')}",
+             *(["SPC = 1"] if model["held"] else []), *(["MPC = 3"] if equations else []),
              "METHOD = 4" if modes else "LOAD = 2", "DISPLACEMENT(PLOT) = ALL",
              *([] if modes else ["SPCFORCES(PLOT) = ALL", "STRESS(PLOT) = ALL"]), "BEGIN BULK", "PARAM,POST,-1"]
     if modes:  # Consistent mass, as CalculiX uses. Nastran's default lumps it at the nodes.
         lines += ["PARAM,COUPMASS,1", _narrow("EIGRL", 4, "", "", modes)]
     lines += [_wide("GRID", node, "", *map(float, xyz)) for node, xyz in model["nodes"].items()]
-    lines += [_narrow("CTETRA", eid, numbers[model["material_of"][eid]], *ids) for eid, _, ids in model["elements"]]
+    names = {4: "CTETRA", 10: "CTETRA", 5: "CPYRAM", 13: "CPYRAM", 6: "CPENTA", 15: "CPENTA", 8: "CHEXA", 20: "CHEXA"}
+    for eid, _, ids in model["elements"]:
+        if len(ids) in (15, 20):  # Nastran lists the upright edges before the top ones.
+            n = len(ids) // 5
+            ids = [*ids[:3 * n], *ids[4 * n:], *ids[3 * n:4 * n]]
+        lines.append(_narrow(names[len(ids)], eid, numbers[model["material_of"][eid]], *ids))
     for name, number in numbers.items():
         material = model["materials"][name]
         lines.append(_narrow("PSOLID", number, number))
@@ -322,8 +329,8 @@ def _nastran_deck(model: dict[str, Any]) -> str:
     for bits in sorted(set(model["held"].values())):
         axes = "".join(str(i + 1) for i in range(3) if bits >> i & 1)
         lines.append(_narrow("SPC1", 1, axes, *sorted(n for n, b in model["held"].items() if b == bits)))
-    for node, row in model["ties"]:
-        terms = [(node, axis + 1, float(factor)) for axis, factor in row.items()]
+    for row in equations:
+        terms = [(node, axis + 1, float(factor)) for (node, axis), factor in row.items()]
         first, *others = terms
         cells = [3, *first]
         for i, term in enumerate(others):
@@ -331,7 +338,18 @@ def _nastran_deck(model: dict[str, Any]) -> str:
         lines.append(_wide("MPC", *cells))
     for node in sorted({node for node, _ in model["forces"]}):
         vector = [float(model["forces"].get((node, axis), 0.0)) for axis in range(3)]
-        lines.append(_wide("FORCE", 2, node, "", 1.0, *vector))
+        lines.append(_wide("FORCE", 3 if gravity else 2, node, "", 1.0, *vector))
+    corners = {eid: ids[:4] for eid, _, ids in model["elements"] if len(ids) in (4, 10)}
+    for (eid, side), value in model.get("pressures", {}).items():
+        ring = model["rings"][eid, side]
+        # A side of a tetrahedron is named by the corner that is not on it, a square side by its diagonal.
+        other = next(n for n in corners[eid] if n not in ring) if eid in corners else ring[2] if len(ring) == 4 else ""
+        lines.append(_wide("PLOAD4", 3 if gravity else 2, eid, float(value), "", "", "", ring[0], other))
+    if gravity:  # GRAV may not share its number with other loads.
+        others = bool(model["forces"] or model.get("pressures"))
+        lines += [_wide("GRAV", 11 + i, "", float(max(map(abs, g))), *(float(v / max(map(abs, g))) for v in g))
+                  for i, g in enumerate(gravity)]
+        lines.append(_narrow("LOAD", 2, 1.0, *([1.0, 3] if others else []), *(v for i in range(len(gravity)) for v in (1.0, 11 + i))))
     return "\n".join([*lines, "ENDDATA"]) + "\n"
 
 

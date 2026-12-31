@@ -353,6 +353,22 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("aieng.export_handoff"),
     )
 
+    def _tool_convert_file(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..analysis_convert import convert_file
+
+        return convert_file(inp)
+
+    rt.register_tool(
+        "aieng.convert_file",
+        _tool_convert_file,
+        description=(
+            "Rewrite an analysis file for another program without a project: same mesh, material, supports, loads and bonds "
+            "(linear static or modal, solid elements). Writes the file and README.md into a new folder beside the "
+            "source. Content it cannot carry stops it and is named in not_read. Never opened in the target: say so, and pass on warnings."
+        ),
+        input_schema=_schema("aieng.convert_file"),
+    )
+
     def _tool_cad_generate_drawing(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import drawings
 
