@@ -5,7 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import gmsh
+import pytest
+
+gmsh = pytest.importorskip("gmsh")
 
 from app.text_to_cad_validation import validate_study
 

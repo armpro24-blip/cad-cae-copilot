@@ -114,7 +114,7 @@ def _import(prefix: Path, previous_id: str | None, cad: str | None) -> str:
         prefix.mkdir(exist_ok=False)
         subprocess.run([cad, "step", "solve", str(prefix) + ".step", "--study",
                         str(prefix) + ".json", "--out", str(prefix), "--deck"],
-                       check=True, timeout=600)
+                       stdin=subprocess.DEVNULL, check=True, timeout=600)
 
     settings.projects_root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=settings.data_root) as tmp:
