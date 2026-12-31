@@ -512,6 +512,39 @@ def test_a_gmsh_crash_is_meshed_again_in_a_new_process(tmp_path, monkeypatch, cr
     assert jacobian["new_process"] == "Delaunay" and jacobian["inverted_element_count"] == 0
 
 
+def test_a_failed_mesh_names_the_solids_that_overlap(tmp_path, monkeypatch):
+    """The joining step knows them, and another element size does not help."""
+    import zipfile
+
+    from app import simulation_runner as sr
+
+    step, package = tmp_path / "part.step", tmp_path / "part.aieng"
+    plate, pin = build123d.Box(40, 40, 10), build123d.Pos(0, 0, 9) * build123d.Box(10, 10, 10)
+    plate.label, pin.label = "plate", "pin"
+
+    def mesh_of(*solids):
+        build123d.export_step(build123d.Compound(children=list(solids)), str(step))
+        with zipfile.ZipFile(package, "w") as zf:
+            zf.write(step, "geometry/generated.step")
+        return sr.generate_mesh_for_package(package, mesh_size_mm=5)
+
+    solved = mesh_of(plate, pin)
+    assert solved["status"] == "success", solved
+    with zipfile.ZipFile(package) as zf:
+        assert "algorithm_3d_fallback" not in json.loads(zf.read(sr.MESH_METADATA_PATH))
+
+    def fails(_gmsh):
+        raise RuntimeError("PLC Error")
+
+    monkeypatch.setattr(sr, "_validate_element_jacobians", fails)
+    message = mesh_of(plate, pin)["message"]
+    assert "1 (plate) and 2 (pin) share 100 mm3 near (0, 0, 4.5)" in message
+    assert "another mesh_size_mm" not in message
+    touching = build123d.Pos(0, 0, 10) * build123d.Box(10, 10, 10)
+    touching.label = "pin"
+    assert "overlap" not in mesh_of(plate, touching)["message"]
+
+
 def _bore(x, y, radius, bottom, top):
     return dict(id=f"hole_{x}_{y}", type="face", surface_type="cylinder",
                 axis=[0, 0, 1], axis_point=[x, y, 0], radius=radius,
