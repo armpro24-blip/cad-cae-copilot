@@ -1422,8 +1422,11 @@ is used only to find the faces; the workbench meshes the part again. The units a
 taken from the size of the mesh against the part and checked against Young's
 modulus. Whatever has no counterpart (contact, ties, supports on edges, a pressure
 on part of a face, several steps) is named under `not_read` and nothing is stored:
-show it to the user and agree on a substitute. `from_file.notes` says where the
-setup is only equivalent. A Nastran file with several subcases is refused with their
+show it to the user. Once they agree to leave it out, or on a substitute, call again
+with `accept_not_read` set to that list; a `material`, `fix` or `load` given there
+replaces the file's. `from_file.notes` says where the setup is only equivalent. The
+file's name, checksum, units, notes, what was left out and what was replaced stay in
+the package (`cae.setup_origin` in `aieng.agent_context`, and in the report). A Nastran file with several subcases is refused with their
 names; choose one with `file_case`. Force on nodes that is not an even load is spread evenly
 with the same total and moment, so stresses right at that face differ. Forces on up
 to twelve single nodes become a `point_force` each.
