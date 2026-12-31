@@ -298,5 +298,12 @@ jobs:
           mkdir "$RUNNER_TEMP/cadmpeg"
           tar -xJf "$RUNNER_TEMP/cadmpeg.tar.xz" -C "$RUNNER_TEMP/cadmpeg"
           export AIENG_CADMPEG_CMD="$(find "$RUNNER_TEMP/cadmpeg" -name cadmpeg -type f)"
-          pytest aieng-ui/backend/tests/test_cad_convert.py -q -rs | tee "$RUNNER_TEMP/cadmpeg.log"
-          grep -q "9 passed" "$RUNNER_TEMP/cadmpeg.log"
+          pytest aieng-ui/backend/tests/test_cad_convert.py -q -rs --junitxml="$RUNNER_TEMP/cadmpeg.xml"
+          python - "$RUNNER_TEMP/cadmpeg.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          if len(cases) < 9 or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
+              raise SystemExit("Expected at least nine CAD tests and no skipped or failed cases")
+          PY
