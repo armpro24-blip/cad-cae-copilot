@@ -83,6 +83,7 @@ TARGETS: dict[str, PytestTarget] = {
         args=(
             "aieng-ui/backend/tests/test_product_path_benchmarks.py",
             "aieng-ui/backend/tests/test_everyday_loads_and_supports.py",
+            "aieng-ui/backend/tests/test_requirement_verdict.py",
             "aieng-ui/backend/tests/test_separate_bodies.py",
             "aieng-ui/backend/tests/test_setup_static_multi_load.py",
             "aieng-ui/backend/tests/test_face_binding_exact.py",

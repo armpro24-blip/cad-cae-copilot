@@ -1873,7 +1873,7 @@ def _read_design_targets(zf: zipfile.ZipFile, metrics: dict | None) -> dict[str,
                 continue
             metric = target.get("target_type") or target.get("metric")
             target["_folded_peak"] = None
-            if holds and metric in ("max_von_mises_stress", "maximum_von_mises_stress"):
+            if holds and (metric in ("max_von_mises_stress", "maximum_von_mises_stress") or target.get("_case_values")):
                 case_id = target.get("load_case_id")
                 target["_folded_peak"] = holds.get(str(case_id)) if case_id else " ".join(holds.values())
     return raw
@@ -1933,6 +1933,8 @@ NUMERIC_TYPES_COMPAT = (int, float)
 
 
 def _target_values(target: dict, values: dict) -> dict:
+    if target.get("_case_values"):
+        return {**values, **target["_case_values"]}
     # A scoped stress limit must use the same case for the value and the fold check.
     case = target.get("load_case_id")
     if case and (target.get("target_type") or target.get("metric")) in (

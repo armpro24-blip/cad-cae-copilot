@@ -327,12 +327,21 @@ def build_target_mapping(
             # Core preserves target order and withholds actuals unless the archived
             # run proves this exact setup. A failed limit still has a valid result.
             item = core_items[index] if core_items and index < len(core_items) else {}
+            # Core derives the safety factor from the verified peak stress and the yield strength.
+            derived = metric == "minimum_safety_factor" and not cases
+            if derived:
+                cases = metric_load_cases.get("max_von_mises_stress", set())
             case = next(iter(cases)) if len(cases) == 1 else None
-            if not (case and target_id == item.get("target_id") == f"{case}__{metric}"
+            if not (case and target_id == item.get("target_id")
                     and item.get("target_type") == metric and item.get("actual", {}).get("value") is not None):
                 mapping.append({"target_id": target_id, "target_label": label, "metric": metric,
                                 "load_case_id": None, "status": "unknown", "matched_metric": None,
                                 "summary": "No verified result for this authored load case."})
+                continue
+            if derived:
+                mapping.append({"target_id": target_id, "target_label": label, "metric": metric,
+                                "load_case_id": case, "status": "mapped", "matched_metric": "max_von_mises_stress",
+                                "summary": "Yield strength of the case's material divided by the run's peak stress."})
                 continue
             load_case_id = case
         elif metric in global_metrics:

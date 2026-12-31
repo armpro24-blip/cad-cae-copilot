@@ -2316,6 +2316,13 @@ metrics picks them up — no parallel verdict system. After a solve,
 `pass` / `fail` / `unknown` (a criterion whose metric the run did not produce
 stays `unknown` with the reason, never a silent pass).
 
+A stress, displacement or safety-factor verdict is given only when the solved
+model answers the recorded case: same material, held faces, loaded faces and
+total force, on the current geometry. The case's words are read again on the
+current shape, and its name plays no part. The safety factor is the library
+yield strength divided by the run's peak stress. A mismatch stays `unknown`, and
+`notes` names it, e.g. "the run used another force".
+
 The load case lives in the project directory (`cae_load_cases.json`), so it
 survives rebuilds and can be authored before geometry exists. Re-authoring the
 same name revises it; targets from other load cases and hand-written targets are

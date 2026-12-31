@@ -175,7 +175,7 @@ def _readings(package: Path, archive: zipfile.ZipFile, targets: list[dict], metr
 
 def _archived_nodal(package, digest, targets, target, metrics, stored, deck, settings, document, topology):
     global _last_nodal
-    from aieng.cae_case_evidence import _AXES, _matches_setup
+    from aieng.cae_case_evidence import _AXES, _check_setup
     from aieng.simulation.load_envelope import review_load_envelope
     from . import cae_setup_intent as setup, materials_bridge
 
@@ -229,11 +229,10 @@ def _archived_nodal(package, digest, targets, target, metrics, stored, deck, set
     row, = review_load_envelope(package, component=component, limit_mm=limit, run_ids=[run])["runs"]
     if not row["faces"] or any(row["equilibrium"][k] != v for k, v in stored["force_balance"].items()):
         return {}
-    if not _matches_setup(
-        dict(material=material, fix=fix, load=loads), deck, topology["entities"],
+    _check_setup(
+        dict(material=material, fix=fix, load=loads), deck, topology,
         dict(static_model=row["static_model"], force_balance=row["equilibrium"]),
-    ):
-        return {}
+    )
 
     # Envelope status includes a continuous-face bound. This criterion samples nodes only.
     faces = []
