@@ -2914,6 +2914,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": "Always items, plus table, ERP csv/json or base64 workbook "
                                "(xlsx_base64).",
             },
+            "material": {"type": "string", "description": "For parts without one, e.g. S235. Gives the weights."},
             "output_path": {"type": "string",
                             "description": "Save it: filename or the user's full path, .xlsx or .csv. Replaces format."},
             "extra_items": {

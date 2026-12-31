@@ -302,6 +302,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
     _delete_project_everywhere = app_context.delete_project_everywhere
     _load_project_feature_parameters = app_context.load_project_feature_parameters
 
+    from ..part_table import readable_summary
+
     def _tool_inspect_package(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         pid = inp.get("project_id")
         target = inp.get("compare_step_to")
@@ -389,7 +391,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise HTTPException(422, "Cannot read archived peak evidence") from exc
         if "face_query" in inp:
             return _inspect_faces(active_settings, pid, inp["face_query"])
-        summary = package_summary(active_settings, pid)
+        summary = readable_summary(package_summary(active_settings, pid))
         from ..cad_acceptance import MEMBER, inspect_acceptance
 
         if MEMBER in summary.get("members", []):
