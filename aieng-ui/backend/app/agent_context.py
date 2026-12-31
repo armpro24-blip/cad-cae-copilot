@@ -182,7 +182,7 @@ def build_agent_context(
                 solids=cad["topology_references"].get("solids"),
             ),
             "edit_impact": impact,
-            "cae": _cae_block(fallback, cae_summaries, impact),
+            "cae": {**_cae_block(fallback, cae_summaries, impact), **_setup_origin_block(reader)},
             "design_targets": _design_targets_block(design_targets),
             "computed_metrics": _computed_metrics_block(computed_metrics),
             "target_comparison": live,
@@ -591,6 +591,13 @@ def _current_solve_completed(summary: dict[str, Any], impact: dict[str, Any]) ->
         and run.get("solved") is True and not run.get("errors")
         for run in summary.get("runs") or []
     )
+
+
+def _setup_origin_block(reader: PackageReadCache | None) -> dict[str, Any]:
+    from . import setup_origin
+
+    origin = setup_origin.load(reader) if reader is not None else None
+    return {"setup_origin": origin} if origin else {}
 
 
 def _cae_block(

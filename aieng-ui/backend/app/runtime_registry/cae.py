@@ -27,6 +27,7 @@ from aieng.simulation.parse_once import reuse_parsed_files
 from .. import blocked_reason_codes as _blocked_reason_codes
 from .. import next_actions as _next_actions
 from .. import operation_receipt as _receipt
+from .. import setup_origin as _setup_origin
 from ..cae_setup_intent import read_case_setup
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
@@ -371,6 +372,7 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
             materials = _read("simulation/cae_imports/parsed_materials.json") or {}
             bcs = _read("simulation/cae_imports/parsed_boundary_conditions.json") or {}
             loads = _read("simulation/cae_imports/parsed_loads.json") or {}
+            origin = _setup_origin.load(zf)
             settings = _read("simulation/solver_settings.json") or {}
             mapping = _read("simulation/cae_mapping.json") or {}
             # Both are legitimate: `cae.generate_mesh` writes
@@ -481,7 +483,7 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
     analysis = str(settings.get("analysis_type") or "static")
     lines.insert(0, f"analysis: {analysis}")
     lines.append("mesh: present" if has_mesh else "mesh: not generated yet")
-    return lines
+    return lines + (_setup_origin.describe(origin) if origin else [])
 
 
 def _find_package_frd(
@@ -1676,7 +1678,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             result["tool"] = "cae.apply_load_case"
         return result
 
-    def _tool_cae_setup_static(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+    def _tool_cae_setup_static(
+        inp: dict[str, Any], _ctx: dict[str, Any], *, origin: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Author a complete CAE setup from one engineering-language call."""
         import json as _json
         import math
@@ -1987,6 +1991,10 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
              "content": authored_setup_document(
                  "boundary_conditions", boundary_conditions, authored_by="cae.setup_static")},
         ]
+        if origin:
+            patches.append({"action_type": "create_file", "path": _setup_origin.MEMBER, "content": origin})
+        elif _setup_origin.MEMBER in names:
+            patches.append({"action_type": "delete_file", "path": _setup_origin.MEMBER})
         loads: list[dict[str, Any]] = []
         share_bases: list[str] = []
         setup_warnings: list[str] = [
@@ -2352,6 +2360,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             if isinstance(ptr, str) and ptr.startswith("@face:"):
                                 seen.add(ptr[len("@face:"):])
             return seen
+
+        if not fresh_face_selections and any(
+                str(patch.get("path", "")).startswith("simulation/cae_imports/parsed_") for patch in patches):
+            with zipfile.ZipFile(package_path) as archive:
+                if _setup_origin.MEMBER in archive.namelist():
+                    patches.append({"action_type": "merge_object", "path": _setup_origin.MEMBER,
+                                    "value": {"edited_after_reading": True}})
 
         # Validate all patches before applying any
         valid_face_ids: set[str] | None = None
@@ -4991,14 +5006,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except AnalysisImportError as exc:
             return {"status": "error", "code": "analysis_file_not_read", "message": str(exc)}
         setup = read.pop("setup")
-        if read["not_read"]:
+        if read["not_read"] and inp.get("accept_not_read") != read["not_read"]:
             return {"status": "needs_user_input", "code": "analysis_file_partly_read", "from_file": read,
                     "read": setup,
                     "message": "Nothing was stored, because this part of the file has no counterpart here: "
-                               + "; ".join(read["not_read"]) + ". Show it to the user. If they agree on a substitute, "
-                               "call again without from_file, using `read` and the substitute."}
-        given = {k: v for k, v in inp.items() if k not in ("from_file", "file_case")}
-        return {**_tool_cae_setup_static({**setup, **given}, ctx), "from_file": read}
+                               + "; ".join(read["not_read"]) + ". Show it to the user. If they agree to go on without it or with a "
+                               "substitute, call again with accept_not_read set to from_file.not_read. A material, "
+                               "fix or load given there replaces the one in `read` as a whole."}
+        given = {k: v for k, v in inp.items() if k not in ("from_file", "file_case", "accept_not_read") and v is not None}
+        origin = _setup_origin.record(_Path(str(source)), read, inp.get("file_case"), given)
+        return {**_tool_cae_setup_static({**setup, **given}, ctx, origin=origin), "from_file": read}
 
     rt.register_tool(
         "cae.author_load_case",

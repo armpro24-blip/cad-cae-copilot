@@ -1,6 +1,7 @@
 """Setups read from Abaqus and Nastran files bind the same faces, loads and material."""
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -257,6 +258,62 @@ def test_forces_on_single_nodes_stay_where_they_are(beam, tmp_path) -> None:
     assert sorted(load["point_mm"] for load in loads) == [pytest.approx(p) for p in ([60, 0, 10], [60, 10, 10], [60, 20, 10])]
     assert all(load["total_force_n"] == pytest.approx(10) and load["direction"] == [0, 0, -1] for load in loads)
     assert any("single nodes" in note for note in result["from_file"]["notes"])
+
+
+def _origin(pid, package):
+    """As the package stores it, and as an agent or a reader of the report meets it later."""
+    with zipfile.ZipFile(package) as archive:
+        member = "simulation/cae_imports/setup_origin.json"
+        stored = json.loads(archive.read(member)) if member in archive.namelist() else None
+    shown = runtime.invoke_tool("aieng.agent_context", {"project_id": pid})["cae"].get("setup_origin")
+    assert shown == stored
+    lines = runtime.invoke_tool("cae.prepare_solver_run", {"project_id": pid})["setup_description"]
+    return stored, "\n".join(lines)
+
+
+def test_the_package_remembers_which_file_the_setup_came_from(beam, tmp_path) -> None:
+    pid, package = beam
+    path = _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nEDGE, 3, -10.")
+    assert _read(pid, path)["status"] == "ok"
+    origin, text = _origin(pid, package)
+    assert (origin["file"], origin["format"]) == ("flat.inp", "abaqus")
+    assert origin["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert str(tmp_path) not in json.dumps(origin)  # no folder names
+    assert "read from: flat.inp (Abaqus)" in text and "single nodes" in text and "edited" not in text
+    report = runtime.invoke_tool("report.generate", {"project_id": pid, "include_html": True})
+    assert "read from: flat.inp (Abaqus)" in report["html"]
+
+    loads = {"loads": [{**load, "total_force_n": 20.0} for load in _stored(package)["loads"]]}
+    patched = runtime.invoke_tool("cae.apply_setup_patch", {"project_id": pid, "patches": [
+        {"action_type": "merge_object", "path": "simulation/cae_imports/parsed_loads.json", "value": loads}]})
+    assert patched["status"] == "ok", patched
+    origin, text = _origin(pid, package)
+    assert origin["file"] == "flat.inp" and origin["edited_after_reading"] is True and "edited after" in text
+
+    # A setup in words owes nothing to the file.
+    by_words = {"project_id": pid, "material": "Al6061-T6", "fix": "left",
+                "load": {"at": "top", "force_n": 5, "direction": "down"}}
+    assert runtime.invoke_tool("cae.setup_static", by_words)["status"] == "ok"
+    origin, text = _origin(pid, package)
+    assert origin is None and "read from" not in text
+
+
+def test_what_the_user_agreed_to_leave_out_stays_on_record(beam, tmp_path) -> None:
+    pid, package = beam
+    path = _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.", "*TIE, NAME=T\nA, B\n")
+    not_read = _read(pid, path)["from_file"]["not_read"]
+    call = {"project_id": pid, "from_file": str(path), "load": {"at": "top", "force_n": 7, "direction": "down"}}
+    before = package.read_bytes()
+    other = runtime.invoke_tool("cae.setup_static", {**call, "accept_not_read": ["something else"]})
+    assert other["status"] == "needs_user_input" and package.read_bytes() == before
+
+    result = runtime.invoke_tool("cae.setup_static", {**call, "accept_not_read": not_read})
+    assert result["status"] == "ok", result
+    stored = _stored(package)
+    assert [load["value_n"] for load in stored["loads"]] == [7] and stored["boundary_conditions"]
+    origin, text = _origin(pid, package)
+    assert origin["not_read"] == not_read and origin["replaced_by_caller"] == ["load"]
+    assert "in the file but not in this setup: " in text and "*TIE" in text and "not from the file" in text
 
 
 def test_one_subcase_of_a_femap_file_is_chosen(beam, tmp_path) -> None:
