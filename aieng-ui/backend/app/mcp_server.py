@@ -186,7 +186,8 @@ def _open_workbench(app: Any, args: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - reported to the agent
             return {"status": "error", "code": "workbench_start_failed", "message": f"{type(exc).__name__}: {exc}"}
     project_id = args.get("project_id")
-    url = workbench_server.page_url(_BACKEND_URL, project_id)
+    comparison = args.get("comparison")
+    url = workbench_server.page_url(_BACKEND_URL, project_id, comparison)
     # Routes are fixed at app creation. A later build (or a healthy API)
     # doesn't mean the selected server actually serves the page.
     if not _workbench_page_available(url):
@@ -199,7 +200,7 @@ def _open_workbench(app: Any, args: dict[str, Any]) -> dict[str, Any]:
             ),
         }
     wanted = args.get("open_browser")
-    if project_id and wanted is None and workbench_server.show_in_open_window(_BACKEND_URL, project_id):
+    if project_id and not comparison and wanted is None and workbench_server.show_in_open_window(_BACKEND_URL, project_id):
         return {"status": "ok", "url": url, "browser_opened": False, "shown_in_open_window": True}
     opened = wanted is not False and workbench_server.open_in_browser(url)
     return {"status": "ok", "url": url, "browser_opened": opened}
@@ -596,7 +597,7 @@ def _approval_notice() -> str:
         return "The workbench broker decides approval. Stop if it denies the call or is unavailable."
     if _elicit_approval_mode():
         return "The server requests approval through MCP elicitation. Stop if declined or unavailable."
-    return "The trusted MCP client must prompt the human for approval before dispatch."
+    return "The trusted MCP client must prompt the human first."
 
 
 def _elicit_approval_mode() -> bool:
@@ -1055,8 +1056,7 @@ def _build_mcp_server(
         if topic and _guide_guard_enabled():
             description = f"[Requires guide: {topic}] If needed: aieng_guide once per session. {description}"
         if tool_def.get("requires_approval"):
-            warning = "" if tool_name == "cad.confirm_modeling_plan" else "This action has side effects. "
-            description = f"[APPROVAL REQUIRED] {description}\n\n{warning}{_approval_notice()}"
+            description = f"[APPROVAL REQUIRED] {description}\n\n{_approval_notice()}"
         input_schema = tool_def.get("input_schema") or {
             "type": "object",
             "additionalProperties": True,

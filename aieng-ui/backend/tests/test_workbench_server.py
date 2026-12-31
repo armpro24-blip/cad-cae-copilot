@@ -95,6 +95,9 @@ def test_opens_the_project_and_later_calls_reach_the_page(server) -> None:
     assert second["url"] == first["url"].split("?")[0]
     assert second["browser_opened"] is False and len(opened) == 1
 
+    third = _call(mcp, "aieng_open_workbench", comparison="0123abcd")
+    assert third["url"] == second["url"] + "#compare=0123abcd" and opened[-1] == third["url"]
+
     # Calls now go through the served app, which publishes what the page listens to.
     events = agent_activity.subscribe()
     try:

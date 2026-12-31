@@ -1,24 +1,26 @@
 import { useEffect, useState } from "react";
 
-/** A page over the workbench that opens at an address such as #convert, so a link can lead straight to it. */
+/** A page over the workbench that opens at an address such as #convert, so a link can lead straight to it.
+ *  `#compare=ID` opens it on something stored. */
 export function usePage(address: string, onClosed: () => void) {
-  const [open, setOpen] = useState(window.location.hash === address);
+  const [hash, setHash] = useState(window.location.hash);
+  const [name, id] = hash.split("=");
 
   useEffect(() => {
-    const follow = () => setOpen(window.location.hash === address);
+    const follow = () => setHash(window.location.hash);
     window.addEventListener("hashchange", follow);
     window.addEventListener("popstate", follow);
     return () => {
       window.removeEventListener("hashchange", follow);
       window.removeEventListener("popstate", follow);
     };
-  }, [address]);
+  }, []);
 
   function close() {
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    setOpen(false);
+    setHash("");
     onClosed();
   }
 
-  return { open, close };
+  return { open: name === address, id, close };
 }
