@@ -1,4 +1,4 @@
-"""Native CAD parts to STEP: cadmpeg reads the file, and OpenCASCADE checks what it wrote."""
+"""CAD parts to STEP: OpenCASCADE checks both built-in and cadmpeg conversions."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+from . import cad_import
 
 PROGRAMS = {".sldprt": "SOLIDWORKS", ".ipt": "Inventor", ".prt": "NX or Creo", ".catpart": "CATIA V5", ".f3d": "Fusion",
             ".fcstd": "FreeCAD"}
@@ -74,43 +76,65 @@ def _errors(report: Path) -> list[str]:
 def to_step(source: Path) -> tuple[bytes, dict[str, Any]]:
     """The STEP file and its record. A result that other programs could not use raises ``CadConvertError``."""
     suffix = plain_name(source).suffix.lower()
-    if not source.is_absolute() or suffix not in PROGRAMS or not source.is_file():
+    supported = PROGRAMS.keys() | cad_import.READABLE
+    if not source.is_absolute() or suffix not in supported or not source.is_file():
         raise CadConvertError("bad_input", f"For the target step, source_path must be the absolute path of an existing part file: "
-                                           f"{', '.join(PROGRAMS)}. Assemblies are not read.")
-    command = _command()
+                                           f"{', '.join(sorted(supported))}. Assemblies are not read.")
+    native = None
+    errors = []
     with tempfile.TemporaryDirectory(prefix="aieng-cad-") as name:
         folder = Path(name)
         step, fixed, drawn, report = (folder / n for n in ("part.step", "fixed.step", "drawn.json", "report.json"))
-        ran = _run([command, "convert", str(source), "--reject-empty", "--report", str(report), "-o", str(step)], "Reading the file")
-        errors = _errors(report)
-        if ran.returncode or not step.is_file():
-            reason = "; ".join(errors[:3]) or ran.stderr.strip()[-300:]
-            raise CadConvertError("not_converted", f"cadmpeg could not turn this file into STEP: {reason}")
         checker = [sys.executable, "-I", str(Path(__file__).with_name("step_check.py")), str(step), str(fixed)]
-        if suffix in _DRAWN:
-            _run([command, "dump", str(source), "-o", str(drawn)], "Reading the stored shape")
-            if drawn.is_file():
-                checker.append(str(drawn))
+        if suffix in cad_import.READABLE:
+            try:
+                native = cad_import.convert_to_step(source, step, strict=True)
+            except cad_import.CadImportError as exc:
+                if suffix not in cad_import.FREECAD or not isinstance(exc, cad_import.CadReadError):
+                    raise CadConvertError("not_converted", str(exc)) from exc
+                step.unlink(missing_ok=True)
+        if native is None:
+            command = _command()
+            ran = _run([command, "convert", str(source), "--reject-empty", "--report", str(report), "-o", str(step)], "Reading the file")
+            errors = _errors(report)
+            if ran.returncode or not step.is_file() or (suffix in cad_import.FREECAD and errors):
+                reason = "; ".join(errors[:3]) or ran.stderr.strip()[-300:]
+                raise CadConvertError("not_converted", f"cadmpeg could not turn this file into STEP: {reason}")
+            if suffix in _DRAWN:
+                _run([command, "dump", str(source), "-o", str(drawn)], "Reading the stored shape")
+                if drawn.is_file():
+                    checker.append(str(drawn))
         ran = _run(checker, "Checking the STEP file")
         try:
+            if ran.returncode:
+                raise ValueError
             check = json.loads(ran.stdout.strip().splitlines()[-1])
         except (IndexError, ValueError) as exc:
             raise CadConvertError("not_converted", "The STEP file could not be checked, because OpenCASCADE stopped on it. "
                                                    f"It was not delivered. {ran.stderr.strip()[-200:]}") from exc
+        if suffix in cad_import.READABLE and not check["problems"]:
+            if check["loose_faces"] or check["repaired"]:
+                check["problems"].append("The STEP file contains loose faces or needs repair.")
+            if native and check["solids"] != native["solids"]:
+                check["problems"].append("The number of solids changed during conversion.")
         if check["problems"]:
             raise CadConvertError("not_usable", (
                 "The conversion was not delivered, because other programs could not rely on it: "
                 f"{' '.join(check['problems'])} Ask the user for a STEP file saved by the CAD program itself."),
                 problems=check["problems"])
         data = (fixed if check["repaired"] else step).read_bytes()
-    return data, _record(source, check, errors, suffix)
+    return data, _record(source, check, errors, suffix, native)
 
 
-def _record(source: Path, check: dict[str, Any], errors: list[str], suffix: str) -> dict[str, Any]:
-    near, warnings = check["neighbours"], []
+def _record(source: Path, check: dict[str, Any], errors: list[str], suffix: str, native: dict | None) -> dict[str, Any]:
+    near, warnings = check["neighbours"], list(native["notes"]) if native else []
+    program = native["format"] if native else PROGRAMS[suffix]
+    reader = "OpenCASCADE" if native else f"cadmpeg, tested with {VERSION}"
     checks = [{"check": "closed, valid solids without missing faces", "value": check["solids"]}]
     if "off_stored_mesh_mm" in check:
         checks.append({"check": "largest distance to the shape stored by the CAD program (mm)", "value": check["off_stored_mesh_mm"]})
+    elif native:
+        warnings.append("Check the size, volume and placement against the original. No independent mesh comparison was made.")
     else:
         warnings.append("This file holds no stored shape to compare with. Check the size, volume and look against the original.")
     if check["repaired"]:
@@ -129,7 +153,7 @@ def _record(source: Path, check: dict[str, Any], errors: list[str], suffix: str)
     if near["pairs_not_examined"]:
         warnings.append(f"{near['pairs_not_examined']} pairs of neighbouring solids were not examined for gaps and overlaps.")
     warnings += [f"cadmpeg reports: {e}" for e in errors[:5]]
-    return {"target": "step", "source": {"name": source.name, "program": PROGRAMS[suffix], "read_by": f"cadmpeg, tested with {VERSION}"},
+    return {"target": "step", "source": {"name": source.name, "program": program, "read_by": reader},
             "part": {k: check[k] for k in ("solids", "faces", "size_mm", "volume_mm3")}, "checks": checks,
             "neighbours": {"touching": near["touching"], "gaps": len(near["gaps"]), "overlaps": len(near["overlaps"])},
             "not_carried": ["sketches, features and dimensions that can be edited", "materials", "drawings and tolerances"],

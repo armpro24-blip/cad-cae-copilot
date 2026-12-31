@@ -18,8 +18,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .cad_convert import PROGRAMS
-
 IGES, BREP, FREECAD = {".igs", ".iges"}, {".brep", ".brp"}, {".fcstd"}
 READABLE = IGES | BREP | FREECAD
 # Formats only their own program can write, and where it offers STEP instead.
@@ -44,8 +42,14 @@ class CadImportError(ValueError):
     pass
 
 
+class CadReadError(CadImportError):
+    """Unreadable encoding, not an explicit geometry or safety refusal."""
+
+
 def refuse_native(path: Path) -> None:
     """Say how to get a STEP file out of the program that owns this format."""
+    from .cad_convert import PROGRAMS
+
     if hint := _EXPORT_STEP.get(path.suffix.lower()):
         convert = " Or use aieng.convert_file with the target step." if path.suffix.lower() in PROGRAMS else ""
         raise CadImportError(f"{path.suffix} files are not imported directly. Export the part as STEP and "
@@ -63,11 +67,11 @@ def needs_conversion(path: Path) -> bool:
     return suffix not in FREECAD
 
 
-def convert_to_step(source: Path, destination: Path) -> dict[str, Any]:
+def convert_to_step(source: Path, destination: Path, *, strict: bool = False) -> dict[str, Any]:
     """Write ``source`` as STEP in mm and report what was read.
 
     Runs in its own process: a damaged file can crash the kernel, which must
-    not take the workbench with it.
+    not take the workbench with it. Strict delivery refuses partial geometry.
     """
     from .cad_generation import _runner_subprocess_env
 
@@ -75,7 +79,10 @@ def convert_to_step(source: Path, destination: Path) -> dict[str, Any]:
     env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).parents[1]), *filter(None, [env.get("PYTHONPATH")])])
     env["PYTHONUTF8"] = "1"
     try:
-        done = subprocess.run([sys.executable, "-m", "app.cad_import", str(source), str(destination)], env=env,
+        command = [sys.executable, "-m", "app.cad_import", str(source), str(destination)]
+        if strict:
+            command.append("--strict")
+        done = subprocess.run(command, env=env,
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=_TIMEOUT_S, encoding="utf-8",
                               errors="replace")
     except subprocess.TimeoutExpired:
@@ -85,11 +92,13 @@ def convert_to_step(source: Path, destination: Path) -> dict[str, Any]:
         raise CadImportError("The geometry kernel stopped while reading the file. Export the part as STEP.")
     result = json.loads(answer)
     if "error" in result:
+        if result.get("unreadable"):
+            raise CadReadError(result["error"])
         raise CadImportError(result["error"])
     return result
 
 
-def _convert(source: Path, destination: Path) -> dict[str, Any]:
+def _convert(source: Path, destination: Path, *, strict: bool = False) -> dict[str, Any]:
     from build123d import Compound, Unit, export_step
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 
@@ -98,14 +107,15 @@ def _convert(source: Path, destination: Path) -> dict[str, Any]:
     suffix = source.suffix.lower()
     notes: list[str] = []
     if suffix in IGES:
-        named = [("", shape) for shape in _solids(_read_iges(source), notes)]
+        named = [("", shape) for shape in _solids(_read_iges(source, strict=strict), notes, strict=strict)]
         kind = "IGES"
     elif suffix in BREP:
-        named = [("", shape) for shape in _solids(_read_brep(source), notes)]
+        named = [("", shape) for shape in _solids(_read_brep(source), notes, strict=strict)]
         notes.append("BREP files record no length unit; the numbers were read as mm.")
         kind = "BREP"
     else:
-        named = [(name, solid) for name, shape in _read_freecad(source, notes) for solid in _solids(shape, notes)]
+        named = [(name, solid) for name, shape in _read_freecad(source, notes, strict=strict)
+                 for solid in _solids(shape, notes, strict=strict)]
         kind = "FreeCAD"
     if not named:
         raise CadImportError("The file contains no solid body.")
@@ -126,13 +136,15 @@ def _convert(source: Path, destination: Path) -> dict[str, Any]:
             "size_mm": [round(v, 6) for v in (size.X, size.Y, size.Z)], "notes": list(dict.fromkeys(notes))}
 
 
-def _read_iges(source: Path) -> Any:
+def _read_iges(source: Path, *, strict: bool = False) -> Any:
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.IGESControl import IGESControl_Reader
 
     reader = IGESControl_Reader()
     if reader.ReadFile(str(source)) != IFSelect_RetDone or not reader.TransferRoots():
         raise CadImportError("The IGES file could not be read.")
+    if strict and reader.NbShapes() != reader.NbRootsForTransfer():
+        raise CadImportError("Not all IGES roots could be read.")
     return reader.OneShape()
 
 
@@ -150,11 +162,11 @@ def _read_brep(source: Path) -> Any:
     else:
         BRepTools.Read_s(shape, str(source), BRep_Builder())
     if shape.IsNull():
-        raise CadImportError(f"{source.name} is not a readable BREP shape.")
+        raise CadReadError(f"{source.name} is not a readable BREP shape.")
     return shape
 
 
-def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
+def _read_freecad(source: Path, notes: list[str], *, strict: bool = False) -> Iterator[tuple[str, Any]]:
     """The visible bodies of a FreeCAD document, at their place in the assembly."""
     from OCP.TopLoc import TopLoc_Location
 
@@ -165,6 +177,8 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
         kinds = {o.get("name"): o.get("type", "") for o in document.iterfind("Objects/Object")}
         properties = {o.get("name"): {p.get("name"): p for p in o.iterfind("Properties/Property")}
                       for o in document.iterfind("ObjectData/Object")}
+        if strict and kinds.keys() != properties.keys():
+            raise CadImportError("The FreeCAD object list and stored objects do not match.")
         shown: dict[Any, bool] = {
             name: flag.get("value") == "true" for name, props in properties.items()
             if "Visibility" in props and (flag := props["Visibility"].find("Bool")) is not None}
@@ -194,6 +208,8 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
             """Collect the bodies of one object. ``linked`` names the links that lead to it."""
             props = properties.get(name)
             if props is None:
+                if strict and visible:
+                    raise CadImportError(f"The FreeCAD object {name} is missing.")
                 return
             if own_place and (placement := props.get("Placement")) is not None:
                 outer = outer.Multiplied(_location(placement))
@@ -216,7 +232,12 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
                 return
             shape = shape_of(name)
             if shape is not None and _has_solid(shape):  # the others are sketches and construction surfaces
-                bodies[visible].append((label, shape.Located(outer)))
+                # Without an XML placement, the stored shape itself carries the local position.
+                embedded = strict and own_place and "Placement" not in props
+                bodies[visible].append((label, shape.Moved(outer) if embedded else shape.Located(outer)))
+            elif (strict and visible and not kinds.get(name, "").startswith("Sketcher::")
+                  and ("Shape" in props or kinds.get(name) in ("PartDesign::Body", "Part::Feature"))):
+                raise CadImportError(f"The visible FreeCAD object {label} has no stored solid.")
 
         for name in properties:
             if name not in grouped:
@@ -271,13 +292,19 @@ def _has_solid(shape: Any) -> bool:
     return TopExp_Explorer(shape, TopAbs_SOLID).More()
 
 
-def _solids(shape: Any, notes: list[str]) -> list[Any]:
+def _solids(shape: Any, notes: list[str], *, strict: bool = False) -> list[Any]:
     """The closed solids of a shape. Loose faces are joined first; IGES often stores only those."""
     from build123d import Compound
     from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID, TopAbs_VERTEX
+    from OCP.TopExp import TopExp_Explorer
 
     model = Compound(shape)
     solids = list(model.solids())
+    if strict and (TopExp_Explorer(shape, TopAbs_EDGE, TopAbs_FACE).More()
+                   or TopExp_Explorer(shape, TopAbs_VERTEX, TopAbs_EDGE).More()
+                   or (solids and TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More())):
+        raise CadImportError("Loose geometry would be lost. Export only the solid bodies.")
     loose = len(model.faces()) - sum(len(s.faces()) for s in solids)
     if not solids:
         solids = _join_faces(model, notes)
@@ -425,7 +452,9 @@ def _join_faces(model: Any, notes: list[str]) -> list[Any]:
 
 if __name__ == "__main__":
     try:
-        answer = _convert(Path(sys.argv[1]), Path(sys.argv[2]))
+        answer = _convert(Path(sys.argv[1]), Path(sys.argv[2]), strict="--strict" in sys.argv[3:])
+    except (CadReadError, zipfile.BadZipFile, ET.ParseError) as exc:
+        answer = {"error": str(exc), "unreadable": True}
     except CadImportError as exc:
         answer = {"error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - the parent shows this instead of a traceback
