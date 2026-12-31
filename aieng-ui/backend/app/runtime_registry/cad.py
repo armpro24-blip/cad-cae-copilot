@@ -372,7 +372,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, some Creo. "
             "Assembly: ZIP/folder, no subdirs, only one .CATProduct + all matching single-solid .CATPart files "
             "(V5R20 SP0 HF0). Max 16 parts, 64 instances, 16 MiB. Check placement; constraints and colours lost. "
-            "freecad: STEP boxes to editable features, optional vertical through holes. Needs FREECAD_CMD. "
+            "freecad: STEP boxes to editable features, optional vertical through holes. One standard install or trusted FREECAD_CMD path. "
             "Check result target: step = checked STEP only. "
             "flat: bent sheet (STEP/native part) to cutting DXF with bend lines."
         ),
