@@ -69,6 +69,27 @@ The delivered SolidWorks parts agree with the STEP files of their authors, excep
 
 Three refused CATIA parts have the right volume, but Gmsh cannot mesh them.
 
+### Native assemblies: a STEP file without solids
+
+On 2026-12-31, cadmpeg 0.7.19 returned success for all five assemblies below, even with `convert INPUT --reject-empty --report report.json -o out.step`. OpenCASCADE found **zero solids in every output**. Keep using the originating program to export assembly STEP. In direct tests, `convert_file` with target `step` refused all three native assembly formats with `bad_input` and “Assemblies are not read.”
+
+The linked GitHub revisions pin the inputs. We kept the native files together in their repository layout. For two assemblies we compared STEP files with the authors' exports, counting placed solids, not just distinct parts:
+
+| Input and companion files | Author STEP → cadmpeg STEP |
+|---|---|
+| [Crank piston](https://github.com/Mehmoodshahidawan8/4-Cylinder-Crank-Shaft-Piston/tree/83bd7224869c4003c134161b11bc7bc27d9f8fa8): `Crank_Piston_Assembly.SLDASM`, all six named SLDPRTs | `Crank Piston Assembly.STEP`: 29 → 0 solids. All 29 placements matched by part name and transform. Instance labels differed, e.g. `NAUO1` vs `Crank_Shaft-1`. |
+| [Bench vice](https://github.com/safwanenadah-eng/bench-vice-catia-v5/tree/c1813b3a93668fb861df96dca75073902131ba01): `CAD_Native/Bench Vice Assembly.CATProduct`, ten CATParts matching the ten document IDs | `CAD_STEP/Bench_Vice_Assembly.stp`: 16 → 0 solids. All 16 instance names and placements matched, but the product ID `Set Screw1.1` became `Set Screw1-2`. |
+
+For nested assemblies we had no independent STEP reference. We compared OpenCASCADE's STEP occurrence labels and local transforms with `cadmpeg dump` of the root. This checks what survived export, not whether the reader decoded the native assembly correctly. For each reported placement match, the 3×4 matrix entries differed by less than 10⁻⁸ (translations in mm).
+
+| Input and companion checks | What survived, without solids |
+|---|---|
+| [Planetary gearbox](https://github.com/alanarzamendi/planetary-gearbox-25-1/tree/3747dd246f8a575ff9c8c5340b34627d77bd8cef): `Assemblies/Planetary_Gearbox_2_stage.SLDASM`. All 40 product names matched filenames, including five subassemblies, 33 parts in `Assemblies/Parts` and the master layout in `Master_Layout`. | All 84 output occurrences had matching names and local transforms in the dump. |
+| [Robotic hand](https://github.com/aditya-s3n/RoboticsHand_CAD/tree/c45166123f0d864ad6be20e174792c1ffe6547ae): `TrayAssembly.iam`. All referenced basenames present: two tray IPTs and `ServoMotorAssembly.iam` with three IPTs. Converted separately, each IPT yielded one solid. | Seven numeric instance labels matched ID suffixes and all seven transforms matched. The five servo instances had no children in the STEP. |
+| [Helical gear reducer](https://github.com/StefanHoria/Helical-Gear-Reducer/tree/2643c626f15fc228df41ecaee257d343b30bbf38/cad): `cad/Ansamblu H.CATProduct`, all eight CATProducts and 41 CATParts. The eight explicit root document IDs matched five parts and three subassemblies; five other external definitions lacked IDs. | Only 19 occurrences in STEP versus 46 in the dump. All 19 had matching names and transforms. |
+
+Companion checks establish file presence, not successful link resolution. In CATIA we searched companion bytes for the 16-byte identifier before the document ID's hyphen. The reducer's deeper matches were not always unique, so full reference completeness there remains unverified.
+
 ## From one analysis program to another
 
 `aieng.convert_file` rewrites an Abaqus, CalculiX, Nastran or Ansys file for one of the other programs. It keeps the mesh, so it needs no CAD part and no solve. The written file is read back and compared with the source before it is delivered.
