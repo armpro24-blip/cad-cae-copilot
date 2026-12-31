@@ -5,7 +5,7 @@ Checked on 2026-12-31. The question was whether an existing converter could repl
 ## Decision
 
 - Keep `aieng.export_handoff` as our own small writer. The converters tested here lost supports and loads, or failed on our models.
-- Test the Nastran export with MYSTRAN, a free solver that reads Nastran files. CI runs this comparison.
+- Test the Nastran export with MYSTRAN, a free solver that reads Nastran files. CI compares a static and a modal file with version 18, the newest Linux wheel on PyPI. That version stops while reading slanted supports, so those two are compared locally with version 20.
 - Use STEP for CAD programs. This search found no open-source writer for native SolidWorks, Creo or NX files.
 
 ## Converters
