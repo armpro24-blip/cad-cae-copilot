@@ -103,6 +103,38 @@ def test_a_thread_is_named_on_the_sheet_and_only_where_it_fits(workbench) -> Non
         assert refused["code"] == "drawing_failed" and "6.8" in refused["message"]
 
 
+SHAFT = """
+from build123d import *
+SEAT_D = 25.0
+result = Cylinder(SEAT_D / 2, 100) + Cylinder(15, 40) - Pos(0, 0, 45) * Cylinder(5, 10) - Pos(0, 0, -45) * Cylinder(4, 10)
+result.label = "shaft"
+"""
+
+
+def test_a_fit_goes_on_the_shaft_or_the_hole_it_is_written_for(workbench) -> None:
+    project_id = _project(SHAFT, "Shaft")
+
+    def draw(*fits):
+        return runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "fits": list(fits)})
+
+    seat = {"diameter_mm": 25, "tolerance": "k5", "ra_um": 0.8}
+    _, texts = _sheet(draw(seat, {"diameter_mm": 10, "tolerance": "H7"}, {"diameter_mm": 30, "ra_um": 3.2})["drawing"]["dxf_path"])
+    assert {"2x %%c25 k5 Ra 0.8", "%%c10 H7 x 10 DEEP", "%%c30 Ra 3.2", "%%c8 x 10 DEEP"} <= set(texts)
+    _, texts = _sheet(draw({"diameter_mm": 30, "tolerance": "\u00b10.02"})["drawing"]["dxf_path"])
+    assert "%%c30 \u00b10.02" in texts and "2x %%c25" in texts
+    # No such diameter; a hole class on the shaft; a shaft class on the hole.
+    for diameter, tolerance in ((26, "k5"), (25, "H7"), (10, "k5")):
+        refused = draw({"diameter_mm": diameter, "tolerance": tolerance})
+        assert refused["code"] == "drawing_failed", refused
+        assert "25, 30" in refused["message"] and "8, 10" in refused["message"]
+
+    # After an edit takes the diameter away, the old drawing is marked instead of losing its fit.
+    draw(seat)
+    edited = runtime.invoke_tool("cad.edit_parameter", {
+        "project_id": project_id, "featureId": "shaft", "parameterName": "SEAT_D", "newValue": 26})
+    assert edited["drawing"]["status"] == "out_of_date" and "k5" in edited["drawing"]["message"], edited["drawing"]
+
+
 def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     from build123d import Box, Cylinder, Pos
 
