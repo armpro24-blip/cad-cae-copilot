@@ -20,12 +20,12 @@
     "artifact_schemas": {
       "policy": "unstable",
       "sha256": "4f6fe1740e4ca34920630d1b3f1c8716bab84de4f86f561539f9589e6cbce7cd",
-      "version": "0.1.0-alpha.145"
+      "version": "0.1.0-alpha.22"
     },
     "mcp_tool_surface": {
       "policy": "unstable",
-      "sha256": "9b0110b004c9aa1676a2e0f4d5b29a74f35b9c5052dbe49974d674a0cefb311d",
-      "version": "0.1.0-alpha.144"
+      "sha256": "a3b044956d9a1162215d3ba3a577e4643d81938459845e113f982fdd068d174f",
+      "version": "0.1.0-alpha.145"
     },
     "skill_prompts": {
       "policy": "unstable",

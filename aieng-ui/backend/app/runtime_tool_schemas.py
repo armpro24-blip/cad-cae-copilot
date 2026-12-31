@@ -1075,7 +1075,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "projection": {
                 "type": "string",
                 "enum": ["first_angle", "third_angle"],
-                "description": "Default first_angle. third_angle: US and Japan.",
+                "description": "Default first_angle. third_angle: US, Japan.",
             },
             "threads": {
                 "type": "array",
@@ -1093,7 +1093,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "fits": {
                 "type": "array",
-                "description": "Tolerance and roughness the user states for a diameter.",
+                "description": "Tolerance and roughness for a diameter.",
                 "items": {
                     "type": "object",
                     "required": ["diameter_mm"],
@@ -1102,7 +1102,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "diameter_mm": {"type": "number"},
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
-                                      "description": "Shaft k5, hole H7, or ±0.02"},
+                                      "description": "Shaft k5, hole H7, ±0.02"},
                         "ra_um": {"type": "number", "exclusiveMinimum": 0},
                     },
                     "additionalProperties": False,
