@@ -1,4 +1,4 @@
-"""Setups read from Abaqus and Nastran files bind the same faces, loads and material."""
+"""Setups read from Abaqus, Nastran and Ansys files bind the same faces, loads and material."""
 from __future__ import annotations
 
 import hashlib
@@ -366,3 +366,131 @@ def test_a_file_of_another_part_or_unit_is_refused(beam, tmp_path) -> None:
     two = _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.")
     two.write_text(two.read_text() + "*STEP\n*STATIC\n*END STEP\n")
     assert "2 steps" in _read(pid, two)["message"]
+
+
+def _fixed(ids, width, per_line):
+    cells = [f"{i:{width}d}" for i in ids]
+    return "\n".join("".join(cells[i:i + per_line]) for i in range(0, len(cells), per_line))
+
+
+def _workbench(tmp_path, loads: str, tail: str = "solve\n", axes: str = "0.,0.,0.") -> Path:
+    """The solver input Workbench keeps with a project: metres, surface elements for loads, a named support."""
+    nodes, cells = _bricks(scale=0.001)
+    root = _pick(nodes, 0, 0)
+    top = [c[4:] for c in cells.values() if all(abs(nodes[n][2] - 0.01) < 1e-9 for n in c[4:])]
+    tip = [[c[1], c[2], c[6], c[5]] for c in cells.values() if abs(nodes[c[1]][0] - 0.06) < 1e-9]
+    turn = [list(reversed(side)) for side in top]  # their normals point into the part
+    rows = lambda first, sides: "\n".join(  # noqa: E731
+        _fixed([first + i, 2 if first < 2000 else 3, 2, 1, 12, *side], 9, 15) for i, side in enumerate(sides))
+    path = tmp_path / "ds.dat"
+    path.write_text(f"""/batch
+/com,ANSYS RELEASE 2021 R1
+/units,MKS
+/prep7
+nblock,3,,{len(nodes)}
+(1i9,3e20.9e3)
+{chr(10).join(f"{n:9d}{x:20.9E}{y:20.9E}{z:20.9E}" for n, (x, y, z) in nodes.items())}
+-1
+et,1,185
+eblock,10,,,{len(cells)}
+(15i9)
+{chr(10).join(_fixed([e, 1, 1, 1, 0, *c], 9, 15) for e, c in cells.items())}
+-1
+MP,EX,1,210000000000,	! Pa
+MP,NUXY,1,0.3,
+MP,DENS,1,7850,	! kg m^-3
+CMBLOCK,_FIXEDSU,NODE,{len(root)}
+(8i10)
+{_fixed(root, 10, 8)}
+cmsel,s,_FIXEDSU
+d,all,all
+nsel,all
+local,12,0,0.,0.,0.,{axes}
+et,2,154
+keyop,2,2,1
+et,3,154
+eblock,10,,,{len(tip) + len(turn)}
+(15i9)
+{rows(1001, tip)}
+{rows(2001, turn)}
+-1
+{loads}
+fini
+/solu
+antype,0
+nsub,1,1,1
+time,1.
+{tail}fini
+""")
+    return path
+
+
+_TIP = "esel,s,type,,2\nsfe,all,1,pres,1,0.\nsfe,all,3,pres,1,-1000000.\nesel,all\n"
+
+
+def test_ansys_workbench_input_in_metres(beam, tmp_path) -> None:
+    """A force as traction, a pressure on turned surface elements and standard earth gravity."""
+    pid, package = beam
+    result = _read(pid, _workbench(
+        tmp_path, _TIP + "esel,s,type,,3\nnsle\nsf,all,pres,-250000.\nnsel,all\nesel,all\nacel,0.,0.,9.80665"))
+    assert result["status"] == "ok", result
+    assert result["from_file"]["units"].startswith("m, N, Pa") and not result["from_file"]["notes"]
+    read = _stored(package)
+    # 1 MPa on the 20 x 10 mm end is 200 N. Ansys accelerates the part, so +z acts as gravity towards -z.
+    said = runtime.invoke_tool("cae.setup_static", {
+        "project_id": pid, "fix": "left", "load": [
+            {"at": "top", "pressure_mpa": 0.25}, {"at": "right", "force_n": 200, "direction": "-Z"}, {"type": "gravity"}],
+        "material": {"name": "material 1", "youngs_modulus_mpa": 210000, "poisson_ratio": 0.3, "density_kg_m3": 7850}})
+    assert said["status"] == "ok", said
+    words = _stored(package)
+    assert [b["target"] for b in read["boundary_conditions"]] == [b["target"] for b in words["boundary_conditions"]]
+    ours, theirs = ({load["type"]: load for load in s["loads"]} for s in (read, words))
+    assert ours.keys() == theirs.keys() == {"force", "pressure", "gravity"}
+    for kind, load in theirs.items():
+        assert ours[kind].get("target") == load.get("target")
+        for key in ("value_n", "pressure_mpa", "acceleration_g", "direction"):
+            if load.get(key) is not None:
+                assert ours[kind][key] == pytest.approx(load[key], rel=1e-6, abs=1e-9), key
+
+
+@pytest.mark.parametrize(("number", "face"), [(3, "right"), (4, "back"), (6, "top")])
+def test_ansys_archive_numbers_sides_as_documented(beam, tmp_path, number: int, face: str) -> None:
+    """A .cdb archive with a pressure on numbered sides of the solid elements, no units and unblocked supports."""
+    pid, package = beam
+    nodes, cells = _bricks()
+    axis, value = {"right": (0, 60), "back": (1, 20), "top": (2, 10)}[face]
+    loaded = [e for e, c in cells.items() if sum(nodes[n][axis] == value for n in c) == 4]
+    path = tmp_path / "part.cdb"
+    path.write_text("\n".join([
+        "/PREP7", "ET,        1,185", f"NBLOCK,6,SOLID,{len(nodes)},{len(nodes)}", "(3i9,6e21.13e3)",
+        # Trailing zeros are left out.
+        *(f"{n:9d}{0:9d}{0:9d}" + "".join(f"{v:21.13E}" for v in (p if p[2] else p[:2])) for n, p in nodes.items()),
+        "N,UNBL,LOC,       -1,", f"EBLOCK,19,SOLID,{len(cells)},{len(cells)}", "(19i9)",
+        *(_fixed([1, 1, 1, 1, 0, 0, 0, 0, 8, 0, e, *c], 9, 19) for e, c in cells.items()), "       -1",
+        "MPTEMP,UNBL, 1, 1,  0.00000000    ,", "MPDATA,UNBL, 1,EX  ,       1, 1, 210000.000    ,",
+        "MPDATA,UNBL, 1,PRXY,       1, 1, 0.300000000    ,",
+        *(f"D,{n:7d},U{a}  ,  0.00000000    ,  0.00000000    " for n in _pick(nodes, 0, 0) for a in "XYZ"),
+        *(row for e in loaded for row in (f"SFE,{e:9d},{number:4d},PRES,1,R5.0",
+                                          "  2.50000000      2.50000000      2.50000000      2.50000000    ")),
+        "/GO", "FINISH"]))
+    result = _read(pid, path)
+    assert result["status"] == "ok", result
+    read = _stored(package)["loads"]
+    runtime.invoke_tool("cae.setup_static", {"project_id": pid, "fix": "left", "load": {"at": face, "pressure_mpa": 2.5},
+                                             "material": "Al6061-T6"})
+    words = _stored(package)["loads"]
+    assert [(load["target"], load["pressure_mpa"]) for load in read] == [(words[0]["target"], pytest.approx(2.5))]
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    ({"loads": _TIP + "nlgeom,on"}, "large deflection"),
+    ({"loads": _TIP, "axes": "30.,0.,0."}, "turned coordinate system"),
+    ({"loads": _TIP + "et,9,174\neblock,10,,,1\n(15i9)\n     3001        9        1        1        0        1        2"
+      "        9        8\n-1"}, "contact"),
+    ({"loads": _TIP + "bfe,all,temp,1,80."}, "temperatures"),
+    ({"loads": _TIP + "f,5,fz,%_mystery%"}, "varies"),
+    ({"loads": _TIP, "tail": "solve\ntime,2.\nsolve\n"}, "2 load steps"),
+])
+def test_ansys_content_without_counterpart_is_named(beam, tmp_path, change: dict, said: str) -> None:
+    result = _read(beam[0], _workbench(tmp_path, **change))
+    assert result["status"] != "ok" and said in result["message"], result

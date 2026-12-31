@@ -2279,7 +2279,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "from_file": {
                 "type": "string",
-                "description": "Absolute path of an Abaqus/CalculiX .inp or Nastran .bdf made from this part. "
+                "description": "Absolute path of an Abaqus/CalculiX .inp, Nastran .bdf or Ansys ds.dat/.cdb "
+                               "made from this part. "
                                "Supplies material, fix and load. Without it material and fix are required.",
             },
             "material": {

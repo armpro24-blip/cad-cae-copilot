@@ -1415,8 +1415,8 @@ Forces on the same faces are summed into their resultant; after an edit it moves
 only if every phrase that contributed still picks the same faces.
 
 **A setup from another program (`from_file`).** `cae.setup_static {project_id,
-from_file}` reads the material, supports and loads of an Abaqus or CalculiX `.inp`
-or a Nastran `.bdf` and binds them to the faces of the project's part. The part's
+from_file}` reads the material, supports and loads of an Abaqus or CalculiX `.inp`,
+a Nastran `.bdf` or an Ansys `ds.dat` or `.cdb` and binds them to the faces of the project's part. The part's
 geometry must be imported first, in the same position as the mesh. The file's mesh
 is used only to find the faces; the workbench meshes the part again. The units are
 taken from the size of the mesh against the part and checked against Young's
@@ -1429,7 +1429,9 @@ file's name, checksum, units, notes, what was left out and what was replaced sta
 the package (`cae.setup_origin` in `aieng.agent_context`, and in the report). A Nastran file with several subcases is refused with their
 names; choose one with `file_case`. Force on nodes that is not an even load is spread evenly
 with the same total and moment, so stresses right at that face differ. Forces on up
-to twelve single nodes become a `point_force` each.
+to twelve single nodes become a `point_force` each. An Ansys Workbench project keeps
+its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
+`.wbpj` and `.mechdb` files are not read.
 
 **Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
 `remote_force`, `point_force` and `bearing`; any other is refused by name.
