@@ -89,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_cad_live_routes(app, active_settings=active_settings, app_context=app_context)
     register_catalog_routes(app, active_settings=active_settings)
     register_conversion_routes(app, active_settings=active_settings)
-    register_comparison_routes(app)
+    register_comparison_routes(app, active_settings=active_settings)
     register_project_analysis_routes(app, active_settings=active_settings)
     register_project_chat_routes(
         app,

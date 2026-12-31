@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDownUp, Copy, X } from "lucide-react";
 
 import { api, type Comparison } from "../api";
-import { asText, byAge, cautions, COMPARE_ACCEPT, overall, sentence } from "../app/comparison";
+import { asText, byAge, COMPARE_ACCEPT } from "../app/comparison";
 import { usePage } from "../app/usePage";
 import { GetCadmpeg } from "./GetCadmpeg";
 import { DifferenceView, NEW_COLOUR, OLD_COLOUR } from "./viewer/DifferenceView";
@@ -12,30 +12,32 @@ const SIDES = ["Old file", "New file"];
 const FIRST = 12;
 
 export function ComparePage({ handed, onClosed }: { handed: File[]; onClosed(): void }) {
-  const { open, close } = usePage("#compare", onClosed);
-  return open ? <CompareDialog handed={handed} onClose={close} /> : null;
+  const { open, id, close } = usePage("#compare", onClosed);
+  return open ? <CompareDialog key={id} linked={id} handed={handed} onClose={close} /> : null;
 }
 
-function CompareDialog({ handed, onClose }: { handed: File[]; onClose(): void }) {
+function CompareDialog({ linked, handed, onClose }: { linked?: string; handed: File[]; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState<Pair>(() => [handed[0] ?? null, handed[1] ?? null]);
   const [answer, setAnswer] = useState<Comparison | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [over, setOver] = useState(false);
   const [old, next] = files;
+  // An agent compared the files and opened the page on the result.
+  const stored = !old && !next ? linked : undefined;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   useEffect(() => {
     setAnswer(null);
-    if (!old || !next) return;
+    if (!stored && (!old || !next)) return;
     const call = new AbortController();
-    api.compareFiles(old, next, call.signal).then(
+    (stored ? api.storedComparison(stored, call.signal) : api.compareFiles(old!, next!, call.signal)).then(
       (result) => { if (!call.signal.aborted) setAnswer(result); },
       (err) => { if (!call.signal.aborted) setAnswer({ status: "error", message: err instanceof Error ? err.message : String(err) }); },
     );
     return () => call.abort();
-  }, [old, next, attempt]);
+  }, [old, next, stored, attempt]);
 
   /** Two files fill both places. One file fills the place it was given to, or else the empty one. */
   function take(chosen: File[], side?: number) {
@@ -48,6 +50,7 @@ function CompareDialog({ handed, onClose }: { handed: File[]; onClose(): void })
   }
 
   const done = answer?.status === "completed";
+  const names = [0, 1].map((side) => files[side]?.name ?? (stored ? answer?.names?.[side] : undefined));
   return (
     <dialog
       ref={dialog}
@@ -66,8 +69,8 @@ function CompareDialog({ handed, onClose }: { handed: File[]; onClose(): void })
       <div className="wb-convert-body">
         <h2 id="compare-title">Compare two versions of a part</h2>
         <div className="wb-diff-files">
-          {files.map((file, side) => (
-            <label key={SIDES[side]} data-side={side} className={file ? "wb-convert-file" : "wb-convert-file is-empty"}>
+          {names.map((name, side) => (
+            <label key={SIDES[side]} data-side={side} className={names[side] ? "wb-convert-file" : "wb-convert-file is-empty"}>
               <input
                 type="file"
                 multiple
@@ -75,8 +78,8 @@ function CompareDialog({ handed, onClose }: { handed: File[]; onClose(): void })
                 accept={COMPARE_ACCEPT}
                 onChange={(event) => { take([...(event.target.files ?? [])], side); event.target.value = ""; }}
               />
-              {file
-                ? <><strong className="wb-ellipsis" data-i18n-skip title={file.name}>{file.name}</strong><span>{SIDES[side]}</span></>
+              {name
+                ? <><strong className="wb-ellipsis" data-i18n-skip title={name}>{name}</strong><span>{SIDES[side]}</span></>
                 : <><strong>{SIDES[side]}</strong><span>STEP or native CAD part</span></>}
             </label>
           ))}
@@ -87,10 +90,10 @@ function CompareDialog({ handed, onClose }: { handed: File[]; onClose(): void })
           )}
         </div>
         <div aria-live="polite">
-          {old && next && !answer && <p>Comparing…</p>}
-          {answer && !done && <Refused answer={answer} names={[old!.name, next!.name]} onRetry={() => setAttempt(attempt + 1)} />}
+          {(stored || (old && next)) && !answer && <p>Comparing…</p>}
+          {answer && !done && <Refused answer={answer} names={names} onRetry={() => setAttempt(attempt + 1)} />}
         </div>
-        {done && <Result key={`${attempt}`} answer={answer} names={[old!.name, next!.name]} />}
+        {done && <Result key={`${attempt}`} answer={answer} names={names as string[]} />}
       </div>
       <button type="button" className="wb-icon-button wb-convert-close" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
         <X aria-hidden />
@@ -100,16 +103,11 @@ function CompareDialog({ handed, onClose }: { handed: File[]; onClose(): void })
 }
 
 const REASONS: Record<string, string> = {
-  file_type: "This file type is not read. Save the part as STEP.",
-  not_step: "This is not a readable STEP file.",
-  empty: "This file holds no geometry.",
   not_usable: "This CAD file could not be read reliably. Save the part as STEP in your CAD program.",
   not_converted: "This CAD file could not be read reliably. Save the part as STEP in your CAD program.",
-  too_long: "The comparison took too long and was stopped. Compare single parts instead of the whole assembly.",
-  stopped: "The comparison stopped on damaged geometry. Save both files as STEP again.",
 };
 
-function Refused({ answer, names, onRetry }: { answer: Comparison; names: string[]; onRetry(): void }) {
+function Refused({ answer, names, onRetry }: { answer: Comparison; names: (string | undefined)[]; onRetry(): void }) {
   if (answer.code === "cadmpeg_missing") return <GetCadmpeg {...answer} onRetry={onRetry} />;
   return (
     <div className="wb-convert-result" role="alert">
@@ -132,16 +130,16 @@ function Result({ answer, names }: { answer: Comparison; names: string[] }) {
     <>
       <DifferenceView same={answer.same ?? ""} edges={answer.edges ?? ""} changes={changes} picked={picked} />
       <div className="wb-convert-result">
-        {cautions(answer).map((text) => <p key={text} className="wb-note is-warn">{text}</p>)}
+        {(answer.cautions ?? []).map((text) => <p key={text} className="wb-note is-warn">{text}</p>)}
         {!changes.length && !answer.unexplained && <h3>No difference in shape</h3>}
-        {overall(answer).length > 0 && <ul className="wb-diff-overall">{overall(answer).map((line) => <li key={line}>{line}</li>)}</ul>}
+        {!!answer.overall?.length && <ul className="wb-diff-overall">{answer.overall.map((line) => <li key={line}>{line}</li>)}</ul>}
         {changes.length > 0 && (
           <>
             <ul className="wb-diff-list" aria-label="Changes">
               {shown.map((change, number) => (
                 <li key={number}>
                   <button type="button" aria-pressed={picked === number} onClick={() => setPicked(picked === number ? null : number)}>
-                    <span>{sentence(change)}</span>
+                    <span>{change.text}</span>
                     {change.count > 1 && <small>{`${change.count}×`}</small>}
                   </button>
                 </li>

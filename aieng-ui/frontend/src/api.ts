@@ -64,14 +64,18 @@ export type ConversionTarget = "step" | "freecad" | "flat" | "abaqus" | "ansys" 
 export type ConversionChoice = { fileCase?: number; accepted?: string[]; kFactor?: number };
 
 /** One change, with its triangles packed as base64 32-bit floats. `count` says how often it occurs. */
-export type ComparisonChange = { kind: string; values: number[]; count: number; new: string; gone: string };
+export type ComparisonChange = { kind: string; values: number[]; text: string; count: number; new: string; gone: string };
 type ComparedPart = { size_mm: number[]; volume_mm3: number; solids: number; faces: number; same_faces: number };
 export type Comparison = {
   status: "completed" | "error";
   code?: string;
   side?: "old" | "new";
   message?: string;
+  names?: string[];
   changes?: ComparisonChange[];
+  /** Overall figures that differ, and what makes the list less certain. */
+  overall?: string[];
+  cautions?: string[];
   /** The unchanged surface and the edges of the new part, packed like the changes. */
   same?: string;
   edges?: string;
@@ -321,6 +325,7 @@ export const api = {
     form.append("new", next);
     return request<Comparison>("/api/comparisons", { method: "POST", body: form, signal, timeoutMs: 900000 });
   },
+  storedComparison: (id: string, signal?: AbortSignal) => request<Comparison>(`/api/comparisons/${encodeURIComponent(id)}`, { signal }),
   convertedStep: async (download: string, name: string) => {
     const response = await fetch(`${API}/api/conversions/${download}/model.step`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);

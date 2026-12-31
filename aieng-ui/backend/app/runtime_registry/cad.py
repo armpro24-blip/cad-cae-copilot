@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 from .. import operation_receipt as _receipt
@@ -374,6 +375,22 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Ask for the workshop's k_factor."
         ),
         input_schema=_schema("aieng.convert_file"),
+    )
+
+    def _tool_compare_files(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..file_compare import tell_agent
+
+        return tell_agent(Path(active_settings.data_root) / "comparisons", inp)
+
+    rt.register_tool(
+        "aieng.compare_files",
+        _tool_compare_files,
+        read_only=True,  # it keeps only its own answer, for the page
+        description=(
+            "What changed between two versions of a part, without a project: holes, faces, roundings, solids, size and "
+            "volume. Reads STEP and the native CAD parts that aieng.convert_file reads. Shape only. Pass on cautions."
+        ),
+        input_schema=_schema("aieng.compare_files"),
     )
 
     def _tool_cad_generate_drawing(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:

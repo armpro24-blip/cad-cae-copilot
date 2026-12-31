@@ -145,10 +145,9 @@ If several like features fit and none is selected, ask which.
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict.
 
-**"This"** is `selection` in `aieng.agent_context {}` (project on
-screen) while `selection_state` is `current`; else ask. **STEP**: `cad.export_step`; other
-software: `aieng.export_handoff`; one
-analysis file or native CAD part: `aieng.convert_file`. **Drawing**:
+**"This"** is `selection` in `aieng.agent_context {}` while `selection_state` is
+`current`; else ask. **STEP**: `cad.export_step`; other software: `aieng.export_handoff`; one
+analysis file or native part: `aieng.convert_file`; two revisions: `aieng.compare_files`. **Drawing**:
 `cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids
@@ -436,8 +435,10 @@ reads "Solve again to know", because its comparison describes the earlier shape.
   native CAD parts by way of STEP, and everything else opens this page.
 - **Compare page** (`#compare`, [`ComparePage.tsx`](aieng-ui/frontend/src/components/ComparePage.tsx)).
   Two STEP or native CAD files in, a list of measured changes and a coloured 3D view out, without
-  a project or an agent. `POST /api/comparisons` runs
-  [`step_diff.py`](aieng-ui/backend/app/step_diff.py) in its own process. It compares surface by
+  a project. An agent answers the question in the chat with `aieng.compare_files` and opens
+  this page only to show the colours (`aieng.open_workbench {comparison}`, `#compare=ID`, kept for a
+  day). Page and tool share [`file_compare.py`](aieng-ui/backend/app/file_compare.py), which words
+  the changes and runs [`step_diff.py`](aieng-ui/backend/app/step_diff.py) in its own process. It compares surface by
   surface and subtracts no solids. "No difference" is said only when no changed surface was found
   and the volumes agree. Two CAD parts dropped together on the workbench open this page.
 - **Imported STEP previews** hold one primitive per face (Y-up, metres), like build123d
@@ -2023,6 +2024,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.export_step` | Write the current geometry as STEP into `<project>/exports/`. An existing file is refused unless `overwrite: true`, which needs the user's permission |
 | `aieng.export_handoff` | Files for another program in a new folder under `<project>/exports/`: `target: cad` gives the STEP; `abaqus`, `ansys` and `nastran` add the solved mesh, material, supports and loads (static or modal). `README.md` there lists units, the size, volume and results to compare after the import, and what does not travel. Every file is read back first: a difference exports nothing (`handoff_check_failed`), and a run of older geometry or an older setup is refused. The check covers the file, not the other program: `opened_in_target` is always `false`, so never say it was tested there |
 | `aieng.convert_file` | Rewrite an Abaqus, CalculiX, Nastran or Ansys file for another of these programs, without a project, remesh or solve. Linear static and modal files with solid elements. Writes `<name>-for-<target>/` beside the source with the file and a `README.md` that lists what was carried over. Target `step` turns a SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, FreeCAD or (often refused) Creo part into STEP with cadmpeg, an optional separate program (`cadmpeg_missing` says how to get it). The result must hold closed, valid solids that match the shape SOLIDWORKS and CATIA store in their files; otherwise nothing is written (`not_usable`). Solids with a small gap or overlap are named. Bonded parts (`*TIE`, bonded Ansys contact, `MPC`, `*EQUATION`) are written as equations between nodes; other contact is named. Content it cannot carry stops it (`needs_user_input`, `not_read`); pass the list as `accept_not_read` only after the user agreed. The written file is read back and compared first. `warnings` name pieces of the mesh that touch without being connected, and pieces without a support. `opened_in_target` is always `false`. Target `flat` unfolds a bent sheet (one STEP solid or native part) into a DXF with the layers CUT, BEND_UP and BEND_DOWN; a part that is not one sheet of one thickness is refused (`not_a_sheet`). Its size depends on the workshop's `k_factor` (default 0.5, named in `warnings`) |
+| `aieng.compare_files` | What changed between two versions of a part, without a project. Reads STEP and the native CAD parts that `aieng.convert_file` reads. Returns the changes in drawing words (`4 × Hole Ø 6.6 → 8 mm`) with the box each one lies in, the overall figures that differ, and `cautions` (inches read as millimetres, unrelated parts, volumes that differ without a changed surface). Shape only: no names, colours, materials or tolerances. `comparison` opens the coloured 3D view through `aieng.open_workbench` |
 | `cad.restore_snapshot` | Roll the CAD back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`) and republish the viewer. The current state is snapshotted first; solver runs are kept and marked stale. For the latest edit use `cad.undo` |
 
 ### Materials & standard parts (read-only)

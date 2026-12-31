@@ -94,8 +94,9 @@ def stop() -> None:
             _running = None
 
 
-def page_url(base: str, project_id: str | None) -> str:
-    return f"{base}/app/" + (f"?{urlencode({'project': project_id})}" if project_id else "")
+def page_url(base: str, project_id: str | None, comparison: str | None = None) -> str:
+    query = f"?{urlencode({'project': project_id})}" if project_id else ""
+    return f"{base}/app/{query}" + (f"#compare={quote(comparison, safe='')}" if comparison else "")
 
 
 def show_in_open_window(base: str, project_id: str) -> bool:
