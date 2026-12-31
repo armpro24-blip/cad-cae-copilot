@@ -369,7 +369,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "target step: IGES, OpenCASCADE BREP (mm) or FreeCAD to checked STEP using the built-in reader. "
             "cadmpeg reads unreadable FreeCAD files and parts from SOLIDWORKS, Inventor, NX, CATIA V5, Fusion and some Creo versions. "
             "target freecad: rebuild simple STEP boxes with optional vertical through holes as editable FreeCAD features. "
-            "Requires FREECAD_CMD. Check the returned target: step means checked STEP only; pass on warnings."
+            "Requires FREECAD_CMD. Check the returned target: step means checked STEP only; pass on warnings. "
+            "target flat: the flat pattern of a bent sheet (STEP or native part) as DXF to cut, with bend lines. "
+            "Ask for the workshop's k_factor."
         ),
         input_schema=_schema("aieng.convert_file"),
     )

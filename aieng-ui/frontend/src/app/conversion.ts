@@ -1,7 +1,7 @@
 import type { Conversion, ConversionTarget } from "../api";
 
 export const TARGETS: Record<ConversionTarget, string> = {
-  step: "STEP", freecad: "FreeCAD", abaqus: "Abaqus", ansys: "Ansys", nastran: "Nastran", calculix: "CalculiX",
+  step: "STEP", freecad: "FreeCAD", flat: "Flat pattern", abaqus: "Abaqus", ansys: "Ansys", nastran: "Nastran", calculix: "CalculiX",
 };
 
 const ANALYSIS: ConversionTarget[] = ["abaqus", "ansys", "nastran", "calculix"];
@@ -31,9 +31,9 @@ export function wayIn(name: string): "open" | "read" | "convert" {
 /** What a file can become, or why it cannot be converted. */
 export function targetsFor(name: string): ConversionTarget[] | string {
   const suffix = suffixOf(name);
-  if (CAD.includes(suffix)) return ["step"];
+  if (CAD.includes(suffix)) return ["step", "flat"];
   if (Object.hasOwn(OWN, suffix)) return ANALYSIS.filter((target) => target !== OWN[suffix]);
-  if (STEP.includes(suffix)) return ["freecad"];
+  if (STEP.includes(suffix)) return ["freecad", "flat"];
   if ([".sldasm", ".iam", ".catproduct", ".asm", ".f3z"].includes(suffix)) return "Assemblies are not read. Save the assembly as STEP in its CAD program, or convert the parts one by one.";
   return "This file type is not read.";
 }
@@ -44,6 +44,15 @@ const number = (value: number) => value.toLocaleString("en", { maximumSignifican
 
 /** What the user can compare with the original. Counts of zero say nothing and are left out. */
 export function facts(result: Conversion): Fact[] {
+  if (result.sheet) {
+    const { size_mm, thickness_mm, bends, cut_length_mm } = result.sheet;
+    return [
+      { label: "Flat size (mm)", value: size_mm.map(number).join(" × ") },
+      { label: "Thickness (mm)", value: number(thickness_mm) },
+      { label: "Bends", value: number(bends) },
+      { label: "Cut length (mm)", value: number(cut_length_mm) },
+    ];
+  }
   if (result.part) {
     const { size_mm, volume_mm3, solids, faces } = result.part;
     return [
