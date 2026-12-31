@@ -35,13 +35,13 @@ FRONTAL = {"algorithm_3d": 4}  # For tests of one repair step. By default HXT is
 
 
 def _mesh(part, size: float, work: Path | None = None, **options) -> tuple[str, dict, dict]:
-    from app.simulation_runner import _mesh_with_gmsh, _parse_inp_nodes
+    from app.simulation_runner import _mesh_here, _parse_inp_nodes
 
     work = work or Path(tempfile.mkdtemp(prefix="aieng_binding_"))
     step = work / "part.step"
     build123d.export_step(part, str(step))
     quality: dict = {}
-    inp = _mesh_with_gmsh(step, work, size, quality_out=quality, **options)
+    inp = _mesh_here(step, work, size, quality_out=quality, **options)
     return inp.read_text(), _parse_inp_nodes(inp), quality
 
 
@@ -442,6 +442,7 @@ def test_a_fold_is_meshed_with_a_warning_only_outside_the_solver_points(
     from app import simulation_runner as sr
 
     measure = sr._validate_element_jacobians
+    monkeypatch.setattr(sr, "_mesh_with_gmsh", sr._mesh_here)  # In this process, where a measurement can be replaced.
     monkeypatch.setattr(sr, "_validate_element_jacobians", lambda gmsh: {
         **measure(gmsh), "inverted_element_count": 1, "min_scaled_jacobian": -0.01})
     monkeypatch.setattr(sr, "_solver_points", lambda _gmsh: {
@@ -564,6 +565,7 @@ def test_a_failed_mesh_names_the_solids_that_overlap(tmp_path, monkeypatch):
     def fails(_gmsh):
         raise RuntimeError("PLC Error")
 
+    monkeypatch.setattr(sr, "_mesh_with_gmsh", sr._mesh_here)  # In this process, where a measurement can be replaced.
     monkeypatch.setattr(sr, "_validate_element_jacobians", fails)
     message = mesh_of(plate, pin)["message"]
     assert "1 (plate) and 2 (pin) share 100 mm3 near (0, 0, 4.5)" in message
@@ -660,12 +662,12 @@ def test_a_pin_in_a_narrow_clearance_is_meshed(clearance) -> None:
 
 
 def _mesh_without_quality(part, size: float) -> None:
-    from app.simulation_runner import _mesh_with_gmsh
+    from app.simulation_runner import _mesh_here
 
     work = Path(tempfile.mkdtemp(prefix="aieng_binding_"))
     step = work / "part.step"
     build123d.export_step(part, str(step))
-    _mesh_with_gmsh(step, work, size)
+    _mesh_here(step, work, size)
 
 
 def _two_bodies(*parts) -> tuple[str, dict]:
