@@ -405,6 +405,7 @@ class _Reader:
         given = [self.number(v) for v in values if v.strip()] if label in (
             "EX", "EY", "EZ", "NUXY", "PRXY", "DENS") else []
         if not given:
+            self.file.mesh_issues.append(f"MP {label}")
             return
         record = self.file.materials.setdefault(self.key(number), {})
         if any(v != given[0] for v in given[1:]) and label != "DENS":
@@ -479,6 +480,8 @@ class _Reader:
             if found is not _UNKNOWN:
                 found = found if found is not None else set(self.file.nodes if kind == "NODE" else self.raw)
                 self.sets[a[0].strip().upper()] = (kind, found)
+            else:
+                self.file.mesh_issues.append(f"unresolved CM {a[0]}")
         elif name == "MP":
             self.material(a[0], padded[1], a[2:])
         elif name == "MPDA":
@@ -689,6 +692,11 @@ class _Reader:
                 file.skip("springs")
             raise AnalysisImportError(f"The file has no solid elements, only {', '.join(file.unread) or 'other ones'}.")
         file.materials = {self.names.get(k, k): v for k, v in file.materials.items()}
+        for label, (kind, members) in self.sets.items():
+            if kind in ("NODE", "ELEM"):
+                file.sets["NSET" if kind == "NODE" else "ELSET", label] = members
+            else:
+                file.mesh_issues.append(f"{kind} component {label}")
         for ref, group in self.cerig.items():
             file.couple("CERIG", ref, group, distributed=False)
         self.connect(pairs)
@@ -720,8 +728,10 @@ class _Reader:
         inside.update(grounds)
         if any(n not in inside and any(f) for n, f in self.force.items()):
             file.skip("a force on a remote point")
-        if any(n not in inside for n, _ in file.held) and not {n for n, _ in file.held} >= set(file.nodes):
-            file.skip("a support on a remote point")
+        if any(n not in inside for n, _ in file.held):
+            file.mesh_issues.append("a support on a remote point")
+            if not {n for n, _ in file.held} >= set(file.nodes):
+                file.skip("a support on a remote point")
         file.held = {(n, i) for n, i in file.held if n in inside}
         if force := {n: f for n, f in self.force.items() if n in inside and any(f)}:
             file.forces.append(force)
