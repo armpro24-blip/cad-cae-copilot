@@ -83,6 +83,18 @@ _CNC_ACCESS = {
 }
 
 
+_MADE_BY = {
+    "type": "object",
+    "description": "How the user makes the part, in their words. Saved: later edits are judged by it. "
+                   "For cnc add their cutter, with directions as in cnc_access.",
+    "required": ["process"],
+    "properties": {
+        "process": {"type": "string", "enum": ["cnc", "sheet_metal", "casting", "fdm", "sla", "metal_print"]},
+        "tool_diameter_mm": {"type": "number", "exclusiveMinimum": 0},
+        "directions": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
+                       "description": "From the surface toward the spindle, e.g. [[0,0,1]]."},
+    },
+}
 _FACE_WORDS = {"type": ["string", "array"], "items": {"type": "string"}}
 _SUPPORT_PROPERTIES = {
     "at": {**_FACE_WORDS, "description": "Where, in the same words."},
@@ -1176,6 +1188,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "code"],
         "properties": {
             "project_id": {"type": "string"},
+            "made_by": _MADE_BY,
             "expected_revision_id": {
                 "type": "string",
                 "pattern": "^(0|[1-9][0-9]*)$",
@@ -1932,6 +1945,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "featureId", "parameterName", "newValue"],
         "properties": {
             "project_id": {"type": "string"},
+            "made_by": _MADE_BY,
             "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
             "featureId": {
                 "type": "string",

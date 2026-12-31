@@ -41,6 +41,7 @@ from fastapi import HTTPException
 from filelock import FileLock
 
 from .config import ensure_aieng_on_path
+from .made_by import judge_edit, recall
 from .part_constants import constants_by_part
 from .snapshots import before_edit, record_undo
 from . import warm_python
@@ -4727,8 +4728,7 @@ def _diff_critique(
     after_fg: dict[str, Any],
     *,
     mode: str = "auto",
-    min_wall_mm: float = 3.0,
-    min_corner_radius_mm: float = 2.0,
+    process: str = "cnc",
 ) -> dict[str, Any]:
     """Engineering-diagnostics diff: did this edit make the part less manufacturable?
 
@@ -4757,8 +4757,7 @@ def _diff_critique(
                 topo,
                 fg or {},
                 mode=mode,
-                min_wall_mm=min_wall_mm,
-                min_corner_radius_mm=min_corner_radius_mm,
+                process=process,
             )
         except Exception:  # noqa: BLE001 - best-effort evidence, never break the edit
             return {}
@@ -4839,26 +4838,6 @@ def _diff_critique(
         "introduced_count": len(introduced),
         "resolved_count": resolved_count,
     }
-
-
-def _append_mode_critique_diff(
-    mode: str,
-    prior_topo: dict[str, Any],
-    prior_feature_graph: dict[str, Any],
-    topo: dict[str, Any],
-    feature_graph: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Engineering-diagnostics diff for an append-mode build, or None.
-
-    Append-mode ``cad.execute_build123d`` adds geometry onto a prior model, so —
-    like an edit — it can quietly introduce a manufacturability violation (a new
-    floating part, a broken mirror pair). When there is a prior model to compare
-    against, return a ``critique_diff``; otherwise (replace mode, or a first
-    build) return None.
-    """
-    if mode != "append" or not prior_topo:
-        return None
-    return _diff_critique(prior_topo, prior_feature_graph, topo, feature_graph)
 
 
 # ── parametric editing: extract editable parameters from source.py ─────────────
@@ -9084,7 +9063,7 @@ def execute_build123d_code(
     mode = str(payload.get("mode") or "replace").lower()
     used_base = False
     prior_named_parts: list[str] = []
-    # Before-state for the append-mode engineering-diagnostics diff (#216 follow-up).
+    # Before-state for the engineering-diagnostics diff (#216 follow-up).
     prior_topo: dict[str, Any] = {}
     prior_feature_graph: dict[str, Any] = {}
     storage_code = code  # what we persist in geometry/source.py
@@ -9119,6 +9098,15 @@ def execute_build123d_code(
         if expected is not None and _source_revision_stamp(settings, project_id, pkg, expected) != starting_stamp:
             return stale
         return None
+
+    if mode == "replace" and pkg is not None and pkg.exists() and recall(pkg.parent):
+        # A rewrite of the whole script is also an edit once the process is known.
+        with zipfile.ZipFile(pkg, "r") as zf:
+            names = zf.namelist()
+            if "geometry/topology_map.json" in names:
+                prior_topo = json.loads(zf.read("geometry/topology_map.json").decode("utf-8"))
+            if "graph/feature_graph.json" in names:
+                prior_feature_graph = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
 
     if mode == "append":
         prior_source: str | None = None
@@ -9233,10 +9221,10 @@ def execute_build123d_code(
                 response_detail=response_detail,
                 cache_hit=True,
                 emit=_emit,
-                critique_diff=_append_mode_critique_diff(
-                    mode, prior_topo, prior_feature_graph,
-                    cached["topology_map"], cached["feature_graph"],
-                ),
+                critique_diff=judge_edit(
+                    pkg, prior_topo, prior_feature_graph,
+                    cached["topology_map"], cached["feature_graph"], cached["stl_bytes"],
+                ) if prior_topo else None,
             )
         finally:
             if prior_step_path:
@@ -9301,9 +9289,9 @@ def execute_build123d_code(
     geometry_report_full = _compute_geometry_report(topo)
     # Append-mode engineering-diagnostics diff (#216), reused for the response and
     # the persisted last-edit diff (#226).
-    append_critique_diff = _append_mode_critique_diff(
-        mode, prior_topo, prior_feature_graph, topo, feature_graph
-    )
+    append_critique_diff = judge_edit(
+        pkg, prior_topo, prior_feature_graph, topo, feature_graph, stl_bytes
+    ) if prior_topo else None
     _write_build123d_cache(
         settings,
         cache_key,
@@ -10395,7 +10383,7 @@ def critique(
 
     Payload (all optional):
         mode: "auto" (default) | "engineering" | "geometry"
-        process: "cnc" (default) | "sheet_metal" | "casting" | "fdm" | "sla" | "metal_print";
+        process: the project's recorded process, else "cnc" (default) | "sheet_metal" | "casting" | "fdm" | "sla" | "metal_print";
             common aliases such as "machining", "additive manufacturing",
             "3d printing", and "resin" resolve to explicit rule packs.
         min_wall_mm: float, override the selected rule pack's min wall.
@@ -10437,7 +10425,7 @@ def critique(
         topo,
         fg,
         mode=str(payload.get("mode", "auto")),
-        process=str(payload.get("process", "cnc")),
+        process=str(payload.get("process") or (recall(pkg_path.parent) or {}).get("process") or "cnc"),
         min_wall_mm=payload.get("min_wall_mm"),
         min_corner_radius_mm=payload.get("min_corner_radius_mm"),
     )
@@ -11241,7 +11229,7 @@ def _compute_parameter_edit_preview(
     else:
         expected_parts = None
     regression_diff = _diff_topology(before_topo, topo, expected_parts=expected_parts, parameter_edit=True)
-    critique_diff = _diff_critique(before_topo, before_fg, topo, feature_graph)
+    critique_diff = judge_edit(pkg_path, before_topo, before_fg, topo, feature_graph, cached_result["stl_bytes"])
 
     referenced_face_ids = (
         _feature_reference_ids(edited_feature, "face")
@@ -11940,7 +11928,7 @@ def _rebuild_after_part_edit(
     topo = cached_result["topo"]
     feature_graph = cached_result["feature_graph"]
     regression_diff = _diff_topology(before_topo, topo, expected_parts=expected_parts)
-    critique_diff = _diff_critique(before_topo, before_fg, topo, feature_graph)
+    critique_diff = judge_edit(pkg_path, before_topo, before_fg, topo, feature_graph, stl_bytes)
     geometry_verification = _geometry_verification(
         before_topo,
         topo,

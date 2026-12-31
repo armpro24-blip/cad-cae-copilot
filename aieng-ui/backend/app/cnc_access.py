@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+from collections.abc import Callable
 
 import numpy as np
 import trimesh
@@ -154,8 +155,11 @@ def _samples(mesh: trimesh.Trimesh, radius: float) -> tuple[np.ndarray, np.ndarr
             np.vstack((mesh.face_normals, mesh.face_normals[faces])))
 
 
-def screen_cnc_access(stl_bytes: bytes, config: dict) -> dict:
-    """Check triangle centroids and near-corner samples for straight cutter access."""
+def screen_cnc_access(stl_bytes: bytes, config: dict, skip: Callable[[np.ndarray], np.ndarray] | None = None) -> dict:
+    """Check triangle centroids and near-corner samples for straight cutter access.
+
+    ``skip`` marks sample points that another tool makes, such as drilled holes.
+    """
     evidence = {"method": "triangle centroids and concave corners; "
                           "flat-end cylinder vs clipped projected triangles"}
     result = {
@@ -193,6 +197,9 @@ def screen_cnc_access(stl_bytes: bytes, config: dict) -> dict:
     directions /= np.linalg.norm(directions, axis=1, keepdims=True)
     tol = min(0.02, radius * 0.003)
     points, sample_normals = _samples(mesh, radius)
+    if skip:
+        kept = ~skip(points)
+        points, sample_normals = points[kept], sample_normals[kept]
     evidence.update(tool_diameter_mm=2 * radius, directions=directions.tolist(),
                     tolerance_mm=tol, samples=len(points))
     normals = np.asarray(mesh.face_normals)
