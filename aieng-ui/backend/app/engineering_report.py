@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from aieng.cae_run_comparison import compare_runs, metrics_link_check
 from aieng.converters.geometry_targets import _tolerance
 
+from . import report_summary
 from .cae_load_cases import read_package_load_cases
 from .cae_setup_intent import load_specs, parse_load, parse_supports
 from .config import Settings, now_iso
@@ -36,8 +37,8 @@ RESULTS_SCOPE = (
 )
 
 REPORT_BOUNDARY = (
-    "This report is a review artifact only. It does not certify design safety, "
-    "does not advance engineering claims, and requires qualified engineering review."
+    "This report does not certify design safety. "
+    "A qualified engineer must review it before anyone relies on it."
 )
 
 
@@ -102,16 +103,24 @@ def _stress_figure(pkg: Path) -> dict[str, Any] | None:
     }
 
 
+def _setup_figure_uri(pkg: Path) -> str | None:
+    try:
+        from .result_figure import render_setup_figure
+
+        figure = render_setup_figure(pkg)
+    except Exception:  # noqa: BLE001 - a picture must never break the report
+        return None
+    return f"data:image/png;base64,{figure['png_base64']}" if figure else None
+
+
 def _stress_figure_html(figure: dict[str, Any] | None) -> str:
     if not figure:
         return "<p>No solved stress field in this package.</p>"
+    where = "The white dot marks the highest value." if figure["peak_visible"] else "The highest value is not visible in this view."
     return (
-        f"<img class=\"thumbnail\" src=\"{html.escape(figure['data_uri'])}\" "
+        f"<figure><img src=\"{html.escape(figure['data_uri'])}\" "
         f"alt=\"Von Mises stress contour, {html.escape(str(figure['run_id']))}\" />"
-        f"<p class=\"muted\">Von Mises stress from {html.escape(str(figure['run_id']))}, "
-        "nodal-averaged (the basis of max_von_mises_stress), on the outer surface of the mesh "
-        "that run solved. Whether the peak is a quotable number is stated under "
-        "Analysis Setup and Result Quality.</p>"
+        f"<figcaption>Calculated stress in MPa. {where}</figcaption></figure>"
     )
 
 
@@ -126,7 +135,7 @@ def _bom_markdown(settings: Settings, project_id: str) -> tuple[str | None, list
         return None, [str(result.get("message") or "BOM unavailable.")]
     markdown = result.get("markdown")
     warnings = [str(item) for item in (result.get("warnings") or [])]
-    return str(markdown) if markdown else None, warnings
+    return re.sub(r"^# .*\n+", "", str(markdown)) if markdown else None, warnings
 
 
 def _provenance(package_path: Path, result_evidence: dict[str, Any]) -> dict[str, Any]:
@@ -303,6 +312,11 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
         facts["setup_lines"] = _describe_cae_setup(package_path)
     except Exception:  # noqa: BLE001
         facts["setup_lines"] = []
+    try:
+        facts["in_words"] = report_summary.setup_in_words(package_path)
+    except Exception:  # noqa: BLE001 - the technical setup lines remain
+        facts["in_words"] = {}
+    facts["other_results"] = report_summary.other_results(package_path)
 
     mesh = _read_package_json(package_path, "simulation/mesh/mesh_metadata.json")
     if isinstance(mesh, dict):
@@ -336,6 +350,16 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
             "traceable": source.startswith("simulation/runs/"),
             "clusters": [c for c in (regions.get("clusters") or []) if isinstance(c, dict)][:5],
         }
+        if regions.get("field") == "stress" and facts["regions"]["traceable"]:
+            try:
+                from .runtime_registry.cae import _attach_peak_singularity
+
+                judged = json.loads(json.dumps(facts["regions"]["clusters"]))
+                _attach_peak_singularity(package_path, judged, [], source)
+                highest = max(judged, key=lambda c: (c.get("magnitude") or {}).get("value") or 0, default={})
+                facts["peak_singular"] = (highest.get("peak_singularity") or {}).get("singular") is True
+            except Exception:  # noqa: BLE001 - not judged
+                pass
     status = _read_package_json(package_path, "state/revalidation_status.json")
     hold = _hold_reason(status if isinstance(status, dict) else {}, facts["claim_tier"])
     facts["load_requirements"], has_static_case = _load_requirements(package_path)
@@ -1355,6 +1379,24 @@ def _provenance_html(provenance: dict[str, Any]) -> str:
     return out
 
 
+def _figure_section(title: str, uri: str, caption: str) -> str:
+    return (f'<section class="section"><h2>{title}</h2><figure><img src="{html.escape(uri)}" alt="{title}" />'
+            f"<figcaption>{caption}</figcaption></figure></section>")
+
+
+def _setup_section(uri: str | None, analysis: dict[str, Any]) -> str:
+    """Where the part was held and loaded, and what was left out of the calculated shape."""
+    section = _figure_section("Where the part is held and loaded", uri, (
+        '<span class="key" style="background:#296bd9"></span>held<span class="key" style="background:#e03329"></span>'
+        "loaded. The part is shown from two opposite sides.")) if uri else ""
+    if (left_out := analysis.get("simplified")) and left_out.get("removed_count"):
+        from .step_simplify import in_words
+
+        section += ('<section class="section"><h2>Details left out before meshing</h2>'
+                    + _html_list(in_words(left_out)) + "</section>")
+    return section
+
+
 def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = None) -> str:
     project = payload["project"]
     credibility = payload["credibility"]
@@ -1370,11 +1412,6 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     sections = review_packet.get("sections") or []
     status_counts = _status_counts(sections)
 
-    thumbnail_html = (
-        f"<img class=\"thumbnail\" src=\"{html.escape(thumbnail_uri)}\" alt=\"Geometry thumbnail\" />"
-        if thumbnail_uri
-        else "<div class=\"thumbnail placeholder\">No embedded thumbnail available</div>"
-    )
     analysis = payload.get("analysis") if isinstance(payload.get("analysis"), dict) else {}
     hold = analysis.get("hold") or _hold_reason(
         credibility.get("revalidation_status") or {}, analysis.get("claim_tier")
@@ -1388,18 +1425,24 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     project_name = html.escape(str(project.get("name") or "(unnamed project)"))
     project_id = html.escape(str(project.get("id") or ""))
     generated_at = html.escape(str(report.get("generated_at") or ""))
+    checks = _simulation_checks(credibility, analysis)
+    figure = report.get("stress_figure")
+    solved = not hold and analysis.get("claim_tier") == "executed_solver_result"
+    comparison = payload.get("run_comparison") or {}
+    # A list of one part says nothing that the first page does not.
+    parts_list = "" if (bom_markdown or "").count("\n|") <= 3 else _render_markdown_subset(bom_markdown)
 
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AIENG Engineering Report - {project_name}</title>
+  <title>{project_name}: engineering report</title>
   <style>
     :root {{ color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
     body {{ margin: 0; background: #f6f7f9; color: #172033; }}
     main {{ max-width: 1040px; margin: 0 auto; padding: 32px 24px 48px; }}
-    header {{ display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; margin-bottom: 24px; }}
+    header {{ margin-bottom: 14px; }}
     h1 {{ margin: 0 0 8px; font-size: 30px; line-height: 1.1; }}
     h2 {{ margin: 0 0 12px; font-size: 18px; color: #172033; }}
     p {{ line-height: 1.5; }}
@@ -1407,9 +1450,17 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     .chip {{ border: 1px solid #ccd5e1; border-radius: 999px; background: #fff; padding: 5px 10px; font-size: 12px; color: #334155; }}
     .chip strong {{ color: #0f172a; }}
     .section {{ background: #fff; border: 1px solid #dde5ef; border-radius: 8px; padding: 18px; margin: 14px 0; break-inside: avoid; }}
-    .hero {{ background: #ffffff; border: 1px solid #dde5ef; border-radius: 8px; padding: 18px; }}
-    .thumbnail {{ width: 100%; border: 1px solid #dde5ef; border-radius: 8px; background: #f8fafc; object-fit: contain; }}
-    .placeholder {{ min-height: 180px; display: grid; place-items: center; color: #64748b; font-size: 13px; }}
+    .answer {{ font-size: 18px; font-weight: 600; margin: 0 0 14px; }}
+    .facts th {{ width: 32%; font-weight: 500; }}
+    .facts th, .facts td {{ font-size: 14px; }}
+    .summary h2 {{ margin-top: 16px; }}
+    .summary li {{ line-height: 1.45; }}
+    figure {{ margin: 12px 0 0; text-align: center; break-inside: avoid; }}
+    figure img {{ max-width: 100%; max-height: 300px; }}
+    figcaption {{ font-size: 13px; color: #475569; }}
+    .key {{ display: inline-block; width: 11px; height: 11px; margin: 0 4px 0 10px; }}
+    details.record {{ margin-top: 28px; }}
+    details.record > summary {{ cursor: pointer; font-weight: 600; }}
     .boundary {{ color: #7f1d1d; background: #fff7ed; border-color: #fed7aa; }}
     .grid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }}
     .metric {{ border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; background: #f8fafc; }}
@@ -1431,33 +1482,37 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     .status-error {{ color: #991b1b; background: #fee2e2; }}
     ul {{ padding-left: 20px; }}
     .muted {{ color: #64748b; }}
-    @media (max-width: 760px) {{ header, .grid {{ grid-template-columns: 1fr; }} main {{ padding: 20px 14px 32px; }} }}
-    @media print {{ body {{ background: #fff; }} main {{ padding: 0; }} .section, .hero {{ border-color: #cbd5e1; }} }}
+    @media (max-width: 760px) {{ .grid {{ grid-template-columns: 1fr; }} main {{ padding: 20px 14px 32px; }} }}
+    @media print {{ body {{ background: #fff; }} main {{ padding: 0; }} .section {{ border-color: #cbd5e1; }} .facts th, .facts td {{ padding: 4px 8px; font-size: 13px; }} figure img {{ max-height: 300px; }} .summary p, .summary li {{ font-size: 13px; }} .summary .answer {{ font-size: 16px; }} details.record {{ display: none; }} }}
   </style>
 </head>
 <body>
 <main>
   <header>
-    <div class="hero">
-      <h1>Engineering Report</h1>
-      <p>{project_name}</p>
-      <div class="meta">
-        <span class="chip"><strong>Project</strong> {project_id}</span>
-        <span class="chip"><strong>Generated</strong> {generated_at}</span>
-        <span class="chip">{archived if hold in ("setup", "unverified_link") else ""}<strong>Claim tier</strong> {status_chip}</span>
-        <span class="chip"><strong>Claim advancement</strong> none</span>
-      </div>
-    </div>
-    {thumbnail_html if thumbnail_uri or cad_review is None else ""}
+    <h1>Engineering Report</h1>
+    <p>{project_name}, {generated_at[:10]}</p>
   </header>
+  {report_summary.summary_html({**payload, "analysis": analysis}, checks, _stress_figure_html(figure) if figure else "")}
   {_load_envelope_html(payload["load_envelope"]) if "load_envelope" in payload else ""}
-  {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None)}
+  {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None) if checks["items"] or hold else ""}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
+  {_setup_section(report.get("setup_figure_uri"), analysis) if solved else ""}
+  {_figure_section("Part", thumbnail_uri, "") if thumbnail_uri and not (solved and figure) else ""}
+  {f'<section class="section"><h2>Parts</h2>{parts_list}</section>' if parts_list and bom_markdown else ""}
+  {f'<section class="section"><h2>Before and after</h2>{_run_comparison_html(comparison)}</section>' if solved and comparison.get("status") == "ok" else ""}
 
   <section class="section boundary">
-    <h2>Honesty Boundary</h2>
+    <h2>Limits of this report</h2>
     <p>{html.escape(REPORT_BOUNDARY)}</p>
   </section>
+
+  <details class="record">
+  <summary>Full record for the reviewing engineer (not printed)</summary>
+  <p>
+    <strong>Project</strong> {project_id}<br>
+    <strong>Generated</strong> {generated_at}<br>
+    {archived if hold in ("setup", "unverified_link") else ""}<strong>Claim tier</strong> {status_chip}
+  </p>
 
   <section class="section">
     <h2>Evidence Status</h2>
@@ -1482,7 +1537,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
 
   <section class="section">
     <h2>{archived}Stress Result</h2>
-    {_stress_figure_html(report.get("stress_figure"))}
+    {"<p>See the first page.</p>" if solved and figure else _stress_figure_html(figure)}
   </section>
 
   <section class="section">
@@ -1516,6 +1571,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     <h2>Warnings</h2>
     {_html_list([str(item) for item in warnings])}
   </section>
+  </details>
 </main>
 </body>
 </html>
@@ -1568,6 +1624,7 @@ def generate_engineering_report(
             "thumbnail_embedded": bool(thumbnail_uri),
             "thumbnail_data_uri": thumbnail_uri,
             "stress_figure": stress_figure,
+            "setup_figure_uri": _setup_figure_uri(package_path) if stress_figure else None,
             "bom_markdown": bom_markdown,
             "warnings": warnings,
         },

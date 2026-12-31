@@ -146,7 +146,7 @@ def test_engineering_report_endpoint_returns_self_contained_html_read_only(tmp_p
     html = response.text
     assert "<!doctype html>" in html
     assert "Engineering Report" in html
-    assert "Honesty Boundary" in html
+    assert "Limits of this report" in html
     assert "does not certify design safety" in html
     assert "Evidence Status" in html  # the roll-up, no longer labelled a credibility stamp
     assert "Provenance" in html
@@ -161,7 +161,7 @@ def test_engineering_report_endpoint_returns_self_contained_html_read_only(tmp_p
     assert "Return code" in html
     assert "mounting_bolt_M6" in html
     assert "claim advancement" in html.lower()
-    checks = html.split("Honesty Boundary")[0]
+    checks = html.split("Limits of this report")[0]
     assert "Current target checks" in checks
     assert "87.4 MPa" in checks and "&lt;= 200 MPa" in checks
 
@@ -181,7 +181,7 @@ def test_report_distinguishes_face_check_from_global_result(status: str, limit: 
         "result_evidence": {"key_results": {"max_displacement": {"value": 0.42, "unit": "mm"}}},
     }
     payload = {"project": {}, "report": {}, "review_packet": {}, "credibility": credibility}
-    checks, details = _html_report(payload).split("Honesty Boundary", 1)
+    checks, details = _html_report(payload).split("Limits of this report", 1)
     assert status.upper() in checks and "Uy &lt;loaded&gt;" in checks
     assert "0.157178 mm" in checks and f"&lt;= {limit} mm" in checks
     assert "run_003" in checks and "face_1, face_2" in checks and "Nodal samples only." in checks
@@ -197,7 +197,7 @@ def test_report_holds_conflicting_loads_and_escapes_reason() -> None:
         "project": {}, "report": {}, "review_packet": {},
         "credibility": {"design_targets": {"items": [item]}},
     })
-    checks = html.split("Honesty Boundary")[0]
+    checks = html.split("Limits of this report")[0]
     assert "HOLD" in checks and "load intent conflict" in checks and "Unavailable" in checks
     assert "Draft 95 N vs solved 60 N &lt;script&gt;" in checks and "<script>" not in html
 
@@ -595,7 +595,7 @@ def test_report_geometry_hold_explains_revalidation_in_both_views(report_project
     out = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True})
     checks = out["summary"]["simulation_checks"]
     assert checks["verdict"] == "hold" and checks["items"] == []
-    section = out["html"].split("Honesty Boundary")[0]
+    section = out["html"].split("Limits of this report")[0]
     assert "87.4 MPa" not in section
     for message in (" ".join(checks["notes"]), section):
         assert all(term in message.lower() for term in ("geometry", "23", "17", "binding", "mesh", "rerun"))
@@ -702,8 +702,7 @@ def test_report_cad_review_nonpass(tmp_path: Path, target: dict, verdict: str) -
     if verdict == "unknown":
         assert not re.search(r"[+-]\d", row["detail"])
     html = Path(result["report_path"]).read_text(encoding="utf-8")
-    section = html.split("<h2>", 2)[1]
-    assert section.startswith("CAD target checks</h2>")
+    section, = [part for part in html.split("<h2>") if part.startswith("CAD target checks</h2>")]
     assert "starting pose" in section.lower() and verdict in section.lower()
     assert "bracket-check" in section and checked["targets"][0]["detail"] in section
 
@@ -1110,7 +1109,7 @@ def test_report_reopened_with_load_requirements(tmp_path: Path, deck_revision: i
 
     out = generate_engineering_report(settings, project_id)
     html = out["html"]
-    checks = html.split("Honesty Boundary")[0].lower()
+    checks = html.split("Limits of this report")[0].lower()
     if not changed:
         assert "peak combination" in html and "0.85 mm" in html
         assert "The analysis setup changed" not in html
@@ -1182,7 +1181,7 @@ def test_the_report_checks_each_fact_against_the_current_geometry(tmp_path: Path
     assert "cannot tie to a run" in html                            # temp-name regions
     assert out["analysis"]["margin"] is None                       # solved before the edit
     assert "claim tier is <code>stale_geometry</code>" in html
-    checks = html.split("Honesty Boundary")[0]
+    checks = html.split("Limits of this report")[0]
     assert "HOLD" in checks and "Stale" in checks and "87.4 MPa" not in checks
 
 
@@ -1214,3 +1213,58 @@ def test_report_generate_summary_is_exact_and_each_call_keeps_its_file(tmp_path:
     assert summary["yield_margin"] == pytest.approx(0.9996) and summary["yield_margin"] < 1
     assert summary["convergence_scope"] == {
         "study_revision": 1, "current_revision": 1, "status": "current"}
+
+
+def _first_page(verdict: str = "hold", items: list | None = None, results: dict | None = None, **analysis) -> str:
+    from app.report_summary import summary_html
+
+    facts = {"claim_tier": "executed_solver_result", "margin": None, **analysis}
+    credibility = {"result_evidence": {"key_results": results or {}}}
+    return summary_html({"analysis": facts, "credibility": credibility},
+                        {"verdict": verdict, "items": items or []}, "<figure></figure>")
+
+
+@pytest.mark.parametrize("peak, answer, factor", [
+    (76.53, "The part stays below yield", "3.07"),
+    (235.05, "The part yields", "0.99"),  # never rounded up to 1.00
+])
+def test_the_first_page_compares_the_peak_with_yield(peak: float, answer: str, factor: str) -> None:
+    page = _first_page(margin={"material": "S235", "yield_mpa": 235.0, "peak_von_mises_mpa": peak, "ratio": 235.0 / peak},
+                       results={"max_displacement": {"value": 0.09031, "unit": "mm"}})
+    assert answer in page and f"<td>{factor}</td>" in page and "0.0903 mm" in page
+    assert "does not say pass or fail" in page and "does not cover fatigue" in page and "<figure>" in page
+
+
+@pytest.mark.parametrize("verdict, statuses, answer", [
+    ("pass", ["pass", "pass"], "The part meets all 2 required limits."),
+    ("fail", ["pass", "fail"], "The part does not meet the required limits."),
+    ("hold", ["pass", "hold"], "1 of 2 required limits are met."),
+])
+def test_the_first_page_answers_with_the_recorded_limits(verdict: str, statuses: list[str], answer: str) -> None:
+    page = _first_page(verdict, [{"verdict": status} for status in statuses])
+    assert answer in page and "does not say pass or fail" not in page
+
+
+@pytest.mark.parametrize("facts", [
+    {"claim_tier": "unreliable_mesh"}, {"claim_tier": "stale_geometry"}, {"claim_tier": "geometry_link_mismatch"},
+    {"hold": "setup"}, {"claim_tier": "missing_or_unknown"},
+])
+def test_the_first_page_withholds_numbers_it_cannot_stand_behind(facts: dict) -> None:
+    page = _first_page(results={"max_von_mises_stress": {"value": 87.4, "unit": "MPa"}}, **facts)
+    assert "87.4" not in page and "<figure>" not in page
+    assert "Do not use" in page or "no completed strength calculation" in page
+
+
+def test_the_first_page_states_the_setup_in_plain_words(tmp_path: Path) -> None:
+    """A force shared by two faces is one force; a torque stored once per face is one torque."""
+    from app.report_summary import setup_in_words
+
+    force = {"type": "force", "value_n": 100.0, "direction": [0, 0, -1]}
+    torque = {"type": "torque", "torque_n_m": 5.0, "direction": [0, 0, 1], "load_group": "g"}
+    with zipfile.ZipFile(tmp_path / "p.aieng", "w") as zf:
+        zf.writestr("simulation/cae_imports/parsed_loads.json", json.dumps({"loads": [force, force, torque, torque]}))
+        zf.writestr("simulation/cae_imports/parsed_boundary_conditions.json",
+                    json.dumps({"boundary_conditions": [{"type": "fixed", "dof_start": 1, "dof_end": 3}] * 4}))
+    words = setup_in_words(tmp_path / "p.aieng")
+    assert words["loads"] == ["200 N towards \u2212Z on 2 faces", "Torque 5 N\u00b7m about +Z (right-hand rule), on 2 faces"]
+    assert words["supports"] == ["Fixed on 4 faces"] and words["materials"] == []
