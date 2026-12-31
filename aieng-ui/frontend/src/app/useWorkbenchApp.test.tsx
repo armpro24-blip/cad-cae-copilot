@@ -227,7 +227,7 @@ it("uses the imported VTU without FRD, compares snapshots and opens the previous
   const view = render(<TestViewer />);
   await view.findByText("Adjust");
   expect(view.getByText(/External VTU/)).toBeTruthy();
-  expect(view.queryByText("Not run")).toBeNull();
+  expect(view.queryByText("Not solved yet")).toBeNull();
   expect(view.getByTestId("model").textContent).toContain("von_mises");
   const picker = view.getByLabelText("Result field");
   fireEvent.change(picker, { target: { value: "disp_magnitude" } });
@@ -320,8 +320,8 @@ it("hands off a setup task to the connected agent and keeps it selectable if cop
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValueOnce().mockRejectedValueOnce(new Error("denied"));
   const view = render(<TestViewer />);
   fireEvent.click(await view.findByRole("button", { name: "Start with an analysis setup" }));
-  view.getByText("Not run");
-  view.getByText("No targets set");
+  view.getByText("Not solved yet");
+  expect(view.queryByText("No targets set")).toBeNull();
   const button = view.getByRole("button", { name: "Copy task for agent" });
   fireEvent.click(button);
   await view.findByText(/^Copied\./);

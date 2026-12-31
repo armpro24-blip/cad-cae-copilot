@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -16,6 +17,9 @@ PROGRAMS = {".sldprt": "SOLIDWORKS", ".ipt": "Inventor", ".prt": "NX or Creo", "
             ".fcstd": "FreeCAD"}
 VERSION = "0.7.19"
 RELEASE = f"https://github.com/cadmpeg/cadmpeg/releases/tag/v{VERSION}"
+_BUILDS = {("Windows", "x86_64"): "x86_64-pc-windows-msvc.zip", ("Linux", "x86_64"): "x86_64-unknown-linux-gnu.tar.xz",
+           ("Linux", "aarch64"): "aarch64-unknown-linux-gnu.tar.xz", ("Darwin", "x86_64"): "x86_64-apple-darwin.tar.xz",
+           ("Darwin", "aarch64"): "aarch64-apple-darwin.tar.xz"}
 _DRAWN = {".sldprt", ".catpart"}  # files that hold the display mesh of their program
 _SECONDS = 180
 
@@ -31,14 +35,28 @@ def plain_name(source: Path) -> Path:
     return Path(re.sub(r"(?i)(\.prt)\.\d+$", r"\1", source.name))
 
 
+def _programs() -> Path:
+    """Where a user can unpack cadmpeg without setting anything."""
+    return Path.home() / ".aieng" / "programs"
+
+
+def _download() -> str:
+    """The archive for this computer, or the release page if there is none."""
+    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    build = _BUILDS.get((platform.system(), machine))
+    return f"{RELEASE.replace('/tag/', '/download/')}/cadmpeg-{build}" if build else RELEASE
+
+
 def _command() -> str:
-    found = os.environ.get("AIENG_CADMPEG_CMD") or shutil.which("cadmpeg")
+    name = "cadmpeg.exe" if os.name == "nt" else "cadmpeg"
+    found = os.environ.get("AIENG_CADMPEG_CMD") or shutil.which("cadmpeg") or next(
+        (str(path) for path in sorted(_programs().rglob(name)) if path.is_file()), None)
     if not found or not shutil.which(found):
         raise CadConvertError("cadmpeg_missing", (
             "Native CAD files are read by cadmpeg, a separate free program that is not installed. Ask the user before you "
-            f"install it: version {VERSION} from {RELEASE} (about 70 to 160 MB). "
-            "Then put it on PATH or set AIENG_CADMPEG_CMD to it, and restart the server. "
-            "A STEP file saved by the CAD program itself needs no cadmpeg."), version=VERSION, url=RELEASE)
+            f"install it: version {VERSION} from {_download()} (about 70 to 160 MB). "
+            f"Unpack it into {_programs()}, and then call this again. No restart is needed. "
+            "A STEP file saved by the CAD program itself needs no cadmpeg."), version=VERSION, url=_download(), folder=str(_programs()))
     return found
 
 

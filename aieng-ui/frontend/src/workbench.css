@@ -320,6 +320,7 @@
 .wb-verdicts, .wb-status-facts { display: flex; align-items: center; white-space: nowrap; }
 .wb-status-facts { gap: 16px; min-width: 0; color: var(--text-secondary); }
 .wb-status-facts b { color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+.wb-verdicts > span { padding: 0 12px; color: var(--text-secondary); font-size: 12px; }
 .wb-verdict { position: relative; }
 .wb .wb-verdict > button { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border: 0; border-radius: 0; background: none; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .wb .wb-verdict > button:hover, .wb .wb-verdict > button[aria-expanded="true"] { background: var(--bg-hover); }
@@ -442,3 +443,5 @@
 .wb .editdiff-ref-lost { color: var(--danger); }
 .wb .editdiff-part code { font: inherit; }
 .wb .ep-input { font-family: inherit; }
+.wb .wb-convert-result .command-chip { margin: 6px 0 0; border-color: var(--border-medium); border-radius: 6px; background: var(--bg-surface); }
+.wb .wb-convert-result .command-chip code { font-size: 12px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
