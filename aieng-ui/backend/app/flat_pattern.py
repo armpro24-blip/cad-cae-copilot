@@ -118,6 +118,17 @@ def _crossing(lines: list[np.ndarray]) -> np.ndarray | None:
     return None
 
 
+def _pierces(lines: list[np.ndarray]) -> int:
+    """How often the beam starts: the closed outlines that these pieces form."""
+    ends = [(p[0], p[-1]) for p in lines]
+    group = list(range(len(ends)))
+    for i, mine in enumerate(ends):
+        for j in range(i):
+            if group[i] != group[j] and any(np.linalg.norm(p - q) < 0.05 for p in mine for q in ends[j]):
+                group = [group[i] if g == group[j] else g for g in group]
+    return len(set(group))
+
+
 def unfold(path: str, target: str, k_factor: float) -> dict:
     reader = STEPControl_Reader()
     if reader.ReadFile(path) != IFSelect_RetDone or not reader.TransferRoots():
@@ -266,7 +277,8 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
     every = np.vstack(lines)
     doc.saveas(target)
     return {"sheet": {"thickness_mm": thick, "size_mm": np.ptp(every, axis=0).round(2).tolist(), "bends": len(bends), "k_factor": k_factor,
-                      "cut_length_mm": round(float(sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in lines)), 1)},
+                      "cut_length_mm": round(float(sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in lines)), 1),
+                      "pierces": _pierces(lines), "volume_mm3": round(props.Mass(), 1)},
             "bends": bends, "uneven_holes": int(uneven), "volume_off_percent": round(100 * (ratio - 1), 2)}
 
 
