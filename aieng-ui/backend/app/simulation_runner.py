@@ -549,6 +549,28 @@ class _NoElementsError(ValueError):
 
 
 def _mesh_with_gmsh(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
+    """Mesh in a process of its own, so that a hang ends at a time limit and a crash leaves the server running.
+
+    Gmsh has no time limit and its crashes end the process. Requests that share live objects
+    with the caller (sizing patches and bound solves) still run here.
+    """
+    if options.get("solve_mesh") or options.get("sizing_patch"):
+        return _mesh_here(step_path, work_dir, mesh_size_mm, **options)
+    deadline = time.monotonic() + MESH_TIME_LIMIT_S
+    try:
+        return _mesh_in_new_process(step_path, work_dir, mesh_size_mm, deadline, **options)
+    except Exception as exc:
+        if not _gmsh_crashed(exc):
+            raise
+        LOGGER.warning("Gmsh crashed at %g mm; meshing again with Delaunay: %s", mesh_size_mm, exc)
+    quality = options.get("quality_out")
+    mesh = _mesh_in_new_process(step_path, work_dir, mesh_size_mm, deadline, **{**options, "algorithm_3d": _DELAUNAY})
+    if quality is not None:
+        quality["new_process"] = "Delaunay"
+    return mesh
+
+
+def _mesh_here(step_path: Path, work_dir: Path, mesh_size_mm: float, **options: Any) -> Path:
     """Mesh with HXT, or with Frontal-Delaunay and its repairs unless every HXT element is good.
 
     Frontal overfills long parts: 263,990 elements for a 350 mm channel, where HXT
@@ -893,10 +915,10 @@ def _mesh_step(
 class InvertedElementsError(RuntimeError):
     """The mesh still has non-positive-Jacobian elements after repair."""
 
-    def __init__(self, quality: dict[str, Any]) -> None:
+    def __init__(self, quality: dict[str, Any], message: str = "") -> None:
         self.quality = quality
         super().__init__(
-            f"{quality.get('inverted_element_count')} element(s) have a non-positive "
+            message or f"{quality.get('inverted_element_count')} element(s) have a non-positive "
             "Jacobian; CalculiX would abort with "
             "'nonpositive jacobian'. Re-mesh with a different mesh size or check the "
             "geometry for slivers."
@@ -912,36 +934,58 @@ def _gmsh_crashed(exc: BaseException) -> bool:
     return isinstance(exc, GmshCrashError) or (isinstance(exc, OSError) and "access violation" in str(exc))
 
 
-def _mesh_in_new_process(step_path: Path, work_dir: Path, mesh_size_mm: float,
-                         quality_out: dict[str, Any], **options: Any) -> Path:
-    """The same mesh request with Delaunay, in a process that a second crash may end."""
-    request, reply = work_dir / "remesh_request.json", work_dir / "remesh_quality.json"
+#: Below the 900 s after which the MCP server gives up on the backend.
+MESH_TIME_LIMIT_S = 600.0
+
+
+class MeshTimeoutError(RuntimeError):
+    """Gmsh did not finish within the time limit."""
+
+
+def _mesh_in_new_process(step_path: Path, work_dir: Path, mesh_size_mm: float, deadline: float, *,
+                         quality_out: dict[str, Any] | None = None, mesh_diagnosis: dict[str, Any] | None = None,
+                         **options: Any) -> Path:
+    """:func:`_mesh_here` in a process that may crash or be ended at ``deadline``."""
+    request, reply = work_dir / "mesh_request.json", work_dir / "mesh_reply.json"
+    reply.unlink(missing_ok=True)
     request.write_text(json.dumps([str(step_path), str(work_dir), mesh_size_mm, options]), encoding="utf-8")
-    done = subprocess.run(
-        [sys.executable, "-c", "from app.simulation_runner import _run_mesh_request as run; run()",
-         str(request), str(reply)],
-        env={**_subprocess_env(), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))},
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=900)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", "from app.simulation_runner import _run_mesh_request as run; run()",
+             str(request), str(reply)],
+            env={**_subprocess_env(), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=max(1.0, deadline - time.monotonic()), creationflags=SOLVER_CREATION_FLAGS)
+    except subprocess.TimeoutExpired as exc:
+        raise MeshTimeoutError(f"Gmsh was stopped after {MESH_TIME_LIMIT_S / 60:g} minutes") from exc
     if not reply.exists():
-        raise RuntimeError(f"Gmsh crashed, and so did a second attempt (exit code {done.returncode})")
+        raise GmshCrashError({}, f"Gmsh crashed (exit code {done.returncode})")
     result = json.loads(reply.read_text(encoding="utf-8"))
-    quality_out.clear()
-    quality_out.update(result["quality"], new_process="Delaunay")
-    if result["error"]:
-        raise RuntimeError(result["error"])
-    return work_dir / "mesh.inp"
+    for record, found in ((quality_out, result["quality"]), (mesh_diagnosis, result["diagnosis"])):
+        if record is not None:
+            record.clear()
+            record.update(found)
+    if result["error"] is None:
+        return work_dir / "mesh.inp"
+    name, message = result["error"]
+    if name in ("InvertedElementsError", "GmshCrashError"):
+        raise globals()[name](result["error_quality"], message)
+    raise {"MemoryError": MemoryError, "ValueError": ValueError, "_NoElementsError": _NoElementsError}.get(name, RuntimeError)(message)
 
 
 def _run_mesh_request() -> None:
     request, reply = map(Path, sys.argv[1:3])
     step_path, work_dir, size, options = json.loads(request.read_text(encoding="utf-8"))
     quality: dict[str, Any] = {}
-    error = ""
+    diagnosis: dict[str, Any] = {}
+    error, error_quality = None, None
     try:
-        _mesh_with_gmsh(Path(step_path), Path(work_dir), size, quality_out=quality, algorithm_3d=_DELAUNAY, **options)
+        _mesh_here(Path(step_path), Path(work_dir), size, quality_out=quality, mesh_diagnosis=diagnosis, **options)
     except Exception as exc:  # noqa: BLE001 - the parent process reports it
-        error = str(exc) or type(exc).__name__
-    reply.write_text(json.dumps({"quality": quality, "error": error}), encoding="utf-8")
+        error = ["GmshCrashError" if _gmsh_crashed(exc) else type(exc).__name__, str(exc)]
+        error_quality = getattr(exc, "quality", {})
+    reply.write_text(json.dumps({"quality": quality, "diagnosis": diagnosis, "error": error,
+                                 "error_quality": error_quality}), encoding="utf-8")
 
 
 def _check_volume_coverage(gmsh, volumes) -> None:
@@ -2106,16 +2150,16 @@ def generate_mesh_for_package(
                     "input_hash": refine_area_mismatches,
                 }
             options["element_order"] = order
-            try:
-                mesh_inp = _mesh_with_gmsh(
-                    step_path, work, size, quality_out=jacobian, mesh_diagnosis=diagnosis, **options)
-            except Exception as exc:
-                if not _gmsh_crashed(exc):
-                    raise
-                LOGGER.warning("Gmsh crashed at %g mm; meshing again in a new process: %s", size, exc)
-                mesh_inp = _mesh_in_new_process(step_path, work, size, jacobian, **options)
+            mesh_inp = _mesh_with_gmsh(
+                step_path, work, size, quality_out=jacobian, mesh_diagnosis=diagnosis, **options)
         except _InvalidRefinement as exc:
             return {"status": "error", "code": "bad_input", "message": str(exc)}
+        except MeshTimeoutError as exc:
+            return {"status": "mesh_failed", "code": "mesh_timeout", "target_size_mm": size, "size_basis": size_basis,
+                    "message": f"{exc} at {size:g} mm. Pass a larger mesh_size_mm, or remove small details first."}
+        except GmshCrashError as exc:
+            return {"status": "mesh_failed", "code": "gmsh_error", "target_size_mm": size, "size_basis": size_basis,
+                    "message": f"{exc} at {size:g} mm, twice. Try another mesh_size_mm, or remove small details first."}
         except InvertedElementsError as exc:
             return {"status": "mesh_failed", "code": "inverted_elements",
                     "message": str(exc) + diagnosis.get("overlaps", ""), "target_size_mm": size, "jacobian": exc.quality}
