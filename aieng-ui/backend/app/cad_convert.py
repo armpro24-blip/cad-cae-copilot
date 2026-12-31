@@ -91,6 +91,131 @@ def _errors(report: Path) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _checked(checker: list[str]) -> dict:
+    ran = _run(checker, "Checking the STEP file")
+    try:
+        if ran.returncode:
+            raise ValueError
+        check = json.loads(ran.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError) as exc:
+        raise CadConvertError("not_converted", "The STEP file could not be checked, because OpenCASCADE stopped on it. "
+                                               f"It was not delivered. {ran.stderr.strip()[-200:]}") from exc
+    return check
+
+
+def _require_usable(check: dict) -> None:
+    if check["problems"]:
+        raise CadConvertError("not_usable", (
+            "The conversion was not delivered, because other programs could not rely on it: "
+            f"{' '.join(check['problems'])} Ask the user for a STEP file saved by the CAD program itself."),
+            problems=check["problems"])
+
+
+_REBUILD = """
+import json
+from pathlib import Path
+import FreeCAD as App
+import Part
+
+root = Path.cwd()
+source = Part.read(str(root / "solid.brep"))
+box = source.optimalBoundingBox(False, False)
+doc = App.newDocument()
+stock = doc.addObject("Part::Box", "Stock")
+stock.Length, stock.Width, stock.Height = box.XLength, box.YLength, box.ZLength
+stock.Placement = App.Placement(App.Vector(box.XMin, box.YMin, box.ZMin), App.Rotation())
+tip = stock
+planes = 0
+holes = set()
+for face in source.Faces:
+    surface = face.Surface
+    if isinstance(surface, Part.Plane):
+        planes += 1
+    elif isinstance(surface, Part.Cylinder) and abs(surface.Axis.z) == 1:
+        holes.add((surface.Center.x, surface.Center.y, surface.Radius))
+    else:
+        raise ValueError("Unsupported face")
+if planes != 6 or len(holes) > 32:
+    raise ValueError("Unsupported stock")
+for x, y, radius in sorted(holes):
+    tool = doc.addObject("Part::Cylinder", "Hole")
+    tool.Radius = radius
+    tool.Placement = App.Placement(App.Vector(x, y, box.ZMin), App.Rotation())
+    tool.setExpression("Height", "Stock.Height")
+    cut = doc.addObject("Part::Cut", "Cut")
+    cut.Base, cut.Tool = tip, tool
+    tip.Visibility = tool.Visibility = False
+    tip = cut
+doc.recompute()
+path = str(root / "part.FCStd")
+name = tip.Name
+doc.saveAs(path)
+App.closeDocument(doc.Name)
+doc = App.openDocument(path)
+doc.recompute()
+shape = doc.getObject(name).Shape
+bounds = shape.optimalBoundingBox(False, False)
+if (not shape.isValid() or len(shape.Solids) != 1
+        or any(abs(getattr(box, k) - getattr(bounds, k)) > 1e-6
+               for k in ("XMin", "YMin", "ZMin", "XLength", "YLength", "ZLength"))
+        or abs(shape.Volume - source.Volume) > source.Volume * 1e-9
+        or source.cut(shape).Solids or shape.cut(source).Solids):
+    raise ValueError("Shape mismatch")
+(root / "checked.json").write_text(json.dumps([len(holes), shape.Volume]))
+"""
+
+
+def _freecad(command: Path, folder: Path, script: str) -> None:
+    """Only fixed local code and scratch data, never a user document or macro."""
+    path = folder / "rebuild.py"
+    path.write_text(script, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "FREECAD"))}
+    for key in ("FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP", "HOME", "USERPROFILE",
+                "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TEMP", "TMP", "TMPDIR"):
+        env[key] = str(folder)
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.IDLE_PRIORITY_CLASS if os.name == "nt" else 0
+    subprocess.run([str(command), "--safe-mode", "-u", str(folder / "user.cfg"), "-s", str(folder / "system.cfg"), str(path)],
+                   cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=_SECONDS,
+                   creationflags=flags, check=True)
+
+
+def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
+    """Rebuild STEP stock, or return the unchanged checked STEP with a reason."""
+    if not source.is_absolute() or source.suffix.lower() not in {".step", ".stp"} or not source.is_file():
+        raise CadConvertError("bad_input", "For freecad, source_path must be the absolute path of an existing .step or .stp file.")
+    with tempfile.TemporaryDirectory(prefix="aieng-stock-") as name:
+        folder = Path(name)
+        step, solid = folder / "part.step", folder / "solid.brep"
+        shutil.copyfile(source, step)
+        check = _checked([sys.executable, "-I", str(Path(__file__).with_name("step_check.py")), "--stock", str(step), str(solid)])
+        _require_usable(check)
+        record = _record(source, check, [], source.suffix, {"format": "STEP", "notes": []})
+        command = Path(os.environ.get("FREECAD_CMD", ""))
+        if not solid.is_file():
+            reason = "Rebuilding requires one solid without loose geometry."
+        elif not command.is_absolute() or not command.is_file():
+            reason = "Set FREECAD_CMD to the absolute path of FreeCADCmd to enable rebuilding."
+        else:
+            try:
+                _freecad(command, folder, _REBUILD)
+                holes, volume = json.loads((folder / "checked.json").read_text())
+                data = (folder / "part.FCStd").read_bytes()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                reason = "FreeCAD could not rebuild and verify this part as a box with optional vertical through holes."
+            else:
+                record["target"] = "freecad"
+                record["part"]["volume_mm3"] = volume
+                record["checks"].extend([
+                    {"check": "Reopened in FreeCAD: size, placement and volume match; no solids in either difference",
+                     "value": "passed"},
+                    {"check": "Editable Stock box; through cuts (edit Hole radius or placement)", "value": holes}])
+                record["not_carried"][0] = "original sketches, feature history and design constraints"
+                record["warnings"] = ["These are new features, not recovered design intent. Hole positions are absolute."]
+                return data, record
+        record["warnings"].insert(0, f"STEP only; no editable FreeCAD file. {reason}")
+        return step.read_bytes(), record
+
+
 def to_step(source: Path) -> tuple[bytes, dict[str, Any]]:
     """The STEP file and its record. A result that other programs could not use raises ``CadConvertError``."""
     suffix = plain_name(source).suffix.lower()
@@ -122,24 +247,13 @@ def to_step(source: Path) -> tuple[bytes, dict[str, Any]]:
                 _run([command, "dump", str(source), "-o", str(drawn)], "Reading the stored shape")
                 if drawn.is_file():
                     checker.append(str(drawn))
-        ran = _run(checker, "Checking the STEP file")
-        try:
-            if ran.returncode:
-                raise ValueError
-            check = json.loads(ran.stdout.strip().splitlines()[-1])
-        except (IndexError, ValueError) as exc:
-            raise CadConvertError("not_converted", "The STEP file could not be checked, because OpenCASCADE stopped on it. "
-                                                   f"It was not delivered. {ran.stderr.strip()[-200:]}") from exc
+        check = _checked(checker)
         if suffix in cad_import.READABLE and not check["problems"]:
             if check["loose_faces"] or check["repaired"]:
                 check["problems"].append("The STEP file contains loose faces or needs repair.")
             if native and check["solids"] != native["solids"]:
                 check["problems"].append("The number of solids changed during conversion.")
-        if check["problems"]:
-            raise CadConvertError("not_usable", (
-                "The conversion was not delivered, because other programs could not rely on it: "
-                f"{' '.join(check['problems'])} Ask the user for a STEP file saved by the CAD program itself."),
-                problems=check["problems"])
+        _require_usable(check)
         data = (fixed if check["repaired"] else step).read_bytes()
     return data, _record(source, check, errors, suffix, native)
 
@@ -181,8 +295,10 @@ def _record(source: Path, check: dict[str, Any], errors: list[str], suffix: str,
 def page(name: str, record: dict[str, Any]) -> str:
     part, near = record["part"], record["neighbours"]
     size = " x ".join(f"{v:g}" for v in part["size_mm"])
+    verified = ("Rebuilt and reopened in FreeCAD." if record["target"] == "freecad"
+                else "It was not opened in another CAD program.")
     lines = [f"# {name}", "", f"Converted from `{record['source']['name']}` ({record['source']['program']}). "
-             "The file was checked with OpenCASCADE. It was not opened in another CAD program.", "",
+             f"The file was checked with OpenCASCADE. {verified}", "",
              "| Part | |", "|---|---|", f"| Size (mm) | {size} |", f"| Volume (mm3) | {part['volume_mm3']:g} |",
              f"| Solids | {part['solids']} |", f"| Faces | {part['faces']} |",
              f"| Touching pairs of solids | {near['touching']} |", f"| Pairs with a small gap | {near['gaps']} |",
