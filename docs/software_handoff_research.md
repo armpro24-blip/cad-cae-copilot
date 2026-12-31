@@ -144,11 +144,23 @@ Bonded parts are written as equations between nodes, because contact does not tr
 | `Hongcheng-Gao/EngiWorld` `tie.inp`, `ozil111/NovaFEA` `s64_1.inp` | CalculiX: source and converted file | 0 |
 | The two layers | CalculiX and MYSTRAN 20, run locally | 0.1 % to 1.7 % |
 
-In a public Ansys file with 952 bricks, `eigenhari/Traslover-CFD-car` `10x5_mm_plate_solid_185.dat`, all 41 nodes of the bonded pair were connected. That file is a transient analysis, so it is refused as a whole and its result was not compared. Contact that can open or slide, rigid couplings and bonds to shells are named as not read.
+In a public Ansys file with 952 bricks, `eigenhari/Traslover-CFD-car` `10x5_mm_plate_solid_185.dat`, all 41 nodes of the bonded pair were connected. That file is a transient analysis, so it is refused as a whole and its result was not compared. Contact that can open or slide and bonds to shells are named as not read.
 
 The tests repeat the comparison with a block of bricks and wedges, for edge forces, pressure and gravity. Source and converted file agree within 1e-5 in CalculiX.
 
 Not tested: opening a converted file in Abaqus, Ansys or a commercial Nastran.
+
+### Static connections to CalculiX
+
+The converter needs a fully read static solid model. Use a separate free reference and at least three non-collinear, unconstrained solid nodes. Distributed loads require equal weights and a reference at the node centroid.
+
+| Input | Tested transfer |
+|---|---|
+| Ansys COMBIN14 with one translational axis and constant stiffness | SPRING1 to ground. The fixed, unloaded ground node outside the solid drops out. |
+| RBE2 (123), node-based kinematic coupling, rigid body with a pin node set, CERIG UXYZ or bonded rigid pilot | CalculiX rigid body |
+| One-group RBE3 (123), node-based distributing coupling or APDL RBE3 with a literal node array | Three equations distribute translation. Offsets and applied moments are outside this check. |
+
+Nine small conversions used three tetrahedra under a 12-unit force. All 18 solid displacement components matched MYSTRAN at output precision. The largest absolute difference across nine base reactions was 1.56e-15. MYSTRAN solved the Nastran controls directly. For Ansys and Abaqus the controls were equivalent Nastran models. The six public inputs with grounded springs or remote pilots still failed whole-file conversion, including beam models and a nonlinear case.
 
 ## Reading files from other programs
 
