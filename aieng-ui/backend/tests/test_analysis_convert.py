@@ -797,6 +797,10 @@ def test_shell_upgrade_requires_exact_approval_and_compares_shared_midpoints(tmp
 
 @pytest.mark.parametrize("old,new,issue", [
     (".05", ".051", "width"),
+    ("*STATIC", "", "STATIC"),
+    ("*STATIC", "*STATIC\n*STATIC", "STATIC"),
+    ("*END STEP", "", "STATIC"),
+    ("*STEP\n*STATIC", "*STATIC\n*STEP", "STATIC"),
     ("8, P, -12", "8, P, -11", "uniform"),
     ("*END STEP", "*CLOAD\n3, 3, 1\n*END STEP", "nodal"),
     ("MATERIAL=M", "MATERIAL=M, OFFSET=.1", "offset"),
@@ -813,6 +817,57 @@ def test_shell_no_unsafe_upgrade(tmp_path, old, new, issue):
     _, linear, record = convert(source, "calculix")
     assert "TYPE=S3," in linear and "s6_proposal" not in record
     assert any("No S6" in note and issue in note for note in record["notes"])
+
+
+@pytest.mark.parametrize("width", [2, 6])  # rounded onto a corner, or distinct but off-center
+def test_shell_recenter_before_offering_s6(tmp_path, width):
+    source = tmp_path / "plate.inp"
+    for origin in (10**16, 0):
+        nodes = [f"{i}, {origin + x}, {y}, 0" for i, (x, y) in enumerate(
+            [(0, 0), (width, 0), (width, 1), (0, 1)], 1)]
+        source.write_text("*NODE\n" + "\n".join(nodes) + "\n*ELEMENT" + _THIN.split("*ELEMENT")[1])
+        _, linear, record = convert(source, "calculix")
+        assert "TYPE=S3," in linear
+        if origin:
+            assert "s6_proposal" not in record and any("Recenter" in note for note in record["notes"])
+        else:
+            assert "s6_proposal" in record
+
+
+def test_shell_quoted_sets_cannot_merge_supports(tmp_path):
+    source = tmp_path / "plate.inp"
+    sets = '*NSET,NSET="Fix"\n1,2\n*NSET,NSET="FIX"\n3\n*BOUNDARY\n"Fix",1,6'
+    source.write_text(_THIN.replace("*BOUNDARY\n1, 1, 6\n2, 1, 6", sets))
+    with pytest.raises(AnalysisImportError, match="unquoted"):
+        convert(source, "calculix")
+
+
+def test_shell_enddata_allows_comments_not_trailing_loads(tmp_path):
+    source = tmp_path / "plate.bdf"
+    data = analysis_convert._write_shell_bdf(analysis_convert._shell_inp(_THIN)) + "  $ comment\n\n"
+    source.write_text(data)
+    _, linear, record = convert(source, "calculix")
+    assert "*CLOAD" not in linear and "s6_proposal" in record
+    source.write_text(data.replace("SOL 101", ""))
+    assert "s6_proposal" not in convert(source, "calculix")[2]
+    source.write_text(data + "FORCE,2,4,,100.,0.,0.,1.\n")
+    with pytest.raises(AnalysisImportError, match="ENDDATA"):
+        convert(source, "calculix")
+
+
+def test_shell_eblock_rejects_deactivated_elements(tmp_path):
+    source = tmp_path / "plate.cdb"
+    data = analysis_convert._write_shell_cdb(analysis_convert._shell_inp(_THIN))
+    source.write_text(data)
+    assert "s6_proposal" not in convert(source, "calculix")[2]
+    lines = (data + "ANTYPE,STATIC\n").splitlines()
+    source.write_text("\n".join(lines))
+    assert "s6_proposal" in convert(source, "calculix")[2]
+    row = lines.index("(19i10)") + 1
+    lines[row] = lines[row][:50] + f"{1:10}" + lines[row][60:]
+    source.write_text("\n".join(lines))
+    with pytest.raises(AnalysisImportError, match="EBLOCK flags.*element 7"):
+        convert(source, "calculix")
 
 
 def test_shell_upgrade_failure_delivers_nothing(tmp_path, monkeypatch):

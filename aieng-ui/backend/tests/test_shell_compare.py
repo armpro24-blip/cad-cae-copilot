@@ -81,6 +81,32 @@ def test_no_unreliable_results(monkeypatch, dat, issue):
         sc.compare(**_pair())
 
 
+@pytest.mark.parametrize(("u", "fixed_u", "rf", "issue"), [
+    (0, "0 0 1", "0 0 0", "clamped"),
+    (10, "1 0 0", "0 0 -458.3333", "clamped"),
+    (10, "0 0 0", "0 0 0", "RF sum"),
+    (10, "0 0 0", "1 0 -458.3333", "RF sum"),
+])
+def test_inconsistent_dat(monkeypatch, u, fixed_u, rf, issue):
+    dat = (_dat(u, "-458.3333").replace("1 0 0 0", "1 " + fixed_u, 1)
+           .replace("2 0 0 -458.3333", "2 " + rf))
+    answers = iter([dat, _dat(10, -2750/3, "4 0 0 0")])
+    monkeypatch.setattr(sc, "resolve_ccx_command", lambda: (["ccx"], ""))
+    monkeypatch.setattr(sc, "_run", lambda *_: next(answers))
+    with pytest.raises(ValueError, match="S3: .*" + issue):
+        sc.compare(**_pair())
+
+
+def test_rounded_rf_cancellation(monkeypatch):
+    # Opposite forces printed to the nearest thousand can hide a net -458.3333.
+    dat = _dat(10, "-458.3333").replace("2 0 0 -458.3333", "2 0 0 -1.123456E+09")
+    dat = dat.replace("time 1\n1 0 0 0", "time 1\n1 0 0 1.123456E+09")
+    answers = iter([dat, _dat(10, -2750/3, "4 0 0 0")])
+    monkeypatch.setattr(sc, "resolve_ccx_command", lambda: (["ccx"], ""))
+    monkeypatch.setattr(sc, "_run", lambda *_: next(answers))
+    assert sc.compare(**_pair())["s3"]["clamp_force"] == -458.3333
+
+
 @pytest.mark.parametrize(("code", "issue"), [
     ("print('*WARNING'); print('Job finished')", "warning"),
     ("import time; time.sleep(5)", "timed out"),

@@ -505,6 +505,7 @@ class _Shells:
         self.pressure = {}  # positive along the ordered face normal
         self.forces = {}
         self.unused = set()
+        self.explicit_static = False
 
     def check(self, *, generated_s6=False):
         if not self.elements or self.elements.keys() != self.section.keys():
@@ -544,11 +545,16 @@ def _unique(table, key, value):
 
 
 def _shell_inp(text, *, generated_s6=False):
+    # _abaqus_cards strips quotes and folds case, merging distinct quoted names.
+    for line in text.splitlines():
+        if not line.lstrip().startswith("**") and re.search(r'(?:^|\b(?:NSET|ELSET|NAME|MATERIAL)\s*=)\s*"', line, re.I):
+            raise AnalysisImportError("Use unquoted shell set and material names distinct ignoring case.")
     m = _Shells()
     nodes, elements = defaultdict(set), defaultdict(set)
     densities = {}
     material = None
-    steps = 0
+    procedure = []
+    valid_step = True
 
     def members(token, sets):
         if token.isdigit():
@@ -560,6 +566,12 @@ def _shell_inp(text, *, generated_s6=False):
     options = {"NODE": {"NSET"}, "ELEMENT": {"TYPE", "ELSET"}, "MATERIAL": {"NAME"},
                "SHELL SECTION": {"MATERIAL", "ELSET", "OFFSET"}, "NSET": {"NSET"}, "ELSET": {"ELSET"}}
     for key, opt, rows in _abaqus_cards(text):
+        if key in {"STEP", "STATIC", "END STEP"}:
+            procedure.append(key)
+            if rows:
+                valid_step = False
+        if key in {"DLOAD", "CLOAD"} and rows and procedure != ["STEP", "STATIC"]:
+            valid_step = False
         if key in {"HEADING", "PREPRINT", "OUTPUT", "NODE FILE", "EL FILE", "NODE PRINT", "NODE OUTPUT", "ELEMENT OUTPUT"}:
             continue
         if key == "STEP" and opt.get("NLGEOM") == "NO":
@@ -631,13 +643,13 @@ def _shell_inp(text, *, generated_s6=False):
                 for n in members(token, nodes):
                     _unique(m.forces, (n, int(axis)), float(f))
         elif key == "STEP":
-            steps += 1
-            if steps > 1:
+            if procedure.count("STEP") > 1:
                 raise AnalysisImportError("Use one linear static shell step.")
         elif key not in {"STATIC", "END STEP"}:
             raise AnalysisImportError(f"Unsupported shell keyword *{key}.")
     for mat, rho in densities.items():
         m.elastic[mat] = (*m.elastic[mat][:2], rho)
+    m.explicit_static = valid_step and procedure == ["STEP", "STATIC", "END STEP"]
     return m
 
 
@@ -705,8 +717,14 @@ def _shell_bdf(text, case=None):
     m = _Shells()
     props, pending = {}, {}
     lines = [line.partition("$")[0].rstrip().upper() for line in text.splitlines()]
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*ENDDATA\b", line):
+            if line.strip() != "ENDDATA" or any(lines[i+1:]):
+                raise AnalysisImportError("Remove non-comment content after shell ENDDATA.")
+            break
     start = next((i + 1 for i, line in enumerate(lines) if line.strip() == "BEGIN BULK"), 0)
     selected, referenced = _shell_case(lines[:start], case)
+    m.explicit_static = sum(line.strip() in {"SOL 1", "SOL 101"} for line in lines[:start]) == 1
     for line in lines[start:]:
         if "," in line and any(line.split(",")[5 if line.split(",")[0].strip().endswith("*") else 9:]):
             raise AnalysisImportError("Use at most eight shell fields per Nastran line.")
@@ -764,7 +782,7 @@ def _shell_bdf(text, case=None):
                 raise AnalysisImportError(f"Unsupported shell load or restraint: {name}.")
         else:
             raise AnalysisImportError(f"Unsupported shell card or fields: {name}.")
-    if m.unused and not any(line.strip() in {"SOL 1", "SOL 101"} for line in lines[:start]):
+    if m.unused and not m.explicit_static:
         raise AnalysisImportError("Shell mass or stress allowables require an explicit static solution (SOL 1 or 101).")
     if ("SPC" in selected and not m.held) or ("LOAD" in selected and not (m.pressure or m.forces)):
         raise AnalysisImportError("Selected shell SPC or LOAD set is empty.")
@@ -843,7 +861,10 @@ def _shell_cdb(text):
                 if token not in {"_CDRDOFF=", "*ELSE", "NUMOFF"}:
                     raise AnalysisImportError(f"Conditional shell command {token} is not supported.")
             continue
-        if line.replace(" ", "").rstrip(",") in {"BFUNIF,TEMP,_TINY", "ANTYPE,0", "ANTYPE,STATIC",
+        if cmd == "ANTYPE" and a in (["0"], ["STATIC"]):
+            m.explicit_static = True
+            continue
+        if line.replace(" ", "").rstrip(",") in {"BFUNIF,TEMP,_TINY",
                                                   "N,UNBL,LOC,-1", "SFE,END,LOC,-1"}:
             continue
         if cmd == "*PREAD" and a == ["_VZ", "1"]:
@@ -867,6 +888,8 @@ def _shell_cdb(text):
             for row in reader.block():
                 f = _ints(row, width)
                 e, ids = f[10], tuple(f[11:])
+                if any(f[5:8]) or f[9]:
+                    raise AnalysisImportError(f"Unsupported shell EBLOCK flags (fields 6-8 or 10) on element {e}.")
                 if f[4] or types[f[1]] != len(ids) or f[8] != len(ids):
                     raise AnalysisImportError(f"Check SHELL181/281 axes and nodes on element {e}.")
                 if len(ids) == 4 and ids[2] == ids[3]:
@@ -980,6 +1003,8 @@ def _triangle_edges(ids):
 
 def _s6_plan(m: _Shells):
     """Screen for bending risk and build the shared-edge map, without changing the linear deck."""
+    if not m.explicit_static:
+        raise ValueError("Specify one default *STATIC step (*STEP through *END STEP), SOL 1/101 or ANTYPE,STATIC.")
     if any(len(ids) != 3 for ids in m.elements.values()):
         raise ValueError("Use S3 triangles only.")
     if len(m.elements) > 512 or max(m.elements) > 4096 or max(m.nodes) > 4096:
@@ -1045,6 +1070,17 @@ def _s6_plan(m: _Shells):
         raise ValueError("Minimum plate width / thickness must be at least 20.")
 
     mid = {edge: n for n, edge in enumerate(sorted({tuple(sorted(e)) for e in edges}), max(nodes) + 1)}
+    coordinates = set(m.nodes.values())
+    midpoints = {}
+    for (i, j), n in mid.items():
+        left, right = m.nodes[i], m.nodes[j]
+        point = tuple((x + y) / 2 for x, y in zip(left, right, strict=True))
+        # Compare half-edge vectors, not absolute coordinates at a distant origin.
+        error = math.dist([p - x for p, x in zip(point, left)], [y - p for y, p in zip(right, point)])
+        if point in coordinates or error > 1e-10 * math.dist(left, right):
+            raise ValueError("Cannot represent distinct edge midpoints accurately. Recenter the mesh near the origin.")
+        coordinates.add(point)
+        midpoints[n] = point
     held = fixed | {mid[tuple(sorted((i, j)))] for i, j in rim if i in fixed and j in fixed}
     # Uniform pressure integrates to 1/3 per S3 corner or S6 midside, zero per S6 corner.
     shares = twice_area * (next(iter(m.pressure.values())) / 2)
@@ -1063,16 +1099,15 @@ def _s6_plan(m: _Shells):
     question = (f"Treat the {where} as fully clamped (DOFs 1-6 on {len(held)-len(fixed)} new boundary midpoints), "
                 f"keep S3, add S6 and run both in CalculiX ({len(m.elements)} triangles each, "
                 f"{len(nodes)} vs {len(nodes)+len(mid)} nodes; S6 may need more time and memory)?")
-    return reason, question, mid, args
+    return reason, question, mid, midpoints, args
 
 
 def _compare_s6(linear: str) -> tuple[str, dict]:
     from .shell_compare import compare
 
     m = _shell_inp(linear)
-    _, _, mid, args = _s6_plan(m)
-    for (i, j), n in mid.items():
-        m.nodes[n] = tuple((x + y) / 2 for x, y in zip(m.nodes[i], m.nodes[j], strict=True))
+    _, _, mid, midpoints, args = _s6_plan(m)
+    m.nodes.update(midpoints)
     for e, ids in m.elements.items():
         m.elements[e] = (*ids, *(mid[tuple(sorted(edge))] for edge in _triangle_edges(ids)))
     m.held.update((n, axis) for n in args["clamped"] for axis in range(1, 7))
@@ -1126,7 +1161,7 @@ def _convert_shells(source, target, case, accept, mesh_only):
         notes.append("Thin triangular shells can give very different bending displacements across solvers.")
         if target == "calculix":
             try:
-                reason, question, _, _ = _s6_plan(m)
+                reason, question, *_ = _s6_plan(m)
             except ValueError as exc:
                 notes.append(f"No S6 comparison: {exc}")
             else:

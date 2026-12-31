@@ -110,9 +110,14 @@ def _run(cmd: list[str], deck: str) -> str:
 
 
 def _read(dat, corners, clamp, normal):
-    def project(values):
-        x, y, z = map(float, values)
-        value = sum(a * b for a, b in zip((x, y, z), normal))
+    def vector(values):
+        xyz = tuple(map(float, values))
+        if len(xyz) != 3 or not all(map(math.isfinite, xyz)):
+            raise ValueError
+        return xyz
+
+    def project(xyz):
+        value = sum(a * b for a, b in zip(xyz, normal))
         if not math.isfinite(value):
             raise ValueError
         return value
@@ -129,7 +134,7 @@ def _read(dat, corners, clamp, normal):
         result = {}
         for _ in ids:
             node, *values = next(rows).split()
-            result[int(node)] = project(values)
+            result[int(node)] = vector(values)
         if result.keys() != ids:
             raise ValueError
         return result
@@ -138,14 +143,28 @@ def _read(dat, corners, clamp, normal):
         if next(rows).replace(" ", "") != "STEP1" or next(rows).split() != ["INCREMENT", "1"]:
             raise ValueError
         u = block("displacements (vx,vy,vz) for set CORNERS", corners)
-        block("forces (fx,fy,fz) for set CLAMP", clamp)
+        rf = block("forces (fx,fy,fz) for set CLAMP", clamp)
         header("total force (fx,fy,fz) for set CLAMP")
-        force = project(next(rows).split())
+        total = vector(next(rows).split())
         if next(rows, None) is not None:
             raise ValueError
-        return u, force
-    except (ValueError, StopIteration) as exc:
+        projected = {n: project(v) for n, v in u.items()}
+        force = project(total)
+        components = list(zip(*rf.values(), strict=True))
+        sums = list(map(math.fsum, components))
+    except (ValueError, StopIteration, OverflowError) as exc:
         raise ValueError("Invalid or incomplete CalculiX DAT; check finite corner U and clamp RF totals.") from exc
+
+    if any(any(u[n]) for n in corners & clamp):
+        raise ValueError("Nonzero displacement at a clamped corner; check restraints and DAT output.")
+    for values, summed, printed in zip(components, sums, total):
+        # CCX prints seven significant digits. Allow half a last place per
+        # component, including the total, even when large opposing terms cancel.
+        tolerance = math.fsum(0.5 * 10.0 ** (math.floor(math.log10(abs(x))) - 6)
+                              for x in (*values, printed) if x)
+        if abs(summed - printed) > tolerance:
+            raise ValueError("Clamp RF sum disagrees with the DAT total; check solver output.")
+    return projected, force
 
 
 def compare(s3: str, s6: str, *, node_ids: list[int], normal: tuple[float, float, float],
@@ -174,7 +193,7 @@ def compare(s3: str, s6: str, *, node_ids: list[int], normal: tuple[float, float
         for name, deck, fixed, held in cases:
             try:
                 u, force = _read(_run(cmd, deck), corners, fixed, normal)
-                peak = max(sorted(corners), key=lambda n: abs(u[n]))
+                peak = max(sorted(corners - fixed), key=lambda n: abs(u[n]))
                 if not u[peak]:
                     raise ValueError("Zero transverse response; check load and restraints.")
                 reaction = force - held
