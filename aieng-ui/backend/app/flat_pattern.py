@@ -16,6 +16,7 @@ import numpy as np
 from ezdxf.math import ConstructionArc
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepTools import BRepTools
 from OCP.GCPnts import GCPnts_QuasiUniformDeflection
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
 from OCP.GProp import GProp_GProps
@@ -192,14 +193,47 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
     for layer, color, line in (("CUT", 7, "CONTINUOUS"), ("BEND_UP", 5, "CENTER"), ("BEND_DOWN", 1, "DASHED")):
         doc.layers.add(layer, color=color, linetype=line)
     space, lines, bends = doc.modelspace(), [], []
+    circles = [(_xyz(curve.Circle().Location()), curve.Circle().Radius()) for e in range(1, owners.Extent() + 1)
+               if (curve := BRepAdaptor_Curve(TopoDS.Edge_s(owners.FindKey(e)))).GetType() == GeomAbs_Circle]
+    uneven = 0
+
+    def hole(face: _Face, centre: np.ndarray, radius: float) -> tuple[float, bool]:
+        """The smallest diameter on the way through the sheet, and whether the hole is countersunk, stepped or blind."""
+        through = {0.0: radius}
+        for other, size in circles:
+            depth = (centre - other) @ face.n
+            if -0.01 < depth < thick + 0.01 and np.linalg.norm(other - centre + depth * face.n) < 0.02:
+                through[round(depth, 2)] = min(size, through.get(round(depth, 2), size))
+        return min(through.values()), max(through.values()) - min(through.values()) > 0.01 or max(through) < thick - 0.02
+
     for i, (turn, shift) in placed.items():
         face = faces[i]
 
         def flat(points):
             return face.flat(points, neutral(face)) @ turn.T + shift
 
+        done: set[int] = set()
+        if face.kind == GeomAbs_Plane:
+            # STEP files often split a circle into arcs. A hole is drawn as one circle.
+            border, rings = TopTools_IndexedMapOfShape(), {}
+            TopExp.MapShapes_s(BRepTools.OuterWire_s(TopoDS.Face_s(index.FindKey(i + 1))), TopAbs_EDGE, border)
+            for e, edge, j in around[i]:
+                curve = BRepAdaptor_Curve(edge)
+                if e not in folds and j is not None and curve.GetType() == GeomAbs_Circle and not border.Contains(edge):
+                    centre, radius = _xyz(curve.Circle().Location()), curve.Circle().Radius()
+                    ring = rings.setdefault((*(centre.round(3) + 0.0), round(radius, 3)), [centre, radius, 0.0, set()])
+                    ring[2] += curve.LastParameter() - curve.FirstParameter()
+                    ring[3].add(e)
+            for centre, radius, angle, edges in rings.values():
+                if angle > 2 * math.pi - 1e-6:
+                    radius, odd = hole(face, centre, radius)
+                    uneven, middle = uneven + odd, flat(centre)[0]
+                    space.add_circle(middle, radius, dxfattribs={"layer": "CUT"})
+                    turns = np.linspace(0, 2 * math.pi, 181)
+                    lines.append(middle + radius * np.c_[np.cos(turns), np.sin(turns)])
+                    done |= edges
         for e, edge, j in around[i]:
-            if e in folds or j is None:
+            if e in folds or e in done or j is None:
                 continue
             curve, points = BRepAdaptor_Curve(edge), flat(_points(edge))
             lines.append(points)
@@ -231,7 +265,7 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
     doc.saveas(target)
     return {"sheet": {"thickness_mm": thick, "size_mm": np.ptp(every, axis=0).round(2).tolist(), "bends": len(bends), "k_factor": k_factor,
                       "cut_length_mm": round(float(sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in lines)), 1)},
-            "bends": bends, "volume_off_percent": round(100 * (ratio - 1), 2)}
+            "bends": bends, "uneven_holes": int(uneven), "volume_off_percent": round(100 * (ratio - 1), 2)}
 
 
 if __name__ == "__main__":

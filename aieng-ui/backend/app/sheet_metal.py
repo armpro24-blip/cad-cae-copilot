@@ -43,8 +43,10 @@ def to_flat(source: Path, k_factor: Any = None) -> tuple[bytes, dict[str, Any]]:
     if said["bends"] and k_factor is None:
         shorter = 0.1 * math.pi / 2 * said["sheet"]["thickness_mm"]
         warnings.append(f"K factor {k:g} was used. Ask the workshop for its own: with {k - 0.1:g}, each 90 degree bend gets {shorter:.2f} mm shorter.")
-    if abs(said["volume_off_percent"]) > 0.05:
-        warnings.append("Some cuts are not straight through the sheet, such as countersinks. The drawing shows one side only.")
+    if said["uneven_holes"]:
+        warnings.append(f"{said['uneven_holes']} holes are countersunk, stepped or blind. The drawing shows the smallest diameter of each.")
+    elif abs(said["volume_off_percent"]) > 0.05:
+        warnings.append("Some cuts are not straight through the sheet. The drawing shows one side only.")
     return drawn, {
         "target": "flat", "source": record["source"] if record else {"name": source.name, "program": "STEP", "read_by": "OpenCASCADE"},
         "sheet": said["sheet"], "bends": said["bends"], "warnings": warnings,

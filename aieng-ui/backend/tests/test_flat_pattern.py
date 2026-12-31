@@ -89,6 +89,22 @@ def test_the_bend_direction_is_seen_from_the_drawn_side(tmp_path, up):
     assert direction == ("up" if seen_from_above == up else "down")
 
 
+@pytest.mark.parametrize("from_above", [True, False])
+def test_a_countersunk_hole_is_cut_at_its_small_diameter(tmp_path, from_above):
+    """The wide end would be cut from one of the two sides, and the hole would be too large for its screw."""
+    sink = b.Pos(0, 0, 0.5) * b.Cone(2, 4, 2) + b.Cylinder(2, 10)
+    plate = b.Box(60, 40, 3) - b.Pos(20, 10, 0) * (sink if from_above else b.mirror(sink, about=b.Plane.XY)) - b.Pos(-20, 0, 0) * b.Cylinder(5, 10)
+    said = _flat(tmp_path, plate)
+    assert sorted(round(hole.dxf.radius, 6) for hole in _drawing(said).query("CIRCLE")) == [2, 5]
+    assert any(line.startswith("1 holes are countersunk") for line in said["warnings"])
+
+
+def test_a_disc_keeps_its_size_around_a_hole(tmp_path):
+    said = _flat(tmp_path, b.Cylinder(30, 3) - b.Cylinder(5, 10))
+    assert sorted(round(ring.dxf.radius, 6) for ring in _drawing(said).query("CIRCLE")) == [5, 30]
+    assert said["warnings"] == []
+
+
 def test_what_is_not_one_sheet_is_refused_without_a_file(tmp_path):
     block = b.Box(60, 40, 20) - b.Pos(0, 0, 8) * b.Box(40, 20, 10)
     sharp = b.Box(50, 40, 2) + b.Pos(24, 0, 14) * b.Box(2, 40, 30)
