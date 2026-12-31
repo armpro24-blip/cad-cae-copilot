@@ -1,4 +1,6 @@
 """Files for another CAD/CAE program, through the tool and the download."""
+import math
+import os
 import re
 import subprocess
 import zipfile
@@ -147,6 +149,72 @@ def test_exported_files_solve_to_the_same_displacement(bracket, tmp_path):
     output = "*NODE FILE\nU\n*EL FILE\nS"
     assert solve("abaqus", abaqus.replace("*OUTPUT, FIELD, VARIABLE=PRESELECT", output)) == pytest.approx(expected, rel=1e-5)
     assert solve("nastran", "\n".join(rows)) == pytest.approx(expected, rel=1e-4)
+
+
+def _tilted(deck: str) -> str:
+    """The same step with the loaded face held along (0.3, 0.6, 1): one equation of three terms per node."""
+    from aieng.simulation.surface_loads import parse_mesh
+
+    nodes, _, _ = parse_mesh(deck)
+    face = [n for n, xyz in nodes.items() if abs(xyz[0] - 30) < 1e-6 and xyz[2] < -2.9]
+    rows = "".join(f"*EQUATION\n3\n{n}, 3, 1.0, {n}, 2, 0.6, {n}, 1, 0.3\n" for n in face)
+    return deck.replace("*STEP", rows + "*STEP", 1)
+
+
+def _modal(deck: str) -> str:
+    return deck[:deck.index("*STEP")] + "*STEP\n*FREQUENCY\n4\n*NODE FILE\nU\n*END STEP\n"
+
+
+def _solve_ccx(folder, deck):
+    from aieng.simulation.frd_result_extractor import extract_computed_metrics
+
+    command, env = _runner()
+    (folder / "ccx.inp").write_text(deck)
+    subprocess.run([*command, "ccx"], cwd=folder, env=env, capture_output=True, timeout=120, check=True)
+    kind = "modal" if "*FREQUENCY" in deck else "static"
+    return extract_computed_metrics(folder / "ccx.frd", analysis_type=kind)["load_cases"][0]["metrics"]
+
+
+@pytest.mark.parametrize("change", [str, _tilted, _modal, lambda deck: _modal(_tilted(deck))],
+                         ids=["static", "slanted", "modal", "slanted-modal"])
+def test_nastran_solver_agrees_with_calculix(bracket, tmp_path, change):
+    """MYSTRAN reads Nastran files and shares no code with CalculiX."""
+    mystran = os.environ.get("AIENG_MYSTRAN_CMD")
+    if not mystran:
+        pytest.skip("Set AIENG_MYSTRAN_CMD to a MYSTRAN executable")
+    settings, _, pid = bracket
+    deck = change(_source_deck(settings, pid))
+    head, bulk = software_handoff._nastran_deck(software_handoff._model(deck)).split("BEGIN BULK", 1)
+    (tmp_path / "a.bdf").write_text(head.replace("(PLOT)", "(PRINT)") + "BEGIN BULK" + bulk)
+    run = subprocess.run([mystran, "a.bdf"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    text = (tmp_path / "a.F06").read_text(errors="replace")
+    expected = _solve_ccx(tmp_path, deck)
+
+    if "*FREQUENCY" in deck:
+        found = [float(row[1]) for row in re.finditer(r"^\s+\d+\s+\d+(?:\s+\S+E\S+){2}\s+(\S+E\S+)", text, re.M)][:4]
+        assert found == pytest.approx(expected["natural_frequencies_hz"]["value"], rel=1e-4), run.stdout[-500:]
+    else:
+        table = text.split("D I S P L A C E M E N T S", 1)[1].split("S P C   F O R C E S", 1)[0]
+        rows = re.findall(r"^\s+\d+\s+0((?:\s+\S+){6})\s*$", table, re.M)
+        largest = max(math.hypot(*map(float, row.split()[:3])) for row in rows)
+        assert largest == pytest.approx(expected["max_displacement"]["value"], rel=1e-4)
+
+
+@pytest.mark.parametrize("change", [_tilted, _modal])
+def test_slanted_supports_and_modes_are_read_back(bracket, change):
+    settings, _, pid = bracket
+    deck = change(_source_deck(settings, pid))
+    bounds = [[-30, -15, -3], [30, 15, 3]]
+    model = software_handoff._model(deck)
+    text = software_handoff._nastran_deck(model)
+    checks = {c["check"]: c["value"] for c in software_handoff._check_analysis(deck, text, "nastran", bounds)}
+    assert checks.get("modes requested", 0) == (4 if change is _modal else 0)
+    assert checks.get("slanted support equations", 0) == len(model["ties"])
+    assert bool(model["ties"]) != bool(model["modes"])
+    broken = text.replace("EIGRL", "EIGRX") if change is _modal else text.replace("6.000000000E-01", "6.100000000E-01", 1)
+    assert broken != text
+    with pytest.raises(software_handoff.HandoffError):
+        software_handoff._check_analysis(deck, broken, "nastran", bounds)
 
 
 def test_a_changed_file_is_not_exported(bracket, monkeypatch):

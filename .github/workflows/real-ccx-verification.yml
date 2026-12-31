@@ -236,6 +236,18 @@ jobs:
           VERIFICATION_SUITE: ${{ steps.scope.outputs.suite }}
         run: python scripts/run_real_ccx_verification_gate.py --suite "${VERIFICATION_SUITE:-all}"
 
+      # MYSTRAN is a second, independent solver that reads Nastran files. The wheel only
+      # carries its executable, so it goes to a folder of its own and not into this Python.
+      - name: Exported Nastran files solved in MYSTRAN
+        if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
+        run: |
+          echo "mystran==18.0.0.1 --hash=sha256:d68bea539102f9292d544d3d5650b04d3788672fc9ac7076c761d8852ea75368" > "$RUNNER_TEMP/mystran.txt"
+          pip install --no-deps --only-binary=:all: --python-version 3.12 --require-hashes --target "$RUNNER_TEMP/mystran" -r "$RUNNER_TEMP/mystran.txt"
+          export AIENG_MYSTRAN_CMD="$RUNNER_TEMP/mystran/mystran/_data/bin/mystran"
+          chmod +x "$AIENG_MYSTRAN_CMD"
+          pytest aieng-ui/backend/tests/test_software_handoff.py -k agrees_with_calculix -q -rs | tee "$RUNNER_TEMP/mystran.log"
+          grep -q "4 passed" "$RUNNER_TEMP/mystran.log"
+
       # The ordinary CI lanes have no CAD/mesh stack, so this test skips itself
       # there — a guard that never runs in CI is the defect it exists to catch.
       # `!cancelled()` so it reports independently of the numerics gate.
