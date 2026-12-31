@@ -1282,6 +1282,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "status": "completed",
             "out_path": result.get("out_path"),
             **({"imported": step_summary} if step_summary else {}),
+            **({"mounting_on_this": f"Making a part that mounts on this one? Build it in these coordinates, then check it "
+                                    f"with cad.diagnose {{fits_onto: \"{project_id}\"}} before you hand it over."}
+               if step_summary else {}),
             **({"converted_from": converted_from} if converted_from else {}),
             "source_type": result.get("source_type"),
             "converter_id": result.get("converter_id"),
