@@ -233,6 +233,67 @@ def test_content_that_cannot_be_carried_needs_the_users_agreement(tmp_path, tool
     assert "plastic curve" in (Path(done["path"]) / "README.md").read_text(encoding="utf-8")
 
 
+def test_mesh_only_needs_confirmation_and_checks_sets_loads_and_links(tmp_path, tool):
+    source = _source(tmp_path, kind="C3D8", material="", sections="*EQUATION\n2\n2,1,1.,3,1,-1.\n")
+    args = {"source_path": str(source), "target": "calculix"}
+    asked = tool(**args)
+    assert asked["status"] == "needs_user_input" and "?" in asked["message"] and "mesh_only=true" in asked["message"]
+    assert not (tmp_path / "beam-for-calculix").exists()
+    done = tool(**args, mesh_only=True)
+    assert done["status"] == "completed" and done["mesh_only"] is True, done
+    checks = {row["check"]: row["value"] for row in done["checks"]}
+    assert (checks["nodes"], checks["elements"], checks["named sets"]) == (63, 24, 5)
+    assert checks["held nodes"] == 9 and checks["equations between nodes"] == 1
+    assert checks["total of the forces on nodes"] == [0, 0, -15]
+    folder = Path(done["path"])
+    text = (folder / "beam.inp").read_text()
+    assert "*MATERIAL" not in text and "*SOLID SECTION" not in text and "*ELASTIC" not in text
+    assert "cannot be solved directly" in (folder / "README.md").read_text()
+    back, _ = read_file(folder / "beam.inp")
+    assert back.sets["ELSET", "TOP"] == {("", n) for n in range(13, 25)}
+    assert back.sets["NSET", "EDGE"] == {("", n) for n in (49, 56, 63)}
+
+
+@pytest.mark.parametrize(("material", "reason"), [
+    (STEEL, "existing material data"), ("*MATERIAL,NAME=M\n*DENSITY\n1.\n", "existing material data"),
+    ("*MATERIAL,NAME=M\n*USER MATERIAL, CONSTANTS=1\n3.\n", "*USER MATERIAL"),
+])
+def test_mesh_only_does_not_discard_material_or_accept_unsupported_cards(tmp_path, material, reason):
+    source = _source(tmp_path, material=material)
+    answer = analysis_convert.convert_file({"source_path": str(source), "target": "abaqus", "mesh_only": True,
+                                            "accept_not_read": ["*USER MATERIAL"]})
+    assert answer["status"] == "error" and reason in answer["message"]
+    assert not (tmp_path / "beam-for-abaqus").exists()
+
+
+def test_mesh_only_rejects_lost_sets_and_non_boolean_consent(tmp_path, monkeypatch):
+    source = _source(tmp_path, material="", sections="")
+    args = {"source_path": str(source), "target": "abaqus"}
+    assert analysis_convert.convert_file({**args, "mesh_only": "true"})["status"] == "error"
+    refused = analysis_convert.convert_file({**args, "target": "nastran", "mesh_only": True})
+    assert "NSET ROOT" in refused["not_read"]
+    write = analysis_convert._inp
+    monkeypatch.setattr(analysis_convert, "_inp", lambda model, target: write(model, target).replace("ELSET=TOP", "ELSET=OTHER"))
+    failed = analysis_convert.convert_file({**args, "mesh_only": True})
+    assert failed["status"] == "error" and "named sets" in failed["message"]
+    assert not (tmp_path / "beam-for-abaqus").exists()
+
+
+def test_mesh_only_refuses_unresolved_restraints(tmp_path):
+    source = tmp_path / "mesh.bdf"
+    source.write_text("GRID,1,,0,0,0\nGRID,2,,1,0,0\nGRID,3,,0,1,0\nGRID,4,,0,0,1\nCTETRA,1,,1,2,3,4\nSPC1,1,123,5\n")
+    answer = analysis_convert.convert_file({"source_path": str(source), "target": "abaqus", "mesh_only": True})
+    assert answer["status"] == "error" and "missing node" in answer["message"]
+
+
+def test_mesh_only_keeps_unattached_nodes_without_nastran_properties(tmp_path):
+    source = tmp_path / "mesh.inp"
+    source.write_text("*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n5,2,2,2\n*ELEMENT,TYPE=C3D4\n1,1,2,3,4\n")
+    _, text, record = convert(source, "nastran", mesh_only=True)
+    assert {"check": "nodes", "value": 5} in record["checks"]
+    assert "MAT1" not in text and "PSOLID" not in text and "CTETRA" in text
+
+
 def test_gravity_without_a_density_is_refused(tmp_path, tool):
     source = _source(tmp_path, step=LOADS["gravity"], material=STEEL.split("*DENSITY")[0])
     answer = tool(source_path=str(source), target="ansys")

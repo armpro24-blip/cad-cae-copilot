@@ -52,6 +52,11 @@ def test_a_bent_angle_becomes_a_rectangle_of_the_neutral_length(tmp_path, k):
     assert sorted(said["sheet"]["size_mm"]) == pytest.approx([WIDTH, length], abs=0.02)
     assert said["sheet"]["thickness_mm"] == T and said["sheet"]["cut_length_mm"] == pytest.approx(
         2 * (WIDTH + length) + 2 * math.pi * (4 + 3), abs=0.15)
+    # The outline and two holes. The metal is the two flat sides and a quarter of a ring, less the holes.
+    assert said["sheet"]["pierces"] == 3
+    metal = WIDTH * (80 * T + math.pi / 4 * ((RADIUS + T) ** 2 - RADIUS**2)) - math.pi * (4**2 + 3**2) * T
+    assert said["sheet"]["volume_mm3"] == pytest.approx(metal, rel=1e-4)
+    assert said["sheet"]["weight_kg"]["steel"] == pytest.approx(metal * 7.85e-6, abs=1e-4)
     assert [(bend["angle_deg"], bend["inner_radius_mm"], bend["length_mm"]) for bend in said["bends"]] == [(90, RADIUS, WIDTH)]
     assert any("K factor" in line for line in said["warnings"]) is (k is None)
     # The holes keep their diameter and lie where their distances along the sheet say.

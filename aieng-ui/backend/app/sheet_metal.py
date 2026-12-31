@@ -12,6 +12,7 @@ from typing import Any
 
 from .cad_convert import CadConvertError, _run, to_step
 
+DENSITY = {"steel": 7.85, "stainless steel": 7.9, "aluminium": 2.7}  # g/cm3, usual values for a quote
 K_FACTOR = 0.5  # The middle of the sheet. 43 of 56 bent parts in a public set of workshop drawings use it.
 
 
@@ -39,6 +40,7 @@ def to_flat(source: Path, k_factor: Any = None) -> tuple[bytes, dict[str, Any]]:
         if "problem" in said:
             raise CadConvertError("not_a_sheet", said["problem"])
         drawn = drawing.read_bytes()
+    said["sheet"]["weight_kg"] = {name: round(said["sheet"]["volume_mm3"] * density / 1e6, 4) for name, density in DENSITY.items()}
     warnings = list(record["warnings"]) if record else []
     if said["bends"] and k_factor is None:
         shorter = 0.1 * math.pi / 2 * said["sheet"]["thickness_mm"]
@@ -59,7 +61,8 @@ def page(name: str, record: dict[str, Any]) -> str:
     sheet = record["sheet"]
     lines = [f"# {name}", "", f"Flat pattern of `{record['source']['name']}`.", "", "| Sheet | |", "|---|---|",
              f"| Thickness (mm) | {sheet['thickness_mm']:g} |", f"| Flat size (mm) | {' x '.join(f'{v:g}' for v in sheet['size_mm'])} |",
-             f"| Cut length (mm) | {sheet['cut_length_mm']:g} |", f"| K factor | {sheet['k_factor']:g} |"]
+             f"| Cut length (mm) | {sheet['cut_length_mm']:g} |", f"| Pierces | {sheet['pierces']} |",
+             f"| Weight (kg) | {', '.join(f'{kg:g} in {material}' for material, kg in sheet['weight_kg'].items())} |", f"| K factor | {sheet['k_factor']:g} |"]
     if record["bends"]:
         lines += ["", "| Bend | Angle (degrees) | Inner radius (mm) | Length (mm) |", "|---|---|---|---|",
                   *(f"| {b['direction']} | {b['angle_deg']:g} | {b['inner_radius_mm']:g} | {b['length_mm']:g} |" for b in record["bends"])]

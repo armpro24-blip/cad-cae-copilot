@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import tempfile
 from collections import defaultdict
@@ -66,6 +67,13 @@ class Round:
     concave: bool
     turn: float
     mark: tuple[float, float, float]  # a point on the surface
+    area: float
+
+    @property
+    def complete(self) -> bool:
+        # UV bounds still span 360 degrees when a side cut trims the wall.
+        slant = math.hypot(self.hi - self.lo, self.r_hi - self.r_lo)
+        return math.isclose(self.area, math.pi * (self.r_lo + self.r_hi) * slant, rel_tol=1e-6)
 
     @property
     def r(self) -> float:
@@ -152,7 +160,7 @@ def _rounds(shape) -> tuple[list[Round], int]:
         concave = _dot(outward, (normal.X, normal.Y, normal.Z)) < 0
         centre = tuple(0.0 if i == axis else round(p[i], 4) + 0.0 for i in range(3))
         key = (axis, centre, concave, cone, 0 if cone else round(r_lo, 4))
-        patches[key].append([lo, hi, r_lo, r_hi, surface.LastUParameter() - surface.FirstUParameter(), at])
+        patches[key].append([lo, hi, r_lo, r_hi, surface.LastUParameter() - surface.FirstUParameter(), at, face.area])
     found = []
     for (axis, centre, concave, _cone, _r), items in patches.items():
         merged: list[list[float]] = []
@@ -160,26 +168,62 @@ def _rounds(shape) -> tuple[list[Round], int]:
             last = merged[-1] if merged else None
             if last and _cone and abs(item[0] - last[0]) < TOL and abs(item[1] - last[1]) < TOL:
                 last[4] += item[4]
+                last[6] += item[6]
             elif last and not _cone and item[0] <= last[1] + TOL:
                 last[1] = max(last[1], item[1])
                 last[4] += item[4]
+                last[6] += item[6]
             else:
                 merged.append(list(item))
-        found += [Round(axis, centre, a, b, c, e, concave, t, at) for a, b, c, e, t, at in merged]
+        found += [Round(axis, centre, a, b, c, e, concave, t, at, area) for a, b, c, e, t, at, area in merged]
     return found, skipped
 
 
-def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], int]:
-    """Coaxial, touching concave rounds as one hole with its callout text."""
-    from build123d import Face, Plane, section
+def _thread(diameter: float, threads: list[dict]) -> str:
+    """The thread the user gave for holes drilled at this diameter, as the callout starts."""
+    named = next((t["thread"] for t in threads if abs(t["hole_diameter_mm"] - diameter) < 0.01), None)
+    return f"{named}, DRILL " if named else ""
 
-    solids = shape.solids()
-    full = [r for r in rounds if r.concave and r.turn >= 2 * math.pi * 0.99]
+
+def _holes(shape, rounds: list[Round], threads: list[dict] = ()) -> tuple[list[tuple[list[Round], str]], int]:
+    """Coaxial, touching concave rounds as one hole with its callout text."""
+    from build123d import Face, GeomType, Plane, section
+
+    # A planar inner rim is an opening; a whole disk is a blind floor.
+    rims = []
+    for face in shape.faces():
+        if face.geom_type != GeomType.PLANE:
+            continue
+        inner = face.inner_wires()
+        for wire in inner or [face.outer_wire()]:
+            edges = wire.edges()
+            if not all(e.geom_type == GeomType.CIRCLE for e in edges):
+                continue
+            radius = edges[0].radius
+            if math.isclose(wire.length, math.tau * radius, rel_tol=1e-6) and all(
+                abs(e.radius - radius) < TOL and (e.arc_center - edges[0].arc_center).length < TOL for e in edges
+            ):
+                rims.append((tuple(edges[0].arc_center), radius, bool(inner)))
+
     lines = defaultdict(list)
-    for r in full:
-        lines[r.axis, r.centre].append(r)
+    for r in rounds:
+        if r.concave:
+            lines[r.axis, r.centre].append(r)
     holes, unclear = [], 0
+    bounds = shape.bounding_box()
     for (axis, centre), members in lines.items():
+        if not any(r.turn >= math.tau * 0.99 for r in members):
+            continue  # ordinary arcs, not bores
+
+        def enclosed(z: float) -> bool:
+            if not tuple(bounds.min)[axis] < z < tuple(bounds.max)[axis]:
+                return False
+            point = list(centre)
+            point[axis] = z
+            plane = Plane(origin=tuple(point), z_dir=tuple(int(j == axis) for j in range(3)))
+            gap = section(shape, plane, clean=False)
+            return any(Face(w).is_inside(tuple(point)) for f in gap.faces() for w in f.inner_wires())
+
         stacks: list[list[Round]] = []
         for r in sorted(members, key=lambda r: r.lo):
             if stacks and r.lo <= max(m.hi for m in stacks[-1]) + TOL:
@@ -190,11 +234,7 @@ def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], i
         # diameter continues through it. A solid web or open air separates holes.
         interrupted = set()
         for i, (lower, upper) in enumerate(zip(stacks, stacks[1:])):
-            point = list(centre)
-            point[axis] = (max(r.hi for r in lower) + upper[0].lo) / 2
-            plane = Plane(origin=tuple(point), z_dir=tuple(int(j == axis) for j in range(3)))
-            gap = section(shape, plane, clean=False)
-            if any(Face(w).is_inside(tuple(point)) for f in gap.faces() for w in f.inner_wires()):
+            if enclosed((max(r.hi for r in lower) + upper[0].lo) / 2):
                 if i not in interrupted:
                     unclear += 1
                 interrupted.update((i, i + 1))
@@ -203,21 +243,46 @@ def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], i
                 continue
             lo, hi = min(r.lo for r in stack), max(r.hi for r in stack)
 
-            def is_open(z: float) -> bool:
-                """Whether any of five points across the hole's end is clear of material."""
-                reach = 0.7 * min(r.r for r in stack)
-                a, b = (i for i in range(3) if i != axis)
-                for da, db in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)):
-                    p = list(centre)
-                    p[axis], p[a], p[b] = z, p[a] + da, p[b] + db
-                    if not any(s.is_inside(tuple(p)) for s in solids):
-                        return True
-                return False
+            def opening(z: float, radius: float) -> bool | None:
+                if radius < TOL:  # drill point
+                    return False
+                p = list(centre)
+                p[axis] = z
+                return next((opened for c, rad, opened in rims
+                             if abs(rad - radius) < TOL and math.dist(c, p) < TOL), None)
 
-            step = max((hi - lo) * 1e-3, 0.01)
-            open_lo, open_hi = is_open(lo - step), is_open(hi + step)
+            if not all(r.complete for r in stack) or any(
+                abs(a.hi - b.lo) > TOL for a, b in zip(stack, stack[1:])
+            ):
+                unclear += 1
+                continue
+            open_lo, open_hi = opening(lo, stack[0].r_lo), opening(hi, stack[-1].r_hi)
             cylinders = sorted((r for r in stack if not r.is_cone), key=lambda r: r.r)
-            if not cylinders or not (open_lo or open_hi):
+            if not cylinders or None in (open_lo, open_hi) or not (open_lo or open_hi):
+                unclear += 1
+                continue
+            # A circular rim may open into a larger enclosed pocket, not outside.
+            if (open_lo and enclosed(lo - TOL)) or (open_hi and enclosed(hi + TOL)):
+                unclear += 1
+                continue
+            # Only a mouth counterbore/countersink or a blind drill tip
+            # has an unambiguous depth in this callout format.
+            drill = cylinders[0]
+
+            def supported(r: Round) -> bool:
+                if r is drill:
+                    return True
+                if r is stack[0]:
+                    outer, inner, opened = r.r_lo, r.r_hi, open_lo
+                elif r is stack[-1]:
+                    outer, inner, opened = r.r_hi, r.r_lo, open_hi
+                else:
+                    return False
+                if r.is_cone and abs(inner - drill.r) > TOL:
+                    return False
+                return outer > drill.r + TOL if opened else outer < TOL
+
+            if not all(map(supported, stack)) or (open_lo and open_hi and len(stack) > 2):
                 unclear += 1
                 continue
 
@@ -226,8 +291,7 @@ def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], i
                     return r.hi - r.lo
                 return r.hi - lo if open_lo else hi - r.lo
 
-            drill = cylinders[0]
-            text = f"%%c{_num(2 * drill.r)} " + (
+            text = f"{_thread(2 * drill.r, threads)}%%c{_num(2 * drill.r)} " + (
                 "THRU" if open_lo and open_hi else f"x {_num(depth(drill))} DEEP")
             for bore in cylinders[1:]:
                 text += f", CBORE %%c{_num(2 * bore.r)} x {_num(depth(bore))} DEEP"
@@ -269,10 +333,22 @@ def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], 
     return levels, slanted
 
 
-def _fill_views(shape, views: list[View], box) -> list[str]:
+def _thread_fits(wanted: dict, drilled: list[float]) -> bool:
+    size = re.match(r"M(\d+(?:\.\d+)?)", wanted["thread"])
+    return any(abs(2 * r - wanted["hole_diameter_mm"]) < 0.01 for r in drilled) and (
+        size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
+
+
+def _fill_views(shape, views: list[View], box, threads: list[dict] = ()) -> list[str]:
     """Put every dimension in one view; return what carries no dimension."""
     rounds, freeform = _rounds(shape)
-    holes, unclear = _holes(shape, rounds)
+    holes, unclear = _holes(shape, rounds, threads)
+    drilled = [min(r.r for r in stack if not r.is_cone) for stack, _ in holes]
+    for wanted in threads:
+        if not _thread_fits(wanted, drilled):
+            sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
+            raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
+                             "Give the drilled diameter, which is smaller than the thread.")
     levels, slanted = _levels(shape, rounds, box)
     # The straight sides of a slot follow from its end radius and position.
     for r in rounds:
@@ -351,6 +427,11 @@ def _text_width(text: str) -> float:
     return fonts.make_font(FONT, TEXT).text_width(text.replace("%%c", "Ø").replace("%%d", "°"))
 
 
+def _outside_width(offset: float, k: float) -> float:
+    width = _text_width(_num(offset))
+    return width + 4 if offset < (width + 4) * k else 0
+
+
 def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> tuple[float, tuple]:
     """Largest standard scale at which everything fits; ``notes`` is the height above the title block."""
     front, top, side = views
@@ -362,7 +443,9 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> t
             left = (len(v.y_dims) * ROW + FIRST if v.y_dims else 4) * k
             below = (len(v.x_dims) * ROW + FIRST if v.x_dims else 4) * k
             above = (len(v.callouts) * (TEXT + 3) + 5) * k
-            spare = 0.0
+            for o in v.y_dims:
+                below = max(below, (_outside_width(o, k) + 2) * k)
+            spare = max((_outside_width(o, k) * k for o in v.x_dims), default=0.0)
             for c in v.callouts:
                 u = max(v.flat(p)[0] for p in c.points) - v.lo[0]
                 spare = max(spare, u + _text_width(c.text) * k - (v.hi[0] - v.lo[0]))
@@ -437,7 +520,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         view.hi = tuple(max(p[i] for p in flat) for i in (0, 1))
         eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
         projected.append(shape.project_to_viewport(eye, view.up, centre))
-    missing = _fill_views(shape, views, box)
+    missing = _fill_views(shape, views, box, info.get("threads") or [])
     sheet = info.get("sheet") or "A3"
     scale, picture = _layout(views, sheet, third_angle, 3.6 * (len(missing) + 1) + 4 if missing else 2)
     k = 1 / scale
@@ -510,12 +593,27 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         flip = sum(view.right) < 0
         for i, offset in enumerate(view.x_dims):
             a, b = (x + w, x + w - offset) if flip else (x, x + offset)
-            msp.add_linear_dim(base=(x, y - (FIRST + ROW * i) * k), p1=(min(a, b), y), p2=(max(a, b), y),
-                               dimstyle="WORKSHOP", dxfattribs=on).render()
+            line = y - (FIRST + ROW * i) * k
+            dim = msp.add_linear_dim(base=(x, line), p1=(min(a, b), y), p2=(max(a, b), y),
+                                     dimstyle="WORKSHOP", dxfattribs=on)
+            if width := _outside_width(offset, k):
+                # Clear the longer dimensions' witness lines too.
+                edge = x + (w if flip else max(view.x_dims))
+                # Renderer-only placement: keep the measured WORKSHOP dimension unmodified.
+                dim["user_location"] = (edge + width * k / 2, line + (1 + TEXT / 2) * k)
+            dim.render()
+            if width:
+                dim.dimension.get_geometry_block().add_line((max(a, b), line), (edge + width * k, line))
             measured[view.name].append(offset)
         for i, offset in enumerate(view.y_dims):
-            msp.add_linear_dim(base=(x - (FIRST + ROW * i) * k, y), p1=(x, y), p2=(x, y + offset), angle=90,
-                               dimstyle="WORKSHOP", dxfattribs=on).render()
+            line = x - (FIRST + ROW * i) * k
+            dim = msp.add_linear_dim(base=(line, y), p1=(x, y), p2=(x, y + offset), angle=90,
+                                     dimstyle="WORKSHOP", dxfattribs=on)
+            if width := _outside_width(offset, k):
+                dim["user_location"] = (line - (1 + TEXT / 2) * k, y - width * k / 2)
+            dim.render()
+            if width:
+                dim.dimension.get_geometry_block().add_line((line, y), (line, y - width * k))
             measured[view.name].append(offset)
         spots = []
         for callout in view.callouts:
@@ -533,8 +631,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                     msp.add_line((cx, cy - arm), (cx, cy + arm), dxfattribs={"layer": "CENTRE"})
         # Rightmost first and each elbow further left, so no leader crosses another's text.
         elbow = math.inf
-        for i, ((cx, cy), callout) in enumerate(sorted(spots, key=lambda s: (-s[0][0], -s[1].r))):
-            elbow = min(cx, elbow - 2.5 * k)
+        spots.sort(key=lambda s: (-s[0][0], -s[1].r))
+        for i, ((cx, cy), callout) in enumerate(spots):
+            crowded = i + 1 < len(spots) and cx - spots[i + 1][0][0] < ROW * k
+            elbow = min(cx + (2 * k if crowded else 0), elbow - ROW * k)
             level = y + h + (5 + i * (TEXT + 3)) * k
             aim = math.atan2(level - cy, elbow - cx)
             reach_out = 0 if callout.mark else callout.r

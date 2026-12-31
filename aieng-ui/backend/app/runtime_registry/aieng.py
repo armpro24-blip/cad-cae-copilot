@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from fastapi import HTTPException
 from filelock import FileLock
 
+from ..beside_original import is_users_file
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 from ..runtime_tool_schemas import MAX_BODY_PAIRS
@@ -301,6 +302,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
     _delete_project_everywhere = app_context.delete_project_everywhere
     _load_project_feature_parameters = app_context.load_project_feature_parameters
 
+    from ..part_table import readable_summary
+
     def _tool_inspect_package(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         pid = inp.get("project_id")
         target = inp.get("compare_step_to")
@@ -388,7 +391,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 raise HTTPException(422, "Cannot read archived peak evidence") from exc
         if "face_query" in inp:
             return _inspect_faces(active_settings, pid, inp["face_query"])
-        summary = package_summary(active_settings, pid)
+        summary = readable_summary(package_summary(active_settings, pid))
         from ..cad_acceptance import MEMBER, inspect_acceptance
 
         if MEMBER in summary.get("members", []):
@@ -937,6 +940,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 "message": f"Source file not found: {source_path_str}",
             }
 
+        original_file = str(source_path.resolve()) if is_users_file(active_settings, source_path) else None
         cad_import.refuse_native(source_path)
         converted_from = None
         if cad_import.needs_conversion(source_path):
@@ -1228,6 +1232,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 if new_revision:
                     proj["previous_aieng_file"] = predecessor
                 proj["aieng_file"] = rel_out
+                if original_file:
+                    proj["original_file"] = original_file
                 if replacing_step:
                     # convert_asset prefers a cached source over extracting the active STEP.
                     proj.update(source_step=None, web_asset=None, web_asset_format=None, preview_info=None)
@@ -1276,6 +1282,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "status": "completed",
             "out_path": result.get("out_path"),
             **({"imported": step_summary} if step_summary else {}),
+            **({"mounting_on_this": f"Making a part that mounts on this one? Build it in these coordinates, then check it "
+                                    f"with cad.diagnose {{fits_onto: \"{project_id}\"}} before you hand it over."}
+               if step_summary else {}),
             **({"converted_from": converted_from} if converted_from else {}),
             "source_type": result.get("source_type"),
             "converter_id": result.get("converter_id"),

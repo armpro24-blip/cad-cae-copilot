@@ -18,7 +18,7 @@ from .process_limits import run_limited
 from .project_io import get_project, project_dir, resolve_project_path
 
 LOGGER = logging.getLogger(__name__)
-OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection")
+OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads")
 _TIMEOUT_S = 180
 
 

@@ -11,7 +11,7 @@ The agent calls `aieng.convert_file` with an absolute `source_path` and a `targe
 | Goal | Use and limits | Check |
 |---|---|---|
 | Exchange solids | Target `step`. Built-in IGES (.igs/.iges), BREP (.brep/.brp, mm assumed) and FreeCAD (.FCStd). Only an unreadable FreeCAD input can try cadmpeg as a fallback. | [Reader and STEP tests](../aieng-ui/backend/tests/test_cad_convert.py), [six real parts](https://github.com/armpro24-blip/cad-cae-copilot/pull/1270) |
-| Keep simple dimensions editable | Target `freecad`, source .step/.stp. Set `FREECAD_CMD` to an absolute, trusted FreeCADCmd path. System add-ons can load during startup. The tool builds new box and cut features, up to 32 vertical cylindrical through holes. Hole locations are absolute. If only checked STEP is available, the returned target is `step`; see the first warning. | [FreeCAD 1.1 edit and blind-hole tests](../aieng-ui/backend/tests/test_freecad_editable.py), [reopening results](https://github.com/armpro24-blip/cad-cae-copilot/pull/1276) |
+| Keep simple dimensions editable | Target `freecad`, source .step/.stp. The tool looks for one FreeCADCmd in standard installation locations. For multiple, missing or uncertain installations, set `FREECAD_CMD` to the absolute path of a trusted FreeCADCmd executable. System add-ons can load during startup. The tool builds new box and cut features, up to 32 vertical cylindrical through holes. Hole locations are absolute. If only checked STEP is available, the returned target is `step`; see the first warning. | [FreeCAD 1.1 edit and blind-hole tests](../aieng-ui/backend/tests/test_freecad_editable.py), [reopening results](https://github.com/armpro24-blip/cad-cae-copilot/pull/1276) |
 | Move a solid analysis | Targets `abaqus`, `ansys`, `calculix` or `nastran`. The Ansys handoff uses a flat input deck. Check separate mesh pieces, bonds, material, forces and restraints. Confirm source units. | [Mesh, bonded interfaces and readback](../aieng-ui/backend/tests/test_analysis_convert.py) |
 | Locate a loaded or held region | Read `surface_checks` for node bounds and approximate mesh area in squared source units. A nodal force does not identify a face. | [Patch checks](https://github.com/armpro24-blip/cad-cae-copilot/pull/1272): cube faces at Z=0 and Z=10, area 100 each. MYSTRAN rejected the cube pressure syntax. |
 
@@ -231,6 +231,12 @@ These are direct [CalculiX 2.24 S6](https://www.dhondt.de/ccx_2.24.pdf#page=104)
 Only the last valid refinement met both 1% thresholds. The preceding change was 1.022%, so the two-successive-refinement test remains open. At 16,384 elements the solver reported completion but returned zero vertical displacements, zero vertical forces and a zero clamp total under nonzero pressure. We rejected that run. Reported peak job memory was 2,468 MiB despite a configured 2,048 MiB limit. The cause is unknown.
 
 To reproduce, retain the previous plate and pressure, share the exact midpoints of edges 12, 23 and 31, and clamp the midside nodes along Y = 0 as well. For N intervals per leg, subtract the pressure share 1375/(3N) from the solver's clamp force total in the DAT file. All seven accepted reactions balanced the load within 0.006. At 16 elements, replacing pressure with consistent nodal forces gave 365.119 versus 365.121. These linear results exceed the plate span and serve only as a numerical comparison.
+
+### If the material is missing
+
+The agent asks before exporting a mesh without material data. After confirmation, retry `aieng.convert_file` with `mesh_only=true`. The output cannot be solved directly. Assign the material in the destination program. The converter reads back connectivity, named sets, links, supports and loads. It refuses a transfer that would discard an existing material or a set the target cannot represent.
+
+Three Ansys archives that used to stop at the missing material now produce files. The sector mesh retained its 25-node REFINE set in Abaqus format. The Bazis hex went to CalculiX and the four-element stetoskop mesh went to Nastran. None had loads or supports. A separate 24-element test retained five sets, nine held nodes, one equation and a total force of (0, 0, −15). These are file checks, not solver results.
 
 ## Reading files from other programs
 

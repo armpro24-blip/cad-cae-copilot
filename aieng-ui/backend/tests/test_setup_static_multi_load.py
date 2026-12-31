@@ -294,7 +294,10 @@ def test_a_material_may_differ_in_spelling_but_not_in_temper(beam, tmp_path: Pat
     refused = setup("6061")
     assert refused["code"] == "material_not_found" and "Al6061-T6 (yield 276 MPa)" in refused["message"]
     assert "Al6061-T6" not in setup("stainless steel")["message"]
-    assert "Call list_materials" in setup("S235")["message"]
+    assert "Call list_materials" in setup("unobtainium")["message"]
+    # The impact class does not change the strength; the strength class does.
+    assert setup("S235JR")["status"] == setup("steel S355 J2+N")["status"] == "ok"
+    assert setup("S275")["code"] == "material_not_found"
 
 
 @pytest.mark.parametrize(("wrong", "named"), [

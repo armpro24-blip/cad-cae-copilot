@@ -24,6 +24,7 @@ from .mesh_links import centroid_links, independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck, _wide
 
 TARGETS = {"abaqus": "Abaqus", "calculix": "CalculiX", "ansys": "Ansys Mechanical", "nastran": "Nastran"}
+_MISSING = "Material is missing. This mesh cannot be solved directly."
 # Bending elements where the source names no formulation.
 _TYPES = {4: "C3D4", 10: "C3D10", 5: "C3D5", 6: "C3D6", 15: "C3D15", 8: "C3D8I", 20: "C3D20R"}
 _CALCULIX = {"C3D4", "C3D10", "C3D10T", "C3D6", "C3D15", "C3D8", "C3D8R", "C3D8I", "C3D20", "C3D20R"}
@@ -47,11 +48,19 @@ def _side_shares(xyz: np.ndarray, corners: int) -> tuple[np.ndarray, np.ndarray]
     return shape @ np.linalg.norm(normal, axis=1), shape @ normal
 
 
-def _model(file: _File) -> dict[str, Any]:
+def _model(file: _File, *, mesh_only: bool = False) -> dict[str, Any]:
     """The file with plain numbers for nodes and elements, one load per node and per side."""
     if not file.elements:
         raise AnalysisImportError("The file has no solid elements.")
     used = {n for ids in file.elements.values() for n in ids}
+    if mesh_only:
+        if file.materials:
+            raise AnalysisImportError("mesh_only cannot discard existing material data.")
+        if file.unread:
+            raise AnalysisImportError("Mesh-only transfer cannot carry: " + "; ".join(file.unread))
+        if any(n not in file.nodes for n, _ in file.held):
+            raise AnalysisImportError("A restraint refers to a missing node.")
+        used.update(file.nodes)  # Keep isolated nodes, including those in named components.
     constraints = list(file.links)
     refs = file.rigid.keys() | file.distributed.keys()
     attached = set()
@@ -85,8 +94,16 @@ def _model(file: _File) -> dict[str, Any]:
         return own if kept else {k: i for i, k in enumerate(own, 1)}
 
     node, element = numbers(n for n in file.nodes if n in used), numbers([*file.elements, *file.springs])
+    sets = {}
+    if mesh_only:
+        for (kind, label), ids in file.sets.items():
+            mapping = node if kind == "NSET" else element
+            if not re.fullmatch("[A-Z][A-Z0-9_-]{0,79}", label) or not ids or not ids <= mapping.keys():
+                raise AnalysisImportError(f"Cannot transfer {kind} {label}: unsupported name, empty set or missing members.")
+            sets[kind, label] = sorted(mapping[i] for i in ids)
     names: dict[str, str] = {}
-    for given in dict.fromkeys(file.material_of.get(e, "") for e in file.elements):
+    assignments = {} if mesh_only else {element[e]: file.material_of.get(e, "") for e in file.elements}
+    for given in dict.fromkeys(assignments.values()):
         values = file.materials.get(given, {})
         if not {"modulus", "poisson"} <= values.keys():
             raise AnalysisImportError("Some elements have no linear elastic material that could be read.")
@@ -136,7 +153,8 @@ def _model(file: _File) -> dict[str, Any]:
         "elements": [(element[e], file.kinds.get(e, _TYPES.get(len(ids), "")), [node[n] for n in ids])
                      for e, ids in file.elements.items()],
         "materials": {names[g]: file.materials[g] for g in names},
-        "material_of": {element[e]: names[file.material_of[e]] for e in file.elements},
+        "material_of": {eid: names[given] for eid, given in assignments.items()},
+        "mesh_only": mesh_only, "sets": sets,
         "held": dict(held),
         "moving": {(node[n], i): value for (n, i), value in file.moving.items()},
         "forces": {(node[n], i): float(f[i]) for n, f in forces.items() for i in range(3) if f[i]},
@@ -159,12 +177,15 @@ def _inp(model: dict[str, Any], target: str) -> str:
         return [", ".join(values[i:i + width]) for i in range(0, len(values), width)]
 
     lines = ["*HEADING", "Written by CAD-CAE-Copilot", "*NODE"]
+    if model["mesh_only"]:
+        lines[1] = _MISSING
     lines += [f"{n}, " + ", ".join(f"{float(v):.12G}" for v in p) for n, p in model["nodes"].items()]
     groups: dict[tuple[str, str], list] = defaultdict(list)
     for eid, kind, ids in model["elements"]:
-        groups[kind, model["material_of"][eid]].append((eid, ids))
+        groups[kind, model["material_of"].get(eid, "")].append((eid, ids))
     for i, ((kind, _), members) in enumerate(groups.items(), 1):
-        lines.append(f"*ELEMENT, TYPE={kind}, ELSET=PART_{i}")
+        group = f", ELSET=PART_{i}" if not model["mesh_only"] or model["gravity"] else ""
+        lines.append(f"*ELEMENT, TYPE={kind}{group}")
         for eid, ids in members:
             lines += ",\n".join(rows([eid, *ids])).split("\n")
     for (eid, n, axis), k in model["springs"].items():
@@ -175,8 +196,9 @@ def _inp(model: dict[str, Any], target: str) -> str:
     for name, values in model["materials"].items():
         lines += [f"*MATERIAL, NAME={name}", "*ELASTIC", f"{values['modulus']:.12G}, {values['poisson']:.12G}"]
         lines += ["*DENSITY", f"{values['density']:.12G}"] if values.get("density") else []
-    lines += [line for i, (_, name) in enumerate(groups, 1) for line in (f"*SOLID SECTION, ELSET=PART_{i}, MATERIAL={name}", "")]
-    lines = [line for line in lines if line]
+    lines += [f"*SOLID SECTION, ELSET=PART_{i}, MATERIAL={name}" for i, (_, name) in enumerate(groups, 1) if name]
+    for (kind, label), ids in model["sets"].items():
+        lines += [f"*{kind}, {kind}={label}", *rows(ids)]
     pushed: dict[float, list] = defaultdict(list)
     for where, value in model["pressures"].items():
         pushed[value].append(where)
@@ -216,7 +238,7 @@ def _inp(model: dict[str, Any], target: str) -> str:
 
 def _compare(model: dict[str, Any], written: str, target: str) -> list[dict[str, Any]]:
     """Read the written file as if it came from someone else. Any difference stops the conversion."""
-    back = _model((_read_nastran if target == "nastran" else _read_abaqus)(written))
+    back = _model((_read_nastran if target == "nastran" else _read_abaqus)(written), mesh_only=model["mesh_only"])
     size = max(max(map(abs, p)) for p in model["nodes"].values()) or 1.0
 
     def near(a: dict, b: dict) -> bool:
@@ -243,6 +265,9 @@ def _compare(model: dict[str, Any], written: str, target: str) -> list[dict[str,
         ("materials", len(model["materials"]), materials(back) == materials(model)),
         ("held nodes", len(back["held"]), back["held"] == model["held"]),
     ]
+    if model["mesh_only"]:
+        found.append(("named sets", len(model["sets"]), all(
+            back["sets"].get(key) == ids for key, ids in model["sets"].items())))
     if model["rigid"] or back["rigid"]:
         found.append(("rigid bodies", len(back["rigid"]), model["rigid"] == back["rigid"]))
     if model["springs"] or back["springs"]:
@@ -437,6 +462,10 @@ def _patches(faces: list):
 
 def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[str]:
     notes = ["Names of sets and surfaces, output requests and material values that a linear analysis does not use are left out."]
+    if model["mesh_only"]:
+        notes = [_MISSING, "Source output requests are not transferred."]
+        if file.used - {""}:
+            notes.append("Unresolved material references are not assigned: " + ", ".join(sorted(file.used - {""})) + ".")
     notes.append(f"The numbers are in {file.unit}, as in the source." if file.unit else
                  "The numbers are unchanged and the source names no unit. Use the unit system of the source.")
     if model["renumbered"]:
@@ -991,7 +1020,7 @@ def _convert_shells(source, target, case, accept):
 
 
 def convert(source: Path, target: str, case: int | None = None,
-            accept: list[str] | None = None) -> tuple[str, str, dict[str, Any]]:
+            accept: list[str] | None = None, *, mesh_only: bool = False) -> tuple[str, str, dict[str, Any]]:
     """``(file name, text, record)`` of the file for ``target``. Writes nothing."""
     if target not in TARGETS:
         raise AnalysisImportError(f"Use one of {', '.join(TARGETS)}.")
@@ -1010,13 +1039,28 @@ def convert(source: Path, target: str, case: int | None = None,
                               "opened_in_target": False}
     if case is not None:
         record["file_case"] = case
+    missing = bool(file.elements) and not file.materials
+    if mesh_only or missing:
+        issues = [*unread, *file.mesh_issues]
+        if file.materials:
+            issues.append("existing material data")
+        if len({file.material_of.get(e, "") for e in file.elements}) > 1:
+            issues.append("multiple material assignments")
+        if target == "nastran":
+            issues.extend(f"{k} {label}" for k, label in file.sets)
+        if file.modes and (file.forces or file.pressures or file.tractions or file.gravity):
+            issues.append("loads in a modal analysis")
+        if issues:
+            record["not_read"] = list(dict.fromkeys(issues))
+            record["message"] = "Mesh-only transfer cannot carry: " + "; ".join(record["not_read"]) + ". Nothing was written."
+            return "", "", record
     if (file.rigid or file.distributed or file.springs) and (target != "calculix" or file.modes or unread):
         details = f" Not read: {'; '.join(unread)}." if unread else ""
         raise AnalysisImportError("Rigid bodies, distributing couplings and grounded springs require a fully read "
                                   "static model and CalculiX." + details)
     if set(unread) - set(accept or []):
         return "", "", record
-    model = _model(file)
+    model = _model(file, mesh_only=missing)
     counts = {len(ids) for _, _, ids in model["elements"]}
     if 13 in counts and target != "nastran" or 5 in counts and target == "calculix":
         raise AnalysisImportError(f"The mesh has pyramids with {'13' if 13 in counts else '5'} nodes, which {TARGETS[target]} does not have.")
@@ -1025,10 +1069,19 @@ def convert(source: Path, target: str, case: int | None = None,
     changed = set()
     if target == "calculix":
         changed = {(k, _TYPES[len(ids)]) for _, k, ids in model["elements"] if k not in _CALCULIX}
+        if missing and changed:
+            raise AnalysisImportError("CalculiX does not support: " + ", ".join(sorted(k for k, _ in changed)))
         model["elements"] = [(e, k if k in _CALCULIX else _TYPES[len(ids)], ids) for e, k, ids in model["elements"]]
+    if missing and mesh_only is not True:
+        record["message"] = (f"{_MISSING} Transfer the mesh without material data? Nothing was written. "
+                             "Ask in chat and retry with mesh_only=true only after confirmation.")
+        return "", "", record
+    if mesh_only:
+        record["mesh_only"] = True
     unit = f" in {file.unit}" if file.unit else ""
     try:
-        text = _nastran_deck({**model, "title": f"Written by CAD-CAE-Copilot{unit}"}) if target == "nastran" else _inp(model, target)
+        title = _MISSING if mesh_only else f"Written by CAD-CAE-Copilot{unit}"
+        text = _nastran_deck({**model, "title": title}) if target == "nastran" else _inp(model, target)
     except HandoffError as exc:
         raise AnalysisImportError(str(exc)) from exc
     record.update(checks=_compare(model, text, target), warnings=_loose(model), notes=_notes(file, model, kind, target))
@@ -1080,6 +1133,9 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
     """Write the converted file and its page into a new folder beside the source."""
     source, target = Path(str(inp.get("source_path") or "")), str(inp.get("target") or "")
     try:
+        mesh_only = inp.get("mesh_only", False)
+        if not isinstance(mesh_only, bool) or mesh_only and target not in TARGETS:
+            raise AnalysisImportError("mesh_only must be a boolean for an analysis target.")
         if target == "freecad":
             data, record = to_freecad(source)
             ext = "FCStd" if record["target"] == "freecad" else "step"
@@ -1090,8 +1146,11 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
         if target == "step":
             data, record = to_step(source)
             return _deliver(source, target, f"{plain_name(source).stem}.step", data, page, record)
-        name, text, record = convert(source, target, inp.get("file_case"), inp.get("accept_not_read"))
+        name, text, record = convert(source, target, inp.get("file_case"), inp.get("accept_not_read"), mesh_only=mesh_only)
         if not text:
+            if "message" in record:
+                status = "error" if record["not_read"] else "needs_user_input"
+                return {"status": status, "code": "not_converted", **record}
             return {"status": "needs_user_input", "code": "not_read", **record, "message":
                     "Nothing was written, because the file holds content that cannot be carried over: "
                     f"{'; '.join(record['not_read'])}. Show this to the user. If they agree to leave it out, call again "

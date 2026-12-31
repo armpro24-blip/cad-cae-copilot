@@ -87,6 +87,22 @@ def test_drawing_states_the_part_and_follows_an_edit(workbench) -> None:
     assert "drawing" not in runtime.invoke_tool("cad.get_source", {"project_id": project_id})
 
 
+def test_a_thread_is_named_on_the_sheet_and_only_where_it_fits(workbench) -> None:
+    project_id = _project(BRACKET.replace("HOLE_D = 9.0", "HOLE_D = 6.8"))
+
+    def draw(diameter, thread):
+        return runtime.invoke_tool("cad.generate_drawing", {
+            "project_id": project_id, "threads": [{"hole_diameter_mm": diameter, "thread": thread}]})
+
+    _, texts = _sheet(draw(6.8, "M8")["drawing"]["dxf_path"])
+    assert "4x M8, DRILL %%c6.8 THRU, CBORE %%c15 x 4 DEEP" in texts
+    assert "%%c12 x 6 DEEP" in texts  # the plain hole stays plain
+    # No such hole; a clearance hole for M6, not a tap hole; a hole far too small for the thread.
+    for diameter, thread in ((8.5, "M10"), (6.8, "M6"), (6.8, "M12")):
+        refused = draw(diameter, thread)
+        assert refused["code"] == "drawing_failed" and "6.8" in refused["message"]
+
+
 def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     from build123d import Box, Cylinder, Pos
 
@@ -101,6 +117,28 @@ def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     missing = _fill_views(plate, views, ((-15, -10, -6), (15, 10, 6)))
     assert not [c.text for v in views for c in v.callouts]
     assert any("irregular hole" in line for line in missing)
+
+
+def test_trimmed_bore_is_not_a_through_hole_or_a_shorter_blind_hole() -> None:
+    from build123d import Box, Cone, Cylinder, Pos
+
+    from app.drawing_sheet import _holes, _rounds
+
+    plate = Box(30, 20, 12)
+    blind = plate - Pos(0, 0, 2) * Cylinder(2, 10)
+    stepped = blind - Pos(0, 0, 4) * Cylinder(4, 6)
+    interrupted = stepped - Pos(0, 0, 0.5) * Cone(2, 4, 1)
+    # A side pocket trims the transition, but the drill still stops above the web.
+    for part in (blind - Pos(6, 0, 2) * Box(10, 4, 1),
+                 blind - Pos(0, 0, -3) * Box(8, 8, 2),
+                 interrupted - Pos(6, 0, 0.5) * Box(10, 10, 2)):
+        holes, unclear = _holes(part, _rounds(part)[0])
+        assert not holes
+        assert unclear == 1
+    for part, expected in ((blind, "%%c4 x 9 DEEP"), (stepped, "%%c4 x 9 DEEP, CBORE %%c8 x 5 DEEP")):
+        holes, unclear = _holes(part, _rounds(part)[0])
+        assert not unclear
+        assert [text for _, text in holes] == [expected]
 
 
 def test_separate_coaxial_holes_keep_their_callouts() -> None:

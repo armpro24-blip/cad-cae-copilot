@@ -322,7 +322,8 @@ def _nastran_deck(model: dict[str, Any]) -> str:
         if len(ids) in (15, 20):  # Nastran lists the upright edges before the top ones.
             n = len(ids) // 5
             ids = [*ids[:3 * n], *ids[4 * n:], *ids[3 * n:4 * n]]
-        lines.append(_narrow(names[len(ids)], eid, numbers[model["material_of"][eid]], *ids))
+        pid = "" if model.get("mesh_only") else numbers[model["material_of"][eid]]
+        lines.append(_narrow(names[len(ids)], eid, pid, *ids))
     for name, number in numbers.items():
         material = model["materials"][name]
         lines.append(_narrow("PSOLID", number, number))
