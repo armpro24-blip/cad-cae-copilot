@@ -67,5 +67,32 @@ def test_the_report_section_embeds_the_picture_and_says_what_it_shows(tmp_path: 
     figure = _stress_figure(_package(tmp_path / "p.aieng", stresses))
     html = _stress_figure_html(figure)
     assert figure["data_uri"].startswith("data:image/png;base64,") and figure["data_uri"] in html
-    assert "run_001" in html and "nodal-averaged" in html and "quotable" in html
+    assert "run_001" in html and "highest value" in html
     assert "No solved stress field" in _stress_figure_html(None)
+
+
+def test_a_peak_behind_the_part_is_not_called_visible() -> None:
+    """A triangle between the point and the camera hides it; the same triangle behind the point does not."""
+    import numpy as np
+
+    from app.result_figure import _in_sight
+
+    wall = np.array([[[-9.0, 1.0, -9.0], [9.0, 1.0, -9.0], [0.0, 1.0, 9.0]]])
+    assert not _in_sight((0.0, 0.0, 0.0), wall, (0.0, 90.0))  # camera on the +Y side
+    assert _in_sight((0.0, 0.0, 0.0), wall, (0.0, -90.0))
+
+
+def test_the_setup_picture_needs_the_runs_own_record_of_its_faces(tmp_path: Path) -> None:
+    from app.result_figure import _node_sets, render_setup_figure
+
+    path = _package(tmp_path / "p.aieng", {n: [1.0, 0, 0, 0, 0, 0] for n in _COORDS})
+    assert render_setup_figure(path) is None
+    deck = _DECK.replace("*STEP", "*NSET, NSET=Held\n1, 2,\n3\n*NSET, NSET=LOADED\n2, 3, 4\n*STEP")
+    assert _node_sets(deck, {"HELD"}) == {"HELD": {1, 2, 3}}
+    with zipfile.ZipFile(tmp_path / "q.aieng", "w") as zf:
+        with zipfile.ZipFile(path) as old:
+            zf.writestr("simulation/runs/run_001/outputs/result.frd", old.read("simulation/runs/run_001/outputs/result.frd"))
+        zf.writestr("simulation/runs/run_001/solver_input.inp", deck)
+        zf.writestr("simulation/runs/run_001/deck_provenance.json", json.dumps({
+            "restraint_dofs": {"bc_001": [1, 3]}, "setup_nsets": {"HELD": ["bc_001"], "LOADED": ["load_001"]}}))
+    assert base64.b64decode(render_setup_figure(tmp_path / "q.aieng")["png_base64"]).startswith(b"\x89PNG")

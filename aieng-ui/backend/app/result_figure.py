@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import tempfile
 import zipfile
 from collections import Counter
@@ -20,7 +21,9 @@ from typing import Any
 
 # Corner-node faces of a tetrahedron, each with the index of the opposite node.
 _TET_FACES = (((0, 1, 2), 3), ((0, 3, 1), 2), ((1, 3, 2), 0), ((2, 3, 0), 1))
-_ELEVATION_DEG, _AZIMUTH_DEG = 25.0, -55.0
+# (elevation, azimuth) in degrees. The first one that shows the peak is used.
+_VIEWS = tuple((elevation, azimuth) for elevation in (25.0, -25.0) for azimuth in (-55.0, 125.0, 35.0, -145.0))
+_OPPOSITE_VIEWS = ((25.0, -55.0), (-25.0, 125.0))
 
 
 def _source_run(zf: zipfile.ZipFile) -> str | None:
@@ -86,6 +89,104 @@ def _nodal_von_mises(frd_bytes: bytes) -> dict[int, float]:
     return out
 
 
+Face = tuple[tuple[int, int, int], tuple[float, float, float]]
+
+
+def _outer_surface(nodes: dict[int, tuple[float, float, float]], tets: list[tuple[int, ...]]) -> list[Face]:
+    """Tetrahedron faces that belong to exactly one element, each with its outward unit normal."""
+    keyed = [(tuple(sorted((tet[a], tet[b], tet[c]))), (tet[a], tet[b], tet[c]), tet[o])
+             for tet in tets if all(n in nodes for n in tet)
+             for (a, b, c), o in _TET_FACES]
+    counts = Counter(key for key, _tri, _opp in keyed)
+    surface: list[Face] = []
+    for key, tri, opposite in keyed:
+        if counts[key] != 1:
+            continue
+        p0, p1, p2 = (nodes[n] for n in tri)
+        u, v = [b - a for a, b in zip(p0, p1)], [b - a for a, b in zip(p0, p2)]
+        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.hypot(*normal) or 1.0
+        if _dot(normal, [b - a for a, b in zip(p0, nodes[opposite])]) > 0:  # it must point away from the element
+            length = -length
+        surface.append((tri, tuple(value / length for value in normal)))
+    return surface
+
+
+def _dot(a: Any, b: Any) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _eye(view: tuple[float, float]) -> tuple[float, float, float]:
+    """Unit vector from the part towards the camera."""
+    elev, azim = map(math.radians, view)
+    return math.cos(elev) * math.cos(azim), math.cos(elev) * math.sin(azim), math.sin(elev)
+
+
+def _in_sight(point: tuple[float, float, float], corners: Any, view: tuple[float, float]) -> bool:
+    """Whether no surface triangle lies between the point and the camera (Moeller-Trumbore, all triangles at once)."""
+    import numpy as np
+
+    eye = np.array(_eye(view))
+    first, second, from_corner = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0], point - corners[:, 0]
+    p, q = np.cross(eye, second), np.cross(from_corner, first)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = 1 / (first * p).sum(1)
+        u, v, distance = (from_corner * p).sum(1) * scale, q @ eye * scale, (second * q).sum(1) * scale
+    # The triangles around the point itself are met at distance zero.
+    nearest = 1e-3 * np.ptp(corners.reshape(-1, 3), axis=0).max()
+    return not np.any((u >= 0) & (v >= 0) & (u + v <= 1) & (distance > nearest))
+
+
+def _facing(surface: list[Face], view: tuple[float, float]) -> list[Face]:
+    """The faces turned towards the camera.
+
+    matplotlib sorts polygons by depth only roughly, and hidden faces bled through as dark speckles.
+    """
+    eye = _eye(view)
+    return [face for face in surface if _dot(face[1], eye) > 0]
+
+
+def _touches(node: int, tri: tuple[int, int, int], nodes: dict) -> bool:
+    """Whether the node is a corner of the triangle or lies in the middle of an edge, as in a quadratic element."""
+    if node in tri:
+        return True
+    return any(math.dist(nodes[node], [(p + q) / 2 for p, q in zip(nodes[a], nodes[b])]) < 0.1 * math.dist(nodes[a], nodes[b])
+               for a, b in (tri[:2], tri[1:], tri[::2]))
+
+
+def _draw(ax: Any, nodes: dict, faces: list[Face], rgba: Any, view: tuple[float, float]) -> None:
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    light = _eye((math.copysign(54.0, view[0]), view[1]))
+    rgba[:, :3] *= [[0.55 + 0.45 * max(0.0, _dot(normal, light))] for _tri, normal in faces]
+    # Edges in each triangle's own colour close the hairline seams matplotlib
+    # leaves between polygons, through which hidden faces showed as a grid.
+    ax.add_collection3d(Poly3DCollection([[nodes[n] for n in tri] for tri, _normal in faces],
+                                         facecolors=rgba, edgecolors=rgba, linewidths=0.4))
+    axes = list(zip(*(nodes[n] for tri, _normal in faces for n in tri)))
+    for limit, values in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), axes):
+        limit(min(values), max(values))
+    ax.set_box_aspect([max(values) - min(values) or 1.0 for values in axes])
+    ax.view_init(elev=view[0], azim=view[1])
+    ax.set_axis_off()
+
+
+def _png(fig: Any) -> str:
+    import matplotlib.pyplot as plt
+
+    from PIL import Image, ImageChops
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png")
+    plt.close(fig)
+    picture = Image.open(buf).convert("RGB")
+    # A flat part leaves most of its plot empty.
+    drawn = ImageChops.difference(picture, Image.new("RGB", picture.size, "white")).getbbox()
+    buf = io.BytesIO()
+    picture.crop(drawn).save(buf, format="PNG", optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def render_von_mises_figure(package_path: str | Path) -> dict[str, Any] | None:
     """Render the source run's surface von Mises. None when there is nothing to draw.
 
@@ -105,93 +206,118 @@ def render_von_mises_figure(package_path: str | Path) -> dict[str, Any] | None:
     if not nodes or not tets or not vm:
         return None
 
-    import math
+    import numpy as np
 
-    def sub(a: tuple[float, ...], b: tuple[float, ...]) -> tuple[float, ...]:
-        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-    def cross(a: tuple[float, ...], b: tuple[float, ...]) -> tuple[float, ...]:
-        return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-    def dot(a: tuple[float, ...], b: tuple[float, ...]) -> float:
-        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-    # The outer surface: tetrahedron faces that belong to exactly one element,
-    # each with its outward unit normal (pointing away from the opposite node).
-    keyed = [(tuple(sorted((tet[a], tet[b], tet[c]))), (tet[a], tet[b], tet[c]), tet[o])
-             for tet in tets if all(n in nodes for n in tet)
-             for (a, b, c), o in _TET_FACES]
-    counts = Counter(key for key, _tri, _opp in keyed)
-    elev, azim = math.radians(_ELEVATION_DEG), math.radians(_AZIMUTH_DEG)
-    view = (math.cos(elev) * math.cos(azim), math.cos(elev) * math.sin(azim), math.sin(elev))
-    light = (0.3, -0.5, 0.8)
-    surface: list[tuple[int, int, int]] = []
-    shade: list[float] = []
-    for key, tri, opposite in keyed:
-        if counts[key] != 1 or not all(n in vm for n in tri):
-            continue
-        p0, p1, p2 = (nodes[n] for n in tri)
-        normal = cross(sub(p1, p0), sub(p2, p0))
-        length = math.sqrt(dot(normal, normal)) or 1.0
-        if dot(normal, sub(nodes[opposite], p0)) > 0:
-            normal = tuple(-c for c in normal)
-        normal = tuple(c / length for c in normal)
-        # Drop faces turned away from the camera: matplotlib sorts polygons by
-        # depth only roughly, and hidden faces bled through as dark speckles.
-        if dot(normal, view) <= 0:
-            continue
-        surface.append(tri)
-        shade.append(0.55 + 0.45 * max(0.0, dot(normal, light) / math.sqrt(dot(light, light))))
+    surface = [face for face in _outer_surface(nodes, tets) if all(n in vm for n in face[0])]
     if not surface:
         return None
+    peak_node = max(vm, key=vm.get)
+    peak_xyz = nodes.get(peak_node)
+    peak_visible = False
+    corners = np.array([[nodes[n] for n in tri] for tri, _normal in surface])
+    for view in _VIEWS:
+        faces = _facing(surface, view)
+        if peak_visible := (any(_touches(peak_node, tri, nodes) for tri, _normal in faces)
+                            and _in_sight(peak_xyz, corners, view)):
+            break
+    else:
+        view = _VIEWS[0]
+        faces = _facing(surface, view)
 
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib import cm, colors
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-    values = [sum(vm[n] for n in tri) / 3.0 for tri in surface]
     # The scale spans every node, so the colour bar agrees with the reported peak
-    # even when the peak sits on a face turned away from this view.
+    # even when the peak sits inside the part.
     lo, hi = min(vm.values()), max(vm.values())
     norm = colors.Normalize(vmin=lo, vmax=hi if hi > lo else lo + 1e-9)
     cmap = matplotlib.colormaps["turbo"]
-    peak_node = max(vm, key=vm.get)
-    peak_xyz = nodes.get(peak_node)
-    peak_visible = any(peak_node in tri for tri in surface)
-
     fig = plt.figure(figsize=(8.0, 5.6), dpi=110)
     ax = fig.add_subplot(111, projection="3d")
-    polys = [[nodes[n] for n in tri] for tri in surface]
-    rgba = cmap(norm(values))
-    rgba[:, :3] *= [[s] for s in shade]
-    # Edges in each triangle's own colour close the hairline seams matplotlib
-    # leaves between polygons, through which hidden faces showed as a grid.
-    ax.add_collection3d(Poly3DCollection(polys, facecolors=rgba, edgecolors=rgba, linewidths=0.4))
-    xs, ys, zs = zip(*(nodes[n] for tri in surface for n in tri))
-    spans = [max(v) - min(v) or 1.0 for v in (xs, ys, zs)]
-    ax.set_xlim(min(xs), max(xs)); ax.set_ylim(min(ys), max(ys)); ax.set_zlim(min(zs), max(zs))
-    ax.set_box_aspect(spans)
-    ax.view_init(elev=_ELEVATION_DEG, azim=_AZIMUTH_DEG)
-    ax.set_axis_off()
+    _draw(ax, nodes, faces, cmap(norm([sum(vm[n] for n in tri) / 3.0 for tri, _normal in faces])), view)
     if peak_xyz and peak_visible:
-        ax.scatter(*peak_xyz, color="red", s=40, depthshade=False, zorder=10)
-    mappable = cm.ScalarMappable(norm=norm, cmap=cmap)
-    fig.colorbar(mappable, ax=ax, shrink=0.7, pad=0.02, label="von Mises stress (MPa)")
-    where = "red dot" if peak_visible else "on a face not visible from this side"
-    ax.set_title(f"Von Mises stress, {run_id} (nodal-averaged); peak {vm[peak_node]:.4g} MPa ({where})",
-                 fontsize=10)
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight")
-    plt.close(fig)
+        ax.computed_zorder = False  # else matplotlib may draw the dot behind the part
+        ax.scatter(*peak_xyz, color="white", edgecolor="black", linewidth=1.5, s=55, depthshade=False, zorder=10)
+    fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=0.7, pad=0.02, label="von Mises stress (MPa)")
     return {
-        "png_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        "png_base64": _png(fig),
         "run_id": run_id,
         "peak_mpa": round(vm[peak_node], 4),
         "peak_xyz": [round(c, 3) for c in peak_xyz] if peak_xyz else None,
         "min_mpa": round(lo, 4),
         "peak_visible": peak_visible,
-        "surface_triangles": len(surface),
+        "surface_triangles": len(faces),
     }
+
+
+def _node_sets(deck: str, wanted: set[str]) -> dict[str, set[int]]:
+    """The node numbers of the named sets of a deck. Names are compared in capitals, as CalculiX does."""
+    sets: dict[str, set[int]] = {}
+    current: set[int] | None = None
+    for raw in deck.splitlines():
+        line = raw.strip()
+        if line.startswith("**"):
+            continue
+        if line.startswith("*"):
+            fields = dict(part.split("=", 1) for part in line.upper().replace(" ", "").split(",") if "=" in part)
+            name = fields.get("NSET") if line.upper().startswith("*NSET") else None
+            current = sets.setdefault(name, set()) if name in wanted else None
+        elif current is not None:
+            current.update(int(part) for part in line.split(",") if part.strip().isdigit())
+    return sets
+
+
+def render_setup_figure(package_path: str | Path) -> dict[str, Any] | None:
+    """Where the source run was held (blue) and loaded (red), from two opposite sides.
+
+    The faces are the node sets of that run's own deck. None when the run did not record what they were for.
+    """
+    try:
+        with zipfile.ZipFile(package_path) as zf:
+            run_id = _source_run(zf)
+            if not run_id:
+                return None
+            deck = zf.read(f"simulation/runs/{run_id}/solver_input.inp").decode("utf-8", "replace")
+            record = json.loads(zf.read(f"simulation/runs/{run_id}/deck_provenance.json"))
+        restrained = record["restraint_dofs"]
+        entities = {name.upper(): ids for name, ids in record["setup_nsets"].items()}
+    except (KeyError, OSError, ValueError, AttributeError, TypeError, zipfile.BadZipFile):
+        return None
+    nodes, tets = _deck_mesh(deck)
+    sets = _node_sets(deck, set(entities))
+    colours = {name: (0.16, 0.42, 0.85, 1.0) if any(i in restrained for i in entities[name]) else (0.88, 0.2, 0.16, 1.0)
+               for name in sets}
+    surface = _outer_surface(nodes, tets)
+    if not surface or not sets:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    fig = plt.figure(figsize=(8.0, 3.9), dpi=110)
+    for place, view in enumerate(_OPPOSITE_VIEWS, 1):
+        faces = _facing(surface, view)
+        rgba = np.array([next((colours[name] for name, members in sets.items() if members.issuperset(tri)),
+                              (0.8, 0.82, 0.85, 1.0)) for tri, _normal in faces])
+        ax = fig.add_subplot(1, 2, place, projection="3d")
+        _draw(ax, nodes, faces, rgba, view)
+        low = [limits[0] for limits in (ax.get_xlim(), ax.get_ylim(), ax.get_zlim())]
+        reach = 0.2 * max(b - a for a, b in (ax.get_xlim(), ax.get_ylim(), ax.get_zlim()))
+        start = [value - 0.3 * reach for value in low]
+        # Room for the arrows, so that nothing is cut off at the edge of the picture.
+        limits = [(first, limit[1]) for first, limit in zip(start, (ax.get_xlim(), ax.get_ylim(), ax.get_zlim()))]
+        ax.set(xlim=limits[0], ylim=limits[1], zlim=limits[2])
+        ax.set_box_aspect([b - a for a, b in limits], zoom=0.95)
+        for axis, name in enumerate("XYZ"):
+            tip = [value + reach * (i == axis) for i, value in enumerate(start)]
+            ax.plot(*zip(start, tip), color="#334155", linewidth=1.2)
+            ax.text(*[value + 0.35 * reach * (i == axis) for i, value in enumerate(tip)], name, fontsize=8,
+                    ha="center", va="center", color="#334155")
+    fig.subplots_adjust(0, 0, 1, 1, 0, 0)
+    return {"png_base64": _png(fig), "run_id": run_id}
