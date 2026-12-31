@@ -70,6 +70,9 @@ export function AppChrome({ app }: AppChromeProps) {
   const showInspector = Boolean(app.selectedProject) && !app.designReview && inspectorOpen;
   const showBrowser = !embed && !app.sidebarCollapsed && Boolean(app.brepSnapshot) && guide.kind !== "unreadable";
   const result = app.summary?.cae?.result_summary;
+  const stale = staleResult(result);
+  // The approval card shows in this window; in an embedded view the agent asks.
+  const canSolve = !embed && app.caeSetupReady && !requestedRuns.some((entry) => entry.actionableApproval && entry.tool === "cae.run_simulation_pipeline");
 
   async function exportReviewSupportPacket() {
     if (!app.selectedId) return;
@@ -235,7 +238,8 @@ export function AppChrome({ app }: AppChromeProps) {
             onSelectLoadCase={app.setSelectedLoadCaseId}
             caeSetupOverlay={app.caeSetupOverlay}
             caeResultsAvailable={app.caeResultsAvailable}
-            resultWarning={staleResult(result)?.warning}
+            resultWarning={stale?.warning}
+            onSolveAgain={canSolve && stale?.solveAgain ? () => void app.requestSolve() : undefined}
             fieldRegions={app.fieldRegions}
             meshDiagnostics={app.meshDiagnostics}
             compareGlb={compareGlb}

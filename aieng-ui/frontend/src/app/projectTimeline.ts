@@ -389,7 +389,9 @@ export function buildProjectTimeline(runs: RuntimeRun[], activityEvents: AgentAc
       const kind = eventKind(event);
       const diagnostic = eventDiagnostic(event);
       if (diagnostic) diagnosticCount += 1;
-      if (kind === "failure" && !diagnostic) unstructuredFailureCount += 1;
+      // A run the user turned down did not fail.
+      const declined = /rejected|cancelled/.test(event.type);
+      if (kind === "failure" && !declined && !diagnostic) unstructuredFailureCount += 1;
       entries.push({
         id: event.id || `${run.run_id}:${event.type}:${event.timestamp}`,
         timestamp: event.timestamp || run.created_at,

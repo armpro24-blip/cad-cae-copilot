@@ -272,7 +272,7 @@ it("shows STEP recovery on reopening a marked project, but retains unmarked geom
 });
 
 it.each([
-  ["executed_solver_result", "setup_changed", "Setup changed", "analysis setup changed"],
+  ["executed_solver_result", "setup_changed", "Setup changed", "last setup change"],
   ["stale_geometry", "setup_changed", "Outdated: model changed", "last model change"],
   ["executed_solver_result", "solver_rerun_completed", "Solver result", null],
 ] as const)("labels the contour and peaks for %s / %s", async (tier, reason, label, warning) => {

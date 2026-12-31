@@ -27,12 +27,12 @@ export function staleResult(result: ResultSummary | null | undefined) {
   const status = result?.revalidation_status;
   if (result?.result_contract?.claim_tier === "stale_geometry" ||
       (status?.requires_revalidation && status.reason === "geometry_changed")) {
-    return { label: "Outdated: model changed", warning: "Solved before the last model change. Solve again for this shape." };
+    return { label: "Outdated: model changed", warning: "Solved before the last model change.", solveAgain: true };
   }
   if (!status?.requires_revalidation) return;
   return status.reason === "setup_changed"
-    ? { label: "Setup changed", warning: "Historical results. The analysis setup changed. Solve again for this setup." }
-    : { label: "Needs revalidation", warning: "Historical results. Revalidate before use." };
+    ? { label: "Setup changed", warning: "Solved before the last setup change.", solveAgain: true }
+    : { label: "Needs revalidation", warning: "Historical results. Revalidate before use.", solveAgain: false };
 }
 
 /**

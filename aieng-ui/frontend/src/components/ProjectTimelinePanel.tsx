@@ -108,12 +108,12 @@ export function ProjectTimelinePanel({
   const statusBadge = timeline.warningCount ? (
     <span className="project-timeline-warning">
       <AlertTriangle className="h-3.5 w-3.5" />
-      {timeline.warningCount} malformed receipt
+      {timeline.warningCount} unreadable record{timeline.warningCount === 1 ? "" : "s"}
     </span>
   ) : timeline.unstructuredFailureCount ? (
     <span className="project-timeline-warning">
       <AlertTriangle className="h-3.5 w-3.5" />
-      {timeline.unstructuredFailureCount} unstructured failure
+      {timeline.unstructuredFailureCount} failed, no reason recorded
     </span>
   ) : timeline.diagnosticCount ? (
     <span className="project-timeline-ok">

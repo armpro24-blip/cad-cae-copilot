@@ -34,6 +34,7 @@ type ViewerPaneProps = {
   caeSetupOverlay?: CaeSetupOverlayResponse | null;
   caeResultsAvailable: boolean;
   resultWarning?: string;
+  onSolveAgain?(): void;
   fieldRegions: FieldRegionsDocument | null;
   meshDiagnostics: MeshDiagnosticsResponse | null;
   compareGlb: ArrayBuffer | null;
@@ -68,6 +69,7 @@ export function ViewerPane({
   caeSetupOverlay,
   caeResultsAvailable,
   resultWarning,
+  onSolveAgain,
   fieldRegions,
   meshDiagnostics,
   compareGlb,
@@ -119,6 +121,7 @@ export function ViewerPane({
             descriptor={activeFieldDescriptor}
             config={fieldOverlayConfig}
             warning={resultWarning}
+            onSolveAgain={onSolveAgain}
             onChange={onFieldOverlayConfigChange}
           />
         )}
