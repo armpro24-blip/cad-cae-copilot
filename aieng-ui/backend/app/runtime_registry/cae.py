@@ -12,7 +12,6 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from aieng import cae_case_evidence as _case_evidence
 from aieng.replace_file import replace_file
 from aieng.cae_run_comparison import compare_runs as _compare_runs
 from aieng.simulation import GEOMETRY_STEP_MEMBERS
@@ -33,8 +32,14 @@ from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 from ..solver_memory import SolverMemoryError, note_solver, require_memory
 
-# Requirements are recorded in words; core alone only knows pointers and axes.
-_case_evidence.read_setup = read_case_setup
+try:
+    from aieng import cae_case_evidence as _case_evidence
+except ImportError:
+    # The backend still starts with an incomplete core; agent_context reports what is missing.
+    pass
+else:
+    # Requirements are recorded in words; core alone only knows pointers and axes.
+    _case_evidence.read_setup = read_case_setup
 
 LOGGER = logging.getLogger("app.app_factory")
 
