@@ -48,6 +48,8 @@ export function StatusStrip({ summary, loadCase, live, linked, externalStudy, mi
     : !externalStudy ? "External study unavailable"
     : staleResult(result)?.warning ?? (missingExternalField ? "External VTU field unavailable" : "External VTU · Text-to-CAD"));
   const verdicts = useMemo(() => message || linked ? [] : resolveVerdicts(result), [message, linked, result]);
+  // Before the first solve all three questions have the same answer.
+  const nothingYet = verdicts.length > 0 && verdicts.every((verdict) => verdict.tone === "idle");
   const stress = message ? null : externalStudy ? { value: externalStudy.peak_mpa, unit: "MPa" } : linked ? null : result?.computed_values?.max_von_mises_stress;
   const displacement = message ? null : externalStudy ? { value: externalStudy.peak_mm, unit: "mm" } : linked ? null : result?.computed_values?.max_displacement;
   const [liveLabel, liveTone] = LIVE[live] ?? LIVE.connecting;
@@ -56,7 +58,7 @@ export function StatusStrip({ summary, loadCase, live, linked, externalStudy, mi
     <footer className="wb-status" ref={rootRef}>
       <div className="wb-verdicts">
         {(message || provenance) && <span role="status">{message || provenance}</span>}
-        {verdicts.map((verdict) => (
+        {nothingYet ? <span>Not solved yet</span> : verdicts.map((verdict) => (
           <div key={verdict.key} className="wb-verdict">
             <button
               type="button"

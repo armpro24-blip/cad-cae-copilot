@@ -21,6 +21,10 @@ type Row = { label: string; unit: string; before: number | null; after: number |
 /** True of every ordinary before and after, so it is not a warning there. */
 const EXPECTED = /predates active revision|^Equal resultant forces|^Applied resultants match/;
 
+// The tool names the revision; what matters here is what it means for the numbers.
+const inWords = (warning: string) =>
+  /^Active geometry revision .* requires revalidation\.$/.test(warning) ? "These results are not confirmed for the current model." : warning;
+
 const format = (value: number, digits = 4) =>
   Math.abs(value) >= 10_000
     ? Math.round(value).toLocaleString("en-US")
@@ -168,7 +172,7 @@ function Comparison({ state, materials, outlineShown, onOutline }: {
       )}
       {geometryError && <p className="wb-note is-bad" role="alert">The geometry of a run could not be read: {geometryError}</p>}
       {comparison.warnings.filter((warning) => !EXPECTED.test(warning)).map((warning) => (
-        <p className="wb-note is-warn" key={warning}>{warning}</p>
+        <p className="wb-note is-warn" key={warning}>{inWords(warning)}</p>
       ))}
       <table className="wb-table">
         <thead>

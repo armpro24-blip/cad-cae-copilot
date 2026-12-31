@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 
 import { api, type Conversion, type ConversionChoice, type ConversionTarget } from "../api";
+import { CommandChip } from "./CommandChip";
 import type { Handed } from "../app/useFileIntake";
 import { ACCEPT, facts, TARGETS, targetsFor } from "../app/conversion";
 
@@ -189,9 +190,9 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
         <p>Native CAD files are read by cadmpeg, a free separate program.</p>
         <ol>
           <li><a href={result.url} target="_blank" rel="noreferrer">{`Download cadmpeg ${result.version}`}</a></li>
-          <li>Set AIENG_CADMPEG_CMD to the path of the program.</li>
-          <li>Restart the workbench.</li>
+          <li><span>Unpack it into this folder:</span><CommandChip command={result.folder ?? ""} title="Copy" /></li>
         </ol>
+        <button type="button" className="wb-button" onClick={() => onChoice({})}>Try again</button>
         <p>Without it, save the part as STEP in your CAD program.</p>
       </div>
     );

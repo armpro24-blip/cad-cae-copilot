@@ -443,6 +443,14 @@ describe("buildProjectTimeline", () => {
     expect(timeline.unstructuredFailureCount).toBe(2);
   });
 
+  test("does not count a run the user turned down as a failure", () => {
+    const events = (["approval_rejected", "run_rejected"] as const).map((type) => ({
+      id: type, run_id: "run_001", type, timestamp: "2026-06-25T10:00:05Z", payload: {},
+    }));
+    const timeline = buildProjectTimeline([{ ...baseRun, status: "rejected", events }]);
+    expect(timeline.unstructuredFailureCount).toBe(0);
+  });
+
   test("merges live activity failures into the project timeline", () => {
     const timeline = buildProjectTimeline([], [
       {

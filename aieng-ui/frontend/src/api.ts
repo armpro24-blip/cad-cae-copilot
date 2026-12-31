@@ -82,6 +82,7 @@ export type Conversion = {
   cases?: { id: number; title: string }[];
   url?: string;
   version?: string;
+  folder?: string;
 };
 
 async function request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {

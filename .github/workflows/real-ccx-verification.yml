@@ -304,6 +304,6 @@ jobs:
           import xml.etree.ElementTree as ET
 
           cases = ET.parse(sys.argv[1]).findall(".//testcase")
-          if len(cases) < 9 or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
-              raise SystemExit("Expected at least nine CAD tests and no skipped or failed cases")
+          if len(cases) < 10 or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
+              raise SystemExit("Expected at least ten CAD tests and no skipped or failed cases")
           PY

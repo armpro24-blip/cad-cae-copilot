@@ -12,6 +12,8 @@ type FieldLegendProps = {
   descriptor: SolverFieldDescriptor | null;
   config?: FieldOverlayConfig | null;
   warning?: string;
+  /** Ask for a new solve. Left out when none can be asked for. */
+  onSolveAgain?(): void;
   onChange?(config: FieldOverlayConfig | null): void;
 };
 
@@ -29,7 +31,7 @@ function parseNumberInput(raw: string): number | null {
 
 // Interactive color legend for the active result field. Mirrors the mapping
 // applied by `applyFieldColors` so the user sees exactly what the mesh shows.
-export function FieldLegend({ descriptor, config, warning, onChange }: FieldLegendProps) {
+export function FieldLegend({ descriptor, config, warning, onSolveAgain, onChange }: FieldLegendProps) {
   if (!descriptor) return null;
   const label = resultFieldLabel(descriptor.field_name);
   const unit = descriptor.unit ?? "";
@@ -54,7 +56,12 @@ export function FieldLegend({ descriptor, config, warning, onChange }: FieldLege
   return (
     <div className="viewer-legend">
       <strong>{label} <small>{unit}</small></strong>
-      {warning && <p className="viewer-legend-warning">{warning}</p>}
+      {warning && (
+        <div className="viewer-legend-warning">
+          <p>{warning}</p>
+          {onSolveAgain && <button type="button" className="wb-link" onClick={onSolveAgain}>Solve again…</button>}
+        </div>
+      )}
       <div className="viewer-legend-scale">
         <div aria-hidden className="viewer-legend-bar" style={{ background: gradient }}>
           {isIsolating ? (

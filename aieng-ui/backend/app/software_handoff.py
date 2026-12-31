@@ -307,10 +307,12 @@ def _nastran_deck(model: dict[str, Any]) -> str:
     numbers = {name: i for i, name in enumerate(sorted(set(model["material_of"].values())), 1)}
     modes = model["modes"]
     gravity = [] if modes else model.get("gravity", [])
+    moving = model.get("moving", {})
+    load = model["forces"] or model.get("pressures") or gravity
     equations = [{(node, axis): factor for axis, factor in row.items()} for node, row in model["ties"]] + model.get("links", [])
     lines = [f"SOL {103 if modes else 101}", "CEND", f"TITLE = {model.get('title', 'CAD-CAE-Copilot handoff (mm, N, MPa, tonne)')}",
-             *(["SPC = 1"] if model["held"] else []), *(["MPC = 3"] if equations else []),
-             "METHOD = 4" if modes else "LOAD = 2", "DISPLACEMENT(PLOT) = ALL",
+             *(["SPC = 1"] if model["held"] or moving else []), *(["MPC = 3"] if equations else []),
+             *(["METHOD = 4"] if modes else ["LOAD = 2"] if load else []), "DISPLACEMENT(PLOT) = ALL",
              *([] if modes else ["SPCFORCES(PLOT) = ALL", "STRESS(PLOT) = ALL"]), "BEGIN BULK", "PARAM,POST,-1"]
     if modes:  # Consistent mass, as CalculiX uses. Nastran's default lumps it at the nodes.
         lines += ["PARAM,COUPMASS,1", _narrow("EIGRL", 4, "", "", modes)]
@@ -329,6 +331,7 @@ def _nastran_deck(model: dict[str, Any]) -> str:
     for bits in sorted(set(model["held"].values())):
         axes = "".join(str(i + 1) for i in range(3) if bits >> i & 1)
         lines.append(_narrow("SPC1", 1, axes, *sorted(n for n, b in model["held"].items() if b == bits)))
+    lines += [_wide("SPC", 1, n, axis + 1, value) for (n, axis), value in moving.items()]
     for row in equations:
         terms = [(node, axis + 1, float(factor)) for (node, axis), factor in row.items()]
         first, *others = terms

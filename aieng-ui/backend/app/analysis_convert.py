@@ -49,6 +49,10 @@ def _model(file: _File) -> dict[str, Any]:
         raise AnalysisImportError(f"{len(missing)} nodes used by elements are not in the file.")
     if any(any(f) for g in file.forces for n, f in g.items() if n not in used):
         raise AnalysisImportError("The file has a force on a node that belongs to no solid element.")
+    if any(n not in used for n, _ in file.moving):
+        raise AnalysisImportError("A prescribed displacement lies outside the solid elements.")
+    if any(file.moving.keys() & row.keys() for row in file.links):
+        raise AnalysisImportError("An equation uses a prescribed displacement. Only homogeneous equations are written.")
 
     def numbers(keys: Any) -> dict[Any, int]:
         own = {k: k[1] if isinstance(k, tuple) else int(k) for k in keys}
@@ -108,6 +112,7 @@ def _model(file: _File) -> dict[str, Any]:
         "materials": {names[g]: file.materials[g] for g in names},
         "material_of": {element[e]: names[file.material_of[e]] for e in file.elements},
         "held": dict(held),
+        "moving": {(node[n], i): value for (n, i), value in file.moving.items()},
         "forces": {(node[n], i): float(f[i]) for n, f in forces.items() for i in range(3) if f[i]},
         "pressures": {side_of[k]: v for k, v in pressed.items() if v},
         "rings": {side_of[k]: [node[n] for n in sides[k][0]] for k, v in pressed.items() if v},
@@ -156,6 +161,8 @@ def _inp(model: dict[str, Any], target: str) -> str:
         lines += ["*EQUATION", str(len(terms)), *(", ".join(terms[i:i + 4]) for i in range(0, len(terms), 4))]
     lines += ["*BOUNDARY", *boundary] if boundary else []
     lines += ["*STEP", *(["*FREQUENCY", str(model["modes"])] if model["modes"] else ["*STATIC"])]
+    if model["moving"]:
+        lines += ["*BOUNDARY", *(f"{n}, {i + 1}, {i + 1}, {value:.12G}" for (n, i), value in model["moving"].items())]
     if model["forces"] and not model["modes"]:
         lines += ["*CLOAD", *(f"{n}, {axis + 1}, {value:.12G}" for (n, axis), value in model["forces"].items())]
     if not model["modes"]:
@@ -201,6 +208,10 @@ def _compare(model: dict[str, Any], written: str, target: str) -> list[dict[str,
         ("materials", len(model["materials"]), materials(back) == materials(model)),
         ("held nodes", len(back["held"]), back["held"] == model["held"]),
     ]
+    if model["moving"] or back["moving"]:
+        a, b = model["moving"], back["moving"]
+        found.append(("prescribed displacements", len(b), a.keys() == b.keys() and all(
+            math.isclose(value, b[key], rel_tol=1e-8) for key, value in a.items())))
     if model["modes"]:
         found.append(("frequencies asked for", back["modes"], back["modes"] == model["modes"]))
     else:
@@ -261,7 +272,7 @@ def _loose(model: dict[str, Any]) -> list[str]:
     if apart:
         found.append(f"{apart} pairs of nodes of different pieces lie at the same place without being connected. "
                      "The pieces touch there but move independently.")
-    free = sorted(set(piece.values()) - {piece[n] for n in model["held"]})
+    free = sorted(set(piece.values()) - {piece[n] for n in model["held"]} - {piece[n] for n, _ in model["moving"]})
     if free and not model["modes"]:
         at = {p: points[label == p].mean(0).round(3).tolist() for p in free[:5]}
         found.append(f"{len(free)} of the pieces have no support of their own, centred at "
@@ -288,9 +299,9 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
                      "They act node by node, so a source program that spreads a bond over the surface can give slightly different results. "
                      "The stress right at a bond can be uneven.")
     notes += file.told
-    if not model["held"]:
+    if not model["held"] and not model["moving"]:
         notes.append("The source holds nothing. Add supports before you solve.")
-    if not model["modes"] and not (model["forces"] or model["pressures"] or model["gravity"]):
+    if not model["modes"] and not (model["moving"] or model["forces"] or model["pressures"] or model["gravity"]):
         notes.append("The source has no load.")
     if target == "ansys":
         notes.append("Add an External Model system in Workbench, choose this file and set its unit system." + (
@@ -304,6 +315,8 @@ def convert(source: Path, target: str, case: int | None = None,
     if target not in TARGETS:
         raise AnalysisImportError(f"Use one of {', '.join(TARGETS)}.")
     file, kind = read_file(source, case)
+    if file.moving and target not in ("calculix", "nastran"):
+        raise AnalysisImportError("Prescribed displacements are written only for CalculiX and Nastran.")
     inside = {n for ids in file.elements.values() for n in ids}
     if any(n not in inside for row in file.links for n, _ in row):
         file.skip("nodes coupled to a point outside the solid elements")

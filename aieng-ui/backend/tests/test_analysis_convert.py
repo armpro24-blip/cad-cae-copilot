@@ -154,6 +154,46 @@ def test_frequencies_are_asked_for_again(tmp_path):
         assert {"check": "frequencies asked for", "value": 4} in record["checks"]
 
 
+@pytest.mark.parametrize("target", ["calculix", "nastran"])
+def test_prescribed_translations_keep_values_and_zero_supports(tmp_path, target):
+    source = _source(tmp_path, "C3D8", "*STATIC\n*BOUNDARY\nEDGE, 1, 2, -0.025\n7, 3,, 1.25e-6\n")
+    name, text, record = convert(source, target)
+    there = tmp_path / ("converted-" + name)
+    there.write_text(text)
+    back, _ = read_file(there)
+
+    def node(n):
+        return ("", n) if target == "calculix" else n
+
+    assert back.moving == {(node(n), axis): -0.025 for n in (49, 56, 63) for axis in (0, 1)} | {(node(7), 2): 1.25e-6}
+    assert back.held == {(node(n), axis) for n in range(1, 64, 7) for axis in range(3)}
+    assert {"check": "prescribed displacements", "value": 7} in record["checks"]
+    assert "The source has no load." not in record["notes"]
+    assert "LOAD = 2" not in text
+
+
+@pytest.mark.parametrize(("step", "reason"), [
+    ("*STATIC\n*BOUNDARY\n1, 1, 1, 1.", "Conflicting"),
+    ("*STATIC\n*BOUNDARY\n7, 1, 4, 1.", "axes 1 to 3"),
+    ("*STATIC\n*BOUNDARY\n7, 1, 1, NaN", "finite"),
+    ("*NSET, NSET=MIXED\n7, UNKNOWN\n*STATIC\n*BOUNDARY\nMIXED, 1, 1, 1.", "unresolved"),
+    ("*STATIC\n*BOUNDARY, AMPLITUDE=RAMP\n7, 1, 1, 1.", "plain numeric"),
+    ("*FREQUENCY\n4\n*BOUNDARY\n7, 1, 1, 1.", "STATIC"),
+    ("*STATIC\n*BOUNDARY\n7, 1, 1, 1.\n*EQUATION\n2\n6, 1, 1., 7, 1, -1.", "equation"),
+])
+def test_unsupported_prescribed_displacement_is_refused(tmp_path, step, reason):
+    source = _source(tmp_path, "C3D8", step + "\n")
+    result = analysis_convert.convert_file({"source_path": str(source), "target": "nastran"})
+    assert result["code"] == "not_converted" and reason in result["message"]
+
+
+def test_readback_catches_a_wrong_small_displacement(tmp_path, monkeypatch):
+    write = analysis_convert._inp
+    monkeypatch.setattr(analysis_convert, "_inp", lambda model, target: write(model, target).replace("1E-10", "2E-10"))
+    with pytest.raises(AnalysisImportError, match="prescribed displacements"):
+        convert(_source(tmp_path, step="*STATIC\n*BOUNDARY\n7, 1, 1, 1.\n7, 2, 2, 1e-10\n"), "calculix")
+
+
 def test_a_written_file_that_says_something_else_is_not_delivered(tmp_path, monkeypatch):
     write = analysis_convert._inp
     monkeypatch.setattr(analysis_convert, "_inp", lambda model, target: write(model, target).replace(", 3, -5", ", 3, -6", 1))

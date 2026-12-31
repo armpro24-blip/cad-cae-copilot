@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -11,7 +12,7 @@ import pytest
 
 b3d = pytest.importorskip("build123d")
 
-from app import step_check  # noqa: E402
+from app import cad_convert, step_check  # noqa: E402
 from app.analysis_convert import convert_file  # noqa: E402
 
 CHECKER = Path(step_check.__file__)
@@ -73,10 +74,22 @@ def test_the_shape_stored_by_the_cad_program_shows_a_missing_and_an_added_featur
 def test_without_cadmpeg_the_user_is_told_what_to_install(tmp_path, monkeypatch, name):
     monkeypatch.delenv("AIENG_CADMPEG_CMD", raising=False)
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(cad_convert, "_programs", lambda: tmp_path / "none")
     (tmp_path / name).write_bytes(b"x")
     said = convert_file({"source_path": str(tmp_path / name), "target": "step"})
     assert said["code"] == "cadmpeg_missing" and "Ask the user" in said["message"]
     assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
+def test_cadmpeg_is_found_where_the_user_unpacked_it(tmp_path, monkeypatch):
+    monkeypatch.delenv("AIENG_CADMPEG_CMD", raising=False)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(cad_convert, "_programs", lambda: tmp_path)
+    program = tmp_path / "cadmpeg-1" / ("cadmpeg.exe" if os.name == "nt" else "cadmpeg")
+    program.parent.mkdir()
+    program.write_bytes(b"x")
+    program.chmod(0o755)
+    assert cad_convert._command() == str(program)
 
 
 def test_an_assembly_is_refused(tmp_path):

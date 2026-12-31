@@ -6,6 +6,7 @@ import json
 import os
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -79,8 +80,9 @@ def test_old_results_go_and_other_files_cannot_be_fetched(client, tmp_path):
 def test_a_missing_reader_says_where_to_get_it(client, monkeypatch):
     monkeypatch.delenv("AIENG_CADMPEG_CMD", raising=False)
     monkeypatch.setattr(cad_convert.shutil, "which", lambda _: None)
+    monkeypatch.setattr(cad_convert, "_programs", lambda: Path("nowhere"))
     said = _send(client, "part.sldprt", "x", "step")
-    assert said["code"] == "cadmpeg_missing" and said["version"] in said["url"]
+    assert said["code"] == "cadmpeg_missing" and said["version"] in said["url"] and said["folder"] == "nowhere"
 
 
 @pytest.mark.parametrize("name", ["", "..", "notes.txt"])

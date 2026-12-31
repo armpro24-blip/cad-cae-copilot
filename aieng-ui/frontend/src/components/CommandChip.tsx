@@ -10,6 +10,7 @@ type CommandChipProps = {
    * inside the onboarding overlay).
    */
   className?: string;
+  title?: string;
 };
 
 /**
@@ -19,7 +20,7 @@ type CommandChipProps = {
  * degrades gracefully when the clipboard is unavailable (the text stays
  * selectable).
  */
-export function CommandChip({ command, className = "command-chip" }: CommandChipProps) {
+export function CommandChip({ command, className = "command-chip", title = "Copy command for your agent" }: CommandChipProps) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -35,10 +36,10 @@ export function CommandChip({ command, className = "command-chip" }: CommandChip
       type="button"
       className={className}
       onClick={copy}
-      title="Copy command for your agent"
+      title={title}
       aria-label={`Copy command: ${command}`}
     >
-      <code>{command}</code>
+      <code data-i18n-skip>{command}</code>
       <span className={`${className}-icon`}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
         {copied ? "Copied" : "Copy"}
