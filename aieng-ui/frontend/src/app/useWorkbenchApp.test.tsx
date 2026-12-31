@@ -344,7 +344,7 @@ it("offers one file picker in the empty viewer and imports the chosen file", asy
   const pending = deferred<Awaited<ReturnType<typeof api.uploadFile>>>();
   const upload = vi.spyOn(api, "uploadFile").mockReturnValueOnce(pending.promise);
   const view = render(<TestViewer />);
-  const picker = await view.findByLabelText("Choose a STEP or .aieng file");
+  const picker = await view.findByLabelText("Choose a CAD or .aieng file");
   expect(picker.closest(".viewer-pane")).toBeTruthy();
   expect(create).not.toHaveBeenCalled();
   expect(view.queryByText("Packet")).toBeNull();
@@ -359,7 +359,7 @@ it("offers one file picker in the empty viewer and imports the chosen file", asy
   await act(async () => pending.reject(new Error("Upload failed")));
   expect(view.getByText("Operation failed")).toBeTruthy();
   expect(view.getByText("This project has no model yet")).toBeTruthy();
-  const retry = view.getByLabelText("Choose a STEP or .aieng file");
+  const retry = view.getByLabelText("Choose a CAD or .aieng file");
   fireEvent.change(retry, { target: { files: [file] } });
   await view.findByText("STEP import complete");
   expect(view.queryByText("Importing…")).toBeNull();

@@ -5698,12 +5698,15 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         from .. import runtime as _rt
         from fastapi import HTTPException
 
+        from ..cad_import import READABLE
         from ..project_io import get_project, resolve_project_path
 
         step = _Path(str(inp.get("step_path") or ""))
-        if not step.is_absolute() or step.suffix.lower() not in (".step", ".stp") or not step.is_file():
+        plain = "load_cases" not in inp and "contact" not in inp
+        kinds = {".step", ".stp", *(READABLE if plain else ())}
+        if not step.is_absolute() or step.suffix.lower() not in kinds or not step.is_file():
             return {"status": "error", "code": "bad_input",
-                    "message": "step_path must be the absolute path of an existing .step/.stp file."}
+                    "message": f"step_path must be the absolute path of an existing file: {', '.join(sorted(kinds))}."}
         from ..step_load_cases import analyze_cases, validate_cases
 
         named = "load_cases" in inp

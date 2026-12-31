@@ -851,7 +851,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         }
 
     def _convert(inp: dict[str, Any], stack: ExitStack) -> dict[str, Any]:
-        from .. import aieng_bridge
+        from .. import aieng_bridge, cad_import
         from ..model_identity import model_identity
         from pathlib import Path as _Path
 
@@ -876,8 +876,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             if not isinstance(project_id, str) or not project_id:
                 raise ValueError("newRevision requires project_id")
             source_path_str = inp.get("sourcePath")
-            if not isinstance(source_path_str, str) or _Path(source_path_str).suffix.lower() not in {".step", ".stp"}:
-                raise ValueError("newRevision requires an explicit STEP/STP sourcePath")
+            if not isinstance(source_path_str, str) or _Path(source_path_str).suffix.lower() not in {
+                    ".step", ".stp", *cad_import.READABLE}:
+                raise ValueError("newRevision requires an explicit STEP, IGES, BREP or FreeCAD sourcePath")
             if inp.get("overwrite", False) is not False or any(
                 key in inp for key in ("outPath", "out_path", "converterId", "converter_id")
             ):
@@ -935,6 +936,16 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 "code": "source_not_found",
                 "message": f"Source file not found: {source_path_str}",
             }
+
+        cad_import.refuse_native(source_path)
+        converted_from = None
+        if cad_import.needs_conversion(source_path):
+            folder = Path(stack.enter_context(TemporaryDirectory()))
+            step_path = folder / f"{source_path.stem}.step"
+            converted_from = {"file": source_path.name, **cad_import.convert_to_step(source_path, step_path)}
+            source_path, source_path_str = step_path, str(step_path)
+        elif new_revision and source_path.suffix.lower() in cad_import.READABLE:
+            raise ValueError("The FreeCAD document stores no shapes. Export the part as STEP.")
 
         # Resolve out_path: default to project packages dir
         if not out_path_str and project_id:
@@ -1265,6 +1276,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "status": "completed",
             "out_path": result.get("out_path"),
             **({"imported": step_summary} if step_summary else {}),
+            **({"converted_from": converted_from} if converted_from else {}),
             "source_type": result.get("source_type"),
             "converter_id": result.get("converter_id"),
             "step_enrichment": step_enrichment,

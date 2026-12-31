@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 
+from .. import cad_import
 from ..legacy_app_symbols import sync_main_symbols
 from ..logging_utils import log_exception
 from ..package_inspection import STEP_TOPOLOGY_WARNING, is_placeholder_topology
@@ -100,8 +103,12 @@ def register_project_workflow_routes(
         project = get_project(active_settings, project_id)
         filename = SAFE_NAME.sub("_", file.filename or "upload.bin")
         suffix = Path(filename).suffix.lower()
-        if suffix not in STEP_EXTENSIONS | {AIENG_EXT}:
-            raise HTTPException(status_code=400, detail="only STEP/.aieng uploads are supported")
+        try:
+            cad_import.refuse_native(Path(filename))
+        except cad_import.CadImportError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if suffix not in STEP_EXTENSIONS | cad_import.READABLE | {AIENG_EXT}:
+            raise HTTPException(status_code=400, detail="Use a STEP, IGES, BREP, FreeCAD or .aieng file.")
         folder = "packages" if suffix == AIENG_EXT else "source"
         destination = project_dir(active_settings, project_id) / folder / filename
         with destination.open("wb") as handle:
@@ -110,6 +117,17 @@ def register_project_workflow_routes(
                 if not chunk:
                     break
                 handle.write(chunk)
+        if suffix in cad_import.READABLE:
+            # The original stays beside the STEP file made from it.
+            step = destination.with_name(f"{destination.stem}.step")
+            try:
+                if not cad_import.needs_conversion(destination):
+                    raise cad_import.CadImportError("The FreeCAD document stores no shapes. Export the part as STEP.")
+                await run_in_threadpool(cad_import.convert_to_step, destination, step)
+            except Exception as exc:
+                message = str(exc) if isinstance(exc, cad_import.CadImportError) else f"{filename} could not be read."
+                raise HTTPException(status_code=400, detail=message) from exc
+            destination = step
         relpath = project_relpath(active_settings, project_id, destination)
         if folder == "packages":
             project["aieng_file"] = relpath
