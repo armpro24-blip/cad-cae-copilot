@@ -171,13 +171,14 @@ def register_standards_tools(rt: Any, active_settings: Any, app_context: Any, _s
             project_id=str(inp.get("project_id") or "").strip() or None,
             package_path=str(inp.get("package_path") or "").strip() or None,
             fmt=str(inp.get("format") or "").strip() or None,
+            extra_items=inp.get("extra_items"),
+            output_path=inp.get("output_path"),
         )
 
     rt.register_tool(
         "generate_bom",
         _tool_generate_bom,
-        read_only=True,
-        description="Generate a Bill of Materials from the current project parts, including standard parts and their quantities.",
+        description="Parts list of the project, with standard parts and quantities. Can save an Excel or CSV file.",
         input_schema=_schema("generate_bom"),
     )
 
