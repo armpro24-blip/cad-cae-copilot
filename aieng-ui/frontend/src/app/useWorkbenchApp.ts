@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import type { ChatHistoryItem, PickedFace } from "../appTypes";
 
 import { api } from "../api";
-import { canonicalResultField } from "../components/viewer/resultFields";
+import { STUDY_PATH, useExternalStudy } from "./useExternalStudy";
+import { staleResult } from "./verdicts";
+import { canonicalResultField, hasVtuScalars } from "../components/viewer/resultFields";
 import {
   projectViewerUrl,
   resolveAssetFormat,
@@ -472,15 +474,21 @@ export function useWorkbenchApp() {
   const [legacyField, setLegacyField] = useState("von_mises");
   const [hideReviewField, setHideReviewField] = useState(false);
   useEffect(() => setHideReviewField(false), [selectedId]);
-  const selectedCaeField = review ? (hideReviewField ? "" : reviewedField) : legacyField;
+  const resultSummary = summary?.cae?.result_summary;
+  const linked = Boolean(!review && summary?.project.id === selectedId && summary.members.includes(STUDY_PATH)
+    && !resultSummary?.result_contract?.completed_solver_run_ids?.length);
+  const externalStudy = useExternalStudy(linked ? selectedId : null, `${dataVersion}:${reviewRevision}`);
+  const [linkedField, setLinkedField] = useState("von_mises");
+  const selectedCaeField = review ? (hideReviewField ? "" : reviewedField) : linked ? linkedField : legacyField;
   function setSelectedCaeField(field: string) {
     if (review) setHideReviewField(!field);
+    else if (linked) setLinkedField(field);
     else setLegacyField(field);
   }
   const [fieldOverlayConfig, setFieldOverlayConfig] = useState<FieldOverlayConfig | null>(null);
 
   const caeSummary = summary?.cae ?? null;
-  const hasCaeResultArtifacts = review ? review.status === "ready" : Boolean(
+  const hasCaeResultArtifacts = review ? review.status === "ready" : linked ? !!externalStudy && !staleResult(resultSummary) : Boolean(
     caeSummary?.results_available ||
       (caeSummary?.result_evidence_count ?? 0) > 0 ||
       caeSummary?.solver_fields?.some((field) => field.available && field.format === "vertex_json") ||
@@ -499,10 +507,10 @@ export function useWorkbenchApp() {
     [caeSummary?.result_summary?.load_cases],
   );
   const [legacyLoadCaseId, setSelectedLoadCaseId] = useState<string | null>(null);
-  const selectedLoadCaseId = review ? null : legacyLoadCaseId;
+  const selectedLoadCaseId = review || linked ? null : legacyLoadCaseId;
 
   useEffect(() => {
-    if (review) return;
+    if (review || linked) return;
     if (loadCases.length === 0) {
       setSelectedLoadCaseId(null);
       return;
@@ -511,13 +519,13 @@ export function useWorkbenchApp() {
     if (!selectedLoadCaseId || !valid) {
       setSelectedLoadCaseId(loadCases[0].id);
     }
-  }, [loadCases, review]);
+  }, [loadCases, review, linked]);
 
   const reviewRun = review?.status === "ready" ? review.run_id : null;
   const fieldRequest = useMemo(() => {
     if (!selectedId || !hasCaeResultArtifacts || !selectedCaeField || solverRevision === null) return null;
-    return { selectedId, selectedCaeField, selectedLoadCaseId, reviewRun };
-  }, [selectedId, selectedCaeField, selectedLoadCaseId, reviewRun, hasCaeResultArtifacts, geometryVersion, solverRevision]);
+    return { selectedId, selectedCaeField, selectedLoadCaseId, reviewRun, linked };
+  }, [selectedId, selectedCaeField, selectedLoadCaseId, reviewRun, linked, hasCaeResultArtifacts, geometryVersion, solverRevision]);
   const [fieldResult, setFieldResult] = useState<{
     request: typeof fieldRequest;
     descriptor: SolverFieldDescriptor | null;
@@ -543,6 +551,11 @@ export function useWorkbenchApp() {
       .then((desc) => {
         if (cancelled) return;
         // A synthetic fallback must never stand in for saved solver evidence.
+        if (fieldRequest.linked && (desc.project_id !== selectedId || desc.field_name !== selectedCaeField ||
+          !hasVtuScalars(desc))) {
+          setFieldResult({ request: fieldRequest, descriptor: null });
+          return;
+        }
         if (reviewRun && (desc.project_id !== selectedId || canonicalResultField(desc.field_name) !== selectedCaeField ||
           desc.source !== "frd" || desc.format !== "vertex_json" || desc.basis === "y_normalized" ||
           !desc.values?.length || desc.node_coords?.length !== desc.values.length)) {
@@ -604,7 +617,10 @@ export function useWorkbenchApp() {
     setSelectedCaeField,
     selectedLoadCaseId,
     setSelectedLoadCaseId,
-    loadCases,
+    loadCases: linked ? [] : loadCases,
+    linked,
+    externalStudy,
+    missingExternalField: linked && !!currentResult && !activeFieldDescriptor,
     fieldOverlayConfig,
     setFieldOverlayConfig,
     designReview,
@@ -656,7 +672,7 @@ export function useWorkbenchApp() {
     meshConvergenceReport,
     toleranceStackupReport,
     projectTimeline,
-    caeSetupOverlay,
+    caeSetupOverlay: linked ? savedSetupOverlay : caeSetupOverlay,
     meshDiagnostics,
     editableParameters,
     critiqueFindings,

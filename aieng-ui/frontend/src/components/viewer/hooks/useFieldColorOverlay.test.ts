@@ -59,6 +59,16 @@ it("returns to the CAD materials when no field is shown", () => {
   expect(mesh.material).toBe(cadMaterial);
 });
 
+it("paints VTU point scalars but clears incomplete or preview data", () => {
+  const field = { ...FIELD, source: "vtu", basis: "vtu_point_data" } as const;
+  const { rerender, mesh, cadMaterial, reds } = mount(field);
+  expect(reds()).toEqual([0, 0.5, 1, 0.5]);
+  rerender({ field: { ...field, values: [0] } });
+  expect(mesh.material).toBe(cadMaterial);
+  rerender({ field: { ...field, basis: "y_normalized" } });
+  expect(mesh.material).toBe(cadMaterial);
+});
+
 it("never paints synthetic values", () => {
   const { mesh, cadMaterial } = mount({ ...FIELD, source: "synthetic" });
   expect(mesh.material).toBe(cadMaterial);

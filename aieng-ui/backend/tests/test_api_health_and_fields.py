@@ -269,6 +269,33 @@ def test_field_descriptor_returns_vtu_data_when_no_frd(tmp_path: Path) -> None:
     assert data["credibility"]["signals"]["is_solver_evidence"] is True
 
 
+def test_field_descriptor_stale_external_until_native_solve(tmp_path: Path) -> None:
+    from app.external_study import STAMP, SUMMARY, study_stamp
+
+    settings = _make_patch_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    project = default_project("external")
+    project["aieng_file"] = "part.aieng"
+    save_project(settings, project)
+    package = project_dir(settings, project["id"]) / project["aieng_file"]
+    url = f"/api/projects/{project['id']}/fields/von_mises"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr(SUMMARY, '{"source":"text-to-cad"}')
+        archive.writestr(STAMP, study_stamp(archive))
+        archive.writestr("geometry/generated.step", "edited")
+    response = client.get(url)
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "stale_external_study"
+
+    frd = _make_test_frd_with_coords({1: (0, 0, 0)}, stress_nodes={1: [25, 0, 0, 0, 0, 0]})
+    with zipfile.ZipFile(package, "a") as archive:
+        archive.writestr("simulation/runs/run_001/outputs/result.frd", frd)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.json()["source"] == "frd"
+    assert response.json()["values"] == [25.0]
+
+
 def test_field_descriptor_returns_real_frd_data(tmp_path: Path) -> None:
     """GET /fields/{name} returns real FRD data when result.frd exists in package."""
     from app.main import create_app, default_project, project_dir, save_project

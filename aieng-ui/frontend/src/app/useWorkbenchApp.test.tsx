@@ -208,6 +208,53 @@ function TestViewer() {
   return <I18nProvider><AppChrome app={useWorkbenchApp()} /></I18nProvider>;
 }
 
+it("uses the imported VTU without FRD, compares snapshots and opens the previous project", async () => {
+  setup();
+  const project = await api.getProject("p1");
+  project.members = ["simulation/external_study.json"];
+  project.viewer_url = "/model.glb";
+  Object.assign(project.cae!, { results_available: false, result_summary: null });
+  const previous = await api.getProject("p2");
+  vi.mocked(api.getProject).mockImplementation(async id => id === "p1" ? project : previous);
+  const metrics = { peak_mpa: 100, peak_mm: 0.3, volume_mm3: 1250, force_n: [1, 2, 3] };
+  vi.spyOn(api, "getProjectArtifact").mockResolvedValue({
+    exists: true, path: project.members[0], media_type: "application/json", warnings: [],
+    parsed_json: { source: "text-to-cad", ...metrics, previous: { ...metrics, peak_mpa: 80, project_id: "p2" } },
+  });
+  const vtu = descriptor({ source: "vtu", basis: "vtu_point_data" });
+  vi.mocked(api.getFieldDescriptor).mockResolvedValueOnce(vtu)
+    .mockResolvedValueOnce({ ...vtu, field_name: "disp_magnitude", unit: "mm" });
+  const view = render(<TestViewer />);
+  await view.findByText("Adjust");
+  expect(view.getByText(/External VTU/)).toBeTruthy();
+  expect(view.queryByText("Not run")).toBeNull();
+  expect(view.getByTestId("model").textContent).toContain("von_mises");
+  const picker = view.getByLabelText("Result field");
+  fireEvent.change(picker, { target: { value: "disp_magnitude" } });
+  await waitFor(() => expect(view.getByTestId("model").textContent).toContain("disp_magnitude"));
+  fireEvent.click(view.getByRole("tab", { name: "Compare" }));
+  expect(view.getByText("+25.0%")).toBeTruthy();
+  expect(view.getByText("mm³")).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Open before: p2" }));
+  await waitFor(() => expect(api.getProject).toHaveBeenLastCalledWith("p2"));
+  await waitFor(() => expect(view.queryByText(/External VTU/)).toBeNull());
+  sessionStorage.removeItem("aieng.inspector.tab");
+});
+
+it("does not paint or compare a stale imported study", async () => {
+  setup();
+  const project = await api.getProject("p1");
+  project.members = ["simulation/external_study.json"];
+  vi.mocked(api.getProject).mockResolvedValue(project);
+  vi.spyOn(api, "getProjectArtifact").mockResolvedValue({
+    exists: false, path: project.members[0], media_type: "application/json", warnings: ["External study is stale"],
+  });
+  const view = render(<TestViewer />);
+  await view.findByText("External study unavailable");
+  expect(api.getFieldDescriptor).not.toHaveBeenCalled();
+  expect(view.queryByLabelText("Result field")).toBeNull();
+});
+
 it("shows STEP recovery on reopening a marked project, but retains unmarked geometry", async () => {
   const { refresh } = setup();
   const entities = { faces: [{ id: "f", body_id: "body", area_mm2: 42 }] };

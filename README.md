@@ -63,6 +63,18 @@ A full `.aieng` project can serve as a portable engineering evidence passport. O
 
 A multi-load export carries geometry and check conditions by default. Include one retained run to let a colleague recheck the fields without solving. See [what to send and how to verify it](docs/aieng-package-handoff.md).
 
+<details>
+<summary>Bring a text-to-cad study into the workbench</summary>
+
+In the workbench Python environment with CAD dependencies, use the same project store as the running app.
+With a trusted text-to-cad `cad` executable on PATH, run `python -m app.text_to_cad_import bracket --solve` beside `bracket.step` and `bracket.json`. Use a fresh output directory name. Omit `--solve` to reuse `bracket/ccx.inp` and `bracket/result.vtu`.
+
+Open the returned project, select a face and describe the edit to your local agent. Have it read `aieng.agent_context`, save a new STEP and study, and remap the loaded and fixed faces. Run `python -m app.text_to_cad_import revised --solve --previous PROJECT_ID` with the original ID. Open **Compare** in the new project.
+
+Tested with text-to-cad 0.11.31: one linear static solid, one fixed plane, one planar force, explicit elastic and yield properties and mesh size. Peaks use VTU corner nodes. Check that the loads, supports, material and mesh are comparable before attributing a change to the design.
+
+</details>
+
 ## How far to trust a result
 
 Results are for engineering review. They are not certified for production.

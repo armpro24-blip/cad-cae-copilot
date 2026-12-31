@@ -68,14 +68,13 @@ function displayNormal(face: CaeSetupOverlayFace, transform: DisplayTransform): 
 }
 
 function createLoadArrow(
-  face: CaeSetupOverlayFace,
+  origin: THREE.Vector3,
   load: CaeSetupOverlayLoad,
   transform: DisplayTransform,
   scaleHint: number,
   labelled: boolean,
 ): THREE.Object3D {
   const group = new THREE.Group();
-  const origin = displayCenter(face, transform) ?? new THREE.Vector3();
   const dir = displayDirection(load.direction, transform);
   const magnitude = typeof load.value_n === "number" ? load.value_n : 0;
   const maxLength = scaleHint * 0.18;
@@ -102,12 +101,12 @@ function createLoadArrow(
 }
 
 function createConstraintGlyph(
+  center: THREE.Vector3,
   face: CaeSetupOverlayFace,
   transform: DisplayTransform,
   scaleHint: number,
 ): THREE.Object3D {
   const group = new THREE.Group();
-  const center = displayCenter(face, transform) ?? new THREE.Vector3();
   const normal = displayNormal(face, transform) ?? new THREE.Vector3(0, 1, 0);
   const size = scaleHint * 0.05;
 
@@ -166,33 +165,58 @@ export function buildCaeSetupGroup(
   group.name = "cae-setup-overlay";
   const scaleHint = computeScaleHint(object);
 
-  const seenFaces = new Set<string>();
+  function highlight(face: CaeSetupOverlayFace, color: number) {
+    const meshes: THREE.Mesh[] = [];
+    if (faceMeshes.size > 0) {
+      for (const prim of faceMeshes.get(face.face_id) ?? []) {
+        meshes.push(createColoredPrimitiveOverlay(prim, color));
+      }
+    } else {
+      const bf = brepFaceFromOverlay(face);
+      const mesh = bf && createColoredFaceHighlightMesh(object, bf, transform, color);
+      if (mesh) meshes.push(mesh);
+    }
+    for (const mesh of meshes) group.add(mesh);
+    const center = displayCenter(face, transform);
+    if (face.surface_type?.toLowerCase() !== "plane") return center;
+
+    // STEP may omit the center, or its area centroid may lie in a hole.
+    // Keep an on-face center; otherwise use the largest triangle's interior.
+    const triangle = new THREE.Triangle();
+    let area = 0;
+    let anchor = center;
+    for (const mesh of meshes) {
+      const { index, attributes: { position } } = mesh.geometry;
+      const vertex = (target: THREE.Vector3, i: number) =>
+        target.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(mesh.matrix);
+      for (let i = 0; i < (index ?? position).count; i += 3) {
+        vertex(triangle.a, i);
+        vertex(triangle.b, i + 1);
+        vertex(triangle.c, i + 2);
+        if (center && triangle.containsPoint(center)) return center;
+        const size = triangle.getArea();
+        if (size > area) {
+          area = size;
+          anchor = triangle.getMidpoint(new THREE.Vector3());
+        }
+      }
+    }
+    return anchor;
+  }
 
   for (const load of overlay.loads ?? []) {
     let labelled = false;
     for (const face of load.faces ?? []) {
       if (!face.face_id) continue;
-      seenFaces.add(face.face_id);
       const color = face.stale ? STALE_COLOR : LOAD_COLOR;
 
-      if (faceMeshes.size > 0) {
-        for (const prim of faceMeshes.get(face.face_id) ?? []) {
-          group.add(createColoredPrimitiveOverlay(prim, color));
-        }
-      } else {
-        const bf = brepFaceFromOverlay(face);
-        if (bf) {
-          const mesh = createColoredFaceHighlightMesh(object, bf, transform, color);
-          if (mesh) group.add(mesh);
-        }
-      }
-
+      const center = highlight(face, color);
+      if (!center) continue;
       if (face.stale) {
-        const center = displayCenter(face, transform);
-        if (center) group.add(createStaleMarker(center, scaleHint));
+        group.add(createStaleMarker(center, scaleHint));
       } else {
         // The label gives the size of the whole load, so only its first arrow carries it.
-        group.add(createLoadArrow(face, load, transform, scaleHint, !labelled));
+        group.add(createLoadArrow(center, load, transform, scaleHint, !labelled));
         labelled = true;
       }
     }
@@ -201,26 +225,14 @@ export function buildCaeSetupGroup(
   for (const constraint of overlay.constraints ?? []) {
     for (const face of constraint.faces ?? []) {
       if (!face.face_id) continue;
-      seenFaces.add(face.face_id);
       const color = face.stale ? STALE_COLOR : CONSTRAINT_COLOR;
 
-      if (faceMeshes.size > 0) {
-        for (const prim of faceMeshes.get(face.face_id) ?? []) {
-          group.add(createColoredPrimitiveOverlay(prim, color));
-        }
-      } else {
-        const bf = brepFaceFromOverlay(face);
-        if (bf) {
-          const mesh = createColoredFaceHighlightMesh(object, bf, transform, color);
-          if (mesh) group.add(mesh);
-        }
-      }
-
+      const center = highlight(face, color);
+      if (!center) continue;
       if (face.stale) {
-        const center = displayCenter(face, transform);
-        if (center) group.add(createStaleMarker(center, scaleHint));
+        group.add(createStaleMarker(center, scaleHint));
       } else {
-        group.add(createConstraintGlyph(face, transform, scaleHint));
+        group.add(createConstraintGlyph(center, face, transform, scaleHint));
       }
     }
   }
