@@ -163,7 +163,7 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
         "status": "completed", "old": {"name": paths[0].name, **answer["old"]}, "new": {"name": paths[1].name, **answer["new"]},
         "changes": changes[:LISTED], "overall": answer["overall"], "cautions": answer["cautions"],
         "same_shape": not changes and not answer["unexplained"],
-        "box_mm": "The lowest and highest x, y, z of each change, in the coordinates of the old file.",
+        "box_mm": "About where each change lies: its lowest and highest x, y, z, in the coordinates of the old file.",
         "compared": f"Shape only, down to {number(answer['tolerance_mm'])} mm. Names, colours, materials and drawing "
                     "tolerances were not compared.",
         "comparison": _keep(store, answer),

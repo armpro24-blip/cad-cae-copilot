@@ -116,7 +116,7 @@ If several like features fit and none is selected, ask which.
   inputs raise `ValueError`; substitutions are reported in `helper_adjustments`.
 
 **Read every build response before the next step.**
-- Look at all four views of the thumbnail (front, side, top, iso), and compare
+- Look at all four views of the thumbnail and compare
   against the reference image when one is attached (`cad.set_reference_image`,
   `cad.search_reference_image`).
 - `geometry_report_summary`: non-zero `floating` or `symmetry_issues` → call
@@ -132,8 +132,8 @@ If several like features fit and none is selected, ask which.
   `cad.list_editable_parameters` lists the ids. A parameter with
   `scope: "global"` moves several parts.
 - Read `regression_diff.verdict`: `clean`; `collateral_change` (parts you did
-  not target moved — named in `collateral_parts`); `identical` (nothing changed;
-  wrong constant or a clamped value); `topology_changed` (a part appeared or
+  not target moved — named in `collateral_parts`); `identical`
+  (wrong constant or a clamped value); `topology_changed` (a part appeared or
   disappeared).
 - One part: `cad.replace_part {label, code}` / `cad.remove_part {label}`.
 - User says how it is made ("we mill it"): pass `made_by` with the next edit.
