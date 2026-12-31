@@ -337,6 +337,21 @@ test("Export downloads the current STEP model", async () => {
   expect(click.mock.contexts[0]).toMatchObject({ download: "p 1-model.step", href: "blob:model" });
 });
 
+test("Export offers analysis files for other software only when results exist", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("zip"));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const props = { projectId: "p 1", packetBusy: false, onEvidencePacket: () => {}, setNotice: vi.fn() };
+  const { getByText, queryByText, rerender } = render(<ExportMenu {...props} />);
+  fireEvent.click(getByText("Export"));
+  expect(getByText("CAD program")).toBeTruthy();
+  expect(queryByText("Abaqus")).toBeNull();
+  rerender(<ExportMenu {...props} hasResults />);
+  fireEvent.click(getByText("Abaqus"));
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/projects/p%201/handoff-abaqus.zip"));
+});
+
 test("Export offers a STEP change list only for both files in the selected project", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("zip"));
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");

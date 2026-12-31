@@ -334,6 +334,22 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         input_schema=_schema("cad.export_step"),
     )
 
+    def _tool_export_handoff(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        from ..software_handoff import export_handoff
+
+        return export_handoff(active_settings, inp)
+
+    rt.register_tool(
+        "aieng.export_handoff",
+        _tool_export_handoff,
+        description=(
+            "Files for another CAD/CAE program in a new exports/ folder: STEP; for abaqus/ansys/nastran also "
+            "the solved mesh, material, supports and loads; README.md with units and values to compare "
+            "after import. Files are read back and checked. Never opened in the target: say so, and pass on warnings."
+        ),
+        input_schema=_schema("aieng.export_handoff"),
+    )
+
     def _tool_cad_generate_drawing(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import drawings
 
