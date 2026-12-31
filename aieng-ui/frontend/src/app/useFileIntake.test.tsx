@@ -64,3 +64,14 @@ it("keeps the page but takes no file while the workbench is busy", async () => {
   expect(await drop("part.step")).toBe(true);
   expect(app.runWorkbenchImportFlow).not.toHaveBeenCalled();
 });
+
+it("compares two parts that are dropped together and imports neither", async () => {
+  const hook = start();
+  const event = new Event("drop", { cancelable: true, bubbles: true });
+  const files = [new File(["b"], "rev-b.step", { lastModified: 2 }), new File(["a"], "rev-a.SLDPRT", { lastModified: 1 })];
+  Object.assign(event, { dataTransfer: { types: ["Files"], files } });
+  await act(async () => { window.dispatchEvent(event); });
+  expect(hook.current.compared.map((file) => file.name)).toEqual(["rev-a.SLDPRT", "rev-b.step"]);
+  expect(window.location.hash).toBe("#compare");
+  expect(app.runWorkbenchImportFlow).not.toHaveBeenCalled();
+});

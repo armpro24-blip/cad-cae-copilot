@@ -407,6 +407,12 @@ reads "Solve again to know", because its comparison describes the earlier shape.
   tool's answer. A file dropped anywhere goes through
   [`useFileIntake.ts`](aieng-ui/frontend/src/app/useFileIntake.ts): models open as a project,
   native CAD parts by way of STEP, and everything else opens this page.
+- **Compare page** (`#compare`, [`ComparePage.tsx`](aieng-ui/frontend/src/components/ComparePage.tsx)).
+  Two STEP or native CAD files in, a list of measured changes and a coloured 3D view out, without
+  a project or an agent. `POST /api/comparisons` runs
+  [`step_diff.py`](aieng-ui/backend/app/step_diff.py) in its own process. It compares surface by
+  surface and subtracts no solids. "No difference" is said only when no changed surface was found
+  and the volumes agree. Two CAD parts dropped together on the workbench open this page.
 - **Imported STEP previews** hold one primitive per face (Y-up, metres), like build123d
   previews, so a click names its face. Projects imported before that have one merged
   trimesh mesh (Z-up, mm); `inGlbFrame` aligns it and picking goes by the hit point.

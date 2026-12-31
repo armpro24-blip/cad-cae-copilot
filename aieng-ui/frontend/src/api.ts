@@ -63,6 +63,32 @@ export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.
 export type ConversionTarget = "step" | "abaqus" | "ansys" | "nastran" | "calculix";
 export type ConversionChoice = { fileCase?: number; accepted?: string[] };
 
+/** One change, with its triangles packed as base64 32-bit floats. `count` says how often it occurs. */
+export type ComparisonChange = { kind: string; values: number[]; count: number; new: string; gone: string };
+type ComparedPart = { size_mm: number[]; volume_mm3: number; solids: number; faces: number; same_faces: number };
+export type Comparison = {
+  status: "completed" | "error";
+  code?: string;
+  side?: "old" | "new";
+  message?: string;
+  changes?: ComparisonChange[];
+  /** The unchanged surface and the edges of the new part, packed like the changes. */
+  same?: string;
+  edges?: string;
+  /** Set if the new part was brought onto the old one before the comparison. */
+  placed?: { turned: boolean; shift_mm: number[] } | null;
+  tolerance_mm?: number;
+  /** The share of the old surface that is still there. */
+  kept?: number;
+  scale?: number | null;
+  unexplained?: boolean;
+  old?: ComparedPart;
+  new?: ComparedPart;
+  version?: string;
+  url?: string;
+  folder?: string;
+};
+
 /** The answer of `aieng.convert_file`. `download` names the stored result. */
 export type Conversion = {
   status: "completed" | "needs_user_input" | "error";
@@ -292,6 +318,12 @@ export const api = {
     form.append("accept_not_read", JSON.stringify(choice.accepted ?? []));
     // Large files take minutes: they are read, written and read back.
     return request<Conversion>("/api/conversions", { method: "POST", body: form, signal, timeoutMs: 900000 });
+  },
+  compareFiles: (old: File, next: File, signal?: AbortSignal) => {
+    const form = new FormData();
+    form.append("old", old);
+    form.append("new", next);
+    return request<Comparison>("/api/comparisons", { method: "POST", body: form, signal, timeoutMs: 900000 });
   },
   convertedStep: async (download: string, name: string) => {
     const response = await fetch(`${API}/api/conversions/${download}/model.step`);

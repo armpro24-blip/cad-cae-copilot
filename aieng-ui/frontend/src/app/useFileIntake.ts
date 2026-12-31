@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { api, type Conversion } from "../api";
 import type { Notice } from "../appTypes";
 import { humanizeApiError } from "./apiError";
+import { byAge, comparable } from "./comparison";
 import { wayIn } from "./conversion";
 import type { useWorkbenchApp } from "./useWorkbenchApp";
 
@@ -16,12 +17,18 @@ export type Handed = { file: File; result?: Conversion };
 export function useFileIntake(app: App, { into, enabled }: { into?: string | null; enabled: boolean }) {
   const [importing, setImporting] = useState(false);
   const [handed, setHanded] = useState<Handed | null>(null);
+  const [compared, setCompared] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
 
   function openConversion(next: Handed | null) {
     // The address change renders at once, so the file has to be there before it.
     flushSync(() => setHanded(next));
     window.location.hash = "#convert";
+  }
+
+  function openComparison(files: File[]) {
+    flushSync(() => setCompared(byAge(files)));
+    window.location.hash = "#compare";
   }
 
   async function run(task: () => Promise<void>) {
@@ -75,8 +82,10 @@ export function useFileIntake(app: App, { into, enabled }: { into?: string | nul
       setDragging(false);
       if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
       event.preventDefault();
-      const file = event.dataTransfer.files[0];
-      if (file && enabled && !drop.current.busy) void drop.current.take(file, drop.current.into);
+      const files = [...event.dataTransfer.files];
+      if (!files.length || !enabled || drop.current.busy) return;
+      if (files.length === 2 && files.every((file) => comparable(file.name))) openComparison(files);
+      else void drop.current.take(files[0], drop.current.into);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("dragleave", leave);
@@ -88,5 +97,5 @@ export function useFileIntake(app: App, { into, enabled }: { into?: string | nul
     };
   }, [enabled]);
 
-  return { importing, dragging, handed, take, openConverted: (file: File, result: Conversion) => run(() => importStep(file, result)), clearHanded: () => setHanded(null) };
+  return { importing, dragging, handed, take, openConverted: (file: File, result: Conversion) => run(() => importStep(file, result)), clearHanded: () => setHanded(null), compared, clearCompared: () => setCompared([]) };
 }

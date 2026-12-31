@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 
 import { api, type Conversion, type ConversionChoice, type ConversionTarget } from "../api";
-import { CommandChip } from "./CommandChip";
+import { GetCadmpeg } from "./GetCadmpeg";
 import type { Handed } from "../app/useFileIntake";
 import { ACCEPT, facts, TARGETS, targetsFor } from "../app/conversion";
-
-const ADDRESS = "#convert";
+import { usePage } from "../app/usePage";
 
 type ConvertPageProps = {
   /** A file that was dropped or chosen elsewhere in the workbench. */
@@ -17,24 +16,7 @@ type ConvertPageProps = {
 
 /** Opens at #convert, so a link can lead straight to it. */
 export function ConvertPage({ handed, onClosed, onOpen }: ConvertPageProps) {
-  const [open, setOpen] = useState(window.location.hash === ADDRESS);
-
-  useEffect(() => {
-    const follow = () => setOpen(window.location.hash === ADDRESS);
-    window.addEventListener("hashchange", follow);
-    window.addEventListener("popstate", follow);
-    return () => {
-      window.removeEventListener("hashchange", follow);
-      window.removeEventListener("popstate", follow);
-    };
-  }, []);
-
-  function close() {
-    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    setOpen(false);
-    onClosed();
-  }
-
+  const { open, close } = usePage("#convert", onClosed);
   return open ? <ConvertDialog handed={handed} onClose={close} onOpen={(file, result) => { close(); onOpen(file, result); }} /> : null;
 }
 
@@ -184,18 +166,7 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
     );
   }
   if (result.code === "cadmpeg_missing") {
-    return (
-      <div className="wb-convert-result">
-        <h3>One more program is needed</h3>
-        <p>Native CAD files are read by cadmpeg, a free separate program.</p>
-        <ol>
-          <li><a href={result.url} target="_blank" rel="noreferrer">{`Download cadmpeg ${result.version}`}</a></li>
-          <li><span>Unpack it into this folder:</span><CommandChip command={result.folder ?? ""} title="Copy" /></li>
-        </ol>
-        <button type="button" className="wb-button" onClick={() => onChoice({})}>Try again</button>
-        <p>Without it, save the part as STEP in your CAD program.</p>
-      </div>
-    );
+    return <GetCadmpeg {...result} onRetry={() => onChoice({})} />;
   }
   if (result.status !== "completed" || !result.download) {
     return (
