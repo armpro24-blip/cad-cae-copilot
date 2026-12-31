@@ -62,6 +62,9 @@ class _File:
         self.tractions: list[tuple[set[frozenset], list[float]]] = []  # sides, force per area
         self.gravity: list[list[float]] = []
         self.links: list[dict[tuple[Any, int], float]] = []  # equations between nodes, see mesh_links
+        self.rigid: dict[Any, list] = {}
+        self.distributed: dict[Any, list] = {}
+        self.springs: dict[Any, tuple[Any, int, float]] = {}  # element: node, axis, stiffness to ground
         self.told: list[str] = []
         self.modes = 0
         self.unit: str | None = None  # the units, where the file names them
@@ -70,6 +73,21 @@ class _File:
     def skip(self, what: str) -> None:
         if what not in self.unread:
             self.unread.append(what)
+
+    def couple(self, name: str, ref: Any, nodes: list, *, distributed: bool) -> None:
+        """Only free pilots and full translations of non-collinear solid nodes."""
+        if (ref in self.rigid or ref in self.distributed or ref not in self.nodes or ref in nodes
+                or len(nodes) < 3 or len(nodes) != len(set(nodes)) or not set(nodes) <= self.nodes.keys()):
+            raise AnalysisImportError(f"{name} needs a separate reference and at least three distinct known nodes.")
+        points = np.array([self.nodes[n] for n in nodes])
+        if not np.isfinite(points).all() or np.linalg.matrix_rank(points - points[0]) < 2:
+            raise AnalysisImportError(f"{name} needs non-collinear nodes.")
+        if distributed and not np.allclose(points.mean(0), self.nodes[ref], rtol=0, atol=np.ptp(points, axis=0).max() * 1e-12):
+            raise AnalysisImportError(f"{name} needs equal weights and a reference at the node centroid.")
+        groups = self.distributed if distributed else self.rigid
+        groups[ref] = sorted(nodes)
+        self.told.append(f"{name} at {ref}: " + ("mean translation equations; rotations free." if distributed
+                                                else "rigid body with free reference rotations."))
 
     def prescribe(self, node: Any, axis: int, value: float) -> None:
         """Store a translation without allowing a second support to change its value."""
@@ -196,6 +214,11 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     bonds: list[tuple[str, list[str], float | None]] = []
     equations: list[list[str]] = []
     node_surfaces: dict[str, list[str]] = {}
+    uniform: set[str] = set()
+    couplings = []
+    pending = None
+    springs: dict[str, list] = {}
+    stiffness: dict[str, tuple[int, float]] = {}
 
     def add_instance(name: str, part: dict, rows: list) -> None:
         file.nodes.update({(name, n): p for n, p in _placed(part["nodes"], rows).items()})
@@ -228,6 +251,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             continue
         if name == "INCLUDE":
             raise AnalysisImportError("The file includes other files. Write it as one file.")
+        if pending and name not in ("KINEMATIC", "DISTRIBUTING"):
+            raise AnalysisImportError("*COUPLING needs *KINEMATIC or *DISTRIBUTING immediately after it.")
         if name == "PART":
             here = parts[options["NAME"]] = scope()
         elif name in ("END PART", "ASSEMBLY"):
@@ -252,6 +277,11 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             raise AnalysisImportError("Nodes in a local coordinate system (*SYSTEM) are not read.")
         elif name == "ELEMENT":
             kind = options.get("TYPE", "")
+            if kind == "SPRING1":
+                if here is not root or options.keys() != {"TYPE", "ELSET"} or not rows:
+                    raise AnalysisImportError("SPRING1 needs explicit elements and an ELSET in a flat deck.")
+                springs.setdefault(options["ELSET"], []).extend(rows)
+                continue
             count = re.fullmatch(r"D?C3D(\d+)[A-Z]*", kind)
             if not count or int(count[1]) not in _CORNERS:
                 file.skip(f"{kind} elements (only solid elements are read)")
@@ -265,6 +295,12 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                 here["kinds"][values[i]] = kind
             if "ELSET" in options:
                 here["elset"][options["ELSET"]] |= set(values[::width])
+        elif name == "SPRING":
+            label = options.get("ELSET", "")
+            if (here is not root or options.keys() != {"ELSET"} or label in stiffness or len(rows) != 2
+                    or any(len(row) != 1 for row in rows) or rows[0][0] not in ("1", "2", "3")):
+                raise AnalysisImportError("*SPRING needs one translation axis and one constant stiffness for SPRING1.")
+            stiffness[label] = int(rows[0][0]) - 1, float(rows[1][0])
         elif name in ("NSET", "ELSET"):
             kind = name.lower()
             found: set = set()
@@ -287,9 +323,27 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
         elif name == "SURFACE":
             prefix = f"{instance[0]}." if instance else ""
             if options.get("TYPE", "ELEMENT") == "NODE":
+                if (here is root and options.keys() == {"TYPE", "NAME"} and options["NAME"] not in node_surfaces
+                        and all(len(row) == 1 or len(row) == 2 and row[1] in ("", "1", "1.", "1.0") for row in rows)):
+                    uniform.add(options["NAME"])
+                else:
+                    uniform.discard(options["NAME"])
                 node_surfaces[prefix + options["NAME"]] = [row[0] for row in rows]
             elif options.get("TYPE", "ELEMENT") == "ELEMENT":
                 surfaces[prefix + options["NAME"]] = [(row[0], (row + [""])[1].upper()) for row in rows]
+        elif name == "COUPLING":
+            if here is not root or steps or rows or options.keys() != {"CONSTRAINT NAME", "REF NODE", "SURFACE"}:
+                raise AnalysisImportError("*COUPLING needs a reference node and a whole node surface without extra options.")
+            pending = options
+        elif name in ("KINEMATIC", "DISTRIBUTING"):
+            if not pending or options or rows not in ([], [["1", "3"]], [["1", "6"]]):
+                raise AnalysisImportError(f"*{name} needs *COUPLING with all translations and no extra options.")
+            couplings.append((name, pending))
+            pending = None
+        elif name == "RIGID BODY":
+            if here is not root or steps or rows or options.keys() not in ({"REF NODE", "NSET"}, {"REF NODE", "PIN NSET"}):
+                raise AnalysisImportError("*RIGID BODY needs REF NODE and PIN NSET (CalculiX: NSET).")
+            couplings.append((name, options))
         elif name == "SOLID SECTION":
             here["sections"].append((options.get("ELSET", ""), options["MATERIAL"]))
             if "ORIENTATION" in options:
@@ -363,6 +417,30 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             found |= {file.side(e, int(side[1])) for e in members("elset", where)}
         return found
 
+    if pending:
+        raise AnalysisImportError("*COUPLING has no coupling type.")
+    if springs.keys() != stiffness.keys():
+        raise AnalysisImportError("Each SPRING1 set needs its own *SPRING.")
+    for label, entries in springs.items():
+        if label in root["elset"] or parts:
+            raise AnalysisImportError("SPRING1 needs a dedicated ELSET in a flat deck.")
+        for eid, node in entries:
+            key = ("", int(eid))
+            if key in file.elements or key in file.springs:
+                raise AnalysisImportError("Duplicate SPRING1 element number.")
+            file.springs[key] = (("", int(node)), *stiffness[label])
+    for name, opts in couplings:
+        refs = members("nset", opts["REF NODE"])
+        if len(refs) != 1 or unresolved_node_set:
+            raise AnalysisImportError(f"*{name} needs resolved sets and one reference node.")
+        if name == "RIGID BODY":
+            nodes = list(members("nset", opts.get("PIN NSET") or opts["NSET"]))
+        else:
+            label = opts["SURFACE"]
+            if label not in uniform or label in surfaces:
+                raise AnalysisImportError(f"*{name} needs a node surface with unit weights.")
+            nodes = [n for group in node_surfaces[label] for n in members("nset", group)]
+        file.couple(f"*{name}", next(iter(refs)), nodes, distributed=name == "DISTRIBUTING")
     for name, (slave, master, *_), reach in bonds:
         nodes = node_surfaces.get(slave.upper())
         try:
@@ -432,6 +510,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                         raise AnalysisImportError("Only prescribed translations on axes 1 to 3 are read.")
                     axes = [i - 1 for i in range(first, min(last, 3) + 1)]
                 nodes = members("nset", row[0])
+                if nodes & (file.rigid.keys() | file.distributed.keys()):
+                    raise AnalysisImportError("A boundary on a coupling reference is not supported.")
                 if value and unresolved_node_set:
                     raise AnalysisImportError("A node set has unresolved members. Cannot verify prescribed displacements.")
                 if value and not nodes:
@@ -517,6 +597,9 @@ def _nastran_cards(lines: list[str]):
         if "," in line:
             head, *cells = [c.strip() for c in line.split(",")]
             size = 4 if head.endswith("*") else 8
+            current = card[0] if card and (not head or head[0] in "+*") else head.rstrip("*").upper()
+            if current in ("RBE2", "RBE3") and any(cells[size:]):
+                raise AnalysisImportError(f"{current} needs at most {size} fields per line and separate continuation lines.")
         else:
             head = line[:8].strip()
             width, size = (16, 4) if "*" in head else (8, 8)
@@ -569,6 +652,22 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
             raise AnalysisImportError("Nodes in a local coordinate system are not read.")
         file.nodes[int(f[0])] = (_real(f[2]), _real(f[3]), _real(f[4]))
         file.held |= {(int(f[0]), int(c) - 1) for c in f[6] if c in "123"}
+    for name in ("RBE2", "RBE3"):
+        for f in cards[name]:
+            if name == "RBE2" and f[2] == "123":
+                ref, ids = f[1], f[3:]
+            elif name == "RBE3" and not f[1] and f[3] == f[5] == "123" and 0 < _real(f[4]) < math.inf:
+                ref, ids = f[2], f[6:]
+            else:
+                raise AnalysisImportError(f"{name} needs translations 123 and one group of nodes.")
+            if any(not v.isdigit() for v in ids if v):
+                raise AnalysisImportError(f"{name} with extra options or multiple weights is not supported.")
+            file.couple(name, int(ref), [int(v) for v in ids if v], distributed=name == "RBE3")
+    refs = file.rigid.keys() | file.distributed.keys()
+    if refs and (any(int(f[0]) in refs and f[6] for f in cards["GRID"])
+                 or any(any(node and int(node) in refs for node in (f[1], f[4])) for f in cards["SPC"])
+                 or any("THRU" in f or any(int(v) in refs for v in f[2:] if v) for f in cards["SPC1"])):
+        raise AnalysisImportError("RBE2/RBE3 need free references and explicit SPC node lists.")
     properties = {f[0]: f[1] for f in cards["PSOLID"]}
     for name, corners, full in (("CTETRA", 4, 10), ("CPYRAM", 5, 13), ("CPENTA", 6, 15), ("CHEXA", 8, 20)):
         for f in cards[name]:
@@ -677,7 +776,7 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
         pressed[value][hits[0]] = value
     file.pressures += pressed.values()
     known = {"GRID", "CTETRA", "CPYRAM", "CPENTA", "CHEXA", "MAT1", "SPC", "SPC1", "MPC", "MPCADD", *load_cards, *_QUIET}
-    for name in cards.keys() - known:
+    for name in cards.keys() - known - {"RBE2", "RBE3"}:
         if cards[name]:
             file.skip(name)
     return file
@@ -1027,6 +1126,8 @@ def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[
     from .simulation_runner import GEOMETRY_STEP_MEMBERS
 
     file, kind = read_file(source, case)
+    if file.rigid or file.distributed or file.springs:
+        raise AnalysisImportError("Use file conversion for rigid bodies, distributing couplings or grounded springs.")
     if file.moving:
         file.skip("a support that moves by a given distance")
     with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as folder:

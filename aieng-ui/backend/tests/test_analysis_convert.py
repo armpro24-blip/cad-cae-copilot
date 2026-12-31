@@ -430,3 +430,89 @@ def test_bonded_contact_from_ansys_moves_like_the_same_bond_from_abaqus(tmp_path
 
 def test_contact_from_ansys_that_can_open_is_named(tmp_path):
     assert convert(_ansys_glued(tmp_path, "0"), "abaqus")[2]["not_read"] == ["contact that can open or slide"]
+
+
+_COUPLING = "*SURFACE,TYPE=NODE,NAME=S\nFACE,1.\n*COUPLING,CONSTRAINT NAME=C,REF NODE=7,SURFACE=S\n"
+_SPRING = "et,2,14\nkeyopt,2,2,3\ntype,2\nreal,2\nr,2,200.\nen,4,6,8\nd,8,all"
+_PILOT = ("et,2,174\net,3,170\nkeyo,3,2,1\nkeyo,3,4,111111\nkeyo,2,12,5\nkeyo,2,2,2\nkeyo,2,4,2\n"
+          "eblock,10,,,1\n(15i9)\n" + "".join(f"{v:9d}" for v in (10, 2, 2, 2, 0, 4, 5, 6, 6))
+          + "\n-1\ntype,3\nreal,2\ntshape,pilo\nen,11,7\ntshape")
+
+
+def _connection(folder, suffix, card):
+    """Three tetrahedra, held at the base. Node 7 is the centroid of the opposite face."""
+    xyz = ("0,0,0", "3,0,0", "0,3,0", "0,0,3", "3,0,3", "0,3,3", "1,1,3", "0,3,6")
+    cells = ((1, 2, 3, 4), (2, 5, 3, 4), (3, 5, 6, 4))
+    if suffix == "bdf":
+        rows = [*(f"GRID,{i},,{p}" for i, p in enumerate(xyz, 1)),
+                *(f"CTETRA,{i},1," + ",".join(map(str, c)) for i, c in enumerate(cells, 1)),
+                "PSOLID,1,1", "MAT1,1,1000.,,0.25", "SPC1,1,123,1,2,3", card, "FORCE,2,7,,12.,0.,0.,-1."]
+    elif suffix == "inp":
+        rows = ["*NODE", *(f"{i},{p}" for i, p in enumerate(xyz, 1)), "*ELEMENT,TYPE=C3D4,ELSET=M",
+                *(f"{i}," + ",".join(map(str, c)) for i, c in enumerate(cells, 1)), "*MATERIAL,NAME=M", "*ELASTIC",
+                "1000.,0.25", "*SOLID SECTION,ELSET=M,MATERIAL=M", "*NSET,NSET=FACE", "4,5,6", card,
+                "*BOUNDARY", "1,1,3", "2,1,3", "3,1,3", "*STEP", "*STATIC", "*CLOAD", "7,3,-12.", "*END STEP"]
+    else:
+        rows = ["/prep7", "et,1,285", *(f"n,{i},{p}" for i, p in enumerate(xyz, 1)), "eblock,19,solid,,3", "(19i9)",
+                *("".join(f"{v:9d}" for v in (1, 1, 1, 1, 0, 0, 0, 0, 4, 0, i, *c)) for i, c in enumerate(cells, 1)),
+                "-1", "mp,ex,1,1000", "mp,nuxy,1,0.25", card, "d,1,all", "d,2,all", "d,3,all",
+                "f,6,fz,-12" if "en,4,6,8" in card else "f,7,fz,-12", "solve"]
+    path = folder / f"part.{suffix}"
+    path.write_text("\n".join(rows) + "\n")
+    return path
+
+
+@pytest.mark.parametrize(("suffix", "card"), [
+    ("bdf", "RBE2,10,7,123,4,5,6"), ("inp", _COUPLING + "*KINEMATIC\n1,3"),
+    ("inp", "*RIGID BODY,REF NODE=7,PIN NSET=FACE"), ("cdb", _PILOT),
+    ("cdb", "cerig,7,4,uxyz\ncerig,7,5,uxyz\ncerig,7,6,uxyz"),
+])
+def test_rigid_connection_keeps_pilot_and_face(tmp_path, suffix, card):
+    _, text, record = convert(_connection(tmp_path, suffix, card), "calculix")
+    assert "4, 5, 6\n*RIGID BODY, NSET=RIGID_7, REF NODE=7" in text
+    assert "7, 3, -12" in text and {"check": "rigid bodies", "value": 1} in record["checks"]
+
+
+@pytest.mark.parametrize(("suffix", "card"), [
+    ("bdf", "RBE3,10,,7,123,1.,123,4,5\n+,6"), ("inp", _COUPLING + "*DISTRIBUTING\n1,3"),
+    ("cdb", "*dim,cloud,array,3\ncloud(1)=4,5,6\nrbe3,7,all,cloud(1)"),
+])
+def test_distributed_connection_means_translation(tmp_path, suffix, card):
+    name, text, _ = convert(_connection(tmp_path, suffix, card), "calculix")
+    written = tmp_path / ("converted-" + name)
+    written.write_text(text)
+    back, _ = read_file(written)
+    assert len(back.links) == 3 and "7, 3, -12" in text
+    for i, row in enumerate(back.links):
+        assert row == pytest.approx({(("", n), i): 1 if n == 7 else -1 / 3 for n in (4, 5, 6, 7)})
+
+
+def test_grounded_connection_checks_stiffness(tmp_path, monkeypatch):
+    source = _connection(tmp_path, "cdb", _SPRING)
+    _, text, record = convert(source, "calculix")
+    assert "SPRING1" in text and "4, 6\n*SPRING, ELSET=GROUND_4\n3\n2.000000000000E+02" in text
+    assert {"check": "grounded springs", "value": 1} in record["checks"]
+    monkeypatch.setattr(analysis_convert, "_inp", lambda *_: text.replace("2.000000000000E+02", "1."))
+    with pytest.raises(AnalysisImportError, match="grounded springs"):
+        convert(source, "calculix")
+
+
+@pytest.mark.parametrize(("suffix", "card", "reason"), [
+    ("cdb", _SPRING.replace("d,8,all", "d,8,ux"), "fixed"),
+    ("cdb", _SPRING.replace("200.", "200.,0.2"), "COMBIN14"),
+    ("cdb", "cerig,7,4,all", "CERIG"), ("cdb", "rbe3,7,all,unknown", "RBE3"),
+    ("bdf", "RBE2,10,7,12,4,5,6", "123"), ("bdf", "RBE3,10,,7,123,1.,123,4,5\n+,3", "centroid"),
+    ("inp", _COUPLING.replace("1.", "2.") + "*DISTRIBUTING", "unit weights"),
+    ("inp", _COUPLING + "*KINEMATIC\n1,2", "all translations"),
+    ("inp", "*RIGID BODY,REF NODE=7,ELSET=M", "PIN NSET"),
+])
+def test_unsupported_connection_is_refused(tmp_path, suffix, card, reason):
+    source = _connection(tmp_path, suffix, card)
+    result = analysis_convert.convert_file({"source_path": str(source), "target": "calculix"})
+    assert result["code"] == "not_converted" and reason in result["message"]
+
+
+def test_deformable_remote_connection_is_named(tmp_path):
+    source = _connection(tmp_path, "cdb", _PILOT.replace("keyo,2,4,2", "keyo,2,4,1"))
+    _, text, record = convert(source, "calculix")
+    assert not text and any("remote pilot 7" in item for item in record["not_read"])

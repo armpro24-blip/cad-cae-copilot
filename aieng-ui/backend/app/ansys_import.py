@@ -107,6 +107,12 @@ class _Reader:
         self.acceleration = [0.0, 0.0, 0.0]
         self.depth = 0
         self.solution = "0"
+        self.constants: dict[str, list[str]] = {}
+        self.modified: set[str] = set()
+        self.pilot = False
+        self.pilots: dict[str, tuple[str, int]] = {}
+        self.cerig: dict[int, list[int]] = defaultdict(list)
+        self.rotations: set[int] = set()
 
     # ── The text ────────────────────────────────────────────────────────────
 
@@ -282,6 +288,8 @@ class _Reader:
 
     def hold(self, nodes: set[int], label: str, value: float) -> None:
         label = label.strip().upper()
+        if label.startswith("ROT"):
+            self.rotations.update(nodes)
         axes = (0, 1, 2) if label == "ALL" else (_AXES[label[1]],) if label in ("UX", "UY", "UZ") else ()
         if not axes:
             if not label.startswith("ROT") or value:
@@ -430,15 +438,35 @@ class _Reader:
             self.options[self.key(a[0]), int(self.key(padded[1]) or 0)] = self.key(padded[2]) or "0"
         elif name in ("TYPE", "MAT", "ESYS", "REAL"):
             self.now[name] = self.key(a[0])
+        elif name == "R":
+            self.constants[self.key(a[0])] = [v.strip() for v in a[1:]]
         elif name == "RMOD":
+            self.modified.add(self.key(a[0]))
             if self.key(padded[1]) == "6":
                 self.reach[self.key(a[0])] = self.number(padded[2])
+        elif name == "TSHA":
+            self.pilot = a[0].strip().upper() in ("PILO", "PILOT")
         elif name == "N":
+            if any(self.number(v) for v in a[4:]):
+                self.file.skip("nodes with turned axes")
             if self.key(a[0]).isdigit():
                 self.file.nodes[int(self.key(a[0]))] = tuple(self.number(v) for v in padded[1:4])
         elif name in ("E", "EN"):
             if a[0].strip().upper() != "UNBL":
                 kind = self.types.get(self.now["TYPE"], "")
+                if kind == "170" and self.pilot and name == "EN" and len(a) == 2:
+                    number = self.now["REAL"]
+                    if number in self.pilots:
+                        raise AnalysisImportError("Multiple pilots on one contact pair.")
+                    self.pilots[number] = self.now["TYPE"], int(self.key(a[1]))
+                    return
+                if kind == "14" and name == "EN" and len(a) == 3:
+                    eid = int(self.key(a[0]))
+                    if eid in self.raw:
+                        raise AnalysisImportError("Duplicate spring element number.")
+                    self.raw[eid] = self.now["TYPE"], self.now["MAT"], self.now["ESYS"], [int(self.key(v)) for v in a[1:]]
+                    self.real[eid] = self.now["REAL"]
+                    return
                 self.file.skip(_OTHERS.get(kind, f"single elements of the type {kind or self.now['TYPE']}"))
         elif name == "LOCA":
             straight = self.key(padded[1]) in ("", "0") and not any(self.number(v) for v in padded[5:8])
@@ -505,7 +533,21 @@ class _Reader:
                 self.file.skip("temperatures")
         elif name in ("BF", "BFE", "BFBL", "BFEB", "LDRE"):
             self.file.skip("temperatures or other loads on the volume")
-        elif name in ("CE", "CP", "RBE3", "CERI", "CEIN", "CPIN"):
+        elif name == "CERI":
+            if len(a) != 3 or a[2].strip().upper() != "UXYZ":
+                raise AnalysisImportError("CERIG needs UXYZ and explicit nodes or a known ALL selection.")
+            ref = int(self.key(a[0]))
+            self.cerig[ref].extend(self.places([a[1]]) - {ref})
+        elif name == "RBE3":
+            # Only a complete literal array immediately before this command. Never evaluate APDL.
+            lines = [line.split("!", 1)[0].replace(" ", "").upper() for line in self.lines[self.row - 3:self.row]]
+            vector = re.fullmatch(r"(\w+)\(1\)=(\d+(?:,\d+)+)", lines[1]) if len(lines) == 3 else None
+            ids = vector[2].split(",") if vector else []
+            if (not vector or len(ids) > 10 or lines[0] != f"*DIM,{vector[1]},ARRAY,{len(ids)}"
+                    or lines[2] != f"RBE3,{a[0].strip()},ALL,{vector[1]}(1)" or not a[0].strip().isdigit()):
+                raise AnalysisImportError("Ansys RBE3 needs ALL and a literal *DIM node array with equal weights.")
+            self.file.couple("Ansys RBE3", int(a[0]), list(map(int, ids)), distributed=True)
+        elif name in ("CE", "CP", "CEIN", "CPIN"):
             self.file.skip("coupled nodes")
         elif name in _QUIET_AT_ZERO:
             if any(self.key(v) not in ("", "0", "no", "off") and re.search(r"[1-9]", v) for v in a):
@@ -526,7 +568,25 @@ class _Reader:
         """Bonded contact pairs as equations between nodes. Other contact is only named."""
         solid = {self.file.side(e, i + 1) for e, ids in self.file.elements.items() for i in range(len(_SIDES[_CORNERS[len(ids)]]))}
         done: list[tuple[set, set]] = []
+        if self.pilots.keys() - pairs.keys():
+            raise AnalysisImportError("A remote pilot has no contact surface.")
         for number, (targets, contacts) in pairs.items():
+            if number in self.pilots:
+                tid, ref = self.pilots[number]
+                if (targets or not contacts or self.options.get((tid, 2)) != "1"
+                        or any(frozenset(ids[:4]) not in solid for _, ids in contacts)
+                        or any(v != "0" and i not in (2, 4) for (t, i), v in self.options.items() if t == tid)
+                        or any(v != "0" and i not in (2, 4, 12) for (t, i), v in self.options.items()
+                               if t in {kind for kind, _ in contacts})
+                        or number in self.modified or self.constants.get(number)
+                        or self.options.get((tid, 4), "0") not in ("0", "111111")
+                        or any(self.options.get((kind, i)) != value for kind, _ in contacts
+                               for i, value in ((2, "2"), (4, "2"), (12, "5")))):
+                    self.file.skip(f"remote pilot {ref}: only rigid bonded MPC on solid faces without extra options is supported")
+                else:
+                    self.file.couple("Rigid remote pilot", ref, sorted({n for _, ids in contacts for n in ids if n}),
+                                     distributed=False)
+                continue
             target, contact = ({frozenset(nodes[:4]) for _, nodes in side} for side in (targets, contacts))
             if not target or not contact or not target | contact <= solid:
                 self.file.skip("contact or a remote point")
@@ -622,14 +682,42 @@ class _Reader:
                 file.used.add(file.material_of[name])
             elif sort in ("170", "173", "174"):
                 pairs[self.real[name]][sort != "170"].append((kind, nodes))
-            elif sort not in ("154", "200"):
+            elif sort not in ("14", "154", "200"):
                 file.skip(_OTHERS.get(sort, f"elements of the type {sort or kind}"))
         if not file.elements:
+            if any(self.types.get(kind) == "14" for kind, *_ in self.raw.values()):
+                file.skip("springs")
             raise AnalysisImportError(f"The file has no solid elements, only {', '.join(file.unread) or 'other ones'}.")
         file.materials = {self.names.get(k, k): v for k, v in file.materials.items()}
+        for ref, group in self.cerig.items():
+            file.couple("CERIG", ref, group, distributed=False)
         self.connect(pairs)
         self.spread()
         inside = {n for ids in file.elements.values() for n in ids}
+        grounds = set()
+        refs = file.rigid.keys() | file.distributed.keys()
+        for name, (kind, _, _, nodes) in self.raw.items():
+            if self.types.get(kind) != "14":
+                continue
+            number = self.real[name]
+            values = self.constants.get(number, [])
+            axis = self.options.get((kind, 2), "0")
+            ground = set(nodes) - inside
+            if (len(nodes) != 2 or len(ground) != 1 or not inside.intersection(nodes) or axis not in ("1", "2", "3")
+                    or not values or number in self.modified or any(float(v or 0) for v in values[1:])
+                    or any(v != "0" for (t, i), v in self.options.items() if t == kind and i != 2)):
+                raise AnalysisImportError("COMBIN14 needs a grounded translation (KEYOPT(2)=1, 2 or 3) and only K on R.")
+            point = ground.pop()
+            i = int(axis) - 1
+            if point not in file.nodes or (point, i) not in file.held or point in refs or point in self.force:
+                raise AnalysisImportError("COMBIN14 needs a fixed, unloaded ground node.")
+            file.springs[name] = next(iter(inside.intersection(nodes))), i, float(values[0])
+            file.told.append(f"COMBIN14 {name}: fixed node {point} becomes SPRING1 ground; its reaction is K times extension.")
+            grounds.add(point)
+        if self.rotations & refs:
+            raise AnalysisImportError("A remote pilot with restrained rotations is not supported.")
+        inside.update(refs)
+        inside.update(grounds)
         if any(n not in inside and any(f) for n, f in self.force.items()):
             file.skip("a force on a remote point")
         if any(n not in inside for n, _ in file.held) and not {n for n, _ in file.held} >= set(file.nodes):
