@@ -487,7 +487,13 @@ def test_a_gmsh_crash_is_meshed_again_in_a_new_process(tmp_path, monkeypatch, cr
             return generate(dim)
         return crashed()
 
-    monkeypatch.setattr(sr, "_mesh_with_gmsh", sr._mesh_healed)  # Without the HXT attempt before the repairs.
+    again = sr._mesh_in_new_process
+
+    def first_here(step, work, size, deadline, **options):
+        # The first process is this one, without the HXT attempt before the repairs, so that it can be made to crash.
+        return again(step, work, size, deadline, **options) if "algorithm_3d" in options else sr._mesh_healed(step, work, size, **options)
+
+    monkeypatch.setattr(sr, "_mesh_in_new_process", first_here)
     monkeypatch.setattr(mesh, "generate", generate_until_crash)
     monkeypatch.setattr(mesh, "optimize", crashed)
     monkeypatch.setattr(sr, "_validate_element_jacobians",
@@ -504,12 +510,34 @@ def test_a_gmsh_crash_is_meshed_again_in_a_new_process(tmp_path, monkeypatch, cr
     assert len(runs) == (1 if crash in ("first mesh", "both processes") else 2)  # Gmsh is left alone after a crash.
     if crash == "both processes":
         assert (result["status"], result["code"]) == ("mesh_failed", "gmsh_error")
-        assert "so did a second attempt" in result["message"]
+        assert "twice" in result["message"]
         return
     assert result["status"] == "success", result
     with zipfile.ZipFile(package) as zf:
         jacobian = json.loads(zf.read(sr.MESH_METADATA_PATH))["quality"]["jacobian"]
     assert jacobian["new_process"] == "Delaunay" and jacobian["inverted_element_count"] == 0
+
+
+def test_a_mesh_that_takes_too_long_is_stopped(tmp_path, monkeypatch):
+    """It used to run inside the server, where a mesh without an end kept the project locked."""
+    import time
+    import zipfile
+
+    from app import simulation_runner as sr
+
+    step, package = tmp_path / "part.step", tmp_path / "part.aieng"
+    build123d.export_step(build123d.Box(120, 120, 60), str(step))
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.write(step, "geometry/generated.step")
+    before = package.read_bytes()
+    monkeypatch.setattr(sr, "MESH_TIME_LIMIT_S", 2.0)
+    started = time.monotonic()
+
+    result = sr.generate_mesh_for_package(package, mesh_size_mm=3)
+
+    assert (result["status"], result["code"]) == ("mesh_failed", "mesh_timeout"), result
+    assert "larger mesh_size_mm" in result["message"]
+    assert time.monotonic() - started < 10 and package.read_bytes() == before
 
 
 def test_a_failed_mesh_names_the_solids_that_overlap(tmp_path, monkeypatch):
