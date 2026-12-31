@@ -3144,7 +3144,7 @@ cheap derived fact at read time; it is self-healing when the logic improves.
 | Variable | Purpose |
 |----------|---------|
 | `AIENG_BROWSER` | Browser executable that prints the PDF report (default: the installed Chrome, Edge or Chromium) |
-| `AIENG_CADMPEG_CMD` | Path of the cadmpeg executable that reads native CAD parts for `aieng.convert_file` (default: `cadmpeg` on PATH; tested with 0.7.19) |
+| `AIENG_CADMPEG_CMD` | Path of the cadmpeg executable that reads native CAD parts for `aieng.convert_file` (default: `cadmpeg` on PATH, then `~/.aieng/programs`; tested with 0.7.19) |
 | `AIENG_PLATFORM_DATA` | Override the data directory (default `aieng-ui/data`) |
 | `AIENG_BACKEND_URL` | When set, forward tool calls to the running backend for live UI |
 | `AIENG_MCP_MANAGED_APPROVAL` | Set to `1` to route approval-gated external MCP calls through the workbench backend approval card; unavailable approval fails safe. When no approval surface (viewer) is connected, gated calls **fail fast** with `code: approval_surface_unavailable` instead of blocking to the approval timeout |
