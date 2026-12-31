@@ -495,9 +495,16 @@ def _deliver(source: Path, target: str, name: str, data: bytes, write_page: Call
     while folder.exists():
         number += 1
         folder = source.with_name(f"{stem}-for-{target}-{number}")
+    page_text = write_page(name, record)
     folder.mkdir()
-    (folder / name).write_bytes(data)
-    (folder / "README.md").write_text(write_page(name, record), encoding="utf-8")
+    try:
+        (folder / name).write_bytes(data)
+        (folder / "README.md").write_text(page_text, encoding="utf-8")
+    except OSError:
+        (folder / "README.md").unlink(missing_ok=True)
+        (folder / name).unlink(missing_ok=True)
+        folder.rmdir()
+        raise
     return {"status": "completed", "path": str(folder), "files": [name, "README.md"], **record}
 
 
