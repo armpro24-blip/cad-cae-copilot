@@ -168,6 +168,63 @@ if (not shape.isValid() or len(shape.Solids) != 1
 """
 
 
+def _program_files() -> Path:
+    """System Program Files, not a caller-supplied environment path."""
+    import ctypes
+
+    path = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 0x26, None, 0, path) != 0:
+        raise OSError("Program Files unavailable")
+    root = Path(path.value)
+    if not root.is_absolute() or root.drive.startswith("\\"):
+        raise OSError("Program Files is not local")
+    return root
+
+
+def _standard_freecad() -> list[Path]:
+    if os.name == "nt":
+        return [p / "bin" / "FreeCADCmd.exe" for p in _program_files().iterdir()
+                if re.fullmatch(r"FreeCAD(?: [0-9]+(?:\.[0-9]+)*)?", p.name, re.I)]
+    if sys.platform == "darwin":
+        return [Path("/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd")]
+    return [Path("/usr/bin/freecadcmd"), Path("/usr/local/bin/freecadcmd")]
+
+
+def _installed(path: Path) -> bool:
+    """Missing is fine; an uncertain candidate must block automatic selection."""
+    try:
+        for part in (*reversed(path.parents), path):
+            info = part.lstat()
+            if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or os.name != "nt" and (info.st_uid or info.st_mode & 0o022)):
+                raise OSError("Untrusted installation path")
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not os.access(path, os.X_OK):
+        raise OSError("Not an executable")
+    return True
+
+
+def _freecad_command() -> tuple[Path | None, str]:
+    ask = "Which trusted FreeCADCmd executable should I use? Provide its absolute path for FREECAD_CMD."
+    if "FREECAD_CMD" in os.environ:
+        path = Path(os.environ["FREECAD_CMD"])
+        if (path.is_absolute() and not path.drive.startswith("\\")
+                and path.name.lower() == ("freecadcmd.exe" if os.name == "nt" else "freecadcmd")
+                and path.is_file() and os.access(path, os.X_OK)):
+            return path, ""
+        return None, f"Invalid FREECAD_CMD. {ask}"
+
+    try:
+        found = [p for p in _standard_freecad() if _installed(p)]
+    except OSError:
+        return None, f"Could not verify a standard FreeCADCmd installation. {ask}"
+    if len(found) == 1:
+        return found[0], ""
+    reason = "Multiple standard FreeCADCmd installations found." if found else "No standard FreeCADCmd installation found."
+    return None, f"{reason} {ask}"
+
+
 def _freecad(command: Path, folder: Path, script: str) -> None:
     """Only fixed local code and scratch data, never a user document or macro."""
     path = folder / "rebuild.py"
@@ -177,7 +234,15 @@ def _freecad(command: Path, folder: Path, script: str) -> None:
                 "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TEMP", "TMP", "TMPDIR"):
         env[key] = str(folder)
     flags = subprocess.CREATE_NO_WINDOW | subprocess.IDLE_PRIORITY_CLASS if os.name == "nt" else 0
-    subprocess.run([str(command), "--safe-mode", "-u", str(folder / "user.cfg"), "-s", str(folder / "system.cfg"), str(path)],
+    # Safe mode alone still loads system Mod/*/Init.py, including third-party bridges.
+    modules = command.parent.parent / "Mod"
+    disabled = []
+    if modules.is_dir():
+        for module in modules.iterdir():
+            if module.name != "Part" and module.is_dir():
+                disabled.extend(["--disable-addon", module.name])
+    subprocess.run([str(command), "--safe-mode", *disabled, "-u", str(folder / "user.cfg"),
+                    "-s", str(folder / "system.cfg"), str(path)],
                    cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=_SECONDS,
                    creationflags=flags, check=True)
 
@@ -193,12 +258,10 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
         check = _checked([sys.executable, "-I", str(Path(__file__).with_name("step_check.py")), "--stock", str(step), str(solid)])
         _require_usable(check)
         record = _record(source, check, [], source.suffix, {"format": "STEP", "notes": []})
-        command = Path(os.environ.get("FREECAD_CMD", ""))
+        command, reason = _freecad_command()
         if not solid.is_file():
-            reason = "Rebuilding requires one solid without loose geometry."
-        elif not command.is_absolute() or not command.is_file():
-            reason = "Set FREECAD_CMD to the absolute path of FreeCADCmd to enable rebuilding."
-        else:
+            reason = f"Rebuilding requires one solid without loose geometry. {reason}".rstrip()
+        elif command is not None:
             try:
                 _freecad(command, folder, _REBUILD)
                 holes, volume = json.loads((folder / "checked.json").read_text())
