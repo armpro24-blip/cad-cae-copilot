@@ -283,7 +283,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  convertFile: (file: File, target: ConversionTarget, choice: ConversionChoice, signal: AbortSignal) => {
+  convertFile: (file: File, target: ConversionTarget, choice: ConversionChoice, signal?: AbortSignal) => {
     const form = new FormData();
     form.append("file", file);
     form.append("target", target);
@@ -291,6 +291,11 @@ export const api = {
     form.append("accept_not_read", JSON.stringify(choice.accepted ?? []));
     // Large files take minutes: they are read, written and read back.
     return request<Conversion>("/api/conversions", { method: "POST", body: form, signal, timeoutMs: 900000 });
+  },
+  convertedStep: async (download: string, name: string) => {
+    const response = await fetch(`${API}/api/conversions/${download}/model.step`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return new File([await response.blob()], name);
   },
   conversionUrl: (download: string) => `${API}/api/conversions/${download}.zip`,
   uploadFile: async (projectId: string, file: File) => {

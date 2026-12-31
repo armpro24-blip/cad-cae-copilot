@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
@@ -58,11 +58,24 @@ def register_conversion_routes(app: FastAPI, *, active_settings: Any) -> None:
                 said["download"] = await run_in_threadpool(keep, Path(made))
         return said
 
-    @app.get("/api/conversions/{name}.zip")
-    def download(name: str) -> FileResponse:
+    def stored(name: str) -> Path:
         path = store / f"{name}.zip"
         if not re.fullmatch(r"[0-9a-f]{32}", name) or not path.is_file():
             raise HTTPException(status_code=404, detail="This result is no longer stored. Convert the file again.")
+        return path
+
+    @app.get("/api/conversions/{name}/model.step")
+    def model(name: str) -> Response:
+        """The STEP file alone, so that the workbench can open it."""
+        with zipfile.ZipFile(stored(name)) as archive:
+            step = next((n for n in archive.namelist() if n.endswith(".step")), None)
+            if step is None:
+                raise HTTPException(status_code=404, detail="This result holds no STEP file.")
+            return Response(archive.read(step), media_type="model/step")
+
+    @app.get("/api/conversions/{name}.zip")
+    def download(name: str) -> FileResponse:
+        path = stored(name)
         with zipfile.ZipFile(path) as archive:
             title = archive.comment.decode("utf-8", errors="replace") or "converted"
         return FileResponse(path, media_type="application/zip", filename=f"{title}.zip")

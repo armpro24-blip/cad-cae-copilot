@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import type { ChatHistoryItem, PickedFace } from "../appTypes";
+import type { ChatHistoryItem, Notice, PickedFace } from "../appTypes";
+import { humanizeApiError } from "./apiError";
 
 import { api } from "../api";
 import { canonicalResultField } from "../components/viewer/resultFields";
@@ -299,21 +300,20 @@ export function useWorkbenchApp() {
     try {
       await task();
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      setNotice({ tone: "error", title: "Operation failed", detail });
+      setNotice({ tone: "error", title: "Operation failed", detail: humanizeApiError(error) });
     } finally {
       setBusy(false);
     }
   }
 
   /** Import a file into `intoProjectId`, or as a project of its own. */
-  async function runWorkbenchImportFlow(file: File, intoProjectId?: string | null) {
-    const step = (detail: string) => setNotice({ tone: "info", title: `Importing ${file.name}`, detail });
+  async function runWorkbenchImportFlow(file: File, intoProjectId?: string | null, after: Partial<Notice> = {}) {
+    const step = (detail: string) => setNotice({ tone: "info", title: `Importing ${file.name}`, detail, pending: true });
     await runBusyTask(async () => {
       step("Uploading");
       let projectId = intoProjectId;
       if (!projectId) {
-        projectId = (await api.createProject(file.name.replace(/\.(step|stp|aieng)$/i, "") || "Imported model")).id;
+        projectId = (await api.createProject(file.name.replace(/\.(step|stp|igs|iges|brep|brp|fcstd|aieng)$/i, "") || "Imported model")).id;
         await refreshProjects(projectId, runtime);
       }
       const isPackageUpload = /\.aieng$/i.test(file.name);
@@ -332,6 +332,7 @@ export function useWorkbenchApp() {
         tone: previewReady ? "success" : "error",
         title: !previewReady ? "Import failed" : isPackageUpload ? ".aieng package ready" : "STEP import complete",
         detail: previewReady ? "" : "No model could be read from this file",
+        ...(previewReady ? after : {}),
       });
     });
   }

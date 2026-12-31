@@ -11,10 +11,24 @@ const OWN: Record<string, ConversionTarget | null> = { ".inp": null, ".dat": nul
 
 export const ACCEPT = [...CAD, ...Object.keys(OWN)].join(",");
 
+/** Files that become a project as they are. */
+const OPENS = [".step", ".stp", ".igs", ".iges", ".brep", ".brp", ".fcstd", ".aieng"];
+
+/** Everything that can be opened in the workbench, native CAD parts included. */
+export const OPEN_ACCEPT = [...new Set([...OPENS, ...CAD])].join(",");
+
+// Creo ends its names with a version, as in part.prt.5.
+const suffixOf = (name: string) => /\.[^.]+$/.exec(name.toLowerCase().replace(/(\.prt)\.\d+$/, "$1"))?.[0] ?? "";
+
+/** "open" makes a project, "read" does so by way of STEP, and "convert" is for the conversion page. */
+export function wayIn(name: string): "open" | "read" | "convert" {
+  const suffix = suffixOf(name);
+  return OPENS.includes(suffix) ? "open" : CAD.includes(suffix) ? "read" : "convert";
+}
+
 /** What a file can become, or why it cannot be converted. */
 export function targetsFor(name: string): ConversionTarget[] | string {
-  // Creo ends its names with a version, as in part.prt.5.
-  const suffix = /\.[^.]+$/.exec(name.toLowerCase().replace(/(\.prt)\.\d+$/, "$1"))?.[0] ?? "";
+  const suffix = suffixOf(name);
   if (CAD.includes(suffix)) return ["step"];
   if (Object.hasOwn(OWN, suffix)) return ANALYSIS.filter((target) => target !== OWN[suffix]);
   if ([".step", ".stp"].includes(suffix)) return "Nearly every CAD program opens STEP files directly.";

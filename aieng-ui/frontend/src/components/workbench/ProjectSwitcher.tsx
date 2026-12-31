@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, FileOutput, FileUp, Plus, Trash2 } from "lucide-react";
 
 import { api } from "../../api";
+import { OPEN_ACCEPT } from "../../app/conversion";
 import { formatRelativeTime, projectStatusInfo } from "../../app/projectStatus";
 import type { Notice } from "../../appTypes";
 import type { ProjectRecord } from "../../types";
@@ -85,7 +86,7 @@ export function ProjectSwitcher({
               <span>Import as new project</span>
               <input
                 type="file"
-                accept=".step,.stp,.igs,.iges,.brep,.brp,.FCStd,.aieng"
+                accept={OPEN_ACCEPT}
                 disabled={busy}
                 onChange={(event) => {
                   const file = event.target.files?.[0];

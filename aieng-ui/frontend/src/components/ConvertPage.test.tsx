@@ -9,7 +9,7 @@ const convert = vi.spyOn(api, "convertFile");
 const answer = (value: Partial<Conversion>) => convert.mockResolvedValueOnce({ status: "completed", ...value });
 
 function open(name: string) {
-  render(<ConvertPage />);
+  render(<ConvertPage handed={null} onClosed={() => {}} onOpen={() => {}} />);
   fireEvent.change(screen.getByLabelText("File to convert"), { target: { files: [new File(["x"], name)] } });
 }
 
@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); convert.mockReset(); });
 
 it("stays closed until its address is opened", async () => {
   window.location.hash = "";
-  render(<ConvertPage />);
+  render(<ConvertPage handed={null} onClosed={() => {}} onOpen={() => {}} />);
   expect(screen.queryByRole("dialog")).toBeNull();
   window.location.hash = "#convert";
   fireEvent(window, new Event("hashchange"));
@@ -74,4 +74,17 @@ it("says why nothing was delivered", async () => {
   fireEvent.click(screen.getByText("STEP"));
   expect(await screen.findByText("The file holds no closed solid.")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+});
+
+it("shows an answer that was reached elsewhere and opens its STEP file", () => {
+  const file = new File(["x"], "gear.sldprt");
+  const result: Conversion = { status: "completed", download: "abc", warnings: ["A solid has no volume."] };
+  const onOpen = vi.fn();
+  const onClosed = vi.fn();
+  render(<ConvertPage handed={{ file, result }} onClosed={onClosed} onOpen={onOpen} />);
+  expect(screen.getByText("A solid has no volume.")).toBeTruthy();
+  fireEvent.click(screen.getByText("Open in the workbench"));
+  expect(onOpen).toHaveBeenCalledWith(file, result);
+  expect(onClosed).toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

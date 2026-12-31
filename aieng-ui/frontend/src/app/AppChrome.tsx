@@ -18,10 +18,12 @@ import { ProjectSwitcher } from "../components/workbench/ProjectSwitcher";
 import { RunApproval } from "../components/workbench/RunApproval";
 import { StatusStrip } from "../components/workbench/StatusStrip";
 import { UndoRedo } from "../components/workbench/UndoRedo";
+import { OPEN_ACCEPT } from "./conversion";
 import { diameterFocus } from "./changeHighlights";
 import { isEmbedMode } from "./embed";
 import { resolveOnboarding } from "./onboarding";
 import { useBrowserStorageState } from "./useBrowserStorageState";
+import { useFileIntake } from "./useFileIntake";
 import type { useWorkbenchApp } from "./useWorkbenchApp";
 import { staleResult } from "./verdicts";
 
@@ -33,7 +35,6 @@ export function AppChrome({ app }: AppChromeProps) {
   const embed = isEmbedMode();
   const [inspectorOpen, setInspectorOpen] = useBrowserStorageState("aieng.inspector.open", true, { storage: "local" });
   const [reviewPacketExporting, setReviewPacketExporting] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [compareGlb, setCompareGlb] = useState<ArrayBuffer | null>(null);
   const change = app.shownChange?.change;
   const focus = useMemo(() => diameterFocus(change, app.brepSnapshot), [change, app.brepSnapshot]);
@@ -58,6 +59,7 @@ export function AppChrome({ app }: AppChromeProps) {
     selectedProjectName: app.selectedProject?.name,
     status: app.selectedProject?.status,
   });
+  const intake = useFileIntake(app, { into: guide.kind === "none" ? null : app.selectedId, enabled: !embed });
   const projectApprovals = useMemo(
     () => app.pendingApprovals.filter((item) => !item.projectId || item.projectId === app.selectedId),
     [app.pendingApprovals, app.selectedId],
@@ -68,16 +70,6 @@ export function AppChrome({ app }: AppChromeProps) {
   const showInspector = Boolean(app.selectedProject) && !app.designReview && inspectorOpen;
   const showBrowser = !embed && !app.sidebarCollapsed && Boolean(app.brepSnapshot) && guide.kind !== "unreadable";
   const result = app.summary?.cae?.result_summary;
-
-  // Busy also covers project management, and the import notice can be dismissed.
-  async function importFile(file: File, projectId?: string | null) {
-    setImporting(true);
-    try {
-      await app.runWorkbenchImportFlow(file, projectId);
-    } finally {
-      setImporting(false);
-    }
-  }
 
   async function exportReviewSupportPacket() {
     if (!app.selectedId) return;
@@ -123,7 +115,8 @@ export function AppChrome({ app }: AppChromeProps) {
         }}
       />
       <div className={embed ? "wb embed-mode" : "wb"}>
-        <ConvertPage />
+        <ConvertPage handed={intake.handed} onClosed={intake.clearHanded} onOpen={(file, result) => void intake.openConverted(file, result)} />
+        {intake.dragging && <div className="wb-drop" aria-hidden><span>Drop to open</span></div>}
         {!embed && (
           <header className="wb-top">
             <button
@@ -143,7 +136,7 @@ export function AppChrome({ app }: AppChromeProps) {
               busy={app.busy}
               runBusyTask={app.runBusyTask}
               refreshProjects={app.refreshProjects}
-              onImport={(file) => void importFile(file)}
+              onImport={(file) => void intake.take(file)}
               setNotice={app.setNotice}
             />
             {app.revision && app.revision.canUndo !== undefined && (
@@ -263,17 +256,17 @@ export function AppChrome({ app }: AppChromeProps) {
             onViewChange={app.setViewAxes}
             brepSnapshot={app.brepSnapshot}
             onboarding={guide.kind !== "none" && (
-              <OnboardingGuide guide={guide} projectId={app.selectedId} importing={importing}>
+              <OnboardingGuide guide={guide} projectId={app.selectedId} importing={intake.importing}>
                 {!embed && (
                   <div className="wb-start-import">
                     <label className="wb-button is-primary">
                       <input
                         type="file"
-                        accept=".step,.stp,.igs,.iges,.brep,.brp,.FCStd,.aieng"
+                        accept={OPEN_ACCEPT}
                         disabled={app.busy}
                         onChange={(event) => {
                           const file = event.target.files?.[0];
-                          if (file) void importFile(file, app.selectedId);
+                          if (file) void intake.take(file, app.selectedId);
                         }}
                       />
                       <span>Choose a CAD or .aieng file</span>

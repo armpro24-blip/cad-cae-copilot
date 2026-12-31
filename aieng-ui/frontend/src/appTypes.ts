@@ -17,6 +17,8 @@ export type Notice = {
   /** When set, a drafted `/command` rendered as a one-click copy chip (Read+Handoff). */
   command?: string;
   action?: { label: string; run(): void };
+  /** Work that is still running: stays until the next notice replaces it. */
+  pending?: boolean;
 };
 
 export type ChatHistoryItem = {
