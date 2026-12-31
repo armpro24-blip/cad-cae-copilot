@@ -271,6 +271,7 @@ def test_no_partial_brep_delivery(tmp_path):
 
 def test_freecad_requires_checked_step(tmp_path, monkeypatch):
     monkeypatch.delenv("FREECAD_CMD", raising=False)
+    monkeypatch.setattr(cad_convert, "_standard_freecad", lambda: [])
     source = tmp_path / "plate.stp"
     request = {"source_path": str(source), "target": "freecad"}
     assert convert_file(request)["code"] == "bad_input"
@@ -279,5 +280,68 @@ def test_freecad_requires_checked_step(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [source]
     b3d.export_step(_box(-3, 10, 4, 2), source)
     said = convert_file(request)
-    assert said["target"] == "step" and "FREECAD_CMD" in said["warnings"][0]
+    assert said["target"] == "step" and "No standard FreeCADCmd" in said["warnings"][0]
+    assert "Which trusted FreeCADCmd" in said["warnings"][0] and "FREECAD_CMD" in said["warnings"][0]
     assert (Path(said["path"]) / "plate.step").read_bytes() == source.read_bytes()
+
+
+def test_freecad_discovery_and_override(tmp_path, monkeypatch):
+    monkeypatch.delenv("FREECAD_CMD", raising=False)
+    name = "FreeCADCmd.exe" if os.name == "nt" else "freecadcmd"
+    commands = [tmp_path / version / "bin" / name for version in ("FreeCAD 1.0", "FreeCAD 1.1")]
+    for command in commands:
+        command.parent.mkdir(parents=True)
+        command.touch(mode=0o755)
+    if os.name == "nt":
+        monkeypatch.setattr(cad_convert, "_program_files", lambda: tmp_path)
+    else:
+        monkeypatch.setattr(cad_convert, "_standard_freecad", lambda: commands)
+        # Temporary directories are not system-owned.
+        monkeypatch.setattr(cad_convert, "_installed", Path.is_file)
+
+    selected, reason = cad_convert._freecad_command()
+    assert selected is None and "Multiple" in reason and "Which trusted FreeCADCmd" in reason
+    monkeypatch.setenv("FREECAD_CMD", str(commands[1]))
+    assert cad_convert._freecad_command() == (commands[1], "")
+    commands[1].unlink()
+    for override in (str(commands[1]), "", name, str(tmp_path)):
+        monkeypatch.setenv("FREECAD_CMD", override)
+        selected, reason = cad_convert._freecad_command()
+        assert selected is None and "Invalid FREECAD_CMD" in reason and "Which trusted FreeCADCmd" in reason
+    monkeypatch.delenv("FREECAD_CMD")
+    assert cad_convert._freecad_command() == (commands[0], "")
+
+
+def test_uncertain_freecad_is_not_executed(tmp_path, monkeypatch):
+    monkeypatch.delenv("FREECAD_CMD", raising=False)
+    suspect = tmp_path / "FreeCADCmd.exe"
+    suspect.mkdir()
+    monkeypatch.setattr(cad_convert, "_standard_freecad", lambda: [suspect])
+    monkeypatch.setattr(cad_convert, "_freecad", lambda *args: pytest.fail("unexpected launch"))
+    source = tmp_path / "box.step"
+    b3d.export_step(_box(0, 3, 4, 5), source)
+    said = convert_file({"source_path": str(source), "target": "freecad"})
+    assert said["target"] == "step" and "Could not verify" in said["warnings"][0]
+    assert "Which trusted FreeCADCmd" in said["warnings"][0]
+    assert (Path(said["path"]) / "box.step").read_bytes() == source.read_bytes()
+
+
+def test_invalid_freecad_override_not_hidden_by_unsupported_geometry(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREECAD_CMD", "relative")
+    source = tmp_path / "pair.step"
+    b3d.export_step(b3d.Compound(children=[_box(x, 1, 2, 3) for x in (0, 5)]), source)
+    said = convert_file({"source_path": str(source), "target": "freecad"})
+    assert said["target"] == "step"
+    assert "one solid" in said["warnings"][0] and "Invalid FREECAD_CMD" in said["warnings"][0]
+
+
+def test_freecad_disables_system_addons(tmp_path, monkeypatch):
+    command = tmp_path / "bin" / "FreeCADCmd.exe"
+    for module in ("Part", "FreecadRobustMCPBridge", "Extra"):
+        (tmp_path / "Mod" / module).mkdir(parents=True)
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append(args))
+    cad_convert._freecad(command, tmp_path, "")
+    args, = calls
+    assert "--safe-mode" in args
+    assert {args[i + 1] for i, v in enumerate(args) if v == "--disable-addon"} == {"FreecadRobustMCPBridge", "Extra"}
