@@ -1309,6 +1309,16 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 "code": "missing_project_id",
                 "message": "project_id is required.",
             }
+        from ..beside_original import place, wanted_file
+
+        wanted = None
+        if inp.get("output_path"):
+            try:
+                wanted = wanted_file(inp["output_path"], (".pdf", ".html"))
+            except ValueError as exc:
+                return {"ok": False, "tool": "report.generate", "status": "error",
+                        "code": "invalid_output_path", "message": str(exc)}
+            inp = {**inp, "format": wanted.suffix.lower()[1:]}
         validated = None
         try:
             envelope = inp.get("load_envelope")
@@ -1392,6 +1402,11 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 pdf_path = str(report_file.with_suffix(".pdf"))
             except (PdfUnavailable, OSError) as exc:
                 pdf_error = str(exc)
+        placed: dict[str, Any] = {}
+        if wanted and inp["format"] == "html":
+            placed = place(html_text.encode("utf-8"), wanted)
+        elif wanted and pdf_path:
+            placed = place(Path(pdf_path).read_bytes(), wanted)
         include_html = bool(inp.get("include_html") or inp.get("includeHtml")) or written is None
         analysis = result.get("analysis") if isinstance(result.get("analysis"), dict) else {}
         margin = analysis.get("margin") if isinstance(analysis.get("margin"), dict) else None
@@ -1404,6 +1419,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "format": "pdf" if pdf_path else "html",
             "report_path": written,
             **({"pdf_path": pdf_path} if pdf_path else {}),
+            **placed,
             "report_relpath": f"reports/{report_file.name}" if written else None,
             "html_bytes": len(html_text.encode("utf-8")),
             "summary": {
@@ -2133,7 +2149,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         _tool_report_generate,
         description=(
             "Write existing evidence and limitations to reports/ as standalone HTML (+PDF if "
-            "requested). Returns path and summary. No build, mesh, solve or post-processing. It never "
+            "requested). Returns path and summary. No build, mesh or solve. It never "
             "writes into the .aieng package. load_envelope checks archived loaded-face Ux/Uy/Uz "
             "absolute limits (mm). For coverage include ALL requested load_cases_n even "
             "missing/unsolved directions, else unchecked. cad_review rechecks ordered targets with "

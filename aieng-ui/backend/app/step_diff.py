@@ -389,15 +389,19 @@ class Rows:
     def __init__(self):
         self.rows: list[dict] = []
 
-    def add(self, kind: str, faces: list, values: list | None = None) -> None:
+    def add(self, kind: str, faces: list, values: list | None = None, by=None) -> None:
+        """``by``: the shift in x, y and z. It is kept only while every change in the row has the same one."""
+        by = None if by is None else [_mm(v) + 0.0 for v in by]
         values = [_mm(v) for v in values or []]
         for number, row in enumerate(self.rows):
             if row["kind"] == kind and row["values"] == values and kind != "shape":
                 row["count"] += 1
+                if row.get("by") != by:
+                    row.pop("by", None)
                 break
         else:
             number = len(self.rows)
-            self.rows.append({"kind": kind, "values": values, "count": 1})
+            self.rows.append({"kind": kind, "values": values, "count": 1, **({"by": by} if by else {})})
         for face in faces:
             face.row = number
 
@@ -425,7 +429,8 @@ def _whole_solids(old: Part, new: Part, rows: Rows) -> None:
                    and abs(sum(f.area for f in before[i]) - sum(f.area for f in after[j])) <= 1e-5 * sum(f.area for f in before[i]))
     for distance, i, j in pairs:
         if i in before and j in after:
-            rows.add("solid_moved", _free(before.pop(i)) + _free(after.pop(j)), [distance])
+            by = middle(after[j]) - middle(before[i])
+            rows.add("solid_moved", _free(before.pop(i)) + _free(after.pop(j)), [distance], by)
     # A solid that touches the box of one on the other side was reworked rather than replaced.
     box = lambda faces: np.concatenate([np.min([f.box[:3] for f in faces], axis=0), np.max([f.box[3:] for f in faces], axis=0)])  # noqa: E731
     reworked = {(i, j) for i in before for j in after if (a := box(before[i])) is not None and (b := box(after[j])) is not None
@@ -487,7 +492,8 @@ def _round_changes(old: list[Round], new: list[Round], rows: Rows, tol: float, f
         for i, j in zip(*linear_sum_assignment(cost)):
             if cost[i, j] < far:
                 take(before[i], after[j])
-                rows.add(f"{name(before[i])}_moved", free(before[i], after[j]), [size(before[i]), cost[i, j]])
+                rows.add(f"{name(before[i])}_moved", free(before[i], after[j]), [size(before[i]), cost[i, j]],
+                         after[j].middle - before[i].middle)
     for rounds, word in ((left_old, "removed"), (left_new, "added")):
         for r in rounds:
             if r.full:

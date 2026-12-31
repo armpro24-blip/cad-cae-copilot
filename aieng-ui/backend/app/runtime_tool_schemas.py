@@ -1057,6 +1057,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "old_path": {"type": "string", "description": "Absolute path of the earlier version."},
             "new_path": {"type": "string", "description": "Absolute path of the later version."},
+            "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html."},
         },
         "additionalProperties": False,
     },
@@ -1112,20 +1113,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
                 },
             },
+            "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html. Replaces format."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
-                "description": (
-                    "html (default) or pdf. pdf writes the PDF beside the HTML, printed by the "
-                    "Chrome, Edge or Chromium on this machine."
-                ),
+                "description": "Default html. pdf needs Chrome, Edge or Chromium.",
             },
             "include_html": {
                 "type": "boolean",
-                "description": (
-                    "Also return the HTML inline (~60 KB). Default false: the report is "
-                    "written to <project>/reports/ and its path returned."
-                ),
+                "description": "Also return the HTML inline (~60 KB).",
             },
         },
         "additionalProperties": True,
@@ -1138,11 +1134,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {
                 "type": "string",
-                "description": "Workbench project ID whose current .aieng package should be checked.",
+                "description": "Project to check.",
             },
             "package_path": {
                 "type": "string",
-                "description": "Optional explicit .aieng package path for local/offline checks.",
+                "description": "Or the path of a package.",
             },
         },
         "additionalProperties": True,
