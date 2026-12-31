@@ -13,7 +13,7 @@ from typing import Any
 from .. import operation_receipt as _receipt
 from fastapi import HTTPException
 
-from ..beside_original import copies
+from ..beside_original import copies, export
 from ..legacy_app_symbols import sync_main_symbols
 from ..made_by import remember
 
@@ -317,12 +317,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
     )
 
     def _tool_cad_export_step(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
-        from ..step_export import export_step
-
-        result = export_step(active_settings, inp)
-        if result["status"] == "completed":
-            made = [result[key] for key in ("path", "change_list_path") if result.get(key)]
-            result.update(copies(active_settings, inp["project_id"], made))
+        result = export(active_settings, inp)
         if inp.get("step_member") == "undo":
             result["drawing"] = None  # Suppress the runtime's live drawing refresh, even on rejection.
         return result
@@ -332,7 +327,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         _tool_cad_export_step,
         destructive=True,
         description=(
-            "STEP to exports/: current (default), source (original + SHA256), undo (one undo without "
+            "STEP, or STL for 3D printing (one file per part): current (default), source (original + SHA256), undo (one undo without "
             "applying; live expected_revision_id required, no overwrite). "
             "include_changes: new current only, measured source → generated .changes.md. "
             "Overwrite only with explicit permission. Check returned "

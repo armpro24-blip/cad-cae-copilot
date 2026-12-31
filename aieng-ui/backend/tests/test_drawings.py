@@ -103,6 +103,28 @@ def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     assert any("irregular hole" in line for line in missing)
 
 
+def test_trimmed_bore_is_not_a_through_hole_or_a_shorter_blind_hole() -> None:
+    from build123d import Box, Cone, Cylinder, Pos
+
+    from app.drawing_sheet import _holes, _rounds
+
+    plate = Box(30, 20, 12)
+    blind = plate - Pos(0, 0, 2) * Cylinder(2, 10)
+    stepped = blind - Pos(0, 0, 4) * Cylinder(4, 6)
+    interrupted = stepped - Pos(0, 0, 0.5) * Cone(2, 4, 1)
+    # A side pocket trims the transition, but the drill still stops above the web.
+    for part in (blind - Pos(6, 0, 2) * Box(10, 4, 1),
+                 blind - Pos(0, 0, -3) * Box(8, 8, 2),
+                 interrupted - Pos(6, 0, 0.5) * Box(10, 10, 2)):
+        holes, unclear = _holes(part, _rounds(part)[0])
+        assert not holes
+        assert unclear == 1
+    for part, expected in ((blind, "%%c4 x 9 DEEP"), (stepped, "%%c4 x 9 DEEP, CBORE %%c8 x 5 DEEP")):
+        holes, unclear = _holes(part, _rounds(part)[0])
+        assert not unclear
+        assert [text for _, text in holes] == [expected]
+
+
 def test_separate_coaxial_holes_keep_their_callouts() -> None:
     from build123d import Box, Cylinder, Pos
 

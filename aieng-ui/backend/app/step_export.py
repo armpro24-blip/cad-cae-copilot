@@ -86,8 +86,7 @@ def _destination(settings: Settings, pid: str, output: str) -> Path:
     if (path.suffix.lower() not in (".step", ".stp") or path.is_reserved()
             or any(c in path.name for c in ":/\\\0")
             or not (output == path.name or (path.is_absolute() and path.parent == folder))):
-        raise ValueError("Pass only a filename ending in .step or .stp. It is written to the project's exports folder, "
-                         "and a copy is placed beside the file the user imported.")
+        raise ValueError("Use a filename, or a full path in a folder of the user, ending in .step, .stp or .stl.")
     target = folder / path.name
     for entry in (base, folder, target):
         try:
@@ -105,6 +104,52 @@ def _destination(settings: Settings, pid: str, output: str) -> Path:
     if source and (source == target.resolve() or (source.exists() and target.exists() and source.samefile(target))):
         raise ValueError("Cannot replace the project's source STEP.")
     return target
+
+
+def export_stl(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
+    """Current geometry as STL in mm for a slicer, one file per named part."""
+    from build123d import export_stl as write_stl
+    from build123d import import_step
+
+    pid = str(inp.get("project_id") or "")
+    if inp.get("step_member", "current") != "current" or inp.get("include_changes"):
+        return {"status": "error", "code": "invalid_request", "message": "STL holds the current geometry only."}
+    try:
+        wanted = _destination(settings, pid, str(Path(str(inp["output_path"])).with_suffix(".step"))).with_suffix(".stl")
+        content, geometry_id = current_step(settings, pid)
+        with tempfile.TemporaryDirectory(prefix="aieng-stl-") as work:
+            step = Path(work) / "model.step"
+            step.write_bytes(content)
+            shape = import_step(step)
+            while len(shape.children) == 1:
+                shape = shape.children[0]
+            made: dict[str, tuple[bytes, dict[str, Any]]] = {}
+            for part in shape.children or (shape,):
+                label = re.sub(r"[^\w.-]+", "_", part.label or "part")
+                name, number = wanted.name if not shape.children else f"{wanted.stem}-{label}.stl", 2
+                while name in made:
+                    name, number = f"{wanted.stem}-{label}-{number}.stl", number + 1
+                mesh = Path(work) / "part.stl"
+                if not write_stl(part, mesh, tolerance=0.05, angular_tolerance=0.2):
+                    return {"status": "error", "code": "export_failed", "message": f"{part.label or 'The part'} could not be meshed."}
+                size = [round(value, 2) for value in part.bounding_box().size]
+                made[name] = (mesh.read_bytes(), {"file": name, "size_mm": size})
+        targets = {_destination(settings, pid, f"{Path(name).stem}.step").with_suffix(".stl"): data for name, (data, _) in made.items()}
+        if inp.get("overwrite") is not True and any(target.exists() for target in targets):
+            return {"status": "error", "code": "file_exists", "message": "Choose a new filename or authorize overwrite."}
+        wanted.parent.mkdir(exist_ok=True)
+        for target, data in targets.items():
+            staged = target.with_name(f".{target.name}.new")
+            staged.write_bytes(data)
+            staged.replace(target)
+    except NoGeometry as exc:
+        return {"status": "error", "code": "no_geometry", "message": str(exc)}
+    except ValueError as exc:
+        return {"status": "error", "code": "invalid_output_path", "message": str(exc)}
+    except (OSError, zipfile.BadZipFile) as exc:
+        return {"status": "error", "code": "export_failed", "message": str(exc)}
+    return {"status": "completed", "paths": [str(target) for target in targets], "unit": "mm",
+            "parts": [part for _, part in made.values()], "geometry_id": geometry_id}
 
 
 def export_step(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
