@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as _xml_escape
 
+from .beside_original import save
 from aieng.standards import (
     DEEP_GROOVE_BALL_BEARING_PRESETS,
     METRIC_BOLT_PRESETS,
@@ -707,8 +708,15 @@ def generate_bom(
     project_id: str | None,
     package_path: str | None,
     fmt: str | None = None,
+    extra_items: list[dict[str, Any]] | None = None,
+    output_path: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a Bill of Materials from the current project parts."""
+    """Generate a Bill of Materials from the current project parts, and save it when ``output_path`` is given."""
+    if output_path is not None:
+        fmt = Path(output_path).suffix.lower().lstrip(".")
+        if fmt not in ("xlsx", "csv") or not project_id:
+            return {"status": "error", "code": "invalid_output_path",
+                    "message": "Give project_id and a filename or full path ending in .xlsx or .csv."}
     pkg = _resolve_package_path(active_settings, project_id, package_path)
     if pkg is None:
         return {
@@ -807,7 +815,9 @@ def generate_bom(
         else:
             deduped[key] = dict(item)
 
-    bom = list(deduped.values())
+    # Bought parts that nobody modelled, such as the screws.
+    bom = [*deduped.values(), *({"part_type": "standard_part", "standard_part": True, "source_library": "added", **item}
+                                for item in extra_items or [])]
     total_parts = sum(i["quantity"] for i in bom)
 
     result: dict[str, Any] = {
@@ -866,4 +876,16 @@ def generate_bom(
         result["xlsx_base64"] = base64.b64encode(workbook).decode("ascii")
         result["xlsx_content_type"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
+    if output_path is not None:
+        # Excel reads a CSV as UTF-8 only with the leading mark.
+        content = result.pop("csv").encode("utf-8-sig") if fmt == "csv" else workbook
+        for key in ("xlsx_base64", "xlsx_content_type"):
+            result.pop(key, None)
+        try:
+            result.update(save(active_settings, project_id, output_path, content))
+        except ValueError:
+            return {"status": "error", "code": "invalid_output_path",
+                    "message": "Use a filename, or a full path on a drive with a letter, ending in .xlsx or .csv."}
+        except OSError as exc:
+            return {"status": "error", "code": "export_failed", "message": str(exc)}
     return result
