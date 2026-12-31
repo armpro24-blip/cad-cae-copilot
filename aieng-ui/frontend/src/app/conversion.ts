@@ -1,7 +1,7 @@
 import type { Conversion, ConversionTarget } from "../api";
 
 export const TARGETS: Record<ConversionTarget, string> = {
-  step: "STEP", abaqus: "Abaqus", ansys: "Ansys", nastran: "Nastran", calculix: "CalculiX",
+  step: "STEP", freecad: "FreeCAD", abaqus: "Abaqus", ansys: "Ansys", nastran: "Nastran", calculix: "CalculiX",
 };
 
 const ANALYSIS: ConversionTarget[] = ["abaqus", "ansys", "nastran", "calculix"];
@@ -9,7 +9,9 @@ export const CAD = [".sldprt", ".ipt", ".prt", ".catpart", ".f3d", ".fcstd", ".i
 /** A .inp or .dat file can come from two programs, so those offer every target. */
 const OWN: Record<string, ConversionTarget | null> = { ".inp": null, ".dat": null, ".bdf": "nastran", ".nas": "nastran", ".cdb": "ansys" };
 
-export const ACCEPT = [...CAD, ...Object.keys(OWN)].join(",");
+const STEP = [".step", ".stp"];
+
+export const ACCEPT = [...CAD, ...STEP, ...Object.keys(OWN)].join(",");
 
 /** Files that become a project as they are. */
 const OPENS = [".step", ".stp", ".igs", ".iges", ".brep", ".brp", ".fcstd", ".aieng"];
@@ -31,7 +33,7 @@ export function targetsFor(name: string): ConversionTarget[] | string {
   const suffix = suffixOf(name);
   if (CAD.includes(suffix)) return ["step"];
   if (Object.hasOwn(OWN, suffix)) return ANALYSIS.filter((target) => target !== OWN[suffix]);
-  if ([".step", ".stp"].includes(suffix)) return "Nearly every CAD program opens STEP files directly.";
+  if (STEP.includes(suffix)) return ["freecad"];
   if ([".sldasm", ".iam", ".catproduct", ".asm", ".f3z"].includes(suffix)) return "Assemblies are not read. Save the assembly as STEP in its CAD program, or convert the parts one by one.";
   return "This file type is not read.";
 }
