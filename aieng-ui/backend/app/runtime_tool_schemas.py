@@ -1827,11 +1827,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "max_brep_interference_pairs": {
                 "type": "integer", "minimum": 0, "maximum": 1000,
-                "description": "Hard limit on automatic STEP interference pairs, including zero. Omit for bounded adaptive checks. Inspect coverage before claiming the assembly is clear.",
+                "description": "Limit on automatic STEP interference pairs. Omit for adaptive checks. Inspect coverage before claiming the assembly is clear.",
             },
             "request_is_real_target": {
                 "type": "boolean",
-                "description": "Set true when the user asked for an accurate representation of a real product/character/vehicle (adds a risk trigger).",
+                "description": "True when the user wants an accurate copy of a real product, character or vehicle.",
+            },
+            "fits_onto": {
+                "type": "string",
+                "description": "Project_id or part name this part mounts on: checks contact, collisions and holes.",
             },
         },
         "additionalProperties": False,

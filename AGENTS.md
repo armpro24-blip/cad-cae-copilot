@@ -143,7 +143,7 @@ If several like features fit and none is selected, ask which.
 
 **Before calling a part done:** `cad.design_review` for manufacturability, symmetry and
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
-`ready` / `needs_repair` verdict.
+verdict. Mounts on another part: add `fits_onto` (its project_id).
 
 **"This"** is `selection` in `aieng.agent_context {}` while `selection_state` is
 `current`; else ask. **STEP**: `cad.export_step`; other software: `aieng.export_handoff`; one

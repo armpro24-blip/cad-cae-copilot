@@ -7015,6 +7015,37 @@ def _assembly_checks(
     return snapshot, struct, explicit_results
 
 
+def _fit_onto(settings: Any, project_id: str, onto: str, step: bytes | None, solids: list[dict]) -> dict[str, Any]:
+    """Check this project's part against a part of its own, or against everything in another project."""
+    from .fit_check import check_fit
+
+    solids = [body for body in solids if not body.get("assembly")]
+    names = {str(body.get("name") or body["id"]) for body in solids}
+    if onto in names:
+        other_step = step
+        other = [{**body, "chosen": str(body.get("name") or body["id"]) == onto} for body in solids]
+        solids = [{**body, "chosen": not chosen["chosen"]} for body, chosen in zip(solids, other)]
+        if len(names) < 2:
+            return {"status": "error", "code": "nothing_to_fit", "message": f"{onto} is the only part of this project."}
+    else:
+        pkg, err = _resolve_package_for_assembly(settings, onto)
+        if err is not None:
+            return {"status": "error", "code": "fits_onto_not_found",
+                    "message": f"fits_onto {onto!r} is neither another project_id nor a part here: {', '.join(sorted(names))}."}
+        with zipfile.ZipFile(pkg) as archive:
+            topology = json.loads(archive.read("geometry/topology_map.json")) if "geometry/topology_map.json" in archive.namelist() else {}
+            if onto == project_id:  # the part was built in place of the one that was imported
+                members, topology = archive.namelist(), {}
+                other_step = archive.read(_IMPORTED_STEP) if {_IMPORTED_STEP, "geometry/generated.step"} <= set(members) else None
+            else:
+                other_step = _assembly_step(archive, topology)
+        other = None if onto == project_id else [e for e in topology.get("entities", [])
+                 if isinstance(e, dict) and e.get("type") == "solid" and not e.get("assembly")]
+    if not step or not other_step:
+        return {"verdict": "unknown", "reason": "No STEP geometry to compare: this project needs a built part, the other a STEP."}
+    return check_fit(step, other_step, solids, other)
+
+
 def diagnose(
     settings: Any, project_id: str, inp: dict[str, Any] | None = None,
     *, expected_step: bytes | None = None,
@@ -7030,6 +7061,8 @@ def diagnose(
     until ``ready`` before presenting. Mutates nothing.
     """
     from aieng.converters.geometry_targets import validate_geometry_targets
+
+    from .fit_check import problems as fit_problems_of
 
     inp = inp or {}
     # Defer the sweep to combine it with the brief's targets and diagnosis budget.
@@ -7075,6 +7108,11 @@ def diagnose(
     evidence, struct, explicit_results = _assembly_checks(
         project_id, topo, fg, step_bytes, brief_targets, max_pairs, inp,
     )
+    fit = None
+    if inp.get("fits_onto"):
+        fit = _fit_onto(settings, project_id, str(inp["fits_onto"]), step_bytes, solids)
+        if fit.get("status") == "error":
+            return fit
     brep_honesty = evidence.get("brep_honesty")
     brep_pair_coverage = evidence.get("brep_pair_coverage")
     collisions = evidence.get("interference", {}).get("examples", [])
@@ -7159,6 +7197,9 @@ def diagnose(
     if part_count >= 2 and fid_level == "crude":
         blocking.append("modeling fidelity is 'crude' on a multi-part model")
 
+    fit_problems = fit_problems_of(fit) if fit else []
+    blocking.extend(fit_problems)
+
     verdict = "needs_repair" if blocking else "ready"
 
     spatial_ids = {
@@ -7169,6 +7210,10 @@ def diagnose(
         action for action in (dr.get("actions") or [])
         if action.get("finding_id") not in spatial_ids
     ]
+    repair_actions.extend({
+        "source": "fit_check", "issue": issue,
+        "fix": "Move the part or its holes, then re-run cad.diagnose with the same fits_onto. A gap the user wants is fine: say so.",
+    } for issue in fit_problems)
     for issue in unresolved_brief:
         repair_actions.append({
             "source": "validate_targets",
@@ -7227,6 +7272,7 @@ def diagnose(
         "structural": struct["summary"],
         "brief_targets": (tv.get("summary") if isinstance(tv, dict) else None),
         "reference_image": has_ref,
+        **({"fit": fit} if fit else {}),
     }
     snapshot.update(evidence)
     if "interference" in evidence:
