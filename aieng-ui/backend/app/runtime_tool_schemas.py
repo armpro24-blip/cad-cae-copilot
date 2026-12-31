@@ -1097,15 +1097,14 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": "Tolerance, roughness of a diameter.",
                 "items": {
                     "type": "object",
-                    "required": ["diameter_mm"],
-                    "anyOf": [{"required": ["tolerance"]}, {"required": ["ra_um"]}],
+                    "required": ["diameter_mm", "tolerance"],
                     "properties": {
                         "diameter_mm": {"type": "number"},
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
                                       "description": "Shaft k5, hole H7, ±0.02"},
                         "ra_um": {"type": "number", "exclusiveMinimum": 0,
-                                  "description": "Of the round surface. Flat faces: notes."},
+                                  "description": "Of the fitted surface. Other roughness: notes."},
                     },
                     "additionalProperties": False,
                 },
