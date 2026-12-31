@@ -699,7 +699,7 @@ def _bind(file: _File, solid: Any, topology: dict[str, Any]) -> dict[str, Any]:
             f"{np.round(high, 3).tolist()} mm. Use the geometry the mesh was made from, in the same position.")
     name, length, stress, force, density, moduli = fitting[0]
     unread, notes = list(file.unread), []
-    kinds = {m for m in file.used if m}
+    kinds = file.used  # an empty name is an element whose property gives no material
     if len(kinds) != 1 or not {"modulus", "poisson"} <= file.materials.get(next(iter(kinds)), {}).keys():
         material = None
         unread.append(f"the material: the solid elements use {len(kinds)}" if len(kinds) != 1 else "the material's modulus")

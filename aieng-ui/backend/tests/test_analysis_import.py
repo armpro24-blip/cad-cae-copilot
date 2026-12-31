@@ -182,6 +182,11 @@ def test_nastran_bricks_with_case_control(beam, tmp_path) -> None:
     assert [load["pressure_mpa"] for load in stored["loads"]] == [pytest.approx(0.5)]
     assert len({bc["target"] for bc in stored["boundary_conditions"]}) == 2
 
+    # One brick whose property is missing: its material is unknown, not the others'.
+    path.write_text(path.read_text().replace("CHEXA,1,1,", "CHEXA,1,8,"))
+    result = _read(pid, path)
+    assert result["status"] == "needs_user_input" and "the material" in result["message"], result
+
 
 def test_force_on_a_node_set_keeps_its_total_and_moment(beam, tmp_path) -> None:
     """Equal shares per node are common in decks and are not an even load."""
