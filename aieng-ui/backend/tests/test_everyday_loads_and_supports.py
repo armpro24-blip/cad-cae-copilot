@@ -107,6 +107,44 @@ def test_remote_force_bends_like_force_plus_moment(bench) -> None:
     assert _mean_displacement(nodes, fields, 0, 2, length) == pytest.approx(-theory, rel=0.015)
 
 
+def test_force_on_a_point_of_a_long_face(bench) -> None:
+    """The point is no mesh node. Spread over the whole top face the beam would sag far less at its end."""
+    length, side, force = 100.0, 10.0, 100.0
+    pid, pkg = _build(bench, _bar(length), "point force")
+    at = [63.7, 0.0, side / 2]
+    load = {"type": "point_force", "at": "top", "force_n": force, "direction": "-Z", "point_mm": at}
+    nodes, fields = _solved(bench, pid, pkg, 4.0, fix="left", load=load)
+    a, stiffness = at[0], E * side**4 / 12
+    theory = force * a**2 * (3 * length - a) / (6 * stiffness) + force * a / (5 / 6 * G * side**2)
+    assert _mean_displacement(nodes, fields, 0, 2, length) == pytest.approx(-theory, rel=0.015)
+
+    # The run records the point, so a stress peak beside it can be named as singular.
+    provenance = json.loads(_member(pkg, "simulation/runs/run_001/deck_provenance.json"))
+    assert provenance["point_loads_mm"] == [at]
+
+    for wrong, code in (({"point_mm": [63.7, 0.0, 40.0]}, "bad_point"), ({"point_mm": None}, "bad_point")):
+        refused = _setup(bench, pid, fix="left", load={**load, **wrong})
+        assert refused["code"] == code, refused
+
+
+def test_point_force_has_the_exact_total_and_moment_on_a_curved_face() -> None:
+    import numpy as np
+
+    from aieng.simulation.surface_loads import Facet, point_forces
+
+    on = lambda angle, z: (5 * math.cos(angle), 5 * math.sin(angle), z)  # noqa: E731 - a cylinder's wall
+    nodes = {1: on(0, 0), 2: on(0.6, 0), 3: on(0, 3), 4: on(0.3, 0), 5: on(0.3, 1.5), 6: on(0, 1.5), 7: (0, 0, 1)}
+    facet = Facet(element_id=1, face_number=1, corners=(1, 2, 3), midsides=(4, 5, 6), opposite=7)
+    point, force = np.array(on(0.2, 0.7)), np.array([3.0, -20.0, 7.0])
+    result = point_forces([facet], nodes, force, point)
+    assert sum(result.values()) == pytest.approx(force)
+    moment = sum(np.cross(nodes[n], f) for n, f in result.items())
+    assert moment == pytest.approx(np.cross(point, force), abs=0.1)
+    assert point_forces([facet], nodes, force, nodes[4]).keys() == {4}
+    with pytest.raises(ValueError, match="off the loaded surface"):
+        point_forces([facet], nodes, force, on(1.5, 0))
+
+
 def test_bearing_load_presses_on_one_side_of_the_hole(bench) -> None:
     radius, thickness, force = 10.0, 10.0, 2000.0
     pid, pkg = _build(bench, f"""from build123d import *

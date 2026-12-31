@@ -24,6 +24,7 @@ _EDGES = {
     6: ((0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)),
     8: ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)),
 }
+_MAX_POINTS = 12  # more loaded nodes than this are a line or a patch
 _CORNERS = {4: 4, 10: 4, 6: 6, 15: 6, 8: 8, 20: 8}
 # length in mm, stress in MPa, force in N, density in kg/m3, and the modulus range that fits the length unit
 _UNITS = (
@@ -654,6 +655,18 @@ def _nodal_load(part: _Part, forces: dict[Any, list[float]], unit: float) -> tup
     total = np.sum([np.array(f) for f in forces.values()], axis=0) * unit
     if not whole or loaded - nodes:
         rest = loaded - nodes
+        # A few single nodes are points. A whole edge is a line load, which has no counterpart.
+        touched = {n: next((f["id"] for f in part.faces if part._touches(n, f)), None) for n in loaded} \
+            if len(loaded) <= _MAX_POINTS else {}
+        if touched and all(touched.values()):
+            points = []
+            for n in sorted(loaded, key=repr):
+                force, at = np.array(forces[n]) * unit, _pointer([touched[n]])
+                size = float(np.linalg.norm(force))
+                points.append({"type": "point_force", "at": at, "force_n": size, "point_mm": part.at[n].tolist(),
+                               "direction": (force / size).tolist()})
+            return points, [], ["The file loads single nodes. They are kept as forces on points; the stress right there "
+                                "has no finite value, so read it away from them."]
         middle = np.mean([part.at[n] for n in rest], axis=0)
         return [], [f"a force of {np.round(total, 4).tolist()} N on {len(rest)} nodes near {np.round(middle, 2).tolist()} mm: "
                     "it acts on an edge, a point or a part of a face. Only whole faces can be loaded here"], []

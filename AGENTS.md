@@ -175,8 +175,7 @@ call it again with that `project_id`. The
 same STEP's import is reused only while it is still the meshed geometry and has
 real OCC topology; otherwise the refusal says which
 (`project_has_other_geometry`, `no_real_topology`) — follow it, usually by
-omitting `project_id`. An
-unreadable `step_path` is refused before any project is created.
+omitting `project_id`.
 
 **Analysing — set up once, then one call per analysis.**
 1. `cae.setup_static {project_id, material, fix, load: {at, force_n, direction}}`
@@ -184,11 +183,11 @@ unreadable `step_path` is refused before any project is created.
    `largest flat face`, `bolt holes`, `bore`, `outer cylinder`, any scoped to a part
    (`"rib_main top"`), `outermost top` / `largest top` when those two faces
    differ, or `@face:` ids. Read the echo (face, area, normal, part)
-   to confirm what it bound. Ambiguous words return
+   to check it. Ambiguous words return
    `needs_user_input` with `candidates`: choose, never guess. A `load` list
    acts together; another load case is another setup and run. Other loads:
    `{at, torque_n_m, direction}` (the axis), `{at, pressure_mpa}`,
-   `{at, force_n, direction, point_mm}` (acts off the part),
+   `{at, force_n, direction, point_mm}` (acts off the part; `type: "point_force"`: on it),
    `{type: "bearing", at, force_n, direction}`, `{type: "gravity"}`
    (`acceleration_g`, `direction`). `fix` words are fully fixed; else
    `{at, type}`: `sliding`, `symmetry`, `hinge`, or `{at, temperature_c}`
@@ -1426,15 +1425,17 @@ on part of a face, several steps) is named under `not_read` and nothing is store
 show it to the user and agree on a substitute. `from_file.notes` says where the
 setup is only equivalent. A Nastran file with several subcases is refused with their
 names; choose one with `file_case`. Force on nodes that is not an even load is spread evenly
-with the same total and moment, so stresses right at that face differ.
+with the same total and moment, so stresses right at that face differ. Forces on up
+to twelve single nodes become a `point_force` each.
 
 **Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
-`remote_force` and `bearing`; any other is refused by name.
+`remote_force`, `point_force` and `bearing`; any other is refused by name.
 
 | Load | Written as | Holds because |
 |---|---|---|
 | `gravity` | `*DLOAD, EALL, GRAV` | needs every material's density, else refused |
 | `torque`, `remote_force` | `*CLOAD` from the traction `a + b × r` over the faces | same resultant as a distributing coupling (RBE3); the faces are not stiffened, and several faces act as one group |
+| `point_force` | `*CLOAD` on the nodes of the element face that holds the point, by its shape functions | total and moment are exact and the mesh needs no node there. The stress at the point has no finite value: `stress_peak` names `concentrated_load`. A point off the face is refused |
 | `bearing` | `*CLOAD` from a cosine pressure on the pushed side | a direction the surface cannot carry by pressure (e.g. axial) is refused |
 
 `point_mm` is fixed in space: it does not move when an edit moves the face.

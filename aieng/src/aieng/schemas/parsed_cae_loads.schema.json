@@ -72,14 +72,14 @@
             "type": "number"
           },
           "point_mm": {
-            "$comment": "`type: remote_force`: where `total_force_n` acts, in model coordinates. It does not move when the geometry is edited.",
+            "$comment": "`type: remote_force` or `point_force`: where `total_force_n` acts, in model coordinates. It does not move when the geometry is edited.",
             "type": "array",
             "items": {"type": "number"},
             "minItems": 3,
             "maxItems": 3
           },
           "load_group": {
-            "$comment": "Entries with the same group are the faces of ONE authored load. For torque, remote_force and bearing each entry states the whole load, applied once over all of the group's faces.",
+            "$comment": "Entries with the same group are the faces of ONE authored load. For torque, remote_force, point_force and bearing each entry states the whole load, applied once over all of the group's faces.",
             "type": "string",
             "minLength": 1
           },
@@ -112,7 +112,7 @@
             "const": "area"
           },
           "total_force_n": {
-            "$comment": "The total force (N) of the group this entry belongs to (entries sharing `target_selector`, `direction` and this value); required alongside `load_share_basis`, and the magnitude of a `remote_force` or `bearing` load.",
+            "$comment": "The total force (N) of the group this entry belongs to (entries sharing `target_selector`, `direction` and this value); required alongside `load_share_basis`, and the magnitude of a `remote_force`, `point_force` or `bearing` load.",
             "type": "number"
           }
         },
@@ -153,7 +153,7 @@
             "required": ["type", "torque_n_m", "direction"]
           },
           {
-            "properties": {"type": {"const": "remote_force"}},
+            "properties": {"type": {"enum": ["remote_force", "point_force"]}},
             "required": ["type", "total_force_n", "direction", "point_mm"]
           },
           {

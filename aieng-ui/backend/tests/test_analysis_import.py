@@ -248,6 +248,17 @@ def test_habits_of_abaqus_cae_that_change_nothing_are_read(beam, tmp_path) -> No
     assert "*TRANSFORM" in _read(pid, path)["message"]
 
 
+def test_forces_on_single_nodes_stay_where_they_are(beam, tmp_path) -> None:
+    pid, package = beam
+    result = _read(pid, _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nEDGE, 3, -10."))
+    assert result["status"] == "ok", result
+    loads = _stored(package)["loads"]
+    assert {load["type"] for load in loads} == {"point_force"}
+    assert sorted(load["point_mm"] for load in loads) == [pytest.approx(p) for p in ([60, 0, 10], [60, 10, 10], [60, 20, 10])]
+    assert all(load["total_force_n"] == pytest.approx(10) and load["direction"] == [0, 0, -1] for load in loads)
+    assert any("single nodes" in note for note in result["from_file"]["notes"])
+
+
 def test_one_subcase_of_a_femap_file_is_chosen(beam, tmp_path) -> None:
     pid, package = beam
     nodes, cells = _bricks()
@@ -272,7 +283,8 @@ def test_one_subcase_of_a_femap_file_is_chosen(beam, tmp_path) -> None:
 
 
 @pytest.mark.parametrize(("support", "load", "extra", "reason"), [
-    ("ROOT, 1, 3", "*CLOAD\nEDGE, 3, -10.", "", "acts on an edge"),
+    ("ROOT, 1, 3", "*CLOAD\nLINE, 3, -10.", "*NSET, NSET=LINE\n" + _rows([
+        n for n, p in _bricks()[0].items() if p[2] == 10 and (p[1] in (0, 20) or p[0] == 0)]) + "\n", "acts on an edge"),
     ("EDGE, 1, 3", "*CLOAD\nTIP, 3, -10.", "", "they hold an edge"),
     ("ROOT, 1, 3, 0.5", "*CLOAD\nTIP, 3, -10.", "", "moves by a given distance"),
     ("ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.", "*TIE, NAME=T\nA, B\n", "*TIE"),

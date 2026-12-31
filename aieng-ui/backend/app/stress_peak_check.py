@@ -208,6 +208,7 @@ def judge_stress_peak(
     restraint_id: str | None,
     restraint_distance_mm: float | None = None,
     restraints_examined: bool = True,
+    point_load_distance_mm: float | None = None,
 ) -> dict[str, Any]:
     """Name what makes the peak at `peak` ({x, y, z}) singular, if anything.
 
@@ -239,6 +240,10 @@ def judge_stress_peak(
             f"it sits {where} the fully fixed face of {restraint_id}, where a rigid restraint can "
             "make the stress singular (it may also be finite there; withhold it and investigate)"
         )
+    if point_load_distance_mm is not None and element_size_mm and point_load_distance_mm <= element_size_mm:
+        causes.append("concentrated_load")
+        notes.append(f"it sits {point_load_distance_mm:.2f} mm from a force on a single point, under which linear "
+                     "elasticity has no finite stress; a real load presses on a small area")
     verdict: dict[str, Any] = {
         "location": {k: round(v, 4) for k, v in zip("xyz", point)},
         "singular": bool(causes),

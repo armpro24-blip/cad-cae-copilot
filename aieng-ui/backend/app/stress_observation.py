@@ -87,6 +87,10 @@ def _load_nodes(step: list[str], surfaces: Any, setup: dict, mapping: dict,
         target = str(load["target"])
         ids = [int(target)] if target.isdecimal() else surfaces.nsets.get(target)
         loaded.update(ids or [])
+        if load.get("kind") == "point_force":
+            from aieng.simulation.surface_loads import point_forces
+
+            points.update(point_forces(surfaces.facets(target), surfaces.nodes, load["vector"], load["point"]))
         if "pressure" in load or "kind" in load:
             continue  # spread over covered facets, or over the whole part for gravity
         if int(load["dof"]) not in (1, 2, 3) or not math.isfinite(float(load["value"])):

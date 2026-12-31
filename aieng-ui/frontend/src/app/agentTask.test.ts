@@ -75,6 +75,13 @@ it("states each kind of load in its own unit", () => {
   expect(items[2].detail).toBe("whole part · load_003");
 });
 
+it("places a point force at its point, not at the middle of the face", () => {
+  const load = { id: "load_001", type: "point_force", target: "@face:f1", total_force_n: 40, direction: [0, 0, -1], point_mm: [3, 4, 8], load_group: "load_001" };
+  const setup = setupFromSummary({ ...cae, loads: [load], boundary_conditions: [] } as unknown as ProjectSummary["cae"], brep)!;
+  expect(setup.loads![0].faces).toMatchObject([{ face_id: "f1", center_mm: [3, 4, 8] }]);
+  expect(setupItems(setup)[0].label).toBe("point force 40 N −Z");
+});
+
 it("lists one load on two faces once", () => {
   const pin = { type: "bearing", total_force_n: 2000, direction: [0, 0, 1], load_group: "load_001" };
   const share = { type: "force", direction: [0, 0, -1], load_group: "load_003" };

@@ -71,6 +71,7 @@ from aieng.simulation.surface_loads import (
     BODY_AND_RESULTANT_LOADS,
     WHOLE_PART,
     bearing_forces,
+    point_forces,
     resultant_forces,
 )
 
@@ -562,6 +563,8 @@ def generate_solver_input_package(
             if bc.get("dof_start") != 0  # held along a slanted direction, no whole DOF
         },
         "element_size_mm": element_size_mm,
+        # Stress rises without limit where a force acts on a point.
+        "point_loads_mm": [load["point"] for load in loads if load.get("kind") == "point_force"],
         "generated_at_utc": datetime.now(timezone.utc)
         .replace(microsecond=0)
         .isoformat()
@@ -901,7 +904,7 @@ _LOAD_TYPES = ("force", "pressure", "heat_flux", *BODY_AND_RESULTANT_LOADS)
 
 
 def _resultant_entry(load: dict[str, Any]) -> dict[str, Any]:
-    """A gravity, torque, remote-force or bearing load in the emitter's shape.
+    """A gravity, torque, remote-force, point-force or bearing load in the emitter's shape.
 
     ``vector`` is the acceleration (mm/s²), moment (N·mm) or force (N). Entries
     sharing ``group`` are the faces of ONE load, so each states the whole of it.
@@ -935,7 +938,7 @@ def _resultant_entry(load: dict[str, Any]) -> dict[str, Any]:
         "vector": [magnitude * c / length for c in direction],
         "group": load.get("load_group") or name,
     }
-    if kind == "remote_force":
+    if kind in ("remote_force", "point_force"):
         entry["point"] = vector_of("point_mm")
     return entry
 
@@ -1125,7 +1128,7 @@ def _distributed_lines(
 
 
 def _resultant_lines(loads: list[dict[str, Any]], surfaces: _LoadSurfaces) -> list[str]:
-    """``*CLOAD`` lines of torque, remote-force and bearing loads.
+    """``*CLOAD`` lines of torque, remote-force, point-force and bearing loads.
 
     The faces of one load are taken together: a torque on a bolt pattern turns
     the pattern, not each hole about itself.
@@ -1144,6 +1147,8 @@ def _resultant_lines(loads: list[dict[str, Any]], surfaces: _LoadSurfaces) -> li
                 forces = bearing_forces(facets, surfaces.nodes, load["vector"])
             elif kind == "torque":
                 forces = resultant_forces(facets, surfaces.nodes, (0, 0, 0), load["vector"])
+            elif kind == "point_force":
+                forces = point_forces(facets, surfaces.nodes, load["vector"], load["point"])
             else:
                 forces = resultant_forces(
                     facets, surfaces.nodes, load["vector"], (0, 0, 0), load["point"])
@@ -1759,7 +1764,7 @@ def _step_block(
     def _cflux_lines() -> list[str]:
         if pressure_loads or gravity_loads or resultant_loads:
             raise DeckGenerationError(
-                "A mechanical load (pressure, gravity, torque, remote force or bearing) was "
+                "A mechanical load (pressure, gravity, torque, remote force, point force or bearing) was "
                 "given for a heat-transfer analysis; a thermal step takes heat flux (a total "
                 "on a face)."
             )
