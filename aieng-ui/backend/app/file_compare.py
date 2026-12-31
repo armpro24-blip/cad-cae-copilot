@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import subprocess
@@ -13,8 +14,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from .beside_original import place, wanted_file
 from .cad_convert import PROGRAMS, CadConvertError, plain_name, to_step
 from .cad_import import READABLE
+from .html_pdf import PdfUnavailable, html_to_pdf
 
 SECONDS = 300
 KEEP_SECONDS = 24 * 3600
@@ -145,6 +148,39 @@ def _keep(store: Path, answer: dict[str, Any]) -> str:
     return name
 
 
+def _document(said: dict[str, Any]) -> str:
+    """The answer for an agent as one page to forward."""
+    esc = lambda value: html.escape(str(value))  # noqa: E731
+    point = lambda values: ", ".join(number(round(v, 1)) for v in values)  # noqa: E731
+    rows = "".join(
+        f"<tr><td>{n}</td><td>{esc(c['what'])}</td><td>{point(c['by_mm']) if 'by_mm' in c else ''}</td>"
+        f"<td>{' to '.join(map(point, c['box_mm'])) if 'box_mm' in c else ''}</td></tr>"
+        for n, c in enumerate(said["changes"], 1))
+    table = ("<table><tr><th>No.</th><th>Change</th><th>Shift in x, y, z (mm)</th><th>Where: lowest to highest x, y, z (mm)</th></tr>"
+             f"{rows}</table>") if rows else "<p>No change of shape was found.</p>"
+    lines = [*said["overall"], *said["cautions"]]
+    if said.get("changes_not_listed"):
+        lines.append(f"{said['changes_not_listed']} more changes are not listed.")
+    if said.get("placed_first"):
+        lines.append("The new part lies elsewhere in its file. It was moved onto the old one before the comparison.")
+    return (
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Changes</title><style>'
+        "@page{size:A4;margin:18mm}body{font:11pt sans-serif;max-width:60em;margin:auto}"
+        "table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:4px 7px;text-align:left}"
+        "tr{break-inside:avoid}</style>"
+        f"<h1>Changes from {esc(said['old']['name'])} to {esc(said['new']['name'])}</h1>{table}"
+        f"<ul>{''.join(f'<li>{esc(line)}</li>' for line in lines)}</ul>"
+        f"<p>Positions use the coordinates of {esc(said['old']['name'])}. {esc(said['compared'])}</p></html>")
+
+
+def _save(said: dict[str, Any], wanted: Path) -> dict[str, Any]:
+    page = _document(said)
+    try:
+        return place(html_to_pdf(page) if wanted.suffix.lower() == ".pdf" else page.encode("utf-8"), wanted)
+    except PdfUnavailable as exc:
+        return {"user_files_not_written": f"{exc} Use a path ending in .html."}
+
+
 def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
     """``aieng.compare_files``: the same answer without its triangles, and an id that shows them on the page."""
     paths = []
@@ -154,10 +190,15 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
             return {"status": "error", "code": "file_not_found", "side": side,
                     "message": f"{side}_path must be the absolute path of an existing file."}
         paths.append(path)
+    try:
+        wanted = wanted_file(inp["output_path"], (".pdf", ".html")) if inp.get("output_path") else None
+    except ValueError as exc:
+        return {"status": "error", "code": "invalid_output_path", "message": str(exc)}
     answer = compare_files(*paths)
     if answer["status"] != "completed":
         return answer
-    changes = [{"what": (f"{c['count']} × " if c["count"] > 1 else "") + c["text"], **({"box_mm": c["box"]} if c["box"] else {})}
+    changes = [{"what": (f"{c['count']} × " if c["count"] > 1 else "") + c["text"], **({"by_mm": c["by"]} if c.get("by") else {}),
+                **({"box_mm": c["box"]} if c["box"] else {})}
                for c in answer["changes"]]
     said = {
         "status": "completed", "old": {"name": paths[0].name, **answer["old"]}, "new": {"name": paths[1].name, **answer["new"]},
@@ -173,4 +214,4 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
         said["changes_not_listed"] = len(changes) - LISTED
     if answer["placed"]:
         said["placed_first"] = answer["placed"]
-    return said
+    return {**said, **_save(said, wanted)} if wanted else said

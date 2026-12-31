@@ -103,6 +103,77 @@ def test_a_thread_is_named_on_the_sheet_and_only_where_it_fits(workbench) -> Non
         assert refused["code"] == "drawing_failed" and "6.8" in refused["message"]
 
 
+SHAFT = """
+from build123d import *
+SEAT_D = 25.0
+result = Cylinder(SEAT_D / 2, 100) + Cylinder(15, 40) - Pos(0, 0, 45) * Cylinder(5, 10) - Pos(0, 0, -45) * Cylinder(4, 10)
+result.label = "shaft"
+"""
+
+
+def test_a_fit_goes_on_the_shaft_or_the_hole_it_is_written_for(workbench) -> None:
+    project_id = _project(SHAFT, "Shaft")
+
+    def draw(*fits):
+        return runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "fits": list(fits)})
+
+    seat = {"diameter_mm": 25, "tolerance": "k5", "ra_um": 0.8}
+    _, texts = _sheet(draw(seat, {"diameter_mm": 10, "tolerance": "H7"}, {"diameter_mm": 30, "ra_um": 3.2})["drawing"]["dxf_path"])
+    assert {"2x %%c25 k5 Ra 0.8", "%%c10 H7 x 10 DEEP", "%%c30 Ra 3.2", "%%c8 x 10 DEEP"} <= set(texts)
+    _, texts = _sheet(draw({"diameter_mm": 30, "tolerance": "\u00b10.02"})["drawing"]["dxf_path"])
+    assert "%%c30 \u00b10.02" in texts and "2x %%c25" in texts
+    # No such diameter; a hole class on the shaft; a shaft class on the hole.
+    for diameter, tolerance in ((26, "k5"), (25, "H7"), (10, "k5")):
+        refused = draw({"diameter_mm": diameter, "tolerance": tolerance})
+        assert refused["code"] == "drawing_failed", refused
+        assert "25, 30" in refused["message"] and "8, 10" in refused["message"]
+
+    # After an edit takes the diameter away, the old drawing is marked instead of losing its fit.
+    draw(seat)
+    edited = runtime.invoke_tool("cad.edit_parameter", {
+        "project_id": project_id, "featureId": "shaft", "parameterName": "SEAT_D", "newValue": 26})
+    assert edited["drawing"]["status"] == "out_of_date" and "k5" in edited["drawing"]["message"], edited["drawing"]
+
+
+def test_chamfers_and_shoulder_fillets_of_a_shaft_are_dimensioned() -> None:
+    from build123d import Axis, Cone, Cylinder, GeomType, Pos, chamfer, fillet
+
+    from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
+
+    def callouts(part):
+        views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
+        for view in views:
+            view.origin = (0, 0, 0)
+        bounds = part.bounding_box()
+        missing = _fill_views(part, views, (tuple(bounds.min), tuple(bounds.max)))
+        return {v.name: {c.text for c in v.callouts} for v in views}, missing
+
+    shaft = Cylinder(10, 120) + Cylinder(14, 90)
+    rims = [e for e in shaft.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 10) < 1e-6]
+    ends = [e for e in rims if abs(abs(e.arc_center.Z) - 60) < 1e-6]
+    shaft = chamfer(ends, 1)
+    shoulders = [e for e in shaft.edges().filter_by(GeomType.CIRCLE)
+                 if abs(e.radius - 10) < 1e-6 and abs(abs(e.arc_center.Z) - 45) < 1e-6]
+    shaft = fillet(shoulders, 1.5)
+    # Whichever way the shaft lies, the callouts stand where its length is seen.
+    for part, view in ((shaft, "front"), (shaft.rotate(Axis.Y, 90), "front"), (shaft.rotate(Axis.X, 90), "side")):
+        texts, missing = callouts(part)
+        assert {"2x 1 x 45%%d", "2x R1.5"} <= texts[view], texts
+        assert not missing
+
+    # The length runs along the shaft and the angle is measured from it.
+    uneven = Cylinder(10, 20) + Pos(0, 0, 11) * Cone(10, 9, 2)
+    assert "2 x 26.57%%d" in callouts(uneven)[0]["front"]
+    # A long taper is no chamfer, and a fillet inside a bore is not visible from outside.
+    texts, missing = callouts(Cylinder(10, 20) + Pos(0, 0, 25) * Cone(10, 5, 30))
+    assert missing == ["1 conical face(s)"]
+    pot = Cylinder(20, 20) - Pos(0, 0, 5) * Cylinder(10, 10)
+    floor = min((e for e in pot.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 10) < 1e-6), key=lambda e: e.arc_center.Z)
+    texts, missing = callouts(fillet([floor], 2))
+    assert not any(t.startswith("R") for group in texts.values() for t in group)
+    assert any("toroidal" in line for line in missing)
+
+
 def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     from build123d import Box, Cylinder, Pos
 
@@ -202,11 +273,14 @@ def test_no_geometry_is_refused(workbench) -> None:
     assert workbench.get(f"/api/projects/{project_id}/drawing.exe").status_code == 404
 
 
-def test_report_pdf(workbench, monkeypatch) -> None:
+def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
     if html_pdf.find_browser():
         report = runtime.invoke_tool("report.generate", {"project_id": project_id, "format": "pdf"})
         assert report["format"] == "pdf", report["warnings"]
+        wanted = tmp_path / "customer" / "strength.pdf"
+        sent = runtime.invoke_tool("report.generate", {"project_id": project_id, "output_path": str(wanted)})
+        assert sent["user_files"] == [str(wanted)] and wanted.read_bytes().startswith(b"%PDF")
         assert Path(report["pdf_path"]).read_bytes().startswith(b"%PDF")
 
     monkeypatch.setattr(html_pdf, "find_browser", lambda: None)

@@ -1058,6 +1058,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "old_path": {"type": "string", "description": "Absolute path of the earlier version."},
             "new_path": {"type": "string", "description": "Absolute path of the later version."},
+            "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html."},
         },
         "additionalProperties": False,
     },
@@ -1069,17 +1070,17 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "title": {"type": "string", "description": "Default: the project name."},
             "drawing_number": {"type": "string"},
             "drawn_by": {"type": "string"},
-            "general_tolerance": {"type": "string", "description": "As the user states it, e.g. ISO 2768-mK."},
-            "material": {"type": "string", "description": "Default: the material recorded in the project."},
+            "general_tolerance": {"type": "string", "description": "e.g. ISO 2768-mK"},
+            "material": {"type": "string", "description": "Default: the project's."},
             "sheet": {"type": "string", "enum": ["A4", "A3", "A2", "A1"], "description": "Default A3."},
             "projection": {
                 "type": "string",
                 "enum": ["first_angle", "third_angle"],
-                "description": "Default first_angle (ISO, Europe and China). third_angle for the US and Japan.",
+                "description": "Default first_angle. third_angle: US, Japan.",
             },
             "threads": {
                 "type": "array",
-                "description": "Threaded holes: model them at tap drill size and name them here.",
+                "description": "Threaded holes, modelled at tap drill.",
                 "items": {
                     "type": "object",
                     "required": ["hole_diameter_mm", "thread"],
@@ -1087,6 +1088,23 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "hole_diameter_mm": {"type": "number"},
                         "thread": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./-]{0,19}$",
                                    "description": "e.g. M8 or M8x1.25-6H"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "fits": {
+                "type": "array",
+                "description": "Tolerance, roughness of a diameter.",
+                "items": {
+                    "type": "object",
+                    "required": ["diameter_mm"],
+                    "anyOf": [{"required": ["tolerance"]}, {"required": ["ra_um"]}],
+                    "properties": {
+                        "diameter_mm": {"type": "number"},
+                        "tolerance": {"type": "string",
+                                      "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
+                                      "description": "Shaft k5, hole H7, ±0.02"},
+                        "ra_um": {"type": "number", "exclusiveMinimum": 0},
                     },
                     "additionalProperties": False,
                 },
@@ -1113,20 +1131,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
                 },
             },
+            "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html. Replaces format."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
-                "description": (
-                    "html (default) or pdf. pdf writes the PDF beside the HTML, printed by the "
-                    "Chrome, Edge or Chromium on this machine."
-                ),
+                "description": "Default html. pdf needs Chrome, Edge or Chromium.",
             },
             "include_html": {
                 "type": "boolean",
-                "description": (
-                    "Also return the HTML inline (~60 KB). Default false: the report is "
-                    "written to <project>/reports/ and its path returned."
-                ),
+                "description": "Also return the HTML inline (~60 KB).",
             },
         },
         "additionalProperties": True,
@@ -1139,11 +1152,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {
                 "type": "string",
-                "description": "Workbench project ID whose current .aieng package should be checked.",
+                "description": "Project to check.",
             },
             "package_path": {
                 "type": "string",
-                "description": "Optional explicit .aieng package path for local/offline checks.",
+                "description": "Or the path of a package.",
             },
         },
         "additionalProperties": True,

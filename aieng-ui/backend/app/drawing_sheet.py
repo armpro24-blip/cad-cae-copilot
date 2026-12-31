@@ -179,13 +179,76 @@ def _rounds(shape) -> tuple[list[Round], int]:
     return found, skipped
 
 
+def _shoulder_radii(shape) -> list[tuple[int, tuple, float, float, float, int]]:
+    """Fillets running round the outside of a turned part.
+
+    Each is its axis, centre, position along the axis, distance from it, radius and face count.
+    """
+    from build123d import GeomType
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    patches = defaultdict(list)
+    for face in shape.faces():
+        if face.geom_type != GeomType.TORUS:
+            continue
+        surface = BRepAdaptor_Surface(face.wrapped)
+        ring = surface.Torus()
+        line = ring.Axis()
+        d = (line.Direction().X(), line.Direction().Y(), line.Direction().Z())
+        axis = max(range(3), key=lambda i: abs(d[i]))
+        v0, v1 = surface.FirstVParameter(), surface.LastVParameter()
+        if abs(d[axis]) < 1 - 1e-6 or v1 - v0 > math.pi / 2 + 1e-6:
+            continue
+        p = (ring.Location().X(), ring.Location().Y(), ring.Location().Z())
+        at = surface.Value((surface.FirstUParameter() + surface.LastUParameter()) / 2, (v0 + v1) / 2)
+        at = (at.X(), at.Y(), at.Z())
+        normal = face.normal_at(at)
+        outward = [0.0 if i == axis else at[i] - p[i] for i in range(3)]
+        if _dot(outward, (normal.X, normal.Y, normal.Z)) <= 0:
+            continue  # inside a bore, where no outside view shows it
+        centre = tuple(0.0 if i == axis else round(p[i], 4) + 0.0 for i in range(3))
+        key = (axis, centre, round(at[axis], 3), round(math.hypot(*outward), 3), round(ring.MinorRadius(), 4))
+        patches[key].append(surface.LastUParameter() - surface.FirstUParameter())
+    return [(*key, len(turns)) for key, turns in patches.items() if sum(turns) >= math.tau * 0.99]
+
+
+def _chamfer(cone: Round, rounds: list[Round]) -> str | None:
+    """Length and angle of a small outside cone that starts at a dimensioned diameter."""
+    long, deep = cone.hi - cone.lo, abs(cone.r_hi - cone.r_lo)
+    joined = any(
+        not (r.concave or r.is_cone) and r.turn >= math.tau * 0.99 and (r.axis, r.centre) == (cone.axis, cone.centre)
+        and (abs(r.hi - cone.lo) < TOL and abs(r.r - cone.r_lo) < TOL
+             or abs(r.lo - cone.hi) < TOL and abs(r.r - cone.r_hi) < TOL)
+        for r in rounds)
+    if cone.concave or cone.turn < math.tau * 0.99 or not joined or max(long, deep) > cone.r / 2:
+        return None
+    return f"{_num(long)} x {_num(math.degrees(math.atan2(deep, long)))}%%d"
+
+
 def _thread(diameter: float, threads: list[dict]) -> str:
     """The thread the user gave for holes drilled at this diameter, as the callout starts."""
     named = next((t["thread"] for t in threads if abs(t["hole_diameter_mm"] - diameter) < 0.01), None)
     return f"{named}, DRILL " if named else ""
 
 
-def _holes(shape, rounds: list[Round], threads: list[dict] = ()) -> tuple[list[tuple[list[Round], str]], int]:
+def _fit_applies(fit: dict, diameter: float, concave: bool) -> bool:
+    """ISO 286 writes hole classes in capitals (H7) and shaft classes in small letters (k5)."""
+    letter = fit.get("tolerance", "")[:1]
+    return abs(fit["diameter_mm"] - diameter) < 0.01 and (not letter.isalpha() or letter.isupper() == concave)
+
+
+def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
+    """The diameter with the tolerance and surface roughness the user gave for it."""
+    text = f"%%c{_num(diameter)}"
+    for fit in fits:
+        if _fit_applies(fit, diameter, concave):
+            text += f" {fit['tolerance']}" if fit.get("tolerance") else ""
+            text += f" Ra {fit['ra_um']:g}" if fit.get("ra_um") else ""
+            break
+    return text
+
+
+def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict] = ()) -> tuple[list[tuple[list[Round], str]], int]:
     """Coaxial, touching concave rounds as one hole with its callout text."""
     from build123d import Face, GeomType, Plane, section
 
@@ -291,10 +354,10 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = ()) -> tuple[list[t
                     return r.hi - r.lo
                 return r.hi - lo if open_lo else hi - r.lo
 
-            text = f"{_thread(2 * drill.r, threads)}%%c{_num(2 * drill.r)} " + (
+            text = f"{_thread(2 * drill.r, threads)}{_diameter(2 * drill.r, True, fits)} " + (
                 "THRU" if open_lo and open_hi else f"x {_num(depth(drill))} DEEP")
             for bore in cylinders[1:]:
-                text += f", CBORE %%c{_num(2 * bore.r)} x {_num(depth(bore))} DEEP"
+                text += f", CBORE {_diameter(2 * bore.r, True, fits)} x {_num(depth(bore))} DEEP"
             for cone in (r for r in stack if r.is_cone and r.r > drill.r + TOL):
                 angle = 2 * math.degrees(math.atan2(abs(cone.r_hi - cone.r_lo), cone.hi - cone.lo))
                 text += f", CSK %%c{_num(2 * cone.r)} x {_num(angle)}%%d"
@@ -339,16 +402,26 @@ def _thread_fits(wanted: dict, drilled: list[float]) -> bool:
         size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
 
 
-def _fill_views(shape, views: list[View], box, threads: list[dict] = ()) -> list[str]:
+def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = ()) -> list[str]:
     """Put every dimension in one view; return what carries no dimension."""
     rounds, freeform = _rounds(shape)
-    holes, unclear = _holes(shape, rounds, threads)
+    holes, unclear = _holes(shape, rounds, threads, fits)
     drilled = [min(r.r for r in stack if not r.is_cone) for stack, _ in holes]
     for wanted in threads:
         if not _thread_fits(wanted, drilled):
             sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
             raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
                              "Give the drilled diameter, which is smaller than the thread.")
+    in_hole = {id(r) for stack, _ in holes for r in stack}
+    sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
+             and (id(r) in in_hole if r.concave else r.turn >= 2 * math.pi * 0.99)]
+    for fit in fits:
+        if not any(_fit_applies(fit, *at) for at in sized):
+            listed = {kind: ", ".join(_num(d) for d in sorted({d for d, concave in sized if concave == hole})) or "none"
+                      for kind, hole in (("Shaft", False), ("Hole", True))}
+            raise ValueError(f"No diameter on this drawing takes {fit.get('tolerance') or 'Ra'} at {_num(fit['diameter_mm'])} mm. "
+                             f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
+                             "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
     levels, slanted = _levels(shape, rounds, box)
     # The straight sides of a slot follow from its end radius and position.
     for r in rounds:
@@ -361,19 +434,26 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = ()) -> list
     front, top, side = views
     missing = []
 
-    in_hole = {id(r) for stack, _ in holes for r in stack}
     specs: dict[tuple, list[tuple[Round, str]]] = defaultdict(list)
     for stack, text in holes:
         specs[stack[0].axis, text].append((min((r for r in stack if not r.is_cone), key=lambda r: r.r), text))
     cones = 0
+    # Seen from the side: text -> where each chamfer or fillet sits along and away from its axis.
+    breaks: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
+    for axis, centre, along, away, radius, faces in _shoulder_radii(shape):
+        breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
+        freeform -= faces
     for r in rounds:
         if id(r) in in_hole:
             continue
         if r.is_cone:
-            cones += 1
+            if text := _chamfer(r, rounds):
+                breaks[r.axis, r.centre, text].append(((r.lo + r.hi) / 2, (r.r_lo + r.r_hi) / 2))
+            else:
+                cones += 1
         elif r.turn >= 2 * math.pi * 0.99:
             if not r.concave:
-                specs[r.axis, f"%%c{_num(2 * r.r)}"].append((r, ""))
+                specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
         else:
             specs[r.axis, f"R{_num(r.r)}"].append((r, ""))
 
@@ -393,6 +473,14 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = ()) -> list
         # The two half-round ends of a slot are located like holes.
         located = {r.centre for r, _ in group if r.turn >= math.pi * 0.99 and (r.concave or r.turn > math.pi * 1.98)}
         centres[axis] |= {p for p in located if (axis, p) not in round_centres}
+
+    for (axis, centre, text), places in breaks.items():
+        view = side if axis == front.axis else front
+        out = view.up if abs(view.right[axis]) > 0.5 else view.right
+        marks = [tuple(along if i == axis else centre[i] + away * out[i] for i in range(3)) for along, away in places]
+        mark = max(marks, key=view.flat)
+        count = f"{len(marks)}x " if len(marks) > 1 else ""
+        view.callouts.append(Callout(count + text, [mark], 0.0, mark))
 
     def offsets(view: View, horizontal: bool, flat: bool) -> list[float]:
         direction = view.right if horizontal else view.up
@@ -520,7 +608,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         view.hi = tuple(max(p[i] for p in flat) for i in (0, 1))
         eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
         projected.append(shape.project_to_viewport(eye, view.up, centre))
-    missing = _fill_views(shape, views, box, info.get("threads") or [])
+    missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [])
     sheet = info.get("sheet") or "A3"
     scale, picture = _layout(views, sheet, third_angle, 3.6 * (len(missing) + 1) + 4 if missing else 2)
     k = 1 / scale

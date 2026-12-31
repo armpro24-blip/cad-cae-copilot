@@ -365,16 +365,16 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "No project. File + README.md in new sibling folder. Relay warnings. "
-            "Linear static/modal solids: keep mesh, material, supports, loads and bonds. "
-            "Relay not_read and opened_in_target. Ask s6_proposal.question before confirming. "
-            "step: checked STEP. Built-in: IGES, OpenCASCADE BREP (mm), FreeCAD. "
+            "No project. New sibling folder: file + README.md. "
+            "Relay warnings/not_read/opened_in_target. Ask s6_proposal.question before confirming. "
+            "Linear static/modal solids keep mesh/material/supports/loads/bonds. "
+            "step: checked STEP from IGES, OCCT BREP (mm), FreeCAD; "
             "cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, some Creo. "
-            "Assembly: ZIP/folder, no subdirs, only one .CATProduct + all matching single-solid .CATPart files "
-            "(V5R20 SP0 HF0). Max 16 parts, 64 instances, 16 MiB. Check placement; constraints and colours lost. "
-            "freecad: STEP boxes to editable features, optional vertical through holes. One standard install or trusted FREECAD_CMD path. "
-            "Check result target: step = checked STEP only. "
-            "flat: bent sheet (STEP/native part) to cutting DXF with bend lines."
+            "Flat ZIP/folder: 1 .CATProduct + all matching single-solid .CATParts (V5R20 SP0 HF0). "
+            "Max 16 parts/64 instances/16 MiB. Check placement; constraints/colours lost. "
+            "freecad: editable STEP boxes, optional vertical through holes. "
+            "One standard install or trusted FREECAD_CMD. Check target. "
+            "flat: bent STEP/native sheet → cutting DXF + bend lines."
         ),
         input_schema=_schema("aieng.convert_file"),
     )
@@ -387,7 +387,6 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
     rt.register_tool(
         "aieng.compare_files",
         _tool_compare_files,
-        read_only=True,  # it keeps only its own answer, for the page
         description=(
             "What changed between two versions of a part, without a project: holes, faces, roundings, solids, size and "
             "volume. Reads STEP and the native CAD parts that aieng.convert_file reads. Shape only. Pass on cautions."
