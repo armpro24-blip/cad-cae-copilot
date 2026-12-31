@@ -114,6 +114,9 @@ function ConvertDialog({ handed, onClose, onOpen }: Pick<ConvertPageProps, "hand
             ))}
           </div>
         )}
+        {!answer && targets.includes("freecad") && (
+          <p className="wb-hint">FreeCAD gets a simple plate with dimensions you can change. Other CAD programs open STEP files directly.</p>
+        )}
 
         <div aria-live="polite">
           {working && <p>Converting and checking…</p>}
@@ -188,6 +191,7 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
       </div>
     );
   }
+  const made = result.target ?? target;
   return (
     <div className="wb-convert-result">
       <div className="wb-convert-cases">
@@ -204,7 +208,10 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
       <Lines title="Left out" items={[...(result.not_read ?? []), ...(result.not_carried ?? [])]} />
       <More title="Where loads and supports act" items={result.surface_checks} />
       <More title="Good to know" items={result.notes} />
-      <p className="wb-hint">{`The file was checked here. It has not been opened in ${target === "step" ? "another CAD program" : TARGETS[target]}.`}</p>
+      <p className="wb-hint">
+        {made === "freecad" ? "The file was opened and checked in FreeCAD."
+          : `The file was checked here. It has not been opened in ${made === "step" ? "another CAD program" : TARGETS[made]}.`}
+      </p>
     </div>
   );
 }

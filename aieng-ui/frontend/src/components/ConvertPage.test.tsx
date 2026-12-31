@@ -92,6 +92,17 @@ it("tells where loads and supports act, in both languages", async () => {
   ]);
 });
 
+it.each([
+  ["freecad", "The file was opened and checked in FreeCAD."],
+  ["step", "The file was checked here. It has not been opened in another CAD program."],
+] as const)("names what FreeCAD was given: %s", async (target, said) => {
+  answer({ download: "abc", target });
+  open("plate.step");
+  fireEvent.click(screen.getByRole("button", { name: "FreeCAD" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  expect(screen.queryByText("Open in the workbench")).toBeNull();
+});
+
 it("says why nothing was delivered", async () => {
   answer({ status: "error", code: "not_usable", problems: ["The file holds no closed solid."] });
   open("part.ipt");

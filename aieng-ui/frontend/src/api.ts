@@ -60,7 +60,7 @@ export type RecentActivityResponse = {
 export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf"
   | "handoff-cad.zip" | "handoff-abaqus.zip" | "handoff-ansys.zip" | "handoff-nastran.zip";
 
-export type ConversionTarget = "step" | "abaqus" | "ansys" | "nastran" | "calculix";
+export type ConversionTarget = "step" | "freecad" | "abaqus" | "ansys" | "nastran" | "calculix";
 export type ConversionChoice = { fileCase?: number; accepted?: string[] };
 
 /** One change, with its triangles packed as base64 32-bit floats. `count` says how often it occurs. */
@@ -94,6 +94,8 @@ export type Conversion = {
   status: "completed" | "needs_user_input" | "error";
   code?: string;
   message?: string;
+  /** What was made. A part that FreeCAD cannot rebuild comes back as STEP. */
+  target?: ConversionTarget;
   download?: string;
   files?: string[];
   part?: { solids: number; faces: number; size_mm: number[]; volume_mm3: number };
