@@ -138,19 +138,20 @@ If several like features fit and none is selected, ask which.
 - One part: `cad.replace_part {label, code}` / `cad.remove_part {label}`.
 - Undo: `cad.undo {expected_revision_id}` (`revision_id` in
   `aieng.agent_context`; `redo: true` reapplies). Older: `cad.restore_snapshot`.
-- Any geometry change invalidates CAE results: re-analyse per the CAE contract.
+- Geometry changes invalidate CAE results: re-analyse per the CAE contract.
 
-**Checks before calling a part done.** `cad.critique {process: cnc|sheet_metal|
-casting|fdm|sla|metal_print}` for manufacturability, `cad.design_review` for critique + symmetry +
+**Before calling a part done:** `cad.critique {process: cnc|sheet_metal|
+casting|fdm|sla|metal_print}` for manufacturability, `cad.design_review` for it + symmetry +
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict.
 
 **"This"** is `selection` in `aieng.agent_context {}` (project on
-screen) while `selection_state` is `current`; else ask. **STEP**: `cad.export_step`. **Drawing**:
+screen) while `selection_state` is `current`; else ask. **STEP**: `cad.export_step`; other
+software: `aieng.export_handoff`. **Drawing**:
 `cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids
-exactly as tools return them; never invent one.
+only as tools return them.
 
 ---
 
@@ -1938,6 +1939,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.generate_drawing` | Workshop drawing of the current geometry as PDF and DXF in `<project>/drawings/`: three views, overall and step dimensions, hole callouts with positions, title block (`title`, `drawing_number`, `drawn_by`, `general_tolerance`, `material`, `sheet`, `projection`). Dimensions are real DXF DIMENSION entities at true size. After any tool that changes the model, an existing drawing is redrawn with the same options and the result carries `drawing: {status: "updated" \| "out_of_date"}`; the REST downloads (`/drawing.pdf`, `/drawing.dxf`) never serve an outdated sheet. What the views cannot dimension is listed in `not_dimensioned` and on the sheet. No GD&T, sections or tolerances per dimension; a person checks it before it goes to a workshop |
 | `cad.undo` | Undo the latest CAD edit (`expected_revision_id` from `aieng.agent_context`), or reapply it with `redo: true`. One step. Returns `change` and `unbound` (loads and supports whose faces are gone). Solver runs are kept and marked stale |
 | `cad.export_step` | Write the current geometry as STEP into `<project>/exports/`. An existing file is refused unless `overwrite: true`, which needs the user's permission |
+| `aieng.export_handoff` | Files for another program in a new folder under `<project>/exports/`: `target: cad` gives the STEP; `abaqus`, `ansys` and `nastran` add the solved mesh, material, supports and loads (static; modal for Abaqus and Ansys). `README.md` there lists units, the size, volume and results to compare after the import, and what does not travel. Every file is read back first: a difference exports nothing (`handoff_check_failed`), and a run of older geometry or an older setup is refused. The check covers the file, not the other program: `opened_in_target` is always `false`, so never say it was tested there |
 | `cad.restore_snapshot` | Roll the CAD back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`) and republish the viewer. The current state is snapshotted first; solver runs are kept and marked stale. For the latest edit use `cad.undo` |
 
 ### Materials & standard parts (read-only)

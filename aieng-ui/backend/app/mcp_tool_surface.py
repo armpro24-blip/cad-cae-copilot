@@ -52,6 +52,7 @@ CAD_MCP_TOOLS = _CAD_CORE | {
     "cad.undo",
     "cad.export_step",
     "cad.generate_drawing",
+    "aieng.export_handoff",
 }
 
 # Keep the compact CAD → CAE → results workflow within Cursor-style ~40-tool caps.

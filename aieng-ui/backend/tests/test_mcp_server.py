@@ -1607,6 +1607,7 @@ def test_mcp_tools_advertise_standard_safety_annotations(mcp_server) -> None:
     "aieng.convert",
     "report.generate",
     "cad.export_step",
+    "aieng.export_handoff",
 ])
 def test_tools_that_write_do_not_claim_to_be_read_only(mcp_server, tool_name: str) -> None:
     """Clients run `readOnlyHint: true` tools in parallel.
@@ -2293,7 +2294,7 @@ def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
         "cad_critique", "cad_design_review", "cad_diagnose", "cad_get_named_part_bbox",
         "cad_save_acceptance",
         "cad_validate_subpart", "cad_validate_targets", "cad_undo", "cad_export_step",
-        "cad_generate_drawing",
+        "cad_generate_drawing", "aieng_export_handoff",
     }
     default = _tool_dict(mcp_server)
     for name, tool in tools.items():

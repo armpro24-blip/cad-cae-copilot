@@ -7,6 +7,7 @@ import type { Notice } from "../../appTypes";
 type ExportMenuProps = {
   projectId: string;
   members?: string[];
+  hasResults?: boolean;
   hasProposal?: boolean;
   packetBusy: boolean;
   onEvidencePacket(): void;
@@ -21,8 +22,16 @@ const FILES: { file: ProjectFile; label: string }[] = [
   { file: "report.pdf", label: "Report (PDF)" },
 ];
 
+/** Checked files with notes on what to verify after the import. */
+const HANDOFFS: { file: ProjectFile; label: string }[] = [
+  { file: "handoff-cad.zip", label: "CAD program" },
+  { file: "handoff-abaqus.zip", label: "Abaqus" },
+  { file: "handoff-ansys.zip", label: "Ansys" },
+  { file: "handoff-nastran.zip", label: "Nastran" },
+];
+
 /** Files made from the project as it is now. */
-export function ExportMenu({ projectId, members, hasProposal, packetBusy, onEvidencePacket, setNotice }: ExportMenuProps) {
+export function ExportMenu({ projectId, members, hasResults, hasProposal, packetBusy, onEvidencePacket, setNotice }: ExportMenuProps) {
   const canExportZip = members?.includes("geometry/source.step") && members.includes("geometry/generated.step");
   const [open, setOpen] = useState(false);
   const [making, setMaking] = useState<ProjectFile | null>(null);
@@ -72,6 +81,14 @@ export function ExportMenu({ projectId, members, hasProposal, packetBusy, onEvid
               <span>{making === file ? "Preparing…" : label}</span>
             </button>
           ))}
+          <details>
+            <summary className="wb-switcher-item">For other software…</summary>
+            {HANDOFFS.filter(({ file }) => file === "handoff-cad.zip" || hasResults).map(({ file, label }) => (
+              <button key={file} type="button" className="wb-switcher-item" disabled={making !== null} onClick={() => void download(file)}>
+                <span>{making === file ? "Preparing…" : label}</span>
+              </button>
+            ))}
+          </details>
           <button
             type="button"
             className="wb-switcher-item"

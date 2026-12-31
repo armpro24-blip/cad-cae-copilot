@@ -261,6 +261,22 @@ def register_project_analysis_routes(app: FastAPI, *, active_settings: Any) -> N
             "Cache-Control": "no-store",
         })
 
+    @app.get("/api/projects/{project_id}/handoff-{target}.zip")
+    def get_project_handoff(project_id: str, target: str) -> Any:
+        """Download checked files for another CAD or CAE program."""
+        from fastapi import HTTPException, Response
+
+        from ..software_handoff import handoff_zip
+
+        try:
+            content = handoff_zip(active_settings, project_id, target)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(content, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="handoff-{target}.zip"',
+            "Cache-Control": "no-store",
+        })
+
     @app.get("/api/projects/{project_id}/drawing.{kind}")
     def get_project_drawing(project_id: str, kind: str) -> Any:
         """The drawing of the geometry as it is now, as pdf or dxf."""

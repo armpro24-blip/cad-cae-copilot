@@ -1014,6 +1014,17 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "aieng.export_handoff": {
+        "type": "object",
+        "required": ["project_id", "target"],
+        "properties": {
+            "project_id": {"type": "string"},
+            "target": {"type": "string", "enum": ["cad", "abaqus", "ansys", "nastran"],
+                       "description": "cad: SolidWorks, Inventor, Fusion, Creo, NX, CATIA, Onshape, FreeCAD."},
+            "run_id": {"type": "string", "description": "Default: the newest run."},
+        },
+        "additionalProperties": False,
+    },
     "cad.generate_drawing": {
         "type": "object",
         "required": ["project_id"],

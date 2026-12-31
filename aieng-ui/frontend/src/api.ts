@@ -57,7 +57,8 @@ export type RecentActivityResponse = {
   latest_ts?: number | null;
 };
 
-export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf";
+export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf"
+  | "handoff-cad.zip" | "handoff-abaqus.zip" | "handoff-ansys.zip" | "handoff-nastran.zip";
 
 async function request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const timeoutMs = init?.timeoutMs ?? 30000;

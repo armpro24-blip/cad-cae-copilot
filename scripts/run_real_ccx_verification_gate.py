@@ -101,6 +101,11 @@ TARGETS: dict[str, PytestTarget] = {
         label="One-call STEP analysis vs beam theory",
         args=("aieng-ui/backend/tests/test_analyze_step.py", "-q"),
     ),
+    # Files written for Abaqus and Nastran solve to the original displacement.
+    "handoff": PytestTarget(
+        label="Files for other software vs the original run",
+        args=("aieng-ui/backend/tests/test_software_handoff.py", "-q"),
+    ),
     "cross-validation": PytestTarget(
         label="Independent scikit-fem C3D10/FRD and topology/traction cross-validation",
         # xunit1 retains record_property measurements without xunit2 warnings.

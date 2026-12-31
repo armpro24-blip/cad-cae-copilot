@@ -181,6 +181,7 @@ export function AppChrome({ app }: AppChromeProps) {
                     key={app.selectedId}
                     projectId={app.selectedId}
                     members={app.summary?.project.id === app.selectedId ? app.summary.members : undefined}
+                    hasResults={app.summary?.project.id === app.selectedId && Boolean(app.summary.cae?.result_summary?.status?.has_results)}
                     hasProposal={Boolean(app.proposal)}
                     packetBusy={reviewPacketExporting}
                     onEvidencePacket={() => void exportReviewSupportPacket()}
