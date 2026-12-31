@@ -27,10 +27,10 @@ it("stays closed until its address is opened", async () => {
 });
 
 it.each([
-  ["part.SLDPRT", ["STEP"]],
-  ["part.prt.12", ["STEP"]],
-  ["part.IGS", ["STEP"]],
-  ["part.brep", ["STEP"]],
+  ["part.SLDPRT", ["STEP", "Flat pattern"]],
+  ["part.prt.12", ["STEP", "Flat pattern"]],
+  ["part.IGS", ["STEP", "Flat pattern"]],
+  ["part.brep", ["STEP", "Flat pattern"]],
   ["job.inp", ["Abaqus", "Ansys", "Nastran", "CalculiX"]],
   ["job.bdf", ["Abaqus", "Ansys", "CalculiX"]],
 ])("offers only what %s can become", (name, targets) => {
@@ -101,6 +101,21 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "FreeCAD" }));
   expect(await screen.findByText(said)).toBeTruthy();
   expect(screen.queryByText("Open in the workbench")).toBeNull();
+});
+
+it("redraws a flat pattern with the K factor of the workshop", async () => {
+  const sheet = { thickness_mm: 2, size_mm: [35, 52.14], bends: 1, k_factor: 0.5, cut_length_mm: 303 };
+  answer({ download: "abc", target: "flat", sheet });
+  answer({ download: "def", target: "flat", sheet: { ...sheet, k_factor: 0.38 } });
+  open("bracket.step");
+  fireEvent.click(screen.getByRole("button", { name: "Flat pattern" }));
+  expect(await screen.findByText("35 × 52.14")).toBeTruthy();
+  const redraw = screen.getByRole<HTMLButtonElement>("button", { name: "Redraw" });
+  expect(redraw.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("K factor of your workshop"), { target: { value: "0.38" } });
+  fireEvent.click(redraw);
+  await waitFor(() => expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toContain("def"));
+  expect(convert.mock.calls.map((call) => call[2])).toEqual([{}, { kFactor: 0.38 }]);
 });
 
 it("says why nothing was delivered", async () => {

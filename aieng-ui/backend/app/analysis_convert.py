@@ -17,6 +17,7 @@ import numpy as np
 
 from .analysis_import import (
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
+from . import sheet_metal
 from .cad_convert import CadConvertError, page, plain_name, to_freecad, to_step
 from .mesh_links import independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck
@@ -508,6 +509,9 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
             data, record = to_freecad(source)
             ext = "FCStd" if record["target"] == "freecad" else "step"
             return _deliver(source, target, f"{source.stem}.{ext}", data, page, record)
+        if target == "flat":
+            data, record = sheet_metal.to_flat(source, inp.get("k_factor"))
+            return _deliver(source, target, f"{plain_name(source).stem}-flat.dxf", data, sheet_metal.page, record)
         if target == "step":
             data, record = to_step(source)
             return _deliver(source, target, f"{plain_name(source).stem}.step", data, page, record)
