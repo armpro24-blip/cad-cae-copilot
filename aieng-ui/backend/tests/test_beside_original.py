@@ -84,3 +84,72 @@ def test_the_export_succeeds_when_the_folder_cannot_be_written(desk, monkeypatch
     done = runtime.invoke_tool("cad.export_step", {"project_id": pid, "output_path": "out.step"})
     assert done["status"] == "completed" and Path(done["path"]).is_file()
     assert "Permission denied" in done["user_files_not_written"]
+
+
+BOX = """
+from build123d import *
+base = Box(40, 30, 5); base.label = "base"
+lid = Pos(0, 0, 20) * Box(40, 30, 2); lid.label = "top lid"
+result = Compound(children=[base, lid])
+"""
+
+
+def _build(code: str = BOX) -> str:
+    pid = runtime.invoke_tool("aieng.create_project", {"name": "box"})["id"]
+    built = runtime.invoke_tool("cad.execute_build123d", {"project_id": pid, "code": code})
+    assert built["status"] != "error", built
+    return pid
+
+
+def test_a_new_part_goes_to_the_folder_the_user_named_and_its_drawing_follows(desk) -> None:
+    folder, _, _ = desk
+    pid = _build()
+    runtime.invoke_tool("cad.generate_drawing", {"project_id": pid})  # before anyone said where
+    wanted = folder / "new" / "box.step"
+    step = runtime.invoke_tool("cad.export_step", {"project_id": pid, "output_path": str(wanted)})
+    assert step["user_files"] == [str(wanted), str(wanted.with_name("box-drawing.pdf")), str(wanted.with_name("box-drawing.dxf"))]
+    assert all(Path(path).is_file() for path in step["user_files"])
+    handoff = runtime.invoke_tool("aieng.export_handoff", {"project_id": pid, "target": "cad"})
+    assert handoff["user_files"] == [str(wanted.with_name("box-for-cad"))]
+
+
+def test_stl_has_one_closed_file_per_part_in_mm(desk) -> None:
+    trimesh = pytest.importorskip("trimesh")
+    folder, _, _ = desk
+    wanted = {"project_id": _build(), "output_path": str(folder / "box.stl")}
+    done = runtime.invoke_tool("cad.export_step", wanted)
+    assert [Path(path).name for path in done["user_files"]] == ["box-base.stl", "box-top_lid.stl"]
+    base, lid = (trimesh.load(path) for path in done["user_files"])
+    assert base.is_watertight and base.extents == pytest.approx([40, 30, 5]) and base.volume == pytest.approx(6000)
+    assert lid.is_watertight and lid.volume == pytest.approx(2400)
+    assert runtime.invoke_tool("cad.export_step", wanted)["code"] == "file_exists"
+
+
+@pytest.mark.parametrize("name", ["box.exe", "box.step.txt", "", "box"])
+def test_only_cad_files_can_be_written_to_the_users_folder(desk, name) -> None:
+    folder, _, _ = desk
+    before = sorted(folder.iterdir())
+    done = runtime.invoke_tool("cad.export_step", {"project_id": _import(folder / "plate.step"), "output_path": str(folder / name)})
+    assert done["code"] == "invalid_output_path" and sorted(folder.iterdir()) == before
+
+
+def test_a_network_address_is_refused(desk) -> None:
+    folder, _, _ = desk
+    done = runtime.invoke_tool("cad.export_step", {
+        "project_id": _import(folder / "plate.step"), "output_path": "//server/share/a.step"})
+    assert done["code"] == "invalid_output_path"
+
+
+def test_a_second_export_replaces_only_its_own_unchanged_file(desk) -> None:
+    folder, _, _ = desk
+    pid = _build()
+    export = {"project_id": pid, "output_path": str(folder / "box.step")}
+    runtime.invoke_tool("cad.export_step", export)
+    assert runtime.invoke_tool("cad.export_step", export)["code"] == "file_exists"
+    runtime.invoke_tool("cad.execute_build123d", {"project_id": pid, "code": BOX.replace("40, 30, 5", "40, 30, 9")})
+    again = runtime.invoke_tool("cad.export_step", {**export, "overwrite": True})
+    assert again["user_files"] == [str(folder / "box.step")]
+    assert (folder / "box.step").read_bytes() == Path(again["path"]).read_bytes()
+    (folder / "box.step").write_text("edited in another program")
+    assert runtime.invoke_tool("cad.export_step", {**export, "overwrite": True})["code"] == "file_exists"
+    assert (folder / "box.step").read_text() == "edited in another program"

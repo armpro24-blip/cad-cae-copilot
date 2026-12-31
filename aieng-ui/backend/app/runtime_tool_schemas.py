@@ -1019,7 +1019,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["project_id", "output_path"],
         "properties": {
             "project_id": {"type": "string"},
-            "output_path": {"type": "string"},
+            "output_path": {"type": "string",
+                            "description": "Full path where the user wants it, or a filename. .step or .stl."},
             "step_member": {"type": "string", "enum": ["current", "source", "undo"], "default": "current"},
             "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
             "include_changes": {"type": "boolean", "default": False},
