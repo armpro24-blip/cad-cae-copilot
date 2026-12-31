@@ -135,6 +135,45 @@ def test_a_fit_goes_on_the_shaft_or_the_hole_it_is_written_for(workbench) -> Non
     assert edited["drawing"]["status"] == "out_of_date" and "k5" in edited["drawing"]["message"], edited["drawing"]
 
 
+def test_chamfers_and_shoulder_fillets_of_a_shaft_are_dimensioned() -> None:
+    from build123d import Axis, Cone, Cylinder, GeomType, Pos, chamfer, fillet
+
+    from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
+
+    def callouts(part):
+        views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
+        for view in views:
+            view.origin = (0, 0, 0)
+        bounds = part.bounding_box()
+        missing = _fill_views(part, views, (tuple(bounds.min), tuple(bounds.max)))
+        return {v.name: {c.text for c in v.callouts} for v in views}, missing
+
+    shaft = Cylinder(10, 120) + Cylinder(14, 90)
+    rims = [e for e in shaft.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 10) < 1e-6]
+    ends = [e for e in rims if abs(abs(e.arc_center.Z) - 60) < 1e-6]
+    shaft = chamfer(ends, 1)
+    shoulders = [e for e in shaft.edges().filter_by(GeomType.CIRCLE)
+                 if abs(e.radius - 10) < 1e-6 and abs(abs(e.arc_center.Z) - 45) < 1e-6]
+    shaft = fillet(shoulders, 1.5)
+    # Whichever way the shaft lies, the callouts stand where its length is seen.
+    for part, view in ((shaft, "front"), (shaft.rotate(Axis.Y, 90), "front"), (shaft.rotate(Axis.X, 90), "side")):
+        texts, missing = callouts(part)
+        assert {"2x 1 x 45%%d", "2x R1.5"} <= texts[view], texts
+        assert not missing
+
+    # The length runs along the shaft and the angle is measured from it.
+    uneven = Cylinder(10, 20) + Pos(0, 0, 11) * Cone(10, 9, 2)
+    assert "2 x 26.57%%d" in callouts(uneven)[0]["front"]
+    # A long taper is no chamfer, and a fillet inside a bore is not visible from outside.
+    texts, missing = callouts(Cylinder(10, 20) + Pos(0, 0, 25) * Cone(10, 5, 30))
+    assert missing == ["1 conical face(s)"]
+    pot = Cylinder(20, 20) - Pos(0, 0, 5) * Cylinder(10, 10)
+    floor = min((e for e in pot.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 10) < 1e-6), key=lambda e: e.arc_center.Z)
+    texts, missing = callouts(fillet([floor], 2))
+    assert not any(t.startswith("R") for group in texts.values() for t in group)
+    assert any("toroidal" in line for line in missing)
+
+
 def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     from build123d import Box, Cylinder, Pos
 
