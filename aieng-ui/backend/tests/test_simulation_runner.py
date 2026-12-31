@@ -2067,6 +2067,8 @@ def test_strict_jacobian_retries_solver_safe_folds_and_preserves_good_mesh(tmp_p
         return client.post("/api/agent/invoke-tool",
                            json={"tool": "cae.generate_mesh", "input": args}).json()
 
+    from app.simulation_runner import _mesh_here  # In this process, where the measurement can be replaced.
+    monkeypatch.setattr("app.simulation_runner._mesh_with_gmsh", _mesh_here)
     # Inject one minSJ failure without changing the box's positive integration points.
     mesh = gmsh.model.mesh
     measure = mesh.getElementQualities
