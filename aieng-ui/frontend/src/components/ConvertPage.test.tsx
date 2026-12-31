@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { api, type Conversion } from "../api";
+import { translateText } from "../i18n";
 import { ConvertPage } from "./ConvertPage";
 
 const convert = vi.spyOn(api, "convertFile");
@@ -28,6 +29,8 @@ it("stays closed until its address is opened", async () => {
 it.each([
   ["part.SLDPRT", ["STEP"]],
   ["part.prt.12", ["STEP"]],
+  ["part.IGS", ["STEP"]],
+  ["part.brep", ["STEP"]],
   ["job.inp", ["Abaqus", "Ansys", "Nastran", "CalculiX"]],
   ["job.bdf", ["Abaqus", "Ansys", "CalculiX"]],
 ])("offers only what %s can become", (name, targets) => {
@@ -66,6 +69,27 @@ it("drops the answer for a file that was replaced", async () => {
   finish({ status: "completed", download: "old" });
   await waitFor(() => expect(screen.queryByText("Converting and checking…")).toBeNull());
   expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+});
+
+it("tells where loads and supports act, in both languages", async () => {
+  const lines = [
+    "Held XYZ: 4 mesh sides; X=0, Y=0 to 20, Z=0 to 10; area approximately 200.",
+    "Nodal force Z: 5 nodes; X=60, Y=0 to 20, Z=10; surface area not verifiable.",
+    "Pressure (normal along Z): 1 mesh side; X=0 to 10, Y=0 to 10, Z=10; area approximately 100.",
+    "Pressure (normal): 2 mesh sides; X=0 to 10, Y=0 to 10, Z=0 to 9; area approximately 134.5.",
+    "Traction: 3 sides without a unique boundary face; area not verifiable.",
+  ];
+  answer({ download: "abc", surface_checks: lines });
+  open("job.inp");
+  fireEvent.click(screen.getByText("Nastran"));
+  expect((await screen.findByText("Where loads and supports act")).closest("details")?.querySelectorAll("li").length).toBe(5);
+  expect(lines.map((line) => translateText(line, "zh-CN"))).toEqual([
+    "XYZ 向固定：4 个网格面，X=0, Y=0 to 20, Z=0 to 10，面积约 200。",
+    "Z 向节点力：5 个节点，X=60, Y=0 to 20, Z=10，无法核对受力面积。",
+    "压力（沿 Z 法向）：1 个网格面，X=0 to 10, Y=0 to 10, Z=10，面积约 100。",
+    "压力（法向）：2 个网格面，X=0 to 10, Y=0 to 10, Z=0 to 9，面积约 134.5。",
+    "面力：3 个面不在零件表面上，无法核对面积。",
+  ]);
 });
 
 it("says why nothing was delivered", async () => {
