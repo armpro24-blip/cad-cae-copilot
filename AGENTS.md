@@ -147,7 +147,8 @@ fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 
 **"This"** is `selection` in `aieng.agent_context {}` (project on
 screen) while `selection_state` is `current`; else ask. **STEP**: `cad.export_step`; other
-software: `aieng.export_handoff`. **Drawing**:
+software: `aieng.export_handoff`; one
+analysis file for another program: `aieng.convert_file`. **Drawing**:
 `cad.generate_drawing`; pass on its `not_dimensioned`.
 
 **Pointers.** Use `@face:`, `@feature:`, `@edge:`, `@group:`, `@artifact:` ids
@@ -1975,6 +1976,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `cad.undo` | Undo the latest CAD edit (`expected_revision_id` from `aieng.agent_context`), or reapply it with `redo: true`. One step. Returns `change` and `unbound` (loads and supports whose faces are gone). Solver runs are kept and marked stale |
 | `cad.export_step` | Write the current geometry as STEP into `<project>/exports/`. An existing file is refused unless `overwrite: true`, which needs the user's permission |
 | `aieng.export_handoff` | Files for another program in a new folder under `<project>/exports/`: `target: cad` gives the STEP; `abaqus`, `ansys` and `nastran` add the solved mesh, material, supports and loads (static or modal). `README.md` there lists units, the size, volume and results to compare after the import, and what does not travel. Every file is read back first: a difference exports nothing (`handoff_check_failed`), and a run of older geometry or an older setup is refused. The check covers the file, not the other program: `opened_in_target` is always `false`, so never say it was tested there |
+| `aieng.convert_file` | Rewrite an Abaqus, CalculiX, Nastran or Ansys file for another of these programs, without a project, remesh or solve. Linear static and modal files with solid elements. Writes `<name>-for-<target>/` beside the source with the file and a `README.md` that lists what was carried over. Content it cannot carry stops it (`needs_user_input`, `not_read`); pass the list as `accept_not_read` only after the user agreed. The written file is read back and compared first. `warnings` name pieces of the mesh that touch without being connected, and pieces without a support. `opened_in_target` is always `false` |
 | `cad.restore_snapshot` | Roll the CAD back to an earlier snapshot (`snapshot_id` from `cad.list_snapshots`) and republish the viewer. The current state is snapshotted first; solver runs are kept and marked stale. For the latest edit use `cad.undo` |
 
 ### Materials & standard parts (read-only)

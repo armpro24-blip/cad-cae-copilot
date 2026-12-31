@@ -49,6 +49,8 @@ class _File:
         self.elements: dict[Any, list[Any]] = {}
         self.materials: dict[str, dict[str, float]] = {}
         self.used: set[str] = set()
+        self.material_of: dict[Any, str] = {}
+        self.kinds: dict[Any, str] = {}  # Abaqus's element type, where the file is one of its own
         self.held: set[tuple[Any, int]] = set()
         self.forces: list[dict[Any, list[float]]] = []  # one per load: the force on each node
         self.pressures: list[dict[frozenset, float]] = []  # one per load: the pressure on each element side
@@ -131,7 +133,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     parts: dict[str, dict] = {}
 
     def scope() -> dict:
-        return {"nodes": {}, "elements": {}, "nset": defaultdict(set), "elset": defaultdict(set), "sections": []}
+        return {"nodes": {}, "elements": {}, "nset": defaultdict(set), "elset": defaultdict(set), "sections": [], "kinds": {}}
 
     root = scope()  # a flat file, or the assembly
     here, place = root, ""
@@ -147,7 +149,13 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
         for kind in ("nset", "elset"):
             for label, ids in part[kind].items():
                 root[kind][f"{name}.{label}" if name else label] |= {(name, i) for i in ids}
-        file.used.update(part["sections"])
+        file.kinds.update({(name, e): kind for e, kind in part["kinds"].items()})
+        assign(name, part, part["sections"])
+
+    def assign(name: str, part: dict, sections: list[tuple[str, str]]) -> None:
+        for label, given in sections:
+            file.used.add(given)
+            file.material_of.update({(name, e): given for e in part["elset"].get(label, ())})
 
     def members(kind: str, label: str) -> set:
         label = label.upper()
@@ -177,7 +185,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             part = parts.get(instance[1], here)
             add_instance(instance[0], here if here["nodes"] else part, instance[2])
             if here["nodes"]:
-                file.used.update(part["sections"])
+                assign(instance[0], here if here["elset"] else part, part["sections"])
             here, instance = root, None
         elif name == "NODE":
             for row in rows:
@@ -200,6 +208,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                 raise AnalysisImportError(f"The {kind} elements in the file are incomplete.")
             for i in range(0, len(values), width):
                 here["elements"][values[i]] = values[i + 1:i + width]
+                here["kinds"][values[i]] = kind
             if "ELSET" in options:
                 here["elset"][options["ELSET"]] |= set(values[::width])
         elif name in ("NSET", "ELSET"):
@@ -224,7 +233,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                 prefix = f"{instance[0]}." if instance else ""
                 surfaces[prefix + options["NAME"]] = [(row[0], (row + [""])[1].upper()) for row in rows]
         elif name == "SOLID SECTION":
-            here["sections"].append(options["MATERIAL"])
+            here["sections"].append((options.get("ELSET", ""), options["MATERIAL"]))
             if "ORIENTATION" in options:
                 file.skip("a material orientation")
         elif name == "MATERIAL":
@@ -267,6 +276,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     for kind in ("nset", "elset"):
         for label, ids in root[kind].items():
             root[kind][label] = {i if isinstance(i, tuple) else ("", i) for i in ids}
+    file.material_of.update({e: given for label, given in root["sections"] for e in root["elset"].get(label, ())})
 
     def sides(label: str) -> set[frozenset]:
         rows = surfaces.get(label.upper())
@@ -448,22 +458,23 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
 
     cards: dict[str, list[list[str]]] = defaultdict(list)
     for name, fields in _nastran_cards(lines[start + 1:] if start is not None else lines):
-        cards[name].append(fields)
+        cards[name].append(fields + [""] * 8)  # trailing empty fields are often not written
     for f in cards["GRID"]:
         if f[1] not in ("", "0") or f[5] not in ("", "0"):
             raise AnalysisImportError("Nodes in a local coordinate system are not read.")
         file.nodes[int(f[0])] = (_real(f[2]), _real(f[3]), _real(f[4]))
         file.held |= {(int(f[0]), int(c) - 1) for c in f[6] if c in "123"}
     properties = {f[0]: f[1] for f in cards["PSOLID"]}
-    for name, corners, full in (("CTETRA", 4, 10), ("CPENTA", 6, 15), ("CHEXA", 8, 20)):
+    for name, corners, full in (("CTETRA", 4, 10), ("CPYRAM", 5, 13), ("CPENTA", 6, 15), ("CHEXA", 8, 20)):
         for f in cards[name]:
             ids = [int(v) for v in f[2:2 + full] if v]
             if len(ids) not in (corners, full):
                 raise AnalysisImportError(f"{name} {f[0]} has only some of its mid-side nodes.")
-            if corners != 4 and len(ids) == full:  # Nastran lists the upright edges before the top ones
+            if corners > 5 and len(ids) == full:  # Nastran lists the upright edges before the top ones
                 n = corners // 2
                 ids = ids[:corners + n] + ids[corners + 2 * n:] + ids[corners + n:corners + 2 * n]
             file.elements[int(f[0])] = ids
+            file.material_of[int(f[0])] = properties.get(f[1], "")
             file.used.add(properties.get(f[1], ""))
     for f in cards["MAT1"]:
         modulus, shear, poisson = _real(f[1]), _real(f[2]), _real(f[3])
@@ -538,9 +549,11 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
         if len(hits) != 1:
             raise AnalysisImportError(f"The PLOAD4 on element {f[1]} does not name one side.")
         value = scale[f[0]] * _real(f[2])
+        if hits[0] in pressed[value]:
+            file.pressures.append({hits[0]: value})  # twice on the same side: both act
         pressed[value][hits[0]] = value
     file.pressures += pressed.values()
-    known = {"GRID", "CTETRA", "CPENTA", "CHEXA", "MAT1", "SPC", "SPC1", *load_cards, *_QUIET}
+    known = {"GRID", "CTETRA", "CPYRAM", "CPENTA", "CHEXA", "MAT1", "SPC", "SPC1", *load_cards, *_QUIET}
     for name in cards.keys() - known:
         if cards[name]:
             file.skip(name)
@@ -856,14 +869,8 @@ def _bind(file: _File, solid: Any, topology: dict[str, Any]) -> dict[str, Any]:
             "not_read": list(dict.fromkeys(unread)), "notes": list(dict.fromkeys(notes))}
 
 
-def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[str, Any]:
-    """The arguments for ``cae.setup_static`` that say what ``source`` says, and what could not be read."""
-    import json
-
-    from build123d import import_step
-
-    from .simulation_runner import GEOMETRY_STEP_MEMBERS
-
+def read_file(source: Path, case: int | None = None) -> tuple[_File, str]:
+    """What ``source`` states, and whether it is an Abaqus, Nastran or Ansys file."""
     kind = SUFFIXES.get(source.suffix.lower())
     if kind is None or not source.is_absolute() or not source.is_file():
         raise AnalysisImportError("from_file must be the absolute path of an Abaqus or CalculiX .inp file, a "
@@ -878,13 +885,23 @@ def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[
         if kind == "ansys":
             from .ansys_import import read_ansys
 
-            file = read_ansys(text, case)
-        else:
-            file = (_read_abaqus if kind == "abaqus" else _read_nastran)(text, case)
+            return read_ansys(text, case), kind
+        return (_read_abaqus if kind == "abaqus" else _read_nastran)(text, case), kind
     except AnalysisImportError:
         raise
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise AnalysisImportError(f"The file is not laid out as expected ({type(exc).__name__}: {exc}).") from exc
+
+
+def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[str, Any]:
+    """The arguments for ``cae.setup_static`` that say what ``source`` says, and what could not be read."""
+    import json
+
+    from build123d import import_step
+
+    from .simulation_runner import GEOMETRY_STEP_MEMBERS
+
+    file, kind = read_file(source, case)
     with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as folder:
         names = set(archive.namelist())
         member = next((m for m in GEOMETRY_STEP_MEMBERS if m in names), None)

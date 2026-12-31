@@ -84,6 +84,8 @@ on:
       - "aieng-ui/backend/tests/test_made_by.py"
       - "aieng-ui/backend/app/cad_import.py"
       - "aieng-ui/backend/tests/test_cad_import.py"
+      - "aieng-ui/backend/app/analysis_convert.py"
+      - "aieng-ui/backend/tests/test_analysis_convert.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
       - "aieng-ui/backend/tests/test_requirement_verdict.py"
@@ -169,6 +171,8 @@ on:
       - "aieng-ui/backend/tests/test_made_by.py"
       - "aieng-ui/backend/app/cad_import.py"
       - "aieng-ui/backend/tests/test_cad_import.py"
+      - "aieng-ui/backend/app/analysis_convert.py"
+      - "aieng-ui/backend/tests/test_analysis_convert.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
       - "aieng-ui/backend/tests/test_requirement_verdict.py"
@@ -265,6 +269,8 @@ jobs:
           chmod +x "$AIENG_MYSTRAN_CMD"
           pytest aieng-ui/backend/tests/test_software_handoff.py -k "agrees_with_calculix and not slanted" -q -rs | tee "$RUNNER_TEMP/mystran.log"
           grep -q "2 passed" "$RUNNER_TEMP/mystran.log"
+          pytest aieng-ui/backend/tests/test_analysis_convert.py -k "a_nastran_solver" -q -rs | tee "$RUNNER_TEMP/converted.log"
+          grep -q "4 passed" "$RUNNER_TEMP/converted.log"
 
       # The ordinary CI lanes have no CAD/mesh stack, so this test skips itself
       # there — a guard that never runs in CI is the defect it exists to catch.
@@ -273,4 +279,4 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
         run: |
           python scripts/restore_solver_archives.py --check
-          pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py aieng-ui/backend/tests/test_made_by.py aieng-ui/backend/tests/test_cad_import.py aieng-ui/backend/tests/test_analysis_import.py -q -rs
+          pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py aieng-ui/backend/tests/test_made_by.py aieng-ui/backend/tests/test_cad_import.py aieng-ui/backend/tests/test_analysis_import.py aieng-ui/backend/tests/test_analysis_convert.py -q -rs

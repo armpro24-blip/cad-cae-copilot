@@ -1090,6 +1090,7 @@ def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental)
             "aieng.create_project",
             "aieng.guide",
             "aieng.convert",
+            "aieng.convert_file",
             "aieng.find_projects_by_part",
             "cad.tolerance_stackup",
             "list_materials",
@@ -1608,6 +1609,7 @@ def test_mcp_tools_advertise_standard_safety_annotations(mcp_server) -> None:
     "report.generate",
     "cad.export_step",
     "aieng.export_handoff",
+    "aieng.convert_file",
 ])
 def test_tools_that_write_do_not_claim_to_be_read_only(mcp_server, tool_name: str) -> None:
     """Clients run `readOnlyHint: true` tools in parallel.

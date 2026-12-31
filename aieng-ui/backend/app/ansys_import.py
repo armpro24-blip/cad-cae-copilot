@@ -591,7 +591,8 @@ class _Reader:
             sort = self.types.get(kind, "")
             if sort in _TETS | _BRICKS:
                 file.elements[name] = _solid(sort, nodes)
-                file.used.add(self.names.get(material, material))
+                file.material_of[name] = self.names.get(material, material)
+                file.used.add(file.material_of[name])
             elif sort not in ("154", "200"):
                 file.skip(_OTHERS.get(sort, f"elements of the type {sort or kind}"))
         if not file.elements:
