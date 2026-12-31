@@ -52,6 +52,8 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 ## 不是只看截图
 
+[跨软件转换与核对清单](docs/software_handoff_research.md#convert-a-file) · [三视图重建：可编辑参数与 STEP](docs/three-view.md)
+
 根据工作流的不同，工程里可以包含：
 
 - 生成的 build123d 源码，尺寸有名称，可以直接修改，
