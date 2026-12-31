@@ -54,6 +54,8 @@ class _File:
         self.materials: dict[str, dict[str, float]] = {}
         self.used: set[str] = set()
         self.material_of: dict[Any, str] = {}
+        self.sets: dict[tuple[str, str], set] = {}
+        self.mesh_issues: list[str] = []
         self.kinds: dict[Any, str] = {}  # Abaqus's element type, where the file is one of its own
         self.held: set[tuple[Any, int]] = set()
         self.moving: dict[tuple[Any, int], float] = {}  # nonzero translations only, separate from fixed axes
@@ -303,6 +305,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             stiffness[label] = int(rows[0][0]) - 1, float(rows[1][0])
         elif name in ("NSET", "ELSET"):
             kind = name.lower()
+            if "UNSORTED" in options:
+                file.mesh_issues.append(f"UNSORTED {name} {options[name]}")
             found: set = set()
             inside = options.get("INSTANCE", "")
             for row in rows:
@@ -312,8 +316,10 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                     found |= set(range(first, last + 1, step))
                 else:
                     for v in row:
-                        if kind == "nset" and not v.isdigit() and v.upper() not in here[kind]:
-                            unresolved_node_set = True
+                        if not v.isdigit() and v.upper() not in here[kind]:
+                            file.mesh_issues.append(f"unresolved {name} member {v}")
+                            if kind == "nset":
+                                unresolved_node_set = True
                         found |= {int(v)} if v.isdigit() else here[kind].get(v.upper(), set())
             if name == "NSET" and "ELSET" in options:
                 file.skip("a node set made from an element set")
@@ -321,6 +327,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             placed = {i if isinstance(i, tuple) else (inside, i) for i in found} if inside else found
             here[kind][options[name]] |= placed
         elif name == "SURFACE":
+            file.mesh_issues.append(f"*SURFACE {options.get('NAME', '')}")
             prefix = f"{instance[0]}." if instance else ""
             if options.get("TYPE", "ELEMENT") == "NODE":
                 if (here is root and options.keys() == {"TYPE", "NAME"} and options["NAME"] not in node_surfaces
@@ -389,6 +396,10 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             pass
         elif name not in _IGNORED:
             file.skip(f"*{name}")
+        elif name in ("EXPANSION", "CONDUCTIVITY", "SPECIFIC HEAT", "DAMPING", "AMPLITUDE"):
+            file.mesh_issues.append(f"*{name}")
+    if material and not file.materials:
+        file.mesh_issues.append("material properties without *MATERIAL")
     if len(steps) > 1 and case is None or case is not None and not 1 <= case <= len(steps):
         listed = ", ".join(f"{i} ({title})" if title else str(i) for i, title in enumerate(steps, 1)) or "none"
         raise AnalysisImportError(f"The file has these steps: {listed}. Name one with file_case.",
@@ -399,6 +410,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     for kind in ("nset", "elset"):
         for label, ids in root[kind].items():
             root[kind][label] = {i if isinstance(i, tuple) else ("", i) for i in ids}
+            file.sets[kind.upper(), label] = root[kind][label]
     file.material_of.update({e: given for label, given in root["sections"] for e in root["elset"].get(label, ())})
 
     def sides(label: str) -> set[frozenset]:
@@ -629,6 +641,8 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
     cases: dict[str, dict[str, str]] = {}
     here = common
     for line in control:
+        if re.match(r"SET\s+\d+", line):
+            file.mesh_issues.append(line.split("=")[0].strip())
         if m := re.match(r"(SUBCASE|LOAD|SPC|MPC|METHOD|TEMP\w*)\s*(?:\([^)]*\))?\s*=?\s*(\d+)", line):
             if m[1] == "SUBCASE":
                 here = cases.setdefault(m[2], {})
@@ -669,6 +683,10 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
                  or any("THRU" in f or any(int(v) in refs for v in f[2:] if v) for f in cards["SPC1"])):
         raise AnalysisImportError("RBE2/RBE3 need free references and explicit SPC node lists.")
     properties = {f[0]: f[1] for f in cards["PSOLID"]}
+    file.mesh_issues.extend(name for name in ("PSOLID", "MAT4") if cards[name])
+    pids = {f[1] for name in ("CTETRA", "CPYRAM", "CPENTA", "CHEXA") for f in cards[name] if f[1]}
+    if pids and not properties:
+        file.mesh_issues.append("undefined property IDs " + ", ".join(sorted(pids)))
     for name, corners, full in (("CTETRA", 4, 10), ("CPYRAM", 5, 13), ("CPENTA", 6, 15), ("CHEXA", 8, 20)):
         for f in cards[name]:
             ids = [int(v) for v in f[2:2 + full] if v]
@@ -701,6 +719,8 @@ def _read_nastran(text: str, case: int | None = None) -> _File:
     for f in cards["SPC1"]:
         if f[0] in spc:
             ids = [v.upper() for v in f[2:] if v]
+            if "THRU" not in ids and any(int(v) not in file.nodes for v in ids):
+                file.mesh_issues.append(f"SPC1 {f[0]} refers to a missing node")
             nodes = range(int(ids[0]), int(ids[2]) + 1) if "THRU" in ids else map(int, ids)
             file.held |= {(n, int(c) - 1) for n in nodes for c in f[1] if c in "123" and n in file.nodes}
     for f in cards["SPC"]:
