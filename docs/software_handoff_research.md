@@ -162,6 +162,12 @@ The converter needs a fully read static solid model. Use a separate free referen
 
 Nine small conversions used three tetrahedra under a 12-unit force. All 18 solid displacement components matched MYSTRAN at output precision. The largest absolute difference across nine base reactions was 1.56e-15. MYSTRAN solved the Nastran controls directly. For Ansys and Abaqus the controls were equivalent Nastran models. The six public inputs with grounded springs or remote pilots still failed whole-file conversion, including beam models and a nonlinear case.
 
+### If the material is missing
+
+The agent asks before exporting a mesh without material data. After confirmation, retry `aieng.convert_file` with `mesh_only=true`. The output cannot be solved directly. Assign the material in the destination program. The converter reads back connectivity, named sets, links, supports and loads. It refuses a transfer that would discard an existing material or a set the target cannot represent.
+
+Three Ansys archives that used to stop at the missing material now produce files. The sector mesh retained its 25-node REFINE set in Abaqus format. The Bazis hex went to CalculiX and the four-element stetoskop mesh went to Nastran. None had loads or supports. A separate 24-element test retained five sets, nine held nodes, one equation and a total force of (0, 0, −15). These are file checks, not solver results.
+
 ## Reading files from other programs
 
 Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.

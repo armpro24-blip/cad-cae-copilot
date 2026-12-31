@@ -184,7 +184,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "properties": {},
         "additionalProperties": False,
-        "description": "No parameters required. Returns all known projects.",
     },
     "aieng.create_project": {
         "type": "object",
@@ -195,7 +194,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Empty project for modeling or import.",
     },
     "aieng.agent_readme": {
         "type": "object",
@@ -236,7 +234,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Return one detailed guide topic without loading the full AGENTS.md.",
     },
     "aieng.delete_project": {
         "type": "object",
@@ -899,7 +896,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": True,
-        "description": "Find projects whose geometry contains a named part matching the query.",
     },
 
     # ── read-only inspection ──────────────────────────────────────────────────
@@ -1043,16 +1039,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["source_path", "target"],
         "properties": {
-            "source_path": {"type": "string", "description": "Absolute path. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
-                                                              "Ansys ds.dat/.cdb. For step: .igs .iges .brep .brp .FCStd "
-                                                              ".sldprt .ipt .prt .CATPart .f3d, or a ZIP or directory containing "
-                                                              "one flat .CATProduct and all its .CATPart files (V5R20 SP0 HF0). "
-                                                              "For freecad: .step .stp."},
+            "source_path": {"type": "string", "description": "Absolute. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
+                                                              "Ansys ds.dat/.cdb. step: .igs .iges .brep .brp .FCStd "
+                                                              ".sldprt .ipt .prt .CATPart .f3d or assembly. freecad: .step .stp."},
             "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat"]},
-            "k_factor": {"type": "number", "description": "flat only: the workshop's K factor, 0 to 1. Default 0.5."},
-            "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
+            "k_factor": {"type": "number", "description": "flat only: ask workshop. 0–1, default 0.5."},
+            "file_case": {"type": "integer", "description": "Select subcase or step."},
+            "mesh_only": {"type": "boolean", "description": "Missing material only. Get user consent in chat first. Not solvable as is."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},
-                                "description": "not_read of the refused call, once the user agreed to leave it out."},
+                                "description": "Retry with not_read only if user approves omissions."},
         },
         "additionalProperties": False,
     },
@@ -1080,6 +1075,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["first_angle", "third_angle"],
                 "description": "Default first_angle (ISO, Europe and China). third_angle for the US and Japan.",
+            },
+            "threads": {
+                "type": "array",
+                "description": "Threaded holes: model them at tap drill size and name them here.",
+                "items": {
+                    "type": "object",
+                    "required": ["hole_diameter_mm", "thread"],
+                    "properties": {
+                        "hole_diameter_mm": {"type": "number"},
+                        "thread": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./-]{0,19}$",
+                                   "description": "e.g. M8 or M8x1.25-6H"},
+                    },
+                    "additionalProperties": False,
+                },
             },
         },
     },
@@ -1817,11 +1826,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "max_brep_interference_pairs": {
                 "type": "integer", "minimum": 0, "maximum": 1000,
-                "description": "Hard limit on automatic STEP interference pairs, including zero. Omit for bounded adaptive checks. Inspect coverage before claiming the assembly is clear.",
+                "description": "Limit on automatic STEP interference pairs. Omit for adaptive checks. Inspect coverage before claiming the assembly is clear.",
             },
             "request_is_real_target": {
                 "type": "boolean",
-                "description": "Set true when the user asked for an accurate representation of a real product/character/vehicle (adds a risk trigger).",
+                "description": "True when the user wants an accurate copy of a real product, character or vehicle.",
+            },
+            "fits_onto": {
+                "type": "string",
+                "description": "Project_id or part name this part mounts on: checks contact, collisions and holes.",
             },
         },
         "additionalProperties": False,
@@ -2786,7 +2799,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "List available engineering materials with optional category or search filter.",
     },
     "get_material_details": {
         "type": "object",
@@ -2798,7 +2810,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Return full properties for a specific material (E, nu, density, yield, ultimate, thermal expansion).",
     },
     "compare_materials": {
         "type": "object",
@@ -2812,7 +2823,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Compare properties of two or more materials side by side with normalized scores.",
     },
 
     # ── standard parts ────────────────────────────────────────────────────────
@@ -2826,7 +2836,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Browse standard part categories and types.",
     },
     "get_standard_part_specs": {
         "type": "object",
@@ -2842,7 +2851,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Return Shape IR spec and available presets for a standard part type.",
     },
     "insert_standard_part": {
         "type": "object",
@@ -2877,7 +2885,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": True,
-        "description": "Insert a standard part into the current project as Shape IR. Recompiles the package on success.",
     },
     "set_part_material": {
         "type": "object",
@@ -2898,7 +2905,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "Update named part material in feature graph.",
     },
     "generate_bom": {
         "type": "object",
@@ -2911,9 +2917,26 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": "Always items, plus table, ERP csv/json or base64 workbook "
                                "(xlsx_base64).",
             },
+            "material": {"type": "string", "description": "For parts without one, e.g. S235. Gives the weights."},
+            "output_path": {"type": "string",
+                            "description": "Save it: filename or the user's full path, .xlsx or .csv. Replaces format."},
+            "extra_items": {
+                "type": "array",
+                "description": "Bought parts that are not modelled, e.g. screws.",
+                "items": {
+                    "type": "object",
+                    "required": ["part_name", "quantity"],
+                    "properties": {
+                        "part_name": {"type": "string"},
+                        "quantity": {"type": "integer", "minimum": 1},
+                        "designation": {"type": "string", "description": "e.g. ISO 4762 M6x30"},
+                        "material": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
         },
         "additionalProperties": False,
-        "description": "Generate a Bill of Materials from the current project parts, including standard parts and quantities.",
     },
 }
 

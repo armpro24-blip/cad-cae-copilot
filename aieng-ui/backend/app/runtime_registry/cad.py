@@ -365,18 +365,16 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "Rewrite an analysis file for another program without a project: same mesh, material, supports, loads and bonds "
-            "(linear static or modal, solid elements). Writes the file and README.md into a new folder beside the "
-            "source. Content it cannot carry stops it and is named in not_read. "
-            "Analysis files are not opened in the target: say so and pass on warnings. "
-            "target step: IGES, OpenCASCADE BREP (mm) or FreeCAD to checked STEP using the built-in reader. "
-            "cadmpeg reads unreadable FreeCAD files and parts from SOLIDWORKS, Inventor, NX, CATIA V5, Fusion and some Creo versions. "
-            "Flat assembly STEP: supply only the assembly and matching one-solid parts together in a ZIP or directory, "
-            "no subdirectories, at most 16 parts, 64 instances and 16 MiB. Verify placement; constraints and colours are not carried. "
-            "target freecad: rebuild simple STEP boxes with optional vertical through holes as editable FreeCAD features. "
-            "Requires FREECAD_CMD. Check the returned target: step means checked STEP only; pass on warnings. "
-            "target flat: the flat pattern of a bent sheet (STEP or native part) as DXF to cut, with bend lines. "
-            "Ask for the workshop's k_factor."
+            "No project. File + README.md in new sibling folder. Relay warnings. "
+            "Linear static/modal solids: keep mesh, material, supports, loads and bonds. "
+            "Unsupported items stop conversion (not_read). Say analysis wasn't opened in target. "
+            "step: checked STEP. Built-in: IGES, OpenCASCADE BREP (mm), FreeCAD. "
+            "cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, some Creo. "
+            "Assembly: ZIP/folder, no subdirs, only one .CATProduct + all matching single-solid .CATPart files "
+            "(V5R20 SP0 HF0). Max 16 parts, 64 instances, 16 MiB. Check placement; constraints and colours lost. "
+            "freecad: STEP boxes to editable features, optional vertical through holes. One standard install or trusted FREECAD_CMD path. "
+            "Check result target: step = checked STEP only. "
+            "flat: bent sheet (STEP/native part) to cutting DXF with bend lines."
         ),
         input_schema=_schema("aieng.convert_file"),
     )

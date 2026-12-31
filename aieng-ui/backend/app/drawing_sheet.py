@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import tempfile
 from collections import defaultdict
@@ -178,7 +179,13 @@ def _rounds(shape) -> tuple[list[Round], int]:
     return found, skipped
 
 
-def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], int]:
+def _thread(diameter: float, threads: list[dict]) -> str:
+    """The thread the user gave for holes drilled at this diameter, as the callout starts."""
+    named = next((t["thread"] for t in threads if abs(t["hole_diameter_mm"] - diameter) < 0.01), None)
+    return f"{named}, DRILL " if named else ""
+
+
+def _holes(shape, rounds: list[Round], threads: list[dict] = ()) -> tuple[list[tuple[list[Round], str]], int]:
     """Coaxial, touching concave rounds as one hole with its callout text."""
     from build123d import Face, GeomType, Plane, section
 
@@ -284,7 +291,7 @@ def _holes(shape, rounds: list[Round]) -> tuple[list[tuple[list[Round], str]], i
                     return r.hi - r.lo
                 return r.hi - lo if open_lo else hi - r.lo
 
-            text = f"%%c{_num(2 * drill.r)} " + (
+            text = f"{_thread(2 * drill.r, threads)}%%c{_num(2 * drill.r)} " + (
                 "THRU" if open_lo and open_hi else f"x {_num(depth(drill))} DEEP")
             for bore in cylinders[1:]:
                 text += f", CBORE %%c{_num(2 * bore.r)} x {_num(depth(bore))} DEEP"
@@ -326,10 +333,22 @@ def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], 
     return levels, slanted
 
 
-def _fill_views(shape, views: list[View], box) -> list[str]:
+def _thread_fits(wanted: dict, drilled: list[float]) -> bool:
+    size = re.match(r"M(\d+(?:\.\d+)?)", wanted["thread"])
+    return any(abs(2 * r - wanted["hole_diameter_mm"]) < 0.01 for r in drilled) and (
+        size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
+
+
+def _fill_views(shape, views: list[View], box, threads: list[dict] = ()) -> list[str]:
     """Put every dimension in one view; return what carries no dimension."""
     rounds, freeform = _rounds(shape)
-    holes, unclear = _holes(shape, rounds)
+    holes, unclear = _holes(shape, rounds, threads)
+    drilled = [min(r.r for r in stack if not r.is_cone) for stack, _ in holes]
+    for wanted in threads:
+        if not _thread_fits(wanted, drilled):
+            sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
+            raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
+                             "Give the drilled diameter, which is smaller than the thread.")
     levels, slanted = _levels(shape, rounds, box)
     # The straight sides of a slot follow from its end radius and position.
     for r in rounds:
@@ -501,7 +520,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         view.hi = tuple(max(p[i] for p in flat) for i in (0, 1))
         eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
         projected.append(shape.project_to_viewport(eye, view.up, centre))
-    missing = _fill_views(shape, views, box)
+    missing = _fill_views(shape, views, box, info.get("threads") or [])
     sheet = info.get("sheet") or "A3"
     scale, picture = _layout(views, sheet, third_angle, 3.6 * (len(missing) + 1) + 4 if missing else 2)
     k = 1 / scale

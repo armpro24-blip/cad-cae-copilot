@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as _xml_escape
 
+from .beside_original import save
+from .materials_bridge import get_material_details, library_name
+from .part_table import part_rows
 from aieng.standards import (
     DEEP_GROOVE_BALL_BEARING_PRESETS,
     METRIC_BOLT_PRESETS,
@@ -50,6 +53,7 @@ from aieng.converters import shape_ir_patch as _shape_ir_patch
 _BOM_COLUMNS = (
     "line_no", "part_name", "part_type", "material", "quantity",
     "standard_part", "canonical_type", "designation", "source_library",
+    "size_mm", "volume_mm3", "unit_weight_kg",
 )
 
 
@@ -66,6 +70,9 @@ def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "canonical_type": item.get("canonical_type", "") or "",
             "designation": item.get("designation", "") or "",
             "source_library": item.get("source_library", "") or "",
+            "size_mm": " x ".join(f"{side:g}" for side in item.get("size_mm") or []),
+            "volume_mm3": item.get("volume_mm3", ""),
+            "unit_weight_kg": item.get("unit_weight_kg", ""),
         })
     return rows
 
@@ -99,6 +106,7 @@ def _bom_xlsx_bytes(
     *,
     total_parts: int,
     unique_parts: int,
+    total_weight_kg: float | None = None,
 ) -> bytes:
     worksheet_rows = [
         _xlsx_row(1, list(_BOM_COLUMNS)),
@@ -110,6 +118,10 @@ def _bom_xlsx_bytes(
         _xlsx_row(len(rows) + 5, ["unique_parts", unique_parts]),
         _xlsx_row(
             len(rows) + 6,
+            ["total_weight_kg", "not complete" if total_weight_kg is None else total_weight_kg],
+        ),
+        _xlsx_row(
+            len(rows) + 7,
             ["limitations", "Best-effort semantic recognition; not a supplier BOM or validation claim."],
         ),
     ]
@@ -707,8 +719,16 @@ def generate_bom(
     project_id: str | None,
     package_path: str | None,
     fmt: str | None = None,
+    extra_items: list[dict[str, Any]] | None = None,
+    output_path: str | None = None,
+    material: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a Bill of Materials from the current project parts."""
+    """Generate a Bill of Materials from the current project parts, and save it when ``output_path`` is given."""
+    if output_path is not None:
+        fmt = Path(output_path).suffix.lower().lstrip(".")
+        if fmt not in ("xlsx", "csv") or not project_id:
+            return {"status": "error", "code": "invalid_output_path",
+                    "message": "Give project_id and a filename or full path ending in .xlsx or .csv."}
     pkg = _resolve_package_path(active_settings, project_id, package_path)
     if pkg is None:
         return {
@@ -724,6 +744,8 @@ def generate_bom(
             if "graph/feature_graph.json" in names:
                 fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
             setup_materials = _setup_material_names(zf, names)
+            solids = part_rows(json.loads(zf.read("geometry/topology_map.json"))
+                               if "geometry/topology_map.json" in names else None)
     except Exception as exc:
         return {
             "status": "error",
@@ -759,15 +781,17 @@ def generate_bom(
             continue
         if ftype not in ("named_part", "standard_part", "mounting_hole", "mounting_hole_pattern", "base_plate"):
             continue
+        if solids and ftype in _FEATURE_ONLY_BOM_TYPES:
+            continue
         params = feat.get("parameters", {}) or {}
-        material = params.get("material", "") or ""
+        own_material = params.get("material", "") or ""
         item: dict[str, Any] = {
             "part_name": name,
             "part_type": ftype,
-            "material": material,
+            "material": own_material,
             "quantity": 1,
         }
-        if not material and ftype == "named_part" and len(setup_materials) == 1:
+        if not own_material and ftype == "named_part" and len(setup_materials) == 1:
             # The analysis assigned one material to the whole model. It is NOT
             # written into `material`: CSV/JSON/XLSX line items and the UI read
             # that column with no provenance, so it would read as the part's
@@ -781,10 +805,40 @@ def generate_bom(
             item["source_library"] = feat.get("source_library", "")
         items.append(item)
 
-    # Deduplicate by (name, type, material)
-    deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    # An imported model names no features after its parts: its bodies are the parts.
+    measured = {row["name"]: row for row in solids if sum(other["name"] == row["name"] for other in solids) == 1}
+    listed = {item["part_name"] for item in items}
     for item in items:
-        key = (item["part_name"], item["part_type"], item.get("material", ""))
+        if (row := measured.get(item["part_name"])) and row["quantity"] == 1:
+            item.update({key: row[key] for key in ("size_mm", "volume_mm3") if key in row})
+    for row in solids:
+        if row["name"] not in listed and (not has_parts or row["name"] not in row["bodies"]):
+            items.append({"part_name": row["name"], "part_type": "body", "material": "",
+                          **{key: row[key] for key in ("quantity", "bodies", "size_mm", "volume_mm3") if key in row}})
+    if not has_parts and any(row["quantity"] > 1 for row in solids):
+        warnings.append({"kind": "equal_bodies", "message":
+                         "Bodies with equal volume and area count as one part. Check left and right-hand parts."})
+    unknown = set()
+    for item in items:
+        if material and not item["material"] and item["part_type"] != "standard_part":
+            item["material"] = material
+        if item["material"] and "volume_mm3" in item:
+            details = get_material_details(library_name(item["material"]) or item["material"])
+            density = (details.get("properties") or {}).get("density_kg_m3")
+            if density:
+                item["unit_weight_kg"] = round(item["volume_mm3"] * density * 1e-9, 4)
+            else:
+                unknown.add(item["material"])
+                if item["material"] == material:
+                    return details
+    for name in sorted(unknown):
+        warnings.append({"kind": "no_weight", "message": f"No density for {name}, so no weight."})
+
+    # Deduplicate by (name, type, material)
+    deduped: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for item in items:
+        key = (item["part_name"], item["part_type"], item.get("material", ""),
+               item.get("volume_mm3") if item["part_type"] == "body" else None)
         if key in deduped:
             deduped[key]["quantity"] += 1
             warnings.append(
@@ -807,7 +861,9 @@ def generate_bom(
         else:
             deduped[key] = dict(item)
 
-    bom = list(deduped.values())
+    # Bought parts that nobody modelled, such as the screws.
+    bom = [*deduped.values(), *({"part_type": "standard_part", "standard_part": True, "source_library": "added", **item}
+                                for item in extra_items or [])]
     total_parts = sum(i["quantity"] for i in bom)
 
     result: dict[str, Any] = {
@@ -820,6 +876,9 @@ def generate_bom(
         "warnings": warnings,
         "limitations": "Best-effort semantic recognition; not a supplier BOM or validation claim.",
     }
+
+    if bom and all("unit_weight_kg" in item for item in bom):
+        result["total_weight_kg"] = round(sum(item["unit_weight_kg"] * item["quantity"] for item in bom), 4)
 
     # Flat, ERP-style line items with a stable column schema, shared by the CSV,
     # JSON, and XLSX exports (#280). 1-based contiguous line numbers; standard-
@@ -862,8 +921,21 @@ def generate_bom(
             line_items,
             total_parts=total_parts,
             unique_parts=len(bom),
+            total_weight_kg=result.get("total_weight_kg"),
         )
         result["xlsx_base64"] = base64.b64encode(workbook).decode("ascii")
         result["xlsx_content_type"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
+    if output_path is not None:
+        # Excel reads a CSV as UTF-8 only with the leading mark.
+        content = result.pop("csv").encode("utf-8-sig") if fmt == "csv" else workbook
+        for key in ("xlsx_base64", "xlsx_content_type"):
+            result.pop(key, None)
+        try:
+            result.update(save(active_settings, project_id, output_path, content))
+        except ValueError:
+            return {"status": "error", "code": "invalid_output_path",
+                    "message": "Use a filename, or a full path on a drive with a letter, ending in .xlsx or .csv."}
+        except OSError as exc:
+            return {"status": "error", "code": "export_failed", "message": str(exc)}
     return result
