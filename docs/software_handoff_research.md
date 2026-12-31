@@ -64,4 +64,20 @@ Three documents saved by FreeCAD were read, all from its own `data/examples`:
 
 Links to other files, link arrays and scaled links are refused.
 
-Not tested: files saved by Abaqus, Nastran or HyperMesh.
+Analysis files were tested with 30 public files from GitHub, among them files written by Abaqus/CAE, Femap and Patran. For six of them the part was rebuilt from the dimensions of the mesh. The file's setup was then read onto it and solved on the workbench's own mesh. The file's own mesh was solved with the same solver for comparison.
+
+| File | Written by | Load | Largest displacement, file's mesh | Workbench |
+|---|---|---|---|---|
+| `mo-hanxuan/FEMcy` `ellip_membrane_3d.inp` (NAFEMS LE1 shape) | Abaqus/CAE | outward pressure | 0.000550 mm | 0.000551 mm |
+| `JaimeCernuda/abaqus-scripting` `CantileverBeam.inp` | Abaqus/CAE | traction | 1.899 mm | 1.910 mm |
+| `JaimeCernuda/abaqus-scripting` `CubeAnalysis.inp` | Abaqus/CAE | pressure | 0.004722 mm | 0.004769 mm |
+| `JaimeCernuda/abaqus-scripting` `Block_FEA.inp` | Abaqus/CAE | pressure | 0.000472 mm | 0.000473 mm |
+| `smdogroup/tacs` `solid_beam.bdf`, subcase 1 | Femap | pressure | 1.424 mm | 1.424 mm |
+| the same file, subcase 2 | Femap | gravity | 1.878 mm | 1.880 mm |
+| `SteveDoyle2/pyNastran` `solid_bending.bdf` | Patran | nodal forces | 0.314 mm | 0.456 mm |
+
+The last file uses 186 linear tetrahedra, which are too stiff in bending. Beam theory with shear gives 0.440 mm. Stresses at a clamped edge depend on the mesh and are not compared.
+
+Files with a force on a single node, large deflection, contact, several Abaqus steps or shells are refused or named as not read. A face held in only some directions along itself is named as well.
+
+Not tested: files whose original CAD part is available, and files written by HyperMesh.

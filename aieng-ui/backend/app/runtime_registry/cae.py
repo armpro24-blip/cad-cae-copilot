@@ -4984,7 +4984,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             return {"status": "error", "code": "package_not_found",
                     "message": "The project has no geometry yet. Import the part first."}
         try:
-            read = read_analysis(_Path(package), _Path(str(source)))
+            read = read_analysis(_Path(package), _Path(str(source)), inp.get("file_case"))
         except AnalysisImportError as exc:
             return {"status": "error", "code": "analysis_file_not_read", "message": str(exc)}
         setup = read.pop("setup")
@@ -4994,7 +4994,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "message": "Nothing was stored, because this part of the file has no counterpart here: "
                                + "; ".join(read["not_read"]) + ". Show it to the user. If they agree on a substitute, "
                                "call again without from_file, using `read` and the substitute."}
-        given = {k: v for k, v in inp.items() if k != "from_file"}
+        given = {k: v for k, v in inp.items() if k not in ("from_file", "file_case")}
         return {**_tool_cae_setup_static({**setup, **given}, ctx), "from_file": read}
 
     rt.register_tool(

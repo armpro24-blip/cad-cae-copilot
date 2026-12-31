@@ -1424,7 +1424,8 @@ taken from the size of the mesh against the part and checked against Young's
 modulus. Whatever has no counterpart (contact, ties, supports on edges, a pressure
 on part of a face, several steps) is named under `not_read` and nothing is stored:
 show it to the user and agree on a substitute. `from_file.notes` says where the
-setup is only equivalent. Force on nodes that is not an even load is spread evenly
+setup is only equivalent. A Nastran file with several subcases is refused with their
+names; choose one with `file_case`. Force on nodes that is not an even load is spread evenly
 with the same total and moment, so stresses right at that face differ.
 
 **Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
