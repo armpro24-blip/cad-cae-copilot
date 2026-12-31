@@ -173,12 +173,13 @@ def register_standards_tools(rt: Any, active_settings: Any, app_context: Any, _s
             fmt=str(inp.get("format") or "").strip() or None,
             extra_items=inp.get("extra_items"),
             output_path=inp.get("output_path"),
+            material=str(inp.get("material") or "").strip() or None,
         )
 
     rt.register_tool(
         "generate_bom",
         _tool_generate_bom,
-        description="Parts list of the project, with standard parts and quantities. Can save an Excel or CSV file.",
+        description="Parts list with quantity, size, volume and weight, also of an imported assembly. Can save an Excel or CSV file.",
         input_schema=_schema("generate_bom"),
     )
 

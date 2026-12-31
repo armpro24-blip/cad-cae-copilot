@@ -100,3 +100,22 @@ def test_curved_solid_size_from_saved_topology(tmp_path: Path) -> None:
     extract_topology_package(package, backend="occ")
 
     assert imported_summary(package, step.read_bytes())["size_mm"] == [24, 24, 4]
+
+
+def test_a_large_package_summary_stays_readable() -> None:
+    from app.part_table import readable_summary
+
+    solids = [{"id": f"body_{i:03d}", "type": "solid", "volume": 10.0 + i, "area": 5.0} for i in range(3)]
+    small = {"topology": {"entities": solids}, "feature_graph": {"features": []}, "ai_summary": "x" * 9000}
+    assert readable_summary(small) is small
+
+    faces = [{"id": f"face_{i:04d}", "type": "face", "bounding_box": [0.123456789] * 6} for i in range(4000)]
+    holes = [{"id": f"h{i}", "type": "mounting_hole", "name": "hole"} for i in range(150)]
+    large = {**small, "topology": {"entities": solids + faces},
+             "feature_graph": {"features": [{"id": "p", "type": "named_part", "name": "lid"}, *holes]}}
+    seen = readable_summary(large)
+    assert len(json.dumps(seen)) < 6000
+    assert seen["topology"]["entities"] == solids and seen["topology"]["entity_counts"] == {"solid": 3, "face": 4000}
+    assert [f["name"] for f in seen["feature_graph"]["features"]] == ["lid"]
+    assert seen["feature_graph"]["feature_counts"]["mounting_hole"] == 150
+    assert len(large["topology"]["entities"]) == 4003

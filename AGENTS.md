@@ -2037,7 +2037,7 @@ CAD → CAE loop; the full set is `EXPERIMENTAL_MCP_TOOLS` in
 | `list_standard_parts` | List available standard part types (fasteners, bearings, shafts, profiles, holes) |
 | `get_standard_part_specs` | Return Shape IR spec, editable parameters, and presets for a part type |
 | `insert_standard_part` | Insert a standard part into a **Shape IR** project (preset + optional overrides). A project built with `cad.execute_build123d` has no Shape IR and is refused: use the standard parts in `cad-helpers` |
-| `generate_bom` | Generate a Bill of Materials from the project's feature graph. `output_path` (`.xlsx` or `.csv`, a filename or the user's full path) saves it; `extra_items` adds bought parts that are not modelled, such as screws |
+| `generate_bom` | Generate a Bill of Materials from the project's feature graph. `output_path` (`.xlsx` or `.csv`, a filename or the user's full path) saves it; `extra_items` adds bought parts that are not modelled, such as screws. The bodies of an imported assembly are its parts, each with size and volume; `material` applies to parts without one and gives the weights |
 
 **Usage examples:**
 ```
