@@ -52,6 +52,8 @@ You can read the dimensions and passage check in chat. In the workbench, look fo
 
 ## Proof, not just screenshots
 
+[Convert a CAD or CAE file and check what survived](docs/software_handoff_research.md#convert-a-file) · [Three views to STEP and editable Python](docs/three-view.md)
+
 Depending on the workflow, a project can contain:
 
 - generated build123d source with named dimensions you can edit,

@@ -2,6 +2,25 @@
 
 Checked on 2026-12-31. The question was whether an existing converter could replace our own export code, and how to test an export without a commercial licence.
 
+## Convert a file
+
+Ask your local agent: **Convert this part to STEP. Tell me which solids touch and which ones have a gap.** For an analysis: **Convert this input to Nastran. Keep my supports and loads. Stop and tell me if anything would be dropped.**
+
+The agent calls `aieng.convert_file` with an absolute `source_path` and a `target`. Read the returned target, file list and warnings. The [delivery tests](../aieng-ui/backend/tests/test_analysis_convert.py) check that each result and its README go into a new folder beside the source. If asked, choose the load case or decide whether to omit the named items. Never approve omissions automatically.
+
+| Goal | Use and limits | Check |
+|---|---|---|
+| Exchange solids | Target `step`. Built-in IGES (.igs/.iges), BREP (.brep/.brp, mm assumed) and FreeCAD (.FCStd). Only an unreadable FreeCAD input can try cadmpeg as a fallback. | [Reader and STEP tests](../aieng-ui/backend/tests/test_cad_convert.py), [six real parts](https://github.com/armpro24-blip/cad-cae-copilot/pull/1270) |
+| Keep simple dimensions editable | Target `freecad`, source .step/.stp. Set `FREECAD_CMD` to an absolute, trusted FreeCADCmd path. System add-ons can load during startup. The tool builds new box and cut features, up to 32 vertical cylindrical through holes. Hole locations are absolute. If only checked STEP is available, the returned target is `step`; see the first warning. | [FreeCAD 1.1 edit and blind-hole tests](../aieng-ui/backend/tests/test_freecad_editable.py), [reopening results](https://github.com/armpro24-blip/cad-cae-copilot/pull/1276) |
+| Move a solid analysis | Targets `abaqus`, `ansys`, `calculix` or `nastran`. The Ansys handoff uses a flat input deck. Check separate mesh pieces, bonds, material, forces and restraints. Confirm source units. | [Mesh, bonded interfaces and readback](../aieng-ui/backend/tests/test_analysis_convert.py) |
+| Locate a loaded or held region | Read `surface_checks` for node bounds and approximate mesh area in squared source units. A nodal force does not identify a face. | [Patch checks](https://github.com/armpro24-blip/cad-cae-copilot/pull/1272): cube faces at Z=0 and Z=10, area 100 each. MYSTRAN rejected the cube pressure syntax. |
+
+### Which files drove the changes?
+
+The initial targeted sample had 14 of 25 Abaqus, 18 of 25 Nastran and 24 of 29 Ansys files blocked after case selection. The sample includes regression decks. It measures these files only. Four Abaqus files were blocked on prescribed motion alone. Rigid links in the Nastran sample occurred with other unsupported elements.
+
+For a plain single static step, use `calculix` or `nastran` to retain prescribed translations on solid nodes. The [NovaFEA tension deck](https://github.com/ozil111/NovaFEA/blob/f44636d5d759f4b930621a0171a3fa56f33679f6/test_case/implicit/element/tet10/t03_tension/t03_tension.inp) kept one connected mesh, 125 nodes and 73 nonzero prescribed components. With displacement output requested, all nodal displacement vectors agreed at CalculiX 2.23 print precision. The maximum difference from MYSTRAN 20 was 3.81e-19 or less in source units. [Checks and limits](https://github.com/armpro24-blip/cad-cae-copilot/pull/1268). No commercial solver was used.
+
 ## Decision
 
 - Keep `aieng.export_handoff` as our own small writer. The converters tested here lost supports and loads, or failed on our models.
@@ -47,7 +66,7 @@ Ansys documents [which commands its External Model system imports](https://ansys
 
 ## From native CAD files to STEP
 
-`aieng.convert_file` with the target `step` turns a native part into a STEP file. [cadmpeg](https://github.com/cadmpeg/cadmpeg) (Apache-2.0) reads the part. It is a separate program that users install when they need it. OpenCASCADE then checks the written file:
+`aieng.convert_file` with the target `step` can turn a native part into a STEP file. [cadmpeg](https://github.com/cadmpeg/cadmpeg) (Apache-2.0) reads proprietary parts. It is a separate program that users install when they need it. OpenCASCADE then checks the written file:
 
 - The file must hold closed, valid solids, and every face must be drawable. A solid that fails is repaired once.
 - SolidWorks and CATIA store the shape they drew in their files. The solid must match it.
@@ -125,7 +144,7 @@ Not tested: opening a converted file in Abaqus, Ansys or a commercial Nastran.
 
 ## Reading files from other programs
 
-Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. Files saved by SolidWorks, Inventor, Fusion, NX, Creo and CATIA are refused with the menu path to STEP. `aieng.convert_file` with the target `step` reads these files directly, as described below.
+Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.
 
 Analysis: `cae.setup_static` with `from_file` reads the material, supports and loads of an Abaqus or CalculiX `.inp`, a Nastran `.bdf` or an Ansys `ds.dat` or `.cdb` onto the faces of the imported part.
 
