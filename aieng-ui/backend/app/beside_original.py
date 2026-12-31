@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from .project_io import get_project
+from .project_io import get_project, project_dir, save_project
+from .step_export import export_step, export_stl
 
 
 def is_users_file(settings: Settings, path: Path) -> bool:
@@ -24,8 +25,13 @@ def _same(a: Path, b: Path) -> bool:
     return b.is_file() and a.read_bytes() == b.read_bytes()
 
 
-def _copy(made: Path, folder: Path, name: str) -> str:
-    """Copy a file or a folder under the first free name. Nothing of the user's is replaced."""
+def _copy(made: Path, folder: Path, name: str, ours: bool = False) -> str:
+    """Copy a file or a folder under the first free name. Only a file that is ``ours`` is replaced."""
+    if ours:
+        staged = folder / f".{name}.new"
+        shutil.copyfile(made, staged)
+        staged.replace(folder / name)
+        return str(folder / name)
     stem, suffix = (name, "") if made.is_dir() else (Path(name).stem, Path(name).suffix)
     number = 1
     while True:
@@ -51,10 +57,48 @@ def copies(settings: Settings, project_id: str, made: list[str], *, prefix: bool
     original = get_project(settings, project_id).get("original_file")
     if not original or not Path(original).parent.is_dir():
         return {}
-    original = Path(original)
+    return _place(made, Path(original), prefix)
+
+
+def _place(made: list[str], original: Path, prefix: bool, ours: frozenset[str] = frozenset()) -> dict[str, Any]:
     try:
+        original.parent.mkdir(exist_ok=True)
         return {"user_files": [
-            _copy(Path(path), original.parent, f"{original.stem}-{Path(path).name}" if prefix else Path(path).name)
+            _copy(Path(path), original.parent, f"{original.stem}-{Path(path).name}" if prefix else Path(path).name,
+                  Path(path).name in ours)
             for path in made]}
     except OSError as exc:  # The file itself is finished; a read-only folder only costs the copy.
         return {"user_files_not_written": f"{original.parent}: {exc.strerror or exc}"}
+
+
+def export(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
+    """``cad.export_step``: write the file in the project, then place it where the user wants it."""
+    wanted = Path(str(inp.get("output_path") or ""))
+    if wanted.drive.startswith("\\\\"):  # Opening one sends the user's Windows sign-in to that computer.
+        return {"status": "error", "code": "invalid_output_path", "message": "Use a folder on a drive with a letter."}
+    named = is_users_file(settings, wanted)
+    ours: frozenset[str] = frozenset()
+    if named:
+        if inp.get("overwrite") is True:  # A copy from an earlier export that nobody changed since may go.
+            exports = project_dir(settings, str(inp.get("project_id") or "")) / "exports"
+            ours = frozenset(old.name for old in exports.glob("*.st*") if _same(old, wanted.parent / old.name))
+        if wanted.is_file() and wanted.name not in ours:
+            return {"status": "error", "code": "file_exists",
+                    "message": "Choose a new filename. A file that this project did not write is never replaced."}
+        inp = {**inp, "output_path": wanted.name}
+    result = (export_stl if wanted.suffix.lower() == ".stl" else export_step)(settings, inp)
+    if result["status"] != "completed":
+        return result
+    pid = inp["project_id"]
+    made = result.get("paths") or [result[key] for key in ("path", "change_list_path") if result.get(key)]
+    if not named:
+        return {**result, **copies(settings, pid, made)}
+    placed = _place(made, wanted, prefix=False, ours=ours)
+    project = get_project(settings, pid)
+    if "user_files" in placed and not project.get("original_file"):
+        # Built from scratch: from now on this folder is where the user keeps the part.
+        save_project(settings, {**project, "original_file": str(wanted)})
+        drawings = [project_dir(settings, pid) / "drawings" / name for name in ("drawing.pdf", "drawing.dxf")]
+        if all(path.is_file() for path in drawings):
+            placed["user_files"] += copies(settings, pid, [str(path) for path in drawings], prefix=True).get("user_files", [])
+    return {**result, **placed}
