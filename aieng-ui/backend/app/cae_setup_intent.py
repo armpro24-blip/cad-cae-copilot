@@ -1167,3 +1167,36 @@ def load_specs(load: Any) -> list[dict[str, Any]]:
     if not specs or not all(isinstance(spec, dict) and spec for spec in specs):
         raise SetupSpecError("bad_load", "load must be an object {at, force_n, direction} or a list of them.")
     return specs
+
+
+def read_case_setup(case: dict[str, Any], topology: dict[str, Any]) -> tuple[dict, list, list]:
+    """A recorded load case as (material, fixed faces, [(faces, force vector in N)]).
+
+    Its words are read against the current shape, so a phrase that now means
+    another face no longer matches the run.
+    """
+    from aieng.cae_case_evidence import Unverified
+
+    from .materials_bridge import get_material_details
+
+    def faces_at(words: Any) -> list[str]:
+        hit = resolve_face_intent(topology, words)
+        if hit["status"] != "ok":
+            raise Unverified(f"{words!r} does not pick a clear face on this shape")
+        return hit["face_ids"]
+
+    material = case["material"]
+    if isinstance(material, str):
+        material = get_material_details(material.strip())["properties"]
+    fixed: list[str] = []
+    for support in parse_supports(case["fix"]):
+        if support["type"] != "fixed":
+            raise Unverified("only fully fixed supports can be checked")
+        fixed += faces_at(support["at"])
+    loads = []
+    for spec in load_specs(case.get("load")):
+        load = parse_load(spec)
+        if load["kind"] != "force":
+            raise Unverified("only plain forces can be checked")
+        loads.append((faces_at(load["at"]), [c * load["size"] for c in load["direction"]]))
+    return material, fixed, loads

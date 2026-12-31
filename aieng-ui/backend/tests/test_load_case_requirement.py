@@ -248,7 +248,7 @@ def test_fork_displacement_requires_matching_load_case(workbench, fixture) -> No
         core = compare_design_targets_for_package(package)
         with patch.object(cae_run_comparison, "_run_metrics", wraps=cae_run_comparison._run_metrics) as metrics:
             response = _tool("aieng.agent_context", project)
-        assert metrics.call_count == (1 if fixture == "linked" else 0)
+        assert metrics.call_count == 0  # the comparison above already read this run
         historical, = response["computed_metrics"]["load_cases"]
         assert historical["metrics"]["max_displacement"]["value"] == pytest.approx(0.126941)
         check_mapping(response["computed_metrics"], passing, unknown)

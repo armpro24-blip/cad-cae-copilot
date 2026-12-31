@@ -82,6 +82,7 @@ on:
       - "aieng-ui/backend/app/cnc_access.py"
       - "aieng-ui/backend/app/made_by.py"
       - "aieng-ui/backend/tests/test_made_by.py"
+      - "aieng-ui/backend/tests/test_requirement_verdict.py"
       - "aieng/src/aieng/package.py"
   push:
     branches: [main]
@@ -162,6 +163,7 @@ on:
       - "aieng-ui/backend/app/cnc_access.py"
       - "aieng-ui/backend/app/made_by.py"
       - "aieng-ui/backend/tests/test_made_by.py"
+      - "aieng-ui/backend/tests/test_requirement_verdict.py"
       - "aieng/src/aieng/package.py"
 
 # Candidate required gate (originally #373, now closed). It auto-runs for
