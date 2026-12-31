@@ -81,7 +81,7 @@ The last file uses 186 linear tetrahedra, which are too stiff in bending. Beam t
 
 Forces on up to twelve single nodes are kept as forces on points. Files with large deflection, contact, several Abaqus steps or shells are refused or named as not read. A face held in only some directions along itself is named as well.
 
-Ansys files were tested with 37 public files from GitHub: 18 solver inputs from Workbench projects (`dp0/SYS*/MECH/ds.dat`) and 19 `.cdb` archives. The comparison is the same as above, with CalculiX solving both meshes.
+Ansys files were tested with 37 public files from GitHub: 18 solver inputs from Workbench projects (`dp0/SYS*/MECH/ds.dat`) and 19 `.cdb` archives. 21 hold solid elements in a single static or modal step and were read. 16 were refused, mostly because they hold only shells, beams or plane elements. The comparison is the same as above, with CalculiX solving both meshes.
 
 | File | Load | Largest displacement, file's mesh | Workbench |
 |---|---|---|---|
