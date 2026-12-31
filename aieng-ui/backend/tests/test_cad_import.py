@@ -105,6 +105,7 @@ def test_freecad_document_keeps_places_and_skips_what_is_not_the_part(tmp_path) 
 def test_separate_bodies_in_loose_faces_all_arrive(tmp_path) -> None:
     from app.cad_import import convert_to_step
 
+    # A full sphere has no open edge; it was once dropped without a word.
     model = cad.Compound(children=[cad.Box(20, 20, 20), cad.Pos(40, 0, 0) * cad.Sphere(8)])
     read = convert_to_step(_iges(model, tmp_path / "two.igs", False), tmp_path / "two.step")
     assert read["solids"] == 2 and read["volume_mm3"] == pytest.approx(8000 + 4 / 3 * 3.14159265 * 512, rel=1e-5)
@@ -113,7 +114,8 @@ def test_separate_bodies_in_loose_faces_all_arrive(tmp_path) -> None:
 def test_unclear_files_are_refused_with_the_way_out(project_id, tmp_path) -> None:  # noqa: F811
     box = cad.Box(20, 20, 20)
     open_box = cad.Compound(children=list(box.faces())[:-1])
-    touching = cad.Compound(children=[box, cad.Pos(20, 0, 0) * cad.Box(20, 20, 20)])
+    touching = cad.Compound(children=[cad.Box(20, 20, 20), cad.Pos(20, 0, 0) * cad.Box(20, 20, 20)])
+    boss = cad.Compound(children=[cad.Box(20, 20, 20), cad.Pos(0, 0, 12) * cad.Cylinder(4, 4)])
     hollow = box - cad.Box(5, 5, 5)
     native = tmp_path / "part.SLDPRT"
     native.write_bytes(b"native")
@@ -122,14 +124,15 @@ def test_unclear_files_are_refused_with_the_way_out(project_id, tmp_path) -> Non
     for source, reason in (
         (_iges(open_box, tmp_path / "open.igs", False), "4 edges stay open"),
         (_iges(touching, tmp_path / "touching.igs", False), "cannot be told apart"),
+        (_iges(boss, tmp_path / "boss.igs", False), "cannot be told apart"),
         (_iges(hollow, tmp_path / "hollow.igs", False), "cavity"),
         (native, "SolidWorks: File > Save As"),
         (linked, "App::Link"),
     ):
         result = convert(project_id=project_id, sourcePath=str(source))
         assert result["status"] == "error" and reason in result["message"], (source.name, result)
-    context = runtime.invoke_tool("aieng.agent_context", {"project_id": project_id})
-    assert not context["geometry_available"] if "geometry_available" in context else True
+    # Nothing was imported on the way.
+    assert not [p for p in tmp_path.rglob("*.aieng")]
 
 
 def test_upload_keeps_the_original_beside_the_step(client, project_id, tmp_path) -> None:  # noqa: F811

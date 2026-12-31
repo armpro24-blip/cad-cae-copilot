@@ -250,10 +250,41 @@ def _round_face(face: Any) -> Any:
         profile = surface.BasisCurve()
         if isinstance(profile, Geom_TrimmedCurve):
             profile = profile.BasisCurve()
-        # Other profiles stay as they are: the kernel crashes on a full sphere.
-        if isinstance(profile, Geom_Line):
+        # Cones and spheres stay as they are: the kernel crashes on some of them.
+        if isinstance(profile, Geom_Line) and profile.Lin().Direction().IsParallel(surface.Direction(), 1e-9):
             return Face(ShapeCustom.SweptToElementary_s(face.wrapped))
     return face
+
+
+def _faces_overlap(faces: list[Any]) -> bool:
+    """Whether a face lies on another one. That happens only where two bodies touch, and sewing would fuse them."""
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BOPTools import BOPTools_AlgoTools3D
+    from OCP.gp import gp_Pnt, gp_Pnt2d
+    from OCP.IntTools import IntTools_Context
+    from OCP.TopoDS import TopoDS_Compound
+
+    context = IntTools_Context()
+    boxes = [face.bounding_box() for face in faces]
+    for i, face in enumerate(faces):
+        point = gp_Pnt()
+        if BOPTools_AlgoTools3D.PointInFace_s(face.wrapped, point, gp_Pnt2d(), context):
+            continue
+        near = [other for j, other in enumerate(faces) if j != i and all(
+            low - 1e-4 <= at <= high + 1e-4 for low, at, high in zip(
+                tuple(boxes[j].min), (point.X(), point.Y(), point.Z()), tuple(boxes[j].max), strict=True))]
+        if near:
+            others = TopoDS_Compound()
+            builder = BRep_Builder()
+            builder.MakeCompound(others)
+            for other in near:
+                builder.Add(others, other.wrapped)
+            gap = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(point).Vertex(), others)
+            if gap.IsDone() and gap.Value() < 1e-4:
+                return True
+    return False
 
 
 def _closed_shells(sewn: Any) -> list[Any]:
@@ -294,7 +325,7 @@ def _closed_shells(sewn: Any) -> list[Any]:
 
 
 def _join_faces(model: Any, notes: list[str]) -> list[Any]:
-    from build123d import CenterOf, Compound, Shell, Solid
+    from build123d import Shell, Solid
     from OCP.BRep import BRep_Tool
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
     from OCP.BRepLib import BRepLib
@@ -302,10 +333,7 @@ def _join_faces(model: Any, notes: list[str]) -> list[Any]:
     faces = [_round_face(face) for face in model.faces()]
     if not faces:
         raise CadImportError("The file contains no faces, only curves or points.")
-    # A face of one body lying on an equal face of another: sewing would fuse the two bodies.
-    centers = [(face.area, face.center(CenterOf.MASS)) for face in faces]
-    if any(abs(a - b) < 1e-6 * a and (p - q).length < 1e-4
-           for i, (a, p) in enumerate(centers) for b, q in centers[:i]):
+    if _faces_overlap(faces):
         raise CadImportError(_TOUCHING)
     # A full sphere has no open edge, and sewing would drop it.
     whole = [face for face in faces
