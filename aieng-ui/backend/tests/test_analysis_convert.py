@@ -275,6 +275,43 @@ def test_a_connected_mesh_gives_no_warning(tmp_path):
     assert {"check": "connected pieces of mesh", "value": 1} in record["checks"]
 
 
+@pytest.mark.parametrize("kind", ["C3D8", "C3D15", "C3D20R"])
+def test_surface_checklist_names_whole_sides_in_source_units(tmp_path, kind):
+    path = _source(tmp_path, kind, LOADS["pressure on the top"])
+    result = analysis_convert.convert_file({"source_path": str(path), "target": "nastran"})
+    page = (Path(result["path"]) / "README.md").read_text(encoding="utf-8")
+    held, pressure = sorted(result["surface_checks"])
+    assert held.startswith("Held XYZ:") and "X=0, Y=0 to 20, Z=0 to 10; area approximately 200." in held
+    assert pressure.startswith("Pressure (normal along Z)") and "Z=10; area approximately 1200." in pressure
+    assert held in page and pressure in page and "squared source length units" in page
+    assert "source names no unit" in page and "has not been opened in Nastran" in page
+
+
+def test_partial_support_and_nodal_forces_are_not_whole_sides(tmp_path):
+    path = _source(tmp_path, "C3D20R", "*STATIC\n*CLOAD\nROOT, 3, 5.\n1003, 3, 5.\n")
+    # Omit the restraint on one midside node of one end face, not the force.
+    path.write_text(path.read_text().replace("ROOT, 1, 3", "ROOT, 1, 1\n1, 2, 2")
+                    .replace("\n1003,\n", "\n"))
+    lines = convert(path, "calculix")[2]["surface_checks"]
+    assert any("Held X: 3 mesh sides" in line and "area approximately 150." in line for line in lines)
+    for prefix in ("Held X:", "Held Y:", "Nodal force Z: 21 nodes"):
+        assert any(line.startswith(prefix) and "not verifiable" in line for line in lines)
+
+
+def test_disjoint_pressure_and_curved_area(tmp_path):
+    path = _source(tmp_path, "C3D20R", "*STATIC\n*DLOAD\n13, P2, 2.\n18, P2, 2.\n")
+    text = path.read_text()
+    for y in (0, 10):
+        text = text.replace(f", 5.0, {y}.0, 10.0\n", f", 5.0, {y}.0, 11.0\n")
+    path.write_text(text)
+    pressure = [line for line in convert(path, "calculix")[2]["surface_checks"] if line.startswith("Pressure")]
+    assert len(pressure) == 2
+    # z = 10 + 4t(1-t), t=x/10: integrate sqrt(1 + (0.4 - 0.8t)^2).
+    curved = next(line for line in pressure if "Z=10 to 11" in line)
+    assert "along Z" not in curved and "area approximately 102.606" in curved
+    assert any("X=50 to 60" in line and "area approximately 100." in line for line in pressure)
+
+
 # ── Parts that are bonded together ──────────────────────────────────────────
 
 def _layer(counts: tuple[int, int, int], bottom: float, height: float, first: int, quadratic: bool):

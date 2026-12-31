@@ -1,4 +1,4 @@
-"""Native CAD parts to STEP. The reader itself is cadmpeg, so the tests that need it run where AIENG_CADMPEG_CMD is set."""
+"""CAD parts to checked STEP, with cadmpeg optional for unreadable FreeCAD files."""
 from __future__ import annotations
 
 import json
@@ -126,20 +126,79 @@ def cadmpeg():
         pytest.skip("Set AIENG_CADMPEG_CMD to a cadmpeg executable")
 
 
-def test_a_native_part_becomes_a_checked_step_file(tmp_path, cadmpeg):
+def test_a_native_part_becomes_a_checked_step_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIENG_CADMPEG_CMD", str(tmp_path / "missing"))
     solid = _box(0, 40, 20, 10) - b3d.Pos(20, 10, 5) * b3d.Cylinder(4, 10)
-    source = _freecad(tmp_path / "plate 2.5.FCStd", solid)
+    source = _freecad(tmp_path / "plate 2.5.FCStd", b3d.Pos(-50, 0, 0) * solid)
     said = convert_file({"source_path": str(source), "target": "step"})
     assert said["status"] == "completed", said
     folder = tmp_path / "plate 2.5-for-step"
     assert Path(said["path"]) == folder and said["files"] == ["plate 2.5.step", "README.md"]
-    assert b3d.import_step(folder / "plate 2.5.step").volume == pytest.approx(solid.volume)
+    read = b3d.import_step(folder / "plate 2.5.step")
+    assert read.volume == pytest.approx(solid.volume)
+    assert read.bounding_box().min.X == pytest.approx(-50)
     assert "| Size (mm) | 40 x 20 x 10 |" in (folder / "README.md").read_text(encoding="utf-8")
-    assert any("no stored shape" in w for w in said["warnings"])
+    assert said["source"]["read_by"] == "OpenCASCADE"
+    assert any("independent mesh" in w for w in said["warnings"])
 
 
-def test_a_part_that_does_not_close_is_not_delivered(tmp_path, cadmpeg):
+def test_a_part_that_does_not_close_is_not_delivered(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIENG_CADMPEG_CMD", str(tmp_path / "missing"))
     source = _freecad(tmp_path / "open.FCStd", b3d.Shell(list(_box(0, 30, 20, 10).faces()[1:])))
     said = convert_file({"source_path": str(source), "target": "step"})
     assert said["code"] in ("not_usable", "not_converted")
     assert [p.name for p in tmp_path.iterdir()] == ["open.FCStd"]
+
+
+def test_missing_freecad_geometry_is_not_bypassed(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIENG_CADMPEG_CMD", str(tmp_path / "missing"))
+    source = tmp_path / "missing.FCStd"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("Document.xml", '<Document><Objects><Object type="Part::Feature" name="Body"/></Objects>'
+                         '<ObjectData><Object name="Body"><Properties><Property name="Shape"><Part file="gone.brp"/>'
+                         '</Property></Properties></Object></ObjectData></Document>')
+    said = convert_file({"source_path": str(source), "target": "step"})
+    assert said["code"] == "not_converted" and "no stored solid" in said["message"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_unreadable_freecad_uses_cadmpeg_and_checks_the_result(tmp_path, cadmpeg):
+    source = _freecad(tmp_path / "part.FCStd", _box(0, 30, 20, 10))
+    with zipfile.ZipFile(source, "a") as archive:
+        # The XML declaration disagrees with the bytes; only cadmpeg can read this document.
+        archive.writestr("GuiDocument.xml", b'<?xml version="1.0" encoding="UTF-16"?><GuiDocument/>')
+    said = convert_file({"source_path": str(source), "target": "step"})
+    assert said["status"] == "completed", said
+    assert said["source"]["read_by"].startswith("cadmpeg")
+    assert said["checks"][0]["value"] == 1 and said["part"]["volume_mm3"] == pytest.approx(6000)
+
+
+@pytest.mark.parametrize("ext", [".IGES", ".brp"])
+def test_exchange_formats_preserve_both_solid_positions(tmp_path, ext, monkeypatch):
+    from OCP.IGESControl import IGESControl_Controller, IGESControl_Writer
+
+    monkeypatch.setenv("AIENG_CADMPEG_CMD", str(tmp_path / "missing"))
+    source = tmp_path / ("boxes" + ext)
+    boxes = b3d.Compound(children=[_box(x, 2, 4, 6) for x in (-7, 10)])
+    if ext == ".IGES":
+        IGESControl_Controller.Init_s()
+        writer = IGESControl_Writer("MM", 0)
+        assert writer.AddShape(boxes.wrapped)
+        assert writer.Write(str(source))
+    else:
+        b3d.export_brep(boxes, source)
+    said = convert_file({"source_path": str(source), "target": "step"})
+    assert said["status"] == "completed", said
+    assert said["source"]["read_by"] == "OpenCASCADE"
+    assert said["part"]["solids"] == 2 and said["part"]["volume_mm3"] == pytest.approx(96)
+    assert any(("joined" if ext == ".IGES" else "no length unit") in w for w in said["warnings"])
+    read = b3d.import_step(Path(said["path"]) / "boxes.step")
+    assert sorted(s.center().X for s in read.solids()) == pytest.approx([-6, 11])
+
+
+def test_no_partial_brep_delivery(tmp_path):
+    source = tmp_path / "partial.brep"
+    b3d.export_brep(b3d.Compound(children=[_box(0, 1, 1, 1), _box(4, 1, 1, 1).faces()[0]]), source)
+    said = convert_file({"source_path": str(source), "target": "step"})
+    assert said["code"] == "not_converted" and "Loose geometry" in said["message"]
+    assert list(tmp_path.iterdir()) == [source]
