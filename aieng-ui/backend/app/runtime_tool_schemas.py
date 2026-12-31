@@ -1047,7 +1047,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                                               ".sldprt .ipt .prt .CATPart .f3d, or a ZIP or directory containing "
                                                               "one flat .CATProduct and all its .CATPart files (V5R20 SP0 HF0). "
                                                               "For freecad: .step .stp."},
-            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad"]},
+            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat"]},
+            "k_factor": {"type": "number", "description": "flat only: the workshop's K factor, 0 to 1. Default 0.5."},
             "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},
                                 "description": "not_read of the refused call, once the user agreed to leave it out."},

@@ -114,6 +114,9 @@ function ConvertDialog({ handed, onClose, onOpen }: Pick<ConvertPageProps, "hand
             ))}
           </div>
         )}
+        {!answer && targets.includes("freecad") && (
+          <p className="wb-hint">FreeCAD gets a simple plate with dimensions you can change. A flat pattern is a DXF of a bent sheet. Other CAD programs open STEP files directly.</p>
+        )}
 
         <div aria-live="polite">
           {working && <p>Converting and checking…</p>}
@@ -144,6 +147,21 @@ function More({ title, items }: { title: string; items?: string[] }) {
       <summary>{title}</summary>
       <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
     </details>
+  );
+}
+
+/** How far a bend stretches depends on the machine, so the workshop knows this number. */
+function KFactor({ used, onChange }: { used: number; onChange(value: number): void }) {
+  const [text, setText] = useState(String(used));
+  const value = Number(text);
+  return (
+    <form className="wb-convert-cases" onSubmit={(event) => { event.preventDefault(); onChange(value); }}>
+      <label className="wb-convert-cases">
+        <span>K factor of your workshop</span>
+        <input type="number" min={0} max={1} step="any" required value={text} onChange={(event) => setText(event.target.value)} />
+      </label>
+      <button type="submit" className="wb-button" disabled={!text || value === used}>Redraw</button>
+    </form>
   );
 }
 
@@ -188,6 +206,7 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
       </div>
     );
   }
+  const made = result.target ?? target;
   return (
     <div className="wb-convert-result">
       <div className="wb-convert-cases">
@@ -201,10 +220,15 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
       <dl>
         {facts(result).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
+      {result.sheet?.bends ? <KFactor used={result.sheet.k_factor} onChange={(kFactor) => onChoice({ kFactor })} /> : null}
       <Lines title="Left out" items={[...(result.not_read ?? []), ...(result.not_carried ?? [])]} />
       <More title="Where loads and supports act" items={result.surface_checks} />
       <More title="Good to know" items={result.notes} />
-      <p className="wb-hint">{`The file was checked here. It has not been opened in ${target === "step" ? "another CAD program" : TARGETS[target]}.`}</p>
+      <p className="wb-hint">
+        {made === "freecad" ? "The file was opened and checked in FreeCAD."
+          : made === "flat" ? "Cut and bend one part before a series."
+          : `The file was checked here. It has not been opened in ${made === "step" ? "another CAD program" : TARGETS[made]}.`}
+      </p>
     </div>
   );
 }
