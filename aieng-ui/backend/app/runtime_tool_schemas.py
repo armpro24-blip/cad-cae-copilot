@@ -1050,6 +1050,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat"]},
             "k_factor": {"type": "number", "description": "flat only: the workshop's K factor, 0 to 1. Default 0.5."},
             "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
+            "mesh_only": {"type": "boolean", "description": "Only after user confirmation: transfer a solid mesh "
+                          "without material data. It cannot be solved directly. Never discards material properties."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},
                                 "description": "not_read of the refused call, once the user agreed to leave it out."},
         },

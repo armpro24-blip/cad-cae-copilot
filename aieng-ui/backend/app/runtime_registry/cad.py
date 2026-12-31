@@ -373,6 +373,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Rewrite an analysis file for another program without a project: same mesh, material, supports, loads and bonds "
             "(linear static or modal, solid elements). Writes the file and README.md into a new folder beside the "
             "source. Content it cannot carry stops it and is named in not_read. "
+            "If material is missing, ask in chat before retrying with mesh_only=true. It cannot be solved directly. "
             "Analysis files are not opened in the target: say so and pass on warnings. "
             "target step: IGES, OpenCASCADE BREP (mm) or FreeCAD to checked STEP using the built-in reader. "
             "cadmpeg reads unreadable FreeCAD files and parts from SOLIDWORKS, Inventor, NX, CATIA V5, Fusion and some Creo versions. "
