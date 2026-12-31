@@ -231,6 +231,46 @@ def test_the_solver_gives_the_same_answer_for_the_file_and_the_project(beam, tmp
     assert ours == pytest.approx(10 * 60**4 / (8 * 210000 * 20 * 10**3 / 12), rel=0.03)  # q L^4 / 8 E I
 
 
+def test_habits_of_abaqus_cae_that_change_nothing_are_read(beam, tmp_path) -> None:
+    """Zero forces, a datum that repeats the global axes, FOLLOWER in a linear step, and a soft material."""
+    pid, package = beam
+    nodes, cells = _bricks()
+    top = [e for e, c in cells.items() if all(nodes[n][2] == 10 for n in c[4:])]
+    path = _flat(tmp_path, "ROOT, 1, 3",
+                 "*CLOAD\nEDGE, 1, 0.\nEDGE, 2, 0.\n*DSLOAD, FOLLOWER=NO\nTOP, TRVEC, 0.5, 0., 0., -1.",
+                 "*TRANSFORM, NSET=ROOT\n1., 0., 0., 0., 1., 0.\n*ELSET, ELSET=UPPER\n" + _rows(top)
+                 + "\n*SURFACE, NAME=TOP\nUPPER, S2\n", modulus="5., 0.45")
+    result = _read(pid, path)
+    assert result["status"] == "ok", result
+    loads = _stored(package)["loads"]
+    assert [load["value_n"] for load in loads] == [pytest.approx(0.5 * 60 * 20)]
+    path.write_text(path.read_text().replace("1., 0., 0., 0., 1., 0.", "0., 1., 0., -1., 0., 0."))
+    assert "*TRANSFORM" in _read(pid, path)["message"]
+
+
+def test_one_subcase_of_a_femap_file_is_chosen(beam, tmp_path) -> None:
+    pid, package = beam
+    nodes, cells = _bricks()
+    root, tip = _pick(nodes, 0, min(p[0] for p in nodes.values())), _pick(nodes, 0, max(p[0] for p in nodes.values()))
+    path = tmp_path / "femap.bdf"
+    path.write_text("\n".join([
+        "SOL SESTATIC", "CEND", "SPC = 1", "SUBCASE 1", "  SUBTITLE = Pull", "  LOAD = 1", "SUBCASE 2",
+        "  SUBTITLE = Weight", "  LOAD = 2", "BEGIN BULK", "CORD2C,1,0,0.,0.,0.,0.,0.,1.", ",1.,0.,1.",
+        *(f"GRID,{n},,{x},{y},{z}" for n, (x, y, z) in nodes.items()),
+        *(f"CHEXA,{e},1,{','.join(map(str, c[:6]))}\n,{c[6]},{c[7]}" for e, c in cells.items()),
+        "PSOLID,1,1", "MAT1,1,210000.,,0.3,7.85-9", *(f"SPC1,1,123456,{n}" for n in root),
+        *(f"FORCE,1,{n},0,10.,1.,0.,0." for n in tip), "GRAV,2,0,9806.65,0.,0.,-1.", "ENDDATA"]))
+    message = _read(pid, path)["message"]
+    assert "1 (PULL), 2 (WEIGHT)" in message and "file_case" in message
+    read = lambda case: runtime.invoke_tool(  # noqa: E731
+        "cae.setup_static", {"project_id": pid, "from_file": str(path), "file_case": case})
+    assert read(1)["status"] == "ok"
+    assert [load["value_n"] for load in _stored(package)["loads"]] == [pytest.approx(10 * len(tip))]
+    assert read(2)["status"] == "ok"
+    assert [load["type"] for load in _stored(package)["loads"]] == ["gravity"]
+    assert read(3)["status"] == "error"
+
+
 @pytest.mark.parametrize(("support", "load", "extra", "reason"), [
     ("ROOT, 1, 3", "*CLOAD\nEDGE, 3, -10.", "", "acts on an edge"),
     ("EDGE, 1, 3", "*CLOAD\nTIP, 3, -10.", "", "they hold an edge"),

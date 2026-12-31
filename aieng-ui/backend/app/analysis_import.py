@@ -27,9 +27,9 @@ _EDGES = {
 _CORNERS = {4: 4, 10: 4, 6: 6, 15: 6, 8: 8, 20: 8}
 # length in mm, stress in MPa, force in N, density in kg/m3, and the modulus range that fits the length unit
 _UNITS = (
-    ("mm, N, MPa, t", 1.0, 1.0, 1.0, 1e12, (100.0, 1.3e6)),
-    ("m, N, Pa, kg", 1000.0, 1e-6, 1.0, 1.0, (1e8, 1.3e12)),
-    ("in, lbf, psi", 25.4, 6.894757e-3, 4.4482216, 1.068689e7, (1.5e4, 1.9e8)),
+    ("mm, N, MPa, t", 1.0, 1.0, 1.0, 1e12, (0.1, 1.3e6)),
+    ("m, N, Pa, kg", 1000.0, 1e-6, 1.0, 1.0, (1e5, 1.3e12)),
+    ("in, lbf, psi", 25.4, 6.894757e-3, 4.4482216, 1.068689e7, (15.0, 1.9e8)),
 )
 
 
@@ -111,6 +111,12 @@ def _placed(points: dict, rows: list[list[str]]) -> dict:
         t, r = math.radians(angle), xyz - a
         xyz = a + r * math.cos(t) + np.cross(k, r) * math.sin(t) + np.outer(r @ k, k) * (1 - math.cos(t))
     return dict(zip(points, map(tuple, xyz.tolist()), strict=True))
+
+
+def _global_axes(rows: list[list[str]]) -> bool:
+    """Whether a *TRANSFORM only repeats the global axes, as Abaqus/CAE writes for a default datum."""
+    ax, ay, az, bx, by, bz = (float(v or 0) for v in (rows[0] + [""] * 6)[:6])
+    return ax > 0 and ay == az == bz == 0 and by > 0
 
 
 def _read_abaqus(text: str) -> _File:
@@ -232,6 +238,8 @@ def _read_abaqus(text: str) -> _File:
             file.modes = int(float(rows[0][0])) if rows and rows[0][0] else 10
         elif name in ("BOUNDARY", "CLOAD", "DLOAD", "DSLOAD"):
             late.append((name, options, rows))
+        elif name == "TRANSFORM" and options.get("TYPE", "R") == "R" and _global_axes(rows):
+            pass
         elif name not in _IGNORED:
             file.skip(f"*{name}")
     if steps > 1:
@@ -257,7 +265,8 @@ def _read_abaqus(text: str) -> _File:
     for name, options, rows in late:
         if options.get("AMPLITUDE"):
             file.skip(f"*{name} with an amplitude")
-        if "FOLLOWER" in options or "TYPE" in options or "LOAD CASE" in options or options.get("OP") == "NEW":
+        # FOLLOWER only matters with large deflection, which is reported on its own.
+        if "TYPE" in options or "LOAD CASE" in options or options.get("OP") == "NEW":
             file.skip(f"*{name} with options {', '.join(sorted(options))}")
         pressed: dict[float, dict[frozenset, float]] = defaultdict(dict)  # often one row per element
         for row in rows:
@@ -319,7 +328,8 @@ def _read_abaqus(text: str) -> _File:
 
 # ── Nastran ─────────────────────────────────────────────────────────────────
 
-_QUIET = {"PARAM", "ENDDATA", "EIGRL", "EIGR", "PSOLID", "MAT4", "MDLPRM", "SPCADD", "LOAD"}
+# Coordinate systems are only defined here; a node or load that uses one is refused.
+_QUIET = {"CORD1R", "CORD1C", "CORD1S", "CORD2R", "CORD2C", "CORD2S", "PARAM", "ENDDATA", "EIGRL", "EIGR", "PSOLID", "MAT4", "MDLPRM", "SPCADD", "LOAD"}
 
 
 def _real(text: str) -> float:
@@ -352,7 +362,7 @@ def _nastran_cards(lines: list[str]):
         yield card
 
 
-def _read_nastran(text: str) -> _File:
+def _read_nastran(text: str, case: int | None = None) -> _File:
     file = _File()
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if re.match(r"\s*BEGIN\b", line, re.I)), None)
@@ -362,12 +372,21 @@ def _read_nastran(text: str) -> _File:
     solution = next((m[1] for line in control if (m := re.match(r"SOL\s+(\w+)", line))), "101")
     if solution not in ("1", "101", "SESTATIC", "SESTATICS", "3", "103", "SEMODES"):
         raise AnalysisImportError(f"Solution {solution} is not read. Static (101) and modes (103) are.")
-    chosen: dict[str, set[str]] = defaultdict(set)
+    common: dict[str, str] = {}  # what stands before the first subcase holds for all of them
+    cases: dict[str, dict[str, str]] = {}
+    here = common
     for line in control:
         if m := re.match(r"(SUBCASE|LOAD|SPC|MPC|METHOD|TEMP\w*)\s*(?:\([^)]*\))?\s*=?\s*(\d+)", line):
-            chosen[m[1]].add(m[2])
-    if any(len(chosen[k]) > 1 for k in ("SUBCASE", "LOAD", "SPC")):
-        raise AnalysisImportError("The file has several load cases. Save it with the one you want.")
+            if m[1] == "SUBCASE":
+                here = cases.setdefault(m[2], {})
+            else:
+                here[m[1]] = m[2]
+        elif m := re.match(r"(?:SUBTITLE|LABEL)\s*=\s*(.+)", line):
+            here.setdefault("title", m[1])
+    if case is None and len(cases) > 1 or case is not None and str(case) not in cases:
+        listed = ", ".join(f"{n} ({c['title']})" if "title" in c else n for n, c in cases.items()) or "none"
+        raise AnalysisImportError(f"The file has these load cases: {listed}. Name one with file_case.")
+    chosen = {**common, **(cases[str(case)] if case is not None else next(iter(cases.values()), {}))}
     if any(k.startswith("TEMP") for k in chosen):
         file.skip("temperatures")
 
@@ -399,8 +418,8 @@ def _read_nastran(text: str) -> _File:
         file.skip("PARAM WTMASS, which rescales the density")
 
     def pick(kind: str, names: tuple[str, ...]) -> set[str]:
-        if chosen[kind]:
-            return chosen[kind]
+        if kind in chosen:
+            return {chosen[kind]}
         found = {f[0] for name in names for f in cards[name]}
         if len(found) > 1:
             raise AnalysisImportError(f"The file has several {kind} sets and does not choose one: {', '.join(sorted(found))}.")
@@ -729,7 +748,7 @@ def _bind(file: _File, solid: Any, topology: dict[str, Any]) -> dict[str, Any]:
     fix, missed = _supports(part, file.held)
     unread += missed
     loads: list[dict] = []
-    for nodal in file.forces:
+    for nodal in (g for g in file.forces if any(map(any, g.values()))):  # Abaqus/CAE writes zero forces too
         more, missed, told = _nodal_load(part, nodal, force)
         loads, unread, notes = loads + more, unread + missed, notes + told
     pressed = [(set(p), next(iter(p.values())) * stress, None) for p in file.pressures if any(p.values())]
@@ -762,7 +781,7 @@ def _bind(file: _File, solid: Any, topology: dict[str, Any]) -> dict[str, Any]:
             "not_read": list(dict.fromkeys(unread)), "notes": list(dict.fromkeys(notes))}
 
 
-def read_analysis(package: Path, source: Path) -> dict[str, Any]:
+def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[str, Any]:
     """The arguments for ``cae.setup_static`` that say what ``source`` says, and what could not be read."""
     import json
 
@@ -774,11 +793,13 @@ def read_analysis(package: Path, source: Path) -> dict[str, Any]:
     if kind is None or not source.is_absolute() or not source.is_file():
         raise AnalysisImportError("from_file must be the absolute path of an Abaqus or CalculiX .inp file or a Nastran "
                                   ".bdf, .dat or .nas file. Save an Ansys or SolidWorks study in one of these.")
+    if case is not None and kind != "nastran":
+        raise AnalysisImportError("file_case chooses a subcase of a Nastran file. An Abaqus file needs a single step.")
     if source.stat().st_size > _MAX_BYTES:
         raise AnalysisImportError("The file is larger than 200 MB.")
     text = source.read_text(encoding="utf-8", errors="replace")
     try:
-        file = _read_abaqus(text) if kind == "abaqus" else _read_nastran(text)
+        file = _read_abaqus(text) if kind == "abaqus" else _read_nastran(text, case)
     except AnalysisImportError:
         raise
     except (ValueError, KeyError, IndexError, TypeError) as exc:

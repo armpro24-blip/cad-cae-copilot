@@ -2272,6 +2272,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         ),
         "properties": {
             "project_id": {"type": "string"},
+            "file_case": {"type": "integer", "description": "Subcase of a Nastran from_file with several."},
             "from_file": {
                 "type": "string",
                 "description": "Absolute path of an Abaqus/CalculiX .inp or Nastran .bdf made from this part. "
