@@ -368,6 +368,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             "Analysis files are not opened in the target: say so and pass on warnings. "
             "target step: IGES, OpenCASCADE BREP (mm) or FreeCAD to checked STEP using the built-in reader. "
             "cadmpeg reads unreadable FreeCAD files and parts from SOLIDWORKS, Inventor, NX, CATIA V5, Fusion and some Creo versions. "
+            "Flat assembly STEP: supply only the assembly and matching one-solid parts together in a ZIP or directory, "
+            "no subdirectories, at most 16 parts, 64 instances and 16 MiB. Verify placement; constraints and colours are not carried. "
             "target freecad: rebuild simple STEP boxes with optional vertical through holes as editable FreeCAD features. "
             "Requires FREECAD_CMD. Check the returned target: step means checked STEP only; pass on warnings."
         ),

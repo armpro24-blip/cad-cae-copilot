@@ -1,4 +1,4 @@
-"""CAD parts to STEP: OpenCASCADE checks both built-in and cadmpeg conversions."""
+"""CAD parts and flat assemblies to STEP, checked by OpenCASCADE."""
 
 from __future__ import annotations
 
@@ -7,10 +7,13 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+import zipfile
+import zlib
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from . import cad_import
@@ -216,13 +219,213 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
         return step.read_bytes(), record
 
 
+_ASSEMBLIES = {".catproduct": ".catpart", ".sldasm": ".sldprt"}
+_BUNDLE_BYTES = 16 << 20
+
+
+def _regular(path: Path) -> os.stat_result:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise CadConvertError("bad_input", f"Not a regular, unlinked assembly file: {path.name}.")
+    return info
+
+
+def _bundle(source: Path, folder: Path) -> tuple[Path, list[Path]]:
+    """Copy only flat, bounded native inputs. Never extract paths or use paths from CAD records."""
+    paths = {}
+    remaining = _BUNDLE_BYTES
+
+    def copy(name, stream):
+        nonlocal remaining
+        if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_. ()-]{0,119}", name)
+                or Path(name).suffix.lower() not in _ASSEMBLIES.keys() | _DRAWN or PureWindowsPath(name).is_reserved()):
+            raise CadConvertError("bad_input", f"Use only flat native assembly and part filenames; unsupported entry: {name[:120]!r}.")
+        if name.lower() in paths:
+            raise CadConvertError("bad_input", f"Ambiguous duplicate assembly input: {name}.")
+        data = stream.read(remaining + 1)
+        remaining -= len(data)
+        if remaining < 0 or len(paths) >= 17:
+            raise CadConvertError("bad_input", "Use at most 17 files and 16 MiB total in the assembly.")
+        dest = folder / name
+        dest.write_bytes(data)
+        paths[name.lower()] = dest
+
+    if (source.name in ("", "..") or source.is_symlink()
+            or getattr(source.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise CadConvertError("bad_input", "Use a real directory or ZIP, not a link.")
+    if source.is_dir():
+        with os.scandir(source) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                info = _regular(path)
+                with path.open("rb") as stream:
+                    if not os.path.samestat(info, os.fstat(stream.fileno())):
+                        raise CadConvertError("bad_input", "Assembly file changed while opening.")
+                    copy(path.name, stream)
+    else:
+        info = _regular(source)
+        if info.st_size > _BUNDLE_BYTES:
+            raise CadConvertError("bad_input", "Assembly ZIP exceeds 16 MiB.")
+        try:
+            with source.open("rb") as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())):
+                    raise CadConvertError("bad_input", "Assembly ZIP changed while opening.")
+                # Bound central-directory allocation before ZipFile builds its entry list.
+                stream.seek(max(0, info.st_size - 42))
+                tail = stream.read(42)
+                if (tail[-22:-18] != b"PK\x05\x06" or tail[-2:] != b"\0\0" or tail[:4] == b"PK\x06\x07"
+                        or int.from_bytes(tail[-10:-6], "little") > 65536):
+                    raise CadConvertError("bad_input", "Use a small, ordinary ZIP without archive comments or ZIP64.")
+                _zip_bundle(stream, copy)
+        except (zipfile.BadZipFile, NotImplementedError, ValueError, EOFError, zlib.error) as exc:
+            raise CadConvertError("bad_input", "Cannot read the assembly ZIP.") from exc
+    return _assembly_files(paths)
+
+
+def _zip_bundle(stream, copy) -> None:
+    with zipfile.ZipFile(stream) as archive:
+        for entry in archive.infolist():
+            if (entry.orig_filename != entry.filename or entry.flag_bits & 1
+                    or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)):
+                raise CadConvertError("bad_input", "Use only ordinary, unencrypted stored or deflated files in the ZIP.")
+            with archive.open(entry) as member:
+                copy(entry.filename, member)
+
+
+def _assembly_files(paths: dict[str, Path]) -> tuple[Path, list[Path]]:
+    roots = [p for p in paths.values() if p.suffix.lower() in _ASSEMBLIES]
+    if len(roots) != 1:
+        raise CadConvertError("bad_input", "Supply exactly one flat assembly, without subassemblies. Found: "
+                              + (", ".join(p.name for p in roots) or "none"))
+    root = roots[0]
+    parts = [p for p in paths.values() if p != root]
+    if any(p.suffix.lower() != _ASSEMBLIES[root.suffix.lower()] for p in parts):
+        raise CadConvertError("bad_input", "The assembly and all parts must be from the same CAD program.")
+    return root, parts
+
+
+def _assembly_dump(command: str, path: Path) -> dict:
+    drawn = path.parent / "native.json"
+    drawn.unlink(missing_ok=True)
+    drawn.with_suffix(".fidelity.json").unlink(missing_ok=True)
+    ran = _run([command, "dump", str(path), "--limits", "service", "-o", str(drawn)], "Reading assembly records")
+    if ran.returncode or not drawn.is_file() or drawn.stat().st_size > 32 << 20:
+        raise CadConvertError("not_converted", f"Cannot decode {path.name} within the assembly limits.")
+    return json.loads(drawn.read_bytes())
+
+
+def _flat(model: dict) -> tuple[dict, list, list]:
+    definitions, instances = model["product_definitions"], model["occurrences"]
+    roots = [d for d in definitions if d.get("kind") == "assembly"]
+    if len(roots) != 1 or not 1 <= len(instances) <= 64:
+        raise CadConvertError("bad_input", "Only one flat assembly with 1 to 64 instances is supported.")
+    root = roots[0]
+    parts = [d for d in definitions if d is not root]
+    if (root["storage"]["kind"] != "file" or any(d["bodies"] or d["instance_bodies"] for d in definitions)
+            or any(d["storage"]["kind"] != "external" or d["occurrences"] for d in parts)
+            or sorted(root["occurrences"]) != sorted(x["id"] for x in instances)
+            or len(set(root["occurrences"])) != len(instances)
+            or {x["prototype"] for x in instances} != {d["id"] for d in parts}
+            or len({d["id"] for d in parts}) != len(parts)):
+        raise CadConvertError("bad_input", "Incomplete, embedded or nested assembly references are not supported.")
+    names = [x.get("name", "") for x in instances]
+    if len(set(names)) != len(names) or not all(re.fullmatch(r"[A-Za-z0-9_. ()-]{1,120}", n) for n in names):
+        raise CadConvertError("bad_input", "The assembly needs unique, simple instance names.")
+    if any(x.get("suppressed") or x.get("visible") is False or x.get("excluded_from_bom") or x["overrides"]
+           for x in instances):
+        raise CadConvertError("bad_input", "Hidden, suppressed, excluded or overridden instances are not supported.")
+    return root, parts, instances
+
+
+def _catia_parts(parts: list[Path], definitions: list) -> dict[str, Path]:
+    files = {path: path.read_bytes() for path in parts}
+    matched, problems = {}, []
+    for definition in definitions:
+        storage = definition["storage"]
+        key = storage.get("document_id", "")
+        label = definition.get("part_number", definition["id"])
+        if storage.get("object") != "2" or not re.fullmatch("[0-9a-f]{32}-[0-9a-f]{8}", key):
+            problems.append(f"Missing document identity for {label}")
+            continue
+        identity, stamp = key.split("-")
+        choices = [p for p, data in files.items() if bytes.fromhex(identity) in data]
+        if len(choices) != 1:
+            problems.append(f"{'Missing' if not choices else 'Ambiguous'} CATPart for {label} ({key})")
+            continue
+        path = choices[0]
+        # V5R20 stores the link stamp little-endian in the second CATIA timestamp record.
+        stamps = re.findall(b"CATIA\x0c" + b"\x00" * 10 + b"\x04(.{4})", files[path], re.DOTALL)
+        if len(stamps) != 2 or stamps[1] != bytes.fromhex(stamp)[::-1]:
+            problems.append(f"Document stamp mismatch for {path.name}")
+        matched[definition["id"]] = path
+    if problems:
+        raise CadConvertError("bad_input", "; ".join(problems))
+    return matched
+
+
+def _assembly_step(source: Path, folder: Path) -> tuple[bytes, dict]:
+    root, parts = _bundle(source, folder)
+    if root.suffix.lower() != ".catproduct":
+        raise CadConvertError("bad_input", "Cannot verify SOLIDWORKS assembly revisions. Export STEP in SOLIDWORKS.")
+    command = _command()
+    data = _assembly_dump(command, root)
+    assembly, definitions, instances = _flat(data["model"])
+    version = data["source"]["attributes"]["last_save_version"]
+    if (version != "V5R20 SP0 HF0" or data["units"]["length"] != "millimeter"
+            or any(d.get("kind") != "part" for d in definitions)):
+        raise CadConvertError("bad_input", "Only CATIA V5R20 SP0 HF0 assemblies in mm have been verified.")
+    matched = _catia_parts(parts, definitions)
+    if len(set(matched.values())) != len(definitions) or set(matched.values()) != set(parts):
+        raise CadConvertError("bad_input", "The assembly has duplicate references or unreferenced part files.")
+    plan = {"name": assembly["source_name"], "parts": [], "instances": [
+        {"name": x["name"], "part": matched[x["prototype"]].stem, "transform": x["transform"]} for x in instances]}
+    if not re.fullmatch(r"[a-zA-Z0-9_. ()-]{1,120}", plan["name"]):
+        raise CadConvertError("bad_input", "The assembly needs a simple name.")
+    checker = [sys.executable, "-I", str(Path(__file__).with_name("step_check.py"))]
+    for i, part in enumerate(parts):
+        native = _assembly_dump(command, part)
+        if (native["source"]["attributes"]["last_save_version"] != version or native["model"]["occurrences"]
+                or native["units"]["length"] != "millimeter"):
+            raise CadConvertError("bad_input", f"CAD version or unit mismatch: {part.name}.")
+        step = folder / f"{i}.step"
+        ran = _run([command, "convert", str(part), "--limits", "service", "--reject-empty",
+                    "--reject-errors", "--no-salvage", "-o", str(step)],
+                   "Reading an assembly part")
+        if ran.returncode or not step.is_file() or step.stat().st_size > _BUNDLE_BYTES:
+            raise CadConvertError("not_converted", f"Cannot convert {part.name} within the assembly limits.")
+        check = _checked([*checker, str(step), str(folder / "unused.step"), str(folder / "native.json")])
+        _require_usable(check)
+        if check["repaired"] or check["loose_faces"] or check["solids"] != 1 or "off_stored_mesh_mm" not in check:
+            raise CadConvertError("not_usable", f"{part.name} must be one unrepaired solid matching its stored mesh.")
+        plan["parts"].append({"name": part.stem, "step": step.name})
+    (folder / "assembly.json").write_text(json.dumps(plan), encoding="utf-8")
+    check = _checked([*checker, "--assembly", str(folder)])
+    _require_usable(check)
+    if check["repaired"] or check["loose_faces"] or check["solids"] != len(instances):
+        raise CadConvertError("not_usable", "The assembly solid count or geometry changed.")
+    record = _record(source, check, [], parts[0].suffix.lower(), None)
+    record["source"]["program"] += " assembly"
+    record["checks"].append({"check": "instance names, part links, placements and bounds read back", "value": len(instances)})
+    record["warnings"][0] = "Individual parts were checked against their stored meshes. Verify assembly placement in the original."
+    record["not_carried"].extend(["assembly mates and constraints", "colours"])
+    return (folder / "assembly.step").read_bytes(), record
+
+
 def to_step(source: Path) -> tuple[bytes, dict[str, Any]]:
     """The STEP file and its record. A result that other programs could not use raises ``CadConvertError``."""
     suffix = plain_name(source).suffix.lower()
     supported = PROGRAMS.keys() | cad_import.READABLE
+    if source.is_absolute() and (source.is_dir() or (suffix == ".zip" and source.is_file())):
+        with tempfile.TemporaryDirectory(prefix="aieng-assembly-") as name:
+            try:
+                return _assembly_step(source, Path(name))
+            except (KeyError, TypeError, ValueError, IndexError, RecursionError, AttributeError) as exc:
+                raise CadConvertError("not_converted", "Incomplete or unreadable assembly metadata.") from exc
     if not source.is_absolute() or suffix not in supported or not source.is_file():
         raise CadConvertError("bad_input", f"For the target step, source_path must be the absolute path of an existing part file: "
-                                           f"{', '.join(sorted(supported))}. Assemblies are not read.")
+                                           f"{', '.join(sorted(supported))}. Supply a supported flat assembly with all parts as a ZIP or directory.")
     native = None
     errors = []
     with tempfile.TemporaryDirectory(prefix="aieng-cad-") as name:

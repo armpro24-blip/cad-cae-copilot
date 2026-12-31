@@ -1044,7 +1044,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "source_path": {"type": "string", "description": "Absolute path. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
                                                               "Ansys ds.dat/.cdb. For step: .igs .iges .brep .brp .FCStd "
-                                                              ".sldprt .ipt .prt .CATPart .f3d. For freecad: .step .stp."},
+                                                              ".sldprt .ipt .prt .CATPart .f3d, or a ZIP or directory containing "
+                                                              "one flat .CATProduct and all its .CATPart files (V5R20 SP0 HF0). "
+                                                              "For freecad: .step .stp."},
             "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad"]},
             "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},

@@ -88,9 +88,17 @@ The delivered SolidWorks parts agree with the STEP files of their authors, excep
 
 Three refused CATIA parts have the right volume, but Gmsh cannot mesh them.
 
-### Native assemblies: a STEP file without solids
+### Native assemblies to STEP
 
-On 2026-12-31, cadmpeg 0.7.19 returned success for all five assemblies below, even with `convert INPUT --reject-empty --report report.json -o out.step`. OpenCASCADE found **zero solids in every output**. Keep using the originating program to export assembly STEP. In direct tests, `convert_file` with target `step` refused all three native assembly formats with `bad_input` and “Assemblies are not read.”
+Set `target=step` and give `aieng.convert_file` a `source_path` to a flat directory or ZIP containing one CATProduct and its CATParts (up to 16 part files, 64 instances and 16 MiB total). Use simple filenames and put the files at the root. The converter checks links and revision stamps, converts each part separately and places the solids in OpenCASCADE. Missing parts, conflicting revisions and nested assemblies stop delivery. Check placement in the original software. Mates and colours do not transfer.
+
+Both inputs for the CATIA V5R20 bench vice below reproduced all 16 named placements. Across the 16 solids, the largest difference in bounding coordinates from the author's STEP was under 0.000001 mm. The neighbour check reported 11 overlaps and two gaps. Review these before treating the parts as connected.
+
+A separate SOLIDWORKS crank trial matched all 29 placements and bounds within 0.000001 mm. The reader exposed no reliable part revision link, so the product refuses that bundle. For SOLIDWORKS, Inventor and nested products, export STEP in the originating program. These tests used no commercial application.
+
+#### Why convert individual parts?
+
+Direct cadmpeg 0.7.19 conversion reported success for all five assemblies below, even with `convert INPUT --reject-empty --report report.json -o out.step`. OpenCASCADE found **zero solids in every direct output**.
 
 The linked GitHub revisions pin the inputs. We kept the native files together in their repository layout. For two assemblies we compared STEP files with the authors' exports, counting placed solids, not just distinct parts:
 

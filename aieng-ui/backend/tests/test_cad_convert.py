@@ -92,6 +92,55 @@ def test_cadmpeg_is_found_where_the_user_unpacked_it(tmp_path, monkeypatch):
     assert cad_convert._command() == str(program)
 
 
+@pytest.mark.parametrize("names,reason", [
+    (["root.CATProduct", "../escape.CATPart"], "flat native"),
+    (["root.CATProduct", "C:\\outside.CATPart"], "flat native"),
+    (["root.CATProduct", "a.CATPart", "A.catpart"], "Ambiguous"),
+    (["root.CATProduct", "sub.CATProduct"], "without subassemblies"),
+    (["root.CATProduct", "a.sldprt"], "same CAD"),
+    (["root.SLDASM", "a.SLDPRT"], "Cannot verify SOLIDWORKS assembly revisions"),
+    (["root.CATProduct", *(f"{i}.CATPart" for i in range(17))], "17 files"),
+])
+def test_bad_assembly_zip_is_never_delivered(tmp_path, names, reason):
+    source = tmp_path / "assembly.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"x")
+    result = convert_file({"source_path": str(source), "target": "step"})
+    assert result["code"] == "bad_input" and reason in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_assembly_directory_rejects_external_links(tmp_path):
+    source = tmp_path / "assembly"
+    source.mkdir()
+    (source / "root.CATProduct").write_bytes(b"x")
+    external = tmp_path / "other.CATPart"
+    external.write_bytes(b"x")
+    os.link(external, source / "part.CATPart")
+    result = convert_file({"source_path": str(source), "target": "step"})
+    assert result["code"] == "bad_input" and "unlinked" in result["message"]
+    assert not (tmp_path / "assembly-for-step").exists()
+
+
+def test_assembly_checker_places_named_repeated_parts_and_refuses_scaling(tmp_path):
+    b3d.export_step(_box(0, 10, 4, 2), tmp_path / "part.step")
+    instances = [
+        {"name": "First", "part": "Block", "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]},
+        {"name": "Second", "part": "Block", "transform": [[0, -1, 0, 30], [1, 0, 0, 5], [0, 0, 1, 0]]},
+    ]
+    plan = {"name": "Pair", "parts": [{"name": "Block", "step": "part.step"}], "instances": instances}
+
+    def run():
+        (tmp_path / "assembly.json").write_text(json.dumps(plan))
+        return cad_convert._checked([sys.executable, "-I", str(CHECKER), "--assembly", str(tmp_path)])
+
+    result = run()
+    assert result["problems"] == [] and result["solids"] == 2 and result["size_mm"] == [30, 15, 2]
+    instances[1]["transform"][0][1] = -2
+    assert "rigid" in run()["problems"][0]
+
+
 def test_an_assembly_is_refused(tmp_path):
     (tmp_path / "all.sldasm").write_bytes(b"x")
     assert convert_file({"source_path": str(tmp_path / "all.sldasm"), "target": "step"})["code"] == "bad_input"
@@ -194,6 +243,22 @@ def test_exchange_formats_preserve_both_solid_positions(tmp_path, ext, monkeypat
     assert any(("joined" if ext == ".IGES" else "no length unit") in w for w in said["warnings"])
     read = b3d.import_step(Path(said["path"]) / "boxes.step")
     assert sorted(s.center().X for s in read.solids()) == pytest.approx([-6, 11])
+
+
+def test_failed_readme_write_leaves_no_partial_delivery(tmp_path, monkeypatch):
+    source = tmp_path / "part.brep"
+    b3d.export_brep(_box(0, 1, 2, 3), source)
+    write = Path.write_text
+
+    def fail_page(path, *args, **kwargs):
+        if path.name == "README.md":
+            raise OSError("no space for page")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_page)
+    result = convert_file({"source_path": str(source), "target": "step"})
+    assert result["code"] == "not_written" and "no space for page" in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
 
 
 def test_no_partial_brep_delivery(tmp_path):
