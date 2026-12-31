@@ -16,11 +16,12 @@ from typing import Any
 import numpy as np
 
 from .analysis_import import (
+    SUFFIXES, _ANSYS, _MAX_BYTES, _abaqus_cards, _nastran_cards, _real,
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
 from . import sheet_metal
 from .cad_convert import CadConvertError, page, plain_name, to_freecad, to_step
 from .mesh_links import centroid_links, independent, side_shape
-from .software_handoff import HandoffError, _nastran_deck
+from .software_handoff import HandoffError, _nastran_deck, _wide
 
 TARGETS = {"abaqus": "Abaqus", "calculix": "CalculiX", "ansys": "Ansys Mechanical", "nastran": "Nastran"}
 # Bending elements where the source names no formulation.
@@ -463,11 +464,539 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
     return notes
 
 
+# Shells share node counts with solids but have ordered faces and rotational supports.
+class _Shells:
+    def __init__(self):
+        self.nodes = {}
+        self.elements = {}
+        self.elastic = {}
+        self.section = {}  # element -> (material, thickness, node offset from midsurface / thickness)
+        self.held = set()
+        self.pressure = {}  # positive along the ordered face normal
+        self.forces = {}
+        self.unused = set()
+
+    def check(self):
+        if not self.elements or self.elements.keys() != self.section.keys():
+            raise AnalysisImportError("Every shell needs a single isotropic section with thickness.")
+        used = set()
+        for e, ids in self.elements.items():
+            mat, t, offset = self.section[e]
+            if mat not in self.elastic or t <= 0 or abs(offset) > .5 + 1e-9:
+                raise AnalysisImportError(f"Shell {e} needs elastic data, positive thickness and offset within the section.")
+            if len(ids) not in (3, 4, 8) or len(set(ids)) != len(ids):
+                raise AnalysisImportError(f"Check shell {e} connectivity.")
+            used.update(ids)
+        if used != self.nodes.keys() or any(not 0 < n <= 99999999 for n in used | self.elements.keys()):
+            raise AnalysisImportError("Use only connected shell nodes and positive IDs of at most eight digits.")
+        if not self.pressure.keys() <= self.elements.keys() or any(
+                n not in used or not 1 <= i <= end for table, end in [(self.held, 6), (self.forces, 3)] for n, i in table):
+            raise AnalysisImportError("Check shell load and support IDs and degrees of freedom.")
+        if any(e <= 0 or not -1 < nu < .5 or rho < 0 for e, nu, rho in self.elastic.values()):
+            raise AnalysisImportError("Check shell modulus, Poisson ratio and density.")
+        if any(not math.isfinite(x) for row in self.values() for x in row):
+            raise AnalysisImportError("Shell values must be finite.")
+
+    def values(self):
+        for n in sorted(self.nodes):
+            yield self.nodes[n]
+        for e in sorted(self.elements):
+            mat, t, offset = self.section[e]
+            yield (*self.elastic[mat], t, offset)
+        for loads in (self.pressure, self.forces):
+            yield [loads[k] for k in sorted(loads)]
+
+
+def _unique(table, key, value):
+    if key in table:
+        raise AnalysisImportError(f"Repeated shell entry for {key}.")
+    table[key] = value
+
+
+def _shell_inp(text):
+    m = _Shells()
+    nodes, elements = defaultdict(set), defaultdict(set)
+    densities = {}
+    material = None
+    steps = 0
+
+    def members(token, sets):
+        if token.isdigit():
+            return [int(token)]
+        if not sets.get(token.upper()):
+            raise AnalysisImportError(f"Unknown shell set {token}.")
+        return sets[token.upper()]
+
+    options = {"NODE": {"NSET"}, "ELEMENT": {"TYPE", "ELSET"}, "MATERIAL": {"NAME"},
+               "SHELL SECTION": {"MATERIAL", "ELSET", "OFFSET"}, "NSET": {"NSET"}, "ELSET": {"ELSET"}}
+    for key, opt, rows in _abaqus_cards(text):
+        if key in {"HEADING", "PREPRINT", "OUTPUT", "NODE FILE", "EL FILE", "NODE PRINT", "NODE OUTPUT", "ELEMENT OUTPUT"}:
+            continue
+        if key == "STEP" and opt.get("NLGEOM") == "NO":
+            del opt["NLGEOM"]
+        if key == "STATIC" and opt.get("SOLVER") == "PARDISO":
+            del opt["SOLVER"]
+        if key in {"BOUNDARY", "CLOAD", "DLOAD"} and opt == {"OP": "NEW"} and not rows:
+            if not {"BOUNDARY": m.held, "CLOAD": m.forces, "DLOAD": m.pressure}[key]:
+                continue
+        if key in {"EXPANSION", "CONDUCTIVITY", "SPECIFIC HEAT"} and not opt.keys() - {"ZERO"}:
+            # Thermal loads and temperature fields are rejected separately.
+            m.unused.add(f"*{key} of material {material}")
+            continue
+        if extra := opt.keys() - options.get(key, set()):
+            raise AnalysisImportError(f"Shell *{key} does not support {sorted(extra)}.")
+        if key == "NODE":
+            for n, x, y, z in rows:
+                _unique(m.nodes, int(n), tuple(map(float, (x, y, z))))
+                if "NSET" in opt:
+                    nodes[opt["NSET"]].add(int(n))
+        elif key == "ELEMENT":
+            kind = opt["TYPE"]
+            if kind not in {"S3", "S4", "S8"}:
+                raise AnalysisImportError(f"Shell conversion does not support {kind}; use S3, S4 or S8 only.")
+            for e, *ids in rows:
+                if len(ids) != int(kind[1]):
+                    raise AnalysisImportError(f"Check {kind} element {e}.")
+                _unique(m.elements, int(e), tuple(map(int, ids)))
+                if "ELSET" in opt:
+                    elements[opt["ELSET"]].add(int(e))
+        elif key in ("NSET", "ELSET"):
+            sets = nodes if key == "NSET" else elements
+            sets[opt[key]].update(int(x) for row in rows for x in row if x)
+        elif key == "MATERIAL":
+            material = opt["NAME"]
+        elif key == "ELASTIC":
+            [(young, nu)] = rows
+            _unique(m.elastic, material, (float(young), float(nu), 0.))
+        elif key == "DENSITY":
+            [row] = rows
+            [rho] = [float(x) for x in row if x]
+            _unique(densities, material, rho)
+        elif key == "SHELL SECTION":
+            [row] = rows
+            if any(row[1:]):
+                raise AnalysisImportError("Only constant shell thickness and default integration are supported.")
+            t = float(row[0])
+            offset = opt.get("OFFSET", "0")
+            for e in members(opt["ELSET"], elements):
+                _unique(m.section, e, (opt["MATERIAL"], t, float({"SPOS": ".5", "SNEG": "-.5"}.get(offset, offset))))
+        elif key == "BOUNDARY":
+            for token, first, *rest in rows:
+                if len(rest) > 2 or (len(rest) == 2 and float(rest[1] or 0)):
+                    raise AnalysisImportError("Only zero shell restraints are supported.")
+                last = (rest and rest[0]) or first
+                if first.upper() == "ENCASTRE" and not rest:
+                    first, last = "1", "6"
+                if not 1 <= int(first) <= int(last) <= 6:
+                    raise AnalysisImportError("Shell support DOFs must be 1 through 6.")
+                m.held.update((n, i) for n in members(token, nodes) for i in range(int(first), int(last) + 1))
+        elif key == "DLOAD":
+            for token, label, p in rows:
+                if label.upper() != "P":
+                    raise AnalysisImportError("Only shell pressure *DLOAD, label P is supported.")
+                for e in members(token, elements):
+                    _unique(m.pressure, e, float(p))
+        elif key == "CLOAD":
+            for token, axis, f in rows:
+                for n in members(token, nodes):
+                    _unique(m.forces, (n, int(axis)), float(f))
+        elif key == "STEP":
+            steps += 1
+            if steps > 1:
+                raise AnalysisImportError("Use one linear static shell step.")
+        elif key not in {"STATIC", "END STEP"}:
+            raise AnalysisImportError(f"Unsupported shell keyword *{key}.")
+    for mat, rho in densities.items():
+        m.elastic[mat] = (*m.elastic[mat][:2], rho)
+    return m
+
+
+def _write_shell_inp(m, target):
+    lines = ["*HEADING", "Linear shells", "*NODE"]
+    lines.extend(f"{n}, {x}, {y}, {z}" for n, (x, y, z) in m.nodes.items())
+    materials = {mat: i for i, mat in enumerate(m.elastic, 1)}
+    for mat, (young, nu, rho) in m.elastic.items():
+        lines.extend([f"*MATERIAL, NAME=M{materials[mat]}", "*ELASTIC", f"{young}, {nu}"])
+        if rho:
+            lines.extend(["*DENSITY", str(rho)])
+    groups = defaultdict(list)
+    for e, ids in m.elements.items():
+        groups[len(ids), *m.section[e]].append(e)
+    for i, ((count, mat, t, offset), members) in enumerate(groups.items(), 1):
+        if target == "abaqus" and count == 8:
+            raise AnalysisImportError("Abaqus S8R is not a direct S8 mapping. No formulation was substituted.")
+        lines.append(f"*ELEMENT, TYPE=S{count}, ELSET=E{i}")
+        lines.extend(", ".join(map(str, (e, *m.elements[e]))) for e in members)
+        lines.extend([f"*SHELL SECTION, ELSET=E{i}, MATERIAL=M{materials[mat]}, OFFSET={offset}", str(t)])
+    if m.held:
+        lines.append("*BOUNDARY")
+        lines.extend(f"{n}, {axis}, {axis}" for n, axis in sorted(m.held))
+    lines.extend(["*STEP", "*STATIC"])
+    if m.pressure:
+        lines.append("*DLOAD")
+        lines.extend(f"{e}, P, {p}" for e, p in m.pressure.items())
+    if m.forces:
+        lines.append("*CLOAD")
+        lines.extend(f"{n}, {axis}, {f}" for (n, axis), f in m.forces.items())
+    lines.extend(["*NODE FILE", "U, RF"] if target == "calculix" else ["*OUTPUT, FIELD, VARIABLE=PRESELECT"])
+    return "\n".join([*lines, "*END STEP", ""])
+
+
+def _shell_case(lines, case):
+    common, cases = {}, {}
+    here = common
+    for line in lines:
+        line = line.strip()
+        if not line or line in {"SOL 1", "SOL 101", "CEND", "BEGIN BULK"} or re.match(
+                r"ID\s+|(?:TITLE|ECHO|SET\s+\d+|DISP(?:LACEMENT)?|SPCFORCES?|ELFORCE|GPFORCE|"
+                r"MPCFORCE|OLOAD|STRESS|STRAIN|ELDATA)\s*(?:\([^)]*\))?\s*=", line):
+            continue
+        if match := re.fullmatch(r"SUBCASE\s+(\d+)", line):
+            here = {}
+            _unique(cases, int(match[1]), here)
+        elif match := re.fullmatch(r"(LOAD|SPC)\s*=\s*(\d+)", line):
+            _unique(here, match[1], int(match[2]))
+        elif match := re.fullmatch(r"LABEL\s*=\s*(.+)", line):
+            here["title"] = match[1]
+        else:
+            raise AnalysisImportError(f"Unsupported shell case control: {line}.")
+    if not cases:
+        cases[1] = {}
+    if case is None and len(cases) == 1:
+        case = next(iter(cases))
+    if case not in cases:
+        choices = [{"id": n, "title": c.get("title", "")} for n, c in cases.items()]
+        listed = ", ".join(f"{n} ({c['title']})" if "title" in c else str(n) for n, c in cases.items())
+        raise AnalysisImportError(f"The file has these load cases: {listed}. Name one with file_case.", choices)
+    return common | cases[case], {key: {c.get(key, common.get(key)) for c in cases.values()} for key in ("LOAD", "SPC")}
+
+
+def _shell_bdf(text, case=None):
+    m = _Shells()
+    props, pending = {}, {}
+    lines = [line.partition("$")[0].rstrip().upper() for line in text.splitlines()]
+    start = next((i + 1 for i, line in enumerate(lines) if line.strip() == "BEGIN BULK"), 0)
+    selected, referenced = _shell_case(lines[:start], case)
+    for line in lines[start:]:
+        if "," in line and any(line.split(",")[5 if line.split(",")[0].strip().endswith("*") else 9:]):
+            raise AnalysisImportError("Use at most eight shell fields per Nastran line.")
+    for name, f in _nastran_cards(lines[start:]):
+        if name == "ENDDATA" or (name == "PARAM" and f[0] in {"SOLLIB", "GRDPNT", "POST"} and not any(f[2:])):
+            continue
+        if name == "DEBUG" and f[:2] in (["192", "2"], ["200", "1"]) and not any(f[2:]):
+            continue
+        if name == "GRID" and not any(f[5:]) and not _real(f[1]):
+            _unique(m.nodes, int(f[0]), tuple(map(_real, f[2:5])))
+        elif name == "MAT1" and not any(f[5:8] + f[11:]) and f[3]:
+            young, nu = _real(f[1]), _real(f[3])
+            if f[2] and not math.isclose(2 * _real(f[2]) * (1 + nu), young):
+                raise AnalysisImportError(f"Inconsistent isotropic shear modulus on MAT1 {f[0]}.")
+            if any(f[8:11]):
+                m.unused.add(f"MAT1 {f[0]} stress allowables (ST, SC, SS)")
+            _unique(m.elastic, f[0], (young, nu, _real(f[4]) if len(f) > 4 else 0.))
+        elif name == "PSHELL":
+            f += [""] * 8
+            if (not f[1] or f[1] != f[3] or f[5] != f[1] or any(f[8:]) or
+                    (f[4] and _real(f[4]) != 1) or (f[6] and not math.isclose(_real(f[6]), 5 / 6, rel_tol=1e-5))):
+                raise AnalysisImportError("Use one PSHELL material for membrane, bending and shear with default factors.")
+            if _real(f[7]):
+                m.unused.add(f"PSHELL {f[0]} nonstructural mass per area (NSM={f[7]})")
+            _unique(props, f[0], (f[1], _real(f[2])))
+        elif name in {"CTRIA3", "CQUAD4"}:
+            end = 5 if name == "CTRIA3" else 6
+            f += [""] * 8
+            if any(f[end+2:]) or f[end]:
+                raise AnalysisImportError(f"Unsupported shell orientation or corner thickness on {name}.")
+            e = int(f[0])
+            _unique(m.elements, e, tuple(map(int, f[2:end])))
+            pending[e] = f[1], _real(f[end+1])
+        elif name in {"SPC1", "SPC", "PLOAD4", "PLOAD2", "FORCE"}:
+            control = "SPC" if name.startswith("SPC") else "LOAD"
+            if selected.get(control) != int(f[0]):
+                if int(f[0]) in referenced[control]:
+                    continue
+                raise AnalysisImportError(f"Select one shell {control} set in case control.")
+            if name == "SPC1":
+                m.held.update((int(n), int(i)) for n in f[2:] if n for i in f[1])
+            elif name == "SPC" and not any(f[4:]) and not _real(f[3]):
+                m.held.update((int(f[1]), int(i)) for i in f[2])
+            elif name == "PLOAD4" and not any(f[6:]) and all(not x or _real(x) == _real(f[2]) for x in f[3:6]):
+                _unique(m.pressure, int(f[1]), _real(f[2]))
+            elif name == "PLOAD2":
+                for e in f[2:]:
+                    if e:
+                        _unique(m.pressure, int(e), _real(f[1]))
+            elif name == "FORCE" and not _real(f[2]) and not any(f[7:]):
+                for i, x in enumerate(f[4:7], 1):
+                    if x:
+                        _unique(m.forces, (int(f[1]), i), _real(x) * _real(f[3]))
+            else:
+                raise AnalysisImportError(f"Unsupported shell load or restraint: {name}.")
+        else:
+            raise AnalysisImportError(f"Unsupported shell card or fields: {name}.")
+    if m.unused and not any(line.strip() in {"SOL 1", "SOL 101"} for line in lines[:start]):
+        raise AnalysisImportError("Shell mass or stress allowables require an explicit static solution (SOL 1 or 101).")
+    if ("SPC" in selected and not m.held) or ("LOAD" in selected and not (m.pressure or m.forces)):
+        raise AnalysisImportError("Selected shell SPC or LOAD set is empty.")
+    for e, (pid, z) in pending.items():
+        mat, t = props[pid]
+        # ZOFFS measures from the grid to the midsurface, opposite to *SHELL SECTION.
+        m.section[e] = mat, t, -z / t
+    return m
+
+
+def _write_shell_bdf(m):
+    lines = ["SOL 101", "CEND"]
+    if m.held:
+        lines.append("SPC = 1")
+    if m.pressure or m.forces:
+        lines.append("LOAD = 2")
+    lines.extend(["DISPLACEMENT = ALL", "SPCFORCES = ALL", "BEGIN BULK"])
+    lines.extend(_wide("GRID", n, "", *xyz) for n, xyz in m.nodes.items())
+    materials = {mat: i for i, mat in enumerate(m.elastic, 1)}
+    for mat, (young, nu, rho) in m.elastic.items():
+        lines.append(_wide("MAT1", materials[mat], young, "", nu, rho))
+    props = {}
+    for e, ids in m.elements.items():
+        if len(ids) == 8:
+            raise AnalysisImportError("S8 needs eight nodes; Nastran CQUAD4 would lose midside nodes.")
+        mat, t, offset = m.section[e]
+        mid = materials[mat]
+        if (mid, t) not in props:
+            props[mid, t] = len(props) + 1
+            lines.append(_wide("PSHELL", props[mid, t], mid, t, mid, "", mid))
+        lines.append(_wide("CTRIA3" if len(ids) == 3 else "CQUAD4", e, props[mid, t], *ids, "", -offset*t if offset else ""))
+    lines.extend(f"SPC1,1,{axis},{n}" for n, axis in sorted(m.held))
+    lines.extend(_wide("PLOAD4", 2, e, p) for e, p in m.pressure.items())
+    for n in sorted({n for n, _ in m.forces}):
+        lines.append(_wide("FORCE", 2, n, "", 1., *(m.forces.get((n, i), "") for i in range(1, 4))))
+    return "\n".join([*lines, "ENDDATA", ""])
+
+
+_SHELL_AXES = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+
+
+def _shell_cdb(text):
+    from .ansys_import import _Reader, _ints, _widths
+
+    if not re.search(r"^\s*SECTYPE\s*,", text, re.I | re.M):
+        raise AnalysisImportError("Missing shell section. Supply SECTYPE and thickness, and isotropic material data.")
+    if re.search(r"^\s*ET\s*,\s*\d+\s*,\s*(SURF)?156\b", text, re.I | re.M):
+        raise AnalysisImportError("SURF156 edge loads are not shell face pressures.")
+    reader = _Reader(text)
+    m = _Shells()
+    types, props, offsets, pending = {}, {}, {}, {}
+    elastic = defaultdict(dict)
+    section = None
+
+    def pressure(e, side, p):
+        if side not in (1, 2):
+            raise AnalysisImportError("Only SHELL181/281 face pressure is supported.")
+        _unique(m.pressure, e, p if side == 1 else -p)
+
+    while reader.row < len(reader.lines):
+        line = reader.form().partition("!")[0].strip().upper()
+        cmd, *a = [x.strip() for x in line.split(",")]
+        while a and not a[-1]:
+            a.pop()
+        if "$" in line:
+            raise AnalysisImportError("Separate shell commands onto individual lines.")
+        if cmd in {"", "/PREP7", "/COM", "/TITLE", "/NOPR", "/GO", "FINISH", "NUMOFF", "DOF",
+                   "*SET", "*DIM", "EXTOPT", "EQSLV", "NLDIAG", "DMPOPT", "OUTRES", "NSUBST",
+                   "KUSE", "TIME", "CRPLIM", "NCNV", "NEQIT", "ERESX", "TREF", "TOFFST", "MPTEMP"}:
+            continue
+        if line.replace(" ", "").rstrip(",") == "*IF,_CDRDOFF,EQ,1,THEN":
+            while True:
+                token = reader.form().partition("!")[0].strip().upper().split(",")[0]
+                if token == "*ENDIF":
+                    break
+                if token not in {"_CDRDOFF=", "*ELSE", "NUMOFF"}:
+                    raise AnalysisImportError(f"Conditional shell command {token} is not supported.")
+            continue
+        if line.replace(" ", "").rstrip(",") in {"BFUNIF,TEMP,_TINY", "ANTYPE,0", "ANTYPE,STATIC",
+                                                  "N,UNBL,LOC,-1", "SFE,END,LOC,-1"}:
+            continue
+        if cmd == "*PREAD" and a == ["_VZ", "1"]:
+            list(map(float, reader.form().split()))
+            if reader.form().strip().upper() != "END PREAD":
+                raise AnalysisImportError("Unsupported shell parameter block.")
+        elif cmd in {"IRLF", "ACEL", "OMEGA", "DOMEGA", "CGLOC", "CGOMEGA", "DCGOMG",
+                     "ALPHAD", "BETAD", "DMPRAT", "DMPSTR"} and not any(map(float, a)):
+            continue
+        elif cmd == "ET" and len(a) == 2 and a[1] in {"181", "281", "SHELL181", "SHELL281"}:
+            _unique(types, int(a[0]), 8 if a[1].endswith("281") else 4)
+        elif cmd in {"KEYOP", "KEYOPT", "KEYO"} and a[1:] in (["3", "2"], ["1", "0"]):
+            continue
+        elif cmd == "NBLOCK" and not reader.file.nodes:
+            reader.read_nodes(a)
+            if reader.file.unread or len(reader.file.nodes) != int(a[-1]):
+                raise AnalysisImportError("Check shell NBLOCK count and nodal coordinate systems.")
+            m.nodes = reader.file.nodes
+        elif cmd == "EBLOCK" and a[1] == "SOLID":
+            width = _widths(reader.form())
+            for row in reader.block():
+                f = _ints(row, width)
+                e, ids = f[10], tuple(f[11:])
+                if f[4] or types[f[1]] != len(ids) or f[8] != len(ids):
+                    raise AnalysisImportError(f"Check SHELL181/281 axes and nodes on element {e}.")
+                if len(ids) == 4 and ids[2] == ids[3]:
+                    ids = ids[:3]
+                _unique(m.elements, e, ids)
+                pending[e] = f[0], f[3]
+        elif cmd in {"MPDATA", "MP"}:
+            if cmd == "MPDATA":
+                if a[2] in {"UMID", "UVID"}:
+                    continue
+                if a[:2] != ["UNBL", "1"] or a[4] != "1":
+                    raise AnalysisImportError(f"Unsupported MPDATA for {a[2]}.")
+                a = a[2:4] + a[5:]
+            label, mat, value = a
+            if label in {"EX", "PRXY", "NUXY", "DENS"}:
+                _unique(elastic[int(mat)], "PRXY" if label == "NUXY" else label, float(value))
+            elif label not in {"KXX", "ALPX", "RSVX", "C", "MURX"}:
+                raise AnalysisImportError(f"Unsupported shell material property {label}.")
+            else:
+                m.unused.add(f"{label} of material {mat}")
+        elif cmd == "SECTYPE" and a[1:] == ["SHELL"]:
+            section = int(a[0])
+        elif cmd in {"SECBLOCK", "SECDATA"}:
+            if cmd == "SECBLOCK" and a == ["1"]:
+                a = [x.strip() for x in reader.form().split(",")]
+            elif cmd != "SECDATA":
+                raise AnalysisImportError("Only single-layer shells are supported.")
+            t, mid, angle, points = (a + [""] * 3)[:4]
+            if len(a) > 4 or float(angle or 0) or int(points or 3) != 3:
+                raise AnalysisImportError("Use isotropic shell sections with default integration.")
+            _unique(props, section, (float(t), int(mid or 0)))
+        elif cmd in {"SECOFFSET", "SECOFF"} and len(a) == 1:
+            _unique(offsets, section, {"TOP": .5, "BOT": -.5, "MID": 0.}[a[0]])
+        elif cmd == "SECCONTROL" and [float(x or 0) for x in a] == [0]*4 + [1]*4 + [0]*4:
+            continue
+        elif cmd == "D" and not any(map(float, a[2:])) and len(a) <= 4:
+            axes = range(1, 7) if a[1] == "ALL" else [_SHELL_AXES.index(a[1]) + 1]
+            m.held.update((int(a[0]), i) for i in axes)
+        elif cmd == "F" and len(a) == 3:
+            _unique(m.forces, (int(a[0]), ("FX", "FY", "FZ").index(a[1]) + 1), float(a[2]))
+        elif cmd == "SFE" and len(a) == 5 and a[2:4] == ["PRES", "1"]:
+            pressure(int(a[0]), int(a[1]), float(a[4]))
+        elif cmd == "SFEBLOCK" and a[:2] == ["4", "PRES"]:
+            if reader.form().upper() != "(I9,I4,I4,6(PG20.9))":
+                raise AnalysisImportError("Unsupported SFEBLOCK format.")
+            for row in reader.block():
+                e, side, mode, *values = row.split()
+                if mode == "2" and not any(map(float, values)):
+                    continue
+                if mode != "1" or len(values) != 4 or len(set(map(float, values))) != 1:
+                    raise AnalysisImportError(f"Only uniform real shell pressure is supported on {e}.")
+                pressure(int(e), int(side), float(values[0]))
+        else:
+            raise AnalysisImportError(f"Unsupported shell command or fields: {cmd}.")
+    for mat, values in elastic.items():
+        m.elastic[mat] = values["EX"], values["PRXY"], values.get("DENS", 0.)
+    for e, (mat, sid) in pending.items():
+        if sid not in props:
+            raise AnalysisImportError(f"Missing shell thickness for section {sid}.")
+        t, mid = props[sid]
+        m.section[e] = mid or mat, t, offsets.get(sid, 0.)
+    return m
+
+
+def _write_shell_cdb(m):
+    lines = ["/PREP7", "ET,1,181", "ET,2,281", f"NBLOCK,6,SOLID,{max(m.nodes)},{len(m.nodes)}", "(3i9,6e21.13e3)"]
+    lines.extend(f"{n:9}{0:9}{0:9}" + "".join(f"{x:21.13E}" for x in xyz) for n, xyz in m.nodes.items())
+    lines.append("N,UNBL,LOC,-1,")
+    materials = {mat: i for i, mat in enumerate(m.elastic, 1)}
+    for mat, (young, nu, rho) in m.elastic.items():
+        mid = materials[mat]
+        lines.extend([f"MP,EX,{mid},{young}", f"MP,PRXY,{mid},{nu}"])
+        if rho:
+            lines.append(f"MP,DENS,{mid},{rho}")
+    sections = {}
+    for prop in m.section.values():
+        if prop not in sections:
+            mat, t, offset = prop
+            if offset not in (-.5, 0, .5):
+                raise AnalysisImportError("Ansys shell offsets must be TOP, MID or BOT.")
+            sections[prop] = len(sections) + 1
+            face = {-.5: "BOT", 0: "MID", .5: "TOP"}[offset]
+            lines.extend([f"SECTYPE,{len(sections)},SHELL", f"SECDATA,{t},{materials[mat]}", f"SECOFFSET,{face}"])
+    lines.extend([f"EBLOCK,19,SOLID,{max(m.elements)},{len(m.elements)}", "(19i10)"])
+    for e, ids in m.elements.items():
+        if len(ids) == 3:
+            ids = (*ids, ids[-1])
+        prop = m.section[e]
+        fields = (materials[prop[0]], len(ids)//4, 0, sections[prop], 0, 0, 0, 0, len(ids), 0, e, *ids)
+        lines.append("".join(f"{x:10}" for x in fields))
+    lines.append("        -1")
+    lines.extend(f"D,{n},{_SHELL_AXES[i-1]},0" for n, i in sorted(m.held))
+    lines.extend(f"F,{n},F{'XYZ'[i-1]},{v}" for (n, i), v in m.forces.items())
+    lines.extend(f"SFE,{e},1,PRES,1,{v}" for e, v in m.pressure.items())
+    return "\n".join([*lines, "FINISH", ""])
+
+
+def _convert_shells(source, target, case, accept):
+    kind = SUFFIXES.get(source.suffix.lower())
+    if not kind or not source.is_absolute() or not source.is_file() or source.stat().st_size > _MAX_BYTES:
+        return None
+    text = source.read_text(encoding="utf-8", errors="replace")
+    if _ANSYS.search(text):
+        kind = "ansys"
+    markers = {"abaqus": r"\*SHELL\s+SECTION\b|\*ELEMENT\s*,.*?TYPE\s*=\s*S[348]",
+               "ansys": r"ET\s*,\s*\d+\s*,\s*(SHELL)?(181|281)\b",
+               "nastran": r"(CTRIA3|CQUAD4|PSHELL)\b"}
+    if not re.search(r"^\s*(?:" + markers[kind] + ")", text, re.I | re.M):
+        return None
+    if kind != "nastran" and case not in (None, 1):
+        raise AnalysisImportError("Only one static shell case is supported.")
+    readers = {"abaqus": _shell_inp, "calculix": _shell_inp, "ansys": _shell_cdb, "nastran": _shell_bdf}
+    try:
+        m = _shell_bdf(text, case) if kind == "nastran" else readers[kind](text)
+        m.check()
+        record = dict(source=source.name, source_format=kind, target=target, not_read=sorted(m.unused),
+                      opened_in_target=False)
+        if case is not None:
+            record["file_case"] = case
+        if m.unused and accept != record["not_read"]:
+            return "", "", record
+        if target == "nastran":
+            ext, output = "bdf", _write_shell_bdf(m)
+        elif target == "ansys":
+            ext, output = "cdb", _write_shell_cdb(m)
+        else:
+            ext, output = "inp", _write_shell_inp(m, target)
+        copy = readers[target](output)
+        copy.check()
+        if (m.elements != copy.elements or m.held != copy.held or m.pressure.keys() != copy.pressure.keys()
+                or m.forces.keys() != copy.forces.keys() or any(
+                    not np.allclose(a, b, rtol=1e-8, atol=0) for a, b in zip(m.values(), copy.values(), strict=True))):
+            raise AnalysisImportError("Shell connectivity, properties, supports or loads changed on readback.")
+    except AnalysisImportError:
+        raise
+    except (ValueError, KeyError, IndexError, HandoffError, ZeroDivisionError, OverflowError) as exc:
+        raise AnalysisImportError(f"Check shell fields and referenced IDs: {exc}.") from exc
+    notes = ["Ordered shell nodes define the positive pressure normal. Units are unchanged. "
+             "Solver shell formulations and integration differ; compare bending and reactions before use.",
+             "Set names, output requests, solver and diagnostic settings are not transferred."]
+    if any(len(ids) == 3 for ids in m.elements.values()):
+        notes.append("Thin triangular shells can give very different bending displacements across solvers.")
+    if not m.held:
+        notes.append("The source holds nothing. Add supports before you solve.")
+    if not m.forces and not m.pressure:
+        notes.append("The source has no load.")
+    checks = [{"check": name, "value": len(items)} for name, items in [
+        ("Nodes", m.nodes), ("Shells with ordered nodes, material, thickness and offset", m.elements),
+        ("Restrained degrees of freedom", m.held), ("Shell pressures", m.pressure), ("Force components", m.forces)]]
+    record.update(warnings=[], surface_checks=[], notes=notes, checks=checks)
+    return f"{source.stem}.{ext}", output, record
+
+
 def convert(source: Path, target: str, case: int | None = None,
             accept: list[str] | None = None) -> tuple[str, str, dict[str, Any]]:
     """``(file name, text, record)`` of the file for ``target``. Writes nothing."""
     if target not in TARGETS:
         raise AnalysisImportError(f"Use one of {', '.join(TARGETS)}.")
+    if shells := _convert_shells(source, target, case, accept):
+        return shells
     file, kind = read_file(source, case)
     if file.moving and target not in ("calculix", "nastran"):
         raise AnalysisImportError("Prescribed displacements are written only for CalculiX and Nastran.")

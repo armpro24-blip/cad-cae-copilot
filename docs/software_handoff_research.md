@@ -162,6 +162,20 @@ The converter needs a fully read static solid model. Use a separate free referen
 
 Nine small conversions used three tetrahedra under a 12-unit force. All 18 solid displacement components matched MYSTRAN at output precision. The largest absolute difference across nine base reactions was 1.56e-15. MYSTRAN solved the Nastran controls directly. For Ansys and Abaqus the controls were equivalent Nastran models. The six public inputs with grounded springs or remote pilots still failed whole-file conversion, including beam models and a nonlinear case.
 
+### Experimental shell transfer: unresolved bending error
+
+**Do not rely on equivalent bending response.** Three public inputs previously refused produced decks after selecting the static load case and consenting to named omissions. The displacement check failed on the triangle. All three are separate from the fixed input set.
+
+| Source and case | Vertical displacement, original to converted | Total vertical reaction |
+|---|---|---|
+| [MYSTRAN quadrilateral](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Build_Test_Cases/statics/cquad4_pshell_center.bdf), case 2, node 1013 | 1010.090 to 966.798 in CalculiX (−4.29%) | −2750 to −2749.994 |
+| [MYSTRAN triangle](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Build_Test_Cases/statics/ctria3_pshell_center.bdf), case 2, node 1013 | 832.3859 to 254.632 in CalculiX (−69.41%) | −1375 to −1375.0005 |
+| [CalculiX quadrilateral](https://github.com/SteveDoyle2/pyNastran/blob/dbe448e325e528121f875010b7b8ec9c0b2a41fd/pyNastran/converters/abaqus/models/force_cquad4.inp), nodes 2 and 3 | 0.00267289 to 0.002812544 in MYSTRAN (+5.22%) | −2 in both |
+
+The first two linear tests have one element each and deflections larger than the span. They test translation between solvers, not a physical design. The cause of the triangle discrepancy remains unresolved. A separate unit square with 12 by 12 quadrilaterals, clamped edges, thickness 0.04, modulus 1e7, Poisson ratio 0.3 and pressure −1 gave centre deflections of −2.18422e−5 (CalculiX) and −2.215088e−5 (MYSTRAN), versus −2.149875e−5 from thin plate theory.
+
+Scope: static isotropic shells with ordered nodes, thickness, offset, uniform face pressure, point forces and zero restraints on degrees of freedom 1 to 6. S3/S4 map to CTRIA3/CQUAD4 and SHELL181. CalculiX S8 maps to SHELL281 without reducing the order. The converter asks before omitting unused thermal data, stress allowables or nonstructural mass. It refuses mixed solids, laminates and unsupported loads. No commercial solver was run.
+
 ## Reading files from other programs
 
 Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.
