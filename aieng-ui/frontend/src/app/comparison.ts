@@ -1,9 +1,9 @@
 import type { Comparison, ComparisonChange } from "../api";
-import { CAD, wayIn } from "./conversion";
+import { CAD, isNativePart } from "./conversion";
 
 export const COMPARE_ACCEPT = [".step", ".stp", ...CAD].join(",");
 
-export const comparable = (name: string) => [".step", ".stp"].some((end) => name.toLowerCase().endsWith(end)) || wayIn(name) === "read";
+export const comparable = (name: string) => [".step", ".stp"].some((end) => name.toLowerCase().endsWith(end)) || isNativePart(name);
 
 const number = (value: number) => value.toLocaleString("en", { maximumSignificantDigits: 5 });
 const size = (values: number[], digits = 5) =>

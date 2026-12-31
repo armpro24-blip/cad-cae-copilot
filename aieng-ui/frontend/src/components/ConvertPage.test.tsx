@@ -31,6 +31,7 @@ it.each([
   ["part.prt.12", ["STEP", "Flat pattern"]],
   ["part.IGS", ["STEP", "Flat pattern"]],
   ["part.brep", ["STEP", "Flat pattern"]],
+  ["vice.ZIP", ["STEP"]],
   ["job.inp", ["Abaqus", "Ansys", "Nastran", "CalculiX"]],
   ["job.bdf", ["Abaqus", "Ansys", "CalculiX"]],
 ])("offers only what %s can become", (name, targets) => {
@@ -41,7 +42,7 @@ it.each([
 
 it("explains a file that it cannot take", () => {
   open("machine.sldasm");
-  expect(screen.getByRole("alert").textContent).toMatch(/Assemblies are not read/);
+  expect(screen.getByRole("alert").textContent).toMatch(/into one ZIP file/);
   expect(screen.queryByRole("group")).toBeNull();
 });
 
