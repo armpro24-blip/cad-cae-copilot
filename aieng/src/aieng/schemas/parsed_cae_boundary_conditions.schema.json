@@ -55,14 +55,15 @@
             "type": "string"
           },
           "surface": {
-            "$comment": "The CAD surface a `sliding`, `symmetry` or `hinge` support follows: `normal` of a plane, or `axis` and `axis_point` of a cylinder. Refreshed from the current topology before every deck. When the held direction is no coordinate axis, `dof_start` and `dof_end` are 0 and the deck states the support as *EQUATION.",
+            "$comment": "The CAD surface a `sliding`, `symmetry` or `hinge` support follows: `normal` of a plane, or `axis` and `axis_point` of a cylinder. A `partial` support has the model `axes` it stops instead. Refreshed from the current topology before every deck. When the held direction is no coordinate axis, `dof_start` and `dof_end` are 0 and the deck states the support as *EQUATION.",
             "type": "object",
             "properties": {
+              "axes": {"type": "string", "pattern": "^(x|y|z|xy|xz|yz)$"},
               "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
               "axis": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
               "axis_point": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
             },
-            "anyOf": [{"required": ["normal"]}, {"required": ["axis", "axis_point"]}],
+            "anyOf": [{"required": ["axes"]}, {"required": ["normal"]}, {"required": ["axis", "axis_point"]}],
             "additionalProperties": false
           },
           "target_selector": {

@@ -190,9 +190,9 @@ omitting `project_id`.
    `{at, force_n, direction, point_mm}` (acts off the part; `type: "point_force"`: on it),
    `{type: "bearing", at, force_n, direction}`, `{type: "gravity"}`
    (`acceleration_g`, `direction`). `fix` words are fully fixed; else
-   `{at, type}`: `sliding`, `symmetry`, `hinge`, or `{at, temperature_c}`
-   for thermal. Mixed materials: `set_part_material` first. For DOF ranges use
-   `cae.apply_setup_patch`. To record a load case with acceptance criteria use
+   `{at, type}`: `sliding`, `symmetry`, `hinge`, `{at, axes: "xz"}`
+   (free along y), or `{at, temperature_c}`
+   for thermal. Mixed materials: `set_part_material` first. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.
 2. `cae.run_simulation_pipeline {project_id, mesh_size_mm}` (approval) meshes
    (quadratic C3D10; with no size given, about 60,000 elements and never below
@@ -1421,13 +1421,14 @@ geometry must be imported first, in the same position as the mesh. The file's me
 is used only to find the faces; the workbench meshes the part again. The units are
 taken from the size of the mesh against the part and checked against Young's
 modulus. Whatever has no counterpart (contact, ties, supports on edges, a pressure
-on part of a face, several steps) is named under `not_read` and nothing is stored:
+on part of a face) is named under `not_read` and nothing is stored:
 show it to the user. Once they agree to leave it out, or on a substitute, call again
 with `accept_not_read` set to that list; a `material`, `fix` or `load` given there
 replaces the file's. `from_file.notes` says where the setup is only equivalent. The
 file's name, checksum, units, notes, what was left out and what was replaced stay in
-the package (`cae.setup_origin` in `aieng.agent_context`, and in the report). A Nastran file with several subcases is refused with their
-names; choose one with `file_case`. Force on nodes that is not an even load is spread evenly
+the package (`cae.setup_origin` in `aieng.agent_context`, and in the report). A file with several subcases or steps is refused with
+their names; choose one with `file_case`. A step is read as the state at its end: loads and
+supports of earlier steps count unless it replaces or drops them. Force on nodes that is not an even load is spread evenly
 with the same total and moment, so stresses right at that face differ. Forces on up
 to twelve single nodes become a `point_force` each. An Ansys Workbench project keeps
 its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
@@ -1445,7 +1446,8 @@ its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
 
 `point_mm` is fixed in space: it does not move when an edit moves the face.
 
-**Supports** are `fixed`, `sliding`, `symmetry` and `hinge`. A held direction that
+**Supports** are `fixed`, `sliding`, `symmetry`, `hinge` and `partial` (`{at, axes:
+"xz"}`, the model axes the face cannot move along). A held direction that
 is a coordinate axis is a plain `*BOUNDARY` DOF; any other (a slanted plane, a
 cylinder's radius) is an `*EQUATION` per node, taken from the CAD surface as it is
 when the deck is written, so it follows an edit. `*TRANSFORM` is not used: it would

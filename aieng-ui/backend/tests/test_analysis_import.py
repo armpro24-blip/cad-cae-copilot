@@ -365,7 +365,7 @@ def test_a_file_of_another_part_or_unit_is_refused(beam, tmp_path) -> None:
     assert result["status"] == "error" and "does not lie on this part" in result["message"], result
     two = _flat(tmp_path, "ROOT, 1, 3", "*CLOAD\nTIP, 3, -10.")
     two.write_text(two.read_text() + "*STEP\n*STATIC\n*END STEP\n")
-    assert "2 steps" in _read(pid, two)["message"]
+    assert "these steps: 1, 2" in _read(pid, two)["message"]
 
 
 def _fixed(ids, width, per_line):
@@ -489,8 +489,109 @@ def test_ansys_archive_numbers_sides_as_documented(beam, tmp_path, number: int, 
       "        9        8\n-1"}, "contact"),
     ({"loads": _TIP + "bfe,all,temp,1,80."}, "temperatures"),
     ({"loads": _TIP + "f,5,fz,%_mystery%"}, "varies"),
-    ({"loads": _TIP, "tail": "solve\ntime,2.\nsolve\n"}, "2 load steps"),
+    ({"loads": _TIP, "tail": "solve\ntime,2.\nsolve\n"}, "load steps 1 to 2"),
 ])
 def test_ansys_content_without_counterpart_is_named(beam, tmp_path, change: dict, said: str) -> None:
     result = _read(beam[0], _workbench(tmp_path, **change))
     assert result["status"] != "ok" and said in result["message"], result
+
+
+def test_face_held_along_some_axes(beam, tmp_path) -> None:
+    """Both directions along a face, one of them with the normal, and a plain roller."""
+    pid, package = beam
+    nodes, _ = _bricks()
+    result = _read(pid, _flat(
+        tmp_path, "ROOT, 1\nROOT, 3\nTIP, 2\nTOP, 3", "*DLOAD\nALL, GRAV, 9810., 0., -1., 0.",
+        extra=f"*DENSITY\n7.85E-9\n*NSET, NSET=TOP\n{_rows(_pick(nodes, 2, 10))}\n"))
+    assert result["status"] == "ok", result
+    read = [(b["target"], b["type"], b.get("surface", {}).get("axes")) for b in _stored(package)["boundary_conditions"]]
+    said = runtime.invoke_tool("cae.setup_static", {
+        "project_id": pid, "material": "Al6061-T6", "load": {"type": "gravity"},
+        "fix": [{"at": "left", "axes": "xz"}, {"at": "right", "axes": "y"}, {"at": "top", "type": "sliding"}]})
+    assert said["status"] == "ok", said
+    assert sorted(read, key=str) == sorted(
+        ((b["target"], b["type"], b["surface"].get("axes")) for b in _stored(package)["boundary_conditions"]), key=str)
+
+
+_STEPS = """*CLOAD
+TIP, 3, -10.
+*DLOAD
+ALL, GRAV, 9810., 0., 0., -1.
+*END STEP
+*STEP, NAME=Heavier
+*STATIC
+{}
+*END STEP
+*STEP, NAME=Modes, PERTURBATION
+*FREQUENCY
+4
+*END STEP
+*STEP, NAME=Odd
+*DYNAMIC
+*CLOAD, AMPLITUDE=A
+TIP, 1, 7."""
+
+
+@pytest.mark.parametrize(("second", "case", "force", "gravity"), [
+    ("*CLOAD\nTIP, 3, -30.", 1, -90, True),  # nine nodes at the tip
+    ("*CLOAD\nTIP, 3, -30.", 2, -270, True),
+    ("*CLOAD, OP=NEW\nTIP, 3, -30.", 2, -270, True),
+    ("*DLOAD, OP=NEW", 2, -90, False),
+])
+def test_abaqus_step_keeps_replaces_and_drops_loads(beam, tmp_path, second, case, force, gravity) -> None:
+    pid, package = beam
+    path = _flat(tmp_path, "ROOT, ENCASTRE", _STEPS.format(second), extra="*DENSITY\n7.85E-9\n")
+    asked = _read(pid, path)
+    assert asked["status"] != "ok" and "2 (HEAVIER), 3 (MODES), 4 (ODD)" in asked["message"], asked
+    result = runtime.invoke_tool("cae.setup_static", {"project_id": pid, "from_file": str(path), "file_case": case})
+    assert result["status"] == "ok", result
+    loads = _stored(package)["loads"]
+    assert sum(load["value_n"] * load["direction"][2] for load in loads if load["type"] == "force") == pytest.approx(force)
+    assert any(load["type"] == "gravity" for load in loads) == gravity
+
+
+def test_abaqus_modal_step_keeps_supports_only(beam, tmp_path) -> None:
+    path = _flat(tmp_path, "ROOT, ENCASTRE", _STEPS.format("*CLOAD\nTIP, 3, -30."), extra="*DENSITY\n7.85E-9\n")
+    result = runtime.invoke_tool("cae.setup_static", {"project_id": beam[0], "from_file": str(path), "file_case": 3})
+    assert result["status"] == "ok", result
+    with zipfile.ZipFile(beam[1]) as archive:
+        held = json.loads(archive.read("simulation/cae_imports/parsed_boundary_conditions.json"))
+        assert len(held["boundary_conditions"]) == 1 and "simulation/cae_imports/parsed_loads.json" not in archive.namelist()
+        assert json.loads(archive.read("simulation/solver_settings.json"))["analysis_type"] == "modal"
+    refused = runtime.invoke_tool("cae.setup_static", {"project_id": beam[0], "from_file": str(path), "file_case": 4})
+    path = _flat(tmp_path, "ROOT, ENCASTRE", _STEPS.format("*DLOAD\nALL, GRAV, 9810., 0., -1., 0."))
+    turned = runtime.invoke_tool("cae.setup_static", {"project_id": beam[0], "from_file": str(path), "file_case": 2})
+    assert "changes its direction" in turned["message"], turned
+    assert "*DYNAMIC" in refused["message"] and "amplitude" in refused["message"]
+
+
+@pytest.mark.parametrize(("case", "force"), [(1, 200), (2, 500), (3, 100)])
+def test_ansys_load_step(beam, tmp_path, case: int, force: float) -> None:
+    """A table over time, then a value that replaces it after everything was deleted."""
+    pid, package = beam
+    table = """*DIM,_loadvari9,TABLE,3,1,1,TIME,
+*TAXIS,_loadvari9(1),1,0.,1.,2.
+_loadvari9(1,1,1) = 0.
+_loadvari9(2,1,1) = -1000000.
+_loadvari9(3,1,1) = -2500000.
+esel,s,type,,2
+sfe,all,3,pres,1,%_loadvari9%
+esel,all"""
+    path = _workbench(tmp_path, table, tail="""solve
+/post1
+set,last
+/solu
+time,2.
+solve
+sfedele,all,all,all
+esel,s,type,,2
+sfe,all,3,pres,1,-500000.
+esel,all
+time,3.
+solve
+""")
+    result = runtime.invoke_tool("cae.setup_static", {"project_id": pid, "from_file": str(path), "file_case": case})
+    assert result["status"] == "ok", result
+    load, = _stored(package)["loads"]
+    assert load["value_n"] == pytest.approx(force) and load["direction"][2] == pytest.approx(-1)
+    assert "1 to 3" in _read(pid, path)["message"]

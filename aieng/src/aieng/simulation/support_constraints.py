@@ -9,7 +9,8 @@ relation between the node's three displacements, written here as ``*EQUATION``.
 every ``*CLOAD`` on those nodes, which silently turns a load that shares an edge
 with the support.
 
-Each such support carries ``surface``: ``{"normal": [...]}`` for a plane, or
+A ``partial`` support stops the movement along some model axes. Its ``surface`` is
+``{"axes": "xz"}``. Every other one carries ``{"normal": [...]}`` for a plane, or
 ``{"axis": [...], "axis_point": [...]}`` for a cylinder, taken from the CAD face.
 The radius must be exact: a direction read off the mesh facets instead would
 stop a hinge from turning.
@@ -44,6 +45,8 @@ def fixed_axis(surface: dict[str, Any]) -> int:
 def _directions(bc: dict[str, Any], position: np.ndarray) -> list[np.ndarray]:
     """The directions this support stops at one node."""
     surface = bc["surface"]
+    if "axes" in surface:
+        return [np.eye(3)["xyz".index(axis)] for axis in surface["axes"]]
     if "normal" in surface:
         return [_unit(surface["normal"])]
     axis = _unit(surface["axis"])
@@ -266,8 +269,8 @@ def constraint_lines(
         known = prescribed.get(node, {})
         if any(known.values()):
             raise ValueError(
-                f"node {node} has both a prescribed movement and a sliding, symmetry or hinge "
-                "support; apply them to faces that do not touch."
+                f"node {node} has both a prescribed movement and a partial, sliding, symmetry or "
+                "hinge support; apply them to faces that do not touch."
             )
         matrix = np.array(rows[node])
         matrix[:, [dof - 1 for dof in known]] = 0.0

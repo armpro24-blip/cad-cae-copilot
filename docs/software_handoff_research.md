@@ -79,7 +79,7 @@ Analysis files were tested with 30 public files from GitHub, among them files wr
 
 The last file uses 186 linear tetrahedra, which are too stiff in bending. Beam theory with shear gives 0.440 mm. Stresses at a clamped edge depend on the mesh and are not compared.
 
-Forces on up to twelve single nodes are kept as forces on points. Files with large deflection, contact, several Abaqus steps or shells are refused or named as not read. A face held in only some directions along itself is named as well.
+Forces on up to twelve single nodes are kept as forces on points. Files with large deflection, contact or shells are refused or named as not read. A face held along only some of the model axes is read as such.
 
 Ansys files were tested with 37 public files from GitHub: 18 solver inputs from Workbench projects (`dp0/SYS*/MECH/ds.dat`) and 19 `.cdb` archives. 21 hold solid elements in a single static or modal step and were read. 16 were refused, mostly because they hold only shells, beams or plane elements. The comparison is the same as above, with CalculiX solving both meshes.
 
@@ -90,6 +90,8 @@ Ansys files were tested with 37 public files from GitHub: 18 solver inputs from 
 | `Raph81477/Slicer` `cbeam.dat`, a channel | force | 0.238 mm | 0.236 mm |
 | `K-Eckert15/ARES` `ds.dat`, a ring | force | 0.809 mm | 0.816 mm |
 
-Loads on an edge, loads that vary over a face, turned coordinate systems, contact, shells and beams are named as not read. Files with several load steps are refused.
+Loads on an edge, loads that vary over a face, turned coordinate systems, contact, shells and beams are named as not read.
+
+Of an Abaqus or Ansys file with several steps, one is read as the state at its end. For Abaqus this was compared with CalculiX, which runs the steps itself. Seven two-step files changed, kept or dropped forces, pressure, gravity and supports. The displacements of both steps were equal to the last printed digits. Gravity that changes its direction in a later step is named as not read, because CalculiX adds both. The Ansys steps were checked only with hand-written files.
 
 Not tested: a comparison with results computed by Ansys, files whose original CAD part is available, and files written by HyperMesh.

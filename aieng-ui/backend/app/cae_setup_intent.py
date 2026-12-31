@@ -1044,6 +1044,7 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
 def parse_supports(fix: Any) -> list[dict[str, Any]]:
     """`fix` as ``[{at, type}]``; plain words (or a list of them) are one fixed support.
 
+    ``{at, axes: "xz"}`` stops the movement along those model axes only.
     ``{at, temperature_c}`` holds the temperature of a face, not its position.
     """
     items = fix if isinstance(fix, list) else [fix]
@@ -1052,10 +1053,12 @@ def parse_supports(fix: Any) -> list[dict[str, Any]]:
     supports = []
     for item in items:
         item = item if isinstance(item, dict) else {"at": item}
-        if item.get("at") in (None, "", []) or item.keys() - {"at", "type"} not in (set(), {"temperature_c"}):
+        if item.get("at") in (None, "", []) or item.keys() - {"at", "type"} not in (
+                set(), {"temperature_c"}, {"axes"}):
             raise SetupSpecError(
                 "bad_support", "Each support is {at, type}: where it is, in words or @face: pointers, "
-                "and fixed, sliding, symmetry or hinge. A face held at a temperature is {at, temperature_c}.")
+                "and fixed, sliding, symmetry or hinge. A face held along some axes is {at, axes: \"xz\"}, one held at a "
+                "temperature {at, temperature_c}.")
         if "temperature_c" in item:
             value = item["temperature_c"]
             if item.get("type") not in (None, "temperature"):
@@ -1065,6 +1068,15 @@ def parse_supports(fix: Any) -> list[dict[str, Any]]:
             if type(value) not in (int, float) or not -273.15 <= value < math.inf:
                 raise SetupSpecError("bad_temperature", "temperature_c must be a number of degrees Celsius.")
             supports.append({"at": item["at"], "type": "temperature", "temperature_c": float(value)})
+            continue
+        if "axes" in item:
+            axes = "".join(sorted(set(str(item["axes"]).lower()) - set(" ,")))
+            if item.get("type") not in (None, "partial") or not axes or set(axes) - set("xyz"):
+                raise SetupSpecError(
+                    "bad_support", "axes names the model axes the face cannot move along, such as \"x\" or \"xz\", "
+                    "and takes no type.")
+            supports.append({"at": item["at"], "type": "fixed"} if axes == "xyz" else
+                            {"at": item["at"], "type": "partial", "axes": axes})
             continue
         supports.append({"at": item["at"],
                          "type": _word(item.get("type") or "fixed", _SUPPORT_WORDS, "Support type")})
@@ -1142,6 +1154,8 @@ def follow_surface(bc: dict[str, Any], face: dict[str, Any]) -> None:
     """Point a sliding, symmetry or hinge support along `face` as it is now."""
     from aieng.simulation.support_constraints import fixed_axis
 
+    if bc.get("type") == "partial":
+        return  # held along the model's axes, wherever the face goes
     surface = _surface_fields(face)
     if surface is None:
         return

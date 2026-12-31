@@ -11,6 +11,7 @@ CalculiX through the tools an agent calls. References are closed forms:
 - slanted bar in tension on three sliding faces: F/A at every node, for any mesh
 - bar between two temperatures: linear along its length
 - heated bar held in length only: E alpha (T - T0) everywhere
+- beam with one end guided (it moves without turning): F L^3/(12EI) + F L/(kGA)
 - beam on two pins: 5 w L^4/(384EI) + w L^2/(8kGA) - w a^2 L^2/(16EI), a = overhang
 
 I = second moment of area, k = 5/6, w = weight per length.
@@ -203,6 +204,17 @@ result = Compound(children=[bar])
     assert max(stress) == pytest.approx(50.0, rel=1e-3)
 
 
+def test_end_held_along_two_axes_moves_without_turning(bench) -> None:
+    length, side, force = 200.0, 10.0, 100.0
+    pid, pkg = _build(bench, _bar(length), "guided end")
+    nodes, fields = _solved(bench, pid, pkg, 4.0, fix=["left", {"at": "right", "axes": "yx"}],
+                            load={"at": "right", "force_n": force, "direction": "-Z"})
+    theory = -(force * length**3 / (12 * E * side**4 / 12) + force * length / (5 / 6 * G * side**2))
+    end = [fields["DISP"][n] for n, p in nodes.items() if abs(p[0] - length) < 1e-6]
+    assert sum(u[2] for u in end) / len(end) == pytest.approx(theory, rel=0.01)
+    assert max(abs(u[axis]) for u in end for axis in (0, 1)) < 1e-9
+
+
 def _pinned_sag(span: float, side: float, overhang: float) -> float:
     w, stiffness = WEIGHT * side**2, E * side**4 / 12
     return (5 * w * span**4 / (384 * stiffness) + w * span**2 / (8 * 5 / 6 * G * side**2)
@@ -300,6 +312,8 @@ result = Compound(children=[plate])
     ({"fix": {"at": "bottom", "type": "hinge"}}, "hinge_surface"),
     ({"fix": {"at": "bolt holes", "type": "symmetry"}}, "symmetry_surface"),
     ({"fix": {"at": "bottom", "type": "glued"}}, "unsupported_type"),
+    ({"fix": {"at": "bottom", "axes": "xq"}}, "bad_support"),
+    ({"fix": {"at": "bottom", "axes": "xz", "type": "sliding"}}, "bad_support"),
     ({"fix": {"at": "the wobbly bit", "type": "sliding"}}, "fix_not_found"),
     ({"load": {"type": "bearing", "at": "top", "force_n": 10}}, "bearing_surface"),
     ({"load": {"at": "top", "torque_n_m": 5}}, "bad_direction"),
