@@ -88,6 +88,7 @@ def convert_to_step(source: Path, destination: Path) -> dict[str, Any]:
 
 def _convert(source: Path, destination: Path) -> dict[str, Any]:
     from build123d import Compound, Unit, export_step
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 
     if source.stat().st_size > _MAX_BYTES:
         raise CadImportError("The file is larger than 512 MiB.")
@@ -107,6 +108,9 @@ def _convert(source: Path, destination: Path) -> dict[str, Any]:
         raise CadImportError("The file contains no solid body.")
     parts = []
     for index, (name, solid) in enumerate(named, 1):
+        # STEP names a shape once, so a second copy of a part needs a shape of its own to keep its name.
+        if any(solid.wrapped.IsPartner(other.wrapped) for _, other in named[:index - 1]):
+            solid.wrapped = BRepBuilderAPI_Copy(solid.wrapped).Shape()
         solid.label = name or (source.stem if len(named) == 1 else f"{source.stem}_{index}")
         parts.append(solid)
     model = Compound(children=parts)
@@ -149,6 +153,8 @@ def _read_brep(source: Path) -> Any:
 
 def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
     """The visible bodies of a FreeCAD document, at their place in the assembly."""
+    from OCP.TopLoc import TopLoc_Location
+
     with zipfile.ZipFile(source) as archive, tempfile.TemporaryDirectory() as folder:
         if sum(info.file_size for info in archive.infolist()) > _MAX_BYTES:
             raise CadImportError("The FreeCAD document is larger than 512 MiB when unpacked.")
@@ -163,39 +169,55 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
             for view in ET.fromstring(archive.read("GuiDocument.xml")).iter("ViewProvider"):
                 for flag in view.iterfind("Properties/Property[@name='Visibility']/Bool"):
                     shown[view.get("name")] = flag.get("value") == "true"
-        parent = {link.get("value"): name for name, props in properties.items() if "Group" in props
-                  for link in props["Group"].iter("Link")}
+        children = {name: [link.get("value") for link in props["Group"].iter("Link")]
+                    for name, props in properties.items() if "Group" in props}
+        grouped = {child for group in children.values() for child in group}
         bodies: dict[bool, list[tuple[str, Any]]] = {True: [], False: []}
-        for name, props in properties.items():
-            chain = []
-            above = parent.get(name)
-            while above and above not in chain:
-                chain.append(above)
-                above = parent.get(above)
-            visible = all(shown.get(each, True) for each in (name, *chain))
-            if visible and kinds.get(name, "").startswith("App::Link"):
-                raise CadImportError("The FreeCAD document contains linked copies (App::Link), which are not stored as "
-                                     "shapes. In FreeCAD, select the assembly and use File > Export > STEP.")
-            # A body repeats the shape of its last feature, so the features are skipped.
-            if any(kinds.get(up) == "PartDesign::Body" for up in chain):
-                continue
-            stored = props["Shape"].find("Part") if "Shape" in props else None
-            member = stored.get("file") if stored is not None else None
-            if not member or member not in archive.namelist():
-                continue
-            target = Path(folder) / f"shape{Path(member).suffix}"
-            target.write_bytes(archive.read(member))
-            shape = _read_brep(target)
-            if not _has_solid(shape):
-                continue  # sketches and construction surfaces
-            # FreeCAD keeps a shape at its object's placement, wherever the file stored it.
-            if (placement := props.get("Placement")) is not None:
-                shape = shape.Located(_location(placement))
-            for up in chain:
-                if (placement := properties[up].get("Placement")) is not None:
-                    shape = shape.Moved(_location(placement))
-            label = props["Label"].find("String") if "Label" in props else None
-            bodies[visible].append(((label.get("value") if label is not None else None) or name, shape))
+        shapes: dict[str, Any] = {}
+
+        def shape_of(name: str) -> Any:
+            if name not in shapes:
+                stored = properties[name]["Shape"].find("Part") if "Shape" in properties[name] else None
+                member = stored.get("file") if stored is not None else None
+                shapes[name] = None
+                if member and member in archive.namelist():
+                    target = Path(folder) / f"shape{Path(member).suffix}"
+                    target.write_bytes(archive.read(member))
+                    shapes[name] = _read_brep(target)
+            return shapes[name]
+
+        def place(name: str, outer: Any, visible: bool, label: str = "", linked: tuple[str, ...] = (),
+                  own_place: bool = True) -> None:
+            """Collect the bodies of one object. ``linked`` names the links that lead to it."""
+            props = properties.get(name)
+            if props is None:
+                return
+            if own_place and (placement := props.get("Placement")) is not None:
+                outer = outer.Multiplied(_location(placement))
+            title = props["Label"].find("String") if "Label" in props else None
+            label = label or (title.get("value") if title is not None else None) or name
+            if kinds.get(name, "").startswith("App::Link"):
+                if visible:
+                    target = _link_target(name, label, props, kinds)
+                    if target in linked or target == name:
+                        raise CadImportError(f"The link {label} in the FreeCAD document leads back to itself.")
+                    follows = props.get("LinkTransform")
+                    flag = follows.find("Bool") if follows is not None else None
+                    # A link shows its part even where the part itself is hidden.
+                    place(target, outer, True, label, (*linked, name), flag is not None and flag.get("value") == "true")
+                return
+            # A body repeats the shape of its last feature, so its features are skipped.
+            if name in children and kinds.get(name) != "PartDesign::Body":
+                for child in children[name]:
+                    place(child, outer, visible and shown.get(child, True), "", linked)
+                return
+            shape = shape_of(name)
+            if shape is not None and _has_solid(shape):  # the others are sketches and construction surfaces
+                bodies[visible].append((label, shape.Located(outer)))
+
+        for name in properties:
+            if name not in grouped:
+                place(name, TopLoc_Location(), shown.get(name, True))
     # Showing simulation results hides the part itself.
     if not bodies[True] and len(bodies[False]) > 1:
         raise CadImportError("Every body in the FreeCAD document is hidden: "
@@ -205,6 +227,25 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
     yield from bodies[True] or bodies[False]
     if not shown:
         notes.append("The document does not record which bodies are visible, so all of them were read.")
+
+
+def _link_target(name: str, label: str, props: dict[str, ET.Element], kinds: dict[str, str]) -> str:
+    """The object a link shows, if it shows one whole object of this document at its own size."""
+    def value(key: str, tag: str, default: str) -> str:
+        found = props[key].find(tag) if key in props else None
+        return default if found is None else found.get("value", default)
+
+    link = props["LinkedObject"].find("XLink") if "LinkedObject" in props else None
+    way_out = "In FreeCAD, select the assembly and use File > Export > STEP."
+    if link is not None and link.get("file"):
+        raise CadImportError(f"The part {label} is stored in another FreeCAD file, {Path(link.get('file', '')).name}. {way_out}")
+    vector = props["ScaleVector"].find("PropertyVector") if "ScaleVector" in props else None
+    scales = [value("Scale", "Float", "1")] + ([vector.get(f"value{axis}", "1") for axis in "XYZ"] if vector is not None else [])
+    if (link is None or kinds[name] != "App::Link" or value("ElementCount", "Integer", "0") != "0"
+            or link.get("sub") or len(link) or any(float(scale) != 1 for scale in scales) or not link.get("name")):
+        raise CadImportError(f"The link {label} in the FreeCAD document is an array, is scaled or shows only a part of "
+                             f"an object. {way_out}")
+    return link.get("name", "")
 
 
 def _location(placement: ET.Element) -> Any:

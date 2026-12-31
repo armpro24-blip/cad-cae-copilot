@@ -54,6 +54,14 @@ Analysis: `cae.setup_static` with `from_file` reads the material, supports and l
 - Two hand-written files use other layouts: an Abaqus/CAE assembly in metres and a Nastran model with bricks and case control.
 - A hand-written brick model was solved as it is and again through the workbench. The displacements agree within 3 % with each other and with beam theory.
 
-One document saved by FreeCAD was read, its own `FEMExample.FCStd`. The box has the same position and size as the mesh FreeCAD stored beside it. The part is hidden there because the results are shown, so a hidden part is read when it is the only one.
+Three documents saved by FreeCAD were read, all from its own `data/examples`:
 
-Not tested: PartDesign and assembly documents saved by FreeCAD, and files saved by Abaqus, Nastran or HyperMesh.
+| Document | Result |
+|---|---|
+| `FEMExample` | One box, at the position and size of the mesh FreeCAD stored beside it. The part is hidden there because the results are shown, so a hidden part is read when it is the only one. |
+| `PartDesignExample` | One screw with 46 faces. Volume, faces and bounds equal FreeCAD's last feature. |
+| `AssemblyExample` | 13 linked parts. At all 16 joints FreeCAD recorded, both parts have a cylinder axis through the joint. One link has a nearly self-touching outline, which OpenCASCADE reports as invalid after the STEP export. |
+
+Links to other files, link arrays and scaled links are refused.
+
+Not tested: files saved by Abaqus, Nastran or HyperMesh.
