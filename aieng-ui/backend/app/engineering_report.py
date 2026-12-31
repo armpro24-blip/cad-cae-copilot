@@ -279,6 +279,11 @@ def _analysis_facts(package_path: Path) -> dict[str, Any]:
     facts: dict[str, Any] = {"current_revision": _package_geometry_revision(package_path)}
     linked = False
     try:
+        with zipfile.ZipFile(package_path) as zf:
+            facts["simplified"] = json.loads(zf.read("geometry/simplification.json"))
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+        pass
+    try:
         from aieng.cae_result_summary import generate_cae_result_summary
 
         contract = generate_cae_result_summary(package_path).get("result_contract") or {}
@@ -386,6 +391,10 @@ def _analysis_html(facts: dict[str, Any]) -> str:
         _html_list([str(line) for line in setup_lines])
         if setup_lines else "<p class=\"muted\">No CAE setup recorded.</p>"
     )
+    if (left_out := facts.get("simplified")) and left_out.get("removed_count"):
+        from .step_simplify import in_words
+
+        parts.append("<h3>Details left out before meshing</h3>" + _html_list(in_words(left_out)))
     mesh = facts.get("mesh")
     parts.append("<h3>Mesh</h3>")
     current = facts.get("current_revision")

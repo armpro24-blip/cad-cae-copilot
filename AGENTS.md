@@ -1330,6 +1330,18 @@ used (`algorithm_3d`). Recipes, sizing and convergence studies, refined faces an
 strict repairs keep Frontal. Sizing studies also put 12 elements around a circle, and
 their convergence check raises that number as the size shrinks.
 
+**Small details can be left out before meshing (`cae.analyze_step`
+`remove_below_mm`).** [`step_simplify.py`](aieng-ui/backend/app/step_simplify.py) drops
+holes, recesses and raised details whose opening and width are within the limit. It
+drops their faces and the openings in the faces around them, so every other surface
+stays exact and no solids are cut. Stays: a detail that `fix` or `load` uses, a hole
+that another solid reaches into, a hole that is the only way into a cavity, roundings,
+and slots longer than the limit. Offer it when meshing fails or takes long, and tell the
+user what `simplified` lists. After the solve, `stress_check` multiplies the stress at
+each place by 3.06, the most that a small round through hole can add to the von Mises
+stress, and `need_a_look` names the places that could exceed the solved peak. Solve with
+those details before judging strength. The project's report lists them too.
+
 **Inverted elements are repaired or refused at mesh time.** `setOrder(2)`
 curves boundary mid-side nodes onto the CAD surface, and next to small holes
 and fillets that can fold an element inside out — measured on a plate with M3

@@ -127,6 +127,17 @@ def _groups(faces, edges, cut: set[int]) -> dict[int, int]:
     return {i: root(i) for i in piece}
 
 
+def _joined(leads_to: list[tuple[int, set[int]]], wanted: set[int], without) -> bool:
+    """Whether the ``wanted`` groups still meet, directly or through others, when some groups are gone."""
+    reached = {min(wanted)}
+    while True:
+        more = {n for g, others in leads_to if g not in without for n in ({g} | (others - set(without)))
+                if reached & ({g} | (others - set(without)))} - reached
+        if not more:
+            return wanted <= reached
+        reached |= more
+
+
 def simplify(step: bytes, below_mm: float, keep: list[list[float]] | None = None) -> tuple[bytes, dict[str, Any]]:
     """The part without details up to ``below_mm`` across, and a list of what was left out.
 
@@ -203,6 +214,11 @@ def simplify(step: bytes, below_mm: float, keep: list[list[float]] | None = None
             for g in loose:
                 del details[g]
 
+        # A small hole into a cavity is all that joins the cavity to the outside, so it stays.
+        for g in [g for g, d in details.items() if len({group[i] for i, _ in d["rims"]}) > 1]:
+            if not _joined(leads_to, {group[i] for i, _ in details[g]["rims"]}, details.keys()):
+                del details[g]
+
         swap = BRepTools_ReShape()
         dropped = {i for g in details for i in members[g]}
         for i in dropped:
@@ -246,6 +262,29 @@ def _listed(details) -> list[dict[str, Any]]:
             "kind": kind, **({"diameter_mm": d["diameter"]} if d["diameter"] else {}), "size_mm": size, "at_mm": []})
         row["at_mm"].append([round(float(v), 3) for v in d["at"]])
     return sorted(rows.values(), key=lambda r: -r["size_mm"][1])
+
+
+def in_words(report: dict[str, Any]) -> list[str]:
+    """The report for a reader: what was left out and what that may hide."""
+    def name(row: dict[str, Any]) -> str:
+        if row.get("diameter_mm"):
+            return f"hole Ø {row['diameter_mm']:g} mm"
+        return {"raised": "raised detail", "recess": "recess"}.get(row["kind"], row["kind"]) + " " + " × ".join(
+            f"{v:g}" for v in row["size_mm"]) + " mm"
+
+    rows = [f"{len(r['at_mm'])} × {name(r)}" for r in report["removed"]]
+    lines = [f"{report['removed_count']} details up to {report['below_mm']:g} mm: " + ", ".join(rows[:8])
+             + (f" and {len(rows) - 8} other sizes" if len(rows) > 8 else "")
+             + f". Volume {report['volume_change_percent']:+g} %."]
+    if check := report.get("stress_check"):
+        for place in check["need_a_look"]:
+            at = ", ".join(f"{v:g}" for v in place["at_mm"])
+            lines.append(f"Check the {place['kind']} at ({at}) mm: with it, the stress there could reach about "
+                         f"{place['possible_mpa']:g} MPa, against {check['solved_peak_mpa']:g} MPa solved without it.")
+        if check["need_a_look_count"] > len(check["need_a_look"]):
+            lines.append(f"{check['need_a_look_count'] - len(check['need_a_look'])} more places need the same check.")
+        lines.append(f"Estimate: {check['basis']}.")
+    return lines
 
 
 def _setup_places(setup: dict[str, Any]) -> list[tuple[dict, str]]:
