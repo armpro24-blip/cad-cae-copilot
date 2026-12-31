@@ -91,7 +91,7 @@ function ConvertDialog({ handed, onClose, onOpen }: Pick<ConvertPageProps, "hand
           ) : (
             <>
               <strong>Drop a file here or choose one</strong>
-              <span>CAD part: SOLIDWORKS, Inventor, NX, CATIA, Fusion, FreeCAD or Creo</span>
+              <span>CAD part: SOLIDWORKS, Inventor, NX, CATIA, Fusion, FreeCAD, Creo, IGES or BREP</span>
               <span>Analysis: Abaqus, CalculiX, Nastran or Ansys</span>
             </>
           )}
@@ -134,6 +134,16 @@ function Lines({ title, items, warn }: { title: string; items?: string[]; warn?:
       <h3>{title}</h3>
       <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
     </section>
+  );
+}
+
+function More({ title, items }: { title: string; items?: string[] }) {
+  if (!items?.length) return null;
+  return (
+    <details className="wb-more">
+      <summary>{title}</summary>
+      <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
+    </details>
   );
 }
 
@@ -192,12 +202,8 @@ function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice
         {facts(result).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
       <Lines title="Left out" items={[...(result.not_read ?? []), ...(result.not_carried ?? [])]} />
-      {result.notes?.length ? (
-        <details className="wb-more">
-          <summary>Good to know</summary>
-          <ul>{result.notes.map((note) => <li key={note}>{note}</li>)}</ul>
-        </details>
-      ) : null}
+      <More title="Where loads and supports act" items={result.surface_checks} />
+      <More title="Good to know" items={result.notes} />
       <p className="wb-hint">{`The file was checked here. It has not been opened in ${target === "step" ? "another CAD program" : TARGETS[target]}.`}</p>
     </div>
   );
