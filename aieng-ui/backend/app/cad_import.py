@@ -165,15 +165,15 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
                     shown[view.get("name")] = flag.get("value") == "true"
         parent = {link.get("value"): name for name, props in properties.items() if "Group" in props
                   for link in props["Group"].iter("Link")}
+        bodies: dict[bool, list[tuple[str, Any]]] = {True: [], False: []}
         for name, props in properties.items():
             chain = []
             above = parent.get(name)
             while above and above not in chain:
                 chain.append(above)
                 above = parent.get(above)
-            if not shown.get(name, True) or any(not shown.get(up, True) for up in chain):
-                continue
-            if kinds.get(name, "").startswith("App::Link"):
+            visible = all(shown.get(each, True) for each in (name, *chain))
+            if visible and kinds.get(name, "").startswith("App::Link"):
                 raise CadImportError("The FreeCAD document contains linked copies (App::Link), which are not stored as "
                                      "shapes. In FreeCAD, select the assembly and use File > Export > STEP.")
             # A body repeats the shape of its last feature, so the features are skipped.
@@ -195,7 +195,14 @@ def _read_freecad(source: Path, notes: list[str]) -> Iterator[tuple[str, Any]]:
                 if (placement := properties[up].get("Placement")) is not None:
                     shape = shape.Moved(_location(placement))
             label = props["Label"].find("String") if "Label" in props else None
-            yield (label.get("value") if label is not None else None) or name, shape
+            bodies[visible].append(((label.get("value") if label is not None else None) or name, shape))
+    # Showing simulation results hides the part itself.
+    if not bodies[True] and len(bodies[False]) > 1:
+        raise CadImportError("Every body in the FreeCAD document is hidden: "
+                             f"{', '.join(label for label, _ in bodies[False])}. Show the ones to import and save it again.")
+    if not bodies[True] and bodies[False]:
+        notes.append(f"The only body, {bodies[False][0][0]}, is hidden in the document. It was read anyway.")
+    yield from bodies[True] or bodies[False]
     if not shown:
         notes.append("The document does not record which bodies are visible, so all of them were read.")
 

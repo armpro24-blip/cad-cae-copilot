@@ -54,4 +54,6 @@ Analysis: `cae.setup_static` with `from_file` reads the material, supports and l
 - Two hand-written files use other layouts: an Abaqus/CAE assembly in metres and a Nastran model with bricks and case control.
 - A hand-written brick model was solved as it is and again through the workbench. The displacements agree within 3 % with each other and with beam theory.
 
-Not tested: files saved by Abaqus, Nastran, HyperMesh or FreeCAD themselves.
+One document saved by FreeCAD was read, its own `FEMExample.FCStd`. The box has the same position and size as the mesh FreeCAD stored beside it. The part is hidden there because the results are shown, so a hidden part is read when it is the only one.
+
+Not tested: PartDesign and assembly documents saved by FreeCAD, and files saved by Abaqus, Nastran or HyperMesh.

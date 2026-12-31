@@ -102,6 +102,18 @@ def test_freecad_document_keeps_places_and_skips_what_is_not_the_part(tmp_path) 
     assert (parts["Pin"].X, parts["Pin"].Z) == pytest.approx((100, 20), abs=1e-3)
 
 
+def test_hidden_freecad_part_is_read_when_it_is_the_only_one(tmp_path) -> None:
+    """FreeCAD's own FEMExample.FCStd hides the part and shows the results."""
+    from app.cad_import import CadImportError, convert_to_step
+
+    beam = {"name": "Box", "type": "Part::Box", "shape": cad.Box(80, 10, 10), "shown": False}
+    read = convert_to_step(_freecad(tmp_path, [beam]), tmp_path / "out.step")
+    assert read["solids"] == 1 and any("Box, is hidden" in note for note in read["notes"])
+    other = {"name": "Tool", "type": "Part::Box", "shape": cad.Box(5, 5, 5), "shown": False}
+    with pytest.raises(CadImportError, match="hidden: Box, Tool"):
+        convert_to_step(_freecad(tmp_path, [beam, other]), tmp_path / "out.step")
+
+
 def test_separate_bodies_in_loose_faces_all_arrive(tmp_path) -> None:
     from app.cad_import import convert_to_step
 
