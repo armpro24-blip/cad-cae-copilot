@@ -15,14 +15,15 @@ from typing import Any
 PROGRAMS = {".sldprt": "SOLIDWORKS", ".ipt": "Inventor", ".prt": "NX or Creo", ".catpart": "CATIA V5", ".f3d": "Fusion",
             ".fcstd": "FreeCAD"}
 VERSION = "0.7.19"
+RELEASE = f"https://github.com/cadmpeg/cadmpeg/releases/tag/v{VERSION}"
 _DRAWN = {".sldprt", ".catpart"}  # files that hold the display mesh of their program
 _SECONDS = 180
 
 
 class CadConvertError(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, **details: Any) -> None:
         super().__init__(message)
-        self.code = code
+        self.code, self.details = code, details
 
 
 def plain_name(source: Path) -> Path:
@@ -34,10 +35,10 @@ def _command() -> str:
     found = os.environ.get("AIENG_CADMPEG_CMD") or shutil.which("cadmpeg")
     if not found or not shutil.which(found):
         raise CadConvertError("cadmpeg_missing", (
-            f"Native CAD files are read by cadmpeg, a separate free program that is not installed. Ask the user before you "
-            f"install it: version {VERSION} from https://github.com/cadmpeg/cadmpeg/releases/tag/v{VERSION} (about 70 to 160 MB). "
+            "Native CAD files are read by cadmpeg, a separate free program that is not installed. Ask the user before you "
+            f"install it: version {VERSION} from {RELEASE} (about 70 to 160 MB). "
             "Then put it on PATH or set AIENG_CADMPEG_CMD to it, and restart the server. "
-            "A STEP file saved by the CAD program itself needs no cadmpeg."))
+            "A STEP file saved by the CAD program itself needs no cadmpeg."), version=VERSION, url=RELEASE)
     return found
 
 
@@ -99,7 +100,8 @@ def to_step(source: Path) -> tuple[bytes, dict[str, Any]]:
         if check["problems"]:
             raise CadConvertError("not_usable", (
                 "The conversion was not delivered, because other programs could not rely on it: "
-                f"{' '.join(check['problems'])} Ask the user for a STEP file saved by the CAD program itself."))
+                f"{' '.join(check['problems'])} Ask the user for a STEP file saved by the CAD program itself."),
+                problems=check["problems"])
         data = (fixed if check["repaired"] else step).read_bytes()
     return data, _record(source, check, errors, suffix)
 

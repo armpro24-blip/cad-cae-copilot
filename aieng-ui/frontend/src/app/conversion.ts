@@ -1,0 +1,44 @@
+import type { Conversion, ConversionTarget } from "../api";
+
+export const TARGETS: Record<ConversionTarget, string> = {
+  step: "STEP", abaqus: "Abaqus", ansys: "Ansys", nastran: "Nastran", calculix: "CalculiX",
+};
+
+const ANALYSIS: ConversionTarget[] = ["abaqus", "ansys", "nastran", "calculix"];
+const CAD = [".sldprt", ".ipt", ".prt", ".catpart", ".f3d", ".fcstd"];
+/** A .inp or .dat file can come from two programs, so those offer every target. */
+const OWN: Record<string, ConversionTarget | null> = { ".inp": null, ".dat": null, ".bdf": "nastran", ".nas": "nastran", ".cdb": "ansys" };
+
+export const ACCEPT = [...CAD, ...Object.keys(OWN)].join(",");
+
+/** What a file can become, or why it cannot be converted. */
+export function targetsFor(name: string): ConversionTarget[] | string {
+  // Creo ends its names with a version, as in part.prt.5.
+  const suffix = /\.[^.]+$/.exec(name.toLowerCase().replace(/(\.prt)\.\d+$/, "$1"))?.[0] ?? "";
+  if (CAD.includes(suffix)) return ["step"];
+  if (Object.hasOwn(OWN, suffix)) return ANALYSIS.filter((target) => target !== OWN[suffix]);
+  if ([".step", ".stp"].includes(suffix)) return "Nearly every CAD program opens STEP files directly.";
+  if ([".sldasm", ".iam", ".catproduct", ".asm", ".f3z"].includes(suffix)) return "Assemblies are not read. Convert the parts one by one.";
+  return "This file type is not read.";
+}
+
+export type Fact = { label: string; value: string };
+
+const number = (value: number) => value.toLocaleString("en", { maximumSignificantDigits: 6 });
+
+/** What the user can compare with the original. Counts of zero say nothing and are left out. */
+export function facts(result: Conversion): Fact[] {
+  if (result.part) {
+    const { size_mm, volume_mm3, solids, faces } = result.part;
+    return [
+      { label: "Size (mm)", value: size_mm.map(number).join(" × ") },
+      { label: "Volume (mm³)", value: number(volume_mm3) },
+      { label: "Solids", value: number(solids) },
+      { label: "Faces", value: number(faces) },
+      ...(result.neighbours?.touching ? [{ label: "Touching pairs of solids", value: number(result.neighbours.touching) }] : []),
+    ];
+  }
+  return (result.checks ?? [])
+    .filter(({ value }) => (Array.isArray(value) ? value.some(Boolean) : value))
+    .map(({ check, value }) => ({ label: check[0].toUpperCase() + check.slice(1), value: Array.isArray(value) ? value.map(number).join(", ") : number(value) }));
+}

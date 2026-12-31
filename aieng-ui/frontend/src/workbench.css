@@ -216,6 +216,37 @@
 .wb-start-import { display: flex; gap: 8px; }
 .wb .wb-start-import .wb-button { min-height: 34px; padding: 0 14px; }
 
+/* File conversion */
+.wb .wb-convert { position: fixed; inset: 0; box-sizing: border-box; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0 16px; overflow: auto; border: 0; background: var(--bg-surface); color: var(--text-primary); }
+.wb .wb-convert-close { position: fixed; top: 8px; right: 8px; }
+.wb-convert-body { display: grid; gap: 20px; width: min(560px, 100%); margin: 0 auto; padding: 14dvh 0 48px; }
+.wb .wb-convert h2 { font-size: 20px; font-weight: 600; }
+.wb .wb-convert h3 { font-size: 13px; font-weight: 600; }
+.wb .wb-convert-file { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 6px; background: var(--btn-secondary-bg); }
+.wb .wb-convert-file.is-empty { display: grid; justify-content: stretch; gap: 4px; padding: 44px 24px; border: 1px dashed var(--border-medium); background: none; text-align: center; }
+.wb .wb-convert-file.is-empty strong { font-size: 15px; }
+.wb .wb-convert-file span { color: var(--text-secondary); }
+.wb .wb-convert-file:hover, .wb .wb-convert.is-over .wb-convert-file { background: var(--btn-secondary-bg-hover); }
+.wb .wb-convert.is-over .wb-convert-file { border-color: var(--accent); }
+.wb .wb-convert-file:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wb .wb-convert-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.wb-convert-targets, .wb-convert-cases { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wb-convert-targets > span { margin-right: 4px; color: var(--text-secondary); }
+.wb .wb-convert :is(.wb-convert-targets, .wb-convert-result) .wb-button { min-height: 34px; padding: 0 16px; }
+.wb .wb-convert-targets .wb-button[aria-pressed="true"]:not(.is-primary) { background: var(--picked); }
+.wb-convert-result { display: grid; justify-items: start; gap: 18px; }
+.wb-convert-result > :is(section, dl) { box-sizing: border-box; width: 100%; }
+.wb-convert-result section { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.wb-convert-result :is(section:not(.wb-note), details) li { color: var(--text-secondary); }
+.wb-convert-result details ul { display: grid; gap: 6px; margin-top: 6px; }
+.wb .wb-convert-result ol { padding-left: 18px; list-style: decimal; }
+.wb-convert-result dl { display: grid; gap: 6px; margin: 0; }
+.wb-convert-result dl div { display: flex; justify-content: space-between; gap: 16px; }
+.wb-convert-result dt { color: var(--text-secondary); }
+.wb-convert-result dd { margin: 0; font-variant-numeric: tabular-nums; }
+.wb-switcher-actions a { grid-column: 1 / -1; }
+.wb a.wb-button { text-decoration: none; }
+
 /* Side column */
 .wb .pending-approvals { position: static; flex: none; max-width: none; max-height: 60%; gap: 0; }
 .wb .pending-approval-card { border: 0; border-bottom: 1px solid var(--line); border-left: 2px solid var(--warning); border-radius: 0; background: rgba(217, 171, 95, 0.07); box-shadow: none; }

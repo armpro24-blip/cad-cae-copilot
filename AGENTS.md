@@ -401,6 +401,10 @@ reads "Solve again to know", because its comparison describes the earlier shape.
   ([`runGeometry.ts`](aieng-ui/frontend/src/app/runGeometry.ts)). No matching
   snapshot reads "not recorded"; a neighbouring one is never substituted. It opens
   on the latest run against the last one that solved another geometry revision.
+- **Convert page** (`#convert`, [`ConvertPage.tsx`](aieng-ui/frontend/src/components/ConvertPage.tsx)).
+  One file in, one ZIP out, without a project or an agent. `POST /api/conversions` runs
+  `aieng.convert_file` on the upload and keeps the result for a day. The page only words that
+  tool's answer.
 - **Imported STEP previews** hold one primitive per face (Y-up, metres), like build123d
   previews, so a click names its face. Projects imported before that have one merged
   trimesh mesh (Z-up, mm); `inGlbFrame` aligns it and picking goes by the hit point.

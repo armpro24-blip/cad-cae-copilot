@@ -60,6 +60,30 @@ export type RecentActivityResponse = {
 export type ProjectFile = "model.step" | "model.zip" | "drawing.pdf" | "drawing.dxf" | "report.pdf"
   | "handoff-cad.zip" | "handoff-abaqus.zip" | "handoff-ansys.zip" | "handoff-nastran.zip";
 
+export type ConversionTarget = "step" | "abaqus" | "ansys" | "nastran" | "calculix";
+export type ConversionChoice = { fileCase?: number; accepted?: string[] };
+
+/** The answer of `aieng.convert_file`. `download` names the stored result. */
+export type Conversion = {
+  status: "completed" | "needs_user_input" | "error";
+  code?: string;
+  message?: string;
+  download?: string;
+  files?: string[];
+  part?: { solids: number; faces: number; size_mm: number[]; volume_mm3: number };
+  neighbours?: { touching: number };
+  checks?: { check: string; value: number | number[] }[];
+  warnings?: string[];
+  notes?: string[];
+  not_carried?: string[];
+  not_read?: string[];
+  problems?: string[];
+  file_case?: number;
+  cases?: { id: number; title: string }[];
+  url?: string;
+  version?: string;
+};
+
 async function request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const timeoutMs = init?.timeoutMs ?? 30000;
   const timeoutController = new AbortController();
@@ -259,6 +283,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  convertFile: (file: File, target: ConversionTarget, choice: ConversionChoice, signal: AbortSignal) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("target", target);
+    if (choice.fileCase !== undefined) form.append("file_case", String(choice.fileCase));
+    form.append("accept_not_read", JSON.stringify(choice.accepted ?? []));
+    // Large files take minutes: they are read, written and read back.
+    return request<Conversion>("/api/conversions", { method: "POST", body: form, signal, timeoutMs: 900000 });
+  },
+  conversionUrl: (download: string) => `${API}/api/conversions/${download}.zip`,
   uploadFile: async (projectId: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
