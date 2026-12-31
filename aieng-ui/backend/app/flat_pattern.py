@@ -248,10 +248,12 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
                     if hx * ey - hy * ex < 0:  # DXF arcs run counterclockwise.
                         start, end = end, start
                     ConstructionArc.from_3p(tuple(start), tuple(end), tuple(half)).add_to_layout(space, dxfattribs={"layer": "CUT"})
-            elif curve.GetType() == GeomAbs_Line or abs(np.cross(points[-1] - points[0], points - points[0])).max() < 1e-6:
-                space.add_line(points[0], points[-1], dxfattribs={"layer": "CUT"})
             else:
-                space.add_lwpolyline(points, dxfattribs={"layer": "CUT"})
+                dx, dy = (points - points[0]).T
+                if curve.GetType() == GeomAbs_Line or abs(dx[-1] * dy - dy[-1] * dx).max() < 1e-6:
+                    space.add_line(points[0], points[-1], dxfattribs={"layer": "CUT"})
+                else:
+                    space.add_lwpolyline(points, dxfattribs={"layer": "CUT"})
         if face.kind == GeomAbs_Cylinder:
             along = np.concatenate([(_points(edge) - face.origin) @ face.axis for _, edge, _ in around[i]])
             ends = np.array([[0, along.min()], [0, along.max()]]) @ turn.T + shift

@@ -247,6 +247,100 @@ def check(source: str, target: str, dump: str | None = None, *, stock: bool = Fa
     return {**record, "problems": problems}
 
 
+def _assembly(folder):
+    """Write a flat assembly, then verify every occurrence in the reopened STEP."""
+    from OCP.gp import gp_Trsf
+    from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDF import TDF_Label, TDF_LabelSequence
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+
+    def document():
+        doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
+        return doc, XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+
+    def name(label):
+        value = TDataStd_Name()
+        return value.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(), value) else ""
+
+    def bounds(shape):
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(shape, box, False, False)
+        return box.Get()
+
+    plan = json.loads((folder / "assembly.json").read_bytes())
+    doc, tool = document()
+    root = tool.NewShape()
+    labels = {}
+    for part in plan["parts"]:
+        reader = STEPControl_Reader()
+        if reader.ReadFile(str(folder / part["step"])) != IFSelect_RetDone or reader.TransferRoots() != 1:
+            raise ValueError(f"Cannot read {part['name']} as one part.")
+        shape = reader.OneShape()
+        solids = _parts(shape, TopAbs_SOLID)
+        if len(solids) != 1 or len(_parts(shape, TopAbs_FACE)) != len(_parts(solids[0], TopAbs_FACE)):
+            raise ValueError(f"{part['name']} must contain one solid and no loose faces.")
+        label = tool.AddShape(shape, False)
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(part["name"]))
+        labels[part["name"]] = label
+    expected = {}
+    for item in plan["instances"]:
+        matrix = np.asarray(item["transform"], dtype=float)
+        if matrix.shape != (3, 4) or not np.isfinite(matrix).all():
+            raise ValueError("Missing or invalid assembly transform.")
+        rotation = matrix[:, :3]
+        if (not np.allclose(rotation.T @ rotation, np.eye(3), rtol=0, atol=1e-9)
+                or np.linalg.det(rotation) < 0):
+            raise ValueError("Only rigid, non-mirrored placements are supported.")
+        transform = gp_Trsf()
+        transform.SetValues(*matrix.ravel())
+        instance = tool.AddComponent(root, labels[item["part"]], TopLoc_Location(transform))
+        TDataStd_Name.Set_s(instance, TCollection_ExtendedString(item["name"]))
+        expected[item["name"]] = item["part"], matrix, bounds(tool.GetShape_s(instance))
+    tool.UpdateAssemblies()
+    TDataStd_Name.Set_s(root, TCollection_ExtendedString(plan["name"]))
+    path = str(folder / "assembly.step")
+    writer = STEPCAFControl_Writer()
+    if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(path) != IFSelect_RetDone:
+        raise ValueError("The STEP assembly could not be written.")
+
+    reopened, shapes = document()
+    reader = STEPCAFControl_Reader()
+    if reader.ReadFile(path) != IFSelect_RetDone or not reader.Transfer(reopened):
+        raise ValueError("The STEP assembly could not be reopened.")
+    roots, children = TDF_LabelSequence(), TDF_LabelSequence()
+    shapes.GetFreeShapes(roots)
+    if roots.Length() != 1 or name(roots.Value(1)) != plan["name"]:
+        raise ValueError("The assembly root changed.")
+    shapes.GetComponents_s(roots.Value(1), children)
+    for child in children:
+        instance_name = name(child)
+        ref = TDF_Label()
+        if instance_name not in expected or not shapes.GetReferredShape_s(child, ref):
+            raise ValueError("An assembly instance or link changed.")
+        part, matrix, box = expected.pop(instance_name)
+        tr = shapes.GetLocation_s(child).Transformation()
+        actual = [[tr.Value(i, j) for j in range(1, 5)] for i in range(1, 4)]
+        shape = shapes.GetShape_s(child)
+        if (name(ref) != part or len(_parts(shape, TopAbs_SOLID)) != 1
+                or not np.allclose(matrix, actual, rtol=0, atol=1e-8)
+                or not np.allclose(box, bounds(shape), rtol=0, atol=1e-5)):
+            raise ValueError(f"Part, placement or geometry changed for {instance_name}.")
+    if expected:
+        raise ValueError("Not all assembly instances survived export.")
+    return check(path, str(folder / "unused.step"), stock=False)
+
+
 if __name__ == "__main__":
-    result = check(*sys.argv[2:], stock=True) if sys.argv[1] == "--stock" else check(*sys.argv[1:])
+    if sys.argv[1] == "--assembly":
+        from pathlib import Path
+
+        try:
+            result = _assembly(Path(sys.argv[2]))
+        except ValueError as exc:
+            result = {"problems": [str(exc)]}
+    else:
+        result = check(*sys.argv[2:], stock=True) if sys.argv[1] == "--stock" else check(*sys.argv[1:])
     print("\n" + json.dumps(result))
