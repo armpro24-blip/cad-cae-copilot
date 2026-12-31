@@ -1235,6 +1235,23 @@ def test_the_first_page_compares_the_peak_with_yield(peak: float, answer: str, f
     assert "does not say pass or fail" in page and "does not cover fatigue" in page and "<figure>" in page
 
 
+@pytest.mark.parametrize("factor, answer", [
+    (2.933, "A perfectly straight part would buckle at 2.93 times this load."),
+    (1204.0, "would buckle at 1 204 times this load."),
+    (0.8, "The part buckles under this load"),
+])
+def test_the_first_page_says_what_a_buckling_factor_leaves_out(tmp_path: Path, factor: float, answer: str) -> None:
+    from app.report_summary import other_results
+
+    package = tmp_path / "column.aieng"
+    with zipfile.ZipFile(package, "w") as zf:
+        zf.writestr("results/computed_metrics.json", json.dumps({"load_cases": [{"metrics": {
+            "lowest_buckling_factor": {"value": -5.0}, "lowest_positive_buckling_factor": {"value": factor}}}]}))
+    page = _first_page(other_results=other_results(package))
+    assert answer in page.replace("\u00a0", " ") and "A real part buckles earlier" in page
+    assert "higher stress" not in page and "-5" not in page
+
+
 @pytest.mark.parametrize("verdict, statuses, answer", [
     ("pass", ["pass", "pass"], "The part meets all 2 required limits."),
     ("fail", ["pass", "fail"], "The part does not meet the required limits."),

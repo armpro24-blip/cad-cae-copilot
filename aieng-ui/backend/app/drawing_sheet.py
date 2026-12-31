@@ -14,6 +14,7 @@ import math
 import re
 import sys
 import tempfile
+import textwrap
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,6 +91,7 @@ class Callout:
     points: list[tuple[float, float, float]]
     r: float
     mark: tuple[float, float, float] | None = None  # where an arc is touched; None for full circles
+    circle: tuple[tuple[float, float, float], float] | None = None  # bolt circle: centre and radius
 
 
 @dataclass
@@ -402,6 +404,27 @@ def _thread_fits(wanted: dict, drilled: list[float]) -> bool:
         size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
 
 
+def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_too: set[tuple]) -> tuple[tuple, float, float] | None:
+    """Centre, radius and first angle of holes evenly spaced round one of ``centres``.
+
+    Four holes round a centre outside ``square_too`` are a square pattern, which a plate gives by its sides.
+    """
+    n = len(points)
+    for c in centres:
+        if n < 3 or n == 4 and c not in square_too:
+            continue
+        at = view.flat(c)
+        arms = [(u - at[0], v - at[1]) for u, v in map(view.flat, points)]
+        radius = math.hypot(*arms[0])
+        turns = sorted(math.degrees(math.atan2(v, u)) % 360 for u, v in arms)
+        steps = [(b - a) % 360 for a, b in zip(turns, turns[1:] + turns[:1])]
+        if (radius > TOL and all(abs(math.hypot(*arm) - radius) < 1e-2 for arm in arms)
+                and all(abs(step - 360 / n) < 0.01 for step in steps)):
+            first = turns[0] % (360 / n)
+            return c, radius, 0.0 if min(first, 360 / n - first) < 0.01 else first
+    return None
+
+
 def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = ()) -> list[str]:
     """Put every dimension in one view; return what carries no dimension."""
     rounds, freeform = _rounds(shape)
@@ -469,7 +492,14 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         points = sorted({r.centre for r, _ in group})
         count = f"{len(group)}x " if len(group) > 1 else ""
         mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith("R") else None
-        view.callouts.append(Callout(count + text, points, group[0][0].r, mark))
+        round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
+        on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}
+                          ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
+        if on:
+            text += f" ON %%c{_num(2 * on[1])} BOLT CIRCLE" + (f", FIRST AT {_num(on[2])}%%d" if on[2] else "")
+        view.callouts.append(Callout(count + text, points, group[0][0].r, mark, on and on[:2]))
+        if on:
+            continue  # the circle locates them
         # The two half-round ends of a slot are located like holes.
         located = {r.centre for r, _ in group if r.turn >= math.pi * 0.99 and (r.concave or r.turn > math.pi * 1.98)}
         centres[axis] |= {p for p in located if (axis, p) not in round_centres}
@@ -610,7 +640,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         projected.append(shape.project_to_viewport(eye, view.up, centre))
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [])
     sheet = info.get("sheet") or "A3"
-    scale, picture = _layout(views, sheet, third_angle, 3.6 * (len(missing) + 1) + 4 if missing else 2)
+    lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
+    lines += ["Without a dimension on this sheet:", *missing] if missing else []
+    scale, picture = _layout(views, sheet, third_angle, 3.6 * len(lines) + 4 if lines else 2)
     k = 1 / scale
 
     exporter = ExportDXF()
@@ -646,7 +678,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     _use_bundled_font()
     doc.styles.add("NOTE", font=FONT)
     words = " ".join(str(info.get(key) or "") for key in
-                     ("title", "drawing_number", "material", "general_tolerance", "drawn_by"))
+                     ("title", "drawing_number", "material", "general_tolerance", "drawn_by")) + " ".join(lines)
     warnings, other = [], None
     if any(ord(c) > 0x2E7F for c in words):
         from ezdxf.fonts import fonts
@@ -657,7 +689,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         else:
             warnings.append("No font on this machine has the characters used in the title block.")
     doc.layers.add("DIMENSIONS", lineweight=18, color=5)
-    doc.layers.add("CENTRE", lineweight=18, color=1, linetype="CENTER" if "CENTER" in doc.linetypes else "CONTINUOUS")
+    if "CENTER" not in doc.linetypes:
+        doc.linetypes.add("CENTER", [50.8, 31.75, -6.35, 6.35, -6.35], description="Long dash, short dash")
+    doc.layers.add("CENTRE", lineweight=18, color=1, linetype="CENTER")
     doc.layers.add("SHEET", lineweight=35)
     msp = doc.modelspace()
     dimstyle = doc.dimstyles.add("WORKSHOP")
@@ -712,6 +746,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                 target = view.place(view.flat(tuple(
                     centre[i] if i == view.axis else c for i, c in enumerate(callout.mark))))
             spots.append((target, callout))
+            if callout.circle:
+                hub = view.place(view.flat(tuple(
+                    centre[i] if i == view.axis else c for i, c in enumerate(callout.circle[0]))))
+                msp.add_circle(hub, callout.circle[1], dxfattribs={"layer": "CENTRE"})
             if not callout.mark:
                 arm = callout.r + 2 * k
                 for cx, cy in points:
@@ -731,7 +769,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             msp.add_leader([rim, (elbow, level), (end, level)], dimstyle="WORKSHOP", dxfattribs=on)
             text((elbow + k, level + 0.8 * k), callout.text, layer="DIMENSIONS")
 
-    _title_block(msp, text, sheet, k, info, scale, third_angle, missing)
+    _title_block(msp, text, sheet, k, info, scale, third_angle, lines)
     doc.saveas(dxf)
     _write_pdf(doc, pdf, SHEETS[sheet], k)
     return {
@@ -746,7 +784,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     }
 
 
-def _title_block(msp, text, sheet, k, info, scale, third_angle, missing) -> None:
+def _title_block(msp, text, sheet, k, info, scale, third_angle, lines) -> None:
     """Frame and ISO 7200 fields in the lower right corner."""
     width, height = SHEETS[sheet]
     on = {"layer": "SHEET"}
@@ -784,9 +822,8 @@ def _title_block(msp, text, sheet, k, info, scale, third_angle, missing) -> None
                         (side + 3 * k, cy + 3 * k), (side + 3 * k, cy - 3 * k)], close=True, dxfattribs=on)
     for radius in (1.5, 3):
         msp.add_circle((end, cy), radius * k, dxfattribs=on)
-    if missing:
-        for i, line in enumerate(reversed(["Without a dimension on this sheet:", *missing])):
-            text((left, y0 + (TITLE_H + 2 + 3.6 * i) * k), line, 2.5)
+    for i, line in enumerate(reversed(lines)):
+        text((left, y0 + (TITLE_H + 2 + 3.6 * i) * k), line, 2.5)
 
 
 def _write_pdf(doc, path: Path, size: tuple[float, float], k: float) -> None:

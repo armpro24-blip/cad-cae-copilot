@@ -31,7 +31,7 @@ def _project_id_schema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
         "properties": {
             "project_id": {
                 "type": "string",
-                "description": "Project UUID-style ID.",
+                "description": "Project ID.",
             },
         },
         "additionalProperties": True,
@@ -1075,7 +1075,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "projection": {
                 "type": "string",
                 "enum": ["first_angle", "third_angle"],
-                "description": "Default first_angle. third_angle: US, Japan.",
+                "description": "Default first_angle.",
             },
             "threads": {
                 "type": "array",
@@ -1091,6 +1091,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "additionalProperties": False,
                 },
             },
+            "notes": {"type": "array", "items": {"type": "string"}, "description": "Sheet text, e.g. Raised face Ra 3.2"},
             "fits": {
                 "type": "array",
                 "description": "Tolerance, roughness of a diameter.",
@@ -1103,7 +1104,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
                                       "description": "Shaft k5, hole H7, ±0.02"},
-                        "ra_um": {"type": "number", "exclusiveMinimum": 0},
+                        "ra_um": {"type": "number", "exclusiveMinimum": 0,
+                                  "description": "Of the round surface. Flat faces: notes."},
                     },
                     "additionalProperties": False,
                 },
@@ -2195,7 +2197,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {"type": "string"},
             "run_id": {"type": "string", "description": "Solver run id, default run_001."},
-            "load_case_id": {"type": "string", "description": "Load case id, default load_case_001."},
+            "load_case_id": {"type": "string", "description": "Default load_case_001."},
             "input_deck_path": {"type": "string", "description": "Optional external input deck path."},
             "extract_results": {"type": "boolean", "description": "Plan computed_metrics extraction."},
             "refresh_summary": {"type": "boolean", "description": "Plan result/evidence summary refresh."},
@@ -2229,7 +2231,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "project_id": {"type": "string"},
             "run_id": {"type": "string", "description": "Solver run id, default run_001."},
-            "load_case_id": {"type": "string", "description": "Load case id, default load_case_001."},
+            "load_case_id": {"type": "string", "description": "Default load_case_001."},
             "input_deck_path": {"type": "string", "description": "Relative path to the .inp file inside the package."},
             "solver": {"type": "string", "description": "Solver name, default CalculiX."},
             "extract_results": {"type": "boolean", "description": "Extract metrics after a successful run."},
@@ -2371,7 +2373,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
-                    "Static default. Modal/frequency needs density and fix without load. thermal: fix as "
+                    "Static default. Buckling needs a load. Modal needs density, fix, no load. thermal: fix as "
                     "{at,temperature_c} entries. thermal_structural: those plus a support."
                 ),
             },
@@ -2495,7 +2497,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "Pin run or fail. Omission selects newest package FRD, possibly a re-solve."
                 ),
             },
-            "load_case_id": {"type": "string", "description": "Load case id, default load_case_001."},
+            "load_case_id": {"type": "string", "description": "Default load_case_001."},
             "software": {"type": "string", "description": "Solver software, default CalculiX."},
             "overwrite": {"type": "boolean", "description": "Overwrite existing computed_metrics.json."},
             "refresh_result_summary": {"type": "boolean", "description": "Refresh the human-readable result summary."},
@@ -2612,7 +2614,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "after a CAD edit, or to set up a first analysis."
         ),
         "properties": {
-            "project_id": {"type": "string", "description": "Project UUID-style ID."},
+            "project_id": {"type": "string", "description": "Project ID."},
             "task_description": {
                 "type": "string",
                 "description": (
@@ -2751,20 +2753,20 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "simulation/setup.yaml."
         ),
         "properties": {
-            "project_id": {"type": "string", "description": "Project UUID-style ID."},
+            "project_id": {"type": "string", "description": "Project ID."},
             "task_description": {
                 "type": "string",
                 "description": (
                     "AI load/support instructions. Writes setup.yaml and cae_mapping.json first."
                 ),
             },
-            "material_hint": {"type": "string", "description": "Optional material hint for AI preprocessing."},
-            "mesh_hint": {"type": "string", "enum": ["coarse", "medium", "fine"], "description": "Optional mesh hint for AI preprocessing."},
+            "material_hint": {"type": "string", "description": "For AI setup."},
+            "mesh_hint": {"type": "string", "enum": ["coarse", "medium", "fine"], "description": "For AI setup."},
             "mesh_size_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Target mm. Even the same size forces remeshing. Omit to reuse a current mesh."},
             "run_id": {"type": "string", "description": "Solver run id; default: the next free run_NNN, so an earlier run is never reused."},
-            "load_case_id": {"type": "string", "description": "Load case id, default load_case_001."},
+            "load_case_id": {"type": "string", "description": "Default load_case_001."},
             "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Solver timeout in seconds (default 180)."},
-            "overwrite": {"type": "boolean", "description": "Overwrite an existing run's deck and artifacts (default false: an earlier result is never destroyed)."},
+            "overwrite": {"type": "boolean", "description": "Replace an existing run (default false)."},
         },
         "additionalProperties": True,
     },

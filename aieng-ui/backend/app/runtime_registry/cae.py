@@ -5050,7 +5050,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.setup_static",
         _tool_cae_setup_static_or_file,
         description=(
-            "Write static or modal setup and inspect returned face bindings (type, area, normal, "
+            "Write static, buckling or modal setup and inspect returned face bindings (type, area, normal, "
             "owner). Rejects ambiguity with candidates and refuses zero force. For frequencies use "
             "analysis_type modal, num_modes (default 10), material with density, fix and no load. No "
             "mesh, solve, limits or claim. To preserve limits including loaded_face_nodal_displacement "

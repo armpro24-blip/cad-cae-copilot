@@ -19,7 +19,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits")
+           "fits", "notes")
 _TIMEOUT_S = 180
 
 
