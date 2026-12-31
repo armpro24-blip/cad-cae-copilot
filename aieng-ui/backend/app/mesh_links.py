@@ -12,6 +12,11 @@ import numpy as np
 Row = dict[tuple[Any, int], float]
 
 
+def centroid_links(ref: Any, nodes: list) -> list[Row]:
+    """Equal weights at the centroid: the rotation term cancels in the mean translation."""
+    return [{(ref, i): 1.0, **{(n, i): -1 / len(nodes) for n in nodes}} for i in range(3)]
+
+
 def side_shape(corners: int, straight: bool, r: np.ndarray, s: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Shape functions of an element side and their two derivatives, each ``(nodes, points)``.
 

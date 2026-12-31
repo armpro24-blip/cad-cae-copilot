@@ -19,7 +19,7 @@ from .analysis_import import (
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
 from . import sheet_metal
 from .cad_convert import CadConvertError, page, plain_name, to_freecad, to_step
-from .mesh_links import independent, side_shape
+from .mesh_links import centroid_links, independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck
 
 TARGETS = {"abaqus": "Abaqus", "calculix": "CalculiX", "ansys": "Ansys Mechanical", "nastran": "Nastran"}
@@ -51,6 +51,24 @@ def _model(file: _File) -> dict[str, Any]:
     if not file.elements:
         raise AnalysisImportError("The file has no solid elements.")
     used = {n for ids in file.elements.values() for n in ids}
+    constraints = list(file.links)
+    refs = file.rigid.keys() | file.distributed.keys()
+    attached = set()
+    if refs or file.springs:
+        attached = {n for n, _ in file.held | file.moving.keys()} | {n for row in constraints for n, _ in row}
+    if refs & (attached | used):
+        raise AnalysisImportError("A coupling reference must be free and separate from the solids.")
+    for ref, nodes in (file.rigid | file.distributed).items():
+        if not set(nodes) <= used or attached.intersection(nodes):
+            raise AnalysisImportError("Couplings need distinct, unconstrained solid nodes.")
+        attached.update(nodes)
+        if ref in file.distributed:
+            constraints.extend(centroid_links(ref, nodes))
+    for n, axis, k in file.springs.values():
+        if n not in used or n in attached or not 0 < k < math.inf:
+            raise AnalysisImportError("Grounded springs need positive finite stiffness on unconstrained solid nodes.")
+    used.update(refs)
+    used.update(n for row in constraints for n, _ in row)
     if missing := used - file.nodes.keys():
         raise AnalysisImportError(f"{len(missing)} nodes used by elements are not in the file.")
     if any(any(f) for g in file.forces for n, f in g.items() if n not in used):
@@ -65,7 +83,7 @@ def _model(file: _File) -> dict[str, Any]:
         kept = len(set(own.values())) == len(own) and 0 < min(own.values()) and max(own.values()) <= 99_999_999
         return own if kept else {k: i for i, k in enumerate(own, 1)}
 
-    node, element = numbers(n for n in file.nodes if n in used), numbers(file.elements)
+    node, element = numbers(n for n in file.nodes if n in used), numbers([*file.elements, *file.springs])
     names: dict[str, str] = {}
     for given in dict.fromkeys(file.material_of.get(e, "") for e in file.elements):
         values = file.materials.get(given, {})
@@ -79,7 +97,7 @@ def _model(file: _File) -> dict[str, Any]:
     for n, axis in file.held:
         if n in used:
             held[node[n]] |= 1 << axis
-    links = independent([{(node[n], i): v for (n, i), v in row.items()} for row in file.links],
+    links = independent([{(node[n], i): v for (n, i), v in row.items()} for row in constraints],
                         {(n, i) for n, bits in held.items() for i in range(3) if bits >> i & 1})
     for row in links:
         if len(row) == 1:  # it follows only nodes that are held, so it is held too
@@ -126,6 +144,8 @@ def _model(file: _File) -> dict[str, Any]:
         "pressures": {side_of[k]: v for k, v in pressed.items() if v},
         "rings": {side_of[k]: [node[n] for n in sides[k][0]] for k, v in pressed.items() if v},
         "links": [row for row in links if len(row) > 1],
+        "rigid": {node[r]: sorted(node[n] for n in ids) for r, ids in file.rigid.items()},
+        "springs": {(element[e], node[n], i): k for e, (n, i, k) in file.springs.items()},
         "gravity": [g for g in file.gravity if any(g)], "modes": file.modes, "ties": [],
         "renumbered": any((k[1] if isinstance(k, tuple) else k) != v for k, v in node.items()),
     }
@@ -146,6 +166,11 @@ def _inp(model: dict[str, Any], target: str) -> str:
         lines.append(f"*ELEMENT, TYPE={kind}, ELSET=PART_{i}")
         for eid, ids in members:
             lines += ",\n".join(rows([eid, *ids])).split("\n")
+    for (eid, n, axis), k in model["springs"].items():
+        lines += [f"*ELEMENT, TYPE=SPRING1, ELSET=GROUND_{eid}", f"{eid}, {n}",
+                  f"*SPRING, ELSET=GROUND_{eid}", str(axis + 1), f"{k:.12E}"]
+    for ref, ids in model["rigid"].items():
+        lines += [f"*NSET, NSET=RIGID_{ref}", *rows(ids), f"*RIGID BODY, NSET=RIGID_{ref}, REF NODE={ref}"]
     for name, values in model["materials"].items():
         lines += [f"*MATERIAL, NAME={name}", "*ELASTIC", f"{values['modulus']:.12G}, {values['poisson']:.12G}"]
         lines += ["*DENSITY", f"{values['density']:.12G}"] if values.get("density") else []
@@ -217,6 +242,12 @@ def _compare(model: dict[str, Any], written: str, target: str) -> list[dict[str,
         ("materials", len(model["materials"]), materials(back) == materials(model)),
         ("held nodes", len(back["held"]), back["held"] == model["held"]),
     ]
+    if model["rigid"] or back["rigid"]:
+        found.append(("rigid bodies", len(back["rigid"]), model["rigid"] == back["rigid"]))
+    if model["springs"] or back["springs"]:
+        a, b = model["springs"], back["springs"]
+        found.append(("grounded springs", len(b), a.keys() == b.keys() and all(
+            math.isclose(value, b[key], rel_tol=1e-8) for key, value in a.items())))
     if model["moving"] or back["moving"]:
         a, b = model["moving"], back["moving"]
         found.append(("prescribed displacements", len(b), a.keys() == b.keys() and all(
@@ -250,6 +281,9 @@ def _pieces(model: dict[str, Any]) -> dict[int, int]:
         first = root(ids[0])
         for n in ids[1:]:
             parent[root(n)] = first
+    for ref, ids in model["rigid"].items():
+        for n in ids:
+            parent[root(n)] = root(ref)
     along: dict[frozenset, set[int]] = defaultdict(set)
     for row in model["links"]:
         axes = {axis for _, axis in row}
@@ -281,7 +315,8 @@ def _loose(model: dict[str, Any]) -> list[str]:
     if apart:
         found.append(f"{apart} pairs of nodes of different pieces lie at the same place without being connected. "
                      "The pieces touch there but move independently.")
-    free = sorted(set(piece.values()) - {piece[n] for n in model["held"]} - {piece[n] for n, _ in model["moving"]})
+    free = sorted(set(piece.values()) - {piece[n] for n in model["held"]} - {piece[n] for n, _ in model["moving"]}
+                  - {piece[n] for _, n, _ in model["springs"]})
     if free and not model["modes"]:
         at = {p: points[label == p].mean(0).round(3).tolist() for p in free[:5]}
         found.append(f"{len(free)} of the pieces have no support of their own, centred at "
@@ -418,7 +453,7 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
                      "They act node by node, so a source program that spreads a bond over the surface can give slightly different results. "
                      "The stress right at a bond can be uneven.")
     notes += file.told
-    if not model["held"] and not model["moving"]:
+    if not model["held"] and not model["moving"] and not model["springs"]:
         notes.append("The source holds nothing. Add supports before you solve.")
     if not model["modes"] and not (model["moving"] or model["forces"] or model["pressures"] or model["gravity"]):
         notes.append("The source has no load.")
@@ -446,6 +481,10 @@ def convert(source: Path, target: str, case: int | None = None,
                               "opened_in_target": False}
     if case is not None:
         record["file_case"] = case
+    if (file.rigid or file.distributed or file.springs) and (target != "calculix" or file.modes or unread):
+        details = f" Not read: {'; '.join(unread)}." if unread else ""
+        raise AnalysisImportError("Rigid bodies, distributing couplings and grounded springs require a fully read "
+                                  "static model and CalculiX." + details)
     if set(unread) - set(accept or []):
         return "", "", record
     model = _model(file)
