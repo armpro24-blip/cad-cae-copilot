@@ -2,12 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 
 import { api, type Conversion, type ConversionChoice, type ConversionTarget } from "../api";
+import type { Handed } from "../app/useFileIntake";
 import { ACCEPT, facts, TARGETS, targetsFor } from "../app/conversion";
 
 const ADDRESS = "#convert";
 
+type ConvertPageProps = {
+  /** A file that was dropped or chosen elsewhere in the workbench. */
+  handed: Handed | null;
+  onClosed(): void;
+  onOpen(file: File, result: Conversion): void;
+};
+
 /** Opens at #convert, so a link can lead straight to it. */
-export function ConvertPage() {
+export function ConvertPage({ handed, onClosed, onOpen }: ConvertPageProps) {
   const [open, setOpen] = useState(window.location.hash === ADDRESS);
 
   useEffect(() => {
@@ -23,19 +31,20 @@ export function ConvertPage() {
   function close() {
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     setOpen(false);
+    onClosed();
   }
 
-  return open ? <ConvertDialog onClose={close} /> : null;
+  return open ? <ConvertDialog handed={handed} onClose={close} onOpen={(file, result) => { close(); onOpen(file, result); }} /> : null;
 }
 
 type Answer = { target: ConversionTarget; result: Conversion };
 
-function ConvertDialog({ onClose }: { onClose(): void }) {
+function ConvertDialog({ handed, onClose, onOpen }: Pick<ConvertPageProps, "handed" | "onOpen"> & { onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const running = useRef<AbortController | null>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(handed?.file ?? null);
   const [working, setWorking] = useState<ConversionTarget | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [answer, setAnswer] = useState<Answer | null>(handed?.result ? { target: "step", result: handed.result } : null);
   const [over, setOver] = useState(false);
 
   useEffect(() => {
@@ -125,7 +134,7 @@ function ConvertDialog({ onClose }: { onClose(): void }) {
 
         <div aria-live="polite">
           {working && <p>Converting and checking…</p>}
-          {answer && <Result {...answer} onChoice={(choice) => void convert(answer.target, choice)} />}
+          {answer && <Result {...answer} onChoice={(choice) => void convert(answer.target, choice)} onOpen={() => file && onOpen(file, answer.result)} />}
         </div>
       </div>
       <button type="button" className="wb-icon-button wb-convert-close" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
@@ -145,7 +154,7 @@ function Lines({ title, items, warn }: { title: string; items?: string[]; warn?:
   );
 }
 
-function Result({ target, result, onChoice }: Answer & { onChoice(choice: ConversionChoice): void }) {
+function Result({ target, result, onChoice, onOpen }: Answer & { onChoice(choice: ConversionChoice): void; onOpen(): void }) {
   // The case that was chosen has to survive the question about content that is left out.
   const [fileCase] = useState(result.file_case);
 
@@ -199,10 +208,13 @@ function Result({ target, result, onChoice }: Answer & { onChoice(choice: Conver
   }
   return (
     <div className="wb-convert-result">
-      <a className="wb-button is-primary" href={api.conversionUrl(result.download)} download>
-        <Download aria-hidden />
-        <span>Download</span>
-      </a>
+      <div className="wb-convert-cases">
+        <a className="wb-button is-primary" href={api.conversionUrl(result.download)} download>
+          <Download aria-hidden />
+          <span>Download</span>
+        </a>
+        {target === "step" && <button type="button" className="wb-button" onClick={onOpen}>Open in the workbench</button>}
+      </div>
       <Lines title="Look at these" items={result.warnings} warn />
       <dl>
         {facts(result).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}

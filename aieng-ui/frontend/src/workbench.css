@@ -69,7 +69,7 @@
 .wb .wb-dot:is(.is-warn, .is-running, .is-waiting, .is-busy, .is-question) { background: var(--warning); }
 .wb .wb-dot:is(.is-failed, .is-error, .is-bad) { background: var(--danger); }
 /* Over the model, clear of the tabs, approvals and legend. */
-.wb .notification-center { position: fixed; top: auto; right: auto; bottom: 84px; left: 50%; transform: translateX(-50%); }
+.notification-center { position: fixed; top: auto; right: auto; bottom: 84px; left: 50%; transform: translateX(-50%); }
 .wb .wb-empty, .wb .wb-hint { color: var(--text-secondary); font-size: 12px; }
 .wb .wb-missing { color: var(--text-tertiary); font-size: 12px; white-space: nowrap; }
 .wb .wb-note { padding: 6px 8px; border-left: 2px solid var(--border-medium); background: var(--surface-nested); font-size: 12px; }
@@ -215,6 +215,10 @@
 .wb .wb-start .command-chip code { font-size: 12px; white-space: normal; }
 .wb-start-import { display: flex; gap: 8px; }
 .wb .wb-start-import .wb-button { min-height: 34px; padding: 0 14px; }
+
+/* A file is held over the window */
+.wb .wb-drop { position: fixed; inset: 8px; z-index: 70; display: grid; place-items: center; border: 2px solid var(--accent); border-radius: 8px; background: rgba(31, 31, 31, 0.88); pointer-events: none; }
+.wb .wb-drop span { padding: 8px 14px; border-radius: 6px; background: var(--bg-elevated); font-size: 15px; font-weight: 600; }
 
 /* File conversion */
 .wb .wb-convert { position: fixed; inset: 0; box-sizing: border-box; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0 16px; overflow: auto; border: 0; background: var(--bg-surface); color: var(--text-primary); }

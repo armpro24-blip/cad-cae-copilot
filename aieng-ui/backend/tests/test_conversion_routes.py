@@ -87,3 +87,15 @@ def test_a_missing_reader_says_where_to_get_it(client, monkeypatch):
 def test_a_file_of_another_kind_is_refused(client, name):
     said = client.post("/api/conversions", files={"file": (name or " ", b"x")}, data={"target": "abaqus"}).json()
     assert said["code"] == "not_converted"
+
+
+def test_the_step_file_can_be_opened_without_the_archive(client, monkeypatch):
+    from app import analysis_convert
+
+    record = {"target": "step", "part": {"size_mm": [1, 1, 1], "volume_mm3": 1, "solids": 1, "faces": 6}, "checks": [], "warnings": [],
+              "source": {"name": "a", "program": "NX or Creo"}, "neighbours": {"touching": 0, "gaps": 0, "overlaps": 0}, "not_carried": []}
+    monkeypatch.setattr(analysis_convert, "to_step", lambda source: (b"ISO-10303-21;", record))
+    made = _send(client, "gear.prt.3", "x", "step")["download"]
+    assert client.get(f"/api/conversions/{made}/model.step").content == b"ISO-10303-21;"
+    other = _send(client, "a.inp", DECK + STEP.format(5, ""), "ansys")["download"]
+    assert client.get(f"/api/conversions/{other}/model.step").status_code == 404

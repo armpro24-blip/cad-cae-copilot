@@ -91,8 +91,9 @@ export function useProjectState() {
   }
 
   useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), notice.action ? 15000 : 5000);
+    if (!notice || notice.pending) return;
+    // A failure needs reading, and an action needs reaching.
+    const timer = window.setTimeout(() => setNotice(null), notice.action || notice.tone === "error" ? 15000 : 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
